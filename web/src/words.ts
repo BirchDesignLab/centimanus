@@ -59,9 +59,10 @@ export function tally(n: number, one: string, many: string): string {
 // A count the way a person would say it: 999, 1.2k, 12k, 3.1M.
 function short(n: number): string {
   if (n < 1000) return String(n)
-  const [div, unit] = n < 1_000_000 ? [1000, 'k'] : [1_000_000, 'M']
+  // 999,950 would round to "1000k", so anything that near a million is said in millions.
+  const [div, unit] = n < 999_500 ? [1000, 'k'] : [1_000_000, 'M']
   const v = n / div
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)}${unit}`
+  return `${v < 9.95 ? v.toFixed(1) : Math.round(v)}${unit}`
 }
 
 export function tokenCount(n: number): string {

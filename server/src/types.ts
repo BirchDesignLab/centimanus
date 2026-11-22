@@ -126,12 +126,39 @@ export interface Inbox {
   rows: Row[]
 }
 
+// What a journaled event is, for the trail's filters. Taken from the event's name and whether a
+// subagent sent it, never from what an agent wrote.
+//   you:   the developer's prompts, and their marks on the row
+//   turn:  a turn ending or failing, a wake-up, the session starting or ending
+//   need:  a permission, question, plan or notice
+//   agent: anything a subagent or a workflow's agent did
+//   tool:  a batch of tool calls coming back
+export type TrailKind = 'you' | 'turn' | 'need' | 'agent' | 'tool'
+export type TrailCounts = Record<TrailKind, number>
+
 export interface TrailItem {
   id: number
   at: number
   event: string
   agent: string | null
+  kind: TrailKind
   summary: string
+}
+
+export interface TrailPage {
+  items: TrailItem[]
+  // True when older events of the kinds asked for were left out.
+  more: boolean
+}
+
+// One journaled event as it was kept.
+export interface JournalEvent {
+  id: number
+  at: number
+  event: string
+  session: string
+  agent: string | null
+  payload: unknown
 }
 
 export interface Detail {
@@ -148,6 +175,8 @@ export interface Detail {
   events: number
   firstEventAt: number
   background: string[]
+  // The newest few events worth reading first: the developer's, turns and waits. The rest is a page away.
   trail: TrailItem[]
+  trailCounts: TrailCounts
   cost: SessionCost | null
 }

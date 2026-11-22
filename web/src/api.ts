@@ -1,4 +1,20 @@
-import type { Detail, Inbox } from '../../server/src/types.ts'
+import type { Detail, Inbox, JournalEvent, TrailKind, TrailPage } from '../../server/src/types.ts'
+
+// A page of a session's trail, newest first. No kinds means every kind.
+export async function getTrail(id: string, o: { kinds: readonly TrailKind[] | null; limit: number }, signal?: AbortSignal): Promise<TrailPage> {
+  const q = new URLSearchParams({ limit: String(o.limit) })
+  if (o.kinds) q.set('kinds', o.kinds.join(','))
+  const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/trail?${q}`, { signal })
+  if (!res.ok) throw new Error(`trail ${res.status}`)
+  return (await res.json()) as TrailPage
+}
+
+// One journaled event, whole.
+export async function getEvent(id: number): Promise<JournalEvent> {
+  const res = await fetch(`/api/events/${id}`)
+  if (!res.ok) throw new Error(`event ${res.status}`)
+  return (await res.json()) as JournalEvent
+}
 
 export async function getInbox(signal?: AbortSignal): Promise<Inbox> {
   const res = await fetch('/api/inbox', { signal })

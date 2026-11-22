@@ -1,6 +1,6 @@
 import type { SessionCost } from './cost.ts'
 import { firstLine, projectOf } from './text.ts'
-import type { DesktopInfo, Detail, Group, Inbox, Row, SessionState, TrailItem } from './types.ts'
+import type { DesktopInfo, Detail, Group, Inbox, Row, SessionState, TrailCounts, TrailItem } from './types.ts'
 
 // A permission request this young may still be answered by the host itself (an allow rule, a
 // click that was already on its way). Claude Code's own "permission_prompt" notice waits about
@@ -133,7 +133,7 @@ export function buildInbox(states: Iterable<SessionState>, c: ViewContext, revis
   return { now: c.now, revision, desktopKnown: c.desktopKnown, counts, rows }
 }
 
-export function buildDetail(s: SessionState, c: ViewContext, trail: TrailItem[]): Detail | null {
+export function buildDetail(s: SessionState, c: ViewContext, trail: TrailItem[], trailCounts: TrailCounts = { you: 0, turn: 0, need: 0, agent: 0, tool: 0 }): Detail | null {
   // A forgotten or aged-out session can still be opened by its address.
   const row = toRow(s, c) ?? toRow({ ...s, forgottenAt: 0, lastEventAt: c.now }, { ...c, desktopKnown: false })
   if (!row) return null
@@ -152,6 +152,7 @@ export function buildDetail(s: SessionState, c: ViewContext, trail: TrailItem[])
     firstEventAt: s.firstEventAt,
     background: s.background,
     trail,
+    trailCounts,
     cost: c.cost?.(s.transcriptPath) ?? null,
   }
 }

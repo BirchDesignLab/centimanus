@@ -11,6 +11,9 @@ test('tokenCount is compact and quiet about small numbers', () => {
   assert.equal(tokenCount(12_345), '12k tokens')
   assert.equal(tokenCount(3_100_000), '3.1M tokens')
   assert.equal(tokenCount(48_000_000), '48M tokens')
+  // Rounding never crosses into the next unit's digits.
+  assert.equal(tokenCount(9_960), '10k tokens')
+  assert.equal(tokenCount(999_950), '1.0M tokens')
 })
 
 const model = { replies: 2, input: 1_200, output: 300, cacheRead: 2_000_000, cacheWrite: 5_000 }

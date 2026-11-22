@@ -334,8 +334,10 @@ function Line({ row, now, selected, onSelect }: { row: Row; now: number; selecte
           </time>
         </span>
         <span className="caps line__where">
-          {place(row)} · {stateOf(row)}
-          {row.tokens !== null && <span className="line__tokens"> · {tokenCount(row.tokens)}</span>}
+          <span className="line__place">
+            {place(row)} · {stateOf(row)}
+          </span>
+          {row.tokens !== null && <span className="line__tokens">{tokenCount(row.tokens)}</span>}
         </span>
         {row.headline && <span className={cx('line__what', row.kind === 'permission' && waiting && 'mono')}>{row.headline}</span>}
         {row.ask && <span className="line__ask">{row.ask}</span>}

@@ -45,6 +45,21 @@ test('main and subagent transcripts add up', () => {
   assert.equal(c.pricedAsOf, null)
 })
 
+// A workflow's agents write one folder deeper, one folder per run.
+test("a workflow's agents are counted too", () => {
+  fs.writeFileSync(transcript, MAIN)
+  addAgent('agent-1.jsonl', AGENT)
+  for (const run of ['wf_one', 'wf_two']) {
+    const folder = path.join(dir, 'abc', 'subagents', 'workflows', run)
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(path.join(folder, 'agent-9.jsonl'), AGENT)
+    fs.writeFileSync(path.join(folder, 'journal.jsonl'), AGENT)
+  }
+  const c = sessionCost(transcript)
+  assert.equal(c?.agents.replies, 36)
+  assert.equal(c?.total.replies, 66)
+})
+
 test('a session with no subagents folder is fine', () => {
   fs.writeFileSync(transcript, MAIN)
   const c = sessionCost(transcript)

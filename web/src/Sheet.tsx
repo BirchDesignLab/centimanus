@@ -2,7 +2,8 @@ import type { SessionCost } from '../../server/src/cost.ts'
 import type { Detail } from '../../server/src/types.ts'
 import type { Action } from './api.ts'
 import { Prose } from './Prose.tsx'
-import { ago, clock, stamp } from './time.ts'
+import { ago, stamp } from './time.ts'
+import { Trail } from './Trail.tsx'
 import { costLines, place, SECTION, stateOf } from './words.ts'
 
 interface Props {
@@ -107,22 +108,7 @@ export function Sheet({ detail, now, onAct, onBack }: Props) {
 
       {detail.cost && <Cost cost={detail.cost} />}
 
-      <section className="part">
-        <h2 className="part__label">
-          <span>Trail</span>
-          <time>{detail.events} events</time>
-        </h2>
-        <ol className="trail">
-          {detail.trail.map((t) => (
-            <li key={t.id} className={t.agent ? 'is-sub' : undefined}>
-              <time>{clock(t.at, true)}</time>
-              <span className="trail__event">{t.event.replace(/^Inbox\./, 'You: ')}</span>
-              <span className="trail__what">{t.summary}</span>
-            </li>
-          ))}
-        </ol>
-        {detail.transcriptPath && <p className="part__note mono">{detail.transcriptPath}</p>}
-      </section>
+      <Trail detail={detail} />
     </article>
   )
 }

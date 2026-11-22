@@ -40,6 +40,15 @@ function usageOf(file: string): Usage | null {
   }
 }
 
+// The names in a folder, in order; nothing when it is missing or is not a folder.
+function list(folder: string): string[] {
+  try {
+    return fs.readdirSync(folder).sort()
+  } catch {
+    return []
+  }
+}
+
 const EMPTY = (): Usage => ({ replies: 0, models: Object.create(null) as Usage['models'] })
 
 // Read only and optional: no path, or a transcript that cannot be read, is "nothing known".
@@ -49,17 +58,17 @@ export function sessionCost(transcriptPath: string | null, prices: PriceTable = 
     const main = usageOf(transcriptPath)
     if (!main) return null
     let agents = EMPTY()
+    // Subagents write beside the session: <session>/subagents/agent-*.jsonl. A workflow's agents
+    // sit one folder deeper, one folder per run: <session>/subagents/workflows/<run>/agent-*.jsonl.
+    // Both layouts seen in real session folders, 11-22-26.
     const dir = path.join(transcriptPath.replace(/\.jsonl$/, ''), 'subagents')
-    let names: string[] = []
-    try {
-      names = fs.readdirSync(dir)
-    } catch {
-      names = []
-    }
-    for (const name of names.sort()) {
-      if (!/^agent-.*\.jsonl$/.test(name)) continue
-      const u = usageOf(path.join(dir, name))
-      if (u) agents = addUsage(agents, u)
+    const folders = [dir, ...list(path.join(dir, 'workflows')).map((run) => path.join(dir, 'workflows', run))]
+    for (const folder of folders) {
+      for (const name of list(folder)) {
+        if (!/^agent-.*\.jsonl$/.test(name)) continue
+        const u = usageOf(path.join(folder, name))
+        if (u) agents = addUsage(agents, u)
+      }
     }
     const total = addUsage(main, agents)
     const dollars = dollarsFor(total, prices)

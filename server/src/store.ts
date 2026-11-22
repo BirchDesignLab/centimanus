@@ -2,10 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { StatementSync } from 'node:sqlite'
-import { summarize } from './describe.ts'
+import { summarize, trailKind } from './describe.ts'
 import { REDUCER_VERSION, reduce } from './reduce.ts'
 import { clip } from './text.ts'
-import type { HookEvent, SessionState, TrailItem } from './types.ts'
+import type { HookEvent, JournalEvent, SessionState, TrailCounts, TrailItem, TrailKind, TrailPage } from './types.ts'
 
 const KEEP_STRING = 32_000
 const KEEP_DAYS = 30
@@ -22,7 +22,6 @@ export class Store {
   private states = new Map<string, SessionState>()
   private insertEvent: StatementSync
   private upsertSession: StatementSync
-  private selectTrail: StatementSync
 
   constructor(file: string) {
     if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -51,7 +50,6 @@ export class Store {
     this.upsertSession = this.db.prepare(
       'INSERT INTO sessions (id, state, last_event_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state, last_event_at = excluded.last_event_at',
     )
-    this.selectTrail = this.db.prepare('SELECT id, ts, event, agent_id, payload FROM events WHERE session_id = ? ORDER BY id DESC LIMIT ?')
     this.prune(Date.now())
     this.load()
   }
@@ -77,16 +75,80 @@ export class Store {
 
   // The session's latest events, newest first.
   trail(sessionId: string, limit = 60): TrailItem[] {
-    const rows = this.selectTrail.all(sessionId, limit) as Array<{ id: number; ts: number; event: string; agent_id: string | null; payload: string }>
-    return rows.map((r) => {
+    return this.trailPage(sessionId, { limit }).items
+  }
+
+  // A page of the session's events, newest first: only some kinds, and only older than an id, when asked.
+  trailPage(sessionId: string, o: { limit?: number; before?: number; kinds?: readonly TrailKind[] } = {}): TrailPage {
+    const limit = Math.max(1, Math.min(Math.floor(o.limit ?? 60), 5000))
+    const rows = this.db
+      .prepare('SELECT id, ts, event, agent_id, payload FROM events WHERE session_id = ? AND id < ? ORDER BY id DESC')
+      .all(sessionId, o.before ?? Number.MAX_SAFE_INTEGER) as Array<{ id: number; ts: number; event: string; agent_id: string | null; payload: string }>
+    const items: TrailItem[] = []
+    for (const r of rows) {
+      // A payload is read only when it is needed: for a prompt's kind, and for a row that is kept.
+      let e: HookEvent | null | undefined
+      const parsed = (): HookEvent | null => {
+        if (e === undefined) {
+          try {
+            e = JSON.parse(r.payload) as HookEvent
+          } catch {
+            e = null
+          }
+        }
+        return e
+      }
+      const prompt = r.event === 'UserPromptSubmit' ? parsed()?.prompt : ''
+      const kind = trailKind(r.event, r.agent_id, typeof prompt === 'string' ? prompt : '')
+      if (o.kinds && !o.kinds.includes(kind)) continue
+      if (items.length === limit) return { items, more: true }
       let summary = ''
       try {
-        summary = summarize(JSON.parse(r.payload) as HookEvent)
-      } catch {
+        const event = parsed()
         // an unreadable row still shows as an event
+        if (event) summary = summarize(event)
+      } catch {
+        summary = ''
       }
-      return { id: r.id, at: r.ts, event: r.event, agent: r.agent_id, summary }
-    })
+      items.push({ id: r.id, at: r.ts, event: r.event, agent: r.agent_id, kind, summary })
+    }
+    return { items, more: false }
+  }
+
+  // How many of the session's events are of each kind.
+  trailCounts(sessionId: string): TrailCounts {
+    const counts: TrailCounts = { you: 0, turn: 0, need: 0, agent: 0, tool: 0 }
+    const rows = this.db
+      .prepare("SELECT event, agent_id, CASE WHEN event = 'UserPromptSubmit' AND agent_id IS NULL THEN payload END AS payload FROM events WHERE session_id = ?")
+      .all(sessionId) as Array<{ event: string; agent_id: string | null; payload: string | null }>
+    for (const r of rows) {
+      let prompt = ''
+      if (r.payload) {
+        try {
+          const p = (JSON.parse(r.payload) as HookEvent).prompt
+          if (typeof p === 'string') prompt = p
+        } catch {
+          prompt = ''
+        }
+      }
+      counts[trailKind(r.event, r.agent_id, prompt)] += 1
+    }
+    return counts
+  }
+
+  // One event as it was kept, or null.
+  event(id: number): JournalEvent | null {
+    const r = this.db.prepare('SELECT id, ts, event, session_id, agent_id, payload FROM events WHERE id = ?').get(id) as
+      | { id: number; ts: number; event: string; session_id: string; agent_id: string | null; payload: string }
+      | undefined
+    if (!r) return null
+    let payload: unknown = null
+    try {
+      payload = JSON.parse(r.payload)
+    } catch {
+      payload = r.payload
+    }
+    return { id: r.id, at: r.ts, event: r.event, session: r.session_id, agent: r.agent_id, payload }
   }
 
   stats(): { events: number; sessions: number } {

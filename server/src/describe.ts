@@ -1,4 +1,4 @@
-import type { HookEvent } from './types.ts'
+import type { HookEvent, TrailKind } from './types.ts'
 import { clip, firstLine, oneLine } from './text.ts'
 
 type Bag = Record<string, unknown>
@@ -63,6 +63,17 @@ export function isWake(prompt: string): boolean {
   // With or without attributes: a subagent handing back arrives as <agent-message from="...">,
   // a finished background task as <task-notification>. Both seen in a real desktop session.
   return /^\s*<[a-z][\w-]*(\s[^>]*)?>/i.test(prompt)
+}
+
+// Which of the trail's kinds an event is. `prompt` matters only for UserPromptSubmit.
+export function trailKind(event: string, agent: string | null, prompt = ''): TrailKind {
+  if (agent || event === 'SubagentStart' || event === 'SubagentStop') return 'agent'
+  if (event.startsWith('Inbox.')) return 'you'
+  if (event === 'UserPromptSubmit') return isWake(prompt) ? 'turn' : 'you'
+  if (event === 'Stop' || event === 'StopFailure' || event === 'SessionStart' || event === 'SessionEnd') return 'turn'
+  // The hooks send PreToolUse and PostToolUse only for the tools that stop and wait.
+  if (event === 'PermissionRequest' || event === 'PermissionDenied' || event === 'Notification' || event === 'PreToolUse' || event === 'PostToolUse' || event === 'PostToolUseFailure') return 'need'
+  return 'tool'
 }
 
 // What woke the session, when the harness says so in a <summary>.

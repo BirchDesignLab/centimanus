@@ -6,7 +6,7 @@ import path from 'node:path'
 import { sessionCost } from './cost.ts'
 import type { DesktopIndex } from './desktop.ts'
 import type { Store } from './store.ts'
-import type { HookEvent } from './types.ts'
+import type { HookEvent, TrailKind } from './types.ts'
 import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS } from './view.ts'
 import type { ViewContext } from './view.ts'
 
@@ -28,6 +28,10 @@ export interface App {
 
 const MAX_HOOK_BYTES = 8 * 1024 * 1024
 const MAX_API_BYTES = 64 * 1024
+// A session opens on its newest few events worth reading first. Everything else is a page away.
+const TRAIL_KINDS = ['you', 'turn', 'need', 'agent', 'tool'] as const
+const TRAIL_KEY: readonly TrailKind[] = ['you', 'turn', 'need']
+const TRAIL_FIRST = 8
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -178,7 +182,14 @@ export function createApp(o: AppOptions): App {
       req.on('close', () => clients.delete(res))
       return
     }
-    const m = /^\/api\/sessions\/([\w-]{1,80})(?:\/(seen|unseen|snooze|forget))?$/.exec(p)
+    // One journaled event, whole: what a row of the trail opens to.
+    const ev = /^\/api\/events\/(\d{1,15})$/.exec(p)
+    if (ev) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      const found = o.store.event(Number(ev[1]))
+      return found ? json(res, 200, found) : json(res, 404, { error: 'no such event' })
+    }
+    const m = /^\/api\/sessions\/([\w-]{1,80})(?:\/(seen|unseen|snooze|forget|trail))?$/.exec(p)
     if (!m) return json(res, 404, { error: 'not found' })
     const id = m[1] ?? ''
     const action = m[2]
@@ -188,8 +199,18 @@ export function createApp(o: AppOptions): App {
     if (!action) {
       if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
       o.desktop.refresh(now())
-      const detail = buildDetail(state, context(), o.store.trail(id))
+      const detail = buildDetail(state, context(), o.store.trailPage(id, { limit: TRAIL_FIRST, kinds: TRAIL_KEY }).items, o.store.trailCounts(id))
       return detail ? json(res, 200, detail) : json(res, 404, { error: 'no such session' })
+    }
+
+    // A page of the trail: ?kinds=you,turn&before=<event id>&limit=50. No kinds means every kind.
+    if (action === 'trail') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      const q = new URL(req.url ?? '/', 'http://local').searchParams
+      const kinds = (q.get('kinds') ?? '').split(',').filter((k): k is TrailKind => (TRAIL_KINDS as readonly string[]).includes(k))
+      const before = Number(q.get('before'))
+      const limit = Number(q.get('limit'))
+      return json(res, 200, o.store.trailPage(id, { kinds: kinds.length ? kinds : undefined, before: Number.isFinite(before) && before > 0 ? before : undefined, limit: Number.isFinite(limit) && limit > 0 ? limit : 50 }))
     }
 
     // A browser sends this content type across sites only after asking first, and nothing here answers.

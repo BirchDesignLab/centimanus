@@ -426,10 +426,18 @@ pre {
   color: var(--warm);
 }
 
+/* The place gives way first; the token figure at the end is never the part cut off. */
 .line__where {
+  display: flex;
+  gap: 0.75em;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.line__place {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .line__what {
@@ -604,6 +612,8 @@ pre {
 }
 
 .line__tokens {
+  flex: none;
+  margin-left: auto;
   color: var(--muted);
 }
 
@@ -720,12 +730,95 @@ pre {
 }
 
 .trail li {
+  border-bottom: 1px solid var(--hair);
+}
+
+/* A row is a button: it opens to the event as it was kept. */
+.trail__row {
   display: grid;
   grid-template-columns: 92px 148px minmax(0, 1fr);
   gap: 12px;
   align-items: baseline;
+  width: 100%;
   padding: 5px 0;
-  border-bottom: 1px solid var(--hair);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trail__row:hover .trail__what,
+.trail li.is-open .trail__what {
+  color: var(--ink);
+}
+
+.trail__row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.trail__raw {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  max-height: 320px;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--sunk);
+  color: var(--soft);
+  font: 12px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The trail's controls: show or hide, then one chip per kind with its count. */
+.trail__bar,
+.trail__more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+.trail__more {
+  margin: 12px 0 0;
+}
+
+.chip {
+  padding: 4px 9px;
+  border: 1px solid var(--hair);
+  background: none;
+  color: var(--muted);
+  font: 400 10px/1.5 var(--display);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.chip:hover:not(:disabled) {
+  border-color: var(--line);
+  color: var(--soft);
+}
+
+.chip.is-on {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chip:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chip__n {
+  font-variant-numeric: tabular-nums lining-nums;
+  opacity: 0.75;
 }
 
 .trail time {
@@ -885,7 +978,7 @@ kbd {
     cursor: pointer;
   }
 
-  .trail li {
+  .trail__row {
     grid-template-columns: 70px minmax(0, 1fr);
   }
 

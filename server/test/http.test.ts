@@ -199,3 +199,30 @@ test('a session with a transcript carries its cost in the detail and tokens in t
   assert.equal(none.row.tokens, null)
   await post('/api/sessions/ccc/forget', {})
 })
+
+test('the trail pages by kind, and one event opens whole', async () => {
+  const id = 'trail-http'
+  const base = { session_id: id, cwd: 'C:\src\lab' }
+  await hook({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'Count me' })
+  for (let i = 0; i < 3; i += 1) await hook({ ...base, hook_event_name: 'PostToolBatch' })
+  await hook({ ...base, hook_event_name: 'Stop', last_assistant_message: 'Done.' })
+
+  // The detail opens on the events worth reading first, with a count of every kind.
+  const detail = JSON.parse((await request('GET', `/api/sessions/${id}`)).text) as Detail
+  assert.deepEqual(detail.trailCounts, { you: 1, turn: 1, need: 0, agent: 0, tool: 3 })
+  assert.deepEqual(detail.trail.map((t) => t.event), ['Stop', 'UserPromptSubmit'])
+
+  const tools = JSON.parse((await request('GET', `/api/sessions/${id}/trail?kinds=tool&limit=2`)).text) as { items: Array<{ id: number; kind: string }>; more: boolean }
+  assert.deepEqual(tools.items.map((t) => t.kind), ['tool', 'tool'])
+  assert.equal(tools.more, true)
+
+  const all = JSON.parse((await request('GET', `/api/sessions/${id}/trail?kinds=nonsense`)).text) as { items: Array<{ id: number }>; more: boolean }
+  assert.equal(all.items.length, 5)
+  assert.equal(all.more, false)
+
+  const one = await request('GET', `/api/events/${all.items[0]?.id}`)
+  assert.equal(one.status, 200)
+  assert.equal((JSON.parse(one.text) as { event: string }).event, 'Stop')
+  assert.equal((await request('GET', '/api/events/999999')).status, 404)
+  assert.equal((await post(`/api/sessions/${id}/trail`, {})).status, 405)
+})
