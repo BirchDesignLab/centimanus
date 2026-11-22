@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Detail, Group, Inbox, Row } from '../../server/src/types.ts'
-import { act, getDetail, getInbox } from './api.ts'
+import type { Detail, Digest, Group, Inbox, Row } from '../../server/src/types.ts'
+import { act, getDetail, getInbox, getSince, postLooked } from './api.ts'
 import type { Action } from './api.ts'
 import { Sheet } from './Sheet.tsx'
+import { Since } from './Since.tsx'
 import { ago } from './time.ts'
 import { GROUPS, place, stateOf, tally, tokenCount } from './words.ts'
 
@@ -51,6 +52,7 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(fromHash)
   const [detail, setDetail] = useState<Detail | null>(null)
   const [gone, setGone] = useState(false)
+  const [digest, setDigest] = useState<Digest | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [face, setFace] = useState<Face>(() => recall('inbox.face', FACES, 'night'))
   const [alerts, setAlerts] = useState<Alerts>(() => recall('inbox.alerts', ALERTS, 'off'))
@@ -86,6 +88,50 @@ export function App() {
       document.removeEventListener('visibilitychange', onShow)
     }
   }, [load])
+
+  // "Since you looked" is a record of the time away. It is fetched when the page loads and each time
+  // it comes back to the front, never on stream messages or the poll. In front is the test the alerts
+  // use. Leaving after five seconds or more in front says it was looked at; a shorter glance does not.
+  const posting = useRef<Promise<unknown>>(Promise.resolve())
+  useEffect(() => {
+    const front = (): boolean => !document.hidden && document.hasFocus()
+    let since: number | null = null
+    const fetchDigest = (): void => {
+      void posting.current.then(() => getSince()).then(setDigest, () => {})
+    }
+    const arrive = (): void => {
+      if (since !== null || !front()) return
+      since = Date.now()
+      fetchDigest()
+    }
+    const leave = (): void => {
+      if (since === null || front()) return
+      const long = Date.now() - since >= 5000
+      since = null
+      if (long) posting.current = postLooked().catch(() => {})
+    }
+    const change = (): void => {
+      arrive()
+      leave()
+    }
+    if (front()) arrive()
+    else fetchDigest()
+    document.addEventListener('visibilitychange', change)
+    window.addEventListener('focus', change)
+    window.addEventListener('blur', change)
+    window.addEventListener('pagehide', leave)
+    return () => {
+      document.removeEventListener('visibilitychange', change)
+      window.removeEventListener('focus', change)
+      window.removeEventListener('blur', change)
+      window.removeEventListener('pagehide', leave)
+    }
+  }, [])
+
+  const clearSince = useCallback((): void => {
+    setDigest(null)
+    posting.current = postLooked().catch(() => {})
+  }, [])
 
   useEffect(() => {
     const onHash = (): void => setSelected(fromHash())
@@ -245,6 +291,7 @@ export function App() {
 
       <main className="desk">
         <nav className="ledger" aria-label="Sessions">
+          {digest && <Since digest={digest} now={now} onSelect={select} onClear={clearSince} />}
           {inbox && rows.length === 0 && <p className="ledger__blank">No session has reported yet.</p>}
           {GROUPS.map((g) => {
             const list = rows.filter((r) => r.group === g.key)

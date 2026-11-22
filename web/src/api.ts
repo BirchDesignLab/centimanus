@@ -1,4 +1,4 @@
-import type { Detail, Inbox, JournalEvent, TrailKind, TrailPage } from '../../server/src/types.ts'
+import type { Detail, Digest, Inbox, JournalEvent, TrailKind, TrailPage } from '../../server/src/types.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
 export async function getTrail(id: string, o: { kinds: readonly TrailKind[] | null; limit: number }, signal?: AbortSignal): Promise<TrailPage> {
@@ -38,4 +38,15 @@ export async function act(id: string, action: Action, body: Record<string, unkno
     body: JSON.stringify(body),
   })
   if (!res.ok) throw new Error(`${action} ${res.status}`)
+}
+
+export async function getSince(signal?: AbortSignal): Promise<Digest> {
+  const res = await fetch('/api/since', { signal })
+  if (!res.ok) throw new Error(`since ${res.status}`)
+  return (await res.json()) as Digest
+}
+
+// Says the page was looked at. Kept alive so it survives the tab closing.
+export async function postLooked(): Promise<void> {
+  await fetch('/api/looked', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', keepalive: true })
 }

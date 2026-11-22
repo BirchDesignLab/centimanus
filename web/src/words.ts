@@ -1,4 +1,4 @@
-import type { Group, NeedKind, Row } from '../../server/src/types.ts'
+import type { DigestCounts, DigestSession, Group, NeedKind, Row } from '../../server/src/types.ts'
 import type { SessionCost } from '../../server/src/cost.ts'
 import { clock } from './time.ts'
 
@@ -83,3 +83,39 @@ export function costLines(cost: SessionCost) {
     models: Object.entries(cost.total.models).map(([name, m]) => ({ name, input: short(m.input), output: short(m.output), cacheRead: short(m.cacheRead), cacheWrite: short(m.cacheWrite) })),
   }
 }
+
+export interface DigestPart {
+  kind: 'error' | 'stop' | 'turn' | 'started' | 'ended' | 'projects'
+  text: string
+}
+
+type Counts = Pick<DigestCounts, 'failures' | 'stops' | 'turnsEnded' | 'started' | 'ended'>
+
+// What happened, in the order that matters: errors, stops, turns ended. Sessions started or ended
+// are said only when none of those is, so a quiet stretch still says something. Zeros are left out.
+export function digestParts(c: Counts): DigestPart[] {
+  const parts: DigestPart[] = []
+  if (c.failures) parts.push({ kind: 'error', text: tally(c.failures, 'error', 'errors') })
+  if (c.stops) parts.push({ kind: 'stop', text: tally(c.stops, 'stop', 'stops') })
+  if (c.turnsEnded) parts.push({ kind: 'turn', text: `${c.turnsEnded} ${c.turnsEnded === 1 ? 'turn' : 'turns'} ended` })
+  if (parts.length) return parts
+  if (c.started) parts.push({ kind: 'started', text: `${tally(c.started, 'session', 'sessions')} started` })
+  if (c.ended) parts.push({ kind: 'ended', text: `${tally(c.ended, 'session', 'sessions')} ended` })
+  return parts
+}
+
+// The closed strip: the served totals, then how many projects they came from. Empty when nothing happened.
+export function digestTotals(t: Counts & { projects: number }): DigestPart[] {
+  const parts = digestParts(t)
+  if (parts.length && t.projects) parts.push({ kind: 'projects', text: tally(t.projects, 'project', 'projects') })
+  return parts
+}
+
+// One session: the same words, with "started" and "ended" said plainly.
+export function digestSession(s: DigestSession): DigestPart[] {
+  return digestParts({ failures: s.failures, stops: s.stops, turnsEnded: s.turnsEnded, started: s.started ? 1 : 0, ended: s.ended ? 1 : 0 }).map((p) =>
+    p.kind === 'started' || p.kind === 'ended' ? { kind: p.kind, text: p.kind } : p,
+  )
+}
+
+export const digestText = (parts: readonly DigestPart[]): string => parts.map((p) => p.text).join(' · ')

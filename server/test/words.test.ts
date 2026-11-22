@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { costLines, tokenCount } from '../../web/src/words.ts'
+import { costLines, digestParts, digestSession, digestText, digestTotals, tokenCount } from '../../web/src/words.ts'
 import type { SessionCost } from '../src/cost.ts'
 
 test('tokenCount is compact and quiet about small numbers', () => {
@@ -41,4 +41,37 @@ test('costLines words dollars as list price with the date', () => {
   const c = costLines(cost({ dollars: 12.345, pricedAsOf: '2026-11-01' }))
   assert.equal(c.dollars, 'about $12.35 at list price, prices from 2026-11-01')
   assert.equal(costLines(cost({ dollars: 0.004, pricedAsOf: '2026-11-01' })).dollars, 'about $0.00 at list price, prices from 2026-11-01')
+})
+
+const none = { failures: 0, stops: 0, turnsEnded: 0, started: 0, ended: 0 }
+
+test('digest words: singular and plural, in the order that matters, zeros left out', () => {
+  assert.equal(digestText(digestParts({ ...none, failures: 1, stops: 2, turnsEnded: 9 })), '1 error · 2 stops · 9 turns ended')
+  assert.equal(digestText(digestParts({ ...none, failures: 2, stops: 1, turnsEnded: 1 })), '2 errors · 1 stop · 1 turn ended')
+  assert.equal(digestText(digestParts({ ...none, turnsEnded: 3 })), '3 turns ended')
+})
+
+test('digest words: sessions started or ended are said only when alone', () => {
+  assert.equal(digestText(digestParts({ ...none, started: 1, ended: 2 })), '1 session started · 2 sessions ended')
+  assert.equal(digestText(digestParts({ ...none, started: 3 })), '3 sessions started')
+  assert.equal(digestText(digestParts({ ...none, stops: 1, started: 3, ended: 1 })), '1 stop')
+})
+
+test('digest words: nothing for all zero', () => {
+  assert.deepEqual(digestParts(none), [])
+  assert.deepEqual(digestTotals({ ...none, projects: 0 }), [])
+  assert.deepEqual(digestTotals({ ...none, projects: 2 }), [])
+})
+
+test('digest words: the strip ends with the projects, and errors are marked as such', () => {
+  const parts = digestTotals({ ...none, failures: 1, stops: 2, turnsEnded: 9, projects: 3 })
+  assert.equal(digestText(parts), '1 error · 2 stops · 9 turns ended · 3 projects')
+  assert.equal(parts[0]?.kind, 'error')
+  assert.equal(digestText(digestTotals({ ...none, started: 1, projects: 1 })), '1 session started · 1 project')
+})
+
+test('digest words: a session says started and ended plainly', () => {
+  const s = { id: 'a', title: 'T', failures: 0, stops: 0, turnsEnded: 0, started: true, ended: true }
+  assert.equal(digestText(digestSession(s)), 'started · ended')
+  assert.equal(digestText(digestSession({ ...s, failures: 1, turnsEnded: 2 })), '1 error · 2 turns ended')
 })

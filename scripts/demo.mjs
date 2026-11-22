@@ -99,6 +99,9 @@ at(130, 'deps', 'C:\\work\\ledger-api', 'UserPromptSubmit', { session_title: 'De
 at(118, 'deps', 'C:\\work\\ledger-api', 'Stop', { last_assistant_message: 'Four advisories, one reachable: the multipart parser. Want me to open the upgrade as its own change?' })
 store.ingest({ hook_event_name: 'Inbox.Snooze', session_id: 'deps', until: now + 45 * MIN }, 'inbox', now - 100 * MIN)
 
+// The developer last looked 100 minutes ago, partway through the afternoon, so the page opens with a strip.
+store.setLooked(now - 100 * MIN)
+
 const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist') })
 app.server.listen(port, '127.0.0.1', () => {
   console.log(`demo inbox  http://127.0.0.1:${port}/`)
