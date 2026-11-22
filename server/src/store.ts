@@ -39,6 +39,7 @@ export class Store {
         payload TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS events_by_session ON events (session_id, id);
+      CREATE INDEX IF NOT EXISTS events_by_ts ON events (ts);
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
         state TEXT NOT NULL,
@@ -149,6 +150,31 @@ export class Store {
       payload = r.payload
     }
     return { id: r.id, at: r.ts, event: r.event, session: r.session_id, agent: r.agent_id, payload }
+  }
+
+  // When the developer last looked at the inbox page, or null if never.
+  looked(): number | null {
+    const row = this.db.prepare('SELECT v FROM meta WHERE k = ?').get('looked') as { v: string } | undefined
+    const n = row ? Number(row.v) : NaN
+    return Number.isFinite(n) ? n : null
+  }
+
+  setLooked(at: number): void {
+    this.db.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v').run('looked', String(at))
+  }
+
+  // Journal rows after a time, oldest first, without the inbox's own marks.
+  eventsSince(ts: number): Array<{ at: number; session: string; payload: HookEvent }> {
+    const rows = this.db.prepare("SELECT ts, session_id, payload FROM events WHERE ts > ? AND source != 'inbox' ORDER BY id").all(ts) as Array<{ ts: number; session_id: string; payload: string }>
+    const out: Array<{ at: number; session: string; payload: HookEvent }> = []
+    for (const r of rows) {
+      try {
+        out.push({ at: r.ts, session: r.session_id, payload: JSON.parse(r.payload) as HookEvent })
+      } catch {
+        // an unreadable row is left out
+      }
+    }
+    return out
   }
 
   stats(): { events: number; sessions: number } {

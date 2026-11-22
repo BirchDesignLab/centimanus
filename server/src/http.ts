@@ -5,9 +5,10 @@ import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { sessionCost } from './cost.ts'
 import type { DesktopIndex } from './desktop.ts'
+import { digest } from './digest.ts'
 import type { Store } from './store.ts'
 import type { HookEvent, TrailKind } from './types.ts'
-import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS } from './view.ts'
+import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 
 export interface AppOptions {
@@ -171,6 +172,28 @@ export function createApp(o: AppOptions): App {
     if (p === '/api/inbox' && req.method === 'GET') {
       o.desktop.refresh(now())
       return json(res, 200, buildInbox(o.store.all(), context(), revision))
+    }
+    // What happened since the page was last in front. Only the page's own post moves "last looked".
+    if (p === '/api/since') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      o.desktop.refresh(now())
+      const at = now()
+      const since = o.store.looked()
+      const c: ViewContext = { now: at, desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known }
+      const sessionOf = (id: string): { project: string; title: string; firstEventAt: number } | null => {
+        const s = o.store.get(id)
+        const row = s ? toRow(s, c) : null
+        return s && row && row.firstClass ? { project: row.project, title: row.title, firstEventAt: s.firstEventAt } : null
+      }
+      return json(res, 200, digest(since === null ? [] : o.store.eventsSince(since), { since, now: at, sessionOf }))
+    }
+    if (p === '/api/looked') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
+      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
+      await readBody(req, MAX_API_BYTES)
+      const looked = now()
+      o.store.setLooked(looked)
+      return json(res, 200, { ok: true, looked })
     }
     if (p === '/api/health' && req.method === 'GET') {
       return json(res, 200, { ok: true, revision, dropped, watching: clients.size, desktopKnown: o.desktop.known, ...o.store.stats() })

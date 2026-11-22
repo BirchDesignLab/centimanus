@@ -180,3 +180,35 @@ export interface Detail {
   trailCounts: TrailCounts
   cost: SessionCost | null
 }
+
+// What happened since the developer last looked, counted as the inbox would have shown it.
+export interface DigestCounts {
+  failures: number
+  stops: number
+  turnsEnded: number
+  started: number
+  ended: number
+}
+
+export interface DigestSession {
+  id: string
+  title: string
+  failures: number
+  stops: number
+  turnsEnded: number
+  started: boolean
+  ended: boolean
+}
+
+export interface DigestProject extends DigestCounts {
+  project: string
+  sessions: DigestSession[]
+}
+
+export interface Digest {
+  since: number | null
+  until: number
+  // Added up here, so the page never adds anything up itself.
+  totals: DigestCounts & { projects: number; sessions: number }
+  projects: DigestProject[]
+}

@@ -9,7 +9,7 @@ import { DesktopIndex } from '../src/desktop.ts'
 import { createApp } from '../src/http.ts'
 import type { App } from '../src/http.ts'
 import { Store } from '../src/store.ts'
-import type { Detail, Inbox } from '../src/types.ts'
+import type { Detail, Digest, Inbox } from '../src/types.ts'
 
 const TOKEN = 'test-token-0123456789abcdefghij'
 let app: App
@@ -225,4 +225,39 @@ test('the trail pages by kind, and one event opens whole', async () => {
   assert.equal((JSON.parse(one.text) as { event: string }).event, 'Stop')
   assert.equal((await request('GET', '/api/events/999999')).status, 404)
   assert.equal((await post(`/api/sessions/${id}/trail`, {})).status, 405)
+})
+
+test('the digest is empty until the page has been looked at, then counts what came after', async () => {
+  const empty = JSON.parse((await request('GET', '/api/since')).text) as Digest
+  assert.equal(empty.since, null)
+  assert.equal(empty.totals.projects, 0)
+
+  clock += 1000
+  const looked = JSON.parse((await post('/api/looked', {})).text) as { ok: boolean; looked: number }
+  assert.deepEqual(looked, { ok: true, looked: clock })
+
+  clock += 1000
+  await hook({ hook_event_name: 'UserPromptSubmit', session_id: 'dig1', cwd: 'C:\\src\\lab', prompt: 'Go' })
+  clock += 1000
+  await hook({ hook_event_name: 'Stop', session_id: 'dig1', cwd: 'C:\\src\\lab', last_assistant_message: 'Done.' })
+  clock += 1000
+  const d = JSON.parse((await request('GET', '/api/since')).text) as Digest
+  assert.equal(d.since, looked.looked)
+  assert.equal(d.totals.turnsEnded, 1)
+  assert.equal(d.totals.started, 1)
+  assert.equal(d.projects[0]?.project, 'lab')
+
+  // Looking again starts the count over.
+  clock += 1000
+  await post('/api/looked', {})
+  assert.equal((JSON.parse((await request('GET', '/api/since')).text) as Digest).totals.projects, 0)
+})
+
+test('the digest addresses keep the checks the others have', async () => {
+  assert.equal((await request('GET', '/api/since', { headers: { host: 'evil.example' } })).status, 403)
+  assert.equal((await request('GET', '/api/since', { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+  assert.equal((await post('/api/looked', {}, { origin: 'https://evil.example' })).status, 403)
+  assert.equal((await request('POST', '/api/looked', { body: '{}', headers: { 'content-type': 'text/plain' } })).status, 415)
+  assert.equal((await request('GET', '/api/looked')).status, 405)
+  assert.equal((await post('/api/since', {})).status, 405)
 })

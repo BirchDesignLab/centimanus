@@ -67,6 +67,12 @@ A turn that ends stays under "Working" for two and a half seconds before it beco
 
 A headless run (`claude -p`) that finishes is journaled and left out of the list: whoever launched it reads the result.
 
+## Since you looked
+
+`POST /api/looked` records that you looked at the page now and answers `{ ok, looked }`. `GET /api/since` answers what happened after that, per project and per session: failures, stops, turns ended, sessions started and ended, with the totals added up by the server. Before the first look it answers nothing at all, not the whole journal. Only the page's own post moves the mark; the server never calls it. Both addresses keep the `Host` and same-site checks, and the post wants a JSON content type.
+
+It counts what the inbox would have shown, not raw events. Each session's events are replayed through the reducer and the needs it raises are counted. A question arrives as two events and counts once. A `Stop` that leaves an agent or workflow running is not a turn ended. A permission counts as a stop only if it stood: it was confirmed by the `permission_prompt` notice, or lasted 6.5 s before it was answered, or is still waiting 6.5 s on. Headless runs, forgotten and archived sessions are left out whole. A session with nothing to report is left out, and so is a project.
+
 ## The trail
 
 A session's events are sorted into five kinds by the event's name and who sent it: yours, turns, waits, agents, tools. A session opens on the newest few of the first three, since those read as the conversation. A chip per kind shows how many there are and filters to it; "All" is every event in the order it arrived. Each row opens to the whole event as it was kept. The trail can be hidden to its line of counts, and the page remembers that and the filter.
@@ -92,7 +98,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 ## What was checked, 11-21-26 and 11-22-26
 
-- `npm test`: 83 tests, four of them replays of real hook posts.
+- `npm test`: 96 tests, four of them replays of real hook posts.
 - The trail, against a real session of 428 events, 11-22-26: it opens on the eight newest events worth reading first (your prompts, turns ending, waits), filters by kind with a count on each, pages back through all of them, hides to one line, and each row opens to the event as it was journaled. Looked at in the night face at phone width only.
 - `npm run mutants`: 53 mutants of the reducer, each breaking one rule in a copy of the server. All 53 are caught. The first run caught 36; the other 17 were rules no test held, and each now has one. The view's rules have no mutants yet.
 - `server/src/usage.ts`: token totals per model from a transcript's text, a reply counted once from its last line. Held by two real, scrubbed transcripts (`server/test/fixtures/transcript-main.jsonl`, `transcript-agent.jsonl`) and made-up cases.
@@ -103,6 +109,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 - One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch`, `Stop`, `UserPromptSubmit` and `SubagentStop` arrived from the desktop app, and the row showed the sidebar's title. Four real subagents were seen there too, and a turn that ended with them running stayed under "Working". The desktop app sends one `SubagentStop` of its own a few seconds after each turn, when it guesses your next prompt; the inbox journals it and ignores it. `scripts/probes/journal-peek.mjs` prints what arrived.
 - One real workflow in that session, 11-22-26: a turn that ended with it running listed it in `Stop`'s `background_tasks` as `type: "workflow"`, and its 14 agents reported as `workflow-subagent`. The row stayed under "Working". A subagent handing back arrives as a prompt nobody typed, starting `<agent-message from="...">`; the inbox had counted those as your turns and no longer does.
 - `server/src/cost.ts`, `prices.ts`: a session's tokens, read from its transcript and subagent files and served in the detail (`cost`) and each row (`tokens`). Held by the two real fixtures laid out as a session in a temp folder, and by the cache rule (unchanged file read once, grown file read again). Dollars follow a made-up price table in tests only. The page shows it: tokens per model, session against subagents, and a total in a session's detail, and one quiet figure on each row. The wording is held by `server/test/words.test.ts`. The layout was looked at against a real session, 11-22-26: both faces, and at phone width. A workflow's agents are counted too (`subagents/workflows/<run>/`), which took that session from 41M to 50M tokens.
+- `server/src/digest.ts`, `GET /api/since`, `POST /api/looked`: the digest, held by made-up events for each counting rule, the ordering and the totals, a store test for the mark and the journal read, and the two addresses over HTTP. Not looked at on the page yet; the page does not show it.
 - `scripts/probes/codex-probe.mjs`: what Codex keeps on disk and what one real `codex exec --json` emits. Shapes only. The inbox does not read Codex yet.
 
 `scripts/probes/README.md` has the findings.
@@ -114,7 +121,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 - The hold before "Your move" is sized from three queued prompts, which landed 360, 314 and 1,115 ms after `Stop`. A slower one would still flash. The last two came with a hold in place; the page was not watched at those moments, so that the row stayed put rests on the timing and the test.
 - What a desktop session shows while the inbox is down. In `claude -p` it is one line on stderr at exit.
 - Cost on a large live transcript. A growing file is read again in full on each request.
-- Questions, plans, notices and failed turns follow the documented fields. No real capture backs them yet.
+- Questions, plans, notices and failed turns follow the documented fields. No real capture backs them yet, so the digest's counts of questions, plans and failures rest on the docs too. Its permission count rests on the 6.5 s hold, which was sized from captures of the host answering quickly, not from a digest run against a real day.
 - The `claude://` link is the form the app hands out. Clicking it from a browser was not tried.
 - **Dollars.** `server/src/prices.ts` ships empty, so no dollar figure is computed or shown until the developer fills it from the vendor's price list. Tokens are counted, not priced. Tokens from a live session's transcript were not compared against the vendor's own usage page, and the subagent folder layout rests on the one session it was cut from.
 - macOS and Linux. The paths for the desktop records there are guesses.
