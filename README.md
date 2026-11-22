@@ -87,8 +87,9 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 ## What was checked, 11-21-26
 
-- `npm test`: 51 tests, four of them replays of real hook posts.
+- `npm test`: 61 tests, four of them replays of real hook posts.
 - `npm run mutants`: 53 mutants of the reducer, each breaking one rule in a copy of the server. All 53 are caught. The first run caught 36; the other 17 were rules no test held, and each now has one. The view's rules have no mutants yet.
+- `server/src/usage.ts`: token totals per model from a transcript's text, a reply counted once from its last line. Held by two real, scrubbed transcripts (`server/test/fixtures/transcript-main.jsonl`, `transcript-agent.jsonl`) and made-up cases. Not yet read from disk or shown anywhere.
 - `scripts/probes/hook-probe.mjs`: four real `claude -p` runs. Event order, fields, background tasks, subagents, a dead endpoint.
 - `scripts/probes/end-to-end.mjs`: a real inbox, hooks installed by the real script into a throwaway project, one real run, and the desktop app's records matched by id.
 - The interface, by eye, in both faces and at phone width, against the demo.
