@@ -66,7 +66,9 @@ test('lines that are not JSON are skipped, including a half-written last line', 
 })
 
 test('empty text gives nothing', () => {
-  assert.deepEqual(readUsage(''), { replies: 0, models: {} })
+  const none = readUsage('')
+  assert.equal(none.replies, 0)
+  assert.deepEqual(Object.keys(none.models), [])
 })
 
 test('addUsage merges across models and changes neither argument', () => {
@@ -86,4 +88,19 @@ test('totalTokens sums all four counts over all models', () => {
   const u = addUsage(readUsage(line('a', { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 })), readUsage(line('b', { output_tokens: 10 }, { model: 'm2' })))
   assert.equal(totalTokens(u), 20)
   assert.equal(totalTokens(readUsage('')), 0)
+})
+
+test('model names that clash with Object.prototype stay plain keys and touch nothing global', () => {
+  const t = (id: string, model: string): string => line(id, { input_tokens: 1, output_tokens: 2 }, { model })
+  const u = readUsage([t('a', '__proto__'), t('b', 'constructor'), t('c', 'm1')].join('\n'))
+  assert.deepEqual(Object.keys(u.models).sort(), ['__proto__', 'constructor', 'm1'])
+  assert.equal(u.replies, 3)
+  assert.equal(totalTokens(u), 9)
+  const merged = addUsage(u, u)
+  assert.deepEqual(Object.keys(merged.models).sort(), ['__proto__', 'constructor', 'm1'])
+  assert.equal(merged.models['__proto__']?.replies, 2)
+  assert.equal(merged.models['constructor']?.replies, 2)
+  assert.equal(totalTokens(merged), 18)
+  assert.equal((({}) as Record<string, unknown>).replies, undefined)
+  assert.equal(Object.getPrototypeOf(Object.prototype), null)
 })

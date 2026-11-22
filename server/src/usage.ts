@@ -36,7 +36,7 @@ export function readUsage(text: string): Usage {
     if (!isObject(message) || typeof message.id !== 'string' || !isObject(message.usage)) continue
     last.set(message.id, { model: typeof message.model === 'string' ? message.model : 'unknown', usage: message.usage })
   }
-  const out: Usage = { replies: 0, models: {} }
+  const out: Usage = { replies: 0, models: Object.create(null) as Record<string, ModelUsage> }
   for (const { model, usage } of last.values()) {
     const m = (out.models[model] ??= empty())
     m.replies += 1
@@ -50,7 +50,7 @@ export function readUsage(text: string): Usage {
 }
 
 export function addUsage(a: Usage, b: Usage): Usage {
-  const out: Usage = { replies: a.replies + b.replies, models: {} }
+  const out: Usage = { replies: a.replies + b.replies, models: Object.create(null) as Record<string, ModelUsage> }
   for (const side of [a, b]) {
     for (const [name, u] of Object.entries(side.models)) {
       const m = (out.models[name] ??= empty())
