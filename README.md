@@ -100,7 +100,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 - **No hook is installed at user scope yet, so the inbox has seen one desktop session, in this repo, and no other project.** From the desktop app, permission, question, plan, notice and failure events have not been seen yet. The docs say it fires the same events as the terminal.
 - A permission you approve for a long-running command looks the same as one still waiting until the command returns. No event marks the approval. The row is marked seen once the session has been on screen.
-- The hold before "Your move" is sized from one queued prompt, which landed 360 ms after `Stop`. A slower one would still flash.
+- The hold before "Your move" is sized from two queued prompts, which landed 360 and 314 ms after `Stop`. A slower one would still flash. The second came with the hold in place; the page was not watched at that moment, so that the row stayed put rests on the timing and the test.
 - What a desktop session shows while the inbox is down. In `claude -p` it is one line on stderr at exit.
 - A workflow left running at `Stop`. The rule was written from the `shell` and `subagent` shapes that were seen.
 - Questions, plans, notices and failed turns follow the documented fields. No real capture backs them yet.

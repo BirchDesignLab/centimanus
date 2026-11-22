@@ -7,6 +7,7 @@
 //   node scripts/probes/journal-peek.mjs --dump Stop  the latest payload of one event, in full
 //   node scripts/probes/journal-peek.mjs --json 10 12  events 10 to 12 as a test fixture: the home
 //                                                      folder as ~ and long strings clipped to 200
+//   node scripts/probes/journal-peek.mjs --gaps        what followed each Stop, and how soon
 //
 // Written to see which events a real desktop session fires, since the docs were the only
 // source for several of them. Prompts and tool inputs are in the payloads: keep the output
@@ -41,7 +42,14 @@ const scrub = (v) => {
 
 const dump = value('--dump')
 const json = args.indexOf('--json')
-if (json >= 0) {
+if (args.includes('--gaps')) {
+  // What followed each Stop in the same session, and how soon: sizes the hold before "Your move".
+  const rows = db.prepare('SELECT id, ts, session_id, event FROM events ORDER BY session_id, id').all()
+  for (let i = 0; i < rows.length - 1; i += 1) {
+    const [a, b] = [rows[i], rows[i + 1]]
+    if (a.event === 'Stop' && a.session_id === b.session_id) console.log(`${clock(a.ts)}  ${short(a.session_id)}  Stop -> ${b.event}  ${b.ts - a.ts} ms`)
+  }
+} else if (json >= 0) {
   const rows = db.prepare('SELECT ts, payload FROM events WHERE id BETWEEN ? AND ? ORDER BY id').all(Number(args[json + 1]), Number(args[json + 2]))
   console.log(JSON.stringify(rows.map((r) => ({ at: r.ts, body: scrub(JSON.parse(r.payload)) })), null, 2))
 } else if (dump) {
