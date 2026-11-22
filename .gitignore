@@ -1,5 +1,8 @@
 node_modules/
 data/
+# Private working material: the tracker, the vision, the developer's words, older briefs.
+# Kept out of history so the tool can go public without them.
+docs/private/
 sandbox/
 web/dist/
 *.log
