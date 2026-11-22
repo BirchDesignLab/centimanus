@@ -7,6 +7,9 @@ import type { DesktopInfo, Detail, Group, Inbox, Row, SessionState, TrailItem } 
 export const PERMISSION_GRACE_MS = 6500
 // A headless run ends its session a moment after its last turn. Do not flash it as "your move".
 export const HEADLESS_GRACE_MS = 4000
+// A prompt queued in the desktop app is sent as the turn ends: 360 ms after Stop in the one real
+// capture. Hold "your move" a little longer than that, so the row does not flash and no alert fires.
+export const QUEUED_GRACE_MS = 1500
 export const QUIET_WINDOW_MS = 48 * 3600_000
 
 export interface ViewContext {
@@ -37,13 +40,12 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
     need = null
     pending = true
   }
-  if (need && !firstClass) {
-    // A headless run that finished: whoever launched it reads the result, not the developer.
-    if (s.ended) need = null
-    else if (need.kind === 'turn_end' && c.now - need.since < HEADLESS_GRACE_MS) {
-      need = null
-      pending = true
-    }
+  // A headless run that finished: whoever launched it reads the result, not the developer.
+  if (need && !firstClass && s.ended) need = null
+  // A turn that only just ended may not be the developer's yet: see the two graces above.
+  if (need && need.kind === 'turn_end' && !s.ended && c.now - need.since < (firstClass ? QUEUED_GRACE_MS : HEADLESS_GRACE_MS)) {
+    need = null
+    pending = true
   }
 
   const snoozed = s.snoozeUntil > c.now

@@ -49,6 +49,8 @@ First run, 11-21-26, against a real desktop session with hooks at project scope:
 - `Stop` and `UserPromptSubmit` followed, with the fields the `claude -p` runs showed. `UserPromptSubmit` carries `session_title`.
 - **A `SubagentStop` arrives three to four seconds after every `Stop`, with `agent_type` empty and no `SubagentStart` before it.** Its `last_assistant_message` is a guess at the developer's next prompt, and its `agent_transcript_path` names a file that does not exist. This is the desktop app's own helper, not a subagent of the session. The reducer ignores it (version 2); before that it took one off the count of running agents and brought a forgotten row back. The fixture is `server/test/fixtures/desktop-turn-end.json`.
 
+- **A prompt queued in the desktop app fires nothing when it is queued.** `UserPromptSubmit` came 360 ms after the turn's `Stop`, with nothing to mark it as queued, and the app skipped its next-prompt guess that turn. The view holds "Your move" for 1.5 s (`QUEUED_GRACE_MS`) so the row does not flash.
+
 `--json <from> <to>` writes events as a test fixture, with the home folder as `~` and long strings clipped.
 
 ## What the desktop app's records hold

@@ -6,7 +6,7 @@ import path from 'node:path'
 import type { DesktopIndex } from './desktop.ts'
 import type { Store } from './store.ts'
 import type { HookEvent } from './types.ts'
-import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS } from './view.ts'
+import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS } from './view.ts'
 import type { ViewContext } from './view.ts'
 
 export interface AppOptions {
@@ -156,7 +156,10 @@ export function createApp(o: AppOptions): App {
     o.store.ingest(e, 'claude-code', now())
     notify()
     if (e.hook_event_name === 'PermissionRequest') notifyLater(PERMISSION_GRACE_MS + 100)
-    if (e.hook_event_name === 'Stop') notifyLater(HEADLESS_GRACE_MS + 100)
+    if (e.hook_event_name === 'Stop') {
+      notifyLater(QUEUED_GRACE_MS + 100)
+      notifyLater(HEADLESS_GRACE_MS + 100)
+    }
   }
 
   async function api(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {

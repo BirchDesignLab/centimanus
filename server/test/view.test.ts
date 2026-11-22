@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { reduce } from '../src/reduce.ts'
 import type { DesktopInfo, HookEvent, SessionState } from '../src/types.ts'
-import { buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, toRow } from '../src/view.ts'
+import { buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from '../src/view.ts'
 import type { ViewContext } from '../src/view.ts'
 
 const T0 = 1_000_000
@@ -52,6 +52,19 @@ test('a finished turn is your move until it is seen', () => {
   assert.equal(after?.seen, true)
 })
 
+// A prompt queued in the desktop app landed 360 ms after Stop in a real session.
+test('a turn that only just ended is not your move yet', () => {
+  const s = session('a', prompt, stop)
+  const since = s.need?.since ?? 0
+  assert.equal(toRow(s, ctx(since + 360))?.group, 'working')
+  assert.equal(toRow(s, ctx(since + QUEUED_GRACE_MS))?.group, 'move')
+
+  const queued = reduce(s, { session_id: 'a', hook_event_name: 'UserPromptSubmit', prompt: 'And the next thing' }, since + 360)
+  const row = toRow(queued, ctx(since + QUEUED_GRACE_MS))
+  assert.equal(row?.group, 'working')
+  assert.equal(row?.headline, 'And the next thing')
+})
+
 test('looking at the session in the desktop app counts as seeing it', () => {
   const s = session('a', prompt, stop)
   const since = s.need?.since ?? 0
@@ -90,7 +103,7 @@ test('a headless run never becomes the developer’s move', () => {
 
 test('snoozed, archived and forgotten sessions leave the list', () => {
   const s = session('a', prompt, stop)
-  const now = s.lastEventAt + 1000
+  const now = s.lastEventAt + 5000
   const snoozed = reduce(s, { hook_event_name: 'Inbox.Snooze', session_id: 'a', until: now + 60_000 }, now)
   assert.equal(toRow(snoozed, ctx(now + 1))?.group, 'quiet')
   assert.equal(toRow(snoozed, ctx(now + 60_001))?.group, 'move')
