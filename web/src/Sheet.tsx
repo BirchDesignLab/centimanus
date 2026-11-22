@@ -1,8 +1,9 @@
+import type { SessionCost } from '../../server/src/cost.ts'
 import type { Detail } from '../../server/src/types.ts'
 import type { Action } from './api.ts'
 import { Prose } from './Prose.tsx'
 import { ago, clock, stamp } from './time.ts'
-import { place, SECTION, stateOf } from './words.ts'
+import { costLines, place, SECTION, stateOf } from './words.ts'
 
 interface Props {
   detail: Detail
@@ -104,6 +105,8 @@ export function Sheet({ detail, now, onAct, onBack }: Props) {
         </section>
       )}
 
+      {detail.cost && <Cost cost={detail.cost} />}
+
       <section className="part">
         <h2 className="part__label">
           <span>Trail</span>
@@ -121,5 +124,29 @@ export function Sheet({ detail, now, onAct, onBack }: Props) {
         {detail.transcriptPath && <p className="part__note mono">{detail.transcriptPath}</p>}
       </section>
     </article>
+  )
+}
+
+function Cost({ cost }: { cost: SessionCost }) {
+  const c = costLines(cost)
+  return (
+    <section className="part">
+      <h2 className="part__label">
+        <span>Cost</span>
+        <time>{c.total}</time>
+      </h2>
+      <p className="cost__split">{c.parts.map((p) => `${p.label} ${p.tokens}`).join(' · ')}</p>
+      <ul className="plain cost">
+        {c.models.map((m) => (
+          <li key={m.name}>
+            <span className="cost__model mono">{m.name}</span>
+            <span className="cost__counts">
+              {m.input} in · {m.output} out · {m.cacheRead} cache read · {m.cacheWrite} cache write
+            </span>
+          </li>
+        ))}
+      </ul>
+      {c.dollars && <p className="part__note">{c.dollars}</p>}
+    </section>
   )
 }

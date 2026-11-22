@@ -1,4 +1,5 @@
 import type { Group, NeedKind, Row } from '../../server/src/types.ts'
+import type { SessionCost } from '../../server/src/cost.ts'
 import { clock } from './time.ts'
 
 export const GROUPS: Array<{ key: Group; label: string; blurb: string }> = [
@@ -53,4 +54,31 @@ export function place(row: Row): string {
 
 export function tally(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
+}
+
+// A count the way a person would say it: 999, 1.2k, 12k, 3.1M.
+function short(n: number): string {
+  if (n < 1000) return String(n)
+  const [div, unit] = n < 1_000_000 ? [1000, 'k'] : [1_000_000, 'M']
+  const v = n / div
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)}${unit}`
+}
+
+export function tokenCount(n: number): string {
+  return `${short(n)} ${n === 1 ? 'token' : 'tokens'}`
+}
+
+const sum = (u: SessionCost['main']): number => Object.values(u.models).reduce((a, m) => a + m.input + m.output + m.cacheRead + m.cacheWrite, 0)
+
+// What the detail shows about a session's cost. Dollars are worded only when there is a figure.
+export function costLines(cost: SessionCost) {
+  return {
+    total: tokenCount(cost.tokens),
+    dollars: cost.dollars === null ? null : `about $${cost.dollars.toFixed(2)} at list price${cost.pricedAsOf ? `, prices from ${cost.pricedAsOf}` : ''}`,
+    parts: [
+      { label: 'Session', tokens: tokenCount(sum(cost.main)) },
+      { label: 'Subagents', tokens: tokenCount(sum(cost.agents)) },
+    ],
+    models: Object.entries(cost.total.models).map(([name, m]) => ({ name, input: short(m.input), output: short(m.output), cacheRead: short(m.cacheRead), cacheWrite: short(m.cacheWrite) })),
+  }
 }

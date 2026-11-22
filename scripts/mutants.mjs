@@ -110,6 +110,8 @@ function tests() {
 fs.rmSync(work, { recursive: true, force: true })
 fs.mkdirSync(work, { recursive: true })
 fs.cpSync(path.join(root, 'server'), path.join(work, 'server'), { recursive: true })
+// The page's wording helpers are tested from server/test and are plain modules.
+fs.cpSync(path.join(root, 'web', 'src'), path.join(work, 'web', 'src'), { recursive: true })
 // The copy has no package.json of its own; without this Node would not treat .ts as modules.
 fs.writeFileSync(path.join(work, 'package.json'), '{ "type": "module" }\n')
 

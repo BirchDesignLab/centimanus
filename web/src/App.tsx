@@ -4,7 +4,7 @@ import { act, getDetail, getInbox } from './api.ts'
 import type { Action } from './api.ts'
 import { Sheet } from './Sheet.tsx'
 import { ago } from './time.ts'
-import { GROUPS, place, stateOf, tally } from './words.ts'
+import { GROUPS, place, stateOf, tally, tokenCount } from './words.ts'
 
 type Face = 'night' | 'day'
 type Alerts = 'off' | 'stops' | 'all'
@@ -335,6 +335,7 @@ function Line({ row, now, selected, onSelect }: { row: Row; now: number; selecte
         </span>
         <span className="caps line__where">
           {place(row)} · {stateOf(row)}
+          {row.tokens !== null && <span className="line__tokens"> · {tokenCount(row.tokens)}</span>}
         </span>
         {row.headline && <span className={cx('line__what', row.kind === 'permission' && waiting && 'mono')}>{row.headline}</span>}
         {row.ask && <span className="line__ask">{row.ask}</span>}
