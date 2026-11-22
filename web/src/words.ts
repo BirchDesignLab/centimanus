@@ -104,10 +104,11 @@ export function digestParts(c: Counts): DigestPart[] {
   return parts
 }
 
-// The closed strip: the served totals, then how many projects they came from. Empty when nothing happened.
+// The closed strip: the served totals, then how many projects they came from when it is more than
+// one. Empty when nothing happened.
 export function digestTotals(t: Counts & { projects: number }): DigestPart[] {
   const parts = digestParts(t)
-  if (parts.length && t.projects) parts.push({ kind: 'projects', text: tally(t.projects, 'project', 'projects') })
+  if (parts.length && t.projects > 1) parts.push({ kind: 'projects', text: tally(t.projects, 'project', 'projects') })
   return parts
 }
 

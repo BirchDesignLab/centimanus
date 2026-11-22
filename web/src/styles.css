@@ -286,9 +286,9 @@ pre {
   font-size: 14px;
 }
 
+/* Closed, the strip is one line: what does not fit is cut from the end, where the least pressing count sits. */
 .since__line {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 14px;
   margin: 0;
@@ -303,16 +303,17 @@ pre {
 }
 
 .since__what {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--soft);
 }
 
 .since__what > span + span::before {
   content: '\00b7';
-  margin-right: 8px;
+  margin: 0 8px;
   color: var(--muted);
 }
 
@@ -320,10 +321,28 @@ pre {
   color: var(--warm);
 }
 
+.since__when,
+.since__tools {
+  flex: none;
+}
+
 .since__tools {
   display: flex;
   gap: 14px;
   margin-left: auto;
+}
+
+/* At phone width the counts take a line of their own, whole. */
+@media (max-width: 560px) {
+  .since__line {
+    flex-wrap: wrap;
+  }
+
+  .since__line > .since__what {
+    order: 3;
+    flex-basis: 100%;
+    white-space: normal;
+  }
 }
 
 .since__btn,

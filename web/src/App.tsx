@@ -93,11 +93,21 @@ export function App() {
   // it comes back to the front, never on stream messages or the poll. In front is the test the alerts
   // use. Leaving after five seconds or more in front says it was looked at; a shorter glance does not.
   const posting = useRef<Promise<unknown>>(Promise.resolve())
+  // Counts the clears, so a digest asked for before one does not bring the strip back after it.
+  const clears = useRef(0)
   useEffect(() => {
     const front = (): boolean => !document.hidden && document.hasFocus()
     let since: number | null = null
     const fetchDigest = (): void => {
-      void posting.current.then(() => getSince()).then(setDigest, () => {})
+      const asked = clears.current
+      void posting.current
+        .then(() => getSince())
+        .then(
+          (d) => {
+            if (asked === clears.current) setDigest(d)
+          },
+          () => {},
+        )
     }
     const arrive = (): void => {
       if (since !== null || !front()) return
@@ -129,6 +139,7 @@ export function App() {
   }, [])
 
   const clearSince = useCallback((): void => {
+    clears.current += 1
     setDigest(null)
     posting.current = postLooked().catch(() => {})
   }, [])

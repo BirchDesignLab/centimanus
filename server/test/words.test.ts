@@ -67,7 +67,9 @@ test('digest words: the strip ends with the projects, and errors are marked as s
   const parts = digestTotals({ ...none, failures: 1, stops: 2, turnsEnded: 9, projects: 3 })
   assert.equal(digestText(parts), '1 error · 2 stops · 9 turns ended · 3 projects')
   assert.equal(parts[0]?.kind, 'error')
-  assert.equal(digestText(digestTotals({ ...none, started: 1, projects: 1 })), '1 session started · 1 project')
+  assert.equal(digestText(digestTotals({ ...none, started: 2, projects: 2 })), '2 sessions started · 2 projects')
+  // One project is not worth saying: the line under it names it.
+  assert.equal(digestText(digestTotals({ ...none, turnsEnded: 4, projects: 1 })), '4 turns ended')
 })
 
 test('digest words: a session says started and ended plainly', () => {
