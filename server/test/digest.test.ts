@@ -4,7 +4,7 @@ import { digest } from '../src/digest.ts'
 import type { DigestEvent } from '../src/digest.ts'
 import { Store } from '../src/store.ts'
 import type { HookEvent } from '../src/types.ts'
-import { PERMISSION_GRACE_MS } from '../src/view.ts'
+import { PERMISSION_GRACE_MS, QUEUED_GRACE_MS } from '../src/view.ts'
 
 const SINCE = 1000
 const NOW = 1_000_000
@@ -31,6 +31,17 @@ test('a finished turn counts once, and a Stop that leaves an agent running is no
   ])
   assert.equal(d.totals.turnsEnded, 1)
   assert.deepEqual(d.projects[0]?.sessions.map((s) => s.id), ['a'])
+})
+
+test('a turn ended counts only if the inbox would have held it: a queued prompt inside the grace clears it unseen', () => {
+  const queued = run([ev('a', 2000, done), ev('a', 2000 + QUEUED_GRACE_MS - 1, { hook_event_name: 'UserPromptSubmit', prompt: 'next' })])
+  assert.equal(queued.totals.turnsEnded, 0)
+  const held = run([ev('a', 2000, done), ev('a', 2000 + QUEUED_GRACE_MS, { hook_event_name: 'UserPromptSubmit', prompt: 'next' })])
+  assert.equal(held.totals.turnsEnded, 1)
+  const standing = run([ev('a', 2000, done)], { now: 2000 + QUEUED_GRACE_MS })
+  assert.equal(standing.totals.turnsEnded, 1)
+  const young = run([ev('a', 2000, done)], { now: 2000 + QUEUED_GRACE_MS - 1 })
+  assert.equal(young.totals.turnsEnded, 0)
 })
 
 test('a failed turn is a failure, not a turn ended', () => {
@@ -105,7 +116,7 @@ test('quiet sessions and projects are left out; the rest is totalled', () => {
   ])
   assert.deepEqual(d.projects.map((p) => p.project), ['lab'])
   assert.deepEqual(d.projects[0]?.sessions.map((s) => s.id), ['b', 'a'])
-  assert.deepEqual(d.totals, { failures: 1, stops: 0, turnsEnded: 2, started: 0, ended: 0, projects: 1, sessions: 2 })
+  assert.deepEqual(d.totals, { failures: 1, stops: 0, turnsEnded: 1, started: 0, ended: 0, projects: 1, sessions: 2 })
   assert.equal(d.until, NOW)
   assert.equal(d.since, SINCE)
 })

@@ -1,6 +1,6 @@
 import { reduce } from './reduce.ts'
 import type { Digest, DigestProject, DigestSession, HookEvent, Need, SessionState } from './types.ts'
-import { PERMISSION_GRACE_MS } from './view.ts'
+import { PERMISSION_GRACE_MS, QUEUED_GRACE_MS } from './view.ts'
 
 export interface DigestEvent {
   at: number
@@ -19,7 +19,7 @@ export interface DigestOptions {
 //
 // Each session's events are replayed through the reducer, and the needs it raises are counted: the
 // reducer is the one set of rules, so a question that arrives as two events counts once, and a Stop
-// that leaves an agent running is not a turn ended. A permission counts only if it stood.
+// that leaves an agent running is not a turn ended. A permission counts only if it stood, and a turn ended only if it was held as long as the inbox holds one.
 // `events` are the journal rows after `since`, oldest first. With no `since` the page has never been
 // looked at and the digest is empty.
 export function digest(events: readonly DigestEvent[], o: DigestOptions): Digest {
@@ -85,6 +85,13 @@ function replay(events: readonly DigestEvent[], now: number): { failures: number
   // A permission raised in the window, not yet known to have stood.
   let permission: { since: number; stood: boolean } | null = null
 
+  // A turn ended in the window, not yet known to have been held long enough to show.
+  let turn: { since: number } | null = null
+
+  const settleTurn = (at: number, ended: boolean): void => {
+    if (turn && (ended || at - turn.since >= QUEUED_GRACE_MS)) turnsEnded += 1
+    turn = null
+  }
   const settle = (at: number): void => {
     if (permission && (permission.stood || at - permission.since >= PERMISSION_GRACE_MS)) stops += 1
     permission = null
@@ -101,13 +108,16 @@ function replay(events: readonly DigestEvent[], now: number): { failures: number
       } else settle(e.at)
     }
 
+    if (turn && !(need && need.kind === 'turn_end' && need.since === turn.since)) settleTurn(e.at, state.ended)
+
     if (!need || need.since !== e.at || (before && before.since === e.at && before.kind === need.kind)) continue
-    if (need.kind === 'turn_end') turnsEnded += 1
+    if (need.kind === 'turn_end') turn = { since: need.since }
     else if (need.kind === 'failure') failures += 1
     else if (need.kind === 'question' || need.kind === 'plan') stops += 1
     else if (need.kind === 'permission') permission = { since: need.since, stood: need.provisional === false }
   }
   // Still standing: it stood if it has been there that long.
   if (permission) settle(now)
+  settleTurn(now, state?.ended ?? false)
   return { failures, stops, turnsEnded, ended: state?.ended ?? false }
 }

@@ -240,7 +240,7 @@ test('the digest is empty until the page has been looked at, then counts what ca
   await hook({ hook_event_name: 'UserPromptSubmit', session_id: 'dig1', cwd: 'C:\\src\\lab', prompt: 'Go' })
   clock += 1000
   await hook({ hook_event_name: 'Stop', session_id: 'dig1', cwd: 'C:\\src\\lab', last_assistant_message: 'Done.' })
-  clock += 1000
+  clock += 3000
   const d = JSON.parse((await request('GET', '/api/since')).text) as Digest
   assert.equal(d.since, looked.looked)
   assert.equal(d.totals.turnsEnded, 1)
