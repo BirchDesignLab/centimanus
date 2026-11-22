@@ -6,3 +6,5 @@ docs/private/
 sandbox/
 web/dist/
 *.log
+# Holds this machine's hook token.
+.claude/settings.local.json*

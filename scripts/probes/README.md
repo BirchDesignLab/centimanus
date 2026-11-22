@@ -38,6 +38,16 @@ A real inbox on its own port and journal, the hooks installed by `scripts/hooks.
 - Two made-up events posted under the id of the desktop session most recently on screen came back with that session's own title, a `claude://claude.ai/epitaxy/local_<id>` link, and "unseen" (it had last been on screen before the made-up stop). So a hook's `session_id` is the `cliSessionId` in the app's record.
 - Uninstall left the settings file as `{}`.
 
+## journal-peek.mjs
+
+Read only. Prints what the journal holds: counts per event, then the latest events one per line. `--keys` lists each event's payload fields; `--dump <event>` prints the latest payload of one event in full.
+
+First run, 11-21-26, against a real desktop session with hooks at project scope:
+
+- The open session picked the hooks up without a restart.
+- `PostToolBatch` arrived, with `session_id`, `transcript_path`, `cwd`, `scratchpad_dir`, `prompt_id`, `permission_mode`, `effort`, `hook_event_name`, `tool_calls`. The same fields the `claude -p` captures carry.
+- No other event had fired yet when this was written.
+
 ## What the desktop app's records hold
 
 Read by hand on 11-21-26, never written. One JSON file per session under `%APPDATA%\Claude\claude-code-sessions\<id>\<id>\local_<uuid>.json`, about 160 KB each. The fields the inbox uses:

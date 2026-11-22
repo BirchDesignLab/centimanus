@@ -34,6 +34,14 @@ npm run hooks -- install
 
 This adds one `http` hook per event to `~/.claude/settings.json`, keeps every hook already there, and saves a copy of the file as it was. Claude Code picks the change up in sessions that are already open. `npm run hooks -- status` says whether they are in place, `print` shows the block without writing it, and `uninstall` takes it out again.
 
+To connect one project only, point it at that project's own settings file:
+
+```
+npm run hooks -- install --file <project>/.claude/settings.local.json
+```
+
+That file holds this machine's hook token, so keep it out of git.
+
 What the hooks can and cannot do:
 
 - They post each event to `127.0.0.1` and nothing else. No command runs.
@@ -82,11 +90,13 @@ The engine that will run workflows over more than one vendor's command-line agen
 - `scripts/probes/end-to-end.mjs`: a real inbox, hooks installed by the real script into a throwaway project, one real run, and the desktop app's records matched by id.
 - The interface, by eye, in both faces and at phone width, against the demo.
 
+- One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch` arrived from the desktop app, and the row showed the sidebar's title. `scripts/probes/journal-peek.mjs` prints what arrived.
+
 `scripts/probes/README.md` has the findings.
 
 ## What was not
 
-- **No hook is installed at user scope yet, so the inbox has not seen one real desktop session.** The docs say the desktop app fires the same events. That is the first thing real use will show.
+- **No hook is installed at user scope yet, so the inbox has seen one desktop session, in this repo, and no other project.** From the desktop app only `PostToolBatch` has been seen so far. The docs say it fires the same events as the terminal.
 - A permission you approve for a long-running command looks the same as one still waiting until the command returns. No event marks the approval. The row is marked seen once the session has been on screen.
 - What a desktop session shows while the inbox is down. In `claude -p` it is one line on stderr at exit.
 - A workflow left running at `Stop`. The rule was written from the `shell` and `subagent` shapes that were seen.
