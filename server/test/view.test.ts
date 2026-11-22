@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { reduce } from '../src/reduce.ts'
 import type { DesktopInfo, HookEvent, SessionState } from '../src/types.ts'
 import type { SessionCost } from '../src/cost.ts'
-import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from '../src/view.ts'
+import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, RECENT_WINDOW_MS, toRow } from '../src/view.ts'
 import type { ViewContext } from '../src/view.ts'
 
 const T0 = 1_000_000
@@ -49,7 +49,7 @@ test('a finished turn is your move until it is seen', () => {
 
   const seen = reduce(s, { hook_event_name: 'Inbox.Seen', session_id: 'a' }, now)
   const after = toRow(seen, ctx(now + 1))
-  assert.equal(after?.group, 'quiet')
+  assert.equal(after?.group, 'recent')
   assert.equal(after?.seen, true)
 })
 
@@ -76,7 +76,7 @@ test('looking at the session in the desktop app counts as seeing it', () => {
   assert.equal(before?.link, 'claude://claude.ai/epitaxy/local_x')
 
   const after = toRow(s, ctx(since + 5000, { desktopKnown: true, desktop: () => info({ focusedAt: since + 1 }) }))
-  assert.equal(after?.group, 'quiet')
+  assert.equal(after?.group, 'recent')
 })
 
 test('a stopped agent stays listed after it is seen, marked as seen', () => {
@@ -100,6 +100,28 @@ test('a headless run never becomes the developer’s move', () => {
 
   const ended = session('h', prompt, stop, { hook_event_name: 'SessionEnd', reason: 'other' })
   assert.equal(toRow(ended, ctx(ended.lastEventAt + 100, known)), null)
+})
+
+test('a seen session stays under Recent for six hours, then goes quiet', () => {
+  const s = reduce(session('a', prompt, stop), { hook_event_name: 'Inbox.Seen', session_id: 'a' }, T0 + 5000)
+  const last = s.lastEventAt
+  assert.equal(toRow(s, ctx(last + RECENT_WINDOW_MS - 1))?.group, 'recent')
+  assert.equal(toRow(s, ctx(last + RECENT_WINDOW_MS))?.group, 'quiet')
+  // Idle with nothing to see counts the same way.
+  const idle = session('i', prompt, stop, { hook_event_name: 'SessionEnd', reason: 'other' })
+  const seenIdle = reduce(idle, { hook_event_name: 'Inbox.Seen', session_id: 'i' }, idle.lastEventAt + 1)
+  assert.equal(toRow(seenIdle, ctx(seenIdle.lastEventAt + 60_000))?.group, 'recent')
+  assert.equal(toRow(seenIdle, ctx(seenIdle.lastEventAt + RECENT_WINDOW_MS))?.group, 'quiet')
+})
+
+test('a session known only by its end, as when the app closes, is quiet and not recent', () => {
+  const closed = session('c', { hook_event_name: 'SessionEnd', reason: 'other' })
+  assert.equal(toRow(closed, ctx(closed.lastEventAt + 60_000))?.group, 'quiet')
+  // An old session the app closes again does not come back as recent.
+  const old = session('o', prompt, stop)
+  const later = reduce(old, { hook_event_name: 'SessionEnd', session_id: 'o', reason: 'other' }, old.lastEventAt + RECENT_WINDOW_MS + 1)
+  const seen = reduce(later, { hook_event_name: 'Inbox.Seen', session_id: 'o' }, later.lastEventAt + 1)
+  assert.equal(toRow(seen, ctx(later.lastEventAt + 60_000))?.group, 'quiet')
 })
 
 test('snoozed, archived and forgotten sessions leave the list', () => {
@@ -130,8 +152,8 @@ test('the inbox lists stopped agents first, then finished turns, then the rest',
   const seen = reduce(session('seen', prompt, stop), { hook_event_name: 'Inbox.Seen', session_id: 'seen' }, T0 + 5000)
 
   const inbox = buildInbox([seen, busy, finished, failed, blocked], ctx(T0 + 20_000), 7)
-  assert.deepEqual(inbox.rows.map((r) => `${r.group}:${r.id}`), ['needs:failed', 'needs:blocked', 'move:finished', 'working:busy', 'quiet:seen'])
-  assert.deepEqual(inbox.counts, { needs: 2, move: 1, working: 1, runs: 0, quiet: 1, unseen: 3 })
+  assert.deepEqual(inbox.rows.map((r) => `${r.group}:${r.id}`), ['needs:failed', 'needs:blocked', 'move:finished', 'working:busy', 'recent:seen'])
+  assert.deepEqual(inbox.counts, { needs: 2, move: 1, working: 1, runs: 0, recent: 1, quiet: 0, unseen: 3 })
   assert.equal(inbox.revision, 7)
 })
 

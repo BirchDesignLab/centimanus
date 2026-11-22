@@ -7,7 +7,8 @@ export const GROUPS: Array<{ key: Group; label: string; blurb: string }> = [
   { key: 'move', label: 'Your move', blurb: 'A turn ended and you have not looked at it since.' },
   { key: 'working', label: 'Working', blurb: 'Mid-turn. Nothing for you to do.' },
   { key: 'runs', label: 'Background runs', blurb: 'Headless runs nobody opened by hand.' },
-  { key: 'quiet', label: 'Quiet', blurb: 'Seen, snoozed or idle.' },
+  { key: 'recent', label: 'Recent', blurb: 'Nothing for you to do. Active in the last six hours.' },
+  { key: 'quiet', label: 'Quiet', blurb: 'Snoozed, or still for six hours or more.' },
 ]
 
 const NEED: Record<NeedKind, string> = {

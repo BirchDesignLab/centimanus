@@ -12,6 +12,10 @@ export const HEADLESS_GRACE_MS = 4000
 // three real captures. Hold "your move" longer than that, so the row does not flash and no alert fires.
 export const QUEUED_GRACE_MS = 2500
 export const QUIET_WINDOW_MS = 48 * 3600_000
+// A session that was active this recently is not put away with the old ones, seen or not. Active
+// means something was said, by the developer or the session: the desktop app closing ends every
+// open session at once (seen 11-22-26) and says nothing about any of them.
+export const RECENT_WINDOW_MS = 6 * 3600_000
 
 export interface ViewContext {
   now: number
@@ -22,7 +26,7 @@ export interface ViewContext {
   cost?: (transcriptPath: string | null) => SessionCost | null
 }
 
-const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'quiet']
+const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'recent', 'quiet']
 
 // Where a session sits in the inbox right now, or null when it has no place in it.
 //
@@ -30,7 +34,8 @@ const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'quiet']
 // move:    a turn ended and the developer has not looked since.
 // working: one of the developer's sessions, mid-turn.
 // runs:    a session nobody opened by hand (a headless run), mid-turn.
-// quiet:   everything else recent.
+// recent:  nothing to do, and its last event was within six hours.
+// quiet:   snoozed, or still for longer than that.
 export function toRow(s: SessionState, c: ViewContext): Row | null {
   if (s.forgottenAt) return null
   const d = c.desktop(s.id)
@@ -56,11 +61,13 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   const seen = need ? need.since <= Math.max(s.seenAt, d?.focusedAt ?? 0) : false
   const working = !s.ended && (s.status === 'working' || pending)
 
+  // When something was last said in it, by either side. Zero: nothing was, as far as the journal knows.
+  const said = Math.max(s.lastPromptAt, s.lastMessageAt)
   let group: Group
   if (need && !snoozed && need.kind !== 'turn_end') group = 'needs'
   else if (need && !snoozed && !seen) group = 'move'
   else if (working) group = firstClass ? 'working' : 'runs'
-  else if (firstClass && c.now - s.lastEventAt < QUIET_WINDOW_MS) group = 'quiet'
+  else if (firstClass && c.now - s.lastEventAt < QUIET_WINDOW_MS) group = !snoozed && said > 0 && c.now - said < RECENT_WINDOW_MS ? 'recent' : 'quiet'
   else return null
 
   const { project, branch } = projectOf(d?.cwd ?? s.cwd)
@@ -125,7 +132,7 @@ export function buildInbox(states: Iterable<SessionState>, c: ViewContext, revis
     if (row) rows.push(row)
   }
   rows.sort(compare)
-  const counts = { needs: 0, move: 0, working: 0, runs: 0, quiet: 0, unseen: 0 }
+  const counts = { needs: 0, move: 0, working: 0, runs: 0, recent: 0, quiet: 0, unseen: 0 }
   for (const r of rows) {
     counts[r.group] += 1
     if ((r.group === 'needs' && !r.seen) || r.group === 'move') counts.unseen += 1

@@ -383,13 +383,13 @@ function Line({ row, now, selected, onSelect }: { row: Row; now: number; selecte
     <li>
       <button
         type="button"
-        className={cx('line', `line--${row.group}`, row.kind && `line--${row.kind}`, selected && 'is-selected', (row.seen || row.group === 'quiet') && 'is-seen')}
+        className={cx('line', `line--${row.group}`, row.kind && `line--${row.kind}`, selected && 'is-selected', ((row.seen && row.group !== 'recent') || row.group === 'quiet') && 'is-seen')}
         aria-current={selected ? 'true' : undefined}
         onClick={() => onSelect(row.id)}
       >
         <span className="line__top">
           <span className="line__title">{row.title}</span>
-          <time className="line__age" title={waiting ? 'How long it has waited' : row.group === 'quiet' ? 'How long ago' : 'How long this turn has run'}>
+          <time className="line__age" title={waiting ? 'How long it has waited' : row.group === 'quiet' || row.group === 'recent' ? 'How long ago' : 'How long this turn has run'}>
             {ago(now - row.since)}
           </time>
         </span>

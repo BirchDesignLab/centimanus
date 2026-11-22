@@ -88,7 +88,7 @@ export interface DesktopInfo {
   link: string
 }
 
-export type Group = 'needs' | 'move' | 'working' | 'runs' | 'quiet'
+export type Group = 'needs' | 'move' | 'working' | 'runs' | 'recent' | 'quiet'
 
 export interface Row {
   id: string

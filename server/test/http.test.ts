@@ -123,7 +123,7 @@ test('a finished turn can be marked seen, snoozed and forgotten', async () => {
 
   assert.equal((await post('/api/sessions/aaa/seen', {})).status, 200)
   row = (await inbox()).rows[0]
-  assert.equal(row?.group, 'quiet')
+  assert.equal(row?.group, 'recent')
 
   assert.equal((await post('/api/sessions/aaa/unseen', {})).status, 200)
   assert.equal((await inbox()).rows[0]?.group, 'move')

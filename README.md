@@ -59,7 +59,8 @@ Every state comes from a hook event, never from reading what an agent wrote.
 | Your move | A turn ended and you have not looked since | `Stop` | Opening the row and leaving it, "Mark seen", the session coming on screen in the desktop app, your next prompt |
 | Working | Mid-turn | Your prompt; a background task reporting back; `Stop` with an agent or workflow still running | `Stop` |
 | Background runs | A session nobody opened by hand, mid-turn | The same, for a session the desktop app has no record of | Its end |
-| Quiet | Seen, snoozed or idle | | 48 hours without an event |
+| Recent | Seen or idle, with its last prompt or reply inside six hours. The app closing a session does not count | | Six hours with nothing said |
+| Quiet | Snoozed, or still for six hours or more | | 48 hours without an event |
 
 Within "Needs you" and "Your move" the longest wait is first, so a new arrival joins the end and the rows already there stay put.
 
