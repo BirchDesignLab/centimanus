@@ -12,6 +12,7 @@ type Alerts = 'off' | 'stops' | 'all'
 
 const FACES = ['night', 'day'] as const
 const ALERTS = ['off', 'stops', 'all'] as const
+const FOLDS = ['open', 'folded'] as const
 const ALERT_WORDS: Record<Alerts, string> = { off: 'Alerts off', stops: 'Alerts: stops', all: 'Alerts: all' }
 const ALERT_HELP: Record<Alerts, string> = {
   off: 'No desktop notifications. Click to be told when an agent is stopped and waiting on you.',
@@ -56,7 +57,15 @@ export function App() {
   const [now, setNow] = useState(() => Date.now())
   const [face, setFace] = useState<Face>(() => recall('inbox.face', FACES, 'night'))
   const [alerts, setAlerts] = useState<Alerts>(() => recall('inbox.alerts', ALERTS, 'off'))
-  const [folded, setFolded] = useState<Record<string, boolean>>(() => ({ runs: true, quiet: recall('inbox.quiet', ['open', 'folded'] as const, 'open') === 'folded' }))
+  // Every group folds to its heading and count, and the page remembers which. Background runs start folded.
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => {
+    const out: Record<string, boolean> = {}
+    for (const g of GROUPS) {
+      const before = g.key === 'quiet' ? recall('inbox.quiet', FOLDS, 'open') : g.key === 'runs' ? 'folded' : 'open'
+      out[g.key] = recall(`inbox.fold.${g.key}`, FOLDS, before) === 'folded'
+    }
+    return out
+  })
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -279,7 +288,7 @@ export function App() {
   const fold = (key: Group): void => {
     setFolded((f) => {
       const next = { ...f, [key]: !f[key] }
-      if (key === 'quiet') keep('inbox.quiet', next.quiet ? 'folded' : 'open')
+      keep(`inbox.fold.${key}`, next[key] ? 'folded' : 'open')
       return next
     })
   }
@@ -307,20 +316,13 @@ export function App() {
           {GROUPS.map((g) => {
             const list = rows.filter((r) => r.group === g.key)
             if (!list.length) return null
-            const canFold = g.key === 'runs' || g.key === 'quiet'
-            const isFolded = canFold && folded[g.key]
+            const isFolded = folded[g.key] === true
             return (
               <section key={g.key} className={cx('group', `group--${g.key}`)}>
                 <h2 className="group__head" title={g.blurb}>
-                  {canFold ? (
-                    <button type="button" onClick={() => fold(g.key)} aria-expanded={!isFolded}>
-                      {g.label} <span className="group__count">{list.length}</span> <span className="group__fold">{isFolded ? 'show' : 'hide'}</span>
-                    </button>
-                  ) : (
-                    <span>
-                      {g.label} <span className="group__count">{list.length}</span>
-                    </span>
-                  )}
+                  <button type="button" onClick={() => fold(g.key)} aria-expanded={!isFolded}>
+                    {g.label} <span className="group__count">{list.length}</span> <span className="group__fold">{isFolded ? 'show' : 'hide'}</span>
+                  </button>
                 </h2>
                 {!isFolded && (
                   <ul>
