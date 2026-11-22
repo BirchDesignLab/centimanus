@@ -95,6 +95,8 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 - One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch`, `Stop`, `UserPromptSubmit` and `SubagentStop` arrived from the desktop app, and the row showed the sidebar's title. Four real subagents were seen there too, and a turn that ended with them running stayed under "Working". The desktop app sends one `SubagentStop` of its own a few seconds after each turn, when it guesses your next prompt; the inbox journals it and ignores it. `scripts/probes/journal-peek.mjs` prints what arrived.
 
+- `scripts/probes/codex-probe.mjs`: what Codex keeps on disk and what one real `codex exec --json` emits. Shapes only. The inbox does not read Codex yet.
+
 `scripts/probes/README.md` has the findings.
 
 ## What was not

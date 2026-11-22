@@ -55,6 +55,25 @@ First run, 11-21-26, against a real desktop session with hooks at project scope:
 
 `--json <from> <to>` writes events as a test fixture, with the home folder as `~` and long strings clipped.
 
+## codex-probe.mjs
+
+Read only, except that `--run` starts one small `codex exec`. Prints shapes: event types, field names, the values of a few status-like columns. No prompt, reply or credential; `auth.json` is never opened. Run 11-22-26 against Codex CLI 0.170.0 with the Codex desktop app installed. Nothing in the inbox is built on this yet.
+
+**What Codex keeps under `~/.codex`, none of it documented as a format:**
+
+- `state_5.sqlite`, table `threads`: one row per session with `id`, `title`, `cwd`, `source` (`exec`, `vscode` for the desktop app, or a subagent), `model`, `reasoning_effort`, `tokens_used`, `archived`, `git_branch`, `updated_at_ms`, `rollout_path`. 37 rows here. This is the counterpart of the Claude desktop app's session records.
+- `state_5.sqlite`, table `thread_read_receipts`: `first_unread_turn` and `last_published_turn` per thread. Codex's own record of what has been looked at: 4 threads had an unread turn, 28 had none.
+- `thread_history_1.sqlite`: `thread_turns` with `status` (`completed` or `failed` seen), `started_at`, `completed_at`, `duration_ms`, `error_json`; `thread_items` with `item_type` (`userMessage`, `agentMessage`, `commandExecution`, `webSearch`, `reasoning`, `fileChange`).
+- `sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, one per session, appended as it runs. Lines that matter: `session_meta` (`cwd`, `source`, `originator`, `cli_version`, `git`); `turn_context` (`model`, `effort`, `approval_policy`, `sandbox_policy`); `event_msg/task_started`; `event_msg/task_complete` with `last_agent_message` and `duration_ms`; `token_usage_record` with usage for the turn and the thread.
+- **`event_msg/token_count` carries the account's limits on every turn:** `rate_limits.primary` and `.secondary`, each `used_percent`, `window_minutes`, `resets_at`, plus `plan_type`. So Codex's remaining quota can be read from disk, with no app-server.
+- `session_index.jsonl`: `id`, `thread_name`, `updated_at`.
+
+**One real `codex exec --json` run** (16.7 s, exit 0): `thread.started` with `thread_id`; `turn.started`; `item.started` and `item.completed` for a `command_execution` (`command`, `aggregated_output`, `exit_code`, `status`); `item.completed` for each `agent_message`; `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`). Raw events are in `sandbox/codex-probe/exec.jsonl`.
+
+**Also seen:** `notify` in `config.toml` is already taken by the Codex desktop app (its own program, argument `turn-ended`), so the inbox should not claim it. `codex exec` has a `--dangerously-bypass-hook-trust` flag, so Codex has hooks of its own; where they are set and what they send was not looked at.
+
+**Not seen:** a turn in progress (what `thread_turns.status` reads while one runs); a turn stopped on an approval; whether the databases can be read while Codex writes them under load (they opened read only here with Codex idle); the app-server.
+
 ## What the desktop app's records hold
 
 Read by hand on 11-21-26, never written. One JSON file per session under `%APPDATA%\Claude\claude-code-sessions\<id>\<id>\local_<uuid>.json`, about 160 KB each. The fields the inbox uses:
