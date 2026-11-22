@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+// Breaks one rule of the reducer at a time and checks that a test notices.
+//
+//   npm run mutants                 every mutant
+//   npm run mutants -- --list       name them
+//   npm run mutants -- --only <id>  one of them (a prefix will do)
+//
+// Each mutant is one find-and-replace in server/src/reduce.ts. The server is copied to
+// sandbox/mutants/work and changed there, so the real file is never touched. A mutant is killed
+// when the tests fail. One that survives is a rule no test holds, unless it carries an `accept`
+// saying why the change makes no difference. The gate is "no unexplained survivor", not a score.
+//
+// No dependency, in the manner of sdd-kit's mutants.mjs. A `find` must match exactly once; a
+// mutant that no longer matches is stale and fails the run, so the list keeps up with the code.
+
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const work = path.join(root, 'sandbox', 'mutants', 'work')
+const TARGET = 'server/src/reduce.ts'
+
+// id, the rule it breaks, find, replace. `accept` marks a survivor that is understood.
+const MUTANTS = [
+  // The developer's own marks
+  ['seen-mark', 'Marking a row seen records when', "if (name === 'Inbox.Seen') return { ...s, seenAt: at }", "if (name === 'Inbox.Seen') return { ...s, seenAt: 0 }"],
+  ['unseen-mark', 'Marking a row unseen clears it', "if (name === 'Inbox.Unseen') return { ...s, seenAt: 0 }", "if (name === 'Inbox.Unseen') return { ...s, seenAt: at }"],
+  ['snooze-until', 'A snooze lasts until the time given', "typeof e.until === 'number' ? e.until : 0", '0'],
+  ['forget-mark', 'Forgetting a row records it', 'return { ...s, forgottenAt: at }', 'return { ...s, forgottenAt: 0 }'],
+
+  // Bookkeeping on every event
+  ['guess-ignored', "The app's next-prompt guess changes nothing", "if (name === 'SubagentStop' && !text(e.agent_type)) return s", 'if (false) return s'],
+  ['event-unforgets', 'A new event brings a forgotten row back', 's.forgottenAt = 0', 'void 0'],
+  ['event-count', 'Every event is counted', 's.events += 1', 's.events += 0'],
+  ['cwd-first-wins', 'The first folder seen is kept', 'if (!s.cwd && text(e.cwd))', 'if (text(e.cwd))'],
+  ['transcript-main-only', "A subagent's transcript does not replace the session's", 'if (!agent && text(e.transcript_path))', 'if (text(e.transcript_path))'],
+  ['mode-main-only', "A subagent's permission mode does not replace the session's", 'if (!agent && text(e.permission_mode))', 'if (text(e.permission_mode))'],
+  ['title-kept', 'The title the prompt carries is kept', 'if (text(e.session_title)) s.title = text(e.session_title)', 'void 0'],
+
+  // Raising and settling a need
+  ['raise-keeps-since', 'The same need raised again keeps its first time', 'since: same ? old.since : at', 'since: at'],
+  ['raise-keeps-confirmed', 'A confirmed prompt raised again stays confirmed', 'if (same && old.provisional === false) need.provisional = false', 'void 0'],
+  ['settle-own-agent', "One agent's batch does not settle another agent's need", 'if (!n || n.agent !== agent) return', 'if (!n) return'],
+  ['settle-waits-only', 'Only a permission, question or plan is settled by a batch', "if (n.kind !== 'permission' && n.kind !== 'question' && n.kind !== 'plan') return", 'void 0'],
+  ['settle-same-tool', 'A result for another tool does not settle the need', 'if (tool && n.tool && n.tool !== tool) return', 'void 0'],
+  ['stir-main-only', "A subagent's work does not restart the turn", "if (agent || s.status === 'working') return", "if (s.status === 'working') return"],
+  ['stir-keeps-needs', 'Work after a stop does not clear a real need', "if (s.need && s.need.kind !== 'turn_end') return", 'void 0'],
+
+  // Prompts
+  ['prompt-main-only', "A subagent's prompt is not the developer's", "case 'UserPromptSubmit': {\n      if (agent) break", "case 'UserPromptSubmit': {"],
+  ['prompt-starts-work', 'A prompt puts the session to work', "s.status = 'working'\n      s.turnStartedAt = at", 's.turnStartedAt = at'],
+  ['prompt-clears-need', "A prompt clears the main thread's need", "if (s.need && s.need.agent === null) s.need = null\n      if (s.need) s.status = 'waiting'", "if (s.need) s.status = 'waiting'"],
+  ['prompt-keeps-agent-need', "A prompt leaves a subagent's need standing", "if (s.need && s.need.agent === null) s.need = null\n      if (s.need) s.status = 'waiting'", 'if (s.need && s.need.agent === null) s.need = null'],
+  ['wake-not-a-turn', 'A background task reporting back is not a turn of the developer', 'if (!isWake(prompt)) {', 'if (true) {'],
+  ['turn-count', 'Each prompt of the developer is a turn', 's.turns += 1', 's.turns += 0'],
+  ['model-kept', 'The model the session starts with is kept', 'if (text(e.model)) s.model = text(e.model)', 'void 0'],
+
+  // Tools that stop and wait
+  ['question-on-pretool', 'A question raises a need as the tool starts', "case 'PreToolUse': {\n      const tool = text(e.tool_name)\n      if (tool === 'AskUserQuestion') {", "case 'PreToolUse': {\n      const tool = text(e.tool_name)\n      if (false) {"],
+  ['pretool-stirs', 'Any other tool starting means the turn went on', '      } else stir()\n      break', '      }\n      break'],
+  ['question-on-request', 'A permission request for a question is a question', "case 'PermissionRequest': {\n      const tool = text(e.tool_name)\n      if (tool === 'AskUserQuestion') {", "case 'PermissionRequest': {\n      const tool = text(e.tool_name)\n      if (false) {"],
+  ['permission-provisional', 'A permission request starts unconfirmed', '{ tool, provisional: true }', '{ tool, provisional: false }'],
+  ['denied-settles', 'A refusal settles the need', "case 'PermissionDenied':\n      settle(text(e.tool_name) || undefined)", "case 'PermissionDenied':"],
+  ['result-settles', "A tool's result settles the need", "case 'PostToolUseFailure':\n      settle(text(e.tool_name) || undefined)\n      stir()", "case 'PostToolUseFailure':\n      stir()"],
+  ['result-stirs', "A tool's result means the turn went on", "case 'PostToolUseFailure':\n      settle(text(e.tool_name) || undefined)\n      stir()", "case 'PostToolUseFailure':\n      settle(text(e.tool_name) || undefined)"],
+  ['batch-settles', 'The batch coming back settles the need', "case 'PostToolBatch':\n      settle()\n      stir()", "case 'PostToolBatch':\n      stir()"],
+  ['batch-stirs', 'The batch coming back means the turn went on', "case 'PostToolBatch':\n      settle()\n      stir()", "case 'PostToolBatch':\n      settle()"],
+
+  // Notices
+  ['notice-confirms', "The vendor's notice confirms a waiting prompt", ')) n.provisional = false', ')) n.provisional = true'],
+  ['notice-raises', 'The notice alone raises a need', "else raise('permission', message || 'Waiting for your permission', message, { provisional: false })", 'else void 0'],
+  ['elicitation-raises', 'A connected tool asking for input raises a question', "if (type === 'elicitation_dialog' || type === 'elicitation_url_dialog') {", 'if (false) {'],
+  ['elicitation-clears', 'Its answer clears that question', "if (s.need && s.need.tool === 'elicitation') {", 'if (false) {'],
+  ['agent-needs-input', 'An agent needing input raises a question', "} else if (type === 'agent_needs_input') {", '} else if (false) {'],
+
+  // The end of a turn
+  ['stop-main-only', "A subagent's stop is not the turn's end", "case 'Stop': {\n      if (agent) break", "case 'Stop': {"],
+  ['stop-keeps-message', 'What the agent said last is kept', 's.lastMessage = message ? clip(message, 24000) : null', 's.lastMessage = null'],
+  ['agent-holds-turn', 'An agent or workflow left running keeps the turn going', "if (running.some((t) => t.type !== 'shell')) {", 'if (false) {'],
+  ['shell-holds-nothing', 'A shell left running does not hold the turn open', "if (running.some((t) => t.type !== 'shell')) {", 'if (running.length) {'],
+  ['closing-question', 'A closing question is shown as the ask', "if (tail.endsWith('?') && tail !== headline) need.ask = tail", 'void 0'],
+  ['failure-kind', 'A failed turn is a failure, not a finished turn', "kind: 'failure',", "kind: 'turn_end',"],
+  ['failure-main-only', "A subagent's failure is not the session's", "case 'StopFailure': {\n      if (agent) break", "case 'StopFailure': {"],
+
+  // Subagents and the end of a session
+  ['agent-start-counted', 'A subagent starting is counted', 's.subagents += 1', 's.subagents += 0'],
+  ['agent-stop-counted', 'A subagent stopping is taken off the count', 's.subagents = Math.max(0, s.subagents - 1)', 's.subagents = s.subagents'],
+  ['agent-count-floor', 'The count never goes below zero', 's.subagents = Math.max(0, s.subagents - 1)', 's.subagents = s.subagents - 1'],
+  ['end-marks-ended', 'A session ending is marked ended', 's.ended = true', 's.ended = false'],
+  ['end-drops-waits', 'Nobody is left to answer a stopped agent', "if (s.need && s.need.kind !== 'turn_end' && s.need.kind !== 'failure') s.need = null", 'void 0'],
+  ['end-keeps-last-word', 'What it said at the end still stands', "if (s.need && s.need.kind !== 'turn_end' && s.need.kind !== 'failure') s.need = null", 'if (s.need) s.need = null'],
+  ['end-goes-idle', 'A session that ends with nothing pending is idle', "if (!s.need) s.status = 'idle'", 'void 0'],
+].map(([id, rule, find, replace, accept]) => ({ id, rule, find, replace, accept }))
+
+const args = process.argv.slice(2)
+const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null
+
+if (args.includes('--list')) {
+  for (const m of MUTANTS) console.log(`${m.id.padEnd(26)} ${m.rule}${m.accept ? `  (accepted: ${m.accept})` : ''}`)
+  process.exit(0)
+}
+
+function tests() {
+  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--test', 'server/test/**/*.test.ts'], { cwd: work, encoding: 'utf8' })
+  return r.status === 0
+}
+
+fs.rmSync(work, { recursive: true, force: true })
+fs.mkdirSync(work, { recursive: true })
+fs.cpSync(path.join(root, 'server'), path.join(work, 'server'), { recursive: true })
+// The copy has no package.json of its own; without this Node would not treat .ts as modules.
+fs.writeFileSync(path.join(work, 'package.json'), '{ "type": "module" }\n')
+
+const file = path.join(work, TARGET)
+const source = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
+fs.writeFileSync(file, source)
+
+if (!tests()) {
+  console.error('The tests fail before any mutant is applied. Fix that first.')
+  process.exit(1)
+}
+
+const chosen = only ? MUTANTS.filter((m) => m.id.startsWith(only)) : MUTANTS
+const survived = []
+const accepted = []
+const stale = []
+let killed = 0
+
+for (const m of chosen) {
+  const count = source.split(m.find).length - 1
+  if (count !== 1) {
+    stale.push(m)
+    console.log(`stale     ${m.id}  (find matches ${count} times)`)
+    continue
+  }
+  fs.writeFileSync(file, source.replace(m.find, () => m.replace))
+  const pass = tests()
+  if (!pass) {
+    killed += 1
+    console.log(`killed    ${m.id}`)
+  } else if (m.accept) {
+    accepted.push(m)
+    console.log(`accepted  ${m.id}  (${m.accept})`)
+  } else {
+    survived.push(m)
+    console.log(`SURVIVED  ${m.id}  ${m.rule}`)
+  }
+}
+fs.writeFileSync(file, source)
+
+console.log(`\n${chosen.length} mutants: ${killed} killed, ${accepted.length} accepted, ${survived.length} survived, ${stale.length} stale`)
+if (survived.length) console.log(`No test holds: ${survived.map((m) => m.id).join(', ')}`)
+process.exit(survived.length || stale.length ? 1 : 0)

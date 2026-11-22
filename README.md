@@ -63,7 +63,7 @@ Every state comes from a hook event, never from reading what an agent wrote.
 
 Within "Needs you" and "Your move" the longest wait is first, so a new arrival joins the end and the rows already there stay put.
 
-A turn that ends stays under "Working" for a second and a half before it becomes "Your move". A prompt you queued in the desktop app is sent as the turn ends, and without the hold the row would flash and raise an alert for nothing.
+A turn that ends stays under "Working" for two and a half seconds before it becomes "Your move". A prompt you queued in the desktop app is sent as the turn ends, and without the hold the row would flash and raise an alert for nothing.
 
 A headless run (`claude -p`) that finishes is journaled and left out of the list: whoever launched it reads the result.
 
@@ -87,12 +87,13 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 ## What was checked, 11-21-26
 
-- `npm test`: 39 tests, four of them replays of real hook posts.
+- `npm test`: 51 tests, four of them replays of real hook posts.
+- `npm run mutants`: 53 mutants of the reducer, each breaking one rule in a copy of the server. All 53 are caught. The first run caught 36; the other 17 were rules no test held, and each now has one. The view's rules have no mutants yet.
 - `scripts/probes/hook-probe.mjs`: four real `claude -p` runs. Event order, fields, background tasks, subagents, a dead endpoint.
 - `scripts/probes/end-to-end.mjs`: a real inbox, hooks installed by the real script into a throwaway project, one real run, and the desktop app's records matched by id.
 - The interface, by eye, in both faces and at phone width, against the demo.
 
-- One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch`, `Stop`, `UserPromptSubmit` and `SubagentStop` arrived from the desktop app, and the row showed the sidebar's title. The desktop app sends one `SubagentStop` of its own a few seconds after each turn, when it guesses your next prompt; the inbox journals it and ignores it. `scripts/probes/journal-peek.mjs` prints what arrived.
+- One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch`, `Stop`, `UserPromptSubmit` and `SubagentStop` arrived from the desktop app, and the row showed the sidebar's title. Four real subagents were seen there too, and a turn that ended with them running stayed under "Working". The desktop app sends one `SubagentStop` of its own a few seconds after each turn, when it guesses your next prompt; the inbox journals it and ignores it. `scripts/probes/journal-peek.mjs` prints what arrived.
 
 `scripts/probes/README.md` has the findings.
 
@@ -100,7 +101,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 - **No hook is installed at user scope yet, so the inbox has seen one desktop session, in this repo, and no other project.** From the desktop app, permission, question, plan, notice and failure events have not been seen yet. The docs say it fires the same events as the terminal.
 - A permission you approve for a long-running command looks the same as one still waiting until the command returns. No event marks the approval. The row is marked seen once the session has been on screen.
-- The hold before "Your move" is sized from two queued prompts, which landed 360 and 314 ms after `Stop`. A slower one would still flash. The second came with the hold in place; the page was not watched at that moment, so that the row stayed put rests on the timing and the test.
+- The hold before "Your move" is sized from three queued prompts, which landed 360, 314 and 1,115 ms after `Stop`. A slower one would still flash. The last two came with a hold in place; the page was not watched at those moments, so that the row stayed put rests on the timing and the test.
 - What a desktop session shows while the inbox is down. In `claude -p` it is one line on stderr at exit.
 - A workflow left running at `Stop`. The rule was written from the `shell` and `subagent` shapes that were seen.
 - Questions, plans, notices and failed turns follow the documented fields. No real capture backs them yet.
@@ -119,6 +120,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 | `web/src/` | The interface: React, no other runtime dependency |
 | `scripts/hooks.mjs` | Install, uninstall, status |
 | `scripts/demo.mjs` | The made-up afternoon |
+| `scripts/mutants.mjs` | Breaks the reducer one rule at a time; every break must fail a test |
 | `scripts/probes/` | The checks, and what they found |
 
 The server has no dependencies beyond Node itself.

@@ -241,3 +241,92 @@ test('the first folder a session reports is its home', () => {
   const s = run(prompt, { hook_event_name: 'PostToolBatch', cwd: 'C:\\src\\lab\\packages\\x' })
   assert.equal(s.cwd, 'C:\\src\\lab')
 })
+
+// The rules below had no test until scripts/mutants.mjs broke each one and nothing failed.
+
+const stopped = { hook_event_name: 'Stop', last_assistant_message: 'Done.' }
+const request = { hook_event_name: 'PermissionRequest', ...bash }
+const confirmed = { hook_event_name: 'Notification', notification_type: 'permission_prompt' }
+
+test('every event is counted', () => {
+  assert.equal(run(prompt, stopped).events, 2)
+})
+
+test("a subagent's transcript, mode and prompt do not replace the session's", () => {
+  const s = run(
+    { ...prompt, transcript_path: 'main.jsonl', permission_mode: 'auto' },
+    { hook_event_name: 'PostToolBatch', agent_id: 'a1', transcript_path: 'agent.jsonl', permission_mode: 'plan' },
+    { hook_event_name: 'UserPromptSubmit', agent_id: 'a1', prompt: 'An inner prompt' },
+  )
+  assert.equal(s.transcriptPath, 'main.jsonl')
+  assert.equal(s.permissionMode, 'auto')
+  assert.equal(s.turns, 1)
+  assert.equal(s.lastPrompt, 'Ship the fix')
+})
+
+test('the model the session starts with is kept', () => {
+  assert.equal(run({ hook_event_name: 'SessionStart', model: 'claude-test' }).model, 'claude-test')
+})
+
+test('a confirmed prompt raised again stays confirmed', () => {
+  const s = run(prompt, request, confirmed, request)
+  assert.equal(s.need?.kind, 'permission')
+  assert.equal(s.need?.provisional, false)
+})
+
+test('a batch coming back does not clear a failed turn', () => {
+  const s = run(prompt, { hook_event_name: 'StopFailure', error: 'server_error' }, { hook_event_name: 'PostToolBatch' })
+  assert.equal(s.need?.kind, 'failure')
+  assert.equal(s.status, 'waiting')
+})
+
+test('a result for another tool does not settle a waiting permission', () => {
+  const s = run(prompt, request, { hook_event_name: 'PostToolUse', tool_name: 'Read' })
+  assert.equal(s.need?.kind, 'permission')
+})
+
+test('a refusal settles the permission it refused', () => {
+  const s = run(prompt, request, { hook_event_name: 'PermissionDenied', tool_name: 'Bash' })
+  assert.equal(s.need, null)
+  assert.equal(s.status, 'working')
+})
+
+test('a tool starting or finishing after a stop means the turn went on', () => {
+  for (const hook_event_name of ['PreToolUse', 'PostToolUse']) {
+    const s = run(prompt, stopped, { hook_event_name, tool_name: 'Bash' })
+    assert.equal(s.need, null, hook_event_name)
+    assert.equal(s.status, 'working', hook_event_name)
+  }
+})
+
+test('a connected tool asking for input is a question until it is answered', () => {
+  const asked = run(prompt, { hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: 'Pick a repo' })
+  assert.equal(asked.need?.kind, 'question')
+  assert.equal(asked.need?.tool, 'elicitation')
+  assert.equal(asked.need?.headline, 'Pick a repo')
+
+  const answered = run(prompt, { hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: 'Pick a repo' }, { hook_event_name: 'Notification', notification_type: 'elicitation_complete' })
+  assert.equal(answered.need, null)
+  assert.equal(answered.status, 'working')
+})
+
+test('an agent that needs input is a question', () => {
+  const s = run(prompt, { hook_event_name: 'Notification', notification_type: 'agent_needs_input', message: 'Which branch?' })
+  assert.equal(s.need?.kind, 'question')
+  assert.equal(s.need?.tool, 'agent')
+})
+
+test("a subagent's stop or failure is not the session's", () => {
+  const stop = run(prompt, { ...stopped, agent_id: 'a1' })
+  assert.equal(stop.need, null)
+  assert.equal(stop.status, 'working')
+
+  const failure = run(prompt, { hook_event_name: 'StopFailure', error: 'server_error', agent_id: 'a1' })
+  assert.equal(failure.need, null)
+  assert.equal(failure.status, 'working')
+})
+
+test('the count of running agents never goes below zero', () => {
+  const s = run(prompt, { hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'general-purpose' })
+  assert.equal(s.subagents, 0)
+})

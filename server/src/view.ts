@@ -7,9 +7,9 @@ import type { DesktopInfo, Detail, Group, Inbox, Row, SessionState, TrailItem } 
 export const PERMISSION_GRACE_MS = 6500
 // A headless run ends its session a moment after its last turn. Do not flash it as "your move".
 export const HEADLESS_GRACE_MS = 4000
-// A prompt queued in the desktop app is sent as the turn ends: 360 ms after Stop in the one real
-// capture. Hold "your move" a little longer than that, so the row does not flash and no alert fires.
-export const QUEUED_GRACE_MS = 1500
+// A prompt queued in the desktop app is sent as the turn ends: 314, 360 and 1115 ms after Stop in
+// three real captures. Hold "your move" longer than that, so the row does not flash and no alert fires.
+export const QUEUED_GRACE_MS = 2500
 export const QUIET_WINDOW_MS = 48 * 3600_000
 
 export interface ViewContext {

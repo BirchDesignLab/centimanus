@@ -49,7 +49,9 @@ First run, 11-21-26, against a real desktop session with hooks at project scope:
 - `Stop` and `UserPromptSubmit` followed, with the fields the `claude -p` runs showed. `UserPromptSubmit` carries `session_title`.
 - **A `SubagentStop` arrives three to four seconds after every `Stop`, with `agent_type` empty and no `SubagentStart` before it.** Its `last_assistant_message` is a guess at the developer's next prompt, and its `agent_transcript_path` names a file that does not exist. This is the desktop app's own helper, not a subagent of the session. The reducer ignores it (version 2); before that it took one off the count of running agents and brought a forgotten row back. The fixture is `server/test/fixtures/desktop-turn-end.json`.
 
-- **A prompt queued in the desktop app fires nothing when it is queued.** `UserPromptSubmit` came 360 ms after the turn's `Stop`, and 314 ms the second time, with nothing to mark it as queued, and the app skipped its next-prompt guess both turns. `--gaps` prints these. The view holds "Your move" for 1.5 s (`QUEUED_GRACE_MS`) so the row does not flash.
+- **A prompt queued in the desktop app fires nothing when it is queued.** `UserPromptSubmit` came 360 ms after the turn's `Stop`, then 314 ms and 1,115 ms, with nothing to mark it as queued, and the app skipped its next-prompt guess each time. `--gaps` prints these. The view holds "Your move" for 2.5 s (`QUEUED_GRACE_MS`) so the row does not flash.
+
+- **Real subagents in a desktop session, 11-22-26.** Four agents started with the Agent tool gave `SubagentStart` each, then `PostToolBatch` per batch carrying their `agent_id` and `agent_type`. The turn ended with all four running: `Stop` listed them in `background_tasks` as `type: "subagent"` with `id`, `status`, `description`, `agent_type`, the shape the `claude -p` run showed. The row stayed under "Working" with "4 agents".
 
 `--json <from> <to>` writes events as a test fixture, with the home folder as `~` and long strings clipped.
 
