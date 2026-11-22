@@ -3,7 +3,7 @@ import { clip, firstLine, lastLine } from './text.ts'
 import type { HookEvent, Need, NeedKind, SessionState } from './types.ts'
 
 // Bump when the rules below change: the store then replays its journal through them.
-export const REDUCER_VERSION = 2
+export const REDUCER_VERSION = 3
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 

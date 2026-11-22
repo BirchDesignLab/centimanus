@@ -330,3 +330,11 @@ test('the count of running agents never goes below zero', () => {
   const s = run(prompt, { hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'general-purpose' })
   assert.equal(s.subagents, 0)
 })
+
+// Seen in a real desktop session: four subagents handed back, each as a prompt nobody typed.
+test('a subagent handing back is not a turn of the developer', () => {
+  const s = run(prompt, stopped, { hook_event_name: 'UserPromptSubmit', prompt: '<agent-message from="a1b2c3">\n[Subagent hand-back] The report follows.\n</agent-message>' })
+  assert.equal(s.turns, 1)
+  assert.equal(s.lastPrompt, 'Ship the fix')
+  assert.equal(s.status, 'working')
+})

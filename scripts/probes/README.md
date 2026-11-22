@@ -53,6 +53,10 @@ First run, 11-21-26, against a real desktop session with hooks at project scope:
 
 - **Real subagents in a desktop session, 11-22-26.** Four agents started with the Agent tool gave `SubagentStart` each, then `PostToolBatch` per batch carrying their `agent_id` and `agent_type`. The turn ended with all four running: `Stop` listed them in `background_tasks` as `type: "subagent"` with `id`, `status`, `description`, `agent_type`, the shape the `claude -p` run showed. The row stayed under "Working" with "4 agents".
 
+- **A real workflow in a desktop session, 11-22-26** (the kit's `sdd-wave`, 14 agents). The turn ended with it running: `Stop` listed it in `background_tasks` as `type: "workflow"` with `id`, `status`, `description`, `name`. Each agent gave `SubagentStart`, `PostToolBatch` and `SubagentStop` with `agent_type: "workflow-subagent"`. When it finished, the session was woken by a `UserPromptSubmit` starting `<task-notification>`.
+- **Subagents handing back arrive as `UserPromptSubmit` starting `<agent-message from="...">`.** The wake test only matched a bare tag, so five of these were counted as the developer's prompts. Fixed in reducer version 3.
+- Workflow agents' transcripts are under `<session>/subagents/workflows/<run>/`, not beside the other subagents (found by the wave's own ruling, across 246 session folders).
+
 `--json <from> <to>` writes events as a test fixture, with the home folder as `~` and long strings clipped.
 
 ## codex-probe.mjs

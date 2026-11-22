@@ -86,9 +86,9 @@ The engine that will run workflows over more than one vendor's command-line agen
 - The API refuses requests from other sites.
 - Prompts and tool inputs are stored on this machine, in `data/`. Nothing is sent anywhere.
 
-## What was checked, 11-21-26
+## What was checked, 11-21-26 and 11-22-26
 
-- `npm test`: 61 tests, four of them replays of real hook posts.
+- `npm test`: 73 tests, four of them replays of real hook posts.
 - `npm run mutants`: 53 mutants of the reducer, each breaking one rule in a copy of the server. All 53 are caught. The first run caught 36; the other 17 were rules no test held, and each now has one. The view's rules have no mutants yet.
 - `server/src/usage.ts`: token totals per model from a transcript's text, a reply counted once from its last line. Held by two real, scrubbed transcripts (`server/test/fixtures/transcript-main.jsonl`, `transcript-agent.jsonl`) and made-up cases.
 - `scripts/probes/hook-probe.mjs`: four real `claude -p` runs. Event order, fields, background tasks, subagents, a dead endpoint.
@@ -96,7 +96,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 - The interface, by eye, in both faces and at phone width, against the demo.
 
 - One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch`, `Stop`, `UserPromptSubmit` and `SubagentStop` arrived from the desktop app, and the row showed the sidebar's title. Four real subagents were seen there too, and a turn that ended with them running stayed under "Working". The desktop app sends one `SubagentStop` of its own a few seconds after each turn, when it guesses your next prompt; the inbox journals it and ignores it. `scripts/probes/journal-peek.mjs` prints what arrived.
-
+- One real workflow in that session, 11-22-26: a turn that ended with it running listed it in `Stop`'s `background_tasks` as `type: "workflow"`, and its 14 agents reported as `workflow-subagent`. The row stayed under "Working". A subagent handing back arrives as a prompt nobody typed, starting `<agent-message from="...">`; the inbox had counted those as your turns and no longer does.
 - `server/src/cost.ts`, `prices.ts`: a session's tokens, read from its transcript and subagent files and served in the detail (`cost`) and each row (`tokens`). Held by the two real fixtures laid out as a session in a temp folder, and by the cache rule (unchanged file read once, grown file read again). Dollars follow a made-up price table in tests only. The page does not show any of it yet.
 - `scripts/probes/codex-probe.mjs`: what Codex keeps on disk and what one real `codex exec --json` emits. Shapes only. The inbox does not read Codex yet.
 
@@ -108,7 +108,8 @@ The engine that will run workflows over more than one vendor's command-line agen
 - A permission you approve for a long-running command looks the same as one still waiting until the command returns. No event marks the approval. The row is marked seen once the session has been on screen.
 - The hold before "Your move" is sized from three queued prompts, which landed 360, 314 and 1,115 ms after `Stop`. A slower one would still flash. The last two came with a hold in place; the page was not watched at those moments, so that the row stayed put rests on the timing and the test.
 - What a desktop session shows while the inbox is down. In `claude -p` it is one line on stderr at exit.
-- A workflow left running at `Stop`. The rule was written from the `shell` and `subagent` shapes that were seen.
+- Tokens from a workflow's agents. Their transcripts sit one folder deeper (`subagents/workflows/`), which the cost reader does not open yet, so a session that ran a workflow is undercounted.
+- Cost on a large live transcript. A growing file is read again in full on each request.
 - Questions, plans, notices and failed turns follow the documented fields. No real capture backs them yet.
 - The `claude://` link is the form the app hands out. Clicking it from a browser was not tried.
 - **Dollars.** `server/src/prices.ts` ships empty, so no dollar figure is computed or shown until the developer fills it from the vendor's price list. Tokens are counted, not priced. Tokens from a live session's transcript were not compared against the vendor's own usage page, and the subagent folder layout rests on the one session it was cut from.

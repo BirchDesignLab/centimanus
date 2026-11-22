@@ -60,7 +60,9 @@ export function describePlan(input: unknown): { headline: string; detail: string
 
 // A prompt the harness wrote, not the developer: a background task reporting back, a scheduled wake.
 export function isWake(prompt: string): boolean {
-  return /^\s*<[a-z][\w-]*>/i.test(prompt)
+  // With or without attributes: a subagent handing back arrives as <agent-message from="...">,
+  // a finished background task as <task-notification>. Both seen in a real desktop session.
+  return /^\s*<[a-z][\w-]*(\s[^>]*)?>/i.test(prompt)
 }
 
 // What woke the session, when the harness says so in a <summary>.
