@@ -1,0 +1,230 @@
+[
+  {
+    "at": 1795322458363,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 496,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "First use the Read tool to read note.txt. Then use the Bash tool to run exactly: mkdir made-by-probe . Then reply with one word: done."
+    }
+  },
+  {
+    "at": 1795322459228,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 515,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "C:\\src\\onetool\\sandbox\\hook-probe\\note.txt"
+      },
+      "tool_use_id": "toolu_01XcWYSxui8vsNmiZhy3zkhu"
+    }
+  },
+  {
+    "at": 1795322459275,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 689,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolUse",
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "C:\\src\\onetool\\sandbox\\hook-probe\\note.txt"
+      },
+      "tool_response": {
+        "type": "text",
+        "file": {
+          "filePath": "note.txt",
+          "content": "birch is the tree you could write on\n",
+          "numLines": 2,
+          "startLine": 1,
+          "totalLines": 2
+        }
+      },
+      "tool_use_id": "toolu_01XcWYSxui8vsNmiZhy3zkhu",
+      "duration_ms": 11
+    }
+  },
+  {
+    "at": 1795322459284,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 559,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolBatch",
+      "tool_calls": [
+        {
+          "tool_name": "Read",
+          "tool_input": {
+            "file_path": "note.txt"
+          },
+          "tool_use_id": "toolu_01XcWYSxui8vsNmiZhy3zkhu",
+          "tool_response": "1\tbirch is the tree you could write on\n2\t"
+        }
+      ]
+    }
+  },
+  {
+    "at": 1795322460097,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 532,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "mkdir made-by-probe",
+        "description": "Create directory made-by-probe"
+      },
+      "tool_use_id": "toolu_01EwdmTFBN3voEG6q7amN57f"
+    }
+  },
+  {
+    "at": 1795322460132,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 689,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PermissionRequest",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "mkdir made-by-probe",
+        "description": "Create directory made-by-probe"
+      },
+      "permission_suggestions": [
+        {
+          "type": "addDirectories",
+          "directories": [
+            "C:\\src\\onetool\\sandbox\\hook-probe"
+          ],
+          "destination": "session"
+        },
+        {
+          "type": "setMode",
+          "mode": "acceptEdits",
+          "destination": "session"
+        }
+      ]
+    }
+  },
+  {
+    "at": 1795322460140,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 838,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolBatch",
+      "tool_calls": [
+        {
+          "tool_name": "Bash",
+          "tool_input": {
+            "command": "mkdir made-by-probe",
+            "description": "Create directory made-by-probe"
+          },
+          "tool_use_id": "toolu_01EwdmTFBN3voEG6q7amN57f",
+          "tool_response": "mkdir in 'C:\\src\\onetool\\sandbox\\hook-probe\\made-by-probe' needs approval. The path is inside the working directories for this session ('C:\\src\\onetool\\sandbox\\hook-probe'), and Claude Code asks before a shell command creates, changes or removes files there."
+        }
+      ]
+    }
+  },
+  {
+    "at": 1795322462753,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 743,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "I read `note.txt`: it says \"birch is the tree you could write on.\"\n\nI did not create `made-by-probe`. The shell command needs your approval before it can create a directory in this session's working directory. I haven't retried it. If you approve it, I can run the `mkdir` again.",
+      "background_tasks": [],
+      "session_crons": []
+    }
+  },
+  {
+    "at": 1795322462780,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 333,
+    "body": {
+      "session_id": "ccf30acd-b71d-4f2e-9a95-6680c10e40a7",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\ccf30acd-b71d-4f2e-9a95-6680c10e40a7.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "e1ab69e2-b494-4329-b254-312f1b3888a2",
+      "hook_event_name": "SessionEnd",
+      "reason": "other"
+    }
+  }
+]

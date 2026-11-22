@@ -1,0 +1,38 @@
+import path from 'node:path'
+import { dataDir, hookUrl, port, ROOT, token } from './config.ts'
+import { DesktopIndex } from './desktop.ts'
+import { createApp } from './http.ts'
+import { Store } from './store.ts'
+
+const secret = token(true)
+if (!secret) throw new Error('could not create the hook token')
+
+const store = new Store(path.join(dataDir(), 'journal.db'))
+const desktop = new DesktopIndex()
+desktop.refresh()
+
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), log: (line) => console.error(line) })
+
+app.server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)
+  else console.error(err.message)
+  process.exit(1)
+})
+
+// 127.0.0.1 only: nothing off this machine can reach it.
+app.server.listen(port(), '127.0.0.1', () => {
+  const { events, sessions } = store.stats()
+  console.log(`inbox    http://127.0.0.1:${port()}/`)
+  console.log(`journal  ${path.join(dataDir(), 'journal.db')} (${events} events, ${sessions} sessions)`)
+  console.log(`desktop  ${desktop.known ? 'session records found: titles, links and "seen" are on' : 'no session records found: running on hooks alone'}`)
+  console.log(`hooks    ${hookUrl(secret).replace(secret, '<token>')}   (npm run hooks -- status)`)
+})
+
+const stop = (): void => {
+  void app.close().then(() => {
+    store.close()
+    process.exit(0)
+  })
+}
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)

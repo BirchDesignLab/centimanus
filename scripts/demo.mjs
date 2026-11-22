@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// A made-up afternoon, to look at the inbox without touching real sessions or settings.
+//
+//   npm run demo        then open http://127.0.0.1:7718/
+//
+// It runs its own inbox on its own port with a throwaway journal under sandbox/, fills it with
+// invented sessions in every state, and keeps one of them changing so the page can be seen to
+// update by itself. Nothing here reads Claude Code's settings or the desktop app's records.
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DesktopIndex } from '../server/src/desktop.ts'
+import { createApp } from '../server/src/http.ts'
+import { Store } from '../server/src/store.ts'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const port = Number(process.env.ONETOOL_DEMO_PORT ?? 7718)
+const dataDir = path.join(root, 'sandbox', 'demo-data')
+const token = 'demo-token-demo-token-demo-token'
+
+fs.rmSync(dataDir, { recursive: true, force: true })
+const store = new Store(path.join(dataDir, 'journal.db'))
+
+const MIN = 60_000
+const now = Date.now()
+// One event, some minutes ago.
+const at = (minutesAgo, session, cwd, event, more = {}) => store.ingest({ hook_event_name: event, session_id: session, cwd, permission_mode: 'default', ...more }, 'claude-code', now - minutesAgo * MIN)
+
+// --- an agent stopped on a permission prompt, four minutes and counting
+at(38, 'checkout', 'C:\\work\\harbor-site', 'UserPromptSubmit', { session_title: 'Checkout flow, wave 3', prompt: 'Run wave 3 of the checkout plan. Stop before anything leaves the machine.' })
+at(37, 'checkout', 'C:\\work\\harbor-site', 'SubagentStart', { agent_id: 'a1', agent_type: 'implementer' })
+at(9, 'checkout', 'C:\\work\\harbor-site', 'SubagentStop', { agent_id: 'a1', agent_type: 'implementer' })
+at(5, 'checkout', 'C:\\work\\harbor-site', 'PostToolBatch', { tool_calls: [{ tool_name: 'Bash' }, { tool_name: 'Read' }] })
+at(4, 'checkout', 'C:\\work\\harbor-site', 'PermissionRequest', {
+  tool_name: 'Bash',
+  tool_input: { command: 'git push origin release/checkout-3', description: 'Push the wave 3 branch so the reviewer can pull it' },
+})
+at(3.9, 'checkout', 'C:\\work\\harbor-site', 'Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' })
+
+// --- an agent stopped on a question
+at(26, 'limiter', 'C:\\work\\ledger-api', 'UserPromptSubmit', { session_title: 'Rate limiter rewrite', prompt: 'Replace the fixed-window limiter with a sliding one. Keep the public interface.' })
+at(11, 'limiter', 'C:\\work\\ledger-api', 'PreToolUse', {
+  tool_name: 'AskUserQuestion',
+  tool_input: {
+    questions: [
+      {
+        question: 'Which store should hold the counters?',
+        options: [
+          { label: 'Redis', description: 'Already deployed; one more key per client' },
+          { label: 'Postgres', description: 'No new moving part; slower under burst' },
+          { label: 'In memory', description: 'Fastest; resets on every deploy' },
+        ],
+      },
+    ],
+  },
+})
+
+// --- a plan waiting for approval, already looked at
+at(95, 'search', 'C:\\work\\atlas', 'UserPromptSubmit', { session_title: 'Search index migration', prompt: 'Plan the move from the nightly rebuild to incremental indexing. Plan only.' })
+at(81, 'search', 'C:\\work\\atlas', 'PreToolUse', {
+  tool_name: 'ExitPlanMode',
+  tool_input: { plan: '# Incremental indexing\n\n1. Add a change feed table and a trigger on documents.\n2. Run a consumer that reads the feed and updates the index.\n3. Run both paths for a week and compare.\n4. Switch the nightly rebuild off.' },
+})
+store.ingest({ hook_event_name: 'Inbox.Seen', session_id: 'search' }, 'inbox', now - 70 * MIN)
+
+// --- a turn that died on an error
+at(64, 'import', 'C:\\work\\atlas', 'UserPromptSubmit', { session_title: 'Nightly import job', prompt: 'Find out why the import skipped 412 rows last night.' })
+at(52, 'import', 'C:\\work\\atlas', 'StopFailure', { error: 'rate_limit', error_details: 'Usage limit reached. Resets at 6:00 PM.' })
+
+// --- two finished turns nobody has looked at: one ends on a question, one just reports
+at(31, 'docs', 'C:\\work\\field-notes', 'UserPromptSubmit', { session_title: 'Docs pass for the API', prompt: 'Go through the API reference and fix whatever no longer matches the code.' })
+at(7, 'docs', 'C:\\work\\field-notes', 'Stop', {
+  last_assistant_message:
+    'Fixed 14 pages; 3 need a decision from you.\n\n## What changed\n\n- **Pagination**: every list endpoint now documents `cursor`, not `page`.\n- **Errors**: the table of codes matches `errors.ts` again.\n- Removed the section on webhooks v1, which the code dropped in March.\n\n## What I left alone\n\n| Page | Why |\n|---|---|\n| Rate limits | The numbers in the code and in the contract disagree |\n| Auth | Two flows are documented; only one exists |\n| Changelog | Not mine to rewrite |\n\nShould the rate-limit page follow the code or the contract?',
+  background_tasks: [],
+})
+at(44, 'flaky', 'C:\\work\\ledger-api\\.claude\\worktrees\\flaky-auth-7c2e', 'UserPromptSubmit', { session_title: 'Flaky test hunt', prompt: 'auth.spec fails about one run in twenty. Find out why.' })
+at(23, 'flaky', 'C:\\work\\ledger-api\\.claude\\worktrees\\flaky-auth-7c2e', 'Stop', {
+  last_assistant_message: 'Found it. Two tests share one fake clock, so whichever runs second starts with the token already expired.\n\nThe fix is one line in `fixtures/clock.ts`: build the clock per test. 200 runs in a row now pass.',
+  background_tasks: [{ id: 'bg1', type: 'shell', status: 'running', description: 'npm run test:watch', command: 'npm run test:watch' }],
+})
+
+// --- working: one mid-turn with agents out, one waiting on a workflow it launched
+at(14, 'themes', 'C:\\work\\harbor-site', 'UserPromptSubmit', { session_title: 'Theme schools, stage 6', prompt: 'Build the three remaining theme schools from the stage 6 plan, one agent each.' })
+for (const id of ['t1', 't2', 't3']) at(13, 'themes', 'C:\\work\\harbor-site', 'SubagentStart', { agent_id: id, agent_type: 'builder' })
+at(1, 'themes', 'C:\\work\\harbor-site', 'PostToolBatch', { agent_id: 't2', tool_calls: [{ tool_name: 'Edit' }] })
+at(49, 'wave', 'C:\\work\\field-notes', 'UserPromptSubmit', { session_title: 'Wave controller', prompt: 'Launch wave 2 and report when it stops.' })
+at(48, 'wave', 'C:\\work\\field-notes', 'Stop', {
+  last_assistant_message: 'Wave 2 is running in the background: six tasks, gate after each. I will report when it stops or finishes.',
+  background_tasks: [{ id: 'wf1', type: 'workflow', status: 'running', description: 'wave 2: six tasks' }],
+})
+
+// --- quiet: seen, snoozed, ended
+at(190, 'release', 'C:\\work\\harbor-site', 'UserPromptSubmit', { session_title: 'Release notes for 4.2', prompt: 'Draft the release notes from the merged pull requests.' })
+at(171, 'release', 'C:\\work\\harbor-site', 'Stop', { last_assistant_message: 'Draft is in `docs/releases/4.2.md`: 9 changes, 2 fixes, 1 removal.' })
+store.ingest({ hook_event_name: 'Inbox.Seen', session_id: 'release' }, 'inbox', now - 160 * MIN)
+at(130, 'deps', 'C:\\work\\ledger-api', 'UserPromptSubmit', { session_title: 'Dependency review', prompt: 'List the dependencies with open advisories and say which are reachable.' })
+at(118, 'deps', 'C:\\work\\ledger-api', 'Stop', { last_assistant_message: 'Four advisories, one reachable: the multipart parser. Want me to open the upgrade as its own change?' })
+store.ingest({ hook_event_name: 'Inbox.Snooze', session_id: 'deps', until: now + 45 * MIN }, 'inbox', now - 100 * MIN)
+
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist') })
+app.server.listen(port, '127.0.0.1', () => {
+  console.log(`demo inbox  http://127.0.0.1:${port}/`)
+  console.log('one session ("Live example") changes every few seconds; the rest stand still')
+})
+
+// One session that keeps moving, through the real hook address, so the page is seen to update.
+const hook = (body) =>
+  fetch(`http://127.0.0.1:${port}/hook/${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session_id: 'live', cwd: 'C:\\work\\atlas', session_title: 'Live example', ...body }) }).catch(() => {})
+
+const steps = [
+  [0, { hook_event_name: 'UserPromptSubmit', prompt: 'Count the lines in every file and tell me the longest.' }],
+  [5, { hook_event_name: 'PostToolBatch', tool_calls: [{ tool_name: 'Glob' }] }],
+  [5, { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'wc -l src/**/*.ts | sort -n | tail -5', description: 'Count lines' } }],
+  [12, { hook_event_name: 'PostToolBatch', tool_calls: [{ tool_name: 'Bash' }] }],
+  [4, { hook_event_name: 'Stop', last_assistant_message: 'The longest is `src/reduce.ts` at 214 lines.', background_tasks: [] }],
+  [20, null],
+]
+
+async function live() {
+  for (;;) {
+    for (const [wait, body] of steps) {
+      await new Promise((r) => setTimeout(r, wait * 1000))
+      if (body) await hook(body)
+    }
+  }
+}
+void live()
+
+process.on('SIGINT', () => process.exit(0))
+process.on('SIGTERM', () => process.exit(0))

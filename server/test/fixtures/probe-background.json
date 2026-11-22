@@ -1,0 +1,187 @@
+[
+  {
+    "at": 1795322465476,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 524,
+    "body": {
+      "session_id": "3330f382-12db-4ea9-9711-27f457ea4b42",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "8fd158f2-2e64-47b5-ba51-f7cfdd5385be",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Use the Bash tool with run_in_background set to true to run exactly: node -e \"setTimeout(()=>{},15000)\" . Do not wait for it. Then reply with one word: started."
+    }
+  },
+  {
+    "at": 1795322466481,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 527,
+    "body": {
+      "session_id": "3330f382-12db-4ea9-9711-27f457ea4b42",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "8fd158f2-2e64-47b5-ba51-f7cfdd5385be",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "node -e \"setTimeout(()=>{},15000)\"",
+        "run_in_background": true
+      },
+      "tool_use_id": "toolu_01BtcABKJuJ3BbfMLXASpPPM"
+    }
+  },
+  {
+    "at": 1795322467860,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 681,
+    "body": {
+      "session_id": "3330f382-12db-4ea9-9711-27f457ea4b42",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "8fd158f2-2e64-47b5-ba51-f7cfdd5385be",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolUse",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "node -e \"setTimeout(()=>{},15000)\"",
+        "run_in_background": true
+      },
+      "tool_response": {
+        "stdout": "",
+        "stderr": "",
+        "interrupted": false,
+        "isImage": false,
+        "noOutputExpected": false,
+        "backgroundTaskId": "bg5e75ymc"
+      },
+      "tool_use_id": "toolu_01BtcABKJuJ3BbfMLXASpPPM",
+      "duration_ms": 1363
+    }
+  },
+  {
+    "at": 1795322467866,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 882,
+    "body": {
+      "session_id": "3330f382-12db-4ea9-9711-27f457ea4b42",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "8fd158f2-2e64-47b5-ba51-f7cfdd5385be",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolBatch",
+      "tool_calls": [
+        {
+          "tool_name": "Bash",
+          "tool_input": {
+            "command": "node -e \"setTimeout(()=>{},15000)\"",
+            "run_in_background": true
+          },
+          "tool_use_id": "toolu_01BtcABKJuJ3BbfMLXASpPPM",
+          "tool_response": "Command running in background with ID: bg5e75ymc. Output is being written to: ~\\AppData\\Local\\Temp\\claude\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42\\tasks\\bg5e75ymc.output. You will be notified when it completes. To check interim output, use Read on that file path."
+        }
+      ]
+    }
+  },
+  {
+    "at": 1795322468386,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 621,
+    "body": {
+      "session_id": "3330f382-12db-4ea9-9711-27f457ea4b42",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "8fd158f2-2e64-47b5-ba51-f7cfdd5385be",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "started",
+      "background_tasks": [
+        {
+          "id": "bg5e75ymc",
+          "type": "shell",
+          "status": "running",
+          "description": "node -e \"setTimeout(()=>{},15000)\"",
+          "command": "node -e \"setTimeout(()=>{},15000)\""
+        }
+      ],
+      "session_crons": []
+    }
+  },
+  {
+    "at": 1795322483057,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 800,
+    "body": {
+      "session_id": "3330f382-12db-4ea9-9711-27f457ea4b42",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "54699897-a539-4d88-aa29-71a1899dc5e9",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<task-notification>\n<task-id>bg5e75ymc</task-id>\n<tool-use-id>toolu_01BtcABKJuJ3BbfMLXASpPPM</tool-use-id>\n<output-file>~\\AppData\\Local\\Temp\\claude\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42\\tasks\\bg5e75ymc.output</output-file>\n<status>completed</status>\n<summary>Background command \"node -e \"setTimeout(()=&gt;{},15000)\"\" completed (exit code 0)</summary>\n</task-notification>"
+    }
+  },
+  {
+    "at": 1795322483928,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 579,
+    "body": {
+      "session_id": "3330f382-12db-4ea9-9711-27f457ea4b42",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "54699897-a539-4d88-aa29-71a1899dc5e9",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "The background command finished with exit code 0. It was the 15-second no-op timer, so there was nothing else to check.",
+      "background_tasks": [],
+      "session_crons": []
+    }
+  },
+  {
+    "at": 1795322483945,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 333,
+    "body": {
+      "session_id": "3330f382-12db-4ea9-9711-27f457ea4b42",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\3330f382-12db-4ea9-9711-27f457ea4b42.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "54699897-a539-4d88-aa29-71a1899dc5e9",
+      "hook_event_name": "SessionEnd",
+      "reason": "other"
+    }
+  }
+]

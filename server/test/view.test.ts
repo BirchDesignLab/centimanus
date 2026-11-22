@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { reduce } from '../src/reduce.ts'
+import type { DesktopInfo, HookEvent, SessionState } from '../src/types.ts'
+import { buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, toRow } from '../src/view.ts'
+import type { ViewContext } from '../src/view.ts'
+
+const T0 = 1_000_000
+
+function session(id: string, ...steps: Array<Partial<HookEvent> & { hook_event_name: string }>): SessionState {
+  let s: SessionState | undefined
+  let at = T0
+  for (const step of steps) s = reduce(s, { session_id: id, cwd: `C:\\src\\${id}`, ...step }, (at += 1000))
+  assert.ok(s)
+  return s
+}
+
+const info = (over: Partial<DesktopInfo> = {}): DesktopInfo => ({ localId: 'local_x', title: 'Portal Stage 6', cwd: 'C:\\src\\lab', focusedAt: 0, archived: false, link: 'claude://claude.ai/epitaxy/local_x', ...over })
+
+// Every session the developer's own, unless a test says otherwise.
+const ctx = (now: number, over: Partial<ViewContext> = {}): ViewContext => ({ now, desktop: () => null, desktopKnown: false, ...over })
+
+const prompt = { hook_event_name: 'UserPromptSubmit', prompt: 'Ship the fix' }
+const stop = { hook_event_name: 'Stop', last_assistant_message: 'Shipped.' }
+const ask = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'git push' } }
+
+test('a young permission request still counts as working', () => {
+  const s = session('a', prompt, ask)
+  const since = s.need?.since ?? 0
+  assert.equal(toRow(s, ctx(since + 1000))?.group, 'working')
+  assert.equal(toRow(s, ctx(since + PERMISSION_GRACE_MS))?.group, 'needs')
+})
+
+test("the vendor's own notice ends the wait at once", () => {
+  const s = session('a', prompt, ask, { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+  const row = toRow(s, ctx((s.need?.since ?? 0) + 2500))
+  assert.equal(row?.group, 'needs')
+  assert.equal(row?.kind, 'permission')
+  assert.equal(row?.headline, 'Run: git push')
+})
+
+test('a finished turn is your move until it is seen', () => {
+  const s = session('a', prompt, stop)
+  const now = s.lastEventAt + 60_000
+  const row = toRow(s, ctx(now))
+  assert.equal(row?.group, 'move')
+  assert.equal(row?.headline, 'Shipped.')
+
+  const seen = reduce(s, { hook_event_name: 'Inbox.Seen', session_id: 'a' }, now)
+  const after = toRow(seen, ctx(now + 1))
+  assert.equal(after?.group, 'quiet')
+  assert.equal(after?.seen, true)
+})
+
+test('looking at the session in the desktop app counts as seeing it', () => {
+  const s = session('a', prompt, stop)
+  const since = s.need?.since ?? 0
+  const before = toRow(s, ctx(since + 5000, { desktopKnown: true, desktop: () => info({ focusedAt: since - 1 }) }))
+  assert.equal(before?.group, 'move')
+  assert.equal(before?.title, 'Portal Stage 6')
+  assert.equal(before?.project, 'lab')
+  assert.equal(before?.link, 'claude://claude.ai/epitaxy/local_x')
+
+  const after = toRow(s, ctx(since + 5000, { desktopKnown: true, desktop: () => info({ focusedAt: since + 1 }) }))
+  assert.equal(after?.group, 'quiet')
+})
+
+test('a stopped agent stays listed after it is seen, marked as seen', () => {
+  const s = session('a', prompt, ask, { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+  const since = s.need?.since ?? 0
+  const row = toRow(s, ctx(since + 9000, { desktopKnown: true, desktop: () => info({ focusedAt: since + 100 }) }))
+  assert.equal(row?.group, 'needs')
+  assert.equal(row?.seen, true)
+})
+
+test('a headless run never becomes the developer’s move', () => {
+  const known = { desktopKnown: true, desktop: () => null }
+  const running = session('h', prompt)
+  assert.equal(toRow(running, ctx(running.lastEventAt + 1, known))?.group, 'runs')
+
+  const stopped = session('h', prompt, stop)
+  const since = stopped.need?.since ?? 0
+  assert.equal(toRow(stopped, ctx(since + 100, known))?.group, 'runs')
+  // Past the grace and still open: someone is sitting at a terminal.
+  assert.equal(toRow(stopped, ctx(since + HEADLESS_GRACE_MS, known))?.group, 'move')
+
+  const ended = session('h', prompt, stop, { hook_event_name: 'SessionEnd', reason: 'other' })
+  assert.equal(toRow(ended, ctx(ended.lastEventAt + 100, known)), null)
+})
+
+test('snoozed, archived and forgotten sessions leave the list', () => {
+  const s = session('a', prompt, stop)
+  const now = s.lastEventAt + 1000
+  const snoozed = reduce(s, { hook_event_name: 'Inbox.Snooze', session_id: 'a', until: now + 60_000 }, now)
+  assert.equal(toRow(snoozed, ctx(now + 1))?.group, 'quiet')
+  assert.equal(toRow(snoozed, ctx(now + 60_001))?.group, 'move')
+
+  assert.equal(toRow(s, ctx(now, { desktopKnown: true, desktop: () => info({ archived: true }) })), null)
+  assert.equal(toRow(reduce(s, { hook_event_name: 'Inbox.Forget', session_id: 'a' }, now), ctx(now + 1)), null)
+})
+
+test('a worktree is named by its project and branch', () => {
+  let s: SessionState | undefined
+  s = reduce(s, { hook_event_name: 'UserPromptSubmit', session_id: 'w', cwd: 'C:\\src\\lab\\.claude\\worktrees\\lab-page-8b63', prompt: 'Plan the page' }, T0)
+  const row = toRow(s, ctx(T0 + 1))
+  assert.equal(row?.project, 'lab')
+  assert.equal(row?.branch, 'lab-page-8b63')
+  assert.equal(row?.title, 'Plan the page')
+})
+
+test('the inbox lists stopped agents first, then finished turns, then the rest', () => {
+  const blocked = session('blocked', prompt, ask, { hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+  const failed = session('failed', prompt, { hook_event_name: 'StopFailure', error: 'server_error' }, { hook_event_name: 'Notification', notification_type: 'auth_success' })
+  const finished = session('finished', prompt, stop)
+  const busy = session('busy', prompt)
+  const seen = reduce(session('seen', prompt, stop), { hook_event_name: 'Inbox.Seen', session_id: 'seen' }, T0 + 5000)
+
+  const inbox = buildInbox([seen, busy, finished, failed, blocked], ctx(T0 + 20_000), 7)
+  assert.deepEqual(inbox.rows.map((r) => `${r.group}:${r.id}`), ['needs:failed', 'needs:blocked', 'move:finished', 'working:busy', 'quiet:seen'])
+  assert.deepEqual(inbox.counts, { needs: 2, move: 1, working: 1, runs: 0, quiet: 1, unseen: 3 })
+  assert.equal(inbox.revision, 7)
+})

@@ -1,0 +1,376 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Detail, Group, Inbox, Row } from '../../server/src/types.ts'
+import { act, getDetail, getInbox } from './api.ts'
+import type { Action } from './api.ts'
+import { Sheet } from './Sheet.tsx'
+import { ago } from './time.ts'
+import { GROUPS, place, stateOf, tally } from './words.ts'
+
+type Face = 'night' | 'day'
+type Alerts = 'off' | 'stops' | 'all'
+
+const FACES = ['night', 'day'] as const
+const ALERTS = ['off', 'stops', 'all'] as const
+const ALERT_WORDS: Record<Alerts, string> = { off: 'Alerts off', stops: 'Alerts: stops', all: 'Alerts: all' }
+const ALERT_HELP: Record<Alerts, string> = {
+  off: 'No desktop notifications. Click to be told when an agent is stopped and waiting on you.',
+  stops: 'A desktop notification when an agent is stopped and waiting on you. Click to add finished turns too.',
+  all: 'A desktop notification for stopped agents and for finished turns. Click to turn alerts off.',
+}
+
+function recall<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const v = localStorage.getItem(key)
+    return allowed.includes(v as T) ? (v as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function keep(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // a preference that does not stick is not worth an error
+  }
+}
+
+const cx = (...names: Array<string | false | null | undefined>): string => names.filter(Boolean).join(' ')
+
+const fromHash = (): string | null => /^#\/([\w-]+)$/.exec(location.hash)?.[1] ?? null
+
+// The tab icon: three ruled lines, and a dot when something is unseen (warm for a stopped agent).
+function icon(dot: 'stop' | 'move' | null): string {
+  const mark = dot ? `<circle cx='24' cy='8' r='5.5' fill='${dot === 'stop' ? '%23c9a675' : '%23a3bd8f'}' stroke='%231c1a17' stroke-width='1.5'/>` : ''
+  return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231c1a17'/%3E%3Cpath d='M9 10h14M9 16h14M9 22h8' stroke='%23a89f8f' stroke-width='2.4' stroke-linecap='round'/%3E${mark.replaceAll('<', '%3C').replaceAll('>', '%3E')}%3C/svg%3E`
+}
+
+export function App() {
+  const [inbox, setInbox] = useState<Inbox | null>(null)
+  const [lost, setLost] = useState(false)
+  const [selected, setSelected] = useState<string | null>(fromHash)
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [gone, setGone] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const [face, setFace] = useState<Face>(() => recall('inbox.face', FACES, 'night'))
+  const [alerts, setAlerts] = useState<Alerts>(() => recall('inbox.alerts', ALERTS, 'off'))
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => ({ runs: true, quiet: recall('inbox.quiet', ['open', 'folded'] as const, 'open') === 'folded' }))
+
+  const load = useCallback(async (): Promise<void> => {
+    try {
+      const next = await getInbox()
+      setInbox(next)
+      setLost(false)
+      setNow(Date.now())
+    } catch {
+      setLost(true)
+    }
+  }, [])
+
+  // The server says when something changed; a slow poll covers what only time changes.
+  useEffect(() => {
+    void load()
+    const source = new EventSource('/api/stream')
+    source.onmessage = () => void load()
+    source.onerror = () => setLost(true)
+    const poll = setInterval(() => void load(), 10_000)
+    const tick = setInterval(() => setNow(Date.now()), 5000)
+    const onShow = (): void => {
+      if (!document.hidden) void load()
+    }
+    document.addEventListener('visibilitychange', onShow)
+    return () => {
+      source.close()
+      clearInterval(poll)
+      clearInterval(tick)
+      document.removeEventListener('visibilitychange', onShow)
+    }
+  }, [load])
+
+  useEffect(() => {
+    const onHash = (): void => setSelected(fromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  const select = useCallback((id: string | null): void => {
+    if (id) location.hash = `/${id}`
+    else if (location.hash) history.pushState(null, '', location.pathname + location.search)
+    setSelected(id)
+  }, [])
+
+  const rows = useMemo(() => inbox?.rows ?? [], [inbox])
+  const rowsNow = useRef<Row[]>(rows)
+  rowsNow.current = rows
+  const current = useMemo(() => rows.find((r) => r.id === selected) ?? null, [rows, selected])
+
+  // The opened session, refreshed whenever anything changes.
+  const revision = inbox?.revision
+  useEffect(() => {
+    if (!selected) {
+      setDetail(null)
+      setGone(false)
+      return
+    }
+    setDetail((d) => (d && d.row.id === selected ? d : null))
+    const abort = new AbortController()
+    getDetail(selected, abort.signal)
+      .then((d) => {
+        setDetail(d)
+        setGone(d === null)
+      })
+      .catch(() => {})
+    return () => abort.abort()
+  }, [selected, revision])
+
+  // A finished turn counts as seen once it has been opened and left. Marking it while it is
+  // still open would move the row out from under the reader.
+  const opened = useRef<{ id: string; at: number } | null>(null)
+  useEffect(() => {
+    const before = opened.current
+    if (before && before.id !== selected && Date.now() - before.at > 1500) {
+      const row = rowsNow.current.find((r) => r.id === before.id)
+      if (row && row.group === 'move') void act(before.id, 'seen').then(load).catch(() => {})
+    }
+    opened.current = selected ? (before && before.id === selected ? before : { id: selected, at: Date.now() }) : null
+  }, [selected, load])
+
+  const doAct = useCallback(
+    (id: string, action: Action, body?: Record<string, unknown>): void => {
+      void act(id, action, body)
+        .then(load)
+        .catch(() => setLost(true))
+      if (action === 'forget') select(null)
+    },
+    [load, select],
+  )
+
+  useEffect(() => {
+    document.documentElement.dataset.face = face
+    keep('inbox.face', face)
+  }, [face])
+
+  // The tab says how many are unseen, so the count shows while the page is behind other windows.
+  const unseen = inbox?.counts.unseen ?? 0
+  const stops = rows.filter((r) => r.group === 'needs' && !r.seen).length
+  useEffect(() => {
+    document.title = unseen ? `(${unseen}) Inbox` : 'Inbox'
+    const link = document.getElementById('icon')
+    if (link instanceof HTMLLinkElement) link.href = icon(stops ? 'stop' : unseen ? 'move' : null)
+  }, [unseen, stops])
+
+  // Desktop notifications, for what arrives while this page is not in front. Never for what was
+  // already here when the page opened.
+  const told = useRef<Set<string> | null>(null)
+  useEffect(() => {
+    if (!inbox) return
+    const fresh = inbox.rows.filter((r) => !r.seen && (r.group === 'needs' || (alerts === 'all' && r.group === 'move')))
+    const first = told.current === null
+    const known = told.current ?? new Set<string>()
+    told.current = known
+    for (const r of fresh) {
+      const key = `${r.id}:${r.since}`
+      if (known.has(key)) continue
+      known.add(key)
+      if (first || alerts === 'off' || typeof Notification === 'undefined' || Notification.permission !== 'granted') continue
+      if (!document.hidden && document.hasFocus()) continue
+      const note = new Notification(r.title, { body: `${place(r)}: ${r.headline}`, tag: r.id })
+      note.onclick = () => {
+        window.focus()
+        select(r.id)
+        note.close()
+      }
+    }
+  }, [inbox, alerts, select])
+
+  const cycleAlerts = useCallback(async (): Promise<void> => {
+    const next = ALERTS[(ALERTS.indexOf(alerts) + 1) % ALERTS.length] ?? 'off'
+    if (next !== 'off' && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+      const answer = await Notification.requestPermission()
+      if (answer !== 'granted') return
+    }
+    setAlerts(next)
+    keep('inbox.alerts', next)
+  }, [alerts])
+
+  const shown = useMemo(() => rows.filter((r) => !folded[r.group]), [rows, folded])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target
+      if (target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
+      const at = shown.findIndex((r) => r.id === selected)
+      if (e.key === 'j' || e.key === 'ArrowDown') {
+        e.preventDefault()
+        select(shown[Math.min(shown.length - 1, at + 1)]?.id ?? null)
+      } else if (e.key === 'k' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        select(shown[Math.max(0, at - 1)]?.id ?? null)
+      } else if (e.key === 'Escape') select(null)
+      else if (!current) return
+      else if (e.key === 'e') doAct(current.id, current.seen ? 'unseen' : 'seen')
+      else if (e.key === 's') doAct(current.id, 'snooze', { minutes: current.snoozeUntil ? 0 : 60 })
+      else if (e.key === 'o' && current.link) {
+        doAct(current.id, 'seen')
+        location.assign(current.link)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [shown, selected, current, select, doAct])
+
+  const fold = (key: Group): void => {
+    setFolded((f) => {
+      const next = { ...f, [key]: !f[key] }
+      if (key === 'quiet') keep('inbox.quiet', next.quiet ? 'folded' : 'open')
+      return next
+    })
+  }
+
+  return (
+    <div className={cx('app', selected && 'has-selection')}>
+      <header className="masthead">
+        <div className="masthead__name">Inbox</div>
+        <Tally inbox={inbox} stops={stops} />
+        <div className="masthead__tools">
+          {lost && <span className="lost">Not reaching the inbox</span>}
+          <button type="button" className="btn btn--bare" onClick={() => void cycleAlerts()} title={ALERT_HELP[alerts]}>
+            {ALERT_WORDS[alerts]}
+          </button>
+          <button type="button" className="btn btn--bare" onClick={() => setFace(face === 'night' ? 'day' : 'night')} title="Switch between the night and day faces">
+            {face === 'night' ? 'Day face' : 'Night face'}
+          </button>
+        </div>
+      </header>
+
+      <main className="desk">
+        <nav className="ledger" aria-label="Sessions">
+          {inbox && rows.length === 0 && <p className="ledger__blank">No session has reported yet.</p>}
+          {GROUPS.map((g) => {
+            const list = rows.filter((r) => r.group === g.key)
+            if (!list.length) return null
+            const canFold = g.key === 'runs' || g.key === 'quiet'
+            const isFolded = canFold && folded[g.key]
+            return (
+              <section key={g.key} className={cx('group', `group--${g.key}`)}>
+                <h2 className="group__head" title={g.blurb}>
+                  {canFold ? (
+                    <button type="button" onClick={() => fold(g.key)} aria-expanded={!isFolded}>
+                      {g.label} <span className="group__count">{list.length}</span> <span className="group__fold">{isFolded ? 'show' : 'hide'}</span>
+                    </button>
+                  ) : (
+                    <span>
+                      {g.label} <span className="group__count">{list.length}</span>
+                    </span>
+                  )}
+                </h2>
+                {!isFolded && (
+                  <ul>
+                    {list.map((r) => (
+                      <Line key={r.id} row={r} now={now} selected={r.id === selected} onSelect={select} />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )
+          })}
+        </nav>
+
+        <div className="reading">
+          {detail ? (
+            <Sheet detail={detail} now={now} onAct={(action, body) => doAct(detail.row.id, action, body)} onBack={() => select(null)} />
+          ) : selected ? (
+            <p className="reading__note">{gone ? 'That session is no longer in the journal.' : 'Opening.'}</p>
+          ) : (
+            <Rest inbox={inbox} />
+          )}
+        </div>
+      </main>
+    </div>
+  )
+}
+
+function Tally({ inbox, stops }: { inbox: Inbox | null; stops: number }) {
+  if (!inbox) return <p className="tally" />
+  const c = inbox.counts
+  if (!stops && !c.move) {
+    return (
+      <p className="tally tally--clear" aria-live="polite">
+        Nothing needs you.{c.working ? ` ${tally(c.working, 'session is', 'sessions are')} working.` : ''}
+      </p>
+    )
+  }
+  return (
+    <p className="tally" aria-live="polite">
+      {stops > 0 && (
+        <span className="tally__stop">
+          <b>{stops}</b> {stops === 1 ? 'needs' : 'need'} you
+        </span>
+      )}
+      {c.move > 0 && (
+        <span className="tally__move">
+          <b>{c.move}</b> your move
+        </span>
+      )}
+      {c.working > 0 && <span>{c.working} working</span>}
+    </p>
+  )
+}
+
+function Line({ row, now, selected, onSelect }: { row: Row; now: number; selected: boolean; onSelect: (id: string) => void }) {
+  const waiting = row.group === 'needs' || row.group === 'move'
+  return (
+    <li>
+      <button
+        type="button"
+        className={cx('line', `line--${row.group}`, row.kind && `line--${row.kind}`, selected && 'is-selected', (row.seen || row.group === 'quiet') && 'is-seen')}
+        aria-current={selected ? 'true' : undefined}
+        onClick={() => onSelect(row.id)}
+      >
+        <span className="line__top">
+          <span className="line__title">{row.title}</span>
+          <time className="line__age" title={waiting ? 'How long it has waited' : row.group === 'quiet' ? 'How long ago' : 'How long this turn has run'}>
+            {ago(now - row.since)}
+          </time>
+        </span>
+        <span className="caps line__where">
+          {place(row)} · {stateOf(row)}
+        </span>
+        {row.headline && <span className={cx('line__what', row.kind === 'permission' && waiting && 'mono')}>{row.headline}</span>}
+        {row.ask && <span className="line__ask">{row.ask}</span>}
+      </button>
+    </li>
+  )
+}
+
+// What the right-hand side shows when nothing is open: how to read the list, or how to start.
+function Rest({ inbox }: { inbox: Inbox | null }) {
+  if (!inbox) return <p className="reading__note">Opening.</p>
+  if (inbox.rows.length === 0) {
+    return (
+      <div className="rest">
+        <h1>Nothing is reporting yet</h1>
+        <p>This page lists what needs you across every Claude Code session on this machine. Sessions report through Claude Code hooks, which are added once:</p>
+        <pre>npm run hooks -- install</pre>
+        <p>Then carry on as usual. A session appears here the next time it does anything.</p>
+      </div>
+    )
+  }
+  return (
+    <div className="rest">
+      <h1>How to read this</h1>
+      <dl>
+        {GROUPS.map((g) => (
+          <div key={g.key}>
+            <dt className="caps">{g.label}</dt>
+            <dd>{g.blurb}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="rest__keys caps">
+        <kbd>j</kbd> <kbd>k</kbd> move · <kbd>o</kbd> open in Claude · <kbd>e</kbd> seen · <kbd>s</kbd> snooze · <kbd>esc</kbd> close
+      </p>
+      {!inbox.desktopKnown && <p className="rest__note">The desktop app's session records were not found, so titles, links back and the automatic "seen" are off.</p>}
+    </div>
+  )
+}

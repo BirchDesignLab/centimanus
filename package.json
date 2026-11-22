@@ -1,0 +1,27 @@
+{
+  "name": "onetool",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "One screen for what needs you across every running agent session. The name is a placeholder.",
+  "workspaces": [
+    "web"
+  ],
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/src/main.ts",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/src/main.ts",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "test": "node --disable-warning=ExperimentalWarning --test \"server/test/**/*.test.ts\"",
+    "typecheck": "tsc -p server && npm run typecheck -w web",
+    "hooks": "node scripts/hooks.mjs",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/demo.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  }
+}

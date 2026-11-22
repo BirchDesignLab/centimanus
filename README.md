@@ -1,0 +1,115 @@
+# onetool
+
+One screen for what needs you across every running agent session. The name is a placeholder.
+
+This is the first piece of a larger tool: the inbox. Sessions report through Claude Code's own hooks. The page lists which agents are stopped waiting on you, whose turn has ended, and who is still working. Each row is one click from its evidence (the command it wants to run, the question it asked, what it said when it stopped) and one more from the session itself.
+
+Nothing changes in how the sessions are run. The inbox only watches.
+
+## Run it
+
+Needs Node 24.
+
+```
+npm install
+npm run build
+npm start
+```
+
+Then open http://127.0.0.1:7717/.
+
+To look at it without connecting anything:
+
+```
+npm run demo
+```
+
+That serves a made-up afternoon at http://127.0.0.1:7718/, with one session that keeps changing.
+
+## Connect it
+
+```
+npm run hooks -- install
+```
+
+This adds one `http` hook per event to `~/.claude/settings.json`, keeps every hook already there, and saves a copy of the file as it was. Claude Code picks the change up in sessions that are already open. `npm run hooks -- status` says whether they are in place, `print` shows the block without writing it, and `uninstall` takes it out again.
+
+What the hooks can and cannot do:
+
+- They post each event to `127.0.0.1` and nothing else. No command runs.
+- The inbox answers every post with an empty 200, which Claude Code reads as "no opinion". So the hooks cannot allow or refuse a tool call, answer a prompt, or keep a turn going.
+- If the inbox is not running, the post fails at once and Claude Code carries on. Events sent meanwhile are lost; nothing else is.
+- Nothing fires per tool call except for the two tools that stop and wait for you.
+
+## How it decides
+
+Every state comes from a hook event, never from reading what an agent wrote.
+
+| Group | Means | Raised by | Cleared by |
+|---|---|---|---|
+| Needs you | An agent is stopped until you act | `PermissionRequest` that lasts 6.5 s or is confirmed by the `permission_prompt` notice; `AskUserQuestion`; `ExitPlanMode`; `StopFailure` | The batch coming back, the question's answer, your next prompt, the session ending |
+| Your move | A turn ended and you have not looked since | `Stop` | Opening the row and leaving it, "Mark seen", the session coming on screen in the desktop app, your next prompt |
+| Working | Mid-turn | Your prompt; a background task reporting back; `Stop` with an agent or workflow still running | `Stop` |
+| Background runs | A session nobody opened by hand, mid-turn | The same, for a session the desktop app has no record of | Its end |
+| Quiet | Seen, snoozed or idle | | 48 hours without an event |
+
+Within "Needs you" and "Your move" the longest wait is first, so a new arrival joins the end and the rows already there stay put.
+
+A headless run (`claude -p`) that finishes is journaled and left out of the list: whoever launched it reads the result.
+
+## What it reads
+
+1. **Hook events.** Documented and supported by Claude Code. The whole feed.
+2. **The desktop app's session records**, read only, for three things the hooks do not carry: the title you see in the sidebar, a link that opens the session in the app, and when the session was last on screen (which is how a row becomes "seen" without touching the inbox). Nothing documents that format. If it changes or is missing, the inbox runs on hooks alone.
+
+## Where things are kept
+
+`data/journal.db` (SQLite, not committed) holds every event as it arrived, clipped of tool output, for 30 days. Session state is a cache over that journal: change the rules in `server/src/reduce.ts`, bump `REDUCER_VERSION`, and the next start replays the journal through them.
+
+The engine that will run workflows over more than one vendor's command-line agent writes to the same journal, under its own `source`.
+
+## Safety
+
+- Listens on `127.0.0.1` only, and refuses any request whose `Host` is not that address.
+- The hook address carries a random token, so a web page cannot post made-up events.
+- The API refuses requests from other sites.
+- Prompts and tool inputs are stored on this machine, in `data/`. Nothing is sent anywhere.
+
+## What was checked, 11-21-26
+
+- `npm test`: 37 tests, three of them replays of real hook posts.
+- `scripts/probes/hook-probe.mjs`: four real `claude -p` runs. Event order, fields, background tasks, subagents, a dead endpoint.
+- `scripts/probes/end-to-end.mjs`: a real inbox, hooks installed by the real script into a throwaway project, one real run, and the desktop app's records matched by id.
+- The interface, by eye, in both faces and at phone width, against the demo.
+
+`scripts/probes/README.md` has the findings.
+
+## What was not
+
+- **No hook is installed at user scope yet, so the inbox has not seen one real desktop session.** The docs say the desktop app fires the same events. That is the first thing real use will show.
+- A permission you approve for a long-running command looks the same as one still waiting until the command returns. No event marks the approval. The row is marked seen once the session has been on screen.
+- What a desktop session shows while the inbox is down. In `claude -p` it is one line on stderr at exit.
+- A workflow left running at `Stop`. The rule was written from the `shell` and `subagent` shapes that were seen.
+- Questions, plans, notices and failed turns follow the documented fields. No real capture backs them yet.
+- The `claude://` link is the form the app hands out. Clicking it from a browser was not tried.
+- macOS and Linux. The paths for the desktop records there are guesses.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `server/src/reduce.ts` | The rules: one session's state after one more event |
+| `server/src/view.ts` | Where a session sits in the inbox right now |
+| `server/src/store.ts` | The journal |
+| `server/src/desktop.ts` | The desktop app's records, read only |
+| `server/src/http.ts` | The hook address, the API, the page |
+| `web/src/` | The interface: React, no other runtime dependency |
+| `scripts/hooks.mjs` | Install, uninstall, status |
+| `scripts/demo.mjs` | The made-up afternoon |
+| `scripts/probes/` | The checks, and what they found |
+
+The server has no dependencies beyond Node itself.
+
+## The look
+
+Birch Design Lab's palette and typefaces: bark-black and bark-white, leather and forest, moss for the one accent, Marcellus for labels and Spectral for reading. Hairlines, not boxes. A night face by default and a day face.

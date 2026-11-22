@@ -1,0 +1,60 @@
+# Probes
+
+Checks made against the real thing before and after building the inbox. Each is a script that can be run again. Raw output lands under `sandbox/` (not committed: it holds local paths). The three hook captures the tests replay are copied to `server/test/fixtures/`.
+
+Run 11-21-26 on Windows 11 with Claude Code 2.1.311 (terminal) and 2.1.328 (inside the desktop app, 6.28899.2).
+
+## hook-probe.mjs
+
+`claude -p` on Haiku in a throwaway project whose own settings point every hook, as `type: "http"`, at a listener in the script. Four runs, about $0.006 at list prices in total.
+
+| Run | What it does | Hook posts, in order |
+|---|---|---|
+| permission | Reads a file, then asks to `mkdir` with nobody to approve | UserPromptSubmit, PreToolUse, PostToolUse, PostToolBatch, PreToolUse, PermissionRequest, PostToolBatch, Stop, SessionEnd |
+| background | Starts a 15 second command in the background and ends its turn | UserPromptSubmit, PreToolUse, PostToolUse, PostToolBatch, Stop, then 15 s later UserPromptSubmit, Stop, SessionEnd |
+| subagent | Starts one subagent | UserPromptSubmit, PreToolUse, SubagentStart, PostToolUse, PostToolBatch, Stop, (the subagent's own PreToolUse, PostToolUse, PostToolBatch), SubagentStop, UserPromptSubmit, Stop, SessionEnd |
+| down | Same hooks, listener shut | none arrive |
+
+What that settled:
+
+- **HTTP hooks work and cost nothing to notice.** Each post is the event's JSON, 300 to 1,700 bytes here, answered in about a millisecond.
+- **Every event carries** `session_id`, `transcript_path`, `cwd`, `prompt_id` and, on most, `permission_mode` and `effort`.
+- **A permission request with no answer** is followed at once by `PostToolBatch`, whose `tool_calls[].tool_response` holds the refusal. No `PermissionDenied` and no `PostToolUseFailure` arrived. `PermissionRequest` has `tool_name`, `tool_input` and `permission_suggestions`, and no `tool_use_id`.
+- **`Stop` says what is still running.** `background_tasks` is a list of `{ id, type, status: "running", description }`, with `type: "shell"` (plus `command`) for a background command and `type: "subagent"` (plus `agent_type`) for an agent. It also has `last_assistant_message`, `stop_hook_active` and `session_crons`.
+- **A background task reports back as a prompt.** When it finishes, `UserPromptSubmit` fires with a prompt that starts `<task-notification>` and holds a `<summary>`. The developer typed nothing. Then the turn runs and `Stop` fires again with an empty `background_tasks`.
+- **The Agent tool starts its subagent in the background** in this version (`tool_response.status: "async_launched"`), so the main thread's `Stop` arrives while the subagent is still working.
+- **A subagent's events carry `agent_id` and `agent_type`.** The main thread's do not. `SubagentStop` adds `agent_transcript_path` and its own `last_assistant_message`.
+- **`PostToolBatch` carries every call's output** as text, so it can be large. The inbox reads only the tool names and keeps none of the output.
+- **A dead endpoint is quiet.** With the listener shut the run finished normally in 2 seconds. The only trace was one line on stderr at exit: `SessionEnd hook [...] failed: connect ECONNREFUSED`. Nothing about hooks appeared in the `stream-json` output.
+- **`claude -p` fires no `Notification`.** Those belong to sessions with someone at them.
+
+## end-to-end.mjs
+
+A real inbox on its own port and journal, the hooks installed by `scripts/hooks.mjs` into a throwaway project's settings file, one real Haiku turn, then the desktop app's records.
+
+- The inbox was up in 600 ms and indexed the desktop app's session records (about 410 files) in 286 ms.
+- Claude Code accepted the installed block, matchers and all. With the real, narrower set of hooks the same permission run posted 6 events: UserPromptSubmit, PostToolBatch, PermissionRequest, PostToolBatch, Stop, SessionEnd.
+- The run ended as a session nobody opened by hand, so it was journaled and left out of the list.
+- Two made-up events posted under the id of the desktop session most recently on screen came back with that session's own title, a `claude://claude.ai/epitaxy/local_<id>` link, and "unseen" (it had last been on screen before the made-up stop). So a hook's `session_id` is the `cliSessionId` in the app's record.
+- Uninstall left the settings file as `{}`.
+
+## What the desktop app's records hold
+
+Read by hand on 11-21-26, never written. One JSON file per session under `%APPDATA%\Claude\claude-code-sessions\<id>\<id>\local_<uuid>.json`, about 160 KB each. The fields the inbox uses:
+
+| Field | Use |
+|---|---|
+| `sessionId` (`local_<uuid>`) | The link back: `claude://claude.ai/epitaxy/<sessionId>`, the form the app itself hands out |
+| `cliSessionId`, `priorCliSessionIds` | Joins the record to a hook's `session_id` |
+| `title`, `cwd`, `isArchived` | What the developer sees in the sidebar |
+| `lastFocusedAt` | When the session was last on screen. Three sessions shown side by side carried the same value to the second, and a session opened two minutes after it finished showed a value two minutes after its `lastTurnEdgeAt` |
+
+Nothing documents this format. The inbox treats any surprise in it as "nothing known".
+
+## Not probed
+
+- A real session in the desktop app. The docs say the same hook events fire there, and that `permission_prompt` arrives about six seconds into an unanswered prompt. Neither was seen here, because no hook has been installed at user scope yet.
+- `Notification`, `StopFailure`, `AskUserQuestion` and `ExitPlanMode` payloads. The reducer follows the documented fields; no real capture backs them.
+- A workflow left running at `Stop`. Only `shell` and `subagent` were seen as `type`.
+- What the desktop app shows in a session while the inbox is down.
+- Opening the `claude://` link from a browser.

@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { after, before, test } from 'node:test'
+import { DesktopIndex } from '../src/desktop.ts'
+import { createApp } from '../src/http.ts'
+import type { App } from '../src/http.ts'
+import { Store } from '../src/store.ts'
+import type { Detail, Inbox } from '../src/types.ts'
+
+const TOKEN = 'test-token-0123456789abcdefghij'
+let app: App
+let port = 0
+let webRoot = ''
+let clock = 1_000_000
+
+interface Reply {
+  status: number
+  headers: http.IncomingHttpHeaders
+  text: string
+}
+
+// Raw requests: fetch will not let a test set Host or Sec-Fetch-Site.
+function request(method: string, pathname: string, o: { headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: pathname, headers: o.headers }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (c: Buffer) => chunks.push(c))
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }))
+    })
+    req.on('error', reject)
+    req.end(o.body)
+  })
+}
+
+const post = (pathname: string, body: unknown, headers: Record<string, string> = {}): Promise<Reply> =>
+  request('POST', pathname, { body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } })
+
+const hook = (body: unknown): Promise<Reply> => post(`/hook/${TOKEN}`, body)
+
+async function inbox(): Promise<Inbox> {
+  return JSON.parse((await request('GET', '/api/inbox')).text) as Inbox
+}
+
+before(async () => {
+  webRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-web-'))
+  fs.mkdirSync(path.join(webRoot, 'assets'))
+  fs.writeFileSync(path.join(webRoot, 'index.html'), '<!doctype html><title>inbox</title>')
+  fs.writeFileSync(path.join(webRoot, 'assets', 'app.js'), 'console.log(1)')
+  fs.writeFileSync(path.join(path.dirname(webRoot), 'inbox-secret.txt'), 'not for serving')
+  app = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => clock })
+  await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve))
+  port = (app.server.address() as AddressInfo).port
+})
+
+after(async () => {
+  await app.close()
+  fs.rmSync(webRoot, { recursive: true, force: true })
+  fs.rmSync(path.join(path.dirname(webRoot), 'inbox-secret.txt'), { force: true })
+})
+
+test('a hook post is journaled and answered with an empty 200', async () => {
+  const reply = await hook({ hook_event_name: 'UserPromptSubmit', session_id: 'aaa', cwd: 'C:\\src\\lab', prompt: 'Ship the fix' })
+  assert.equal(reply.status, 200)
+  assert.equal(reply.text, '')
+  const rows = (await inbox()).rows
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0]?.group, 'working')
+  assert.equal(rows[0]?.title, 'Ship the fix')
+  assert.equal(rows[0]?.project, 'lab')
+})
+
+test('junk still gets an empty 200 and changes nothing', async () => {
+  const before = (await inbox()).rows.length
+  for (const body of ['not json', '[]', '{}', JSON.stringify({ hook_event_name: 'Stop' }), JSON.stringify({ hook_event_name: 'Inbox.Seen', session_id: 'aaa' })]) {
+    const reply = await hook(body)
+    assert.equal(reply.status, 200)
+    assert.equal(reply.text, '')
+  }
+  const rows = (await inbox()).rows
+  assert.equal(rows.length, before)
+  assert.equal(rows[0]?.seen, false)
+  const health = JSON.parse((await request('GET', '/api/health')).text) as { dropped: number }
+  assert.equal(health.dropped, 5)
+})
+
+test('the hook address needs its token', async () => {
+  assert.equal((await post('/hook/wrong', { hook_event_name: 'Stop', session_id: 'zzz' })).status, 403)
+  assert.equal((await request('GET', `/hook/${TOKEN}`)).status, 405)
+})
+
+test('only this machine, by its own address', async () => {
+  assert.equal((await request('GET', '/api/inbox', { headers: { host: 'evil.example' } })).status, 403)
+  assert.equal((await request('GET', '/', { headers: { host: `evil.example:${port}` } })).status, 403)
+  assert.equal((await request('GET', '/api/inbox', { headers: { host: `localhost:${port}` } })).status, 200)
+})
+
+test('another site cannot read or act', async () => {
+  assert.equal((await request('GET', '/api/inbox', { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+  assert.equal((await request('GET', '/api/inbox', { headers: { origin: 'https://evil.example' } })).status, 403)
+  assert.equal((await post('/api/sessions/aaa/seen', {}, { origin: 'https://evil.example' })).status, 403)
+  // A plain form post from a page cannot carry JSON.
+  assert.equal((await request('POST', '/api/sessions/aaa/seen', { body: '{}', headers: { 'content-type': 'text/plain' } })).status, 415)
+})
+
+test('a finished turn can be marked seen, snoozed and forgotten', async () => {
+  clock += 5000
+  await hook({ hook_event_name: 'Stop', session_id: 'aaa', last_assistant_message: 'Shipped.\n\nWant the changelog too?' })
+  clock += 10_000
+  let row = (await inbox()).rows[0]
+  assert.equal(row?.group, 'move')
+  assert.equal(row?.headline, 'Shipped.')
+  assert.equal(row?.ask, 'Want the changelog too?')
+
+  const detail = JSON.parse((await request('GET', '/api/sessions/aaa')).text) as Detail
+  assert.equal(detail.lastPrompt, 'Ship the fix')
+  assert.equal(detail.lastMessage, 'Shipped.\n\nWant the changelog too?')
+  assert.deepEqual(detail.trail.map((t) => t.event), ['Stop', 'UserPromptSubmit'])
+  assert.equal(detail.trail[1]?.summary, 'You: Ship the fix')
+
+  assert.equal((await post('/api/sessions/aaa/seen', {})).status, 200)
+  row = (await inbox()).rows[0]
+  assert.equal(row?.group, 'quiet')
+
+  assert.equal((await post('/api/sessions/aaa/unseen', {})).status, 200)
+  assert.equal((await inbox()).rows[0]?.group, 'move')
+
+  assert.equal((await post('/api/sessions/aaa/snooze', { minutes: 30 })).status, 200)
+  row = (await inbox()).rows[0]
+  assert.equal(row?.group, 'quiet')
+  assert.equal(row?.snoozeUntil, clock + 30 * 60_000)
+  clock += 31 * 60_000
+  assert.equal((await inbox()).rows[0]?.group, 'move')
+
+  assert.equal((await post('/api/sessions/aaa/forget', {})).status, 200)
+  assert.equal((await inbox()).rows.length, 0)
+  assert.equal((await request('GET', '/api/sessions/aaa')).status, 200)
+  assert.equal((await request('GET', '/api/sessions/nope')).status, 404)
+  assert.equal((await post('/api/sessions/nope/seen', {})).status, 404)
+})
+
+test('an open inbox hears about every change', async () => {
+  const seen: string[] = []
+  const req = http.get({ host: '127.0.0.1', port, path: '/api/stream' })
+  const res = await new Promise<http.IncomingMessage>((resolve) => req.on('response', resolve))
+  assert.equal(res.headers['content-type'], 'text/event-stream')
+  res.setEncoding('utf8')
+  const next = (): Promise<string> => new Promise((resolve) => res.once('data', (d: string) => resolve(d)))
+  seen.push(await next())
+  const pending = next()
+  await hook({ hook_event_name: 'UserPromptSubmit', session_id: 'bbb', cwd: 'C:\\src\\other', prompt: 'Hello' })
+  seen.push(await pending)
+  req.destroy()
+  assert.match(seen[0] ?? '', /^retry: 2000\ndata: \d+\n\n$/)
+  assert.match(seen[1] ?? '', /^data: \d+\n\n$/)
+  const first = Number(/data: (\d+)/.exec(seen[0] ?? '')?.[1])
+  const second = Number(/data: (\d+)/.exec(seen[1] ?? '')?.[1])
+  assert.equal(second, first + 1)
+})
+
+test('the interface is served, and nothing beside it', async () => {
+  const home = await request('GET', '/')
+  assert.equal(home.status, 200)
+  assert.match(home.headers['content-type'] ?? '', /^text\/html/)
+  assert.equal(home.headers['cache-control'], 'no-cache')
+  assert.match(String(home.headers['content-security-policy']), /default-src 'self'/)
+
+  const asset = await request('GET', '/assets/app.js')
+  assert.equal(asset.text, 'console.log(1)')
+  assert.match(asset.headers['cache-control'] ?? '', /immutable/)
+
+  // An address inside the app falls back to the app.
+  assert.match((await request('GET', '/session/abc')).text, /<title>inbox<\/title>/)
+  assert.equal((await request('GET', '/assets/missing.js')).status, 404)
+  // A file that sits right beside the interface's folder, asked for every way a path can climb.
+  for (const climb of ['/%2e%2e/inbox-secret.txt', '/..%2finbox-secret.txt', '/..%5cinbox-secret.txt', '/assets/..%2f..%2finbox-secret.txt']) {
+    const reply = await request('GET', climb)
+    assert.notEqual(reply.status, 200, climb)
+    assert.doesNotMatch(reply.text, /not for serving/, climb)
+  }
+  assert.equal((await request('GET', '/..%2finbox-secret.txt')).status, 403)
+  assert.equal((await request('DELETE', '/')).status, 405)
+})

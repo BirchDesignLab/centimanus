@@ -1,0 +1,25 @@
+import type { Detail, Inbox } from '../../server/src/types.ts'
+
+export async function getInbox(signal?: AbortSignal): Promise<Inbox> {
+  const res = await fetch('/api/inbox', { signal })
+  if (!res.ok) throw new Error(`inbox ${res.status}`)
+  return (await res.json()) as Inbox
+}
+
+export async function getDetail(id: string, signal?: AbortSignal): Promise<Detail | null> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(id)}`, { signal })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`session ${res.status}`)
+  return (await res.json()) as Detail
+}
+
+export type Action = 'seen' | 'unseen' | 'snooze' | 'forget'
+
+export async function act(id: string, action: Action, body: Record<string, unknown> = {}): Promise<void> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(`${action} ${res.status}`)
+}

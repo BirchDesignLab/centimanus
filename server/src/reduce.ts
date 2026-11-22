@@ -1,0 +1,244 @@
+import { backgroundTasks, describePlan, describeQuestion, describeTool, isWake } from './describe.ts'
+import { clip, firstLine, lastLine } from './text.ts'
+import type { HookEvent, Need, NeedKind, SessionState } from './types.ts'
+
+// Bump when the rules below change: the store then replays its journal through them.
+export const REDUCER_VERSION = 1
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+export function fresh(id: string, at: number): SessionState {
+  return {
+    id,
+    cwd: null,
+    transcriptPath: null,
+    title: null,
+    model: null,
+    permissionMode: null,
+    status: 'idle',
+    need: null,
+    seenAt: 0,
+    snoozeUntil: 0,
+    forgottenAt: 0,
+    lastPrompt: null,
+    lastPromptAt: 0,
+    lastMessage: null,
+    lastMessageAt: 0,
+    firstEventAt: at,
+    lastEventAt: at,
+    lastEvent: '',
+    events: 0,
+    turns: 0,
+    turnStartedAt: 0,
+    subagents: 0,
+    background: [],
+    ended: false,
+    endReason: null,
+  }
+}
+
+// One session's state after one more event. Pure: the same journal always gives the same state.
+//
+// Every signal here is the vendor's own (a hook event), never a guess from output text. The order
+// and fields were taken from real runs: see scripts/probes/README.md.
+export function reduce(prev: SessionState | undefined, e: HookEvent, at: number): SessionState {
+  const s: SessionState = prev ? { ...prev, need: prev.need ? { ...prev.need } : null, background: [...prev.background] } : fresh(e.session_id, at)
+  const name = e.hook_event_name
+
+  // The developer's own marks on a row. They say nothing about the session itself.
+  if (name === 'Inbox.Seen') return { ...s, seenAt: at }
+  if (name === 'Inbox.Unseen') return { ...s, seenAt: 0 }
+  if (name === 'Inbox.Snooze') return { ...s, snoozeUntil: typeof e.until === 'number' ? e.until : 0 }
+  if (name === 'Inbox.Forget') return { ...s, forgottenAt: at }
+
+  // Null on the main thread, else the subagent the event came from.
+  const agent = text(e.agent_id) || null
+  s.lastEventAt = at
+  s.lastEvent = name
+  s.events += 1
+  s.forgottenAt = 0
+  if (!s.cwd && text(e.cwd)) s.cwd = text(e.cwd)
+  if (!agent && text(e.transcript_path)) s.transcriptPath = text(e.transcript_path)
+  if (!agent && text(e.permission_mode)) s.permissionMode = text(e.permission_mode)
+  if (text(e.session_title)) s.title = text(e.session_title)
+
+  const raise = (kind: NeedKind, headline: string, detail: string, extra: Partial<Need> = {}): void => {
+    const old = s.need
+    const same = old !== null && old.kind === kind && old.agent === agent && old.headline === headline
+    const need: Need = { kind, headline, detail, agent, ...extra, since: same ? old.since : at }
+    if (same && old.provisional === false) need.provisional = false
+    s.need = need
+    s.status = 'waiting'
+  }
+
+  // The stopped agent got its answer and moved on.
+  const settle = (tool?: string): void => {
+    const n = s.need
+    if (!n || n.agent !== agent) return
+    if (n.kind !== 'permission' && n.kind !== 'question' && n.kind !== 'plan') return
+    if (tool && n.tool && n.tool !== tool) return
+    s.need = null
+    s.status = 'working'
+  }
+
+  // Work on the main thread after a stop: the turn went on by itself.
+  const stir = (): void => {
+    if (agent || s.status === 'working') return
+    if (s.need && s.need.kind !== 'turn_end') return
+    s.need = null
+    s.status = 'working'
+    s.ended = false
+  }
+
+  switch (name) {
+    case 'SessionStart':
+      if (agent) break
+      s.ended = false
+      s.endReason = null
+      if (text(e.model)) s.model = text(e.model)
+      break
+
+    case 'UserPromptSubmit': {
+      if (agent) break
+      const prompt = text(e.prompt)
+      s.ended = false
+      s.endReason = null
+      s.status = 'working'
+      s.turnStartedAt = at
+      if (s.need && s.need.agent === null) s.need = null
+      if (s.need) s.status = 'waiting'
+      // A background task reporting back arrives as a prompt too. It starts a turn, but it is not
+      // something the developer said.
+      if (!isWake(prompt)) {
+        s.turns += 1
+        s.lastPrompt = clip(prompt, 8000)
+        s.lastPromptAt = at
+      }
+      break
+    }
+
+    case 'PreToolUse': {
+      const tool = text(e.tool_name)
+      if (tool === 'AskUserQuestion') {
+        const d = describeQuestion(e.tool_input)
+        raise('question', d.headline, d.detail, { tool })
+      } else if (tool === 'ExitPlanMode') {
+        const d = describePlan(e.tool_input)
+        raise('plan', d.headline, d.detail, { tool })
+      } else stir()
+      break
+    }
+
+    case 'PermissionRequest': {
+      const tool = text(e.tool_name)
+      if (tool === 'AskUserQuestion') {
+        const d = describeQuestion(e.tool_input)
+        raise('question', d.headline, d.detail, { tool })
+      } else if (tool === 'ExitPlanMode') {
+        const d = describePlan(e.tool_input)
+        raise('plan', d.headline, d.detail, { tool })
+      } else {
+        const d = describeTool(tool, e.tool_input)
+        raise('permission', d.headline, d.detail, { tool, provisional: true })
+      }
+      break
+    }
+
+    case 'PermissionDenied':
+      settle(text(e.tool_name) || undefined)
+      break
+
+    case 'PostToolUse':
+    case 'PostToolUseFailure':
+      settle(text(e.tool_name) || undefined)
+      stir()
+      break
+
+    // Every call in the batch came back, allowed or refused.
+    case 'PostToolBatch':
+      settle()
+      stir()
+      break
+
+    case 'Notification': {
+      const type = text(e.notification_type)
+      const message = text(e.message)
+      if (type === 'permission_prompt') {
+        // The vendor's own word that a prompt has been sitting unanswered.
+        const n = s.need
+        if (n && (n.kind === 'permission' || n.kind === 'question' || n.kind === 'plan')) n.provisional = false
+        else raise('permission', message || 'Waiting for your permission', message, { provisional: false })
+      } else if (type === 'elicitation_dialog' || type === 'elicitation_url_dialog') {
+        raise('question', message || 'A connected tool is asking for input', message, { tool: 'elicitation' })
+      } else if (type === 'elicitation_complete' || type === 'elicitation_response') {
+        if (s.need && s.need.tool === 'elicitation') {
+          s.need = null
+          s.status = 'working'
+        }
+      } else if (type === 'agent_needs_input') {
+        raise('question', message || 'An agent needs your input', message, { tool: 'agent' })
+      }
+      // idle_prompt, auth, quota and plugin notices are kept in the journal and change nothing:
+      // Stop already says the turn ended, and says it sooner.
+      break
+    }
+
+    case 'Stop': {
+      if (agent) break
+      const message = text(e.last_assistant_message)
+      const running = backgroundTasks(e.background_tasks)
+      s.lastMessage = message ? clip(message, 24000) : null
+      s.lastMessageAt = at
+      s.background = running.slice(0, 8).map((t) => `${t.type}: ${t.description}`)
+      // An agent or workflow left running reports back and the turn goes on by itself, so nothing
+      // is the developer's yet. A shell may be a server that never ends, so it holds nothing open.
+      if (running.some((t) => t.type !== 'shell')) {
+        if (s.need && s.need.agent === null) s.need = null
+        s.status = s.need ? 'waiting' : 'working'
+        break
+      }
+      const headline = message ? firstLine(message) : 'Finished its turn'
+      const tail = message ? lastLine(message) : ''
+      const need: Need = { kind: 'turn_end', since: at, headline, detail: '', agent: null }
+      if (tail.endsWith('?') && tail !== headline) need.ask = tail
+      s.need = need
+      s.status = 'waiting'
+      break
+    }
+
+    case 'StopFailure': {
+      if (agent) break
+      const error = text(e.error) || 'unknown'
+      s.need = {
+        kind: 'failure',
+        since: at,
+        headline: `Stopped on an error: ${error.replaceAll('_', ' ')}`,
+        detail: [text(e.error_details), text(e.last_assistant_message)].filter(Boolean).join('\n\n'),
+        agent: null,
+      }
+      s.status = 'waiting'
+      break
+    }
+
+    case 'SubagentStart':
+      s.subagents += 1
+      break
+
+    case 'SubagentStop':
+      s.subagents = Math.max(0, s.subagents - 1)
+      break
+
+    case 'SessionEnd':
+      if (agent) break
+      s.ended = true
+      s.endReason = text(e.reason) || null
+      s.subagents = 0
+      s.background = []
+      // Nobody is left to answer a stopped agent. What it said at the end still stands.
+      if (s.need && s.need.kind !== 'turn_end' && s.need.kind !== 'failure') s.need = null
+      if (!s.need) s.status = 'idle'
+      break
+  }
+
+  return s
+}

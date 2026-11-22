@@ -1,0 +1,338 @@
+[
+  {
+    "at": 1795322486398,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 530,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Use the Agent tool once to start a general-purpose subagent with the prompt \"Read note.txt and report its first word.\" Then reply with the word the subagent reported."
+    }
+  },
+  {
+    "at": 1795322487370,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 581,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Agent",
+      "tool_input": {
+        "description": "Read note.txt first word",
+        "prompt": "Read note.txt and report its first word.",
+        "subagent_type": "general-purpose"
+      },
+      "tool_use_id": "toolu_015wBfAi5sJghvexGAW2KKEr"
+    }
+  },
+  {
+    "at": 1795322487405,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 381,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "agent_id": "a66293dceb93fc74c",
+      "agent_type": "general-purpose",
+      "hook_event_name": "SubagentStart"
+    }
+  },
+  {
+    "at": 1795322487436,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 1034,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolUse",
+      "tool_name": "Agent",
+      "tool_input": {
+        "description": "Read note.txt first word",
+        "prompt": "Read note.txt and report its first word.",
+        "subagent_type": "general-purpose"
+      },
+      "tool_response": {
+        "isAsync": true,
+        "status": "async_launched",
+        "agentId": "a66293dceb93fc74c",
+        "description": "Read note.txt first word",
+        "resolvedModel": "claude-haiku-5-5",
+        "prompt": "Read note.txt and report its first word.",
+        "outputFile": "~\\AppData\\Local\\Temp\\claude\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1\\tasks\\a66293dceb93fc74c.output",
+        "canReadOutputFile": true,
+        "canContinueAgent": false
+      },
+      "tool_use_id": "toolu_015wBfAi5sJghvexGAW2KKEr",
+      "duration_ms": 19
+    }
+  },
+  {
+    "at": 1795322487446,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 1652,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolBatch",
+      "tool_calls": [
+        {
+          "tool_name": "Agent",
+          "tool_input": {
+            "description": "Read note.txt first word",
+            "prompt": "Read note.txt and report its first word.",
+            "subagent_type": "general-purpose"
+          },
+          "tool_use_id": "toolu_015wBfAi5sJghvexGAW2KKEr",
+          "tool_response": [
+            {
+              "type": "text",
+              "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: a66293dceb93fc74c (internal ID - do not mention to user.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: ~\\AppData\\Local\\Temp\\claude\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1\\tasks\\a66293dceb93fc74c.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "at": 1795322488169,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 712,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "I've started the subagent, and it's still running. I'll reply with its word once the completion notification arrives.",
+      "background_tasks": [
+        {
+          "id": "a66293dceb93fc74c",
+          "type": "subagent",
+          "status": "running",
+          "description": "Read note.txt first word",
+          "agent_type": "general-purpose"
+        }
+      ],
+      "session_crons": []
+    }
+  },
+  {
+    "at": 1795322488387,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 577,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "agent_id": "a66293dceb93fc74c",
+      "agent_type": "general-purpose",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "C:\\src\\onetool\\sandbox\\hook-probe\\note.txt"
+      },
+      "tool_use_id": "toolu_01RFqYrN4FjWbL7uQ8znrYr7"
+    }
+  },
+  {
+    "at": 1795322488423,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 790,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "agent_id": "a66293dceb93fc74c",
+      "agent_type": "general-purpose",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolUse",
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "C:\\src\\onetool\\sandbox\\hook-probe\\note.txt"
+      },
+      "tool_response": {
+        "type": "text",
+        "file": {
+          "filePath": "C:\\src\\onetool\\sandbox\\hook-probe\\note.txt",
+          "content": "birch is the tree you could write on\n",
+          "numLines": 2,
+          "startLine": 1,
+          "totalLines": 2
+        }
+      },
+      "tool_use_id": "toolu_01RFqYrN4FjWbL7uQ8znrYr7",
+      "duration_ms": 10
+    }
+  },
+  {
+    "at": 1795322488429,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 660,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "agent_id": "a66293dceb93fc74c",
+      "agent_type": "general-purpose",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "PostToolBatch",
+      "tool_calls": [
+        {
+          "tool_name": "Read",
+          "tool_input": {
+            "file_path": "C:\\src\\onetool\\sandbox\\hook-probe\\note.txt"
+          },
+          "tool_use_id": "toolu_01RFqYrN4FjWbL7uQ8znrYr7",
+          "tool_response": "1\tbirch is the tree you could write on\n2\t"
+        }
+      ]
+    }
+  },
+  {
+    "at": 1795322488974,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 882,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "a6208898-397d-4099-85ff-5732717604b4",
+      "permission_mode": "default",
+      "agent_id": "a66293dceb93fc74c",
+      "agent_type": "general-purpose",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "SubagentStop",
+      "stop_hook_active": false,
+      "agent_transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1\\subagents\\agent-a66293dceb93fc74c.jsonl",
+      "last_assistant_message": "The first word in note.txt is \"birch.\"",
+      "background_tasks": [
+        {
+          "id": "a66293dceb93fc74c",
+          "type": "subagent",
+          "status": "running",
+          "description": "Read note.txt first word",
+          "agent_type": "general-purpose"
+        }
+      ],
+      "session_crons": []
+    }
+  },
+  {
+    "at": 1795322489017,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 1154,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "5bfbd822-235e-42d8-b5ae-a942ac211198",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<task-notification>\n<task-id>a66293dceb93fc74c</task-id>\n<tool-use-id>toolu_015wBfAi5sJghvexGAW2KKEr</tool-use-id>\n<output-file>~\\AppData\\Local\\Temp\\claude\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1\\tasks\\a66293dceb93fc74c.output</output-file>\n<status>completed</status>\n<summary>Agent \"Read note.txt first word\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>The first word in note.txt is \"birch.\"</result>\n<usage><subagent_tokens>5038</subagent_tokens><tool_uses>1</tool_uses><duration_ms>1621</duration_ms></usage>\n</task-notification>"
+    }
+  },
+  {
+    "at": 1795322490893,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 465,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "5bfbd822-235e-42d8-b5ae-a942ac211198",
+      "permission_mode": "default",
+      "effort": {
+        "level": "medium"
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "birch",
+      "background_tasks": [],
+      "session_crons": []
+    }
+  },
+  {
+    "at": 1795322490911,
+    "method": "POST",
+    "url": "/hook/probe",
+    "contentType": "application/json",
+    "bytes": 333,
+    "body": {
+      "session_id": "bc8db6fc-c31f-4630-9648-992ed04890d1",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool-sandbox-hook-probe\\bc8db6fc-c31f-4630-9648-992ed04890d1.jsonl",
+      "cwd": "C:\\src\\onetool\\sandbox\\hook-probe",
+      "prompt_id": "5bfbd822-235e-42d8-b5ae-a942ac211198",
+      "hook_event_name": "SessionEnd",
+      "reason": "other"
+    }
+  }
+]

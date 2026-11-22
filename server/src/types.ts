@@ -1,0 +1,148 @@
+// What Claude Code posts to a hook. Only the fields the reducer reads are named; the rest ride along.
+export interface HookEvent {
+  hook_event_name: string
+  session_id: string
+  transcript_path?: string
+  cwd?: string
+  permission_mode?: string
+  agent_id?: string
+  agent_type?: string
+  prompt?: string
+  session_title?: string
+  tool_name?: string
+  tool_input?: unknown
+  message?: string
+  notification_type?: string
+  last_assistant_message?: string
+  background_tasks?: unknown
+  error?: string
+  error_details?: string
+  model?: string
+  reason?: string
+  until?: number
+  [key: string]: unknown
+}
+
+// permission: an agent is stopped until a tool call is allowed or refused.
+// question:   an agent asked something and is stopped until it is answered.
+// plan:       a plan is waiting for approval.
+// failure:    the turn died on an error.
+// turn_end:   the agent finished its turn; the next move is the developer's.
+export type NeedKind = 'permission' | 'question' | 'plan' | 'failure' | 'turn_end'
+
+export interface Need {
+  kind: NeedKind
+  since: number
+  headline: string
+  detail: string
+  // Which agent raised it: null for the main thread, else the subagent's id.
+  agent: string | null
+  tool?: string
+  // A permission request the host may still answer by itself. Confirmed by the vendor's own
+  // "permission_prompt" notice, or by simply lasting.
+  provisional?: boolean
+  // The closing line of a final message, when it is a question.
+  ask?: string
+}
+
+export type Status = 'working' | 'waiting' | 'idle'
+
+export interface SessionState {
+  id: string
+  cwd: string | null
+  transcriptPath: string | null
+  title: string | null
+  model: string | null
+  permissionMode: string | null
+  status: Status
+  need: Need | null
+  seenAt: number
+  snoozeUntil: number
+  forgottenAt: number
+  lastPrompt: string | null
+  lastPromptAt: number
+  lastMessage: string | null
+  lastMessageAt: number
+  firstEventAt: number
+  lastEventAt: number
+  lastEvent: string
+  events: number
+  turns: number
+  turnStartedAt: number
+  subagents: number
+  // What was still running in the background when the last turn ended, as "type: description".
+  background: string[]
+  ended: boolean
+  endReason: string | null
+}
+
+// What the desktop app's own session record adds: a title, a link back, and when it was last on screen.
+export interface DesktopInfo {
+  localId: string
+  title: string | null
+  cwd: string | null
+  focusedAt: number
+  archived: boolean
+  link: string
+}
+
+export type Group = 'needs' | 'move' | 'working' | 'runs' | 'quiet'
+
+export interface Row {
+  id: string
+  title: string
+  project: string
+  branch: string | null
+  cwd: string | null
+  group: Group
+  kind: NeedKind | null
+  headline: string
+  ask: string | null
+  tool: string | null
+  since: number
+  seen: boolean
+  snoozeUntil: number
+  status: Status
+  lastEventAt: number
+  lastEvent: string
+  turnStartedAt: number
+  subagents: number
+  background: number
+  ended: boolean
+  // Run by hand in the desktop app (or nothing is known about the desktop app at all).
+  firstClass: boolean
+  link: string | null
+}
+
+export interface Inbox {
+  now: number
+  revision: number
+  desktopKnown: boolean
+  counts: Record<Group, number> & { unseen: number }
+  rows: Row[]
+}
+
+export interface TrailItem {
+  id: number
+  at: number
+  event: string
+  agent: string | null
+  summary: string
+}
+
+export interface Detail {
+  row: Row
+  need: Need | null
+  lastPrompt: string | null
+  lastPromptAt: number
+  lastMessage: string | null
+  lastMessageAt: number
+  permissionMode: string | null
+  model: string | null
+  transcriptPath: string | null
+  turns: number
+  events: number
+  firstEventAt: number
+  background: string[]
+  trail: TrailItem[]
+}

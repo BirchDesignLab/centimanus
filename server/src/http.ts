@@ -1,0 +1,289 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import path from 'node:path'
+import type { DesktopIndex } from './desktop.ts'
+import type { Store } from './store.ts'
+import type { HookEvent } from './types.ts'
+import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS } from './view.ts'
+import type { ViewContext } from './view.ts'
+
+export interface AppOptions {
+  store: Store
+  desktop: DesktopIndex
+  token: string
+  webRoot: string
+  now?: () => number
+  log?: (line: string) => void
+}
+
+export interface App {
+  server: http.Server
+  // Tells every open inbox that something changed.
+  notify(): void
+  close(): Promise<void>
+}
+
+const MAX_HOOK_BYTES = 8 * 1024 * 1024
+const MAX_API_BYTES = 64 * 1024
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+const PAGE_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+}
+
+export function createApp(o: AppOptions): App {
+  const now = o.now ?? (() => Date.now())
+  const log = o.log ?? (() => {})
+  const clients = new Set<http.ServerResponse>()
+  const timers = new Set<NodeJS.Timeout>()
+  let revision = 0
+  let dropped = 0
+
+  const notify = (): void => {
+    revision += 1
+    for (const res of clients) res.write(`data: ${revision}\n\n`)
+  }
+
+  // A change that only time brings: a grace period running out.
+  const notifyLater = (ms: number): void => {
+    const t = setTimeout(() => {
+      timers.delete(t)
+      notify()
+    }, ms)
+    t.unref()
+    timers.add(t)
+  }
+
+  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known })
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((err: unknown) => {
+      log(`error ${req.method} ${req.url}: ${err instanceof Error ? err.message : String(err)}`)
+      if (!res.headersSent) res.writeHead(500)
+      res.end()
+    })
+  })
+
+  // While someone is looking: notice when the desktop app's own records move (a session came on
+  // screen, a title changed), and keep idle connections open.
+  const watch = setInterval(() => {
+    if (clients.size === 0) return
+    if (o.desktop.refresh(now(), 2000)) notify()
+  }, 2500)
+  watch.unref()
+  const keepAlive = setInterval(() => {
+    for (const res of clients) res.write(': keep\n\n')
+  }, 20_000)
+  keepAlive.unref()
+
+  // Only this machine, by this address. A page elsewhere that points a hostname at 127.0.0.1
+  // arrives with its own Host and is refused.
+  const hostOk = (host: string | undefined): boolean => {
+    const address = server.address() as AddressInfo | null
+    if (!address || !host) return false
+    return host === `127.0.0.1:${address.port}` || host === `localhost:${address.port}` || host === `[::1]:${address.port}`
+  }
+
+  const sameSite = (req: http.IncomingMessage): boolean => {
+    const site = req.headers['sec-fetch-site']
+    if (typeof site === 'string' && site !== 'same-origin' && site !== 'none') return false
+    const origin = req.headers.origin
+    if (typeof origin === 'string') {
+      try {
+        if (!hostOk(new URL(origin).host)) return false
+      } catch {
+        return false
+      }
+    }
+    return true
+  }
+
+  const tokenOk = (given: string): boolean => {
+    const a = Buffer.from(given)
+    const b = Buffer.from(o.token)
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
+  }
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://local')
+    const p = url.pathname
+    if (!hostOk(req.headers.host)) return json(res, 403, { error: 'this address is not served' })
+    if (p.startsWith('/hook/')) return hook(req, res, p.slice('/hook/'.length))
+    if (p.startsWith('/api/')) {
+      if (!sameSite(req)) return json(res, 403, { error: 'cross-site requests are refused' })
+      return api(req, res, p)
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') return page(req, res, p)
+    json(res, 405, { error: 'method not allowed' })
+  }
+
+  // Where Claude Code posts its hook events.
+  //
+  // Whatever arrives, the answer is an empty 200. To Claude Code that reads as "no opinion", so
+  // this endpoint can never allow or refuse a tool call, answer a prompt, or hold a turn open.
+  async function hook(req: http.IncomingMessage, res: http.ServerResponse, given: string): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
+    if (!tokenOk(given)) return json(res, 403, { error: 'unknown address' })
+    const body = await readBody(req, MAX_HOOK_BYTES)
+    res.writeHead(200, { 'content-length': '0' }).end()
+    let e: HookEvent | null = null
+    try {
+      e = body === null ? null : (JSON.parse(body) as HookEvent)
+    } catch {
+      e = null
+    }
+    if (!e || typeof e !== 'object' || typeof e.session_id !== 'string' || !e.session_id || typeof e.hook_event_name !== 'string' || e.hook_event_name.startsWith('Inbox.')) {
+      dropped += 1
+      return
+    }
+    o.store.ingest(e, 'claude-code', now())
+    notify()
+    if (e.hook_event_name === 'PermissionRequest') notifyLater(PERMISSION_GRACE_MS + 100)
+    if (e.hook_event_name === 'Stop') notifyLater(HEADLESS_GRACE_MS + 100)
+  }
+
+  async function api(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
+    if (p === '/api/inbox' && req.method === 'GET') {
+      o.desktop.refresh(now())
+      return json(res, 200, buildInbox(o.store.all(), context(), revision))
+    }
+    if (p === '/api/health' && req.method === 'GET') {
+      return json(res, 200, { ok: true, revision, dropped, watching: clients.size, desktopKnown: o.desktop.known, ...o.store.stats() })
+    }
+    if (p === '/api/stream' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' })
+      res.write(`retry: 2000\ndata: ${revision}\n\n`)
+      clients.add(res)
+      req.on('close', () => clients.delete(res))
+      return
+    }
+    const m = /^\/api\/sessions\/([\w-]{1,80})(?:\/(seen|unseen|snooze|forget))?$/.exec(p)
+    if (!m) return json(res, 404, { error: 'not found' })
+    const id = m[1] ?? ''
+    const action = m[2]
+    const state = o.store.get(id)
+    if (!state) return json(res, 404, { error: 'no such session' })
+
+    if (!action) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      o.desktop.refresh(now())
+      const detail = buildDetail(state, context(), o.store.trail(id))
+      return detail ? json(res, 200, detail) : json(res, 404, { error: 'no such session' })
+    }
+
+    // A browser sends this content type across sites only after asking first, and nothing here answers.
+    if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
+    if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
+    const raw = await readBody(req, MAX_API_BYTES)
+    let input: Record<string, unknown> = {}
+    try {
+      const parsed: unknown = raw ? JSON.parse(raw) : {}
+      if (parsed && typeof parsed === 'object') input = parsed as Record<string, unknown>
+    } catch {
+      return json(res, 400, { error: 'unreadable json' })
+    }
+    const at = now()
+    if (action === 'seen') o.store.ingest({ hook_event_name: 'Inbox.Seen', session_id: id }, 'inbox', at)
+    else if (action === 'unseen') o.store.ingest({ hook_event_name: 'Inbox.Unseen', session_id: id }, 'inbox', at)
+    else if (action === 'forget') o.store.ingest({ hook_event_name: 'Inbox.Forget', session_id: id }, 'inbox', at)
+    else {
+      const minutes = typeof input.minutes === 'number' && Number.isFinite(input.minutes) ? Math.max(0, Math.min(1440, input.minutes)) : 60
+      const until = minutes === 0 ? 0 : at + minutes * 60_000
+      o.store.ingest({ hook_event_name: 'Inbox.Snooze', session_id: id, until }, 'inbox', at)
+      if (until) notifyLater(until - at + 100)
+    }
+    notify()
+    json(res, 200, { ok: true })
+  }
+
+  async function page(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
+    let rel: string
+    try {
+      rel = decodeURIComponent(p)
+    } catch {
+      return json(res, 400, { error: 'bad path' })
+    }
+    if (!fs.existsSync(path.join(o.webRoot, 'index.html'))) {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', ...PAGE_HEADERS })
+      res.end('The interface is not built yet. Run: npm run build\n')
+      return
+    }
+    let file = path.join(o.webRoot, rel === '/' ? 'index.html' : rel)
+    if (file !== o.webRoot && !file.startsWith(o.webRoot + path.sep)) return json(res, 403, { error: 'outside the interface' })
+    let stat = fs.statSync(file, { throwIfNoEntry: false })
+    if (!stat || !stat.isFile()) {
+      // An address inside the app, not a file: the app works it out.
+      if (path.extname(rel)) return json(res, 404, { error: 'not found' })
+      file = path.join(o.webRoot, 'index.html')
+      stat = fs.statSync(file)
+    }
+    const fixed = p.startsWith('/assets/')
+    res.writeHead(200, {
+      'content-type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+      'content-length': String(stat.size),
+      'cache-control': fixed ? 'public, max-age=31536000, immutable' : 'no-cache',
+      ...PAGE_HEADERS,
+    })
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
+    fs.createReadStream(file).pipe(res)
+  }
+
+  return {
+    server,
+    notify,
+    close: () =>
+      new Promise((resolve) => {
+        clearInterval(watch)
+        clearInterval(keepAlive)
+        for (const t of timers) clearTimeout(t)
+        for (const res of clients) res.end()
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
+  }
+}
+
+function json(res: http.ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body)
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(text)), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+  res.end(text)
+}
+
+// The body as text, or null when it is larger than allowed. The rest is still read off the wire
+// so the sender is never left hanging.
+function readBody(req: http.IncomingMessage, max: number): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let over = false
+    req.on('data', (c: Buffer) => {
+      size += c.length
+      if (size > max) {
+        over = true
+        chunks.length = 0
+      } else if (!over) chunks.push(c)
+    })
+    req.on('end', () => resolve(over ? null : Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
