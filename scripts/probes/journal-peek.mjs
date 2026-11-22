@@ -5,11 +5,14 @@
 //   node scripts/probes/journal-peek.mjs --last 200   more of them
 //   node scripts/probes/journal-peek.mjs --keys       each event's payload keys, once per event name
 //   node scripts/probes/journal-peek.mjs --dump Stop  the latest payload of one event, in full
+//   node scripts/probes/journal-peek.mjs --json 10 12  events 10 to 12 as a test fixture: the home
+//                                                      folder as ~ and long strings clipped to 200
 //
 // Written to see which events a real desktop session fires, since the docs were the only
 // source for several of them. Prompts and tool inputs are in the payloads: keep the output
 // under sandbox/ if it is saved.
 
+import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -25,8 +28,23 @@ const db = new DatabaseSync(file, { readOnly: true })
 const clock = (ts) => new Date(ts).toTimeString().slice(0, 8)
 const short = (id) => String(id).slice(0, 8)
 
+const home = os.homedir()
+const scrub = (v) => {
+  if (typeof v === 'string') {
+    const s = v.replaceAll(home, '~')
+    return s.length > 200 ? `${s.slice(0, 200)} [clipped]` : s
+  }
+  if (Array.isArray(v)) return v.map(scrub)
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)]))
+  return v
+}
+
 const dump = value('--dump')
-if (dump) {
+const json = args.indexOf('--json')
+if (json >= 0) {
+  const rows = db.prepare('SELECT ts, payload FROM events WHERE id BETWEEN ? AND ? ORDER BY id').all(Number(args[json + 1]), Number(args[json + 2]))
+  console.log(JSON.stringify(rows.map((r) => ({ at: r.ts, body: scrub(JSON.parse(r.payload)) })), null, 2))
+} else if (dump) {
   const row = db.prepare('SELECT ts, session_id, payload FROM events WHERE event = ? ORDER BY id DESC LIMIT 1').get(dump)
   if (!row) console.log(`no ${dump} in ${file}`)
   else console.log(`${clock(row.ts)} ${short(row.session_id)}\n${JSON.stringify(JSON.parse(row.payload), null, 2)}`)

@@ -3,7 +3,7 @@ import { clip, firstLine, lastLine } from './text.ts'
 import type { HookEvent, Need, NeedKind, SessionState } from './types.ts'
 
 // Bump when the rules below change: the store then replays its journal through them.
-export const REDUCER_VERSION = 1
+export const REDUCER_VERSION = 2
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -50,6 +50,11 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
   if (name === 'Inbox.Unseen') return { ...s, seenAt: 0 }
   if (name === 'Inbox.Snooze') return { ...s, snoozeUntil: typeof e.until === 'number' ? e.until : 0 }
   if (name === 'Inbox.Forget') return { ...s, forgottenAt: at }
+
+  // The desktop app's own helper. A few seconds after each turn it guesses the next prompt, and
+  // that reports as a SubagentStop with an empty agent_type and no SubagentStart before it. It is
+  // journaled and says nothing about the session. Seen in a real desktop session, 11-21-26.
+  if (name === 'SubagentStop' && !text(e.agent_type)) return s
 
   // Null on the main thread, else the subagent the event came from.
   const agent = text(e.agent_id) || null

@@ -1,0 +1,57 @@
+[
+  {
+    "at": 1795326712821,
+    "body": {
+      "session_id": "b94bb9ff-948c-4964-83f2-d2f5811f9dc0",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool\\b94bb9ff-948c-4964-83f2-d2f5811f9dc0.jsonl",
+      "cwd": "C:\\src\\onetool",
+      "scratchpad_dir": "~\\AppData\\Local\\Temp\\claude\\300e7229e88251dd\\b94bb9ff-948c-4964-83f2-d2f5811f9dc0\\scratchpad",
+      "prompt_id": "32636b6f-0f4c-4512-b97a-4c217fdc17fa",
+      "permission_mode": "auto",
+      "effort": {
+        "level": "high"
+      },
+      "hook_event_name": "Stop",
+      "stop_hook_active": false,
+      "last_assistant_message": "Installed, project scope only. Inbox running at http://127.0.0.1:7717/ and already showing this session: \"Project path forward\", Working.\n\n**Seen from the real desktop session**\n- Open session picked  [clipped]",
+      "background_tasks": [],
+      "session_crons": []
+    }
+  },
+  {
+    "at": 1795326716081,
+    "body": {
+      "session_id": "b94bb9ff-948c-4964-83f2-d2f5811f9dc0",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool\\b94bb9ff-948c-4964-83f2-d2f5811f9dc0.jsonl",
+      "cwd": "C:\\src\\onetool",
+      "scratchpad_dir": "~\\AppData\\Local\\Temp\\claude\\300e7229e88251dd\\b94bb9ff-948c-4964-83f2-d2f5811f9dc0\\scratchpad",
+      "prompt_id": "32636b6f-0f4c-4512-b97a-4c217fdc17fa",
+      "permission_mode": "auto",
+      "agent_id": "acd0d4f1fc2cfda70",
+      "agent_type": "",
+      "effort": {
+        "level": "high"
+      },
+      "hook_event_name": "SubagentStop",
+      "stop_hook_active": false,
+      "agent_transcript_path": "~\\.claude\\projects\\C--git-onetool\\b94bb9ff-948c-4964-83f2-d2f5811f9dc0\\subagents\\agent-acd0d4f1fc2cfda70.jsonl",
+      "last_assistant_message": "commit it, then build start-with-machine",
+      "background_tasks": [],
+      "session_crons": []
+    }
+  },
+  {
+    "at": 1795326739176,
+    "body": {
+      "session_id": "b94bb9ff-948c-4964-83f2-d2f5811f9dc0",
+      "transcript_path": "~\\.claude\\projects\\C--git-onetool\\b94bb9ff-948c-4964-83f2-d2f5811f9dc0.jsonl",
+      "cwd": "C:\\src\\onetool",
+      "scratchpad_dir": "~\\AppData\\Local\\Temp\\claude\\300e7229e88251dd\\b94bb9ff-948c-4964-83f2-d2f5811f9dc0\\scratchpad",
+      "prompt_id": "a54568fd-8420-4e00-8ad9-a36c94824a1f",
+      "permission_mode": "auto",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Commit the working tree changes with a sensible message.",
+      "session_title": "Project path forward"
+    }
+  }
+]

@@ -85,18 +85,18 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 ## What was checked, 11-21-26
 
-- `npm test`: 37 tests, three of them replays of real hook posts.
+- `npm test`: 38 tests, four of them replays of real hook posts.
 - `scripts/probes/hook-probe.mjs`: four real `claude -p` runs. Event order, fields, background tasks, subagents, a dead endpoint.
 - `scripts/probes/end-to-end.mjs`: a real inbox, hooks installed by the real script into a throwaway project, one real run, and the desktop app's records matched by id.
 - The interface, by eye, in both faces and at phone width, against the demo.
 
-- One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch` arrived from the desktop app, and the row showed the sidebar's title. `scripts/probes/journal-peek.mjs` prints what arrived.
+- One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch`, `Stop`, `UserPromptSubmit` and `SubagentStop` arrived from the desktop app, and the row showed the sidebar's title. The desktop app sends one `SubagentStop` of its own a few seconds after each turn, when it guesses your next prompt; the inbox journals it and ignores it. `scripts/probes/journal-peek.mjs` prints what arrived.
 
 `scripts/probes/README.md` has the findings.
 
 ## What was not
 
-- **No hook is installed at user scope yet, so the inbox has seen one desktop session, in this repo, and no other project.** From the desktop app only `PostToolBatch` has been seen so far. The docs say it fires the same events as the terminal.
+- **No hook is installed at user scope yet, so the inbox has seen one desktop session, in this repo, and no other project.** From the desktop app, permission, question, plan, notice and failure events have not been seen yet. The docs say it fires the same events as the terminal.
 - A permission you approve for a long-running command looks the same as one still waiting until the command returns. No event marks the approval. The row is marked seen once the session has been on screen.
 - What a desktop session shows while the inbox is down. In `claude -p` it is one line on stderr at exit.
 - A workflow left running at `Stop`. The rule was written from the `shell` and `subagent` shapes that were seen.

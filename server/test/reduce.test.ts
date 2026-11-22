@@ -16,6 +16,28 @@ function replay(events: Array<{ at: number; body: HookEvent }>, count = events.l
   return s
 }
 
+// Captured from a desktop app session by scripts/probes/journal-peek.mjs --json.
+test('real desktop turn: the app guessing the next prompt changes nothing', () => {
+  const events = fixture('desktop-turn-end')
+  assert.deepEqual(events.map((e) => e.body.hook_event_name), ['Stop', 'SubagentStop', 'UserPromptSubmit'])
+  const [stop, guess] = events
+  assert.ok(stop && guess)
+  assert.equal(guess.body.agent_type, '')
+
+  const stopped = replay(events, 1)
+  assert.equal(stopped.need?.kind, 'turn_end')
+
+  // A real subagent still running, and a row the developer just put away.
+  const before: SessionState = { ...stopped, subagents: 1, forgottenAt: stop.at + 1 }
+  const after = reduce(before, guess.body, guess.at)
+  assert.deepEqual(after, before)
+
+  const next = replay(events)
+  assert.equal(next.status, 'working')
+  assert.equal(next.title, 'Project path forward')
+  assert.equal(next.turns, 1)
+})
+
 const SID = 's1'
 function run(...steps: Array<Partial<HookEvent> & { hook_event_name: string }>): SessionState {
   let s: SessionState | undefined
