@@ -1,3 +1,5 @@
+import type { SessionCost } from './cost.ts'
+
 // What Claude Code posts to a hook. Only the fields the reducer reads are named; the rest ride along.
 export interface HookEvent {
   hook_event_name: string
@@ -112,6 +114,8 @@ export interface Row {
   // Run by hand in the desktop app (or nothing is known about the desktop app at all).
   firstClass: boolean
   link: string | null
+  // Tokens over the session's transcripts, or null when none could be read.
+  tokens: number | null
 }
 
 export interface Inbox {
@@ -145,4 +149,5 @@ export interface Detail {
   firstEventAt: number
   background: string[]
   trail: TrailItem[]
+  cost: SessionCost | null
 }

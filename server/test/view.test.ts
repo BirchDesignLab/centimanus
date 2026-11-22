@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { reduce } from '../src/reduce.ts'
 import type { DesktopInfo, HookEvent, SessionState } from '../src/types.ts'
-import { buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from '../src/view.ts'
+import type { SessionCost } from '../src/cost.ts'
+import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from '../src/view.ts'
 import type { ViewContext } from '../src/view.ts'
 
 const T0 = 1_000_000
@@ -132,4 +133,28 @@ test('the inbox lists stopped agents first, then finished turns, then the rest',
   assert.deepEqual(inbox.rows.map((r) => `${r.group}:${r.id}`), ['needs:failed', 'needs:blocked', 'move:finished', 'working:busy', 'quiet:seen'])
   assert.deepEqual(inbox.counts, { needs: 2, move: 1, working: 1, runs: 0, quiet: 1, unseen: 3 })
   assert.equal(inbox.revision, 7)
+})
+
+const costOf = (tokens: number): SessionCost => {
+  const none = { replies: 0, models: {} }
+  return { main: none, agents: none, total: none, tokens, dollars: null, pricedAsOf: null }
+}
+
+test('cost and tokens come from the lookup, and are null without one', () => {
+  const s = session('a', prompt, stop)
+  const now = s.lastEventAt + 60_000
+  const seen: Array<string | null> = []
+  const cost = costOf(1234)
+  const lookup = (p: string | null): SessionCost | null => {
+    seen.push(p)
+    return cost
+  }
+  const row = toRow(s, ctx(now, { cost: lookup }))
+  assert.equal(row?.tokens, 1234)
+  assert.deepEqual(seen, [s.transcriptPath])
+  assert.equal(buildDetail(s, ctx(now, { cost: lookup }), [])?.cost, cost)
+
+  assert.equal(toRow(s, ctx(now))?.tokens, null)
+  assert.equal(buildDetail(s, ctx(now), [])?.cost, null)
+  assert.equal(toRow(s, ctx(now, { cost: () => null }))?.tokens, null)
 })

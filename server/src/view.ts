@@ -1,3 +1,4 @@
+import type { SessionCost } from './cost.ts'
 import { firstLine, projectOf } from './text.ts'
 import type { DesktopInfo, Detail, Group, Inbox, Row, SessionState, TrailItem } from './types.ts'
 
@@ -17,6 +18,8 @@ export interface ViewContext {
   desktop: (sessionId: string) => DesktopInfo | null
   // False when no desktop record could be read at all: then every session is treated as the developer's own.
   desktopKnown: boolean
+  // What a session's transcripts add up to, supplied by the server. Absent: nothing is known.
+  cost?: (transcriptPath: string | null) => SessionCost | null
 }
 
 const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'quiet']
@@ -100,6 +103,7 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
     ended: s.ended,
     firstClass,
     link: d?.link ?? null,
+    tokens: c.cost?.(s.transcriptPath)?.tokens ?? null,
   }
 }
 
@@ -148,5 +152,6 @@ export function buildDetail(s: SessionState, c: ViewContext, trail: TrailItem[])
     firstEventAt: s.firstEventAt,
     background: s.background,
     trail,
+    cost: c.cost?.(s.transcriptPath) ?? null,
   }
 }

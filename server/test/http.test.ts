@@ -184,3 +184,18 @@ test('the interface is served, and nothing beside it', async () => {
   assert.equal((await request('GET', '/..%2finbox-secret.txt')).status, 403)
   assert.equal((await request('DELETE', '/')).status, 405)
 })
+
+test('a session with a transcript carries its cost in the detail and tokens in the row', async () => {
+  const file = path.join(webRoot, 'ccc.jsonl')
+  fs.copyFileSync(new URL('./fixtures/transcript-main.jsonl', import.meta.url), file)
+  await hook({ hook_event_name: 'UserPromptSubmit', session_id: 'ccc', cwd: 'C:\src\lab', prompt: 'Count it', transcript_path: file })
+  const detail = JSON.parse((await request('GET', '/api/sessions/ccc')).text) as Detail
+  assert.equal(detail.cost?.main.replies, 30)
+  assert.equal(detail.cost?.tokens, 60 + 19591 + 3044289 + 77218)
+  assert.equal(detail.cost?.dollars, null)
+  assert.equal((await inbox()).rows.find((r) => r.id === 'ccc')?.tokens, 60 + 19591 + 3044289 + 77218)
+  const none = JSON.parse((await request('GET', '/api/sessions/aaa')).text) as Detail
+  assert.equal(none.cost, null)
+  assert.equal(none.row.tokens, null)
+  await post('/api/sessions/ccc/forget', {})
+})

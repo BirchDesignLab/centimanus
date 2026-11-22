@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
+import { sessionCost } from './cost.ts'
 import type { DesktopIndex } from './desktop.ts'
 import type { Store } from './store.ts'
 import type { HookEvent } from './types.ts'
@@ -71,7 +72,7 @@ export function createApp(o: AppOptions): App {
     timers.add(t)
   }
 
-  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known })
+  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost: (p) => sessionCost(p) })
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {

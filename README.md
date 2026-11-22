@@ -71,6 +71,7 @@ A headless run (`claude -p`) that finishes is journaled and left out of the list
 
 1. **Hook events.** Documented and supported by Claude Code. The whole feed.
 2. **The desktop app's session records**, read only, for three things the hooks do not carry: the title you see in the sidebar, a link that opens the session in the app, and when the session was last on screen (which is how a row becomes "seen" without touching the inbox). Nothing documents that format. If it changes or is missing, the inbox runs on hooks alone.
+3. **The session's transcripts** (the main file and its `subagents/agent-*.jsonl`), read only and optional, for token counts. Nothing documents that format. If a file is missing or unreadable, the session simply has no cost.
 
 ## Where things are kept
 
@@ -89,13 +90,14 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 - `npm test`: 61 tests, four of them replays of real hook posts.
 - `npm run mutants`: 53 mutants of the reducer, each breaking one rule in a copy of the server. All 53 are caught. The first run caught 36; the other 17 were rules no test held, and each now has one. The view's rules have no mutants yet.
-- `server/src/usage.ts`: token totals per model from a transcript's text, a reply counted once from its last line. Held by two real, scrubbed transcripts (`server/test/fixtures/transcript-main.jsonl`, `transcript-agent.jsonl`) and made-up cases. Not yet read from disk or shown anywhere.
+- `server/src/usage.ts`: token totals per model from a transcript's text, a reply counted once from its last line. Held by two real, scrubbed transcripts (`server/test/fixtures/transcript-main.jsonl`, `transcript-agent.jsonl`) and made-up cases.
 - `scripts/probes/hook-probe.mjs`: four real `claude -p` runs. Event order, fields, background tasks, subagents, a dead endpoint.
 - `scripts/probes/end-to-end.mjs`: a real inbox, hooks installed by the real script into a throwaway project, one real run, and the desktop app's records matched by id.
 - The interface, by eye, in both faces and at phone width, against the demo.
 
 - One real desktop session, 11-21-26: hooks installed for this repo only (`.claude/settings.local.json`). The session that was already open picked them up without a restart, `PostToolBatch`, `Stop`, `UserPromptSubmit` and `SubagentStop` arrived from the desktop app, and the row showed the sidebar's title. Four real subagents were seen there too, and a turn that ended with them running stayed under "Working". The desktop app sends one `SubagentStop` of its own a few seconds after each turn, when it guesses your next prompt; the inbox journals it and ignores it. `scripts/probes/journal-peek.mjs` prints what arrived.
 
+- `server/src/cost.ts`, `prices.ts`: a session's tokens, read from its transcript and subagent files and served in the detail (`cost`) and each row (`tokens`). Held by the two real fixtures laid out as a session in a temp folder, and by the cache rule (unchanged file read once, grown file read again). Dollars follow a made-up price table in tests only. The page does not show any of it yet.
 - `scripts/probes/codex-probe.mjs`: what Codex keeps on disk and what one real `codex exec --json` emits. Shapes only. The inbox does not read Codex yet.
 
 `scripts/probes/README.md` has the findings.
@@ -109,6 +111,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 - A workflow left running at `Stop`. The rule was written from the `shell` and `subagent` shapes that were seen.
 - Questions, plans, notices and failed turns follow the documented fields. No real capture backs them yet.
 - The `claude://` link is the form the app hands out. Clicking it from a browser was not tried.
+- **Dollars.** `server/src/prices.ts` ships empty, so no dollar figure is computed or shown until the developer fills it from the vendor's price list. Tokens are counted, not priced. Tokens from a live session's transcript were not compared against the vendor's own usage page, and the subagent folder layout rests on the one session it was cut from.
 - macOS and Linux. The paths for the desktop records there are guesses.
 
 ## Layout
