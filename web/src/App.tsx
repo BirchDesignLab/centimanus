@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Detail, Digest, Group, Inbox, Row } from '../../server/src/types.ts'
 import { act, getDetail, getInbox, getSince, postLooked } from './api.ts'
 import type { Action } from './api.ts'
+import { gather } from './gather.ts'
 import { Sheet } from './Sheet.tsx'
 import { Since } from './Since.tsx'
 import { ago } from './time.ts'
@@ -78,11 +79,13 @@ export function App() {
     }
   }, [])
 
-  // The server says when something changed; a slow poll covers what only time changes.
+  // The server says when something changed; a slow poll covers what only time changes. Messages
+  // within 150 ms of each other bring one fetch, not one each.
   useEffect(() => {
     void load()
+    const changed = gather(() => void load(), 150)
     const source = new EventSource('/api/stream')
-    source.onmessage = () => void load()
+    source.onmessage = changed
     source.onerror = () => setLost(true)
     const poll = setInterval(() => void load(), 10_000)
     const tick = setInterval(() => setNow(Date.now()), 5000)
@@ -92,6 +95,7 @@ export function App() {
     document.addEventListener('visibilitychange', onShow)
     return () => {
       source.close()
+      changed.cancel()
       clearInterval(poll)
       clearInterval(tick)
       document.removeEventListener('visibilitychange', onShow)

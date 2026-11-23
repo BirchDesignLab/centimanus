@@ -8,6 +8,8 @@ import { after, before, test } from 'node:test'
 import { DesktopIndex } from '../src/desktop.ts'
 import { createApp } from '../src/http.ts'
 import type { App } from '../src/http.ts'
+import { createReads } from '../src/reads.ts'
+import type { Reads } from '../src/reads.ts'
 import { Store } from '../src/store.ts'
 import type { Detail, Digest, Inbox } from '../src/types.ts'
 
@@ -24,9 +26,9 @@ interface Reply {
 }
 
 // Raw requests: fetch will not let a test set Host or Sec-Fetch-Site.
-function request(method: string, pathname: string, o: { headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
+function request(method: string, pathname: string, o: { headers?: Record<string, string>; body?: string; port?: number } = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method, path: pathname, headers: o.headers }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: o.port ?? port, method, path: pathname, headers: o.headers }, (res) => {
       const chunks: Buffer[] = []
       res.on('data', (c: Buffer) => chunks.push(c))
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }))
@@ -45,19 +47,23 @@ async function inbox(): Promise<Inbox> {
   return JSON.parse((await request('GET', '/api/inbox')).text) as Inbox
 }
 
+let reads: Reads
+
 before(async () => {
   webRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-web-'))
   fs.mkdirSync(path.join(webRoot, 'assets'))
   fs.writeFileSync(path.join(webRoot, 'index.html'), '<!doctype html><title>inbox</title>')
   fs.writeFileSync(path.join(webRoot, 'assets', 'app.js'), 'console.log(1)')
   fs.writeFileSync(path.join(path.dirname(webRoot), 'inbox-secret.txt'), 'not for serving')
-  app = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => clock })
+  reads = createReads({ recheckMs: 0 })
+  app = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => clock, reads })
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve))
   port = (app.server.address() as AddressInfo).port
 })
 
 after(async () => {
   await app.close()
+  reads.close()
   fs.rmSync(webRoot, { recursive: true, force: true })
   fs.rmSync(path.join(path.dirname(webRoot), 'inbox-secret.txt'), { force: true })
 })
@@ -189,6 +195,9 @@ test('a session with a transcript carries its cost in the detail and tokens in t
   const file = path.join(webRoot, 'ccc.jsonl')
   fs.copyFileSync(new URL('./fixtures/transcript-main.jsonl', import.meta.url), file)
   await hook({ hook_event_name: 'UserPromptSubmit', session_id: 'ccc', cwd: 'C:\src\lab', prompt: 'Count it', transcript_path: file })
+  // The queue reads what the first fetch asked for; the figure is there from the next.
+  assert.equal((JSON.parse((await request('GET', '/api/sessions/ccc')).text) as Detail).cost, null)
+  await reads.drain()
   const detail = JSON.parse((await request('GET', '/api/sessions/ccc')).text) as Detail
   assert.equal(detail.cost?.main.replies, 30)
   assert.equal(detail.cost?.tokens, 60 + 19591 + 3044289 + 77218)
@@ -260,4 +269,115 @@ test('the digest addresses keep the checks the others have', async () => {
   assert.equal((await request('POST', '/api/looked', { body: '{}', headers: { 'content-type': 'text/plain' } })).status, 415)
   assert.equal((await request('GET', '/api/looked')).status, 405)
   assert.equal((await post('/api/since', {})).status, 405)
+})
+
+// Task 2: no request waits on a file. Each of these runs its own inbox over its own queue.
+async function ownApp(q: Reads): Promise<{ app: App; port: number }> {
+  const own = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => clock, reads: q })
+  await new Promise<void>((resolve) => own.server.listen(0, '127.0.0.1', resolve))
+  return { app: own, port: (own.server.address() as AddressInfo).port }
+}
+
+const MAIN_TOKENS = 60 + 19591 + 3044289 + 77218
+
+// Rule 1.
+test('a hook post, the inbox and a session open no transcript, on a session whose transcript grew', async () => {
+  const q = createReads({ recheckMs: 0 })
+  const own = await ownApp(q)
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-rule1-'))
+  try {
+    const file = path.join(folder, 'grew.jsonl')
+    const sub = path.join(folder, 'grew', 'subagents')
+    fs.mkdirSync(sub, { recursive: true })
+    fs.copyFileSync(new URL('./fixtures/transcript-main.jsonl', import.meta.url), file)
+    fs.copyFileSync(new URL('./fixtures/transcript-agent.jsonl', import.meta.url), path.join(sub, 'agent-1.jsonl'))
+    const at = { port: own.port }
+    const send = (body: unknown): Promise<Reply> => request('POST', `/hook/${TOKEN}`, { ...at, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+    await send({ hook_event_name: 'UserPromptSubmit', session_id: 'grew', cwd: 'C:\\src\\lab', prompt: 'Grow', transcript_path: file })
+    const tokens = async (): Promise<number | null | undefined> => (JSON.parse((await request('GET', '/api/inbox', at)).text) as Inbox).rows.find((r) => r.id === 'grew')?.tokens
+    while ((await tokens()) === null || !q.idle()) await q.drain()
+    const agentTokens = 24 + 6597 + 821984 + 52243
+    assert.equal(await tokens(), MAIN_TOKENS + agentTokens)
+
+    // A reply of its own id, so the growth adds a known count.
+    fs.appendFileSync(file, JSON.stringify({ type: 'assistant', message: { id: 'grown-1', model: 'claude-mythos-5-2', usage: { output_tokens: 1000 } } }) + '\n')
+    const opened = q.reads()
+    const listed = q.listings()
+    assert.equal((await send({ hook_event_name: 'PostToolBatch', session_id: 'grew', transcript_path: file })).status, 200)
+    assert.equal((await request('GET', '/api/inbox', at)).status, 200)
+    assert.equal((await request('GET', '/api/sessions/grew', at)).status, 200)
+    assert.equal(q.reads(), opened)
+    assert.equal(q.listings(), listed)
+    // The figure is the one already folded until the queue catches up, off every request.
+    assert.equal(await tokens(), MAIN_TOKENS + agentTokens)
+    q.recheck()
+    await q.drain()
+    assert.equal(q.reads(), opened + 1)
+    assert.equal(await tokens(), MAIN_TOKENS + agentTokens + 1000)
+  } finally {
+    await own.app.close()
+    q.close()
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+// Rule 5.
+test('a hook post made while a 20 MB read is queued is answered before that read finishes', async () => {
+  const q = createReads({ recheckMs: 0 })
+  const own = await ownApp(q)
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-rule5-'))
+  try {
+    const file = path.join(folder, 'big.jsonl')
+    const lines: string[] = []
+    const pad = 'p'.repeat(900)
+    for (let i = 0; i < 21_000; i += 1) lines.push(JSON.stringify({ type: 'assistant', pad, message: { id: `m${i}`, model: 'claude-big', usage: { output_tokens: 1 } } }))
+    fs.writeFileSync(file, lines.join('\n') + '\n')
+    assert.ok(fs.statSync(file).size >= 20 * 1024 * 1024)
+    const at = { port: own.port }
+    const send = (body: unknown): Promise<Reply> => request('POST', `/hook/${TOKEN}`, { ...at, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+    await send({ hook_event_name: 'UserPromptSubmit', session_id: 'big', cwd: 'C:\\src\\lab', prompt: 'Big', transcript_path: file })
+    // The fetch asks for the file; the queue starts reading it after the answer.
+    assert.equal((await request('GET', '/api/inbox', at)).status, 200)
+    assert.equal(q.idle(), false)
+    const reply = await send({ hook_event_name: 'PostToolBatch', session_id: 'big' })
+    assert.equal(reply.status, 200)
+    assert.equal(reply.text, '')
+    assert.equal(q.idle(), false)
+    assert.ok(q.bytes() < fs.statSync(file).size)
+    while (!q.idle()) await q.drain()
+    const row = (JSON.parse((await request('GET', '/api/inbox', at)).text) as Inbox).rows.find((r) => r.id === 'big')
+    assert.equal(row?.tokens, 21_000)
+  } finally {
+    await own.app.close()
+    q.close()
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+// Rule 6.
+test('ten notices of change within 250 ms reach a stream client as one message', async () => {
+  const q = createReads({ recheckMs: 0 })
+  let tell = (): void => {}
+  const own = await ownApp({ ...q, onChange: (fn) => ((tell = fn), () => {}) })
+  try {
+    const req = http.get({ host: '127.0.0.1', port: own.port, path: '/api/stream' })
+    const res = await new Promise<http.IncomingMessage>((resolve) => req.on('response', resolve))
+    res.setEncoding('utf8')
+    let text = ''
+    res.on('data', (d: string) => (text += d))
+    await new Promise((r) => setTimeout(r, 50))
+    const opening = text
+    for (let i = 0; i < 10; i += 1) {
+      tell()
+      await new Promise((r) => setTimeout(r, 15))
+    }
+    await new Promise((r) => setTimeout(r, 400))
+    req.destroy()
+    assert.match(opening, /^retry: 2000\ndata: \d+\n\n$/)
+    const messages = text.slice(opening.length).match(/data: \d+\n\n/g) ?? []
+    assert.equal(messages.length, 1)
+  } finally {
+    await own.app.close()
+    q.close()
+  }
 })

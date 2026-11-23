@@ -6,6 +6,9 @@ import path from 'node:path'
 import { sessionCost } from './cost.ts'
 import type { DesktopIndex } from './desktop.ts'
 import { digest } from './digest.ts'
+import { PRICES } from './prices.ts'
+import { transcripts } from './reads.ts'
+import type { Reads } from './reads.ts'
 import type { Store } from './store.ts'
 import type { HookEvent, TrailKind } from './types.ts'
 import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
@@ -18,6 +21,8 @@ export interface AppOptions {
   webRoot: string
   now?: () => number
   log?: (line: string) => void
+  // Where transcripts are read: the server's one queue unless given.
+  reads?: Reads
 }
 
 export interface App {
@@ -33,6 +38,8 @@ const MAX_API_BYTES = 64 * 1024
 const TRAIL_KINDS = ['you', 'turn', 'need', 'agent', 'tool'] as const
 const TRAIL_KEY: readonly TrailKind[] = ['you', 'turn', 'need']
 const TRAIL_FIRST = 8
+// Notices that a read changed an answer reach open pages at most this often.
+export const READ_NOTICE_MS = 250
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -59,8 +66,10 @@ export function createApp(o: AppOptions): App {
   const log = o.log ?? (() => {})
   const clients = new Set<http.ServerResponse>()
   const timers = new Set<NodeJS.Timeout>()
+  const reads = o.reads ?? transcripts
   let revision = 0
   let dropped = 0
+  let notice: NodeJS.Timeout | null = null
 
   const notify = (): void => {
     revision += 1
@@ -77,7 +86,17 @@ export function createApp(o: AppOptions): App {
     timers.add(t)
   }
 
-  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost: (p) => sessionCost(p) })
+  // A read that changed an answer. However many come in a burst, open pages hear once.
+  const stopHearing = reads.onChange(() => {
+    if (notice) return
+    notice = setTimeout(() => {
+      notice = null
+      notify()
+    }, READ_NOTICE_MS)
+    notice.unref()
+  })
+
+  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost: (p) => sessionCost(p, PRICES, reads) })
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
@@ -303,6 +322,8 @@ export function createApp(o: AppOptions): App {
       new Promise((resolve) => {
         clearInterval(watch)
         clearInterval(keepAlive)
+        stopHearing()
+        if (notice) clearTimeout(notice)
         for (const t of timers) clearTimeout(t)
         for (const res of clients) res.end()
         server.close(() => resolve())

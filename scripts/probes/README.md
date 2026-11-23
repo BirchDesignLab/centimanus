@@ -121,6 +121,15 @@ For the run picture's tests (`docs/plans/2026-11-22-run-picture.md`). Both read 
 
 `node scripts/probes/mock-shots.mjs [name prefix ...]`. Stills of the first-minute mock (`docs/proposals/run-opening/`, not committed) from headless Chrome at 1440 wide, with a throwaway profile under `sandbox/`. Needs the `proposals` server on 7720. Output in `sandbox/run-opening/shots/`. The developer chose from these on 11-22-26.
 
+## hook-latency.mjs
+
+Run 11-22-26. How long a hook post waits while the inbox reads a large session. The w3 fixture laid out as a session and grown to 100.1 MB over its 15 agent transcripts (each agent's lines repeated with new reply ids and about 1.2 KB of padding), an inbox on port 0 with the journal in memory, and from a second thread three stream clients that fetch the inbox and the session once per burst of messages, 200 hook posts over ten seconds, and a reply appended to two of the session's files every 250 ms.
+
+- The first figure came 421 ms after the first fetch, after 111 opens and 100.1 MB read in steps of at most 1 MB.
+- During that read: 7 posts, median 3 ms, 95th and worst 12.2 ms. After it: 193 posts, median 0.9 ms, 95th 1.5 ms, worst 7.7 ms. Every post was answered 200.
+- The figure the queue reached, 736,925,356 tokens, equalled a whole read of every file after 76 replies had been appended during the run.
+- The padding is made up. Real transcripts can carry single lines of several megabytes, which this does not imitate.
+
 ## What the desktop app's records hold
 
 Read by hand on 11-21-26, never written. One JSON file per session under `%APPDATA%\Claude\claude-code-sessions\<id>\<id>\local_<uuid>.json`, about 160 KB each. The fields the inbox uses:

@@ -2,6 +2,7 @@
 // of its agents, the wake that ended it. Pure: it takes text and values and reads no file.
 // Nothing here throws; anything unexpected is "nothing known".
 
+import type { Fold } from './tail.ts'
 import type { Run, RunAgent, RunList, RunOutcome, RunStop } from './types.ts'
 
 // The width of one slice of billing. The same for every run, so a cut and a whole read agree.
@@ -115,20 +116,33 @@ const stamp = (v: unknown): number | null => (typeof v === 'string' ? num(Date.p
 // first and last are the earliest and latest timestamps. A transcript is written in time order
 // to within a millisecond, so these are its first and last lines, and they stay put when the
 // lines are cut at a moment.
-export function readReplies(source: string): AgentFacts {
-  let first: number | null = null
-  let last: number | null = null
-  const lines: ReplyLine[] = []
-  for (const line of jsonLines(source)) {
-    if (!isObject(line)) continue
+interface Replies {
+  first: number | null
+  last: number | null
+  lines: ReplyLine[]
+}
+
+// The same facts as readReplies, a line at a time, for a file read as it grows.
+export const repliesFold: Fold<Replies, AgentFacts> = {
+  start: () => ({ first: null, last: null, lines: [] }),
+  line(s, raw) {
+    if (!raw.trim()) return
+    let line: unknown
+    try {
+      line = JSON.parse(raw)
+    } catch {
+      // Not JSON.
+      return
+    }
+    if (!isObject(line)) return
     const at = stamp(line.timestamp)
-    if (at === null) continue
-    first = earliest([first, at])
-    last = latest([last, at])
+    if (at === null) return
+    s.first = earliest([s.first, at])
+    s.last = latest([s.last, at])
     const message = line.message
-    if (line.type !== 'assistant' || !isObject(message) || typeof message.id !== 'string' || !isObject(message.usage)) continue
+    if (line.type !== 'assistant' || !isObject(message) || typeof message.id !== 'string' || !isObject(message.usage)) return
     const u = message.usage
-    lines.push({
+    s.lines.push({
       at,
       id: message.id,
       input: count(u.input_tokens),
@@ -136,8 +150,15 @@ export function readReplies(source: string): AgentFacts {
       cacheRead: count(u.cache_read_input_tokens),
       cacheWrite: count(u.cache_creation_input_tokens),
     })
-  }
-  return { first, last, lines, usageKnown: lines.length > 0 }
+  },
+  // A copy, so what was handed out does not move as more lines are folded.
+  result: (s) => ({ first: s.first, last: s.last, lines: s.lines.slice(), usageKnown: s.lines.length > 0 }),
+}
+
+export function readReplies(source: string): AgentFacts {
+  const s = repliesFold.start()
+  if (typeof source === 'string') for (const raw of source.split('\n')) repliesFold.line(s, raw)
+  return repliesFold.result(s)
 }
 
 const ASK_LISTS = ['questions', 'founder_questions', 'open_for_founder', 'openQuestions']

@@ -2,6 +2,8 @@
 // A reply is one message.id; the transcript writes it on several lines as it streams,
 // so only the last line of each id counts.
 
+import type { Fold } from './tail.ts'
+
 export interface ModelUsage {
   replies: number
   input: number
@@ -21,32 +23,43 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 const empty = (): ModelUsage => ({ replies: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
 
-export function readUsage(text: string): Usage {
-  const last = new Map<string, { model: string; usage: Record<string, unknown> }>()
-  for (const raw of text.split('\n')) {
-    if (!raw.trim()) continue
+type Last = Map<string, { model: string; usage: Record<string, unknown> }>
+
+// The same totals as readUsage, a line at a time, for a file read as it grows.
+export const usageFold: Fold<Last, Usage> = {
+  start: () => new Map(),
+  line(last, raw) {
+    if (!raw.trim()) return
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
     } catch {
-      continue
+      return
     }
-    if (!isObject(parsed) || parsed.type !== 'assistant') continue
+    if (!isObject(parsed) || parsed.type !== 'assistant') return
     const message = parsed.message
-    if (!isObject(message) || typeof message.id !== 'string' || !isObject(message.usage)) continue
+    if (!isObject(message) || typeof message.id !== 'string' || !isObject(message.usage)) return
     last.set(message.id, { model: typeof message.model === 'string' ? message.model : 'unknown', usage: message.usage })
-  }
-  const out: Usage = { replies: 0, models: Object.create(null) as Record<string, ModelUsage> }
-  for (const { model, usage } of last.values()) {
-    const m = (out.models[model] ??= empty())
-    m.replies += 1
-    m.input += count(usage.input_tokens)
-    m.output += count(usage.output_tokens)
-    m.cacheRead += count(usage.cache_read_input_tokens)
-    m.cacheWrite += count(usage.cache_creation_input_tokens)
-    out.replies += 1
-  }
-  return out
+  },
+  result(last) {
+    const out: Usage = { replies: 0, models: Object.create(null) as Record<string, ModelUsage> }
+    for (const { model, usage } of last.values()) {
+      const m = (out.models[model] ??= empty())
+      m.replies += 1
+      m.input += count(usage.input_tokens)
+      m.output += count(usage.output_tokens)
+      m.cacheRead += count(usage.cache_read_input_tokens)
+      m.cacheWrite += count(usage.cache_creation_input_tokens)
+      out.replies += 1
+    }
+    return out
+  },
+}
+
+export function readUsage(text: string): Usage {
+  const last = usageFold.start()
+  for (const raw of text.split('\n')) usageFold.line(last, raw)
+  return usageFold.result(last)
 }
 
 export function addUsage(a: Usage, b: Usage): Usage {
