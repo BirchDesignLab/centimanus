@@ -171,7 +171,7 @@ function longestLine(m: Moment): string | null {
   if (!a || a.start === null) return null
   const ran = m.t - a.start
   const name = a.seat === 'agent' ? 'longest-running agent' : seatWords(a.seat)
-  let s = a.usageKnown ? `The ${name} has run ${duration(ran)} and billed ${tokenCount(tokensOf(a))}.` : `The ${name} has run ${duration(ran)}; its tokens are not recorded.`
+  let s = a.usageKnown ? `The ${name} has run ${duration(ran)} and used ${tokenCount(tokensOf(a))}.` : `The ${name} has run ${duration(ran)}; its tokens are not recorded.`
   if (a.seat === 'agent') return s
   const prev = before(m, a)
   if (prev.length >= 2) {
@@ -310,7 +310,7 @@ export function sayDone(m: Moment): string[] {
   if (!extra.length) {
     const big = A.filter((a) => a.usageKnown && a.start !== null).sort((a, b) => tokensOf(b) - tokensOf(a))[0]
     if (big && big.start !== null) {
-      extra.push(`The largest single agent${big.seat !== 'agent' ? `, the ${seatWords(big.seat)},` : ''} billed ${tokenCount(tokensOf(big))} in ${duration((endOf(big, m.t) ?? big.start) - big.start)}.`)
+      extra.push(`The largest single agent${big.seat !== 'agent' ? `, the ${seatWords(big.seat)},` : ''} used ${tokenCount(tokensOf(big))} in ${duration((endOf(big, m.t) ?? big.start) - big.start)}.`)
     }
   }
   return [...out, ...extra]

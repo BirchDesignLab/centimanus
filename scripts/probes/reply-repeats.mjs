@@ -14,6 +14,7 @@
 //      in more than one file?
 //   3. Inside one workflow run (what run.ts adds up), the same.
 //   4. Across sessions, is a reply in more than one session's files?
+//   5. When it is, does each line's own sessionId say which session wrote it first?
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -77,6 +78,7 @@ for (let i = 0; i < files.length; i++) {
   const last = new Map()
   const largest = new Map()
   const request = new Map()
+  const own = new Map()
   const rl = readline.createInterface({ input: fs.createReadStream(files[i].full), crlfDelay: Infinity })
   for await (const raw of rl) {
     if (!raw.includes('"assistant"')) continue
@@ -93,6 +95,8 @@ for (let i = 0; i < files.length; i++) {
     const before = last.get(m.id)
     if (before && before.some((n, k) => n !== c[k])) disagree += 1
     last.set(m.id, c)
+    // Whether the line names the session whose file it is in. Null when it names none.
+    own.set(m.id, typeof j.sessionId === 'string' ? j.sessionId === files[i].session : null)
     if (!largest.has(m.id) || sum(c) > sum(largest.get(m.id))) largest.set(m.id, c)
     if (typeof j.requestId === 'string') {
       if (request.has(m.id) && request.get(m.id) !== j.requestId) requestIdsDiffer += 1
@@ -106,8 +110,8 @@ for (let i = 0; i < files.length; i++) {
       lastShortBy += big - sum(c)
     }
     const list = where.get(id)
-    if (list) list.push({ i, c })
-    else where.set(id, [{ i, c }])
+    if (list) list.push({ i, c, own: own.get(id) })
+    else where.set(id, [{ i, c, own: own.get(id) }])
   }
 }
 
@@ -118,6 +122,9 @@ const within = { replies: 0, extra: 0, tokens: 0, kinds: new Map() }
 const inRun = { replies: 0, extra: 0, tokens: 0 }
 const across = { replies: 0, extra: 0, tokens: 0, kinds: new Map() }
 const differ = { replies: 0 }
+// Of the replies in more than one session: how many files name themselves on the line.
+const owners = new Map()
+const alone = { own: 0, other: 0, none: 0 }
 const bySession = new Map()
 const bump = (map, key, n) => map.set(key, (map.get(key) ?? 0) + n)
 
@@ -129,7 +136,10 @@ for (const list of where.values()) {
     s.billed += sum(c)
     bySession.set(sessionKey(files[i]), s)
   }
-  if (list.length === 1) continue
+  if (list.length === 1) {
+    if (files[list[0].i].kind === 'main') alone[list[0].own === null ? 'none' : list[0].own ? 'own' : 'other'] += 1
+    continue
+  }
   if (list.some((x) => x.c.some((n, k) => n !== list[0].c[k]))) differ.replies += 1
 
   // Group this reply's files by session.
@@ -157,6 +167,10 @@ for (const list of where.values()) {
     }
   }
   if (groups.size > 1) {
+    const mains = list.filter((x) => files[x.i].kind === 'main')
+    const named = mains.filter((x) => x.own === true).length
+    const unnamed = mains.filter((x) => x.own === null).length
+    bump(owners, unnamed > 0 ? 'some line names no session' : `${named} of ${mains.length} files name themselves`, 1)
     across.replies += 1
     across.extra += groups.size - 1
     across.tokens += [...groups.values()].slice(1).reduce((n, g) => n + sum(g[0].c), 0)
@@ -182,6 +196,9 @@ console.log('4. Across sessions')
 console.log(`   replies: ${across.replies}, extra copies: ${across.extra}, tokens in the later sessions: ${across.tokens} (${pct(across.tokens, billed)} of all)`)
 console.log(`   file kinds: ${kinds(across.kinds)}`)
 console.log(`   copies of one reply whose counts differ between files: ${differ.replies}`)
+console.log('5. The sessionId on the line')
+console.log(`   replies in one transcript only: ${alone.own} name that session, ${alone.other} name another, ${alone.none} name none`)
+console.log(`   replies in more than one session: ${kinds(owners)}`)
 console.log('')
 console.log(`Sessions counting the most again, of ${[...bySession.values()].filter((s) => s.extra > 0).length} that count any:`)
 for (const [key, s] of [...bySession.entries()].filter(([, s]) => s.extra > 0).sort((a, b) => b[1].extra - a[1].extra).slice(0, top)) {

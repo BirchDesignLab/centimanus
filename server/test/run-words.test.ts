@@ -303,11 +303,11 @@ test('sayNow: the task and step, then the longest-running seat, with no earlier 
     { label: 'review', phase: T1, start: 125, end: null },
     { label: 'gate-0', phase: T1, start: 125, end: null },
   ])
-  assert.deepEqual(sayNow(moment(run, 200)), ['Task 1 is built. Two are checking it at once.', 'The review has run 1m 15s and billed 1.0k tokens.'])
+  assert.deepEqual(sayNow(moment(run, 200)), ['Task 1 is built. Two are checking it at once.', 'The review has run 1m 15s and used 1.0k tokens.'])
   // The task's own account counts the checks still at work, not the one that is done.
   assert.deepEqual(sayTask(moment(run, 200), 0), ['Task 1. Built in 2m on 1.0k tokens. Two are checking it at once.'])
   const building = makeRun([{ label: 'implementer', phase: T1, start: 0, end: null }])
-  assert.deepEqual(sayNow(moment(building, 60)), ['Task 1 is being built.', 'The implementer has run 1m and billed 1.0k tokens.'])
+  assert.deepEqual(sayNow(moment(building, 60)), ['Task 1 is being built.', 'The implementer has run 1m and used 1.0k tokens.'])
 })
 
 test('sayNow: the same seat earlier in this run is what usual means', () => {
@@ -319,8 +319,8 @@ test('sayNow: the same seat earlier in this run is what usual means', () => {
     { label: 'implementer', phase: T3, start: 600, end: 700 },
     { label: 'review', phase: T3, start: 710, end: null },
   ])
-  assert.deepEqual(sayNow(moment(run, 900)), ['Task 3 is built. The review is checking it.', 'The review has run 3m 10s and billed 1.0k tokens. No review before it in this run took longer than 2m.'])
-  assert.equal(sayNow(moment(run, 760))[1], 'The review has run 50s and billed 1.0k tokens. The two before it took 1m 30s to 2m.')
+  assert.deepEqual(sayNow(moment(run, 900)), ['Task 3 is built. The review is checking it.', 'The review has run 3m 10s and used 1.0k tokens. No review before it in this run took longer than 2m.'])
+  assert.equal(sayNow(moment(run, 760))[1], 'The review has run 50s and used 1.0k tokens. The two before it took 1m 30s to 2m.')
   assert.deepEqual(usual(moment(run, 760)), [{ agentId: run.agents[5]?.id, at: sec(710 + 120) }])
   assert.deepEqual(usual(moment(run, 900)), [])
 })
@@ -336,7 +336,7 @@ test('sayNow: a fix round is counted from the rounds seen, and a no before it is
 
 test('sayNow: nothing billed for five minutes is said as a fact', () => {
   const run = makeRun([{ label: 'implementer', phase: T1, start: 0, end: null }])
-  assert.deepEqual(sayNow(moment(run, 400)), ['Task 1 is being built.', 'The implementer has run 6m 40s and billed 1.0k tokens.', 'Nothing billed has been seen for 6m 30s.'])
+  assert.deepEqual(sayNow(moment(run, 400)), ['Task 1 is being built.', 'The implementer has run 6m 40s and used 1.0k tokens.', 'Nothing billed has been seen for 6m 30s.'])
   assert.equal(sayNow(moment(run, 200)).length, 2)
 })
 
@@ -363,7 +363,7 @@ test('a run that stopped for hours and wrote again reads as running again', () =
   ])
   assert.deepEqual(sayNow(moment(run, 2 * 3600)), ['No word of this run for 1h 58m.', 'Its end was not reported.'])
   const again = sayNow(moment(run, 3 * 3600 + 60))
-  assert.deepEqual(again, ['One at work.', 'The writer has run 1m and billed 1.0k tokens.'])
+  assert.deepEqual(again, ['One at work.', 'The writer has run 1m and used 1.0k tokens.'])
 })
 
 test('a run whose status is completed ended, and is never said to have gone well', () => {
@@ -559,7 +559,7 @@ test('a run whose phases interleave has no chapters', () => {
   ])
   const m = moment(run, 100)
   assert.deepEqual(m.chapters, [])
-  assert.deepEqual(sayNow(m), ['Two at work at once: one making, one checking.', 'The writer has run 1m 40s and billed 1.0k tokens.'])
+  assert.deepEqual(sayNow(m), ['Two at work at once: one making, one checking.', 'The writer has run 1m 40s and used 1.0k tokens.'])
 })
 
 // sayCost

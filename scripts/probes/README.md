@@ -174,6 +174,7 @@ Nothing documents this format. The inbox treats any surprise in it as "nothing k
 - **Inside one file, the last line of a reply is always its largest.** 29,168 line pairs of one reply disagree on a count, and in no reply is a line before the last larger. So counting a reply by its last line is right. (The w3 fixture showed no disagreeing pair; real transcripts have many.)
 - **Inside one session, a reply is in one file.** One reply of 159,849 sat in both a transcript and one of its agents' files: 539,831 tokens, 0.39% of that session. Inside a workflow run, none.
 - **Across sessions, 3,278 replies are in more than one session's transcript**, always transcript to transcript, up to four sessions, with the same counts in each: a session resumed or forked carries the earlier replies. 911,838,229 tokens, 2.74% of everything read. The inbox adds each session alone, so such a session's figure includes what the earlier one already counted. Not fixed.
+- **Nothing on a copied line says it is a copy.** Every copy carries the session id of the file it is in: of the 3,278 replies, each file names itself. Compared by hand over 7,245 line pairs: the session id always differs, the line's `uuid` and `timestamp` differ in about half, and no field names a session it came from. So one transcript alone cannot tell a carried reply from its own; leaving them out needs the other session's replies.
 
 ## wake-usage.mjs
 
