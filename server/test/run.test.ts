@@ -651,7 +651,8 @@ test('over the fixture, each agent\'s slices add up to its transcript\'s tokens'
   for (const a of run.agents) {
     const u = readUsage(transcripts[a.id] ?? '')
     const t = a.tokens
-    assert.equal(t.input + t.output + t.cacheRead + t.cacheWrite, totalTokens(u), a.id)
+    assert.equal(t.input + t.output + t.cacheWrite, totalTokens(u), a.id)
+    assert.equal(t.cacheRead, Object.values(u.models).reduce((n, m) => n + m.cacheRead, 0), a.id)
     assert.ok(a.usageKnown, a.id)
   }
 })

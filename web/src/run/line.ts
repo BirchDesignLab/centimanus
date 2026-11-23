@@ -22,8 +22,9 @@ export const NARROW_PX = 700
 // The share of the width an opened task takes.
 export const OPEN_SHARE = 2 / 3
 // The height that is never taller than the room above the horizon, in tokens a minute, so a
-// first slow minute is drawn low and not stretched to the top.
-const FLOOR_PER_MINUTE = 1_200_000
+// first slow minute is drawn low and not stretched to the top. Just under the lowest peak of seven
+// real runs with cache reads left out (375k to 716k a minute, 11-23-26).
+const FLOOR_PER_MINUTE = 350_000
 const REFS = [5e3, 1e4, 2.5e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7]
 const STEPS_S = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800, 57600]
 
@@ -286,11 +287,12 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
     const spanEnd = clamp(endOf(a, m.t) ?? a0, a0, edgeT)
     let burnEnd = a0
     const spans: Array<[number, number, number]> = []
-    for (const [k, i, o, r, w] of a.burn) {
+    // Cache reads are left out, as in tokensOf.
+    for (const [k, i, o, , w] of a.burn) {
       const s0 = run.startedAt + k * run.slice
       const u0 = clamp(s0, a0, spanEnd)
       const u1 = clamp(s0 + run.slice, a0, spanEnd)
-      spans.push([u0, u1, i + o + r + w])
+      spans.push([u0, u1, i + o + w])
       burnEnd = Math.max(burnEnd, u1)
     }
     const domainEnd = live ? burnEnd : spanEnd

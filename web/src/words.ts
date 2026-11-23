@@ -94,7 +94,8 @@ const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'e
 // A count in words up to twelve, in figures after.
 export const spell = (n: number): string => NUMBERS[n] ?? String(n)
 
-const sum = (u: SessionCost['main']): number => Object.values(u.models).reduce((a, m) => a + m.input + m.output + m.cacheRead + m.cacheWrite, 0)
+// Cache reads are left out of a total, as the server's totalTokens leaves them out.
+const sum = (u: SessionCost['main']): number => Object.values(u.models).reduce((a, m) => a + m.input + m.output + m.cacheWrite, 0)
 
 // What the detail shows about a session's cost. Dollars are worded only when there is a figure.
 export function costLines(cost: SessionCost) {

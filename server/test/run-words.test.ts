@@ -724,7 +724,7 @@ test('at 40 moments over the fixture, every function says the same of the whole 
         continue
       }
       const closed = a.burn.filter((b) => first + (b[0] + 1) * RUN_SLICE_MS <= t)
-      const tokens = closed.reduce((n, b) => n + b[1] + b[2] + b[3] + b[4], 0)
+      const tokens = closed.reduce((n, b) => n + b[1] + b[2] + b[4], 0)
       assert.ok(r, `${a.label} at ${t - first} ms`)
       assert.ok(r.parts.includes(closed.length ? tokenCount(tokens) : 'tokens not recorded'), `${a.label} at ${t - first} ms: ${r.parts.join(', ')}`)
       assert.equal(r.tokens === null, closed.length === 0)

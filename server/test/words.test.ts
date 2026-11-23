@@ -21,7 +21,7 @@ const cost = (over: Partial<SessionCost> = {}): SessionCost => ({
   main: { replies: 2, models: { 'model-a': model } },
   agents: { replies: 0, models: {} },
   total: { replies: 2, models: { 'model-a': model } },
-  tokens: 2_006_500,
+  tokens: 6_500,
   dollars: null,
   pricedAsOf: null,
   ...over,
@@ -29,10 +29,10 @@ const cost = (over: Partial<SessionCost> = {}): SessionCost => ({
 
 test('costLines lists tokens per model and says nothing of dollars when there are none', () => {
   const c = costLines(cost())
-  assert.equal(c.total, '2.0M tokens')
+  assert.equal(c.total, '6.5k tokens')
   assert.equal(c.dollars, null)
   assert.deepEqual(c.parts.map((p) => p.label), ['Session', 'Subagents'])
-  assert.equal(c.parts[0]?.tokens, '2.0M tokens')
+  assert.equal(c.parts[0]?.tokens, '6.5k tokens')
   assert.equal(c.parts[1]?.tokens, '0 tokens')
   assert.deepEqual(c.models, [{ name: 'model-a', input: '1.2k', output: '300', cacheRead: '2.0M', cacheWrite: '5.0k' }])
 })

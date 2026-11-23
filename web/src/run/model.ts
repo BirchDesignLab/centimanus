@@ -92,7 +92,10 @@ function kindOf(label: string, seat: string, round: number | 'pre', side: Side):
   return side === 'check' ? 'check' : 'build'
 }
 
-export const tokensOf = (a: RunAgent): number => a.tokens.input + a.tokens.output + a.tokens.cacheRead + a.tokens.cacheWrite
+// An agent's figure: input, output and cache write. Cache reads are left out: every reply reads the
+// whole cache again, so adding them counts one context many times over (4 to 16 times a workflow's
+// own figure on seven real runs, scripts/probes/wake-usage.mjs). The readout gives them apart.
+export const tokensOf = (a: RunAgent): number => a.tokens.input + a.tokens.output + a.tokens.cacheWrite
 
 // When an agent stopped, or the moment for one still running. Null for an agent with no time.
 export const endOf = (a: RunAgent, t: number): number | null => (a.start === null ? null : a.state === 'running' ? Math.max(a.start, t) : (a.end ?? a.start))

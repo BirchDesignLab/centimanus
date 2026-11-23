@@ -166,3 +166,18 @@ Nothing documents this format. The inbox treats any surprise in it as "nothing k
 ## run-shots
 
 `node scripts/probes/run-shots.mjs <name> <session> [run to open | -] [state[,state...]]`. Stills of the run's sheet from headless Chrome over its debugging port, at 1400 and 375 wide, night and day, with a throwaway profile under `sandbox/`. A state is a press made before the still: a task opened, a face chosen, the figures opened. Needs `run-look` or the demo running; `RUN_LOOK_PORT` says which port. Output in `sandbox/run-look-shots/`. The developer was sent these on 11-23-26.
+
+## reply-repeats.mjs
+
+`node scripts/probes/reply-repeats.mjs`. Asked on 11-23-26 whether the inbox's sums ever bill a reply twice. Reads every transcript under `~/.claude/projects` less the skip list, with the developer's yes of 11-23-26, and keeps of each assistant line its message id, request id and four counts. 6,244 files in 595 sessions, 330,972 assistant lines, 159,849 replies. Output in `sandbox/reply-repeats/out.txt`.
+
+- **Inside one file, the last line of a reply is always its largest.** 29,168 line pairs of one reply disagree on a count, and in no reply is a line before the last larger. So counting a reply by its last line is right. (The w3 fixture showed no disagreeing pair; real transcripts have many.)
+- **Inside one session, a reply is in one file.** One reply of 159,849 sat in both a transcript and one of its agents' files: 539,831 tokens, 0.39% of that session. Inside a workflow run, none.
+- **Across sessions, 3,278 replies are in more than one session's transcript**, always transcript to transcript, up to four sessions, with the same counts in each: a session resumed or forked carries the earlier replies. 911,838,229 tokens, 2.74% of everything read. The inbox adds each session alone, so such a session's figure includes what the earlier one already counted. Not fixed.
+
+## wake-usage.mjs
+
+`node --disable-warning=ExperimentalWarning scripts/probes/wake-usage.mjs`. Run 11-23-26. A workflow's wake carries `<usage>` with `<agent_count>`, `<agents_done>`, `<agents_error>`, `<agents_skipped>`, `<agents_empty_result>`, `<subagent_tokens>`, `<tool_uses>`, `<duration_ms>`. This holds `<subagent_tokens>` against the run's own agent transcripts, for the seven workflow wakes in the journal. Output in `sandbox/wake-usage/out.txt`.
+
+- **The vendor's figure is not what was billed.** It matches, to within 1% in six of seven runs, the sum over agents of each agent's last reply alone (input, output, cache read and cache write): what each agent held at its end. The seventh has 23 agent files against an `<agent_count>` of 22 and is 10% under.
+- **The run picture's total is 4.4 to 16.5 times the vendor's figure**, because it adds every reply and each reply reads the cache again. Input, output and cache write alone come to 0.7 to 1.25 times the vendor's figure.

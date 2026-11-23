@@ -566,7 +566,8 @@ test('every text box holds its words as the typefaces set them, so no two set te
       }
     }
   }
-  assert.ok(texts > 1000, `texts checked: ${texts}`)
+  // 962 as of 11-23-26: with cache reads left out a ridge is spikier and fewer labels find room.
+  assert.ok(texts > 900, `texts checked: ${texts}`)
 })
 
 test('no text is smaller than 11 pixels, and everything is placed inside the width given', () => {
@@ -580,4 +581,23 @@ test('no text is smaller than 11 pixels, and everything is placed inside the wid
   }
   assert.equal(lineMarks(landed, PHONE, null).plot.right, 333)
   assert.equal(lineMarks(landed, DESK, null).plot.right, 742)
+})
+
+test('cache reads add nothing to the line: every reply reads the same context again', () => {
+  const plain = makeRun([{ label: 'implementer', phase: T1, start: 0, end: 100 }, { label: 'review', phase: T1, start: 110, end: 200 }], { endedAt: 210 })
+  const reads: Run = {
+    ...plain,
+    agents: plain.agents.map((a) => ({
+      ...a,
+      tokens: { ...a.tokens, cacheRead: 9_000_000 },
+      burn: a.burn.map(([k, i, o, , w]): RunAgent['burn'][number] => [k, i, o, 1_000_000, w]),
+    })),
+  }
+  const a = lineMarks(moment(plain, 220), DESK, null)
+  const b = lineMarks(moment(reads, 220), DESK, null)
+  assert.deepEqual(
+    b.ridges.map((r) => [r.tokens, r.top]),
+    a.ridges.map((r) => [r.tokens, r.top]),
+  )
+  assert.deepEqual(a.ridges.map((r) => Math.round(r.tokens)), [60_000, 60_000])
 })

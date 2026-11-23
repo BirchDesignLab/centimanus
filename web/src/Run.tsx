@@ -342,13 +342,13 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
         <summary>How to read it</summary>
         {face === 'section' && (
           <p>
-            Each column is a task, as wide as its tokens. Inside it, from the bottom: building, checking, then rework, one plot to an agent, its area its tokens, cache reads included. A clay corner is a check that said no. Under it the clock, each task tied to its hours. A
+            Each column is a task, as wide as its tokens. Inside it, from the bottom: building, checking, then rework, one plot to an agent, its area its tokens: input, output and cache write. Cache reads are left out, since every reply reads the same context again. A clay corner is a check that said no. Under it the clock, each task tied to its hours. A
             task's name opens it, and the figures follow it.
           </p>
         )}
         <p hidden={face === 'section'}>
           {marks?.named ?? m.named ? 'Making rises above the line and checking hangs below it. ' : 'Each agent is a ridge on the line. '}
-          Height counts every token billed, cache reads included, so area is tokens. Flat means nothing was billed. A reply is drawn at the time it was written and can reach this page some seconds after, so the last stretch may still fill in. A task's heading opens it on its
+          Height counts input, output and cache write, so area is tokens. Cache reads are left out, since every reply reads the same context again; the readout gives them apart. Flat means nothing was billed. A reply is drawn at the time it was written and can reach this page some seconds after, so the last stretch may still fill in. A task's heading opens it on its
           own scale; pointing at a ridge says what that agent did.
         </p>
       </details>

@@ -200,9 +200,9 @@ test('a session with a transcript carries its cost in the detail and tokens in t
   await reads.drain()
   const detail = JSON.parse((await request('GET', '/api/sessions/ccc')).text) as Detail
   assert.equal(detail.cost?.main.replies, 30)
-  assert.equal(detail.cost?.tokens, 60 + 19591 + 3044289 + 77218)
+  assert.equal(detail.cost?.tokens, 60 + 19591 + 77218)
   assert.equal(detail.cost?.dollars, null)
-  assert.equal((await inbox()).rows.find((r) => r.id === 'ccc')?.tokens, 60 + 19591 + 3044289 + 77218)
+  assert.equal((await inbox()).rows.find((r) => r.id === 'ccc')?.tokens, 60 + 19591 + 77218)
   const none = JSON.parse((await request('GET', '/api/sessions/aaa')).text) as Detail
   assert.equal(none.cost, null)
   assert.equal(none.row.tokens, null)
@@ -278,7 +278,8 @@ async function ownApp(q: Reads): Promise<{ app: App; port: number }> {
   return { app: own, port: (own.server.address() as AddressInfo).port }
 }
 
-const MAIN_TOKENS = 60 + 19591 + 3044289 + 77218
+// Input, output and cache write: the 3,044,289 of cache read is left out of a total.
+const MAIN_TOKENS = 60 + 19591 + 77218
 
 // Rule 1.
 test('a hook post, the inbox and a session open no transcript, on a session whose transcript grew', async () => {
@@ -296,7 +297,7 @@ test('a hook post, the inbox and a session open no transcript, on a session whos
     await send({ hook_event_name: 'UserPromptSubmit', session_id: 'grew', cwd: 'C:\\src\\lab', prompt: 'Grow', transcript_path: file })
     const tokens = async (): Promise<number | null | undefined> => (JSON.parse((await request('GET', '/api/inbox', at)).text) as Inbox).rows.find((r) => r.id === 'grew')?.tokens
     while ((await tokens()) === null || !q.idle()) await q.drain()
-    const agentTokens = 24 + 6597 + 821984 + 52243
+    const agentTokens = 24 + 6597 + 52243
     assert.equal(await tokens(), MAIN_TOKENS + agentTokens)
 
     // A reply of its own id, so the growth adds a known count.

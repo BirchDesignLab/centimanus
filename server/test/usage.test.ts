@@ -84,9 +84,9 @@ test('addUsage merges across models and changes neither argument', () => {
   assert.equal(a.models.m2?.output, 1)
 })
 
-test('totalTokens sums all four counts over all models', () => {
+test('totalTokens sums input, output and cache write over all models, and leaves cache reads out', () => {
   const u = addUsage(readUsage(line('a', { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 })), readUsage(line('b', { output_tokens: 10 }, { model: 'm2' })))
-  assert.equal(totalTokens(u), 20)
+  assert.equal(totalTokens(u), 17)
   assert.equal(totalTokens(readUsage('')), 0)
 })
 

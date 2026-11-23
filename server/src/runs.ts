@@ -104,7 +104,8 @@ export function summary(run: Run): RunSummary {
     // An agent still running in a run that ended, or whose end is unconfirmed, is not at work: it had
     // not returned when the record stops.
     atWork: run.state === 'running' ? count((a) => (a.state === 'running' ? 1 : 0)) : 0,
-    tokens: count((a) => a.tokens.input + a.tokens.output + a.tokens.cacheRead + a.tokens.cacheWrite),
+    // Cache reads are left out, as the run's page leaves them out: each reply reads the cache again.
+    tokens: count((a) => a.tokens.input + a.tokens.output + a.tokens.cacheWrite),
     noes: count((a) => (a.outcome === 'fail' ? 1 : 0)),
     toLookAt: count((a) => (a.asks > 0 ? 1 : 0) + (a.held !== null ? 1 : 0) + (a.wants > 0 ? 1 : 0) + (a.state === 'failed' || a.state === 'lost' ? 1 : 0)),
   }

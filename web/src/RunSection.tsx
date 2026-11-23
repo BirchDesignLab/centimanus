@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import type { Ink } from './run/line.ts'
-import type { Moment } from './run/model.ts'
+import { tokensOf, type Moment } from './run/model.ts'
 import type { SectionMarks } from './run/section.ts'
 import { tables } from './run/tables.ts'
 import type { TableRow } from './run/tables.ts'
@@ -41,7 +41,7 @@ export function Said({ text: x }: { text: Words }) {
 // By model: the model that billed the most is the darkest, and a fourth and later share the lightest.
 export function modelRank(m: Moment): Map<string, number> {
   const totals = new Map<string, number>()
-  for (const a of m.agents) totals.set(a.model ?? '', (totals.get(a.model ?? '') ?? 0) + a.tokens.input + a.tokens.output + a.tokens.cacheRead + a.tokens.cacheWrite)
+  for (const a of m.agents) totals.set(a.model ?? '', (totals.get(a.model ?? '') ?? 0) + tokensOf(a))
   return new Map([...totals].sort((a, b) => b[1] - a[1]).map(([model], i) => [model, Math.min(i, 3)]))
 }
 

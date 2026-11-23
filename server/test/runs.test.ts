@@ -380,7 +380,8 @@ test('summary counts what a list line shows', () => {
     lastWordAt: run.lastWordAt,
     agents: 6,
     atWork: 1,
-    tokens: 1 + 1000 + 10 + 100,
+    // Input, output and cache write. The 10 of cache read is left out.
+    tokens: 1 + 1000 + 100,
     noes: 1,
     toLookAt: 4,
   })

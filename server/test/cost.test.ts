@@ -59,7 +59,7 @@ test('main and subagent transcripts add up', async () => {
   assert.equal(c.total.replies, 54)
   assert.equal(c.agents.models['claude-sonnet-5-5']?.output, 6597 * 2)
   assert.equal(c.total.models['claude-mythos-5-2']?.cacheRead, 3044289)
-  assert.equal(c.tokens, 60 + 19591 + 3044289 + 77218 + 2 * (24 + 6597 + 821984 + 52243))
+  assert.equal(c.tokens, 60 + 19591 + 77218 + 2 * (24 + 6597 + 52243))
   assert.equal(c.dollars, null)
   assert.equal(c.pricedAsOf, null)
 })

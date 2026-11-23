@@ -77,8 +77,11 @@ export function addUsage(a: Usage, b: Usage): Usage {
   return out
 }
 
+// The figure a session is given: input, output and cache write. Cache reads are left out, since
+// every reply reads the whole cache again and adding them counts one context many times over. They
+// stay in the counts by model, and in the price.
 export function totalTokens(u: Usage): number {
   let sum = 0
-  for (const m of Object.values(u.models)) sum += m.input + m.output + m.cacheRead + m.cacheWrite
+  for (const m of Object.values(u.models)) sum += m.input + m.output + m.cacheWrite
   return sum
 }
