@@ -1,6 +1,6 @@
 import type { SessionCost } from './cost.ts'
 import { firstLine, projectOf } from './text.ts'
-import type { DesktopInfo, Detail, Group, Inbox, Row, SessionState, TrailCounts, TrailItem } from './types.ts'
+import type { DesktopInfo, Detail, Group, Inbox, Row, RunSummary, SessionState, TrailCounts, TrailItem } from './types.ts'
 
 // A permission request this young may still be answered by the host itself (an allow rule, a
 // click that was already on its way). Claude Code's own "permission_prompt" notice waits about
@@ -24,6 +24,8 @@ export interface ViewContext {
   desktopKnown: boolean
   // What a session's transcripts add up to, supplied by the server. Absent: nothing is known.
   cost?: (transcriptPath: string | null) => SessionCost | null
+  // A session's workflow runs, newest first, supplied by the server. Absent: nothing is known.
+  runs?: (sessionId: string) => RunSummary[]
 }
 
 const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'recent', 'quiet']
@@ -161,5 +163,6 @@ export function buildDetail(s: SessionState, c: ViewContext, trail: TrailItem[],
     trail,
     trailCounts,
     cost: c.cost?.(s.transcriptPath) ?? null,
+    runs: c.runs?.(s.id) ?? [],
   }
 }

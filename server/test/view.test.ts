@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { reduce } from '../src/reduce.ts'
-import type { DesktopInfo, HookEvent, SessionState } from '../src/types.ts'
+import type { DesktopInfo, HookEvent, RunSummary, SessionState } from '../src/types.ts'
 import type { SessionCost } from '../src/cost.ts'
 import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, RECENT_WINDOW_MS, toRow } from '../src/view.ts'
 import type { ViewContext } from '../src/view.ts'
@@ -179,4 +179,18 @@ test('cost and tokens come from the lookup, and are null without one', () => {
   assert.equal(toRow(s, ctx(now))?.tokens, null)
   assert.equal(buildDetail(s, ctx(now), [])?.cost, null)
   assert.equal(toRow(s, ctx(now, { cost: () => null }))?.tokens, null)
+})
+
+test("a session's runs come from the lookup by its id, and are empty without one", () => {
+  const s = session('a', prompt, stop)
+  const now = s.lastEventAt + 60_000
+  const run: RunSummary = { id: 'wf_1', name: 'sdd-wave', state: 'ended', status: 'completed', startedAt: T0, endedAt: T0 + 5000, lastWordAt: T0 + 5000, agents: 3, atWork: 0, tokens: 900, noes: 1, toLookAt: 0 }
+  const asked: string[] = []
+  const runs = (id: string): RunSummary[] => {
+    asked.push(id)
+    return [run]
+  }
+  assert.deepEqual(buildDetail(s, ctx(now, { runs }), [])?.runs, [run])
+  assert.deepEqual(asked, ['a'])
+  assert.deepEqual(buildDetail(s, ctx(now), [])?.runs, [])
 })

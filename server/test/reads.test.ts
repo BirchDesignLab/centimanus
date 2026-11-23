@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { createReads, KEEP_MS, RECHECK_MS } from '../src/reads.ts'
+import { createReads, KEEP_MS, RECHECK_MS, WHOLE_MAX } from '../src/reads.ts'
 import type { Reads } from '../src/reads.ts'
 import { readUsage, usageFold } from '../src/usage.ts'
 
@@ -127,6 +127,43 @@ test('a missing or unreadable file through the queue is nothing known, and nothi
   await q.drain()
   assert.deepEqual(q.file(missing, usageFold), { value: null, settled: true })
   assert.deepEqual(q.file(folder, usageFold), { value: null, settled: true })
+})
+
+// A workflow agent's meta file is one JSON object with no newline after it, which a fold of lines
+// never sees: seen on all three agents of the live capture, 11-22-26.
+test('a small file comes whole through the queue, the ask never reads, and an unchanged one is not opened again', async () => {
+  const meta = path.join(dir, 'agent-a1.meta.json')
+  fs.writeFileSync(meta, '{"model":"sonnet"}')
+  assert.deepEqual(q.whole(meta), { value: null, settled: false })
+  assert.equal(q.reads(), 0)
+  await q.drain()
+  assert.deepEqual(q.whole(meta), { value: '{"model":"sonnet"}', settled: true })
+  assert.equal(q.reads(), 1)
+  let told = 0
+  q.onChange(() => (told += 1))
+  q.recheck()
+  await q.drain()
+  assert.equal(q.reads(), 1)
+  assert.equal(told, 0)
+  fs.writeFileSync(meta, '{"model":"opus"}')
+  fs.utimesSync(meta, new Date(), new Date(Date.now() + 5000))
+  q.recheck()
+  await q.drain()
+  assert.equal(q.reads(), 2)
+  assert.equal(told, 1)
+  assert.equal(q.whole(meta).value, '{"model":"opus"}')
+})
+
+test('a small file that is missing, a folder, or too large is nothing known, and nothing throws', async () => {
+  const missing = path.join(dir, 'nope.meta.json')
+  const folder = path.join(dir, 'folder.meta.json')
+  const large = path.join(dir, 'large.meta.json')
+  fs.mkdirSync(folder)
+  fs.writeFileSync(large, 'x'.repeat(WHOLE_MAX + 1))
+  for (const p of [missing, folder, large]) assert.doesNotThrow(() => q.whole(p))
+  await q.drain()
+  for (const p of [missing, folder, large]) assert.deepEqual(q.whole(p), { value: null, settled: true }, p)
+  assert.equal(q.reads(), 0)
 })
 
 test('the re-check runs by itself every few seconds while something is asked for', async () => {

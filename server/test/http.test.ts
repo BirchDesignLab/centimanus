@@ -11,7 +11,7 @@ import type { App } from '../src/http.ts'
 import { createReads } from '../src/reads.ts'
 import type { Reads } from '../src/reads.ts'
 import { Store } from '../src/store.ts'
-import type { Detail, Digest, Inbox } from '../src/types.ts'
+import type { Detail, Digest, Inbox, RunSummary, ServedRun } from '../src/types.ts'
 
 const TOKEN = 'test-token-0123456789abcdefghij'
 let app: App
@@ -379,5 +379,77 @@ test('ten notices of change within 250 ms reach a stream client as one message',
   } finally {
     await own.app.close()
     q.close()
+  }
+})
+
+// Task 3: a session's runs, over HTTP.
+test("a session's runs and one run are served, refused where they should be, and open no transcript", async () => {
+  const q = createReads({ recheckMs: 0 })
+  const own = await ownApp(q)
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-runs-'))
+  try {
+    const run = 'wf_5a9bbcc2-452'
+    const file = path.join(folder, 'withruns.jsonl')
+    fs.writeFileSync(file, '')
+    const runDir = path.join(folder, 'withruns', 'subagents', 'workflows', run)
+    fs.mkdirSync(runDir, { recursive: true })
+    const fixture = new URL('./fixtures/run-w3/', import.meta.url)
+    for (const name of fs.readdirSync(fixture)) if (/^(journal\.jsonl|agent-.*\.(jsonl|meta\.json))$/.test(name)) fs.copyFileSync(new URL(name, fixture), path.join(runDir, name))
+    const at = { port: own.port }
+    const get = (p: string, headers: Record<string, string> = {}): Promise<Reply> => request('GET', p, { ...at, headers })
+    await request('POST', `/hook/${TOKEN}`, { ...at, body: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'withruns', cwd: 'C:\\src\\lab', transcript_path: file }), headers: { 'content-type': 'application/json' } })
+
+    // The first answer is what the queue had read: nothing yet. Then the run.
+    assert.deepEqual(JSON.parse((await get('/api/sessions/withruns/runs')).text), [])
+    for (let i = 0; i < 12; i += 1) {
+      await get('/api/sessions/withruns/runs')
+      await get(`/api/sessions/withruns/runs/${run}`)
+      // The session's cost reads the same agent files with a fold of its own.
+      await get('/api/sessions/withruns')
+      await q.drain()
+    }
+    const list = await get('/api/sessions/withruns/runs')
+    assert.equal(list.status, 200)
+    const summaries = JSON.parse(list.text) as RunSummary[]
+    assert.deepEqual(
+      summaries.map((r) => [r.id, r.agents]),
+      [[run, 15]],
+    )
+    const one = await get(`/api/sessions/withruns/runs/${run}`)
+    assert.equal(one.status, 200)
+    const served = JSON.parse(one.text) as ServedRun
+    assert.equal(served.id, run)
+    assert.equal(served.agents.length, 15)
+    assert.equal(served.reading, null)
+    const detail = JSON.parse((await get('/api/sessions/withruns')).text) as Detail
+    assert.deepEqual(detail.runs, summaries)
+
+    // Not a listed folder, not a run id, not a session: 404. Not a GET: 405. Another site or host: 403.
+    for (const p of ['/api/sessions/withruns/runs/wf_nothere', '/api/sessions/withruns/runs/other', '/api/sessions/withruns/runs/wf_', `/api/sessions/withruns/runs/..%2f${run}`, `/api/sessions/withruns/runs/${run}/x`, '/api/sessions/nope/runs', `/api/sessions/nope/runs/${run}`]) {
+      assert.equal((await get(p)).status, 404, p)
+    }
+    for (const p of ['/api/sessions/withruns/runs', `/api/sessions/withruns/runs/${run}`]) {
+      assert.equal((await request('POST', p, { ...at, body: '{}', headers: { 'content-type': 'application/json' } })).status, 405, p)
+      assert.equal((await get(p, { 'sec-fetch-site': 'cross-site' })).status, 403, p)
+      assert.equal((await get(p, { origin: 'https://evil.example' })).status, 403, p)
+      assert.equal((await get(p, { host: 'evil.example' })).status, 403, p)
+    }
+
+    // Neither address, nor the session, opens a file: a grown transcript waits for the queue.
+    fs.appendFileSync(path.join(runDir, 'agent-a1.jsonl'), JSON.stringify({ type: 'user', timestamp: new Date(served.endedAt ?? 0).toISOString() }) + '\n')
+    const opened = q.reads()
+    const listed = q.listings()
+    assert.equal((await get('/api/sessions/withruns/runs')).status, 200)
+    assert.equal((await get(`/api/sessions/withruns/runs/${run}`)).status, 200)
+    assert.equal((await get('/api/sessions/withruns')).status, 200)
+    assert.equal(q.reads(), opened)
+    assert.equal(q.listings(), listed)
+    q.recheck()
+    await q.drain()
+    assert.equal(q.reads(), opened + 1)
+  } finally {
+    await own.app.close()
+    q.close()
+    fs.rmSync(folder, { recursive: true, force: true })
   }
 })

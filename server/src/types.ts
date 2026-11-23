@@ -179,6 +179,8 @@ export interface Detail {
   trail: TrailItem[]
   trailCounts: TrailCounts
   cost: SessionCost | null
+  // The session's workflow runs, newest first: empty when nothing is known.
+  runs: RunSummary[]
 }
 
 // What one agent of a workflow run returned, read from the enums of its result. "done" is
@@ -237,6 +239,37 @@ export interface Run {
   sessionEndedAt: number | null
   stops: RunStop[]
   agents: RunAgent[]
+}
+
+// How far a run's files have been read: agents whose files are all read, of the agents its journal
+// has started so far.
+export interface RunReading {
+  done: number
+  of: number
+}
+
+// A run as the server answers it: reading is null once every file of it has been read.
+export type ServedRun = Run & { reading: RunReading | null }
+
+// One run as a list line shows it. Everything the line shows comes from here.
+export interface RunSummary {
+  id: string
+  name: string | null
+  state: Run['state']
+  status: Run['status']
+  startedAt: number | null
+  endedAt: number | null
+  lastWordAt: number | null
+  agents: number
+  // Agents running, in a run that is running. None in a run that ended or whose end is unconfirmed.
+  atWork: number
+  // Every token billed, the four counts added.
+  tokens: number
+  // Agents whose check said no.
+  noes: number
+  // What the records hold for the developer: each agent that returned questions, stopped blocked or
+  // marked something for the developer, and each agent that failed or never reported.
+  toLookAt: number
 }
 
 // What happened since the developer last looked, counted as the inbox would have shown it.

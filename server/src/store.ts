@@ -177,6 +177,82 @@ export class Store {
     return out
   }
 
+  // A session's events as they were kept, oldest first, for a replay through the reducer.
+  sessionEvents(sessionId: string): Array<{ at: number; payload: HookEvent }> {
+    const rows = this.db.prepare('SELECT ts, payload FROM events WHERE session_id = ? ORDER BY id').all(sessionId) as Array<{ ts: number; payload: string }>
+    const out: Array<{ at: number; payload: HookEvent }> = []
+    for (const r of rows) {
+      try {
+        out.push({ at: r.ts, payload: JSON.parse(r.payload) as HookEvent })
+      } catch {
+        // an unreadable row is left out
+      }
+    }
+    return out
+  }
+
+  // When each of a session's workflow agents started and stopped, by agent id, as the hooks said.
+  agentTimes(sessionId: string): Record<string, { start?: number; stop?: number }> {
+    const rows = this.db
+      .prepare("SELECT ts, event, agent_id, payload FROM events WHERE session_id = ? AND event IN ('SubagentStart', 'SubagentStop') AND agent_id IS NOT NULL ORDER BY id")
+      .all(sessionId) as Array<{ ts: number; event: string; agent_id: string; payload: string }>
+    const out: Record<string, { start?: number; stop?: number }> = Object.create(null)
+    for (const r of rows) {
+      try {
+        if ((JSON.parse(r.payload) as HookEvent).agent_type !== 'workflow-subagent') continue
+      } catch {
+        continue
+      }
+      const times = (out[r.agent_id] ??= {})
+      if (r.event === 'SubagentStart') times.start = r.ts
+      else times.stop = r.ts
+    }
+    return out
+  }
+
+  // The vendor's word that a run ended: the first wake of the session with a terminal status whose
+  // diagnostics name that run's folder and no other. Its name is the one a Stop listed for the
+  // same task. Null when there is none.
+  runWake(sessionId: string, runId: string): { at: number; status: string; name: string | null } | null {
+    // Only prompts whose text holds both are parsed; the checks below decide.
+    const prompts = this.db
+      .prepare("SELECT ts, payload FROM events WHERE session_id = ? AND event = 'UserPromptSubmit' AND instr(payload, '<task-notification>') > 0 AND instr(payload, ?) > 0 ORDER BY id")
+      .all(sessionId, runId) as Array<{ ts: number; payload: string }>
+    for (const r of prompts) {
+      let prompt: unknown
+      try {
+        prompt = (JSON.parse(r.payload) as HookEvent).prompt
+      } catch {
+        continue
+      }
+      const wake = typeof prompt === 'string' ? wakeOf(prompt) : null
+      if (!wake || wake.folders.length !== 1 || wake.folders[0] !== runId) continue
+      return { at: r.ts, status: wake.status, name: wake.task === null ? null : this.workflowName(sessionId, wake.task) }
+    }
+    return null
+  }
+
+  // The name of the workflow a Stop of the session listed under that task id, the latest one listed.
+  private workflowName(sessionId: string, taskId: string): string | null {
+    const rows = this.db.prepare("SELECT payload FROM events WHERE session_id = ? AND event = 'Stop' ORDER BY id").all(sessionId) as Array<{ payload: string }>
+    let name: string | null = null
+    for (const r of rows) {
+      let tasks: unknown
+      try {
+        tasks = (JSON.parse(r.payload) as HookEvent).background_tasks
+      } catch {
+        continue
+      }
+      if (!Array.isArray(tasks)) continue
+      for (const t of tasks as unknown[]) {
+        if (!t || typeof t !== 'object') continue
+        const task = t as Record<string, unknown>
+        if (task.type === 'workflow' && task.id === taskId && typeof task.name === 'string') name = task.name
+      }
+    }
+    return name
+  }
+
   stats(): { events: number; sessions: number } {
     const row = this.db.prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }
     return { events: row.n, sessions: this.states.size }
@@ -234,6 +310,28 @@ export class Store {
     this.db.prepare('DELETE FROM events WHERE ts < ?').run(cutoff)
     this.db.prepare('DELETE FROM sessions WHERE last_event_at < ?').run(cutoff)
   }
+}
+
+const TERMINAL_WAKE = new Set(['completed', 'failed', 'killed'])
+// A run's folder named in a wake's diagnostics: a run id that is a whole path segment, with a slash
+// of either kind before it and a slash, a space or the end after it. In the real wake the folder is
+// written ...\subagents\workflows\<run>/journal.jsonl; the same diagnostics say
+// resumeFromRunId: '<run>', which no slash comes before, so it is not a second folder.
+const RUN_FOLDER = /(?<=[\\/])wf_[\w-]{1,64}(?=[\\/]|\s|$)/g
+
+// A wake that says a task is over: a prompt that begins <task-notification>, with a status of
+// completed, failed or killed. Null for anything else. The tags come in the order task-id, status,
+// result, diagnostics, so the diagnostics are the last such tag: a result that quotes one does not
+// count. Shape from 11 real wakes, three of them workflows (see the README).
+export function wakeOf(prompt: string): { status: string; task: string | null; folders: string[] } | null {
+  if (!prompt.startsWith('<task-notification>')) return null
+  const status = /<status>([^<]*)<\/status>/.exec(prompt)?.[1]?.trim() ?? ''
+  if (!TERMINAL_WAKE.has(status)) return null
+  const task = /<task-id>([^<]*)<\/task-id>/.exec(prompt)?.[1]?.trim() || null
+  const open = prompt.lastIndexOf('<diagnostics>')
+  const close = open < 0 ? -1 : prompt.indexOf('</diagnostics>', open)
+  const diagnostics = close < 0 ? '' : prompt.slice(open + '<diagnostics>'.length, close)
+  return { status, task, folders: [...new Set(diagnostics.match(RUN_FOLDER) ?? [])] }
 }
 
 // What is worth keeping of an event. Tool output can be a whole file and nothing here reads it.

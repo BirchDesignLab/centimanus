@@ -78,12 +78,24 @@ It counts what the inbox would have shown, not raw events. Each session's events
 
 A session's events are sorted into five kinds by the event's name and who sent it: yours, turns, waits, agents, tools. A session opens on the newest few of the first three, since those read as the conversation. A chip per kind shows how many there are and filters to it; "All" is every event in the order it arrived. Each row opens to the whole event as it was kept. The trail can be hidden to its line of counts, and the page remembers that and the filter.
 
+## Workflow runs
+
+`GET /api/sessions/<id>/runs` answers the session's workflow runs, newest first, one line each: its name, state, when it started, ended and was last heard from, how many agents, how many at work, the tokens billed, how many checks said no, and how many things the records hold for you. `GET /api/sessions/<id>/runs/<run>` answers one run whole, or 404. A session's detail carries the same lines as `runs`, empty when nothing is known. A run is a folder under `<session>/subagents/workflows/` that holds a `journal.jsonl`. `<run>` must be `wf_` and then up to 64 letters, digits, `_` or `-`, and the name of one of that session's own folders as listed; nothing from the address is joined to a path. Both addresses are GET only and keep the `Host` and same-site checks. Neither reads a file: each answers from what the queue has read, so the first answer can be empty, and while a run's files are still being read it answers what has been read, with `reading: { done, of }`: agents whose files are read, of agents started.
+
+A run is in one of three states:
+
+- **Ended**, only on the vendor's own word: a wake (a `UserPromptSubmit` whose prompt begins `<task-notification>`) with a status of `completed`, `failed` or `killed`, whose `<diagnostics>` name the run's folder as a whole path segment and name no other run folder. A run id elsewhere in the wake, in its result text or in `resumeFromRunId: '<run>'`, does not count. The run's name is the one a `Stop` listed in `background_tasks` under the wake's task id.
+- **End unconfirmed**, when its session ended and the run said nothing after, or nothing was heard from it for an hour. Never shown as ended. If it writes again it is running again.
+- **Running**, otherwise.
+
+When each agent started and stopped comes from the `SubagentStart` and `SubagentStop` hooks of `workflow-subagent`s, by agent id; the rest from the run's own files. A question or permission one of the run's agents raised is found by replaying the session's events through the reducer as it is, as the digest does, and kept with when it was raised and cleared; a permission only if it stood. The reducer is unchanged.
+
 ## What it reads
 
 1. **Hook events.** Documented and supported by Claude Code. The whole feed.
 2. **The desktop app's session records**, read only, for three things the hooks do not carry: the title you see in the sidebar, a link that opens the session in the app, and when the session was last on screen (which is how a row becomes "seen" without touching the inbox). Nothing documents that format. If it changes or is missing, the inbox runs on hooks alone.
 3. **The session's transcripts** (the main file and its `subagents/agent-*.jsonl`), read only and optional, for token counts. Nothing documents that format. If a file is missing or unreadable, the session simply has no cost. No request reads them: one queue (`server/src/reads.ts`) reads every transcript a step of at most 1 MB at a time, from where it last stopped, and a request is answered from what it has already read. Until a session's files are read its cost is not shown, and then it is.
-4. **A workflow run's folder** (`subagents/workflows/<run>/`: its `journal.jsonl`, and each agent's transcript and meta file), read only and optional, for who ran, what each returned and when its tokens were billed. Nothing documents that format; anything unexpected in it is "nothing known". `server/src/run.ts` turns those records into one run. Nothing in the server reads the folder yet.
+4. **A workflow run's folder** (`subagents/workflows/<run>/`: its `journal.jsonl`, and each agent's transcript and meta file), read only and optional, for who ran, what each returned and when its tokens were billed. Nothing documents that format; anything unexpected in it is "nothing known". `server/src/run.ts` turns those records into one run, and `server/src/runs.ts` reads them through the same queue as the transcripts. A meta file is one JSON object with no newline after it, so it is read whole (64 KB at most) rather than a line at a time. Only files the run's folder lists are asked for, so an agent id in a journal is never made into a path.
 
 ## Where things are kept
 
@@ -100,7 +112,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 ## What was checked, 11-21-26 and 11-22-26
 
-- `npm test`: 170 tests, four of them replays of real hook posts.
+- `npm test`: 191 tests, four of them replays of real hook posts.
 - The trail, against a real session of 428 events, 11-22-26: it opens on the eight newest events worth reading first (your prompts, turns ending, waits), filters by kind with a count on each, pages back through all of them, hides to one line, and each row opens to the event as it was journaled. Looked at in the night face at phone width only.
 - `npm run mutants`: 53 mutants of the reducer, each breaking one rule in a copy of the server. All 53 are caught. The first run caught 36; the other 17 were rules no test held, and each now has one. The view's rules have no mutants yet.
 - `server/src/usage.ts`: token totals per model from a transcript's text, a reply counted once from its last line. Held by two real, scrubbed transcripts (`server/test/fixtures/transcript-main.jsonl`, `transcript-agent.jsonl`) and made-up cases.
@@ -119,6 +131,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 - `server/src/tail.ts`, `reads.ts`, 11-22-26: no request waits on a file. A followed file is read from where the last read ended, in steps of at most 1 MB; one that shrank or whose first 256 bytes changed is read again from the start; a half-written last line waits for its end. Held by `server/test/tail.test.ts` and `reads.test.ts`, and over HTTP: a hook post, the inbox and a session open no transcript on a session whose transcript grew; a hook post made while a 20 MB read is queued is answered before the read ends; ten notices of a changed read within 250 ms reach an open page as one message. Both folds (token totals and task 1's replies) reach what a whole read reaches. The page gathers stream messages within 150 ms into one fetch, held by `server/test/gather.test.ts`.
 - `scripts/probes/hook-latency.mjs`, 11-22-26: an inbox over the w3 fixture grown to 100 MB of transcripts, three stream clients fetching as the page does, 200 hook posts over ten seconds while two of the session's files grew every 250 ms. The cold read took 421 ms to the first figure. The 7 posts made during it were answered in a median of 3 ms, 95th and worst 12.2 ms; the 193 after it in a median of 0.9 ms, 95th 1.5 ms, worst 7.7 ms. Every post got its 200, and the figure the queue reached equalled a whole read of every file.
+- `server/src/runs.ts`, the store's `agentTimes` and `runWake`, and the two run addresses, 11-22-26. Held by `server/test/runs.test.ts`, which lays the w3 fixture out as a real session in a temp folder, meta files written as the vendor writes them, and feeds the store its hook events: the run reads back exactly as `run.ts` builds it from the same records, ended, completed and named; while its files are read it says how far; a session with no folder, no transcript or no record gives none; a run id that is not a listed run folder is refused, and so is a folder with no journal; a wake whose result names the run but whose diagnostics do not is not its end; a wake naming two folders ends neither; a session that ended leaves the run unconfirmed; a made-up question raised by one of its agents and then answered is kept with both times. Made-up events hold the permission rule and one need giving way to another. Over HTTP (`server/test/http.test.ts`): both addresses, the 404s, the 405s, the cross-site and `Host` refusals, and that neither, nor the session's detail, opens a file. That a small file comes whole through the queue, and is not opened again while unchanged, is held by `server/test/reads.test.ts`. The page does not show a run yet.
 
 `scripts/probes/README.md` has the findings.
 
@@ -137,6 +150,9 @@ The engine that will run workflows over more than one vendor's command-line agen
 - macOS and Linux. The paths for the desktop records there are guesses.
 - **A run read while it runs.** `server/src/run.ts` has been held against one capture of a real run, of three agents, none of which failed, was lost or raised a need. The 10 s before an agent with a stop and no result reads as lost rests on those three agents (22 to 130 ms). A result written before the hook stop, or a wake before an agent's stop, would make a live read and a cut differ. In the 3 to 126 ms between an agent's first transcript line and its hook start, a live read would show it started from its file, and a cut would not show it yet.
 - **A reply line lands after its own timestamp.** In the capture, the 40 lines that added billing were first seen on disk a median of 2 s after the time they carry, three of them more than 10 s after and one 110 s after (each figure includes up to 1 s of the capture's own polling). Billing is placed at the line's timestamp, so a slice that has closed can still grow, and a cut of a finished run can show billing that a live read at that moment did not yet have. Nothing sizes or corrects for this yet.
+- **The wake's shape** rests on 11 real wakes, of which three were workflows, all `completed`. No `failed` or `killed` workflow wake has been seen; that its diagnostics name the run's folder the same way is assumed. A wake is journaled clipped to 32,000 characters and its diagnostics come after its result, so a wake with a long enough result loses them, and its run reads as running and then unconfirmed, never as ended.
+- **No capture shows a workflow's agent raising a question or a permission.** That such a need carries the agent's id, and so is kept in the run's stops, rests on the reducer's handling of subagents and on made-up events.
+- A run's address asked for before the server has listed the session's folders answers 404 until the queue has listed them. The page reaches a run from the list, which comes after.
 - A reply whose counts grow from line to line. In wave w3 no count changed between the lines of one reply, so billing a reply when each line was written rests on made-up records.
 
 ## Layout
@@ -147,6 +163,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 | `server/src/view.ts` | Where a session sits in the inbox right now |
 | `server/src/store.ts` | The journal |
 | `server/src/desktop.ts` | The desktop app's records, read only |
+| `server/src/runs.ts` | A session's workflow runs, read through the queue and served |
 | `server/src/http.ts` | The hook address, the API, the page |
 | `web/src/` | The interface: React, no other runtime dependency |
 | `scripts/hooks.mjs` | Install, uninstall, status |

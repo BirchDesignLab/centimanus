@@ -9,6 +9,8 @@ import { digest } from './digest.ts'
 import { PRICES } from './prices.ts'
 import { transcripts } from './reads.ts'
 import type { Reads } from './reads.ts'
+import { createRuns, RUN_ID } from './runs.ts'
+import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
 import type { HookEvent, TrailKind } from './types.ts'
 import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
@@ -23,6 +25,8 @@ export interface AppOptions {
   log?: (line: string) => void
   // Where transcripts are read: the server's one queue unless given.
   reads?: Reads
+  // A session's workflow runs: read from their folders through that queue unless given.
+  runs?: RunsSource
 }
 
 export interface App {
@@ -67,6 +71,7 @@ export function createApp(o: AppOptions): App {
   const clients = new Set<http.ServerResponse>()
   const timers = new Set<NodeJS.Timeout>()
   const reads = o.reads ?? transcripts
+  const runs = o.runs ?? createRuns({ store: o.store, reads, now })
   let revision = 0
   let dropped = 0
   let notice: NodeJS.Timeout | null = null
@@ -96,7 +101,7 @@ export function createApp(o: AppOptions): App {
     notice.unref()
   })
 
-  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost: (p) => sessionCost(p, PRICES, reads) })
+  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost: (p) => sessionCost(p, PRICES, reads), runs: (id) => runs.list(id) })
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
@@ -230,6 +235,16 @@ export function createApp(o: AppOptions): App {
       if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
       const found = o.store.event(Number(ev[1]))
       return found ? json(res, 200, found) : json(res, 404, { error: 'no such event' })
+    }
+    // A session's runs, and one run by the name of one of its own run folders. GET only.
+    const r = /^\/api\/sessions\/([\w-]{1,80})\/runs(?:\/([^/]*))?$/.exec(p)
+    if (r) {
+      const id = r[1] ?? ''
+      if (!o.store.get(id)) return json(res, 404, { error: 'no such session' })
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      if (r[2] === undefined) return json(res, 200, runs.list(id))
+      const run = RUN_ID.test(r[2]) ? runs.get(id, r[2]) : null
+      return run ? json(res, 200, run) : json(res, 404, { error: 'no such run' })
     }
     const m = /^\/api\/sessions\/([\w-]{1,80})(?:\/(seen|unseen|snooze|forget|trail))?$/.exec(p)
     if (!m) return json(res, 404, { error: 'not found' })

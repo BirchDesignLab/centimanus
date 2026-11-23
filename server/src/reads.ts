@@ -16,6 +16,8 @@ export type { Answer, Fold } from './tail.ts'
 
 export const RECHECK_MS = 5000
 export const KEEP_MS = 30_000
+// The most a file read whole may hold. A meta file is a few dozen bytes.
+export const WHOLE_MAX = 64 * 1024
 
 export interface ReadsOptions {
   now?: () => number
@@ -28,6 +30,10 @@ export interface Reads {
   file<S, R>(path: string, fold: Fold<S, R>): Answer<R>
   // A folder's names, sorted: null before a first listing, and when it is missing or not a folder.
   folder(path: string): Answer<string[]>
+  // A small file's whole text, for one written once with no newline after it (a workflow agent's
+  // meta file), which a fold of lines never sees. Null before a first read, and when the file is
+  // missing, unreadable, not a file, or larger than WHOLE_MAX. Asks for it; never reads.
+  whole(path: string): Answer<string>
   // Called when a read changed an answer. Returns a way to stop.
   onChange(listener: () => void): () => void
   // Queue every path asked for in the last KEEP_MS. The timer calls this.
@@ -36,7 +42,8 @@ export interface Reads {
   idle(): boolean
   // Resolves when the queue is empty.
   drain(): Promise<void>
-  // For tests and probes: transcripts opened, bytes read from them, folders listed.
+  // For tests and probes: files opened (transcripts, and small files read whole), bytes read from
+  // transcripts, folders listed.
   reads(): number
   bytes(): number
   listings(): number
@@ -48,7 +55,15 @@ interface Listing {
   settled: boolean
 }
 
-type Job = { kind: 'file'; path: string } | { kind: 'folder'; path: string }
+interface Whole {
+  text: string | null
+  size: number
+  mtimeMs: number
+  settled: boolean
+}
+
+type Kind = 'file' | 'folder' | 'whole'
+type Job = { kind: Kind; path: string }
 
 const same = (a: string[] | null, b: string[] | null): boolean => (a === null || b === null ? a === b : a.length === b.length && a.every((n, i) => n === b[i]))
 
@@ -57,6 +72,7 @@ export function createReads(o: ReadsOptions = {}): Reads {
   const recheckMs = o.recheckMs ?? RECHECK_MS
   const tail = createTail()
   const folders = new Map<string, Listing>()
+  const wholes = new Map<string, Whole>()
   // Last asked for, by job key. A key not here is not re-checked.
   const asked = new Map<string, number>()
   const queue: Job[] = []
@@ -65,6 +81,7 @@ export function createReads(o: ReadsOptions = {}): Reads {
   let waiting: Array<() => void> = []
   let scheduled = false
   let listed = 0
+  let openedWhole = 0
   let timer: NodeJS.Timeout | null = null
   let closed = false
 
@@ -113,6 +130,24 @@ export function createReads(o: ReadsOptions = {}): Reads {
     return !was || !was.settled || !same(was.names, names)
   }
 
+  // A small file is read whole, and only when its size or modified time moved since the last read.
+  const readWhole = (path: string): boolean => {
+    const was = wholes.get(path)
+    let next: Whole = { text: null, size: -1, mtimeMs: -1, settled: true }
+    try {
+      const stat = fs.statSync(path, { throwIfNoEntry: false })
+      if (stat && stat.isFile() && stat.size <= WHOLE_MAX) {
+        if (was && was.settled && was.text !== null && was.size === stat.size && was.mtimeMs === stat.mtimeMs) return false
+        openedWhole += 1
+        next = { text: fs.readFileSync(path, 'utf8'), size: stat.size, mtimeMs: stat.mtimeMs, settled: true }
+      }
+    } catch {
+      next = { text: null, size: -1, mtimeMs: -1, settled: true }
+    }
+    wholes.set(path, next)
+    return !was || !was.settled || was.text !== next.text
+  }
+
   // One step of the job at the front. A file with more to read goes to the back, so files share.
   function pump(): void {
     scheduled = false
@@ -125,11 +160,13 @@ export function createReads(o: ReadsOptions = {}): Reads {
           const s = tail.step(job.path)
           changed = s.changed
           more = s.more
-        } else {
+        } else if (job.kind === 'folder') {
           changed = list(job.path)
+        } else {
+          changed = readWhole(job.path)
         }
       } catch {
-        // Neither throws; nothing to do if one did.
+        // None of them throws; nothing to do if one did.
       }
       if (more && !closed) queue.push(job)
       else queued.delete(keyOf(job))
@@ -156,8 +193,7 @@ export function createReads(o: ReadsOptions = {}): Reads {
         continue
       }
       const cut = key.indexOf('\0')
-      const kind = key.slice(0, cut) === 'file' ? 'file' : 'folder'
-      enqueue({ kind, path: key.slice(cut + 1) })
+      enqueue({ kind: key.slice(0, cut) as Kind, path: key.slice(cut + 1) })
     }
   }
 
@@ -176,6 +212,12 @@ export function createReads(o: ReadsOptions = {}): Reads {
       if (!known) folders.set(path, { names: null, settled: false })
       return { value: known?.names ?? null, settled: known?.settled ?? false }
     },
+    whole(path: string): Answer<string> {
+      const known = wholes.get(path)
+      ask({ kind: 'whole', path }, !known)
+      if (!known) wholes.set(path, { text: null, size: -1, mtimeMs: -1, settled: false })
+      return { value: known?.text ?? null, settled: known?.settled ?? false }
+    },
     onChange(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -183,7 +225,7 @@ export function createReads(o: ReadsOptions = {}): Reads {
     recheck,
     idle: () => queue.length === 0,
     drain: () => (queue.length === 0 ? Promise.resolve() : new Promise<void>((resolve) => waiting.push(resolve))),
-    reads: () => tail.reads(),
+    reads: () => tail.reads() + openedWhole,
     bytes: () => tail.bytes(),
     listings: () => listed,
     close() {
