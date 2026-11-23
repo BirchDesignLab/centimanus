@@ -11,8 +11,8 @@ export const RUN_SLICE_MS = 10_000
 // write nothing for most of an hour, so this is not an alarm, only a fact with a duration.
 export const RUN_STALE_MS = 60 * 60 * 1000
 // How long after an agent's hook stop its result line may still come before it reads as lost.
-// A guess: the stop was seen up to 0.8 s after the last transcript line, but how long after the
-// stop the result line is written was not measured. The live capture sizes it.
+// Two runs followed live, 11-22-26, 25 agents: the result line was seen 14 ms to 2.6 s after the
+// stop, median about 0.1 s. Ten seconds leaves room for a slower machine.
 export const RESULT_GRACE_MS = 10_000
 
 export interface Journal {
