@@ -325,7 +325,8 @@ test('nothing lies to the right of the pen but the usual ends, and after the las
       for (const k of marks.ticks) assert.ok(k.x <= right)
       for (const k of marks.rules) assert.ok(k.x <= right)
       for (const k of marks.refs) assert.ok(k.x1 <= right)
-      for (const x of marks.texts) if (!['pen', 'pen-seat', 'pen-time', 'usual'].includes(x.kind)) assert.ok(x.box.x1 <= right, `${x.kind} "${x.text}" at ${s}s`)
+      // Only the words beside a usual end, which go with it, are ahead of the pen.
+      for (const x of marks.texts) if (x.kind !== 'usual') assert.ok(x.box.x1 <= right, `${x.kind} "${x.text}" at ${s}s, pen ${pen.x}, ${size.width}`)
       for (const u of marks.usualEnds) assert.ok(u.x > pen.x)
       for (const r of marks.ridges) {
         const a = m.agents.find((x) => x.id === r.agentId)!
@@ -518,6 +519,54 @@ test('under 700 pixels wide only task numerals and the pen\'s label are kept', (
   const desk = lineMarks(at(w3p, w3First + 60_000), DESK, null)
   assert.ok(desk.texts.some((x) => x.kind === 'heading' && x.text === 'Task 1'))
   assert.ok(desk.texts.some((x) => x.kind === 'pen-seat' && x.text === 'implementer'))
+})
+
+// The typefaces as they really set, measured by scripts/probes/type-widths.mjs: a text's box must
+// hold the text, so that boxes that do not overlap hold words that do not. Capitals are allowed up
+// to 0.16 em of letterspacing, as the page's engraved capitals are set.
+const typeWidths: { faces: Record<'display' | 'reading' | 'readingItalic', { kernMax: number; chars: Record<string, number> }> } = JSON.parse(
+  readFileSync(new URL('./fixtures/type-widths.json', import.meta.url), 'utf8'),
+)
+const CAPS_TRACK = 0.16
+function setWidth(x: Text): number {
+  const face = typeWidths.faces[x.caps ? 'display' : x.italic ? 'readingItalic' : 'reading']
+  const chars = [...(x.caps ? x.text.toUpperCase() : x.text)]
+  let em = Math.max(0, chars.length - 1) * face.kernMax + (x.caps ? chars.length * CAPS_TRACK : 0)
+  for (const c of chars) {
+    const w = face.chars[c]
+    assert.ok(w !== undefined, `"${c}" in "${x.text}" was not measured`)
+    em += w
+  }
+  return em * x.size
+}
+function setBox(x: Text): Text['box'] {
+  const w = setWidth(x)
+  const x0 = x.anchor === 'start' ? x.x : x.anchor === 'middle' ? x.x - w / 2 : x.x - w
+  return { ...x.box, x0, x1: x0 + w }
+}
+
+test('every text box holds its words as the typefaces set them, so no two set texts overlap', () => {
+  const all = pictures().map((p) => ({ name: p.name, marks: p.marks }))
+  for (let s = 15; s * 1000 < w3End - w3First; s += 23) {
+    for (const size of [DESK, PHONE]) all.push({ name: `fixture at ${s}s at ${size.width}`, marks: lineMarks(at(w3p, w3First + s * 1000), size, null) })
+  }
+  let texts = 0
+  for (const { name, marks } of all) {
+    const set = marks.texts.map(setBox)
+    marks.texts.forEach((x, i) => {
+      texts++
+      assert.ok(set[i]!.x0 >= x.box.x0 - 1e-9 && set[i]!.x1 <= x.box.x1 + 1e-9, `${name}: "${x.text}" sets ${(set[i]!.x1 - set[i]!.x0).toFixed(2)} px in a box of ${(x.box.x1 - x.box.x0).toFixed(2)}`)
+    })
+    for (let i = 0; i < set.length; i++) {
+      for (let j = i + 1; j < set.length; j++) {
+        const a = set[i]!
+        const b = set[j]!
+        const over = a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+        assert.ok(!over, `${name}: "${marks.texts[i]!.text}" set over "${marks.texts[j]!.text}"`)
+      }
+    }
+  }
+  assert.ok(texts > 1000, `texts checked: ${texts}`)
 })
 
 test('no text is smaller than 11 pixels, and everything is placed inside the width given', () => {

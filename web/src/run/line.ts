@@ -1,6 +1,6 @@
 // The line: a run at a moment as marks in pixels, for a picture drawn at the size it is shown.
-// Pure: it draws nothing and measures no text. A text's width is estimated from the typefaces'
-// proportions, generously, so that boxes said not to overlap do not.
+// Pure: it draws nothing and measures no text. A text's width is estimated from the widths the
+// typefaces were measured to set, rounded up, so that boxes said not to overlap do not.
 //
 // One horizon. Making rises above it, checking hangs below it, and a seat on no side rises above
 // it with the rest. Height is tokens a minute, from when each reply was billed, so area is tokens
@@ -183,10 +183,39 @@ function toneOf(a: Agent): Tone {
 const figure = (n: number): string => tokenCount(n).split(' ')[0]!
 const seatWords = (seat: string): string => seat.replace(/-/g, ' ')
 
-// Estimated widths. The display face in capitals runs wide and is letterspaced; the reading face
-// runs narrow. Both are set a little generous.
+// Estimated widths, in em: the most any character of a group sets in the faces the page bundles,
+// rounded up (measured by scripts/probes/type-widths.mjs; server/test/fixtures/type-widths.json
+// holds the measures, and a test holds every box against them). A character in no group takes a
+// width wider than any measured. The display face is set in capitals with up to CAPS_TRACK of
+// letterspacing; each character also carries the most a pair was seen to kern apart.
+const DISPLAY_EM: Array<[string, number]> = [
+  ['MW@', 1.02],
+  ['%OQ0&GNH', 0.87],
+  ['DUXACVKZYTR24689#+<=>~', 0.72],
+  ['BP3E75FL$S^_`|', 0.57],
+  ['/\\-?*"', 0.44],
+  ["[]{}() 1IJ!:;,.'·", 0.32],
+]
+const READING_EM: Array<[string, number]> = [
+  ['WMm', 0.99],
+  ['@HUOQ', 0.82],
+  ['NDGw%AVXCKY&', 0.8],
+  ['TRBEZPLF', 0.68],
+  ['hnpubdkqgoSaexzvyc0123456789#$+<=>^_~?', 0.59],
+  ['s"', 0.46],
+  ['rtfIJ*-\\', 0.4],
+  ['jil`/', 0.32],
+  [" !'(),.:;[]{}|·", 0.26],
+]
+const UNKNOWN_EM = 1.05
+const CAPS_TRACK = 0.16
+const emOf = (groups: Array<[string, number]>, c: string): number => groups.find(([cs]) => cs.includes(c))?.[1] ?? UNKNOWN_EM
+
 function widthOf(text: string, size: number, caps: boolean): number {
-  return text.length * size * (caps ? 0.84 : 0.55)
+  let em = 0
+  if (caps) for (const c of text.toUpperCase()) em += emOf(DISPLAY_EM, c) + CAPS_TRACK + 0.01
+  else for (const c of text) em += emOf(READING_EM, c) + 0.04
+  return em * size
 }
 
 function boxOf(x: number, y: number, w: number, size: number, anchor: Text['anchor']): Box {
@@ -377,9 +406,9 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
   // The pen, and the time it is at.
   const pen = penX === null ? null : { at: m.t, x: left + penX, y: H0, y0: top - 8, y1: bottom }
   if (pen) {
-    const label = duration(m.t - origin)
-    const w = widthOf(label, 12.5, false)
-    place({ kind: 'pen', text: label, x: clamp(pen.x, w / 2 + 1, box.width - w / 2 - 1), y: bottom + 17, size: 12.5, anchor: 'middle', ink: 'warm', ...body })
+    // Ending at the pen, so nothing of it lies ahead; dropped in the first seconds, when it would
+    // leave the frame.
+    place({ kind: 'pen', text: duration(m.t - origin), x: pen.x - 4, y: bottom + 17, size: 12.5, anchor: 'end', ink: 'warm', ...body })
   }
 
   // Chapter rules and headings.
@@ -403,8 +432,9 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
     place({ kind: 'heading', text: title, x: x + 7, y: 20, size: 11, anchor: 'start', ink: 'heading', chapter: ch.k, ...capitals })
     if (room >= 58) {
       const sofar = figure(ch.agents.reduce((s, a) => s + tokensOf(a), 0))
-      const spent = ` · ${duration(Math.min(ch.next ?? ch.end, edgeT) - ch.start)}`
-      const w1 = widthOf(sofar, 12.5, false)
+      // No leading space in the time: a picture may drop it. The gap is in where it starts.
+      const spent = `· ${duration(Math.min(ch.next ?? ch.end, edgeT) - ch.start)}`
+      const w1 = widthOf(sofar, 12.5, false) + 4
       place({ kind: 'heading-figure', text: sofar, x: x + 7, y: 37, size: 12.5, anchor: 'start', ink: 'warm', chapter: ch.k, ...body })
       if (w1 + widthOf(spent, 12.5, false) <= room) place({ kind: 'heading-time', text: spent, x: x + 7 + w1, y: 37, size: 12.5, anchor: 'start', ink: 'muted', chapter: ch.k, ...body })
     }
@@ -467,14 +497,11 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
         const time = more ? '' : duration(m.t - l.a.start!)
         const wn = widthOf(name, 11, true)
         const wt = time ? 4 + widthOf(time, 11.5, false) : 0
-        // Right of the pen where there is room, else just left of it.
-        for (const x of [pen.x + 9, pen.x - 9 - wn - wt]) {
-          const seat = { kind: 'pen-seat', text: name, x, y, size: 11, anchor: 'start', ink: 'ink', agentId: l.a.id, ...capitals } as const
-          const placed = time
-            ? place(seat, { kind: 'pen-time', text: time, x: x + wn + 4, y, size: 11.5, anchor: 'start', ink: 'muted', agentId: l.a.id, ...body })
-            : place(seat)
-          if (placed) break
-        }
+        // Just left of the pen: nothing but where a seat usually ends lies ahead of it.
+        const x = pen.x - 9 - wn - wt
+        const seat = { kind: 'pen-seat', text: name, x, y, size: 11, anchor: 'start', ink: 'ink', agentId: l.a.id, ...capitals } as const
+        if (time) place(seat, { kind: 'pen-time', text: time, x: x + wn + 4, y, size: 11.5, anchor: 'start', ink: 'muted', agentId: l.a.id, ...body })
+        else place(seat)
       })
     }
   }

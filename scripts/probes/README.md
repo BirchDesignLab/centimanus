@@ -130,6 +130,14 @@ Run 11-22-26. How long a hook post waits while the inbox reads a large session. 
 - The figure the queue reached, 736,925,356 tokens, equalled a whole read of every file after 76 replies had been appended during the run.
 - The padding is made up. Real transcripts can carry single lines of several megabytes, which this does not imitate.
 
+## type-widths.mjs
+
+Run 11-22-26 in headless Chrome (a throwaway profile under `sandbox/type-widths/`), with the Marcellus and Spectral latin 400 files the page bundles, from `node_modules/@fontsource`, put into the page as data. Writes `server/test/fixtures/type-widths.json`, which the line's test holds every text box against.
+
+- Marcellus in capitals sets from 0.18 em (the apostrophe) to 1.02 em (M); Spectral from 0.25 to 0.98 em (W), its italic to 0.95 em. Spectral's figures are 0.5 em in every numeral setting tried.
+- Among letters, figures and `. , : -` and the middle dot, no pair kerns apart by more than 0.01 em in Marcellus capitals, 0.02 em in Spectral and 0.03 em in its italic. Over all of printable ASCII a pair can reach 0.1 em (`f\`), which no picture's words contain.
+- The old estimate, a flat 0.55 em a character in the reading face, set "1m" 24% too narrow and "3.4M" just too narrow, which put one heading's figure over its time.
+
 ## What the desktop app's records hold
 
 Read by hand on 11-21-26, never written. One JSON file per session under `%APPDATA%\Claude\claude-code-sessions\<id>\<id>\local_<uuid>.json`, about 160 KB each. The fields the inbox uses:
