@@ -106,6 +106,21 @@ Read only, except that `--run` starts one small `codex exec`. Prints shapes: eve
 - **How it asks for the developer:** `status` `BLOCKED` 14, `NEEDS_CONTEXT` 6 (beside `DONE` 245 and `DONE_WITH_CONCERNS` 266); a list of questions that is not empty, under four names: `questions` 44, `openQuestions` 21, `founder_questions` 20, `open_for_founder` 8; a `declined[].kind` of `needsDeveloper` 4; a `rulings[].decision` of `escalate` 3.
 - `workflow-runs.mjs` reads `verdict`, `ok` and `DONE_WITH_CONCERNS` only, and counts any `verdict` that is not `pass` as a failure. Do not build on its `outcome`.
 
+## scrub-run.mjs, capture-live.mjs
+
+For the run picture's tests (`docs/plans/2026-11-22-run-picture.md`). Both read under `~/.claude/projects`, read only, this repo's own runs only, with the developer's yes of 11-22-26.
+
+- `scrub-run.mjs` turns one finished run into a fixture by an allowlist: the run's journal (line types, agent ids renumbered, labels and phases cut at the first colon, and of each result only enums, booleans and list lengths), each agent's transcript (each line's type and timestamp; on assistant lines the message id, model and four token counts), each meta file's model, and the session's hook events about the run. One line out for each line in. It ends by searching its own output for the home path, the user's name and every real id, and exits loudly if it finds one. Run 11-22-26 on wave w3: `server/test/fixtures/run-w3/`, 33 files, 93 KB.
+- **Seen while writing it:** an agent's first transcript line comes 3 to 126 ms before its hook start; the meta file's `model` is an alias (`sonnet`) where reply lines carry the full id; 49 replies are written on more than one line and in none does a count differ between lines; the wake's `<diagnostics>` names the run's folder with backslashes and then a forward slash (`...\workflows\<run>/journal.jsonl`) and names the run again as `resumeFromRunId: '<run>'`; the run's agents also send `PostToolBatch` with their agent id (82 here).
+- `capture-live.mjs` follows one run while it runs and writes the same kind of fixture plus `ticks.json`: how many whole lines each file held, and how many hook events had arrived, at each moment something changed. It keeps no copies, because the files only grow. Each moment is stamped after its reads, so it can be a poll stale and never early. **Not yet run on a real run.**
+- `capture-live-rehearsal.mjs` replays the w3 fixture at sixty times its pace with the capture watching. 11-22-26, four runs. The first failed one check: 2 of 49 tick counts ran ahead of what was on disk, because a moment was stamped before its reads. With that fixed, three runs passed every check: what was captured was the fixture again, the ticks only grew, 15 half-written lines were caught, and no tick ran ahead.
+
+**Not seen:** the capture on a real run; a run whose files do anything but grow; how long after an agent's stop its result line is written (the capture prints it).
+
+## mock-shots.mjs
+
+`node scripts/probes/mock-shots.mjs [name prefix ...]`. Stills of the first-minute mock (`docs/proposals/run-opening/`, not committed) from headless Chrome at 1440 wide, with a throwaway profile under `sandbox/`. Needs the `proposals` server on 7720. Output in `sandbox/run-opening/shots/`. The developer chose from these on 11-22-26.
+
 ## What the desktop app's records hold
 
 Read by hand on 11-21-26, never written. One JSON file per session under `%APPDATA%\Claude\claude-code-sessions\<id>\<id>\local_<uuid>.json`, about 160 KB each. The fields the inbox uses:

@@ -1,0 +1,31 @@
+{"type":"launched"}
+{"type":"started","agentId":"a1","label":"implementer","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a1","result":{"status":"DONE_WITH_CONCERNS","questions":[]}}
+{"type":"started","agentId":"a2","label":"verify-head-impl","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a2","result":{}}
+{"type":"started","agentId":"a3","label":"review","phase":"▸ sdd-task"}
+{"type":"started","agentId":"a4","label":"gate-0","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a4","result":{"ok":true}}
+{"type":"result","agentId":"a3","result":{"verdict":"fail"}}
+{"type":"started","agentId":"a5","label":"ruler-review","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a5","result":{"rulings":[{"decision":"fix"},{"decision":"fix"}]}}
+{"type":"started","agentId":"a6","label":"fixer-r1","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a6","result":{"status":"DONE","questions":[]}}
+{"type":"started","agentId":"a7","label":"verify-head-r1","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a7","result":{}}
+{"type":"started","agentId":"a8","label":"re-review-r1","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a8","result":{"verdicts":[{"verdict":"ADDRESSED"},{"verdict":"ADDRESSED"},{"verdict":"ADDRESSED"}]}}
+{"type":"started","agentId":"a9","label":"gate-r1","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a9","result":{"ok":true}}
+{"type":"started","agentId":"a10","label":"verify-head-t4","phase":"Wave"}
+{"type":"result","agentId":"a10","result":{}}
+{"type":"started","agentId":"a11","label":"implementer","phase":"▸ sdd-task #2"}
+{"type":"result","agentId":"a11","result":{"status":"DONE_WITH_CONCERNS","questions":[]}}
+{"type":"started","agentId":"a12","label":"verify-head-impl","phase":"▸ sdd-task #2"}
+{"type":"result","agentId":"a12","result":{}}
+{"type":"started","agentId":"a13","label":"review","phase":"▸ sdd-task #2"}
+{"type":"started","agentId":"a14","label":"gate-0","phase":"▸ sdd-task #2"}
+{"type":"result","agentId":"a14","result":{"ok":true}}
+{"type":"result","agentId":"a13","result":{"verdict":"pass"}}
+{"type":"started","agentId":"a15","label":"ruler-review","phase":"▸ sdd-task #2"}
+{"type":"result","agentId":"a15","result":{"rulings":[{"decision":"verified"},{"decision":"verified"}]}}

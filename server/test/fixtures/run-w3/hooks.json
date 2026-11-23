@@ -1,0 +1,1214 @@
+{
+ "run": "wf_5a9bbcc2-452",
+ "session": "session-run-w3",
+ "events": [
+  {
+   "at": 1795340881239,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340883614,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340886506,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340888565,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340890726,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340890973,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "Stop",
+    "session_id": "session-run-w3",
+    "background_tasks": [
+     {
+      "id": "task-1",
+      "type": "workflow",
+      "status": "running",
+      "name": "sdd-wave"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1795340913982,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340923587,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340947286,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340967107,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340971177,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795340973619,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341018862,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "Stop",
+    "session_id": "session-run-w3",
+    "background_tasks": [
+     {
+      "id": "task-1",
+      "type": "workflow",
+      "status": "running",
+      "name": "sdd-wave"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1795341021059,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341025219,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341028209,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341028345,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a1",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a1.jsonl"
+   }
+  },
+  {
+   "at": 1795341028424,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a2",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341032358,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a2",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341034094,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a2",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341034102,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a2",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a2.jsonl"
+   }
+  },
+  {
+   "at": 1795341034156,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a3",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341034214,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a4",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341036213,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a4",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341041995,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a3",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341045823,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a3",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341059194,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "Stop",
+    "session_id": "session-run-w3",
+    "background_tasks": [
+     {
+      "id": "task-1",
+      "type": "workflow",
+      "status": "running",
+      "name": "sdd-wave"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1795341075445,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a4",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341077310,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a4",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341077314,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a4",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a4.jsonl"
+   }
+  },
+  {
+   "at": 1795341078627,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a3",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341098661,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a3",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341107316,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a3",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341107319,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a3",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a3.jsonl"
+   }
+  },
+  {
+   "at": 1795341107356,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a5",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341111967,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a5",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341114577,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a5",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341116847,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a5",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341120558,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a5",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341129192,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a5",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341129195,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a5",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a5.jsonl"
+   }
+  },
+  {
+   "at": 1795341129212,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341131532,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341133703,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341135550,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341142195,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341152305,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341155111,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341157918,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341162288,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341163862,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341171157,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "Stop",
+    "session_id": "session-run-w3",
+    "background_tasks": [
+     {
+      "id": "task-1",
+      "type": "workflow",
+      "status": "running",
+      "name": "sdd-wave"
+     }
+    ]
+   }
+  },
+  {
+   "at": 1795341201633,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341209939,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341216209,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341220291,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341220294,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a6",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a6.jsonl"
+   }
+  },
+  {
+   "at": 1795341220315,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a7",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341224377,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a7",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341226175,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a7",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341226178,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a7",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a7.jsonl"
+   }
+  },
+  {
+   "at": 1795341226208,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a8",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341230640,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a8",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341231992,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a8",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341244104,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a8",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341244106,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a8",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a8.jsonl"
+   }
+  },
+  {
+   "at": 1795341245795,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a9",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341284108,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a9",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341286356,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a9",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341286359,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a9",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a9.jsonl"
+   }
+  },
+  {
+   "at": 1795341286380,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a10",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341289432,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a10",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341291117,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a10",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341291120,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a10",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a10.jsonl"
+   }
+  },
+  {
+   "at": 1795341291257,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341293445,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341295393,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341297957,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341300995,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341303104,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341333567,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341336843,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341355152,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341368804,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341375033,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341377975,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341411380,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341417776,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341420106,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341422539,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341426303,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341434972,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341442672,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341442675,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a11",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a11.jsonl"
+   }
+  },
+  {
+   "at": 1795341444328,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a12",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341447759,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a12",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341449450,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a12",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341449453,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a12",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a12.jsonl"
+   }
+  },
+  {
+   "at": 1795341449491,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a13",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341449618,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a14",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341451598,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a14",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341457271,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a13",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341460223,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a13",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341479168,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a13",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341483517,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a14",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341485369,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a14",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341485372,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a14",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a14.jsonl"
+   }
+  },
+  {
+   "at": 1795341505847,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a13",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341511482,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a13",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341511484,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a13",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a13.jsonl"
+   }
+  },
+  {
+   "at": 1795341511511,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStart",
+    "session_id": "session-run-w3",
+    "agent_id": "a15",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341517412,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a15",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341520346,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a15",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341527451,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a15",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341534893,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "PostToolBatch",
+    "session_id": "session-run-w3",
+    "agent_id": "a15",
+    "agent_type": "workflow-subagent"
+   }
+  },
+  {
+   "at": 1795341534896,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "SubagentStop",
+    "session_id": "session-run-w3",
+    "agent_id": "a15",
+    "agent_type": "workflow-subagent",
+    "agent_transcript_path": "{session}\\subagents\\workflows\\wf_5a9bbcc2-452\\agent-a15.jsonl"
+   }
+  },
+  {
+   "at": 1795341535027,
+   "source": "claude-code",
+   "event": {
+    "hook_event_name": "UserPromptSubmit",
+    "session_id": "session-run-w3",
+    "prompt": "<task-notification>\n<task-id>task-1</task-id>\n<tool-use-id>left out</tool-use-id>\n<output-file>left out</output-file>\n<status>completed</status>\n<summary>left out</summary>\n<result>left out</result>\n<diagnostics>Per-agent results: {session}\\subagents\\workflows\\wf_5a9bbcc2-452/journal.jsonl\nresumeFromRunId: 'wf_5a9bbcc2-452'</diagnostics>\n<usage>left out</usage>\n</task-notification>"
+   }
+  }
+ ]
+}
