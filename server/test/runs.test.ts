@@ -177,16 +177,35 @@ test('a wake naming two folders ends neither', async () => {
   assert.equal(got?.state, 'running')
 })
 
+const sessionEnd = (at: number): Row => ({ at, source: 'claude-code', event: { hook_event_name: 'SessionEnd', session_id: SESSION, reason: 'other' } })
+
 test('a session that ended leaves its run unconfirmed, never ended', async () => {
-  // After the last slice the run's agents were billed in had closed, so nothing was said after it.
-  const endedAt = (WAKE?.at ?? 0) + RUN_SLICE_MS
-  feed([...ROWS.filter((r) => r !== WAKE), { at: endedAt, source: 'claude-code', event: { hook_event_name: 'SessionEnd', session_id: SESSION, reason: 'other' } }])
+  // At the run's last word: its newest reply line, hook start or hook stop. That reply's slice
+  // ends after it, so this is the session closed while the slice was still open.
+  const replies = IDS.flatMap((id) => readReplies(read(`agent-${id}.jsonl`)).lines.map((l) => l.at))
+  const hooked = ROWS.filter((r) => r.event.agent_id && (r.event.hook_event_name === 'SubagentStart' || r.event.hook_event_name === 'SubagentStop')).map((r) => r.at)
+  const endedAt = Math.max(...replies, ...hooked)
+  feed([...ROWS.filter((r) => r !== WAKE), sessionEnd(endedAt)])
   const got = await served()
+  assert.ok(got?.lastWordAt && got.lastWordAt > endedAt, 'the last slice ends after the session did')
   assert.equal(got?.state, 'unconfirmed')
   assert.equal(got?.unconfirmedWhy, 'session ended')
   assert.equal(got?.sessionEndedAt, endedAt)
   assert.equal(got?.status, null)
   assert.equal(runs.list(SESSION)[0]?.state, 'unconfirmed')
+})
+
+test("a session's end is the time of its SessionEnd, not of a workflow agent's event after it", async () => {
+  const endedAt = (WAKE?.at ?? 0) + RUN_SLICE_MS
+  const late = { at: endedAt + 2000, source: 'claude-code', event: { hook_event_name: 'SubagentStop', session_id: SESSION, agent_id: 'a1', agent_type: 'workflow-subagent' } }
+  feed([...ROWS.filter((r) => r !== WAKE), sessionEnd(endedAt), late])
+  assert.equal(store.get(SESSION)?.ended, true)
+  assert.equal(store.sessionEndedAt(SESSION), endedAt)
+  assert.equal((await served())?.sessionEndedAt, endedAt)
+  // A session that has not ended has no end, and neither does one that started again.
+  assert.equal(store.sessionEndedAt('another'), null)
+  store.ingest({ hook_event_name: 'UserPromptSubmit', session_id: SESSION, prompt: 'Go' }, 'claude-code', endedAt + 3000)
+  assert.equal((await served())?.sessionEndedAt, null)
 })
 
 test("a made-up question raised by one of the run's agents and then answered appears in stops with both times", async () => {

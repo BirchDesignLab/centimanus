@@ -158,8 +158,9 @@ export function createRuns(o: RunsOptions): RunsSource {
       hooks,
       stops: withStops ? runStops(o.store.sessionEvents(sessionId), started.map((s) => s.agentId), at) : [],
       wake: o.store.runWake(sessionId, f.id),
-      // A session that ended has had no event since its SessionEnd: any later one starts it again.
-      sessionEndedAt: state.ended ? state.lastEventAt : null,
+      // The time of the SessionEnd itself: an agent's event after it leaves the session ended but
+      // moves its lastEventAt.
+      sessionEndedAt: state.ended ? o.store.sessionEndedAt(sessionId) : null,
       now: at,
     })
     const reading: RunReading | null = journal.settled && done === started.length ? null : { done, of: started.length }

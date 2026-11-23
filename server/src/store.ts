@@ -191,6 +191,15 @@ export class Store {
     return out
   }
 
+  // When the session last ended: its newest main-thread SessionEnd, or null. Read beside the state,
+  // since an agent's event after the end moves the state's lastEventAt and leaves it ended.
+  sessionEndedAt(sessionId: string): number | null {
+    const row = this.db.prepare("SELECT ts FROM events WHERE session_id = ? AND event = 'SessionEnd' AND (agent_id IS NULL OR agent_id = '') ORDER BY id DESC LIMIT 1").get(sessionId) as
+      | { ts: number }
+      | undefined
+    return row ? row.ts : null
+  }
+
   // When each of a session's workflow agents started and stopped, by agent id, as the hooks said.
   agentTimes(sessionId: string): Record<string, { start?: number; stop?: number }> {
     const rows = this.db

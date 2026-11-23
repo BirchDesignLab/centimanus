@@ -267,6 +267,19 @@ function lastWordOf(agents: RunAgent[], startedAt: number | null): number | null
   return latest(words)
 }
 
+// The same, with a slice's start in place of its end: the earliest its last reply line can have
+// been. The Run keeps a reply only as the slice it was billed in, so a cut cannot know the line's own
+// time; a session that ended after a slice began counts as ended after what was said in it.
+function saidSinceOf(agents: RunAgent[], startedAt: number | null): number | null {
+  const words: Array<number | null> = []
+  for (const a of agents) {
+    words.push(a.start, a.hook.stop)
+    const last = a.burn[a.burn.length - 1]
+    if (last && startedAt !== null) words.push(sliceEnd(startedAt, last[0]) - RUN_SLICE_MS)
+  }
+  return latest(words)
+}
+
 function timesFromOf(agents: RunAgent[]): Run['timesFrom'] {
   const timed = agents.filter((a) => a.start !== null)
   const hooked = timed.filter((a) => a.hook.start !== null).length
@@ -279,12 +292,14 @@ const TERMINAL = new Set(['completed', 'failed', 'killed'])
 type RunState = Pick<Run, 'state' | 'status' | 'unconfirmedWhy' | 'endedAt'>
 
 // A run is ended only on the vendor's word. A session ending, or an hour with no word, leaves its
-// end unconfirmed, and a run that writes again after either is running again.
-function stateOf(wake: RunWake | null, sessionEndedAt: number | null, lastWordAt: number | null, now: number): RunState {
+// end unconfirmed, and a run that writes again after either is running again. The session's end is
+// held against saidSince, not lastWordAt: a slice ends up to 10 s after its last line, and a session
+// closed inside that span would otherwise read running for the hour.
+function stateOf(wake: RunWake | null, sessionEndedAt: number | null, lastWordAt: number | null, saidSince: number | null, now: number): RunState {
   if (wake && TERMINAL.has(wake.status)) {
     return { state: 'ended', status: wake.status as Run['status'], unconfirmedWhy: null, endedAt: wake.at }
   }
-  if (sessionEndedAt !== null && (lastWordAt === null || sessionEndedAt >= lastWordAt)) {
+  if (sessionEndedAt !== null && (saidSince === null || sessionEndedAt >= saidSince)) {
     return { state: 'unconfirmed', status: null, unconfirmedWhy: 'session ended', endedAt: null }
   }
   if (lastWordAt !== null && now - lastWordAt >= RUN_STALE_MS) {
@@ -349,7 +364,7 @@ export function buildRun(input: RunInput): Run {
     }
   })
   const lastWordAt = lastWordOf(drafts, startedAt)
-  const run = stateOf(wake, sessionEndedAt, lastWordAt, now)
+  const run = stateOf(wake, sessionEndedAt, lastWordAt, saidSinceOf(drafts, startedAt), now)
 
   // Then what each agent's state is, which a run that ended can settle.
   const agents = drafts.map((a, i): RunAgent => {
@@ -410,7 +425,7 @@ export function cutRun(run: Run, at: number): Run {
     id: text(src.id),
     name: wake?.name ?? null,
     nameAt: wake?.at ?? null,
-    ...stateOf(wake, sessionEndedAt !== null && sessionEndedAt <= t ? sessionEndedAt : null, lastWordAt, t),
+    ...stateOf(wake, sessionEndedAt !== null && sessionEndedAt <= t ? sessionEndedAt : null, lastWordAt, saidSinceOf(agents, startedAt), t),
     startedAt: cutStartedAt,
     lastWordAt,
     asOf: t,

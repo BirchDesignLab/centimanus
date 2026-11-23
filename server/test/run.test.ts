@@ -395,6 +395,17 @@ test('rule 9: a session that ended leaves the run unconfirmed, and if the run wr
   assert.equal(agentOf(again, 'a').state, 'running', 'unconfirmed never makes an agent lost')
 })
 
+test('rule 9: a session that ended in the slice of its run\'s last reply, after that reply, leaves the run unconfirmed', () => {
+  // The reply at 5 s is billed in the slice that ends at 10 s; the session ended at 8 s, after it.
+  const run = buildRun(input({ journal: lines(started('a')), agents: { a: { model: null, facts: facts(reply(s(5), 'm1', { o: 1 })) } }, hooks: { a: { start: s(0) } }, sessionEndedAt: s(8), now: s(40) }))
+  assert.equal(run.lastWordAt, s(10))
+  assert.equal(run.state, 'unconfirmed')
+  assert.equal(run.unconfirmedWhy, 'session ended')
+  assert.equal(cutRun(run, s(10)).unconfirmedWhy, 'session ended', 'a cut agrees once the slice has ended')
+  assert.equal(cutRun(run, s(9)).unconfirmedWhy, 'session ended', 'and before, when the reply is not yet billed')
+  assert.equal(cutRun(run, s(7)).state, 'running', 'before the session ended')
+})
+
 test('rule 9: an hour of nothing is unconfirmed, no word; a minute less is running', () => {
   const at = (now: number) => buildRun(input({ journal: lines(started('a')), hooks: { a: { start: s(0) } }, now }))
   const stale = at(s(0) + RUN_STALE_MS)
