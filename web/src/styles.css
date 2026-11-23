@@ -1358,6 +1358,23 @@ kbd {
   fill-opacity: 0.03;
 }
 
+/* By day the light steps sit too close on a pale field: wider steps. */
+html[data-face='day'] .run__plot--m0 {
+  fill-opacity: 0.62;
+}
+
+html[data-face='day'] .run__plot--m1 {
+  fill-opacity: 0.34;
+}
+
+html[data-face='day'] .run__plot--m2 {
+  fill-opacity: 0.15;
+}
+
+html[data-face='day'] .run__plot--m3 {
+  fill-opacity: 0.04;
+}
+
 .run__key {
   display: flex;
   flex-wrap: wrap;
@@ -1516,6 +1533,11 @@ kbd {
   margin: 6px 0 0;
   font-size: 13.5px;
   color: var(--muted);
+}
+
+.run__readout.is-none {
+  min-height: 0;
+  margin: 0;
 }
 
 .run__readout b {

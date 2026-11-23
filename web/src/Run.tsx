@@ -8,7 +8,7 @@ import { at, prepare } from './run/model.ts'
 import type { Moment } from './run/model.ts'
 import { needs, readout, sayCost, sayDone, sayNow, sayTask, toLookAt } from './run/say.ts'
 import { sectionMarks } from './run/section.ts'
-import { cx, Figures, MIN_HEAD, ModelKey, Said, Section } from './RunSection.tsx'
+import { cx, Figures, MarkKey, MIN_HEAD, ModelKey, Said, Section } from './RunSection.tsx'
 import { tables } from './run/tables.ts'
 import type { Tone } from './RunSection.tsx'
 import { ago, stamp } from './time.ts'
@@ -148,7 +148,11 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
   useLayoutEffect(() => {
     const want = held.current
     if (!want || !root.current || root.current.contains(document.activeElement)) return
-    root.current.querySelector<SVGElement>(want)?.focus()
+    const el = root.current.querySelector<SVGElement>(want)
+    el?.focus()
+    // Said outright, not left to the focus event: the old picture's blur can land after it.
+    const agent = el?.getAttribute('data-agent')
+    if (agent) setPointed(agent)
   }, [face])
 
   // Escape closes an opened task before it closes the sheet.
@@ -254,6 +258,7 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
       </div>
 
       {face === 'section' && tone === 'model' && <ModelKey m={m} />}
+      {face === 'section' && tone === 'kind' && ground && <MarkKey marks={ground} />}
       <div className="run__frame" ref={frame}>
         {marks && <Line marks={marks} m={m} open={shown} onOpen={setOpen} pointed={pointed} onPoint={setPointed} />}
         {ground && <Section marks={ground} m={m} open={shown} onOpen={setOpen} pointed={pointed} onPoint={setPointed} tone={tone} />}
@@ -268,7 +273,7 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
           ))}
         </p>
       )}
-      <p className="run__readout" aria-live="polite">
+      <p className={cx('run__readout', !wide && !said && shown === null && 'is-none')} aria-live="polite">
         {said ? (
           <>
             <b>{said.title}</b> {said.parts.join(' · ')}
@@ -276,9 +281,9 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
           </>
         ) : shown !== null ? (
           'Escape closes the task.'
-        ) : (
+        ) : wide ? (
           ' '
-        )}
+        ) : null}
       </p>
 
       {canReplay && from !== null && (

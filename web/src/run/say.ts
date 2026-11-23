@@ -424,6 +424,10 @@ export function sayCost(m: Moment): Cost {
   const leftOut = unknown ? ` The tokens of ${agentsWord(unknown)} are not recorded and are left out.` : ''
   const gone = sofar ? 'so far have gone' : 'went'
   if (rework <= 0) {
+    // With no verdict on any task, a share of building says nothing: lead with what was billed.
+    if (!sofar && m.taskRun && m.chapters.length > 0 && m.chapters.every((c) => taskOf(m, c.k).ending === 'no verdict')) {
+      return { figure: tokenCount(total), line: 'and no check gave a verdict.', detail: `${went}${preLine}${leftOut}`.trim() }
+    }
     const top = KINDS.map((k): [Kind, number] => [k, by[k]]).sort((a, b) => b[1] - a[1])[0]!
     return { figure: pct(top[1] / total), line: `of the tokens ${gone} to ${KIND_WORD[top[0]]}; nothing ${sofar ? 'has gone' : 'went'} round again.`, detail: `${went}${preLine}${leftOut}`.trim() }
   }

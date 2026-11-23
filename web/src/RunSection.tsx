@@ -62,6 +62,56 @@ export function ModelKey({ m }: { m: Moment }) {
   )
 }
 
+// What the small marks mean, only those the picture has, so nothing waits behind "How to read it".
+export function MarkKey({ marks }: { marks: SectionMarks }) {
+  const pips = marks.columns.flatMap((c) => c.pips)
+  const has = {
+    corner: marks.plots.some((q) => q.corner !== null),
+    hatched: marks.plots.some((q) => q.hatched),
+    square: pips.some((p) => p.kind === 'square'),
+    ring: pips.some((p) => p.kind === 'ring'),
+  }
+  if (!has.corner && !has.hatched && !has.square && !has.ring) return null
+  return (
+    <p className="run__key">
+      {has.ring && (
+        <span>
+          <svg width={11} height={11} aria-hidden="true">
+            <circle className="run__ring" cx={5.5} cy={5.5} r={3.5} />
+          </svg>
+          no fix needed
+        </span>
+      )}
+      {has.square && (
+        <span>
+          <svg width={11} height={11} aria-hidden="true">
+            <rect className="run__square" x={2} y={2} width={7} height={7} />
+          </svg>
+          a fix round
+        </span>
+      )}
+      {has.corner && (
+        <span>
+          <svg width={11} height={11} aria-hidden="true">
+            <rect className="run__plot run__plot--check" width={11} height={11} />
+            <path className="run__corner" d="M11 0h-7l7 7z" />
+          </svg>
+          a check that said no
+        </span>
+      )}
+      {has.hatched && (
+        <span>
+          <svg width={11} height={11} aria-hidden="true">
+            <rect className="run__plot run__plot--recheck" width={11} height={11} />
+            <path className="run__hatch" d="M-1 5l6 -6M2 12l10 -10" fill="none" />
+          </svg>
+          checking a fix
+        </span>
+      )}
+    </p>
+  )
+}
+
 interface SectionProps {
   marks: SectionMarks
   m: Moment

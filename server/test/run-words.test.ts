@@ -434,6 +434,21 @@ test('sayDone: a task in which no check said yes or no is not clean and ended wi
   assert.equal(readout(m, m.agents[2]!)?.parts.includes('finished, no verdict recorded'), true)
 })
 
+test('sayCost: a run in which no task got a verdict leads with what it billed, not a share of building', () => {
+  const run = makeRun(
+    [
+      { label: 'implementer', phase: T1, start: 0, end: 100 },
+      { label: 'ruler-review', phase: T1, start: 160, end: 200 },
+    ],
+    { ended: { status: 'completed', at: 210 } },
+  )
+  const cost = sayCost(moment(run, 220))
+  assert.match(cost.figure, / tokens?$/)
+  assert.equal(cost.line, 'and no check gave a verdict.')
+  // While it runs there is no ending yet, so the share still leads.
+  assert.match(sayCost(moment(run, 180)).figure, /%$/)
+})
+
 test('sayDone: a check seat that said no in half the tasks or more is named', () => {
   const run = makeRun(
     [

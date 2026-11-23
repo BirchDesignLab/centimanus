@@ -547,7 +547,7 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
       const fig = figure(r.tokens)
       const wn = widthOf(name, 11, true)
       const w = wn + 6 + widthOf(fig, 11.5, false)
-      const cx = clamp(left + px + 0.5, left + w / 2 + 2, left + edgeX - w / 2 - 2)
+      const cx = clamp(left + px + 0.5, left + w / 2 + 8, left + edgeX - w / 2 - 2)
       if (cx + w / 2 > left + edgeX) continue
       const y = l.down ? Math.min(H0 + env + 15, bottom - 3) : Math.max(H0 - env - 7, top + 10)
       const placed = place(
