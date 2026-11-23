@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { sessionCost } from '../src/cost.ts'
+import { createCost, sessionCost } from '../src/cost.ts'
 import { dollarsFor, PRICES, PRICES_AS_OF } from '../src/prices.ts'
 import type { PriceTable } from '../src/prices.ts'
 import { createReads } from '../src/reads.ts'
@@ -77,6 +77,36 @@ test("a workflow's agents are counted too", async () => {
   const c = await pumped(transcript)
   assert.equal(c?.agents.replies, 36)
   assert.equal(c?.total.replies, 66)
+})
+
+test('a figure once known is held while a new subagent file is read', async () => {
+  fs.writeFileSync(transcript, MAIN)
+  addAgent('agent-1.jsonl', AGENT)
+  const cost = createCost(PRICES, q)
+  const held = async (): Promise<ReturnType<typeof cost>> => {
+    let c = cost(transcript)
+    while (!q.idle()) {
+      await q.drain()
+      c = cost(transcript)
+    }
+    return c
+  }
+  // Nothing to hold before a first figure.
+  assert.equal(cost(transcript), null)
+  const first = await held()
+  assert.equal(first?.agents.replies, 12)
+  // A second agent's file appears. The folder is listed again; the new file is not read yet.
+  addAgent('agent-2.jsonl', AGENT)
+  q.recheck()
+  await q.drain()
+  assert.equal(sessionCost(transcript, PRICES, q), null)
+  assert.deepEqual(cost(transcript), first)
+  // And then the figure with it.
+  assert.equal((await held())?.agents.replies, 24)
+  // A transcript found gone is nothing known, not the old figure.
+  fs.rmSync(transcript)
+  q.recheck()
+  assert.equal(await held(), null)
 })
 
 test('a session with no subagents folder is fine', async () => {

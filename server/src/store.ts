@@ -8,6 +8,8 @@ import { clip } from './text.ts'
 import type { HookEvent, JournalEvent, SessionState, TrailCounts, TrailItem, TrailKind, TrailPage } from './types.ts'
 
 const KEEP_STRING = 32_000
+// The most of a wake's end that is kept when the wake is clipped: its diagnostics and what follows.
+const KEEP_WAKE_END = 4_000
 const KEEP_DAYS = 30
 
 // The journal and what it adds up to.
@@ -327,6 +329,8 @@ const TERMINAL_WAKE = new Set(['completed', 'failed', 'killed'])
 // written ...\subagents\workflows\<run>/journal.jsonl; the same diagnostics say
 // resumeFromRunId: '<run>', which no slash comes before, so it is not a second folder.
 const RUN_FOLDER = /(?<=[\\/])wf_[\w-]{1,64}(?=[\\/]|\s|$)/g
+// How clip() marks a string cut at its end.
+const CLIPPED_AT_END = /\n\[\d+ more characters not kept\]$/
 
 // A wake that says a task is over: a prompt that begins <task-notification>, with a status of
 // completed, failed or killed. Null for anything else. The tags come in the order task-id, status,
@@ -337,6 +341,9 @@ export function wakeOf(prompt: string): { status: string; task: string | null; f
   const status = /<status>([^<]*)<\/status>/.exec(prompt)?.[1]?.trim() ?? ''
   if (!TERMINAL_WAKE.has(status)) return null
   const task = /<task-id>([^<]*)<\/task-id>/.exec(prompt)?.[1]?.trim() || null
+  // A wake journaled before its end was kept was clipped at its end: its diagnostics are gone, and
+  // a block still in it is one its result quoted.
+  if (CLIPPED_AT_END.test(prompt)) return { status, task, folders: [] }
   const open = prompt.lastIndexOf('<diagnostics>')
   const close = open < 0 ? -1 : prompt.indexOf('</diagnostics>', open)
   const diagnostics = close < 0 ? '' : prompt.slice(open + '<diagnostics>'.length, close)
@@ -352,9 +359,24 @@ export function slim(e: HookEvent): HookEvent {
       out[k] = v.slice(0, 50).map((c) => ({ tool_name: c && typeof c === 'object' ? (c as Record<string, unknown>).tool_name : undefined }))
       continue
     }
-    out[k] = trim(v, 0)
+    out[k] = k === 'prompt' && typeof v === 'string' ? clipPrompt(v) : trim(v, 0)
   }
   return out as HookEvent
+}
+
+// A wake's diagnostics come after its result, and they are what says which run ended. So a wake
+// too long to keep whole loses the middle of its result, not its end: the last diagnostics block
+// and what follows it are kept, up to KEEP_WAKE_END characters. Any other prompt keeps its start.
+function clipPrompt(s: string): string {
+  if (s.length <= KEEP_STRING) return s
+  const open = s.startsWith('<task-notification>') ? s.lastIndexOf('<diagnostics>') : -1
+  if (open < 0) return clip(s, KEEP_STRING)
+  const end = s.slice(open, open + KEEP_WAKE_END)
+  const head = s.slice(0, Math.min(open, KEEP_STRING - end.length))
+  const left = s.length - head.length - end.length
+  return left > 0 ? `${head}
+[${left} more characters not kept]
+${end}` : s
 }
 
 function trim(v: unknown, depth: number): unknown {

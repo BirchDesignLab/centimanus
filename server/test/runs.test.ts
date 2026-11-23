@@ -9,7 +9,7 @@ import { RUN_SLICE_MS, buildRun, readReplies } from '../src/run.ts'
 import type { RunInput } from '../src/run.ts'
 import { createRuns, runStops, summary } from '../src/runs.ts'
 import type { RunEvent, RunsSource } from '../src/runs.ts'
-import { Store, wakeOf } from '../src/store.ts'
+import { slim, Store, wakeOf } from '../src/store.ts'
 import type { HookEvent, Run, ServedRun } from '../src/types.ts'
 import { PERMISSION_GRACE_MS } from '../src/view.ts'
 
@@ -400,4 +400,33 @@ test('a wake reads its status, task and the run folders its diagnostics name, an
   assert.equal(wakeOf(notification('left out', folderOf(RUN)).replace('completed', 'killed'))?.status, 'killed')
   assert.equal(wakeOf(notification('left out', folderOf(RUN)).replace('completed', 'running')), null)
   assert.equal(wakeOf(`You said: ${notification('left out', folderOf(RUN))}`), null)
+})
+
+test('a wake too long to keep whole keeps its diagnostics, and one clipped at its end names no folder', () => {
+  const OTHER = 'wf_0ther-run'
+  // A result longer than the journal keeps, quoting another run's wake whole.
+  const long = notification(`${notification('left out', folderOf(OTHER))}\n${'x'.repeat(80_000)}`, folderOf(RUN)).replace(/<\/task-notification>$/, '<usage>left out</usage>\n</task-notification>')
+  const kept = slim({ session_id: SESSION, hook_event_name: 'UserPromptSubmit', prompt: long }).prompt as string
+  assert.ok(kept.length < 33_000, `kept ${kept.length}`)
+  assert.ok(kept.startsWith('<task-notification>\n<task-id>task-1</task-id>'))
+  assert.ok(kept.endsWith(`<diagnostics>${folderOf(RUN)}</diagnostics>\n<usage>left out</usage>\n</task-notification>`))
+  assert.match(kept, /\n\[\d+ more characters not kept\]\n<diagnostics>/)
+  assert.deepEqual(wakeOf(kept), { status: 'completed', task: 'task-1', folders: [RUN] })
+  // The store ends the run on it.
+  const store = new Store(':memory:')
+  store.ingest({ session_id: SESSION, hook_event_name: 'UserPromptSubmit', prompt: long }, 'test', 1000)
+  assert.deepEqual(store.runWake(SESSION, RUN), { at: 1000, status: 'completed', name: null })
+  assert.equal(store.runWake(SESSION, OTHER), null)
+  store.close()
+  // A wake journaled before this, clipped at its end: the block left in it is the quoted one.
+  const old = `${long.slice(0, 32_000)}\n[${long.length - 32_000} more characters not kept]`
+  assert.ok(old.includes(`<diagnostics>${folderOf(OTHER)}</diagnostics>`))
+  assert.deepEqual(wakeOf(old), { status: 'completed', task: 'task-1', folders: [] })
+  // Diagnostics too long to keep are cut, and then name nothing.
+  const huge = slim({ session_id: SESSION, hook_event_name: 'UserPromptSubmit', prompt: notification('x'.repeat(40_000), `${'y'.repeat(9_000)} ${folderOf(RUN)}`) }).prompt as string
+  assert.ok(huge.length < 33_000)
+  assert.deepEqual(wakeOf(huge)?.folders, [])
+  // Any other long prompt keeps its start, as before.
+  const said = slim({ session_id: SESSION, hook_event_name: 'UserPromptSubmit', prompt: 'p'.repeat(40_000) }).prompt as string
+  assert.equal(said, `${'p'.repeat(32_000)}\n[8000 more characters not kept]`)
 })

@@ -7,7 +7,7 @@ import type { Run, RunAgent, RunOutcome, RunStop } from '../src/types.ts'
 import { at, prepare, taskOf, type Moment } from '../../web/src/run/model.ts'
 import { needs, raisedBy, readout, sayCost, sayDone, sayNow, sayTask, toLookAt, usual } from '../../web/src/run/say.ts'
 import { clock } from '../../web/src/time.ts'
-import { duration, spell } from '../../web/src/words.ts'
+import { duration, spell, tokenCount } from '../../web/src/words.ts'
 
 // Made-up runs, in the Run's own shape. Every agent's time is in seconds after T0, and the first
 // agent starts at T0, so a slice's number counts from there.
@@ -666,7 +666,7 @@ test('the fixture, landed: two tasks, one clean and one after one fix round', ()
   assert.deepEqual(sayNow(m), ['The run ended.'])
 })
 
-test('at 40 moments over the fixture, every function says the same of the whole run as of the run cut there', () => {
+test('at 40 moments over the fixture, every function says the same of the whole run as of the run cut there, and only what the records held by then', () => {
   const first = w3.startedAt ?? 0
   const end = w3.endedAt ?? 0
   const stops = agentIds.flatMap((id) => {
@@ -691,6 +691,29 @@ test('at 40 moments over the fixture, every function says the same of the whole 
   for (const t of moments) {
     assert.deepEqual(all(at(whole, t)), all(at(prepare(cutRun(w3, t)), t)), `at ${t - first} ms`)
   }
+  // The same moments against the whole run's records, counted here with no cut: an agent is spoken
+  // of once it has started and not before, and its tokens are those of the slices closed by then.
+  let spoken = 0
+  let billed = 0
+  for (const t of moments) {
+    const m = at(whole, t)
+    for (const a of w3.agents) {
+      const r = readout(m, a)
+      if (a.start === null || a.start > t) {
+        assert.equal(r, null, `${a.label} at ${t - first} ms`)
+        continue
+      }
+      const closed = a.burn.filter((b) => first + (b[0] + 1) * RUN_SLICE_MS <= t)
+      const tokens = closed.reduce((n, b) => n + b[1] + b[2] + b[3] + b[4], 0)
+      assert.ok(r, `${a.label} at ${t - first} ms`)
+      assert.ok(r.parts.includes(closed.length ? tokenCount(tokens) : 'tokens not recorded'), `${a.label} at ${t - first} ms: ${r.parts.join(', ')}`)
+      assert.equal(r.tokens === null, closed.length === 0)
+      spoken++
+      if (closed.length && closed.length < a.burn.length) billed++
+    }
+  }
+  // Some of them mid-reply, where the whole run's figure would be the wrong one.
+  assert.ok(spoken > 200 && billed > 20, `${spoken} readouts, ${billed} mid-reply`)
   // The moments reach the states that matter.
   assert.match(sayNow(at(whole, first + 60_000))[0] ?? '', /^Task 1 is being built\./)
   assert.deepEqual(sayNow(at(whole, end)), ['The run ended.'])

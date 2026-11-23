@@ -21,8 +21,28 @@ const EMPTY = (): Usage => ({ replies: 0, models: Object.create(null) as Usage['
 // Answered at once from what the queue has read, never by reading: a session whose files are not
 // all read yet is null, and then the figure.
 export function sessionCost(transcriptPath: string | null, prices: PriceTable = PRICES, from: Reads = transcripts): SessionCost | null {
-  try {
+  return read(transcriptPath, prices, from).cost
+}
+
+// The same, holding a session's last figure while a file is still being read. A new subagent file
+// appears many times in a workflow, and each time the figure would go blank until the queue has
+// read it. The held figure counts every file read before; it is let go when the transcript is
+// found gone or unreadable.
+export function createCost(prices: PriceTable = PRICES, from: Reads = transcripts): (transcriptPath: string | null) => SessionCost | null {
+  const held = new Map<string, SessionCost>()
+  return (transcriptPath) => {
     if (!transcriptPath) return null
+    const { cost, reading } = read(transcriptPath, prices, from)
+    if (cost) held.set(transcriptPath, cost)
+    else if (!reading) held.delete(transcriptPath)
+    return cost ?? held.get(transcriptPath) ?? null
+  }
+}
+
+// reading: some file asked for has not been read yet, so a null is "not yet" and not "nothing".
+function read(transcriptPath: string | null, prices: PriceTable, from: Reads): { cost: SessionCost | null; reading: boolean } {
+  try {
+    if (!transcriptPath) return { cost: null, reading: false }
     const main = from.file(transcriptPath, usageFold)
     // Subagents write beside the session: <session>/subagents/agent-*.jsonl. A workflow's agents
     // sit one folder deeper, one folder per run: <session>/subagents/workflows/<run>/agent-*.jsonl.
@@ -42,11 +62,11 @@ export function sessionCost(transcriptPath: string | null, prices: PriceTable = 
         if (u.value) agents = addUsage(agents, u.value)
       }
     }
-    if (!ready || !main.value) return null
+    if (!ready || !main.value) return { cost: null, reading: !ready }
     const total = addUsage(main.value, agents)
     const dollars = dollarsFor(total, prices)
-    return { main: main.value, agents, total, tokens: totalTokens(total), dollars, pricedAsOf: dollars === null ? null : PRICES_AS_OF }
+    return { cost: { main: main.value, agents, total, tokens: totalTokens(total), dollars, pricedAsOf: dollars === null ? null : PRICES_AS_OF }, reading: false }
   } catch {
-    return null
+    return { cost: null, reading: false }
   }
 }

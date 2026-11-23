@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
-import { sessionCost } from './cost.ts'
+import { createCost } from './cost.ts'
 import type { DesktopIndex } from './desktop.ts'
 import { digest } from './digest.ts'
 import { PRICES } from './prices.ts'
@@ -101,7 +101,8 @@ export function createApp(o: AppOptions): App {
     notice.unref()
   })
 
-  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost: (p) => sessionCost(p, PRICES, reads), runs: (id) => runs.list(id) })
+  const cost = createCost(PRICES, reads)
+  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id) })
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
