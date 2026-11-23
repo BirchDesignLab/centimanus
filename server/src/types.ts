@@ -181,6 +181,64 @@ export interface Detail {
   cost: SessionCost | null
 }
 
+// What one agent of a workflow run returned, read from the enums of its result. "done" is
+// neither a yes nor a no.
+export type RunOutcome = 'pass' | 'fail' | 'blocked' | 'concerns' | 'done'
+
+// A need one of the run's agents raised, and when it was cleared (null while it stands).
+export interface RunStop {
+  at: number
+  until: number | null
+  kind: NeedKind
+  agentId: string
+}
+
+export type RunList = 'cases' | 'checks' | 'findings' | 'results'
+
+export interface RunAgent {
+  id: string
+  label: string
+  phase: string
+  model: string | null
+  start: number | null
+  end: number | null
+  state: 'running' | 'returned' | 'failed' | 'lost'
+  // When the state became visible: null while running.
+  seenAt: number | null
+  outcome: RunOutcome | null
+  fails: number | null
+  of: number | null
+  what: RunList | null
+  asks: number
+  wants: number
+  held: 'blocked' | 'needs context' | null
+  // True once some billing of this agent's has been given in burn.
+  usageKnown: boolean
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  burn: Array<[slice: number, input: number, output: number, cacheRead: number, cacheWrite: number]>
+  // The hook times as the events gave them, so a cut can tell a hook start or stop from a file's.
+  hook: { start: number | null; stop: number | null }
+}
+
+export interface Run {
+  id: string
+  name: string | null
+  nameAt: number | null
+  state: 'running' | 'ended' | 'unconfirmed'
+  status: 'completed' | 'failed' | 'killed' | null
+  unconfirmedWhy: 'session ended' | 'no word' | null
+  startedAt: number | null
+  endedAt: number | null
+  lastWordAt: number | null
+  asOf: number
+  slice: number
+  timesFrom: 'hooks' | 'files' | 'both'
+  // When the run's session ended, if it has, so a cut can work out the state again.
+  sessionEndedAt: number | null
+  stops: RunStop[]
+  agents: RunAgent[]
+}
+
 // What happened since the developer last looked, counted as the inbox would have shown it.
 export interface DigestCounts {
   failures: number

@@ -83,6 +83,7 @@ A session's events are sorted into five kinds by the event's name and who sent i
 1. **Hook events.** Documented and supported by Claude Code. The whole feed.
 2. **The desktop app's session records**, read only, for three things the hooks do not carry: the title you see in the sidebar, a link that opens the session in the app, and when the session was last on screen (which is how a row becomes "seen" without touching the inbox). Nothing documents that format. If it changes or is missing, the inbox runs on hooks alone.
 3. **The session's transcripts** (the main file and its `subagents/agent-*.jsonl`), read only and optional, for token counts. Nothing documents that format. If a file is missing or unreadable, the session simply has no cost.
+4. **A workflow run's folder** (`subagents/workflows/<run>/`: its `journal.jsonl`, and each agent's transcript and meta file), read only and optional, for who ran, what each returned and when its tokens were billed. Nothing documents that format; anything unexpected in it is "nothing known". `server/src/run.ts` turns those records into one run. Nothing in the server reads the folder yet.
 
 ## Where things are kept
 
@@ -99,7 +100,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 ## What was checked, 11-21-26 and 11-22-26
 
-- `npm test`: 102 tests, four of them replays of real hook posts.
+- `npm test`: 144 tests, four of them replays of real hook posts.
 - The trail, against a real session of 428 events, 11-22-26: it opens on the eight newest events worth reading first (your prompts, turns ending, waits), filters by kind with a count on each, pages back through all of them, hides to one line, and each row opens to the event as it was journaled. Looked at in the night face at phone width only.
 - `npm run mutants`: 53 mutants of the reducer, each breaking one rule in a copy of the server. All 53 are caught. The first run caught 36; the other 17 were rules no test held, and each now has one. The view's rules have no mutants yet.
 - `server/src/usage.ts`: token totals per model from a transcript's text, a reply counted once from its last line. Held by two real, scrubbed transcripts (`server/test/fixtures/transcript-main.jsonl`, `transcript-agent.jsonl`) and made-up cases.
@@ -113,6 +114,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 - `server/src/digest.ts`, `GET /api/since`, `POST /api/looked`: the digest, held by made-up events for each counting rule, the ordering and the totals, a store test for the mark and the journal read, and the two addresses over HTTP. The page shows it as the "since you looked" strip: closed it is one line, opened a line per project, each opening to its sessions (eight, then "N more"). The wording is held by `server/test/words.test.ts`. Looked at 11-22-26 in both faces, at desktop width and at phone width, against the demo and against a copy of the real journal with the mark set six hours back (`scripts/probes/since-look.mjs`): closed, opened, a project opened, a session line opening its row. Closed it stays one line beside the list, cut from the end when the counts do not fit; at phone width the counts take a line of their own, whole, and "Clear" stays reachable. One project is not counted aloud. The demo (`npm run demo`) now opens with a strip.
 - Every group of the list (Needs you, Your move, Working, Background runs, Quiet) folds to its heading and count, and the page remembers which. Looked at against the live inbox with 14 sessions, 11-22-26, night face: fold all, reload, open two again. A folded "Needs you" still shows its count, and the line at the top still says how many need you.
 - `scripts/probes/codex-probe.mjs`: what Codex keeps on disk and what one real `codex exec --json` emits. Shapes only. The inbox does not read Codex yet.
+- `server/src/run.ts`, 11-22-26: one workflow run from its journal, its agents' transcripts, their hook times and the wake. Held by `server/test/run.test.ts`: the real, scrubbed wave w3 (`server/test/fixtures/run-w3/`) reads back as 15 agents all returned, one review that said no, gates that said yes, two implementers with concerns, ended and completed, and each agent's billing adds up to its transcript's tokens. At 40 moments over that run, the run as cut at the moment equals the run built from the inputs as they stood then, rebuilt from the raw fixture. Made-up records hold each way a seat says yes, no or neither, a no beating a yes, the questions and things marked for the developer, a reply whose count grows across three lines, a stop with no result one and eleven seconds old, a failed agent with no transcript, a run with no agent, a session that ended and then wrote again, and an hour of nothing. Nothing on the page shows a run yet.
 
 `scripts/probes/README.md` has the findings.
 
@@ -128,6 +130,8 @@ The engine that will run workflows over more than one vendor's command-line agen
 - The `claude://` link is the form the app hands out. Clicking it from a browser was not tried.
 - **Dollars.** `server/src/prices.ts` ships empty, so no dollar figure is computed or shown until the developer fills it from the vendor's price list. Tokens are counted, not priced. Tokens from a live session's transcript were not compared against the vendor's own usage page, and the subagent folder layout rests on the one session it was cut from.
 - macOS and Linux. The paths for the desktop records there are guesses.
+- **A run read while it runs.** `server/src/run.ts` has been tested on one finished run cut at moments, not on a capture taken during a real run. How long after an agent's stop its result line is written was not measured, so the 10 s before an agent with a stop and no result reads as lost is a guess. A result written before the hook stop, or a wake before an agent's stop, would make a live read and a cut differ. In the 3 to 126 ms between an agent's first transcript line and its hook start, a live read would show it started from its file, and a cut would not show it yet.
+- A reply whose counts grow from line to line. In wave w3 no count changed between the lines of one reply, so billing a reply when each line was written rests on made-up records.
 
 ## Layout
 
