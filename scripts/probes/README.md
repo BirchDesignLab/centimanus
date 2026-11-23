@@ -158,3 +158,11 @@ Nothing documents this format. The inbox treats any surprise in it as "nothing k
 - A workflow that failed or was killed, and two workflows at once in one session. A workflow left running at `Stop` has since been seen, as `type: "workflow"`: see `workflow-live.mjs` above.
 - What the desktop app shows in a session while the inbox is down.
 - Opening the `claude://` link from a browser.
+
+## run-look
+
+`node --disable-warning=ExperimentalWarning scripts/probes/run-look.mjs [--port=7721] <folder | project:run>[@speed] ...`, or the `run-look` launch entry. Serves the built page over runs that already happened: a captured run's folder (as `server/test/fixtures/run-w3`), copied under `sandbox/run-look/`, or a run under `~/.claude/projects`, read where it is with its session's events from the live journal. `@speed` replays a run as live, cut at a moving time. Read only. The `project:run` form reads under `~/.claude/projects`, so each use is asked for; as of 11-23-26 it has not been run. The launch entry reads only folders in this repo.
+
+## run-shots
+
+`node scripts/probes/run-shots.mjs <name> <session> [run to open | -] [live | task1 | task2 | replay | point | look]`. Stills of the run's sheet from headless Chrome over its debugging port, at 1400 and 375 wide, night and day, with a throwaway profile under `sandbox/`. Needs `run-look` running. Output in `sandbox/run-look-shots/`. The developer was sent these on 11-23-26.

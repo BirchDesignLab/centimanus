@@ -203,7 +203,7 @@ export function sayNow(m: Moment): string[] {
   const longest = longestLine(m)
   if (longest) out.push(longest)
   const quiet = m.t - lastBilled(m)
-  if (quiet >= 5 * 60_000) out.push(`Nothing has been billed for ${duration(quiet)}.`)
+  if (quiet >= 5 * 60_000) out.push(`Nothing billed has been seen for ${duration(quiet)}.`)
   return out
 }
 

@@ -1,4 +1,4 @@
-import type { DigestCounts, DigestSession, Group, NeedKind, Row } from '../../server/src/types.ts'
+import type { DigestCounts, DigestSession, Group, NeedKind, Row, RunSummary } from '../../server/src/types.ts'
 import type { SessionCost } from '../../server/src/cost.ts'
 import { clock } from './time.ts'
 
@@ -78,6 +78,12 @@ export function duration(ms: number): string {
   if (m < 60) return m < 10 && s % 60 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${m}m`
   const mm = m % 60
   return mm ? `${Math.floor(m / 60)}h ${String(mm).padStart(2, '0')}m` : `${Math.floor(m / 60)}h`
+}
+
+// One run as a line in a session's list: its state, when it started, its agents and its tokens.
+export function runFacts(r: Pick<RunSummary, 'state' | 'status' | 'agents' | 'atWork' | 'tokens'>, when: string): string {
+  const state = r.state === 'running' ? `running, ${r.atWork} at work` : r.state === 'unconfirmed' ? 'end not reported' : r.status === 'failed' ? 'failed' : r.status === 'killed' ? 'killed' : 'ended'
+  return [state, when, tally(r.agents, 'agent', 'agents'), r.tokens > 0 ? tokenCount(r.tokens) : ''].filter(Boolean).join(' · ')
 }
 
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']

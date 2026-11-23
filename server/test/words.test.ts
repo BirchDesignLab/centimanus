@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { costLines, digestParts, digestSession, digestText, digestTotals, tokenCount } from '../../web/src/words.ts'
+import { costLines, digestParts, digestSession, digestText, digestTotals, tokenCount, runFacts } from '../../web/src/words.ts'
 import type { SessionCost } from '../src/cost.ts'
 
 test('tokenCount is compact and quiet about small numbers', () => {
@@ -76,4 +76,13 @@ test('digest words: a session says started and ended plainly', () => {
   const s = { id: 'a', title: 'T', failures: 0, stops: 0, turnsEnded: 0, started: true, ended: true }
   assert.equal(digestText(digestSession(s)), 'started · ended')
   assert.equal(digestText(digestSession({ ...s, failures: 1, turnsEnded: 2 })), '1 error · 2 turns ended')
+})
+
+test('a run as a line: its state, when, its agents and its tokens, and nothing for what is not known', () => {
+  const r = { state: 'running', status: null, agents: 3, atWork: 2, tokens: 1_240_000 } as const
+  assert.equal(runFacts(r, '14:02'), 'running, 2 at work · 14:02 · 3 agents · 1.2M tokens')
+  assert.equal(runFacts({ ...r, state: 'ended', status: 'completed', agents: 1, atWork: 0, tokens: 0 }, ''), 'ended · 1 agent')
+  assert.equal(runFacts({ ...r, state: 'ended', status: 'killed', atWork: 0 }, 'Nov 22, 14:02'), 'killed · Nov 22, 14:02 · 3 agents · 1.2M tokens')
+  assert.equal(runFacts({ ...r, state: 'ended', status: 'failed', atWork: 0 }, '').split(' · ')[0], 'failed')
+  assert.equal(runFacts({ ...r, state: 'unconfirmed', atWork: 0 }, '').split(' · ')[0], 'end not reported')
 })

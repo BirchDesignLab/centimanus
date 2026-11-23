@@ -1,4 +1,4 @@
-import type { Detail, Digest, Inbox, JournalEvent, TrailKind, TrailPage } from '../../server/src/types.ts'
+import type { Detail, Digest, Inbox, JournalEvent, ServedRun, TrailKind, TrailPage } from '../../server/src/types.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
 export async function getTrail(id: string, o: { kinds: readonly TrailKind[] | null; limit: number }, signal?: AbortSignal): Promise<TrailPage> {
@@ -27,6 +27,14 @@ export async function getDetail(id: string, signal?: AbortSignal): Promise<Detai
   if (res.status === 404) return null
   if (!res.ok) throw new Error(`session ${res.status}`)
   return (await res.json()) as Detail
+}
+
+// One of a session's workflow runs, as far as its files have been read. Null when it is not there.
+export async function getRun(id: string, run: string, signal?: AbortSignal): Promise<ServedRun | null> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/runs/${encodeURIComponent(run)}`, { signal })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`run ${res.status}`)
+  return (await res.json()) as ServedRun
 }
 
 export type Action = 'seen' | 'unseen' | 'snooze' | 'forget'

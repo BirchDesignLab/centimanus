@@ -9,8 +9,8 @@
 // starts an inbox on a spare port (port 0, never 7717 or 7718) with a journal in memory, and from a
 // second thread, so the timing is not held up by the inbox's own work:
 //
-// - three stream clients that fetch as the page does: one fetch of the inbox and of the session for
-//   every burst of stream messages within 150 ms;
+// - three stream clients that fetch as the page does with a run open: one fetch of the inbox, of the
+//   session and of its run for every burst of stream messages within 150 ms;
 // - 200 hook posts over ten seconds, the fixture's own events in order, cycled;
 // - one reply appended to the main transcript and to one agent's every 250 ms, so the session is
 //   live while it is read;
@@ -33,6 +33,7 @@ const POSTS = 200
 const SPAN_MS = 10_000
 const CLIENTS = 3
 const GATHER_MS = 150
+const RUN = JSON.parse(fs.readFileSync(path.join(root, 'server', 'test', 'fixtures', 'run-w3', 'hooks.json'), 'utf8')).run
 
 const clock = () => performance.timeOrigin + performance.now()
 
@@ -178,7 +179,8 @@ async function clients({ port, events, first, session, live }) {
     let timer = null
     const fetchAll = async () => {
       fetches += 1
-      await Promise.all([request('GET', '/api/inbox'), request('GET', `/api/sessions/${session}`)])
+      // And the run, as the page does with a run open in the sheet.
+      await Promise.all([request('GET', '/api/inbox'), request('GET', `/api/sessions/${session}`), request('GET', `/api/sessions/${session}/runs/${RUN}`)])
     }
     const req = http.get({ host: '127.0.0.1', port, path: '/api/stream' }, (res) => {
       res.setEncoding('utf8')

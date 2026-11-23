@@ -331,7 +331,7 @@ test('sayNow: a fix round is counted from the rounds seen, and a no before it is
 
 test('sayNow: nothing billed for five minutes is said as a fact', () => {
   const run = makeRun([{ label: 'implementer', phase: T1, start: 0, end: null }])
-  assert.deepEqual(sayNow(moment(run, 400)), ['Task 1 is being built.', 'The implementer has run 6m 40s and billed 1.0k tokens.', 'Nothing has been billed for 6m 30s.'])
+  assert.deepEqual(sayNow(moment(run, 400)), ['Task 1 is being built.', 'The implementer has run 6m 40s and billed 1.0k tokens.', 'Nothing billed has been seen for 6m 30s.'])
   assert.equal(sayNow(moment(run, 200)).length, 2)
 })
 
@@ -490,7 +490,7 @@ test('a total over agents whose tokens are not recorded never says them as zero'
   assert.deepEqual(sayTask(mn, 0), ['Task 1. Built in 1m 40s, tokens not recorded. One checked it; none said no.', 'Ended after 3m 20s; tokens not recorded.'])
   assert.equal(sayDone(mn)[0], 'One task in 3m 30s. One needed no fix. Tokens not recorded.')
   assert.deepEqual(sayCost(mn), { figure: 'tokens not recorded', line: 'for two agents.', detail: 'One task: one needed no fix.' })
-  for (const s of everything(mn)) assert.doesNotMatch(s, /\b0 tokens|0%|Nothing has been billed/)
+  for (const s of everything(mn)) assert.doesNotMatch(s, /\b0 tokens|0%|Nothing has been billed|Nothing billed has been seen/)
 
   // A phase that is not a task, and a run with no named seats, some recorded.
   const phase = makeRun(

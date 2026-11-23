@@ -342,7 +342,7 @@ export function App() {
 
         <div className="reading">
           {detail ? (
-            <Sheet detail={detail} now={now} onAct={(action, body) => doAct(detail.row.id, action, body)} onBack={() => select(null)} />
+            <Sheet key={detail.row.id} detail={detail} now={now} revision={revision} onAct={(action, body) => doAct(detail.row.id, action, body)} onBack={() => select(null)} />
           ) : selected ? (
             <p className="reading__note">{gone ? 'That session is no longer in the journal.' : 'Opening.'}</p>
           ) : (

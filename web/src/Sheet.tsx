@@ -1,22 +1,35 @@
 import type { SessionCost } from '../../server/src/cost.ts'
 import type { Detail } from '../../server/src/types.ts'
+import { useState } from 'react'
 import type { Action } from './api.ts'
 import { Prose } from './Prose.tsx'
+import { momentNow, RunList, RunView, useRun } from './Run.tsx'
+import { raisedBy } from './run/say.ts'
 import { ago, stamp } from './time.ts'
 import { Trail } from './Trail.tsx'
-import { costLines, place, SECTION, stateOf } from './words.ts'
+import { costLines, place, runFacts, SECTION, stateOf } from './words.ts'
 
 interface Props {
   detail: Detail
   now: number
+  // Moves whenever the server says something changed: a run shown here is fetched again.
+  revision: number | undefined
   onAct: (action: Action, body?: Record<string, unknown>) => void
   onBack: () => void
 }
 
 // One session, opened: what it needs, then the evidence, newest first.
-export function Sheet({ detail, now, onAct, onBack }: Props) {
+export function Sheet({ detail, now, revision, onAct, onBack }: Props) {
   const { row, need } = detail
   const open = need && (row.group === 'needs' || row.group === 'move') ? need : null
+  // A run still running is shown opened, right after the need. The rest are a line each.
+  const live = detail.runs.find((r) => r.state === 'running') ?? null
+  const others = detail.runs.filter((r) => r !== live)
+  const fetched = useRun(row.id, live?.id ?? null, revision)
+  const [folded, setFolded] = useState(() => recall(`inbox.run.fold.${row.id}`) === 'folded')
+  const [opened, setOpened] = useState<string | null>(() => recall(`inbox.run.open.${row.id}`))
+  // Who raised the need, when it was one of the run's agents.
+  const raised = open?.agent && fetched ? (raisedBy(momentNow(fetched)).find((r) => r.agentId === open.agent)?.text ?? null) : null
   const facts = [place(row), stateOf(row), detail.permissionMode ? `${detail.permissionMode} mode` : '', detail.turns ? `${detail.turns} ${detail.turns === 1 ? 'turn' : 'turns'}` : ''].filter(Boolean)
 
   return (
@@ -66,8 +79,29 @@ export function Sheet({ detail, now, onAct, onBack }: Props) {
           </h2>
           <p className="part__lead">{open.headline}</p>
           {open.detail && open.detail !== open.headline && <pre>{open.detail}</pre>}
-          {open.agent && <p className="part__note">Raised by a subagent, not the main thread.</p>}
+          {open.agent && <p className="part__note">{raised ?? 'Raised by a subagent, not the main thread.'}</p>}
           <p className="part__note">{row.link ? 'Answer it in the session. This page only watches.' : 'Answer it where the session runs. This page only watches.'}</p>
+        </section>
+      )}
+
+      {live && (
+        <section className="part part--run">
+          <h2 className="part__label">
+            <span>{live.name ?? 'A workflow run'}</span>
+            <button
+              type="button"
+              className="part__fold"
+              aria-expanded={!folded}
+              onClick={() => {
+                keep(`inbox.run.fold.${row.id}`, folded ? 'open' : 'folded')
+                setFolded(!folded)
+              }}
+            >
+              {folded ? 'show' : 'hide'}
+            </button>
+          </h2>
+          <p className="caps part__facts">{runFacts(live, live.startedAt === null ? '' : stamp(live.startedAt, now))}</p>
+          {!folded && (fetched ? <RunView fetched={fetched} now={now} /> : <p className="run__reading">Opening the run.</p>)}
         </section>
       )}
 
@@ -96,6 +130,26 @@ export function Sheet({ detail, now, onAct, onBack }: Props) {
         </section>
       )}
 
+      {others.length > 0 && (
+        <section className="part">
+          <h2 className="part__label">
+            <span>Runs</span>
+            <time>{others.length}</time>
+          </h2>
+          <RunList
+            sessionId={row.id}
+            runs={others}
+            revision={revision}
+            now={now}
+            opened={opened}
+            onOpen={(id) => {
+              keep(`inbox.run.open.${row.id}`, id ?? '')
+              setOpened(id)
+            }}
+          />
+        </section>
+      )}
+
       {detail.lastPrompt && (
         <section className="part">
           <h2 className="part__label">
@@ -111,6 +165,23 @@ export function Sheet({ detail, now, onAct, onBack }: Props) {
       <Trail detail={detail} />
     </article>
   )
+}
+
+function recall(key: string): string | null {
+  try {
+    return localStorage.getItem(key) || null
+  } catch {
+    return null
+  }
+}
+
+function keep(key: string, value: string): void {
+  try {
+    if (value) localStorage.setItem(key, value)
+    else localStorage.removeItem(key)
+  } catch {
+    // a preference that does not stick is not worth an error
+  }
 }
 
 function Cost({ cost }: { cost: SessionCost }) {
