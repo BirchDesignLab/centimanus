@@ -33,6 +33,18 @@ const seenOf = (m: Moment, a: Agent): number => a.seenAt ?? a.end ?? a.start ?? 
 
 const tokensSaid = (a: Agent): string => (a.usageKnown ? tokenCount(tokensOf(a)) : 'tokens not recorded')
 
+// The tokens of a group of agents. An agent whose tokens are not recorded is never said as zero:
+// with none recorded the group reads "tokens not recorded"; with some, the recorded figure and how
+// many are not.
+const unknownOf = (agents: Agent[]): number => agents.filter((a) => !a.usageKnown).length
+const noneKnown = (agents: Agent[]): boolean => agents.length > 0 && unknownOf(agents) === agents.length
+const agentsWord = (n: number): string => `${spell(n)} ${plural(n, 'agent', 'agents')}`
+function tokensOver(agents: Agent[]): string {
+  if (noneKnown(agents)) return 'tokens not recorded'
+  const n = unknownOf(agents)
+  return `${tokenCount(sum(agents))}${n ? ` with ${agentsWord(n)} not recorded` : ''}`
+}
+
 // The run part's warm line: only a run the vendor said was killed or failed.
 export interface Warm {
   text: string
@@ -245,8 +257,9 @@ function idleOf(m: Moment, a: Agent): number {
 export function sayDone(m: Moment): string[] {
   const A = m.agents
   if (!A.length) return ['No agent started.']
-  const total = sum(A)
-  const split = `${tokenCount(total)}: ${tokenCount(sum(A.filter((a) => a.side === 'make')))} making, ${tokenCount(sum(A.filter(isCheck)))} checking.`
+  const side = (g: Agent[], word: string): string => (noneKnown(g) ? `none recorded for ${word}` : `${tokenCount(sum(g))} ${word}`)
+  const making = side(A.filter((a) => a.side === 'make'), 'making')
+  const split = noneKnown(A) ? 'Tokens not recorded.' : `${tokensOver(A)}: ${making}, ${side(A.filter(isCheck), 'checking')}.`
   const span = duration(spanOf(m))
   const out: string[] = []
   const extra: string[] = []
@@ -283,7 +296,7 @@ export function sayDone(m: Moment): string[] {
   } else {
     const peak = peakOf(m)
     const lead = `${cap(spell(A.length))} ${plural(A.length, 'agent', 'agents')} in ${span}${peak > 1 ? `, as many as ${spell(peak)} at once` : ''}.`
-    out.push(`${lead} ${m.named ? split : `${tokenCount(total)}. This run did not name its seats, so nothing is sorted into making and checking.`}`)
+    out.push(`${lead} ${m.named ? split : `${cap(tokensOver(A))}. This run did not name its seats, so nothing is sorted into making and checking.`}`)
   }
 
   // An agent that ran long and billed little of the time.
@@ -300,8 +313,6 @@ export function sayDone(m: Moment): string[] {
       extra.push(`The largest single agent${big.seat !== 'agent' ? `, the ${seatWords(big.seat)},` : ''} billed ${tokenCount(tokensOf(big))} in ${duration((endOf(big, m.t) ?? big.start) - big.start)}.`)
     }
   }
-  const unknown = A.filter((a) => !a.usageKnown).length
-  if (unknown) extra.push(`The tokens of ${spell(unknown)} ${plural(unknown, 'agent', 'agents')} are not recorded.`)
   return [...out, ...extra]
 }
 
@@ -311,9 +322,8 @@ export function sayTask(m: Moment, k: number): string[] {
   if (!c) return []
   const acc = taskOf(m, k)
   const As = c.agents
-  const sofar = sum(As)
   const span = duration(c.end - c.start)
-  if (!c.isTask) return [`${c.title}. ${cap(spell(As.length))} ${plural(As.length, 'agent', 'agents')}, ${tokenCount(sofar)}, ${span}${acc.ended ? '' : ' so far'}.`]
+  if (!c.isTask) return [`${c.title}. ${cap(agentsWord(As.length))}, ${tokensOver(As)}, ${span}${acc.ended ? '' : ' so far'}.`]
   let one = `${c.title}.`
   const tail: string[] = []
   for (const r of [...new Set(As.map((a) => a.round))]) {
@@ -350,7 +360,7 @@ export function sayTask(m: Moment, k: number): string[] {
       tail.push(`${q}.`)
     }
   }
-  if (acc.ended) tail.push(`Ended after ${span} on ${tokenCount(sofar)}.`)
+  if (acc.ended) tail.push(`Ended after ${span}${noneKnown(As) ? '; tokens not recorded' : ` on ${tokensOver(As)}`}.`)
   return [one, ...tail]
 }
 
@@ -394,28 +404,34 @@ export function sayCost(m: Moment): Cost {
   const by: Record<Kind, number> = { build: 0, other: 0, check: 0, fix: 0, recheck: 0 }
   for (const a of m.agents) by[a.kind] += tokensOf(a)
   const total = sum(m.agents)
+  const unknown = unknownOf(m.agents)
+  // With no agent's tokens recorded there is no figure to give, only how many agents.
+  const notRecorded = noneKnown(m.agents) ? 'tokens not recorded' : null
+  const forAll = `for ${agentsWord(m.agents.length)}${sofar ? ' so far' : ''}`
   if (!m.named) {
     return {
-      figure: tokenCount(total),
-      line: `${sofar ? 'so far, ' : ''}and no seat is named.`,
+      figure: notRecorded ?? tokenCount(total),
+      line: notRecorded ? `${forAll}, and no seat is named.` : `${sofar ? 'so far, ' : ''}${unknown ? `with ${agentsWord(unknown)} not recorded, ` : ''}and no seat is named.`,
       detail: 'Without labels the run cannot be divided into building, checking and rework.',
     }
   }
   const rework = by.fix + by.recheck
   const went = wentLine(m, rework > 0)
+  if (notRecorded) return { figure: notRecorded, line: `${forAll}.`, detail: went }
   if (total <= 0) return { figure: '0%', line: 'Nothing has been billed.', detail: went }
   const pre = sum(m.agents.filter((a) => a.round === 'pre'))
   const preLine = pre > 0 ? ` A fix made before review took ${pct(pre / total)} and is counted as building.` : ''
+  const leftOut = unknown ? ` The tokens of ${agentsWord(unknown)} are not recorded and are left out.` : ''
   const gone = sofar ? 'so far have gone' : 'went'
   if (rework <= 0) {
     const top = KINDS.map((k): [Kind, number] => [k, by[k]]).sort((a, b) => b[1] - a[1])[0]!
-    return { figure: pct(top[1] / total), line: `of the tokens ${gone} to ${KIND_WORD[top[0]]}; nothing ${sofar ? 'has gone' : 'went'} round again.`, detail: `${went}${preLine}`.trim() }
+    return { figure: pct(top[1] / total), line: `of the tokens ${gone} to ${KIND_WORD[top[0]]}; nothing ${sofar ? 'has gone' : 'went'} round again.`, detail: `${went}${preLine}${leftOut}`.trim() }
   }
   const fixShare = by.fix / rework
   return {
     figure: pct(rework / total),
     line: `of the tokens ${gone} to rework.`,
-    detail: `${went} Of the rework, ${pct(fixShare)} was the fixing and ${pct(1 - fixShare)} was checking the fix.${preLine}`.trim(),
+    detail: `${went} Of the rework, ${pct(fixShare)} was the fixing and ${pct(1 - fixShare)} was checking the fix.${preLine}${leftOut}`.trim(),
   }
 }
 

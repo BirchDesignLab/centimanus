@@ -451,13 +451,60 @@ test('a run with no named seats and 70 agents that never reported', () => {
   const m = moment(makeRun(specs, { ended: { status: 'completed', at: 300 } }), 310)
   assert.equal(m.named, false)
   assert.deepEqual(sayDone(m), [
-    '70 agents in 5m, as many as 70 at once. 0 tokens. This run did not name its seats, so nothing is sorted into making and checking.',
-    'The tokens of 70 agents are not recorded.',
+    '70 agents in 5m, as many as 70 at once. Tokens not recorded. This run did not name its seats, so nothing is sorted into making and checking.',
   ])
   assert.deepEqual(toLookAt(m), { count: 70, items: ['70 agents never reported a result.'] })
   const cost = sayCost(m)
-  assert.equal(cost.figure, '0 tokens')
-  assert.match(cost.line, /no seat is named/)
+  assert.equal(cost.figure, 'tokens not recorded')
+  assert.equal(cost.line, 'for 70 agents, and no seat is named.')
+  for (const s of everything(m)) assert.doesNotMatch(s, /\b0 tokens/)
+})
+
+test('a total over agents whose tokens are not recorded never says them as zero', () => {
+  // Some recorded: the known figure, and how many are not recorded.
+  const some = makeRun(
+    [
+      { label: 'implementer', phase: T1, start: 0, end: 100 },
+      { label: 'review', phase: T1, start: 110, end: 200, outcome: 'pass', tokens: null },
+    ],
+    { ended: { status: 'completed', at: 210 } },
+  )
+  const ms = moment(some, 220)
+  assert.deepEqual(sayTask(ms, 0), ['Task 1. Built in 1m 40s on 1.0k tokens. One checked it; none said no.', 'Ended after 3m 20s on 1.0k tokens with one agent not recorded.'])
+  assert.equal(sayDone(ms)[0], 'One task in 3m 30s. One needed no fix. 1.0k tokens with one agent not recorded: 1.0k tokens making, none recorded for checking.')
+  assert.deepEqual(sayCost(ms), {
+    figure: '100%',
+    line: 'of the tokens went to building; nothing went round again.',
+    detail: 'One task: one needed no fix. The tokens of one agent are not recorded and are left out.',
+  })
+
+  // None recorded: "tokens not recorded", never a figure.
+  const none = makeRun(
+    [
+      { label: 'implementer', phase: T1, start: 0, end: 100, tokens: null },
+      { label: 'review', phase: T1, start: 110, end: 200, outcome: 'pass', tokens: null },
+    ],
+    { ended: { status: 'completed', at: 210 } },
+  )
+  const mn = moment(none, 220)
+  assert.deepEqual(sayTask(mn, 0), ['Task 1. Built in 1m 40s, tokens not recorded. One checked it; none said no.', 'Ended after 3m 20s; tokens not recorded.'])
+  assert.equal(sayDone(mn)[0], 'One task in 3m 30s. One needed no fix. Tokens not recorded.')
+  assert.deepEqual(sayCost(mn), { figure: 'tokens not recorded', line: 'for two agents.', detail: 'One task: one needed no fix.' })
+  for (const s of everything(mn)) assert.doesNotMatch(s, /\b0 tokens|0%|Nothing has been billed/)
+
+  // A phase that is not a task, and a run with no named seats, some recorded.
+  const phase = makeRun(
+    [
+      { label: 'writer', phase: 'Research', start: 0, end: 100 },
+      { label: 'writer', phase: 'Research', start: 0, end: 100, tokens: null },
+    ],
+    { ended: { status: 'completed', at: 110 } },
+  )
+  assert.deepEqual(sayTask(moment(phase, 120), 0), ['Research. Two agents, 1.0k tokens with one agent not recorded, 1m 40s.'])
+  const bare = makeRun([{ start: 0, end: 100 }, { start: 0, end: 100, tokens: null }], { ended: { status: 'completed', at: 110 } })
+  const mb = moment(bare, 120)
+  assert.equal(sayDone(mb)[0], 'Two agents in 1m 50s, as many as two at once. 1.0k tokens with one agent not recorded. This run did not name its seats, so nothing is sorted into making and checking.')
+  assert.deepEqual(sayCost(mb), { figure: '1.0k tokens', line: 'with one agent not recorded, and no seat is named.', detail: 'Without labels the run cannot be divided into building, checking and rework.' })
 })
 
 test('a run with phases and no tasks', () => {
@@ -482,7 +529,7 @@ test('a run with phases and no tasks', () => {
   assert.equal(sayCost(m).detail, 'Two phases, no fix rounds named.')
   assert.equal(sayNow(moment(run, 150))[0], 'Review. One at work.')
   // The critic is billed when its last slice closes, at 200 s.
-  assert.deepEqual(sayTask(moment(run, 195), 1), ['Review. One agent, 0 tokens, 1m 15s so far.'])
+  assert.deepEqual(sayTask(moment(run, 195), 1), ['Review. One agent, tokens not recorded, 1m 15s so far.'])
 })
 
 test('a run whose phases interleave has no chapters', () => {
@@ -517,7 +564,8 @@ test('sayCost: rework is fix rounds after a check, and a fix before review is bu
   // The fixer's billing has not come yet, so nothing has gone round again so far.
   assert.equal(mid.figure, '71%')
   assert.equal(mid.line, 'of the tokens so far have gone to building; nothing has gone round again.')
-  assert.equal(mid.detail, 'One task begun; one under way. A fix made before review took 14% and is counted as building.')
+  // The fixer at work has no billing yet: its tokens are not recorded and are said apart.
+  assert.equal(mid.detail, 'One task begun; one under way. A fix made before review took 14% and is counted as building. The tokens of one agent are not recorded and are left out.')
 })
 
 // readout
