@@ -3,6 +3,11 @@ data/
 # Private working material: the tracker, the vision, the developer's words, older briefs.
 # Kept out of history so the tool can go public without them.
 docs/private/
+# Drawn proposals and session handoffs: they name other projects' runs and carry their figures.
+# Kept on disk and out of history for the same reason. Like docs/private/, they exist only in
+# this checkout, not in a worktree or a clone.
+docs/proposals/
+docs/handoffs/
 sandbox/
 web/dist/
 *.log

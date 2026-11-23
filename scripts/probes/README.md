@@ -78,6 +78,34 @@ Read only, except that `--run` starts one small `codex exec`. Prints shapes: eve
 
 **Not seen:** a turn in progress (what `thread_turns.status` reads while one runs); a turn stopped on an approval; whether the databases can be read while Codex writes them under load (they opened read only here with Codex idle); the app-server.
 
+## workflow-live.mjs
+
+`node --disable-warning=ExperimentalWarning scripts/probes/workflow-live.mjs`. Reads the inbox's journal and the run folders it points at. Asked on 11-22-26 before planning a live picture of a workflow run (`docs/plans/2026-11-22-run-picture.md`): which facts about a run are the vendor's own events. Three real runs in this repo's sessions, 34 agents. Output in `sandbox/run-plan/workflow-live.txt`.
+
+- **How far this goes:** the probe finds a run through its agents' stops, and all three runs had ended when read. A run whose agents never stopped would not be in the sample, so "every" below means every agent of these three.
+- **Every workflow agent's start and stop are hook events.** `SubagentStart` and `SubagentStop` with `agent_type` `workflow-subagent`. Their `agent_id` is the `agentId` in the run's own `journal.jsonl`: 34 of 34 matched, and the journal's order followed the hook order for all of them. The hook start came within 0.1 s of the agent's first transcript line; the hook stop within 0.8 s of its last.
+- **`SubagentStop` names the run's folder**: its `agent_transcript_path` ends `subagents/workflows/<run>/agent-<id>.jsonl`. `SubagentStart` does not carry it.
+- **A workflow left running at a turn's end** is in `Stop`'s `background_tasks` with the keys `id`, `type` (`workflow`), `status`, `description`, `name`.
+- **A workflow's end is an event.** The wake is a `UserPromptSubmit` whose prompt begins `<task-notification>`, with the tags `<task-id>`, `<tool-use-id>`, `<output-file>`, `<status>`, `<summary>`, `<result>`, `<diagnostics>`, `<usage>`. Its `<task-id>` equals the `id` on `Stop`; the run's folder name is inside `<diagnostics>`. It came 0.1 to 0.4 s after the last agent's stop. Statuses over all 11 wakes in the journal: `completed` 9, `failed` 1, `killed` 1. The three that were workflows were all `completed`.
+
+**Not seen:** a wake for a workflow that failed or was killed; two workflows running in one session at once; any of this while a run was still going (all three had ended when read).
+
+## workflow-shapes.mjs
+
+`node scripts/probes/workflow-shapes.mjs`. Reads every run's `journal.jsonl` under `~/.claude/projects` (less the folders listed in `docs/private/probe-skip.txt`, which is not committed; without that file it reads only runs named on the command line) and prints field names, value types, counts and short enum values. 11-22-26: 409 runs, 4,402 agents, 214 seat names. Output in `sandbox/run-plan/workflow-shapes.txt`.
+
+- **Four line types, none with a time:** `started` 4,402 (`key`, `agentId`, `label`, `phase`); `result` 4,228 (`key`, `agentId`, `result`, `toolsUsed`, `sessionId`, `remoteControlDeviceReport`); `launched` 377; **`failed` 127** (`key`, `agentId`). The first probe, `workflow-runs.mjs`, did not read `failed`.
+- **Joined by agent id inside each run** (run again 11-22-26 over the same 409 runs; raw output in `sandbox/run-plan/workflow-shapes-join.txt`): no agent id is started twice; 4,228 agents have a result line, 127 a failed line, none both, and **47 have neither, in 25 runs**, none of them a run written in the last hour. No result or failed line names an agent that never started, and no agent has two result lines. All 127 failed agents have a transcript and a meta file, and all 47 with neither have a transcript. 32 of the 409 runs have no `launched` line.
+- **Files, not events, say which run an agent is in** before it stops, and give its label, phase and model. The events give only when.
+- Reviewer seats return `answers[]` (41 agents), so a question an agent returned may have been answered inside the run. The enums do not say which.
+- Of the phases that begin `▸`, none interleave, by the earlier review's census (`sandbox/review-run-picture/census.mjs`), which compares journal order and looks at no other phases.
+- **No nesting:** no agent's meta file gives a `spawnDepth` over 1.
+- **How a seat says no** (agents): `verdict` `fail` 194, `fixes` 20, `BLOCK` 8, `block` 7, `issues-found` 3; `ok: false` 70; a `cases[].result` of `fail` 44; a `checks[].verdict` of `FAIL` 8; a `verdicts[].verdict` of `NOT ADDRESSED` 20; a `results[].result` of `failed` 25.
+- **How it says yes:** `verdict` `pass` 214, `approve` 144, `clean` 3; `ok: true` 540.
+- **Words that are neither:** `verdict` `confirmed`, `CONFIRMED`, `PARTIAL`, `NUANCED`, `unverifiable`, `REFUTED`; `cases[].result` `inconclusive`, `not-run`; `checks[].verdict` `CANT_VERIFY`; `verdicts[].verdict` `keep`, `STANDS`; `results[].result` `needsJudgment`, `verified`; `rulings[].decision` `stands`, `fix`, `verified`.
+- **How it asks for the developer:** `status` `BLOCKED` 14, `NEEDS_CONTEXT` 6 (beside `DONE` 245 and `DONE_WITH_CONCERNS` 266); a list of questions that is not empty, under four names: `questions` 44, `openQuestions` 21, `founder_questions` 20, `open_for_founder` 8; a `declined[].kind` of `needsDeveloper` 4; a `rulings[].decision` of `escalate` 3.
+- `workflow-runs.mjs` reads `verdict`, `ok` and `DONE_WITH_CONCERNS` only, and counts any `verdict` that is not `pass` as a failure. Do not build on its `outcome`.
+
 ## What the desktop app's records hold
 
 Read by hand on 11-21-26, never written. One JSON file per session under `%APPDATA%\Claude\claude-code-sessions\<id>\<id>\local_<uuid>.json`, about 160 KB each. The fields the inbox uses:
@@ -95,6 +123,6 @@ Nothing documents this format. The inbox treats any surprise in it as "nothing k
 
 - A real session in the desktop app. The docs say the same hook events fire there, and that `permission_prompt` arrives about six seconds into an unanswered prompt. Neither was seen here, because no hook has been installed at user scope yet.
 - `Notification`, `StopFailure`, `AskUserQuestion` and `ExitPlanMode` payloads. The reducer follows the documented fields; no real capture backs them.
-- A workflow left running at `Stop`. Only `shell` and `subagent` were seen as `type`.
+- A workflow that failed or was killed, and two workflows at once in one session. A workflow left running at `Stop` has since been seen, as `type: "workflow"`: see `workflow-live.mjs` above.
 - What the desktop app shows in a session while the inbox is down.
 - Opening the `claude://` link from a browser.
