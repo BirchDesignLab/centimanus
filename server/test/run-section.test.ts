@@ -6,6 +6,8 @@ import type { Run, RunAgent, RunOutcome } from '../src/types.ts'
 import { at, prepare, taskOf, tokensOf, type Moment } from '../../web/src/run/model.ts'
 import { sayCost } from '../../web/src/run/say.ts'
 import { sectionMarks, type Plot, type SectionMarks, type SectionText } from '../../web/src/run/section.ts'
+import { lineMarks } from '../../web/src/run/line.ts'
+import { foldAt, foldHeight, foldProgress, foldShapes } from '../../web/src/run/fold.ts'
 
 // The widths the sheet gives the picture: 752 at desktop, 333 on a 375 px phone.
 const DESK = { width: 752, height: 440 }
@@ -563,4 +565,44 @@ test('text is never under 11 pixels, a plot too small for its name has none, and
   // The fixture's largest seats are named at desktop.
   const big = [...landed.agents].sort((a, b) => tokensOf(b) - tokensOf(a))[0]!
   assert.ok(sectionMarks(landed, DESK, null).texts.some((x) => x.kind === 'plot' && x.agentId === big.id))
+})
+
+// The fold between the faces
+
+test('the fold: one shape to an agent, a ridge at one end and its plot at the other, tasks leading from the left', () => {
+  const run = makeRun(
+    [
+      { label: 'implementer', phase: T1, start: 0, end: 100 },
+      { label: 'review', phase: T1, start: 100, end: 150, outcome: 'fail' },
+      { label: 'fixer-r1', phase: T1, start: 150, end: 200 },
+      { label: 'implementer', phase: T2, start: 200, end: 300 },
+      { label: 'review', phase: T2, start: 300, end: 350, outcome: 'pass' },
+    ],
+    { endedAt: 360 },
+  )
+  const m = moment(run, 360)
+  const line = lineMarks(m, { width: 752, height: 260 }, null)
+  const section = sectionMarks(m, DESK, null)
+  const shapes = foldShapes(line, section)
+  assert.deepEqual(shapes.map((s) => s.agentId).sort(), run.agents.map((a) => a.id).sort())
+  const box = (pts: Array<{ x: number; y: number }>): number[] => [Math.min(...pts.map((q) => q.x)), Math.min(...pts.map((q) => q.y)), Math.max(...pts.map((q) => q.x)), Math.max(...pts.map((q) => q.y))].map((v) => Math.round(v * 10) / 10)
+  for (const s of shapes) {
+    const plot = plotOf(section, s.agentId)!
+    const ridge = line.ridges.find((r) => r.agentId === s.agentId)!
+    // Every point of a shape has its partner at the other end.
+    assert.equal(s.asRidge.length, s.asPlot.length)
+    assert.deepEqual(box(foldAt(s, 1)), [plot.x, plot.y, plot.x + plot.w, plot.y + plot.h].map((v) => Math.round(v * 10) / 10))
+    assert.deepEqual(box(foldAt(s, 0)), box([...ridge.top, ...ridge.base]))
+  }
+  // The first task starts at once and the last waits; both have arrived at the end, and none before the start.
+  const first = shapes.find((s) => s.agentId === run.agents[0]!.id)!
+  const last = shapes.find((s) => s.agentId === run.agents[4]!.id)!
+  assert.equal(first.lead, 0)
+  assert.equal(last.lead, 1)
+  assert.ok(foldProgress(first.lead, 0.3) > 0)
+  assert.equal(foldProgress(last.lead, 0.3), 0)
+  assert.equal(foldProgress(first.lead, 0), 0)
+  assert.equal(foldProgress(last.lead, 1), 1)
+  assert.equal(foldHeight(line, section, 0), 260)
+  assert.equal(foldHeight(line, section, 1), 440)
 })

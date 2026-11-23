@@ -1133,8 +1133,32 @@ kbd {
 }
 
 .run__frame {
+  position: relative;
   margin-top: 16px;
   overflow: hidden;
+}
+
+/* The fold between the faces is drawn over the arriving face, which waits unseen under it. */
+.run__pic.is-folding {
+  opacity: 0;
+}
+
+.run__fold {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* Where nothing is folded, the arriving face fades in. */
+.run__pic.is-fading {
+  animation: run-arrive 240ms ease-out;
+}
+
+@keyframes run-arrive {
+  from {
+    opacity: 0;
+  }
 }
 
 .run__line {

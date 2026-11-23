@@ -4,11 +4,14 @@ import type { RunSummary, ServedRun } from '../../server/src/types.ts'
 import { getRun } from './api.ts'
 import { lineMarks, NARROW_PX } from './run/line.ts'
 import type { LineMarks, Point } from './run/line.ts'
+import type { SectionMarks } from './run/section.ts'
 import { at, prepare } from './run/model.ts'
 import type { Moment } from './run/model.ts'
 import { needs, readout, sayCost, sayDone, sayNow, sayTask, toLookAt } from './run/say.ts'
 import { sectionMarks } from './run/section.ts'
-import { cx, Figures, MarkKey, MIN_HEAD, ModelKey, Said, Section } from './RunSection.tsx'
+import { cx, Figures, MarkKey, MIN_HEAD, ModelKey, modelRank, Said, Section } from './RunSection.tsx'
+import { Fold } from './RunFold.tsx'
+import { FOLD_MAX_AGENTS } from './run/fold.ts'
 import { tables } from './run/tables.ts'
 import type { Tone } from './RunSection.tsx'
 import { ago, stamp } from './time.ts'
@@ -135,6 +138,22 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
   const marks = useMemo(() => (width > 0 && face === 'line' ? lineMarks(m, { width, height: wide ? 260 : 220 }, shown) : null), [m, width, wide, shown, face])
   const ground = useMemo(() => (width > 0 && face === 'section' ? sectionMarks(m, { width, height: wide ? 440 : 560 }, shown) : null), [m, width, wide, shown, face])
 
+  // When the face changes, each agent's ridge becomes its plot, or the reverse. Not for a person who
+  // asked for less motion, nor for a run too large to move: then the arriving face fades in.
+  const [turn, setTurn] = useState<{ fold: { to: Face; line: LineMarks; section: SectionMarks } | null } | null>(null)
+  const faceBefore = useRef(face)
+  useLayoutEffect(() => {
+    if (faceBefore.current === face) return
+    faceBefore.current = face
+    if (width <= 0) return
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches || m.agents.length > FOLD_MAX_AGENTS
+    setTurn({ fold: still ? null : { to: face, line: lineMarks(m, { width, height: wide ? 260 : 220 }, shown), section: sectionMarks(m, { width, height: wide ? 440 : 560 }, shown) } })
+    // Only a change of face starts it: what the run is at that moment is what is folded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [face])
+  const rank = useMemo(() => modelRank(m), [m])
+  const plotClass = (agentId: string, kind: string): string => (tone === 'model' ? `run__plot--m${rank.get(m.agents.find((a) => a.id === agentId)?.model ?? '') ?? 3}` : `run__plot--${kind}`)
+
   // What has keyboard focus stays where it was across a switch: the same agent, or the same task.
   // Read while the old picture is still on the page, since taking it away drops the focus.
   const root = useRef<HTMLDivElement>(null)
@@ -260,8 +279,11 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
       {face === 'section' && tone === 'model' && <ModelKey m={m} />}
       {face === 'section' && tone === 'kind' && ground && <MarkKey marks={ground} />}
       <div className="run__frame" ref={frame}>
-        {marks && <Line marks={marks} m={m} open={shown} onOpen={setOpen} pointed={pointed} onPoint={setPointed} />}
-        {ground && <Section marks={ground} m={m} open={shown} onOpen={setOpen} pointed={pointed} onPoint={setPointed} tone={tone} />}
+        <div key={face} className={cx('run__pic', turn?.fold ? 'is-folding' : turn && 'is-fading')}>
+          {marks && <Line marks={marks} m={m} open={shown} onOpen={setOpen} pointed={pointed} onPoint={setPointed} />}
+          {ground && <Section marks={ground} m={m} open={shown} onOpen={setOpen} pointed={pointed} onPoint={setPointed} tone={tone} />}
+        </div>
+        {turn?.fold && <Fold key={turn.fold.to} {...turn.fold} plotClass={plotClass} frame={frame} onDone={() => setTurn(null)} />}
       </div>
       {unreached.length > 0 && (
         <p className="run__tasks">
