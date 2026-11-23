@@ -445,7 +445,9 @@ function Line({ marks, m, open, onOpen, pointed, onPoint }: LineProps) {
 // The session's other runs, one line each, newest first: three, then the rest behind "N more". A
 // line opens its run in place.
 export function RunList({ sessionId, runs, revision, now, opened, onOpen }: { sessionId: string; runs: RunSummary[]; revision: number | undefined; now: number; opened: string | null; onOpen: (id: string | null) => void }) {
-  const [all, setAll] = useState(false)
+  const [more, setAll] = useState(false)
+  // A run a person opened is shown, even when it sits past the first three.
+  const all = more || runs.findIndex((r) => r.id === opened) >= 3
   const shown = all ? runs : runs.slice(0, 3)
   return (
     <ul className="plain runs">

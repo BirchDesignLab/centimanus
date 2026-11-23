@@ -70,12 +70,15 @@ export function tokenCount(n: number): string {
   return `${short(n)} ${n === 1 ? 'token' : 'tokens'}`
 }
 
-// How long something took, said once and exactly enough: "40s", "4m 05s", "31m", "1h 10m", "3h".
+// How long something took, said once and exactly enough: "40s", "4m 05s", "31m", "1h 10m", "3h",
+// and from two days on in days: "3d 5h", "74d".
 export function duration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
   if (s < 60) return `${s}s`
   const m = Math.floor(s / 60)
   if (m < 60) return m < 10 && s % 60 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${m}m`
+  const h = Math.floor(m / 60)
+  if (h >= 48) return h < 240 && h % 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${Math.floor(h / 24)}d`
   const mm = m % 60
   return mm ? `${Math.floor(m / 60)}h ${String(mm).padStart(2, '0')}m` : `${Math.floor(m / 60)}h`
 }
