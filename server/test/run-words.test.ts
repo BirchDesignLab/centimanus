@@ -6,6 +6,7 @@ import { summary } from '../src/runs.ts'
 import type { Run, RunAgent, RunOutcome, RunStop } from '../src/types.ts'
 import { at, prepare, taskOf, type Moment } from '../../web/src/run/model.ts'
 import { needs, raisedBy, readout, sayCost, sayDone, sayNow, sayTask, toLookAt, usual } from '../../web/src/run/say.ts'
+import { tables } from '../../web/src/run/tables.ts'
 import { clock } from '../../web/src/time.ts'
 import { duration, spell, tokenCount } from '../../web/src/words.ts'
 
@@ -717,4 +718,72 @@ test('at 40 moments over the fixture, every function says the same of the whole 
   // The moments reach the states that matter.
   assert.match(sayNow(at(whole, first + 60_000))[0] ?? '', /^Task 1 is being built\./)
   assert.deepEqual(sayNow(at(whole, end)), ['The run ended.'])
+})
+
+// The tables under the section
+
+test('tables: by kind, by seat and by model, shares of what is in scope, and a task scopes them', () => {
+  const run = makeRun(
+    [
+      { id: 'i1', label: 'implementer', phase: T1, start: 0, end: 100, tokens: 6000 },
+      { id: 'r1', label: 'review', phase: T1, start: 100, end: 150, outcome: 'fail', tokens: 1000 },
+      { id: 'f1', label: 'fixer-r1', phase: T1, start: 150, end: 200, tokens: 2000 },
+      { id: 'rr', label: 're-review-r1', phase: T1, start: 200, end: 250, outcome: 'pass', tokens: 1000 },
+      { id: 'i2', label: 'implementer', phase: T2, start: 300, end: 400, tokens: 10_000 },
+      { id: 'r2', label: 'review', phase: T2, start: 400, end: 450, outcome: 'pass', tokens: null },
+    ],
+    { ended: { status: 'completed', at: 460 } },
+  )
+  const m = moment(run, 470)
+  const all = tables(m, null)
+  assert.equal(all.scope, 'The run')
+  assert.equal(all.agents, 6)
+  assert.deepEqual(
+    all.kinds.map((r) => [r.label, r.agents, r.tokens, r.share]),
+    [
+      ['Building', 2, '16k tokens', '80%'],
+      ['Checking', 2, '1.0k tokens', '5%'],
+      ['Fixing', 1, '2.0k tokens', '10%'],
+      ['Checking the fix', 1, '1.0k tokens', '5%'],
+    ],
+  )
+  // The largest first.
+  assert.deepEqual(
+    all.seats.map((r) => [r.label, r.agents, r.share]),
+    [
+      ['implementer', 2, '80%'],
+      ['fixer', 1, '10%'],
+      ['re review', 1, '5%'],
+      ['review', 2, '5%'],
+    ],
+  )
+  assert.ok(Math.abs(all.kinds.reduce((n, r) => n + r.part, 0) - 1) < 1e-9)
+  // Every agent in the order it started, as its readout says it.
+  assert.deepEqual(
+    all.every.map((e) => e.agentId),
+    ['i1', 'r1', 'f1', 'rr', 'i2', 'r2'],
+  )
+  assert.equal(all.every[1]!.line, readout(m, { id: 'r1' })!.parts.join(' · '))
+  // Named by seat and round, as the tables name seats.
+  assert.deepEqual(
+    all.every.map((e) => e.title),
+    ['implementer', 'review', 'fixer, round 1', 're review, round 1', 'implementer', 'review'],
+  )
+  // A task scopes them, and its shares are of the task.
+  const two = tables(m, 1)
+  assert.equal(two.scope, 'Task 2')
+  assert.deepEqual(
+    two.kinds.map((r) => [r.label, r.agents, r.tokens, r.share]),
+    [
+      ['Building', 1, '10k tokens', '100%'],
+      // Not recorded is never said as zero.
+      ['Checking', 1, 'not recorded', ''],
+    ],
+  )
+  // Cut mid-run, only what had been billed by then.
+  const mid = tables(moment(run, 120), null)
+  assert.deepEqual(
+    mid.every.map((e) => e.agentId),
+    ['i1', 'r1'],
+  )
 })

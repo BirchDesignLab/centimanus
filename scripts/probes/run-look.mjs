@@ -10,10 +10,6 @@
 // and either may end in @<speed> to be replayed as live, cut at a moving time, that many times
 // faster than it ran, starting over half a minute after it ends: server/test/fixtures/run-w3@8
 //
-// For stills (scripts/probes/run-shots.mjs) the built page is served from a copy with one page more:
-// /set.html?key=value#/session puts each key in the page's own storage (the face, which run is
-// opened) and goes on to the inbox at that hash.
-//
 // Read only. A folder source is copied under sandbox/run-look/ and read there. A project source is
 // read where it is, with its session's hook events read from the live journal: it reads under
 // ~/.claude/projects, so each use is asked for. Nothing is written outside sandbox/, and no hook
@@ -131,10 +127,7 @@ const runs = {
 
 // The desktop app's records are not read: titles come from the sources.
 const desktop = new DesktopIndex(null)
-const webRoot = path.join(scratch, 'web')
-fs.cpSync(path.join(ROOT, 'web', 'dist'), webRoot, { recursive: true })
-fs.writeFileSync(path.join(webRoot, 'set.html'), '<!doctype html><meta charset="utf-8"><script src="/set.js"></script>')
-fs.writeFileSync(path.join(webRoot, 'set.js'), "for (const [k, v] of new URLSearchParams(location.search)) localStorage.setItem(k, v); location.replace('/' + location.hash)")
+const webRoot = path.join(ROOT, 'web', 'dist')
 const app = createApp({ store, desktop, token: 'run-look-run-look-run-look-run-look', webRoot, reads, runs })
 // A replayed run moves by the clock alone, so the page is told once a second.
 if ([...bySession.values()].some((l) => l.speed)) setInterval(() => app.notify(), 1000).unref()

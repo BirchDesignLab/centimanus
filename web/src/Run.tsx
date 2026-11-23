@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { RunSummary, ServedRun } from '../../server/src/types.ts'
 import { getRun } from './api.ts'
 import { lineMarks, NARROW_PX } from './run/line.ts'
-import type { LineMarks, Point, Text } from './run/line.ts'
+import type { LineMarks, Point } from './run/line.ts'
 import { at, prepare } from './run/model.ts'
 import type { Moment } from './run/model.ts'
-import { needs, readout, sayDone, sayNow, sayTask, toLookAt } from './run/say.ts'
+import { needs, readout, sayCost, sayDone, sayNow, sayTask, toLookAt } from './run/say.ts'
+import { sectionMarks } from './run/section.ts'
+import { cx, Figures, MIN_HEAD, ModelKey, Said, Section } from './RunSection.tsx'
+import { tables } from './run/tables.ts'
+import type { Tone } from './RunSection.tsx'
 import { ago, stamp } from './time.ts'
 import { duration, runFacts } from './words.ts'
-
-const cx = (...names: Array<string | false | null | undefined>): string => names.filter(Boolean).join(' ')
 
 // A run as the server last answered it, and how far the server's clock is from this page's.
 export interface Fetched {
@@ -47,6 +49,9 @@ const SPEEDS: Array<{ label: string; ms: number }> = [
   { label: 'Steady', ms: 60_000 },
   { label: 'Fast', ms: 20_000 },
 ]
+
+// The two faces of one run: the line, as it ran, and the section, what it cost.
+type Face = 'line' | 'section'
 
 const path = (pts: Point[]): string => pts.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(1)},${q.y.toFixed(1)}`).join('')
 
@@ -121,14 +126,37 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
     watch.observe(el)
     return () => watch.disconnect()
   }, [])
-  const marks = useMemo(() => (width > 0 ? lineMarks(m, { width, height: width >= NARROW_PX ? 260 : 220 }, shown) : null), [m, width, shown])
+  // A running run opens as it ran; one that ended, or whose end was not reported, on what it cost.
+  // A face a person chose is kept, so a run that ends while it is watched moves only if nobody chose.
+  const [chosen, setChosen] = useState<Face | null>(null)
+  const face: Face = chosen ?? (live ? 'line' : 'section')
+  const [tone, setTone] = useState<Tone>('kind')
+  const wide = width >= NARROW_PX
+  const marks = useMemo(() => (width > 0 && face === 'line' ? lineMarks(m, { width, height: wide ? 260 : 220 }, shown) : null), [m, width, wide, shown, face])
+  const ground = useMemo(() => (width > 0 && face === 'section' ? sectionMarks(m, { width, height: wide ? 440 : 560 }, shown) : null), [m, width, wide, shown, face])
+
+  // What has keyboard focus stays where it was across a switch: the same agent, or the same task.
+  // Read while the old picture is still on the page, since taking it away drops the focus.
+  const root = useRef<HTMLDivElement>(null)
+  const held = useRef<string | null>(null)
+  const focused = typeof document === 'undefined' ? null : document.activeElement
+  if (focused && root.current?.contains(focused)) {
+    const agent = focused.getAttribute('data-agent')
+    const chapter = focused.getAttribute('data-chapter')
+    held.current = agent ? `[data-agent="${agent}"]` : chapter ? `[data-chapter="${chapter}"]` : null
+  } else if (focused && focused !== document.body) held.current = null
+  useLayoutEffect(() => {
+    const want = held.current
+    if (!want || !root.current || root.current.contains(document.activeElement)) return
+    root.current.querySelector<SVGElement>(want)?.focus()
+  }, [face])
 
   // Escape closes an opened task before it closes the sheet.
   useEffect(() => {
     if (shown === null) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
-      e.stopPropagation()
+      e.stopImmediatePropagation()
       setOpen(null)
     }
     window.addEventListener('keydown', onKey, true)
@@ -137,21 +165,35 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
 
   const onKey = (e: ReactKeyboardEvent): void => {
     if (e.key !== ' ' || !canReplay) return
-    if (e.target instanceof HTMLElement && /^(BUTTON|SUMMARY|INPUT)$/.test(e.target.tagName) && e.target.getAttribute('type') !== 'range') return
+    const el = e.target instanceof Element ? e.target : null
+    if (el?.closest('button, summary, [role="button"]')) return
     e.preventDefault()
     toggle()
   }
 
   const warm = needs(m)
   const look = toLookAt(m)
-  const lines = shown !== null ? sayTask(m, shown) : m.run.state === 'ended' ? sayDone(m) : sayNow(m)
+  const landed = m.run.state === 'ended'
+  const lines = shown !== null ? sayTask(m, shown) : landed ? sayDone(m) : sayNow(m)
+  const cost = sayCost(m)
+  // A landed run's section leads with the figure, and the account follows it.
+  const figureLeads = face === 'section' && landed && shown === null
+  const kinds = useMemo(() => tables(m, null).kinds, [m])
+  const reworked = cost.figure.endsWith('%') && kinds.some((k) => (k.key === 'fix' || k.key === 'recheck') && k.part > 0)
+  // A task too narrow for a heading of its own is opened from a line under the picture.
+  const reach = marks ? lineHeads(marks).filter((h) => h.x1 - h.x0 >= MIN_HEAD).map((h) => h.chapter) : ground ? ground.columns.filter((c) => c.chapter >= 0 && c.w >= MIN_HEAD).map((c) => c.chapter) : null
+  const unreached = reach === null ? [] : m.chapters.filter((c) => !reach.includes(c.k))
   const said = pointed ? readout(m, { id: pointed }) : null
 
   return (
-    <div className="run" onKeyDown={onKey}>
+    <div
+      className="run"
+      ref={root}
+      onKeyDown={onKey}
+    >
       {warm.map((w) => (
         <p key={w.text} className="run__warm">
-          {w.text} <time>{ago(now - w.since)} ago</time>
+          {w.text} <time>{ago(now + skew - w.since)} ago</time>
         </p>
       ))}
       {look.count > 0 && (
@@ -166,19 +208,66 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
           </ul>
         </details>
       )}
-      <p className="run__now" aria-live={live ? 'off' : undefined}>
-        {lines[0]}
-      </p>
-      {lines.length > 1 && <p className="run__then">{lines.slice(1).join(' ')}</p>}
+      {figureLeads ? (
+        <>
+          <p className="run__figure">
+            <b className={cx(reworked && 'is-rework')}>{cost.figure}</b> <span>{cost.line}</span>
+          </p>
+          <p className="run__then">{lines.join(' ')}</p>
+        </>
+      ) : (
+        <>
+          <p className="run__now">{lines[0]}</p>
+          {lines.length > 1 && <p className="run__then">{lines.slice(1).join(' ')}</p>}
+          {face === 'section' && shown === null && (
+            <p className="run__then">
+              {cost.figure} {cost.line}
+            </p>
+          )}
+        </>
+      )}
       {run.reading && (
         <p className="run__reading">
           Reading {run.reading.done} of {run.reading.of} agents
         </p>
       )}
 
+      <div className="run__faces">
+        <span role="group" aria-label="Which picture">
+          <button type="button" className={cx('btn btn--bare', face === 'line' && 'is-on')} aria-pressed={face === 'line'} onClick={() => setChosen('line')}>
+            As it ran
+          </button>
+          <button type="button" className={cx('btn btn--bare', face === 'section' && 'is-on')} aria-pressed={face === 'section'} onClick={() => setChosen('section')}>
+            What it cost
+          </button>
+        </span>
+        {face === 'section' && (
+          <span role="group" aria-label="What the tone shows">
+            <button type="button" className={cx('btn btn--bare', tone === 'kind' && 'is-on')} aria-pressed={tone === 'kind'} onClick={() => setTone('kind')}>
+              By kind
+            </button>
+            <button type="button" className={cx('btn btn--bare', tone === 'model' && 'is-on')} aria-pressed={tone === 'model'} onClick={() => setTone('model')}>
+              By model
+            </button>
+          </span>
+        )}
+      </div>
+
+      {face === 'section' && tone === 'model' && <ModelKey m={m} />}
       <div className="run__frame" ref={frame}>
         {marks && <Line marks={marks} m={m} open={shown} onOpen={setOpen} pointed={pointed} onPoint={setPointed} />}
+        {ground && <Section marks={ground} m={m} open={shown} onOpen={setOpen} pointed={pointed} onPoint={setPointed} tone={tone} />}
       </div>
+      {unreached.length > 0 && (
+        <p className="run__tasks">
+          <span className="caps">Open</span>
+          {unreached.map((c) => (
+            <button key={c.k} type="button" className={cx('btn btn--bare', shown === c.k && 'is-on')} aria-pressed={shown === c.k} onClick={() => setOpen(shown === c.k ? null : c.k)}>
+              {c.title}
+            </button>
+          ))}
+        </p>
+      )}
       <p className="run__readout" aria-live="polite">
         {said ? (
           <>
@@ -220,9 +309,17 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
         </div>
       )}
 
+      {face === 'section' && <Figures m={m} open={shown} detail={cost.detail} />}
+
       <details className="run__how">
         <summary>How to read it</summary>
-        <p>
+        {face === 'section' && (
+          <p>
+            Each column is a task, as wide as its tokens. Inside it, from the bottom: building, checking, then rework, one plot to an agent, its area its tokens, cache reads included. A clay corner is a check that said no. Under it the clock, each task tied to its hours. A
+            task's name opens it, and the figures follow it.
+          </p>
+        )}
+        <p hidden={face === 'section'}>
           {marks?.named ?? m.named ? 'Making rises above the line and checking hangs below it. ' : 'Each agent is a ridge on the line. '}
           Height counts every token billed, cache reads included, so area is tokens. Flat means nothing was billed. A reply is drawn at the time it was written and can reach this page some seconds after, so the last stretch may still fill in. A task's heading opens it on its
           own scale; pointing at a ridge says what that agent did.
@@ -230,6 +327,13 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
       </details>
     </div>
   )
+}
+
+// A heading's button runs from its own start to the next heading's. The first chapter has no rule,
+// so the headings' own places are used.
+function lineHeads(marks: LineMarks): Array<{ chapter: number; x0: number; x1: number }> {
+  const starts = marks.texts.filter((x) => x.kind === 'heading' && x.chapter !== undefined).sort((a, b) => a.x - b.x)
+  return starts.map((x, i) => ({ chapter: x.chapter!, x0: x.x - 7, x1: (starts[i + 1]?.x ?? marks.plot.right + 7) - 7 }))
 }
 
 interface LineProps {
@@ -251,10 +355,7 @@ function Line({ marks, m, open, onOpen, pointed, onPoint }: LineProps) {
     setAt0(next)
     ridges.current[next]?.focus()
   }
-  // A heading's button runs from its own start to the next heading's. The first chapter has no rule,
-  // so the headings' own places are used.
-  const starts = marks.texts.filter((x) => x.kind === 'heading' && x.chapter !== undefined).sort((a, b) => a.x - b.x)
-  const heads = starts.map((x, i) => ({ chapter: x.chapter!, x0: x.x - 7, x1: (starts[i + 1]?.x ?? marks.plot.right + 7) - 7 }))
+  const heads = lineHeads(marks)
 
   return (
     <svg className="run__line" width={marks.width} height={marks.height} viewBox={`0 0 ${marks.width} ${marks.height}`} role="group" aria-label="The run as a line: tokens a minute over time">
@@ -270,6 +371,7 @@ function Line({ marks, m, open, onOpen, pointed, onPoint }: LineProps) {
           ref={(el) => {
             ridges.current[i] = el
           }}
+          data-agent={r.agentId}
           className={cx('run__ridge', `run__ridge--${r.tone}`, pointed === r.agentId && 'is-pointed')}
           tabIndex={i === tabStop ? 0 : -1}
           role="img"
@@ -313,20 +415,21 @@ function Line({ marks, m, open, onOpen, pointed, onPoint }: LineProps) {
       ))}
       {heads.map((h) => {
         const c = m.chapters[h.chapter]
-        if (!c || h.x1 - h.x0 < 8) return null
+        if (!c || h.x1 - h.x0 < MIN_HEAD) return null
         const isOpen = open === h.chapter
         const press = (): void => onOpen(isOpen ? null : h.chapter)
         return (
           <g
             key={`head${h.chapter}`}
             className="run__head"
+            data-chapter={h.chapter}
             role="button"
             tabIndex={0}
             aria-pressed={isOpen}
             aria-label={`${c.title}: ${isOpen ? 'close' : 'open on its own scale'}`}
             onClick={press}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter') return
+              if (e.key !== 'Enter' && e.key !== ' ') return
               e.preventDefault()
               press()
             }}
@@ -336,18 +439,6 @@ function Line({ marks, m, open, onOpen, pointed, onPoint }: LineProps) {
         )
       })}
     </svg>
-  )
-}
-
-// Words that can sit on a ridge: set on a knockout of the field's colour, so a line under them does
-// not strike them through.
-const ON_RIDGE = new Set<Text['kind']>(['pen-seat', 'pen-time', 'label', 'label-figure', 'usual'])
-
-function Said({ text: x }: { text: Text }) {
-  return (
-    <text className={cx('run__t', `run__t--${x.ink}`, x.caps && 'run__t--caps', x.italic && 'run__t--italic', ON_RIDGE.has(x.kind) && 'run__t--over')} x={x.x} y={x.y} fontSize={x.size} textAnchor={x.anchor}>
-      {x.caps ? x.text.toUpperCase() : x.text}
-    </text>
   )
 }
 

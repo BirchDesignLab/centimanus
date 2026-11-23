@@ -5,13 +5,18 @@
 //
 // It runs its own inbox on its own port with a throwaway journal under sandbox/, fills it with
 // invented sessions in every state, and keeps one of them changing so the page can be seen to
-// update by itself. Nothing here reads Claude Code's settings or the desktop app's records.
+// update by itself. Two more show a workflow run, built from the run the tests are held against
+// (server/test/fixtures/run-w3): one replayed at speed, start to end in about ninety seconds and
+// then again, and one a minute old that moves at the pace it really ran. Nothing here reads Claude
+// Code's settings or the desktop app's records.
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DesktopIndex } from '../server/src/desktop.ts'
 import { createApp } from '../server/src/http.ts'
+import { buildRun, cutRun, readReplies } from '../server/src/run.ts'
+import { summary } from '../server/src/runs.ts'
 import { Store } from '../server/src/store.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -102,10 +107,80 @@ store.ingest({ hook_event_name: 'Inbox.Snooze', session_id: 'deps', until: now +
 // The developer last looked 100 minutes ago, partway through the afternoon, so the page opens with a strip.
 store.setLooked(now - 100 * MIN)
 
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist') })
+// --- two sessions with a workflow run: the captured run, read once, then cut at a moving time
+const fixture = path.join(root, 'server', 'test', 'fixtures', 'run-w3')
+const readFix = (name) => fs.readFileSync(path.join(fixture, name), 'utf8')
+const captured = JSON.parse(readFix('hooks.json'))
+const hooks = {}
+for (const r of captured.events) {
+  if (!r.event.agent_id) continue
+  const h = (hooks[r.event.agent_id] ??= {})
+  if (r.event.hook_event_name === 'SubagentStart') h.start = r.at
+  if (r.event.hook_event_name === 'SubagentStop') h.stop = r.at
+}
+const woke = captured.events.find((r) => r.event.hook_event_name === 'UserPromptSubmit' && r.event.prompt?.startsWith('<task-notification>'))
+const journal = readFix('journal.jsonl')
+const agentIds = journal
+  .split('\n')
+  .filter(Boolean)
+  .map((l) => JSON.parse(l))
+  .filter((l) => l.type === 'started')
+  .map((l) => l.agentId)
+const whole = buildRun({
+  id: captured.run,
+  journal,
+  agents: Object.fromEntries(agentIds.map((id) => [id, { model: JSON.parse(readFix(`agent-${id}.meta.json`)).model, facts: readReplies(readFix(`agent-${id}.jsonl`)) }])),
+  hooks,
+  stops: [],
+  wake: { at: woke.at, status: 'completed', name: 'wave 3' },
+  sessionEndedAt: null,
+  now: woke.at + 60_000,
+})
+const began = whole.startedAt
+const length = whole.endedAt - began
+
+// The run with every time moved by the same amount. A slice is counted from the run's start, so
+// the billing moves with it.
+const later = (t, by) => (typeof t === 'number' ? t + by : t)
+const moved = (run, by) => ({
+  ...run,
+  nameAt: later(run.nameAt, by),
+  startedAt: later(run.startedAt, by),
+  endedAt: later(run.endedAt, by),
+  lastWordAt: later(run.lastWordAt, by),
+  asOf: later(run.asOf, by),
+  sessionEndedAt: later(run.sessionEndedAt, by),
+  stops: run.stops.map((x) => ({ ...x, at: later(x.at, by), until: later(x.until, by) })),
+  agents: run.agents.map((a) => ({ ...a, start: later(a.start, by), end: later(a.end, by), seenAt: later(a.seenAt, by), hook: { start: later(a.hook.start, by), stop: later(a.hook.stop, by) } })),
+})
+
+// "replay": from its start to its end in ninety seconds, twenty more on the landed face, then again.
+// It is cut at a moment of the run's own time and then moved so that moment is now.
+const SPEED = length / 90_000
+const CYCLE = 110_000
+// "minute": started a minute before the demo did, and moves at the pace it ran.
+const runNow = {
+  replay: () => {
+    const into = Math.round(Math.min(((Date.now() - now) % CYCLE) * SPEED, length + 20_000))
+    return moved(cutRun(whole, began + into), Date.now() - (began + into))
+  },
+  minute: () => cutRun(moved(whole, now - 60_000 - began), Date.now()),
+}
+const runs = {
+  list: (sessionId) => (runNow[sessionId] ? [summary(runNow[sessionId]())] : []),
+  get: (sessionId, runId) => (runNow[sessionId] && runId === whole.id ? { ...runNow[sessionId](), reading: null } : null),
+}
+at(1.6, 'replay', 'C:\\work\\field-notes', 'UserPromptSubmit', { session_title: 'Wave 3, replayed at speed', prompt: 'Run wave 3. This one is a replay: ten minutes of a real run in ninety seconds, then again.' })
+at(1.5, 'replay', 'C:\\work\\field-notes', 'PostToolBatch', { tool_calls: [{ tool_name: 'Workflow' }] })
+at(1.1, 'minute', 'C:\\work\\field-notes', 'UserPromptSubmit', { session_title: 'Wave 4, its first minutes', prompt: 'Run wave 4.' })
+at(1, 'minute', 'C:\\work\\field-notes', 'PostToolBatch', { tool_calls: [{ tool_name: 'Workflow' }] })
+
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs })
+// The two runs move by the clock alone, so open pages are told once a second.
+setInterval(() => app.notify(), 1000).unref()
 app.server.listen(port, '127.0.0.1', () => {
   console.log(`demo inbox  http://127.0.0.1:${port}/`)
-  console.log('one session ("Live example") changes every few seconds; the rest stand still')
+  console.log('one session ("Live example") changes every few seconds; two show a workflow run; the rest stand still')
 })
 
 // One session that keeps moving, through the real hook address, so the page is seen to update.

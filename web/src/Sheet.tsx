@@ -1,6 +1,6 @@
 import type { SessionCost } from '../../server/src/cost.ts'
 import type { Detail } from '../../server/src/types.ts'
-import { useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Action } from './api.ts'
 import { Prose } from './Prose.tsx'
 import { momentNow, RunList, RunView, useRun } from './Run.tsx'
@@ -23,13 +23,18 @@ export function Sheet({ detail, now, revision, onAct, onBack }: Props) {
   const { row, need } = detail
   const open = need && (row.group === 'needs' || row.group === 'move') ? need : null
   // A run still running is shown opened, right after the need. The rest are a line each.
-  const live = detail.runs.find((r) => r.state === 'running') ?? null
+  // Once shown there it stays there when it ends, so the view a person is watching does not move.
+  const running = detail.runs.find((r) => r.state === 'running') ?? null
+  const pinned = useRef<string | null>(null)
+  if (running) pinned.current = running.id
+  const live = running ?? detail.runs.find((r) => r.id === pinned.current) ?? null
   const others = detail.runs.filter((r) => r !== live)
   const fetched = useRun(row.id, live?.id ?? null, revision)
   const [folded, setFolded] = useState(() => recall(`inbox.run.fold.${row.id}`) === 'folded')
   const [opened, setOpened] = useState<string | null>(() => recall(`inbox.run.open.${row.id}`))
   // Who raised the need, when it was one of the run's agents.
-  const raised = open?.agent && fetched ? (raisedBy(momentNow(fetched)).find((r) => r.agentId === open.agent)?.text ?? null) : null
+  const agent = open?.agent ?? null
+  const raised = useMemo(() => (agent && fetched ? (raisedBy(momentNow(fetched)).find((r) => r.agentId === agent)?.text ?? null) : null), [agent, fetched])
   const facts = [place(row), stateOf(row), detail.permissionMode ? `${detail.permissionMode} mode` : '', detail.turns ? `${detail.turns} ${detail.turns === 1 ? 'turn' : 'turns'}` : ''].filter(Boolean)
 
   return (
@@ -92,6 +97,7 @@ export function Sheet({ detail, now, revision, onAct, onBack }: Props) {
               type="button"
               className="part__fold"
               aria-expanded={!folded}
+              aria-label={folded ? 'Show the run' : 'Hide the run'}
               onClick={() => {
                 keep(`inbox.run.fold.${row.id}`, folded ? 'open' : 'folded')
                 setFolded(!folded)
@@ -101,7 +107,7 @@ export function Sheet({ detail, now, revision, onAct, onBack }: Props) {
             </button>
           </h2>
           <p className="caps part__facts">{runFacts(live, live.startedAt === null ? '' : stamp(live.startedAt, now))}</p>
-          {!folded && (fetched ? <RunView fetched={fetched} now={now} /> : <p className="run__reading">Opening the run.</p>)}
+          {!folded && (fetched ? <RunView key={live.id} fetched={fetched} now={now} /> : <p className="run__reading">Opening the run.</p>)}
         </section>
       )}
 

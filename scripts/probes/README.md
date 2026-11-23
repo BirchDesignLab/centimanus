@@ -165,4 +165,4 @@ Nothing documents this format. The inbox treats any surprise in it as "nothing k
 
 ## run-shots
 
-`node scripts/probes/run-shots.mjs <name> <session> [run to open | -] [live | task1 | task2 | replay | point | look]`. Stills of the run's sheet from headless Chrome over its debugging port, at 1400 and 375 wide, night and day, with a throwaway profile under `sandbox/`. Needs `run-look` running. Output in `sandbox/run-look-shots/`. The developer was sent these on 11-23-26.
+`node scripts/probes/run-shots.mjs <name> <session> [run to open | -] [state[,state...]]`. Stills of the run's sheet from headless Chrome over its debugging port, at 1400 and 375 wide, night and day, with a throwaway profile under `sandbox/`. A state is a press made before the still: a task opened, a face chosen, the figures opened. Needs `run-look` or the demo running; `RUN_LOOK_PORT` says which port. Output in `sandbox/run-look-shots/`. The developer was sent these on 11-23-26.
