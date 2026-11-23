@@ -408,7 +408,7 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
   if (pen) {
     // Ending at the pen, so nothing of it lies ahead; dropped in the first seconds, when it would
     // leave the frame.
-    place({ kind: 'pen', text: duration(m.t - origin), x: pen.x - 4, y: bottom + 17, size: 12.5, anchor: 'end', ink: 'warm', ...body })
+    place({ kind: 'pen', text: duration(m.t - origin), x: pen.x - 4, y: bottom + 17, size: 12.5, anchor: 'end', ink: 'ink', ...body })
   }
 
   // Chapter rules and headings.
@@ -435,7 +435,7 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
       // No leading space in the time: a picture may drop it. The gap is in where it starts.
       const spent = `· ${duration(Math.min(ch.next ?? ch.end, edgeT) - ch.start)}`
       const w1 = widthOf(sofar, 12.5, false) + 4
-      place({ kind: 'heading-figure', text: sofar, x: x + 7, y: 37, size: 12.5, anchor: 'start', ink: 'warm', chapter: ch.k, ...body })
+      place({ kind: 'heading-figure', text: sofar, x: x + 7, y: 37, size: 12.5, anchor: 'start', ink: 'ink', chapter: ch.k, ...body })
       if (w1 + widthOf(spent, 12.5, false) <= room) place({ kind: 'heading-time', text: spent, x: x + 7 + w1, y: 37, size: 12.5, anchor: 'start', ink: 'muted', chapter: ch.k, ...body })
     }
     if (room >= 92 && ch.isTask) {
@@ -552,7 +552,7 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
       const y = l.down ? Math.min(H0 + env + 15, bottom - 3) : Math.max(H0 - env - 7, top + 10)
       const placed = place(
         { kind: 'label', text: name, x: cx - w / 2, y, size: 11, anchor: 'start', ink: r.tone === 'no' ? 'clay' : 'soft', agentId: l.a.id, ...capitals },
-        { kind: 'label-figure', text: fig, x: cx - w / 2 + wn + 6, y, size: 11.5, anchor: 'start', ink: 'warm', agentId: l.a.id, ...body },
+        { kind: 'label-figure', text: fig, x: cx - w / 2 + wn + 6, y, size: 11.5, anchor: 'start', ink: 'ink', agentId: l.a.id, ...body },
       )
       if (placed) said.add(key)
     }

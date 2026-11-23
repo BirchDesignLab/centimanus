@@ -1317,8 +1317,9 @@ kbd {
   fill-opacity: 0.35;
 }
 
+/* Ink, not green: moss is a check that passed, and nothing else. */
 .run__plot--build {
-  fill: var(--heading);
+  fill: var(--ink);
   fill-opacity: 0.5;
 }
 
