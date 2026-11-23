@@ -1,9 +1,9 @@
-import { backgroundTasks, describePlan, describeQuestion, describeTool, isWake } from './describe.ts'
+import { backgroundTasks, describePlan, describeQuestion, describeTool, isWake, wakeEnded } from './describe.ts'
 import { clip, firstLine, lastLine } from './text.ts'
 import type { HookEvent, Need, NeedKind, SessionState } from './types.ts'
 
 // Bump when the rules below change: the store then replays its journal through them.
-export const REDUCER_VERSION = 3
+export const REDUCER_VERSION = 4
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -32,6 +32,7 @@ export function fresh(id: string, at: number): SessionState {
     turnStartedAt: 0,
     subagents: 0,
     background: [],
+    backgroundIds: [],
     ended: false,
     endReason: null,
   }
@@ -42,7 +43,7 @@ export function fresh(id: string, at: number): SessionState {
 // Every signal here is the vendor's own (a hook event), never a guess from output text. The order
 // and fields were taken from real runs: see scripts/probes/README.md.
 export function reduce(prev: SessionState | undefined, e: HookEvent, at: number): SessionState {
-  const s: SessionState = prev ? { ...prev, need: prev.need ? { ...prev.need } : null, background: [...prev.background] } : fresh(e.session_id, at)
+  const s: SessionState = prev ? { ...prev, need: prev.need ? { ...prev.need } : null, background: [...prev.background], backgroundIds: [...(prev.backgroundIds ?? [])] } : fresh(e.session_id, at)
   const name = e.hook_event_name
 
   // The developer's own marks on a row. They say nothing about the session itself.
@@ -114,6 +115,14 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
       if (s.need) s.status = 'waiting'
       // A background task reporting back arrives as a prompt too. It starts a turn, but it is not
       // something the developer said.
+      // A wake that says a task ended takes it out of what was left running. Without this a
+      // finished workflow stays listed until the next turn ends.
+      const ended = wakeEnded(prompt)
+      const gone = ended === null ? -1 : s.backgroundIds.indexOf(ended)
+      if (gone >= 0) {
+        s.background.splice(gone, 1)
+        s.backgroundIds.splice(gone, 1)
+      }
       if (!isWake(prompt)) {
         s.turns += 1
         s.lastPrompt = clip(prompt, 8000)
@@ -195,6 +204,7 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
       s.lastMessage = message ? clip(message, 24000) : null
       s.lastMessageAt = at
       s.background = running.slice(0, 8).map((t) => `${t.type}: ${t.description}`)
+      s.backgroundIds = running.slice(0, 8).map((t) => t.id)
       // An agent or workflow left running reports back and the turn goes on by itself, so nothing
       // is the developer's yet. A shell may be a server that never ends, so it holds nothing open.
       if (running.some((t) => t.type !== 'shell')) {
@@ -239,6 +249,7 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
       s.endReason = text(e.reason) || null
       s.subagents = 0
       s.background = []
+      s.backgroundIds = []
       // Nobody is left to answer a stopped agent. What it said at the end still stands.
       if (s.need && s.need.kind !== 'turn_end' && s.need.kind !== 'failure') s.need = null
       if (!s.need) s.status = 'idle'

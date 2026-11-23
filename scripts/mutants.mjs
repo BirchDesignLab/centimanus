@@ -53,6 +53,7 @@ const MUTANTS = [
   ['prompt-starts-work', 'A prompt puts the session to work', "s.status = 'working'\n      s.turnStartedAt = at", 's.turnStartedAt = at'],
   ['prompt-clears-need', "A prompt clears the main thread's need", "if (s.need && s.need.agent === null) s.need = null\n      if (s.need) s.status = 'waiting'", "if (s.need) s.status = 'waiting'"],
   ['prompt-keeps-agent-need', "A prompt leaves a subagent's need standing", "if (s.need && s.need.agent === null) s.need = null\n      if (s.need) s.status = 'waiting'", 'if (s.need && s.need.agent === null) s.need = null'],
+  ['wake-clears-task', 'A wake that says a task ended takes it out of what was left running', 'if (gone >= 0) {', 'if (false) {'],
   ['wake-not-a-turn', 'A background task reporting back is not a turn of the developer', 'if (!isWake(prompt)) {', 'if (true) {'],
   ['turn-count', 'Each prompt of the developer is a turn', 's.turns += 1', 's.turns += 0'],
   ['model-kept', 'The model the session starts with is kept', 'if (text(e.model)) s.model = text(e.model)', 'void 0'],

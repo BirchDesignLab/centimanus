@@ -338,3 +338,45 @@ test('a subagent handing back is not a turn of the developer', () => {
   assert.equal(s.lastPrompt, 'Ship the fix')
   assert.equal(s.status, 'working')
 })
+
+// A wake names the task that ended. Shapes from real captures: probe-background.json for a shell,
+// the journal's workflow wakes for a workflow (scripts/probes/README.md, workflow-live.mjs).
+const left = {
+  hook_event_name: 'Stop',
+  last_assistant_message: 'Started both.',
+  background_tasks: [
+    { id: 'wf1', type: 'workflow', status: 'running', description: 'sdd-wave', name: 'sdd-wave' },
+    { id: 'bg2', type: 'shell', status: 'running', description: 'npm run dev', command: 'npm run dev' },
+  ],
+}
+const wake = (id: string, status: string): { hook_event_name: string; prompt: string } => ({
+  hook_event_name: 'UserPromptSubmit',
+  prompt: `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>${status}</status>\n<summary>It ${status}</summary>\n</task-notification>`,
+})
+
+test('a wake that says a task ended takes it out of what was left running, and leaves the rest', () => {
+  assert.deepEqual(run(prompt, left).background, ['workflow: sdd-wave', 'shell: npm run dev'])
+  for (const status of ['completed', 'failed', 'killed']) {
+    const s = run(prompt, left, wake('wf1', status))
+    assert.deepEqual(s.background, ['shell: npm run dev'], status)
+    assert.deepEqual(s.backgroundIds, ['bg2'], status)
+    assert.equal(s.turns, 1)
+  }
+  assert.deepEqual(run(prompt, left, wake('wf1', 'completed'), wake('bg2', 'completed')).background, [])
+})
+
+test('a wake for a task not listed, one that has not ended, or a hand-back takes nothing out', () => {
+  const both = ['workflow: sdd-wave', 'shell: npm run dev']
+  assert.deepEqual(run(prompt, left, wake('other', 'completed')).background, both)
+  assert.deepEqual(run(prompt, left, wake('wf1', 'running')).background, both)
+  assert.deepEqual(run(prompt, left, { hook_event_name: 'UserPromptSubmit', prompt: '<agent-message from="wf1">\n<task-id>wf1</task-id><status>completed</status>\n</agent-message>' }).background, both)
+  // The developer quoting a notification is not a wake.
+  assert.deepEqual(run(prompt, left, { hook_event_name: 'UserPromptSubmit', prompt: 'what is <task-notification><task-id>wf1</task-id><status>completed</status>' }).background, both)
+})
+
+test('the next Stop restates what is left running, ids and all', () => {
+  const s = run(prompt, left, wake('wf1', 'completed'), { hook_event_name: 'Stop', last_assistant_message: 'Done.', background_tasks: [{ id: 'bg9', type: 'shell', status: 'running', description: 'tail' }] })
+  assert.deepEqual(s.background, ['shell: tail'])
+  assert.deepEqual(s.backgroundIds, ['bg9'])
+  assert.deepEqual(run(prompt, left, { hook_event_name: 'SessionEnd', reason: 'exit' }).backgroundIds, [])
+})

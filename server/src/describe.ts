@@ -84,8 +84,19 @@ export function wakeSummary(prompt: string): string {
 }
 
 export interface BackgroundTask {
+  id: string
   type: string
   description: string
+}
+
+// The task a wake says has finished: its <task-id>, when its <status> is one of the three endings
+// seen (completed, failed, killed, over 52 real wakes). The id is the one Stop gave the task in
+// background_tasks, for a shell, a subagent and a workflow alike. Null for anything else.
+export function wakeEnded(prompt: string): string | null {
+  if (!/^\s*<task-notification>/.test(prompt)) return null
+  const id = /<task-id>([^<]+)<\/task-id>/.exec(prompt)?.[1]?.trim()
+  const status = /<status>([^<]*)<\/status>/.exec(prompt)?.[1]?.trim()
+  return id && (status === 'completed' || status === 'failed' || status === 'killed') ? id : null
 }
 
 // Stop's background_tasks: [{ id, type: "shell" | "subagent" | ..., status, description }]
@@ -94,7 +105,7 @@ export function backgroundTasks(v: unknown): BackgroundTask[] {
   return v
     .map((t) => bag(t))
     .filter((t) => text(t.status) === '' || text(t.status) === 'running')
-    .map((t) => ({ type: text(t.type) || 'task', description: oneLine(text(t.description) || text(t.command), 120) }))
+    .map((t) => ({ id: text(t.id), type: text(t.type) || 'task', description: oneLine(text(t.description) || text(t.command), 120) }))
 }
 
 // One line for the trail: what this event was.

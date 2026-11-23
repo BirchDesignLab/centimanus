@@ -74,6 +74,8 @@ export interface SessionState {
   subagents: number
   // What was still running in the background when the last turn ended, as "type: description".
   background: string[]
+  // The vendor's id of each line of background, in the same order, so a wake can take one out.
+  backgroundIds: string[]
   ended: boolean
   endReason: string | null
 }
