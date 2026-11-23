@@ -211,14 +211,14 @@ const UNKNOWN_EM = 1.05
 const CAPS_TRACK = 0.16
 const emOf = (groups: Array<[string, number]>, c: string): number => groups.find(([cs]) => cs.includes(c))?.[1] ?? UNKNOWN_EM
 
-function widthOf(text: string, size: number, caps: boolean): number {
+export function widthOf(text: string, size: number, caps: boolean): number {
   let em = 0
   if (caps) for (const c of text.toUpperCase()) em += emOf(DISPLAY_EM, c) + CAPS_TRACK + 0.01
   else for (const c of text) em += emOf(READING_EM, c) + 0.04
   return em * size
 }
 
-function boxOf(x: number, y: number, w: number, size: number, anchor: Text['anchor']): Box {
+export function boxOf(x: number, y: number, w: number, size: number, anchor: Text['anchor']): Box {
   const x0 = anchor === 'start' ? x : anchor === 'middle' ? x - w / 2 : x - w
   return { x0, y0: y - size * 0.8, x1: x0 + w, y1: y + size * 0.25 }
 }

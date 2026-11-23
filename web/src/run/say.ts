@@ -14,7 +14,7 @@ const list = (xs: string[]): string => {
   return u.length < 2 ? u.join('') : `${u.slice(0, -1).join(', ')} and ${u[u.length - 1]}`
 }
 const sum = (agents: Agent[]): number => agents.reduce((n, a) => n + tokensOf(a), 0)
-const pct = (v: number): string => (v > 0 && v < 0.005 ? '<1%' : `${Math.round(v * 100)}%`)
+export const pct = (v: number): string => (v > 0 && v < 0.005 ? '<1%' : `${Math.round(v * 100)}%`)
 const isCheck = (a: Agent): boolean => a.side === 'check'
 const saidNo = (a: Agent): boolean => a.state === 'returned' && a.outcome === 'fail'
 
