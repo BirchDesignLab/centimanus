@@ -1,0 +1,7 @@
+{"type":"launched"}
+{"type":"started","agentId":"a1","label":"implementer","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a1","result":{"status":"DONE_WITH_CONCERNS","questions":[]}}
+{"type":"started","agentId":"a2","label":"verify-head-impl","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a2","result":{}}
+{"type":"started","agentId":"a3","label":"ruler-concerns","phase":"▸ sdd-task"}
+{"type":"result","agentId":"a3","result":{"rulings":[{"decision":"escalate"},{"decision":"stands"},{"decision":"stands"}]}}
