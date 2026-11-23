@@ -70,6 +70,21 @@ export function tokenCount(n: number): string {
   return `${short(n)} ${n === 1 ? 'token' : 'tokens'}`
 }
 
+// How long something took, said once and exactly enough: "40s", "4m 05s", "31m", "1h 10m", "3h".
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return m < 10 && s % 60 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${m}m`
+  const mm = m % 60
+  return mm ? `${Math.floor(m / 60)}h ${String(mm).padStart(2, '0')}m` : `${Math.floor(m / 60)}h`
+}
+
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+
+// A count in words up to twelve, in figures after.
+export const spell = (n: number): string => NUMBERS[n] ?? String(n)
+
 const sum = (u: SessionCost['main']): number => Object.values(u.models).reduce((a, m) => a + m.input + m.output + m.cacheRead + m.cacheWrite, 0)
 
 // What the detail shows about a session's cost. Dollars are worded only when there is a figure.
