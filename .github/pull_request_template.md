@@ -20,3 +20,4 @@
 - [ ] A reducer rule change bumps `REDUCER_VERSION` and adds a test
 - [ ] No new dependencies in `server/` or `engine/`
 - [ ] No em dashes in anything a person reads
+- [ ] A change to a sensitive path (`scripts/ci/sensitive.json`) changes one of its proof tests, or this body has a line `No proof test for S<n>: <reason>`

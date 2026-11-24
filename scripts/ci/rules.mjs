@@ -7,6 +7,10 @@
 //      server's own, so it takes none either. `web/` is a separate package and may.
 //   3. A relative import in server/src and engine/src (and their tests) ends in `.ts`: Node runs
 //      the TypeScript directly and does not guess an extension.
+//   4. The sensitive paths (scripts/ci/sensitive.json): a new file under a watched path is placed
+//      in an area or in notSensitive; no glob in the file is stale; a change to an area's files
+//      comes with a change to one of its proof tests, or a line in the pull request body (env
+//      PR_BODY): `No proof test for S<n>: <reason>`.
 //
 //   node scripts/ci/rules.mjs                 what this branch changed since main (a local run)
 //   node scripts/ci/rules.mjs --base <rev>    what changed since <rev>, working tree included
@@ -243,6 +247,74 @@ export function importBreaks(file, src) {
   return found.sort((a, b) => a.line - b.line)
 }
 
+const SENSITIVE = 'scripts/ci/sensitive.json'
+const GLOB_LISTS = ['files', 'proofs']
+const match = (file, globs) => globs.some((g) => path.matchesGlob(file, g))
+
+/** The sensitive.json text as { cfg } or { error }. Checks the shape the rule relies on. */
+function readSensitive(text) {
+  let cfg
+  try {
+    cfg = JSON.parse(text)
+  } catch (e) {
+    return { error: `Not readable JSON: ${e instanceof Error ? e.message : String(e)}` }
+  }
+  const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string')
+  if (!cfg || typeof cfg !== 'object' || !Array.isArray(cfg.areas)) return { error: 'Expected an object with an "areas" array' }
+  if (!strings(cfg.watched) || !strings(cfg.notSensitive)) return { error: '"watched" and "notSensitive" must each be an array of globs' }
+  for (const a of cfg.areas) {
+    if (!a || typeof a.id !== 'string' || typeof a.title !== 'string' || !GLOB_LISTS.every((k) => strings(a[k]))) return { error: 'Each area needs a string "id" and "title" and arrays "files" and "proofs"' }
+  }
+  return { cfg }
+}
+
+/**
+ * The sensitive-paths rule, pure. `text` is sensitive.json; `tracked` every file the repo has
+ * (tracked, or untracked and not ignored). In base mode (`all` false) `added` are the files added
+ * since the base and `changed` every file the diff touches; `body` is the pull request body, ''
+ * when there is none.
+ */
+export function sensitiveBreaks(text, { all, tracked, added, changed, body }) {
+  const read = typeof text === 'string' ? readSensitive(text) : { error: 'Missing' }
+  if (read.error) return [{ rule: 'sensitive-paths', file: SENSITIVE, line: 1, message: `${SENSITIVE}: ${read.error}` }]
+  const { cfg } = read
+  const found = []
+  const lineOf = (glob) => {
+    const i = text.indexOf(JSON.stringify(glob))
+    return i < 0 ? 1 : text.slice(0, i).split('\n').length
+  }
+
+  // Stale: a glob that matches no file points at something that was moved or removed.
+  const stale = (glob) => {
+    if (!tracked.some((f) => path.matchesGlob(f, glob))) found.push({ rule: 'sensitive-paths', file: SENSITIVE, line: lineOf(glob), message: `Glob "${glob}" matches no file: remove it or fix it` })
+  }
+  for (const area of cfg.areas) for (const k of GLOB_LISTS) area[k].forEach(stale)
+  cfg.notSensitive.forEach(stale)
+
+  // Placed: a watched file is in an area or in notSensitive.
+  const placed = (f) => cfg.areas.some((a) => match(f, a.files)) || match(f, cfg.notSensitive)
+  for (const f of all ? tracked : added) {
+    if (match(f, cfg.watched) && !placed(f)) found.push({ rule: 'sensitive-paths', file: f, line: 1, message: `${f} is in no area of ${SENSITIVE}: add it to an area or to notSensitive` })
+  }
+
+  // Proved: a change to an area's files comes with a change to one of its proofs, or an exemption line.
+  if (!all) {
+    const touched = changed.filter((f) => f !== SENSITIVE)
+    const excused = new Set([...body.matchAll(/^\s*No proof test for (S\d+)\s*:\s*\S/gim)].map((m) => (m[1] ?? '').toUpperCase()))
+    for (const area of cfg.areas) {
+      const hit = touched.filter((f) => match(f, area.files))
+      if (!hit.length || touched.some((f) => match(f, area.proofs)) || excused.has(area.id.toUpperCase())) continue
+      found.push({
+        rule: 'sensitive-paths',
+        file: hit[0] ?? SENSITIVE,
+        line: 1,
+        message: `${area.id} ${area.title}: changed ${hit.join(', ')} with no proof test. Change one of: ${area.proofs.join(', ')} (a test that failed first). Or add a line to the pull request body: No proof test for ${area.id}: <reason>`,
+      })
+    }
+  }
+  return found
+}
+
 function readTracked(file) {
   try {
     return fs.readFileSync(path.join(root, file), 'utf8')
@@ -257,7 +329,7 @@ function walkTs(dir) {
   return fs.readdirSync(abs, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.ts')).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/'))
 }
 
-/** Runs the three rules. `mode` is { all: true } or { base: '<rev>' }. Returns the breaks. */
+/** Runs the four rules. `mode` is { all: true } or { base: '<rev>' }. Returns the breaks. */
 export function check(mode) {
   const breaks = []
 
@@ -296,10 +368,31 @@ export function check(mode) {
       if (text !== null) breaks.push(...importBreaks(file, text))
     }
   }
+
+  // 4. Sensitive paths
+  const listOf = (out) => out.split('\n').filter(Boolean)
+  const untracked = listOf(git(['ls-files', '--others', '--exclude-standard']))
+  const tracked = [...new Set([...listOf(git(['ls-files'])), ...untracked])].filter((f) => fs.existsSync(path.join(root, f)))
+  let added = []
+  let changed = []
+  if (!mode.all) {
+    for (const l of listOf(git(['diff', '--name-status', '--no-renames', '--no-ext-diff', mode.base]))) {
+      const [status, file] = l.split('\t')
+      if (status === 'A' && file) added.push(file)
+    }
+    added = [...added, ...untracked]
+    changed = [...listOf(git(['diff', '--name-only', '--no-renames', '--no-ext-diff', mode.base])), ...untracked]
+  }
+  breaks.push(...sensitiveBreaks(readTracked(SENSITIVE), { all: Boolean(mode.all), tracked, added, changed, body: process.env.PR_BODY ?? '' }))
   return breaks
 }
 
-const TITLES = { 'no-em-dash': 'No em dash', 'no-dependencies': 'No dependencies in server/ or engine/', 'import-ts': 'Relative imports end in .ts' }
+const TITLES = {
+  'no-em-dash': 'No em dash',
+  'no-dependencies': 'No dependencies in server/ or engine/',
+  'import-ts': 'Relative imports end in .ts',
+  'sensitive-paths': 'Sensitive paths are placed, and changes to them proved',
+}
 
 export function summarize(breaks, scope) {
   const out = [`### House rules: ${breaks.length ? `${breaks.length} break${breaks.length === 1 ? '' : 's'}` : 'all held'}`, '', `Checked ${scope}.`, '']

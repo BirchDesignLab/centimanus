@@ -166,3 +166,9 @@ test('mutants compares a push with the commit before it, and runs the check when
   assert.match(run.run, /\$\{\{ steps\.base\.outputs\.args \}\}/)
   assert.ok(steps.indexOf(decide) < steps.indexOf(run))
 })
+
+test('the rules job reads the pull request body from an env var, never from the script text', () => {
+  const rules = doc.jobs.rules
+  assert.equal(rules.env.PR_BODY, '${{ github.event.pull_request.body }}')
+  for (const s of rules.steps) assert.ok(!/github\.event\.pull_request\.body/.test(s.run ?? ''), 'the body must not be interpolated into a script')
+})

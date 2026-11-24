@@ -11,11 +11,16 @@ CI runs on Windows with Node 24, one job per check, side by side. The job named 
 - Tests on a short-named TEMP: `npm run test:short-temp`, the suite again with TEMP on an 8.3 name, as the runner has it.
 - Build: `npm run build`, the interface into `web/dist`.
 - House rules: `node scripts/ci/rules.mjs`. No em dash in what a pull request adds, no dependencies in `server/` or `engine/`, relative imports there end in `.ts`.
+- House rules also read `scripts/ci/sensitive.json`: see "Sensitive paths" below.
 - Mutants: `npm run mutants`, run only when the pull request changes `server/src/reduce.ts`. It breaks the reducer one rule at a time, and every break must fail a test.
 
 `npm run ci` runs the same checks here, in that order, and stops at the first failure. Each check logs to `ci-results/` (not committed) and a check that outlasts its time is ended, never left hanging. A failed job keeps `ci-results/` as an artifact for 7 days.
 
 CI uses `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` at v7 (they run on Node 24); Dependabot proposes updates weekly.
+
+## Sensitive paths
+
+`scripts/ci/sensitive.json` lists the areas where review goes deep and every fix is proved by a test that failed first (money, where runs write, the hook address, a run's record, hangs and flakes). Each area has `files` and `proofs`. The house rules check three things: a new file under a watched path is placed in an area or in `notSensitive`; no glob in the file matches nothing; and a pull request that changes a file of an area also changes one of that area's proof tests. If a change needs no proof test, say so in the pull request body, one line per area: `No proof test for S2: <reason>`. Editing the body reruns the check.
 
 ## Rules that hold everywhere
 
