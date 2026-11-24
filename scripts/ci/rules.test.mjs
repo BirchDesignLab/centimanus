@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addedLines, blankComments, dependencyBreaks, emDashBreaks, importBreaks, lockBreaks } from './rules.mjs'
+import { addedLines, dependencyBreaks, emDashBreaks, importBreaks, lockBreaks, tokenize } from './rules.mjs'
 
 const DASH = String.fromCodePoint(0x2014)
 
@@ -35,6 +35,17 @@ test('dependencies in a package that takes none are breaks, with the line', () =
   assert.deepEqual(dependencyBreaks('package.json', '{"devDependencies":{"typescript":"1"},"dependencies":{}}', 'root'), [])
 })
 
+test('peer and optional dependencies are breaks too, in the root package as in the others; dev tools are not', () => {
+  for (const key of ['peerDependencies', 'optionalDependencies']) {
+    for (const [file, who] of [['package.json', 'root'], ['server/package.json', 'server/'], ['engine/package.json', 'engine/']]) {
+      const found = dependencyBreaks(file, `{"${key}":{"left-pad":"1"}}`, who)
+      assert.equal(found.length, 1, `${key} in ${file}`)
+      assert.match(found[0]?.message ?? '', new RegExp(key))
+    }
+  }
+  assert.deepEqual(dependencyBreaks('package.json', '{"devDependencies":{"typescript":"1"}}', 'root'), [])
+})
+
 test('server/ and engine/ may not become workspaces, nor appear in the lockfile', () => {
   assert.equal(dependencyBreaks('package.json', '{"workspaces":["web","engine"]}', 'root').length, 1)
   assert.deepEqual(dependencyBreaks('package.json', '{"workspaces":["web"]}', 'root'), [])
@@ -65,5 +76,40 @@ test('a relative import without .ts is a break, in every form', () => {
 test('a comment or a url that looks like an import is not one', () => {
   const src = ["// import x from './nope'", "/* import y from './nope' */", "const u = 'http://example.test/a'", "import ok from './ok.ts'"].join('\n')
   assert.deepEqual(importBreaks('server/src/x.ts', src), [])
-  assert.equal(blankComments('a\n// b\nc').split('\n').length, 3)
+  assert.deepEqual(tokenize('a\n// b\n/* c\n d */ e').map((t) => t.value), ['a', 'e'])
 })
+
+test('an import written inside a string or a template is text, not code', () => {
+  const src = [
+    `const a = "import './sample'"`,
+    String.raw`const b = 'import x from \'./nope\''`,
+    'const c = `import("./nope")`',
+    'const d = `line one',
+    "import './nope'",
+    'line three`',
+    String.raw`const e = /import '.\/nope'/.test(s)`,
+    `const f = ["export * from './nope'"]`,
+  ].join('\n')
+  assert.deepEqual(importBreaks('server/test/x.ts', src), [])
+})
+
+test('a dynamic import is caught with any literal kind: single, double, backtick, and a template with a substitution', () => {
+  const src = [
+    "const a = await import('./a')",
+    'const b = await import("./b")',
+    'const c = await import(`./c`)',
+    'const d = await import(`./d/${name}`)',
+    'const ok1 = await import(`./ok1.ts`)',
+    'const ok2 = await import(`./${name}.ts`)',
+    "const ok3 = await import('./ok3.ts', { with: {} })",
+    "const bad = await import('./e', { with: {} })",
+    'const prop = obj.import("./nope")',
+  ].join('\n')
+  assert.deepEqual(importBreaks('server/src/x.ts', src).map((b) => b.line), [1, 2, 3, 4, 8])
+})
+
+test('code after a string, a template or a regex is still read as code', () => {
+  const src = ['const s = "a" + `b${1 + 2}c`; const r = /\'|"/g', "import x from './after'", 'const t = `${await import("./inside")}`'].join('\n')
+  assert.deepEqual(importBreaks('server/src/x.ts', src).map((b) => b.line), [2, 3])
+})
+

@@ -83,7 +83,7 @@ export function dependencyBreaks(file, text, who) {
     return i < 0 ? 1 : text.slice(0, i).split('\n').length
   }
   const found = []
-  for (const key of ['dependencies', 'optionalDependencies']) {
+  for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
     const names = Object.keys(pkg[key] ?? {})
     if (names.length) found.push({ rule: 'no-dependencies', file, line: lineOf(key), message: `${who} takes no ${key}, found: ${names.join(', ')}. Use what Node 24 ships.` })
   }
@@ -109,32 +109,137 @@ export function lockBreaks(file, text) {
   return found
 }
 
-/** The source with comments blanked out, newlines kept, so a line number still points true. */
-export function blankComments(src) {
-  const blank = (m) => m.replace(/[^\n]/g, ' ')
-  return src.replace(/\/\*[\s\S]*?\*\/|(?<![:\\'"`\w])\/\/[^\n]*/g, blank)
-}
+// After these words a `/` starts a regular expression; after any other word, a number or a closing
+// bracket it divides.
+const REGEX_AFTER = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'])
 
-/** Relative imports and re-exports that do not end in `.ts`. */
-export function importBreaks(file, src) {
-  const text = blankComments(src)
-  const found = []
-  const seen = new Set()
-  const patterns = [
-    /\b(?:import|export)\b[\w\s{},*$]*?\bfrom\s*(['"])(\.\.?(?:\/[^'"\n]*)?)\1/g,
-    /\bimport\s*(['"])(\.\.?(?:\/[^'"\n]*)?)\1/g,
-    /\bimport\s*\(\s*(['"])(\.\.?(?:\/[^'"\n]*)?)\1\s*\)/g,
-  ]
-  for (const re of patterns) {
-    for (const m of text.matchAll(re)) {
-      const spec = m[2]
-      if (spec.endsWith('.ts')) continue
-      const at = m.index + m[0].lastIndexOf(spec)
-      if (seen.has(at)) continue
-      seen.add(at)
-      found.push({ rule: 'import-ts', file, line: text.slice(0, at).split('\n').length, message: `Relative import '${spec}' must end in .ts: Node runs the TypeScript directly and adds no extension.` })
+/**
+ * Splits TypeScript or JavaScript source into tokens: { type, value, at } with type word, number,
+ * punct, string, template or regex. A comment makes no token. A string or template keeps its text
+ * in `value` (a template shows each `${}` as is, and the tokens inside it follow it), so what is
+ * written inside a string is never read as code. Enough of the language for the import rule, not a
+ * parser: a `/` is told from a regex by the token before it.
+ */
+export function tokenize(src) {
+  const tokens = []
+  const n = src.length
+  let i = 0
+  const regexAllowed = () => {
+    const prev = tokens[tokens.length - 1]
+    if (!prev) return true
+    if (prev.type === 'punct') return !')]}'.includes(prev.value)
+    if (prev.type === 'word') return REGEX_AFTER.has(prev.value)
+    return false
+  }
+  const template = () => {
+    const tok = { type: 'template', value: '', at: i }
+    tokens.push(tok)
+    i += 1
+    while (i < n && src[i] !== '`') {
+      if (src[i] === '\\') {
+        tok.value += src.slice(i, i + 2)
+        i += 2
+      } else if (src[i] === '$' && src[i + 1] === '{') {
+        tok.value += '${}'
+        i += 2
+        scan(true)
+      } else tok.value += src[i++]
+    }
+    i += 1
+  }
+  // Scans to the end of the source, or, inside a `${`, to its closing brace.
+  function scan(inSubstitution) {
+    let depth = 0
+    while (i < n) {
+      const c = src[i] ?? ''
+      if (/\s/.test(c)) i += 1
+      else if (c === '/' && src[i + 1] === '/') {
+        while (i < n && src[i] !== '\n') i += 1
+      } else if (c === '/' && src[i + 1] === '*') {
+        const end = src.indexOf('*/', i + 2)
+        i = end < 0 ? n : end + 2
+      } else if (c === '"' || c === "'") {
+        const tok = { type: 'string', value: '', at: i }
+        i += 1
+        while (i < n && src[i] !== c && src[i] !== '\n') {
+          if (src[i] === '\\') {
+            tok.value += src.slice(i, i + 2)
+            i += 2
+          } else tok.value += src[i++]
+        }
+        i += 1
+        tokens.push(tok)
+      } else if (c === '`') template()
+      else if (c === '/' && regexAllowed()) {
+        const at = i
+        let inClass = false
+        i += 1
+        while (i < n && src[i] !== '\n' && (inClass || src[i] !== '/')) {
+          if (src[i] === '\\') i += 1
+          else if (src[i] === '[') inClass = true
+          else if (src[i] === ']') inClass = false
+          i += 1
+        }
+        i += 1
+        while (i < n && /[a-z]/i.test(src[i] ?? '')) i += 1
+        tokens.push({ type: 'regex', value: '', at })
+      } else if (/[\p{L}_$]/u.test(c)) {
+        const at = i
+        while (i < n && /[\p{L}\p{N}_$]/u.test(src[i] ?? '')) i += 1
+        tokens.push({ type: 'word', value: src.slice(at, i), at })
+      } else if (/[0-9]/.test(c)) {
+        const at = i
+        while (i < n && /[\w.]/.test(src[i] ?? '')) i += 1
+        tokens.push({ type: 'number', value: src.slice(at, i), at })
+      } else {
+        if (inSubstitution && c === '}') {
+          if (depth === 0) {
+            i += 1
+            return
+          }
+          depth -= 1
+        } else if (inSubstitution && c === '{') depth += 1
+        tokens.push({ type: 'punct', value: c, at: i })
+        i += 1
+      }
     }
   }
+  scan(false)
+  return tokens
+}
+
+/** Relative imports and re-exports that do not end in `.ts`. Strings and comments are not code. */
+export function importBreaks(file, src) {
+  const tokens = tokenize(src)
+  const found = []
+  const seen = new Set()
+  const isSpec = (t) => t !== undefined && (t.type === 'string' || t.type === 'template')
+  const relative = (spec) => spec === '.' || spec === '..' || spec.startsWith('./') || spec.startsWith('../')
+  const note = (t) => {
+    if (!relative(t.value) || t.value.endsWith('.ts') || seen.has(t.at)) return
+    seen.add(t.at)
+    const line = src.slice(0, t.at).split('\n').length
+    found.push({ rule: 'import-ts', file, line, message: `Relative import '${t.value}' must end in .ts: Node runs the TypeScript directly and adds no extension.` })
+  }
+  tokens.forEach((t, k) => {
+    if (t.type !== 'word' || (t.value !== 'import' && t.value !== 'export')) return
+    const before = tokens[k - 1]
+    if (before?.type === 'punct' && before.value === '.') return // a property named import
+    const next = tokens[k + 1]
+    if (t.value === 'import' && isSpec(next)) return note(next) // import './x'
+    if (t.value === 'import' && next?.type === 'punct' && next.value === '(') {
+      const arg = tokens[k + 2] // import('./x'), with any literal kind
+      if (isSpec(arg)) note(arg)
+      return
+    }
+    // import a, { b as c } from './x'   export * from './x'   export { y } from './x'
+    for (let j = k + 1; j < tokens.length; j++) {
+      const u = tokens[j]
+      if (u?.type === 'word') {
+        if (u.value === 'from' && isSpec(tokens[j + 1])) return note(tokens[j + 1])
+      } else if (!(u?.type === 'punct' && '{},*'.includes(u.value))) return
+    }
+  })
   return found.sort((a, b) => a.line - b.line)
 }
 
