@@ -14,26 +14,32 @@ import { repo, sh, tmp } from './helpers.ts'
 
 type Names = { long: string; short: string }
 
-// A folder by both its names, the long one as the disk keeps it, or the reason there is no short
-// one (a string, for a loud skip). A failed or empty probe is a reason, never a pass. Only an
-// ancestor need have an 8.3 alias (RUNNER~1 is one), so the whole candidate is compared with the
-// native long path, and both must reach the same folder. The tests' own folders may be named
-// either way, so both are worked out here.
+// A folder by both its names, the long one as the disk keeps it. A probe that fails, times out,
+// prints nothing or reaches another folder throws: the test fails. Only a verified absence of short
+// names (the probe worked and the short spelling is the long one) is a string, the reason for a
+// skip, and under ONETOOL_REQUIRE_SHORT_NAMES=1 (the short-TEMP job sets it) even that throws.
+// Only an ancestor need have an 8.3 alias (RUNNER~1 is one), so the whole candidate is compared
+// with the native long path, and both must reach the same folder. The tests' own folders may be
+// named either way, so both are worked out here.
 function bothNames(dir: string): Names | string {
   const long = fs.realpathSync.native(dir)
-  const out = spawnSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${long}") do @echo %~sI"`], { windowsVerbatimArguments: true, encoding: 'utf8', timeout: 10_000 })
-  if (out.error) return `the short-name probe failed to run: ${out.error.message}`
-  if (out.status !== 0) return `the short-name probe exited with status ${out.status}: ${(out.stderr ?? '').trim()}`
+  const out = spawnSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${long}") do @echo %~sI"`], { windowsVerbatimArguments: true, encoding: 'utf8', timeout: 30_000 })
+  if (out.error) throw new Error(`the short-name probe failed to run: ${out.error.message}`)
+  if (out.status !== 0) throw new Error(`the short-name probe exited with status ${out.status}: ${(out.stderr ?? '').trim()}`)
   const short = (out.stdout ?? '').trim()
-  if (!short) return 'the short-name probe printed nothing'
+  if (!short) throw new Error('the short-name probe printed nothing')
   let reached: string
   try {
     reached = fs.realpathSync.native(short)
   } catch (e) {
-    return `the short name ${short} does not resolve: ${(e as Error).message}`
+    throw new Error(`the short name ${short} does not resolve: ${(e as Error).message}`)
   }
-  if (reached.toLowerCase() !== long.toLowerCase()) return `the short name ${short} reaches ${reached}, not ${long}`
-  if (short.toLowerCase() === long.toLowerCase()) return 'this disk keeps no short names'
+  if (reached.toLowerCase() !== long.toLowerCase()) throw new Error(`the short name ${short} reaches ${reached}, not ${long}`)
+  if (short.toLowerCase() === long.toLowerCase()) {
+    const none = `this disk keeps no short name for ${long}`
+    if (process.env.ONETOOL_REQUIRE_SHORT_NAMES === '1') throw new Error(`${none}, and this run requires one`)
+    return none
+  }
   return { long, short }
 }
 
