@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { dataDir, hookUrl, port, ROOT, token } from './config.ts'
 import { DesktopIndex } from './desktop.ts'
+import { createEngineRuns } from './engine-runs.ts'
 import { createApp } from './http.ts'
 import { Store } from './store.ts'
 
@@ -11,7 +12,9 @@ const store = new Store(path.join(dataDir(), 'journal.db'))
 const desktop = new DesktopIndex()
 desktop.refresh()
 
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), log: (line) => console.error(line) })
+// The engine's runs are read from their own folders: at start, on a post, and every 15 seconds.
+const engine = createEngineRuns({ store, dir: dataDir(), onChange: () => app.notify() })
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), log: (line) => console.error(line), engine })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)
@@ -26,6 +29,8 @@ app.server.listen(port(), '127.0.0.1', () => {
   console.log(`journal  ${path.join(dataDir(), 'journal.db')} (${events} events, ${sessions} sessions)`)
   console.log(`desktop  ${desktop.known ? 'session records found: titles, links and "seen" are on' : 'no session records found: running on hooks alone'}`)
   console.log(`hooks    ${hookUrl(secret).replace(secret, '<token>')}   (npm run hooks -- status)`)
+  // After the page can be told: a run that finished while the inbox was off is read now.
+  engine.start()
 })
 
 const stop = (): void => {

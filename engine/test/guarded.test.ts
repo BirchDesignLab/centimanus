@@ -2,11 +2,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { findLock, lockFile, readLock } from '../src/checkout.ts'
 import type { Lock } from '../src/checkout.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import { runsDir } from '../src/paths.ts'
+import { lookNow, spaced } from '../src/post.ts'
 import type { Guard } from '../src/preflight.ts'
 import { run } from '../src/runtime.ts'
 import type { RunEnd, RunSpec } from '../src/runtime.ts'
@@ -148,7 +151,7 @@ test('a checked run: preflight comes before the first reservation, the checkout 
   // While it ran: the lock names this run and process, and the inbox has been told where the run is.
   const lock = during as unknown as Lock
   assert.deepEqual([lock.runId, lock.pid, path.resolve(lock.repo)], ['en_g1', process.pid, path.resolve(r.dir)])
-  assert.deepEqual(registered, { runId: 'en_g1', runDir: r.runDir, repo: lock.repo })
+  assert.deepEqual(registered, { runId: 'en_g1', runDir: r.runDir, repo: lock.repo, lock: lockFile(r.data, r.dir) })
   // After: the checkout is free, and the run is still known.
   assert.equal(findLock(r.data, 'en_g1'), null)
   assert.ok(fs.existsSync(path.join(runsDir(r.data), 'en_g1.json')))
@@ -247,4 +250,88 @@ test("at the run's end the files its commits added are listed, with marks", asyn
     { path: 'sandbox/engine/run1/kit/task-1-report.md', mark: 'work' },
     { path: 'scripts/probe.mjs', mark: 'scripts' },
   ])
+})
+
+// ---------- telling the inbox to look ----------
+test('a checked run asks the inbox to look: only after it is registered, and at once when it ends', async () => {
+  const r = repo()
+  const posts: Array<{ id: string; registered: boolean; ended: boolean }> = []
+  const got = await guarded(r, 'labels.js', () => ({ output: 'ok', afterMs: 5 }), { args: { ...r.args, labels: ['a', 'b'] } }, {
+    post: (id) => posts.push({ id, registered: fs.existsSync(path.join(runsDir(r.data), 'en_g1.json')), ended: read(r.runDir).some((l) => l.type === 'run_end') }),
+  })
+  assert.equal(got.end.how, 'returned')
+  assert.ok(posts.length >= 2, 'a burst of lines is one post, not one a line')
+  assert.ok(posts.length < got.lines.length)
+  assert.ok(posts.every((p) => p.id === 'en_g1' && p.registered))
+  assert.equal(posts.at(-1)?.ended, true, 'the last post comes after the last line is on disk')
+})
+
+test('a run that fails preflight posts nothing: the inbox was never told of it', async () => {
+  const r = repo()
+  fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
+  let posts = 0
+  await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: [] } }, { post: () => (posts += 1) })
+  assert.equal(posts, 0)
+})
+
+test('the post carries the run id and nothing else, to the address with the inbox token', async () => {
+  const data = tmp('engine-data-')
+  assert.equal(lookNow(data, 1), null, 'no token: the inbox has never run here, and nothing is posted')
+  fs.writeFileSync(path.join(data, 'token'), 'a-token-of-at-least-24-characters\n')
+  const seen: Array<{ method?: string; url?: string; body: string }> = []
+  const server = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => (body += c))
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, body })
+      res.writeHead(200).end()
+    })
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  try {
+    const post = lookNow(data, (server.address() as AddressInfo).port)
+    assert.ok(post)
+    post('en_abc123')
+    await new Promise((done) => setTimeout(done, 200))
+    assert.deepEqual(seen, [{ method: 'POST', url: '/engine/a-token-of-at-least-24-characters', body: '{"runId":"en_abc123"}' }])
+  } finally {
+    await new Promise((done) => server.close(done))
+  }
+})
+
+test('with no inbox listening the post is lost and nothing breaks', async () => {
+  const data = tmp('engine-data-')
+  fs.writeFileSync(path.join(data, 'token'), 'a-token-of-at-least-24-characters\n')
+  // A port nothing listens on: taken, then let go.
+  const probe = http.createServer()
+  await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done))
+  const port = (probe.address() as AddressInfo).port
+  await new Promise((done) => probe.close(done))
+  const post = lookNow(data, port)
+  assert.ok(post)
+  assert.doesNotThrow(() => post('en_abc123'))
+  await new Promise((done) => setTimeout(done, 100))
+})
+
+test('posts are spaced: the first at once, a burst as one more, the last when asked', async () => {
+  let n = 0
+  const s = spaced(() => (n += 1), 40)
+  s.soon()
+  assert.equal(n, 1)
+  s.soon()
+  s.soon()
+  s.soon()
+  assert.equal(n, 1)
+  await new Promise((done) => setTimeout(done, 80))
+  assert.equal(n, 2)
+  // The gap has passed, so the next goes at once; one asked for inside the gap waits...
+  s.soon()
+  assert.equal(n, 3)
+  s.soon()
+  assert.equal(n, 3)
+  // ...unless a post is made now, which takes its place.
+  s.now()
+  assert.equal(n, 4)
+  await new Promise((done) => setTimeout(done, 80))
+  assert.equal(n, 4, 'a post made now leaves none waiting')
 })

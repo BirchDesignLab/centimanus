@@ -3,6 +3,8 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { StatementSync } from 'node:sqlite'
 import { summarize, trailKind } from './describe.ts'
+import { engineEvent, engineTime } from './engine.ts'
+import type { EngineLine } from './engine.ts'
 import { REDUCER_VERSION, reduce } from './reduce.ts'
 import { clip } from './text.ts'
 import type { HookEvent, JournalEvent, SessionState, TrailCounts, TrailItem, TrailKind, TrailPage } from './types.ts'
@@ -18,11 +20,13 @@ const KEEP_DAYS = 30
 // sessions: each session's state after its last event. A cache: it can always be rebuilt by
 //           replaying events through the reducer, which is what happens when the rules change.
 //
-// The engine's runs will write to the same journal under their own `source`.
+// The engine's runs are journaled here too, under the source `engine`: each line of a run's own
+// journal once, by the run's id and the line's number (the outside id), at the line's own time.
 export class Store {
   private db: DatabaseSync
   private states = new Map<string, SessionState>()
   private insertEvent: StatementSync
+  private insertOutside: StatementSync
   private upsertSession: StatementSync
 
   constructor(file: string) {
@@ -38,7 +42,8 @@ export class Store {
         session_id TEXT NOT NULL,
         event TEXT NOT NULL,
         agent_id TEXT,
-        payload TEXT NOT NULL
+        payload TEXT NOT NULL,
+        outside_id TEXT
       );
       CREATE INDEX IF NOT EXISTS events_by_session ON events (session_id, id);
       CREATE INDEX IF NOT EXISTS events_by_ts ON events (ts);
@@ -49,6 +54,11 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `)
+    // A journal from before the engine has no outside id. The column is added; its rows keep none.
+    const columns = this.db.prepare('PRAGMA table_info(events)').all() as Array<{ name: string }>
+    if (!columns.some((c) => c.name === 'outside_id')) this.db.exec('ALTER TABLE events ADD COLUMN outside_id TEXT')
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS events_by_outside ON events (source, session_id, outside_id) WHERE outside_id IS NOT NULL')
+    this.insertOutside = this.db.prepare('INSERT OR IGNORE INTO events (ts, source, session_id, event, agent_id, payload, outside_id) VALUES (?, ?, ?, ?, NULL, ?, ?)')
     this.insertEvent = this.db.prepare('INSERT INTO events (ts, source, session_id, event, agent_id, payload) VALUES (?, ?, ?, ?, ?, ?)')
     this.upsertSession = this.db.prepare(
       'INSERT INTO sessions (id, state, last_event_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state, last_event_at = excluded.last_event_at',
@@ -66,6 +76,40 @@ export class Store {
     this.states.set(next.id, next)
     this.upsertSession.run(next.id, JSON.stringify(next), next.lastEventAt)
     return next
+  }
+
+  // Journals one line of an engine run's own journal, once, at the line's own time, and returns
+  // the run's new state. Null when the line was already held, or is older than what is kept: a
+  // run that was pruned is not put back.
+  ingestEngine(runId: string, line: EngineLine, now: number = Date.now()): SessionState | null {
+    const at = engineTime(line) ?? now
+    if (at < now - KEEP_DAYS * 86400_000) return null
+    const kept = slim(engineEvent(runId, line))
+    const done = this.insertOutside.run(at, 'engine', runId, kept.hook_event_name, JSON.stringify(kept), String(line.seq))
+    if (Number(done.changes) === 0) return null
+    const next = reduce(this.states.get(runId), kept, at)
+    this.states.set(next.id, next)
+    this.upsertSession.run(next.id, JSON.stringify(next), next.lastEventAt)
+    return next
+  }
+
+  // Several writes as one: they reach the disk together, which is what makes a burst of lines cheap.
+  together<T>(work: () => T): T {
+    this.db.exec('BEGIN')
+    try {
+      const out = work()
+      this.db.exec('COMMIT')
+      return out
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
+  }
+
+  // The highest line number held for an engine run, or 0.
+  engineSeq(runId: string): number {
+    const row = this.db.prepare("SELECT MAX(CAST(outside_id AS INTEGER)) AS n FROM events WHERE source = 'engine' AND session_id = ?").get(runId) as { n: number | null }
+    return row.n ?? 0
   }
 
   all(): SessionState[] {

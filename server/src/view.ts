@@ -1,6 +1,6 @@
 import type { SessionCost } from './cost.ts'
 import { firstLine, projectOf } from './text.ts'
-import type { DesktopInfo, Detail, Group, Inbox, Row, RunSummary, SessionState, TrailCounts, TrailItem } from './types.ts'
+import type { DesktopInfo, Detail, Group, Inbox, Need, Row, RunSummary, SessionState, TrailCounts, TrailItem } from './types.ts'
 
 // A permission request this young may still be answered by the host itself (an allow rule, a
 // click that was already on its way). Claude Code's own "permission_prompt" notice waits about
@@ -16,6 +16,9 @@ export const QUIET_WINDOW_MS = 48 * 3600_000
 // means something was said, by the developer or the session: the desktop app closing ends every
 // open session at once (seen 11-22-26) and says nothing about any of them.
 export const RECENT_WINDOW_MS = 6 * 3600_000
+// An engine run touches its checkout's lock every ten seconds. A run that says it is working
+// whose last touch is this old is not running.
+export const ENGINE_GONE_MS = 60_000
 
 export interface ViewContext {
   now: number
@@ -26,6 +29,11 @@ export interface ViewContext {
   cost?: (transcriptPath: string | null) => SessionCost | null
   // A session's workflow runs, newest first, supplied by the server. Absent: nothing is known.
   runs?: (sessionId: string) => RunSummary[]
+  // When an engine run's owner last touched its checkout's lock, read from the lock's own text.
+  // Null: no lock names that run. Absent: nothing is known, and a run is taken at its word.
+  engineTouch?: (runId: string) => number | null
+  // The session ids that engine runs' seats ran under. buildInbox works it out from the states.
+  claimed?: ReadonlySet<string>
 }
 
 const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'recent', 'quiet']
@@ -42,10 +50,20 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   if (s.forgottenAt) return null
   const d = c.desktop(s.id)
   if (d?.archived) return null
-  const firstClass = d !== null || !c.desktopKnown
+  const run = s.engine
+  // A seat of an engine run that reported through its own hooks is shown under the run, whichever
+  // was heard of first.
+  if (!run && c.claimed?.has(s.id)) return null
+  // A run the engine started is the developer's own, whatever the desktop app knows.
+  const firstClass = run !== null || d !== null || !c.desktopKnown
 
-  let need = s.need
+  let need: Need | null = s.need
   let pending = false
+  // Alive is a fact that can be checked: a run that never said it ended, whose owner has stopped
+  // touching the lock, is not running. It is not taken over, so it needs the developer.
+  const gone = engineGone(s, c)
+  const notRunning = gone !== null
+  if (gone) need = gone
   if (need && need.kind === 'permission' && need.provisional && c.now - need.since < PERMISSION_GRACE_MS) {
     need = null
     pending = true
@@ -61,7 +79,7 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   const snoozed = s.snoozeUntil > c.now
   // Seen: marked here, or the session was on screen in the desktop app after the need arose.
   const seen = need ? need.since <= Math.max(s.seenAt, d?.focusedAt ?? 0) : false
-  const working = !s.ended && (s.status === 'working' || pending)
+  const working = !s.ended && !notRunning && (s.status === 'working' || pending)
 
   // When something was last said in it, by either side. Zero: nothing was, as far as the journal knows.
   const said = Math.max(s.lastPromptAt, s.lastMessageAt)
@@ -81,6 +99,11 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   if (shown) {
     headline = shown.headline
     since = shown.since
+  } else if (run && group === 'working') {
+    // Which task and seat is at work, from the run's own journal.
+    const seats = run.calls.map((k) => k.label).join(', ')
+    headline = seats ? `${run.task !== null ? `Task ${run.task}: ` : ''}${seats} at work` : run.attempts ? `${run.task !== null ? `Task ${run.task}: ` : ''}between seats` : 'Starting'
+    since = s.turnStartedAt || s.firstEventAt
   } else if (group === 'working' || group === 'runs') {
     headline = s.lastPrompt ? firstLine(s.lastPrompt, 160) : ''
     since = s.turnStartedAt || s.firstEventAt
@@ -113,6 +136,7 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
     firstClass,
     link: d?.link ?? null,
     tokens: c.cost?.(s.transcriptPath)?.tokens ?? null,
+    engine: run ? { script: run.script, how: run.how, next: run.next, notRunning, task: run.task, seats: run.calls.map((k) => k.label), attempts: run.attempts, cap: run.cap } : null,
   }
 }
 
@@ -127,9 +151,38 @@ function compare(a: Row, b: Row): number {
   return b.lastEventAt - a.lastEventAt
 }
 
-export function buildInbox(states: Iterable<SessionState>, c: ViewContext, revision: number): Inbox {
+// The need an engine run raises when it never said it ended and its owner has stopped touching
+// the checkout's lock, or null. With no lock that names the run, its own last line stands in for
+// the touch. With nothing known of locks at all, a run is taken at its word.
+export function engineGone(s: SessionState, c: ViewContext): Need | null {
+  const run = s.engine
+  if (!run || s.ended || !c.engineTouch) return null
+  const last = c.engineTouch(s.id) ?? s.lastEventAt
+  if (c.now - last < ENGINE_GONE_MS) return null
+  const started = run.calls.filter((k) => k.started).map((k) => k.label)
+  const reserved = run.calls.filter((k) => !k.started).map((k) => k.label)
+  const detail = [
+    'The engine stopped without ending this run. It is not taken over or resumed.',
+    started.length ? `Started and never ended, so it or a command it started may still be running: ${started.join(', ')}.` : '',
+    reserved.length ? `Reserved and never started, so it may have run: ${reserved.join(', ')}.` : '',
+    `To see what it left and give the checkout back: npm run engine -- clear ${s.id}`,
+  ].filter(Boolean).join('\n')
+  return { kind: 'failure', since: last + ENGINE_GONE_MS, headline: 'Not running: the engine stopped without ending this run', detail, agent: null }
+}
+
+// Every session id that an engine run's seats ran under. The reducer sees one session at a time,
+// so which hook sessions belong to a run is worked out here, over all of them.
+export function claimedBy(states: Iterable<SessionState>): Set<string> {
+  const out = new Set<string>()
+  for (const s of states) for (const id of s.engine?.sessions ?? []) out.add(id)
+  return out
+}
+
+export function buildInbox(states: Iterable<SessionState>, given: ViewContext, revision: number): Inbox {
+  const all = [...states]
+  const c: ViewContext = { ...given, claimed: given.claimed ?? claimedBy(all) }
   const rows: Row[] = []
-  for (const s of states) {
+  for (const s of all) {
     const row = toRow(s, c)
     if (row) rows.push(row)
   }
@@ -143,12 +196,12 @@ export function buildInbox(states: Iterable<SessionState>, c: ViewContext, revis
 }
 
 export function buildDetail(s: SessionState, c: ViewContext, trail: TrailItem[], trailCounts: TrailCounts = { you: 0, turn: 0, need: 0, agent: 0, tool: 0 }): Detail | null {
-  // A forgotten or aged-out session can still be opened by its address.
-  const row = toRow(s, c) ?? toRow({ ...s, forgottenAt: 0, lastEventAt: c.now }, { ...c, desktopKnown: false })
+  // A forgotten or aged-out session, or a run's own seat, can still be opened by its address.
+  const row = toRow(s, c) ?? toRow({ ...s, forgottenAt: 0, lastEventAt: c.now }, { ...c, desktopKnown: false, claimed: undefined })
   if (!row) return null
   return {
     row,
-    need: row.group === 'needs' || row.group === 'move' || row.kind ? s.need : null,
+    need: engineGone(s, c) ?? (row.group === 'needs' || row.group === 'move' || row.kind ? s.need : null),
     lastPrompt: s.lastPrompt,
     lastPromptAt: s.lastPromptAt,
     lastMessage: s.lastMessage,

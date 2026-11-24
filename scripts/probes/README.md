@@ -226,3 +226,13 @@ Slice 0, probes 1, 5 and 6. Seats: Claude on Haiku with no effort level, Codex o
 - **Two resumes at once: Codex refuses the second, Claude takes both.** Codex: "thread-store conflict: thread ... already has an active writer", exit 1, in under a second, and the other went through. Claude ran both to the end under the one id, with no refusal and no warning. What the session's transcript holds afterwards was not looked at.
 
 After all of it Codex's weekly figure still read 78 percent.
+
+## engine-inbox.mjs, 11-24-26
+
+An engine run seen through a real inbox with nothing paid. The engine's runtime runs in a process of its own (`engine-inbox-child.mjs`) over a seat that starts nothing; the inbox is on a spare port with its own data folder under `sandbox/engine-inbox/`. No vendor's CLI, never 7717 or 7718, never `data/`.
+
+- **Inbox up.** The row was "builder at work" 383 ms after the run began, "checker at work" at 881 ms, ended at 1,628 ms: each within one post of the line that said so. A script with no reader ended as "The script returned", under recent.
+- **Inbox off.** The run was made with nothing listening; its posts were lost and the run was not held up. The inbox, started 1.5 s after the run's last line, had the row at once, with the first and last times of the journal itself.
+- **The engine killed** (its process ended by the probe with a seat at work). The row said "Not running: the engine stopped without ending this run" 59 s after the kill, with the seat named as one that may still be running. A second run on that checkout stopped at precondition: held by a run that is not running, not taken over. `clear` listed the open call and ended nothing; `clear --release` released; the next run went through.
+- **Hook answer time with a run being read.** 200 hook posts, each beside a post to read a run whose journal had just grown by 100 lines of 1.5 KB (20,001 lines, 32 MB): median 6.6 ms, 95th 24 ms, worst 26.5 ms, and the inbox held every line. The first build parsed the whole journal on every look and gave a median of 76 ms; the read now costs what is new, in one write to the journal, at most 500 lines a turn.
+- Not shown: a real seat, a real vendor's process left behind, the page, the real data folder. The "seat" is a promise that never resolves, so nothing was actually left running.

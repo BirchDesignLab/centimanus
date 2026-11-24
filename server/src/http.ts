@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createCost } from './cost.ts'
 import type { DesktopIndex } from './desktop.ts'
 import { digest } from './digest.ts'
+import type { EngineRuns } from './engine-runs.ts'
 import { PRICES } from './prices.ts'
 import { transcripts } from './reads.ts'
 import type { Reads } from './reads.ts'
@@ -27,6 +28,8 @@ export interface AppOptions {
   reads?: Reads
   // A session's workflow runs: read from their folders through that queue unless given.
   runs?: RunsSource
+  // The engine's runs, read from their own folders. Absent: none are read.
+  engine?: EngineRuns
 }
 
 export interface App {
@@ -38,6 +41,8 @@ export interface App {
 
 const MAX_HOOK_BYTES = 8 * 1024 * 1024
 const MAX_API_BYTES = 64 * 1024
+// A post from the engine carries a run id and nothing else.
+const MAX_ENGINE_BYTES = 1024
 // A session opens on its newest few events worth reading first. Everything else is a page away.
 const TRAIL_KINDS = ['you', 'turn', 'need', 'agent', 'tool'] as const
 const TRAIL_KEY: readonly TrailKind[] = ['you', 'turn', 'need']
@@ -102,7 +107,8 @@ export function createApp(o: AppOptions): App {
   })
 
   const cost = createCost(PRICES, reads)
-  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id) })
+  const engine = o.engine
+  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id), engineTouch: engine ? (id) => engine.touch(id) : undefined })
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
@@ -157,6 +163,7 @@ export function createApp(o: AppOptions): App {
     const p = url.pathname
     if (!hostOk(req.headers.host)) return json(res, 403, { error: 'this address is not served' })
     if (p.startsWith('/hook/')) return hook(req, res, p.slice('/hook/'.length))
+    if (p.startsWith('/engine/')) return look(req, res, p.slice('/engine/'.length))
     if (p.startsWith('/api/')) {
       if (!sameSite(req)) return json(res, 403, { error: 'cross-site requests are refused' })
       return api(req, res, p)
@@ -180,7 +187,8 @@ export function createApp(o: AppOptions): App {
     } catch {
       e = null
     }
-    if (!e || typeof e !== 'object' || typeof e.session_id !== 'string' || !e.session_id || typeof e.hook_event_name !== 'string' || e.hook_event_name.startsWith('Inbox.')) {
+    // The inbox's own marks and an engine run's lines are journaled by the inbox alone, never from a post here.
+    if (!e || typeof e !== 'object' || typeof e.session_id !== 'string' || !e.session_id || typeof e.hook_event_name !== 'string' || e.hook_event_name.startsWith('Inbox.') || e.hook_event_name.startsWith('Engine.')) {
       dropped += 1
       return
     }
@@ -190,6 +198,29 @@ export function createApp(o: AppOptions): App {
     if (e.hook_event_name === 'Stop') {
       notifyLater(QUEUED_GRACE_MS + 100)
       notifyLater(HEADLESS_GRACE_MS + 100)
+    }
+  }
+
+  // Where the engine says "look now". The post carries a run id and nothing else, and the answer
+  // is an empty 200 whatever arrives: the engine never waits on it and learns nothing from it.
+  // The id is looked up among the runs registered in the inbox's own folder, as listed; nothing
+  // from the address or the body is joined to a path. A post that is lost costs one period.
+  async function look(req: http.IncomingMessage, res: http.ServerResponse, given: string): Promise<void> {
+    const ok = req.method === 'POST' && tokenOk(given)
+    const body = await readBody(req, MAX_ENGINE_BYTES)
+    res.writeHead(200, { 'content-length': '0' }).end()
+    if (!ok || body === null || !engine) return
+    let id: unknown
+    try {
+      id = (JSON.parse(body) as { runId?: unknown }).runId
+    } catch {
+      return
+    }
+    if (typeof id !== 'string') return
+    try {
+      engine.look(id)
+    } catch (err) {
+      log(`error reading run: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

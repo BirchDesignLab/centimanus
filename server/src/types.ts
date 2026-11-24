@@ -49,6 +49,36 @@ export interface Need {
 
 export type Status = 'working' | 'waiting' | 'idle'
 
+// A paid call of an engine run that was reserved and has not ended.
+export interface EngineCall {
+  id: string // the call's key and attempt
+  label: string
+  seat: string
+  // The process was started. False: it was only reserved, and may have run.
+  started: boolean
+}
+
+// What an engine run's own journal has said so far. Present only on a run the engine started.
+export interface EngineRun {
+  script: string | null // the script's file name
+  repo: string | null
+  cap: number | null
+  attempts: number // paid attempts reserved
+  // How the run ended, in the engine's word, or null while it has not.
+  how: 'returned' | 'threw' | 'precondition' | 'capped' | 'interrupted' | null
+  // What a reader that knew the script made of its result, and what to do next. Null: no reader
+  // knew it, and the script only "returned".
+  what: 'complete' | 'parked' | 'stopped' | null
+  next: 'nothing' | 'answer' | 'rule' | 'new-wave' | 'fresh-review' | null
+  stopPoint: string | null
+  stoppedTask: string | null
+  // The task at work, when the script's args name one.
+  task: string | null
+  calls: EngineCall[]
+  // The session ids the run's seats ran under. A hook session with one of these ids is the run's.
+  sessions: string[]
+}
+
 export interface SessionState {
   id: string
   cwd: string | null
@@ -78,6 +108,8 @@ export interface SessionState {
   backgroundIds: string[]
   ended: boolean
   endReason: string | null
+  // Set when the session is a run the engine started, from its event names.
+  engine: EngineRun | null
 }
 
 // What the desktop app's own session record adds: a title, a link back, and when it was last on screen.
@@ -118,6 +150,22 @@ export interface Row {
   link: string | null
   // Tokens over the session's transcripts, or null when none could be read.
   tokens: number | null
+  // Set when the row is a run the engine started.
+  engine: RowEngine | null
+}
+
+export interface RowEngine {
+  script: string | null
+  // How it ended, or null while it has not.
+  how: EngineRun['how']
+  next: EngineRun['next']
+  // Its owner stopped touching the checkout's lock and the run never said it ended.
+  notRunning: boolean
+  task: string | null
+  // The seats at work now, by label.
+  seats: string[]
+  attempts: number
+  cap: number | null
 }
 
 export interface Inbox {

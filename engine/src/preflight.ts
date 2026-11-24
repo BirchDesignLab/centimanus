@@ -17,6 +17,8 @@ export type Guard = {
   data: string // the inbox's data folder
   cli: (seat: string) => string | null // the seat's program, or null when it is not found
   codexLimits: () => Limits | null
+  // Tells the inbox to look at the run now. Absent: the inbox finds the run by its own loop.
+  post?: (runId: string) => void
   now?: () => number
   lives?: (pid: number) => boolean
 }

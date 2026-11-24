@@ -1,9 +1,9 @@
 import { backgroundTasks, describePlan, describeQuestion, describeTool, isWake, wakeEnded } from './describe.ts'
 import { clip, firstLine, lastLine } from './text.ts'
-import type { HookEvent, Need, NeedKind, SessionState } from './types.ts'
+import type { EngineRun, HookEvent, Need, NeedKind, SessionState } from './types.ts'
 
 // Bump when the rules below change: the store then replays its journal through them.
-export const REDUCER_VERSION = 4
+export const REDUCER_VERSION = 5
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -35,6 +35,7 @@ export function fresh(id: string, at: number): SessionState {
     backgroundIds: [],
     ended: false,
     endReason: null,
+    engine: null,
   }
 }
 
@@ -51,6 +52,9 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
   if (name === 'Inbox.Unseen') return { ...s, seenAt: 0 }
   if (name === 'Inbox.Snooze') return { ...s, snoozeUntil: typeof e.until === 'number' ? e.until : 0 }
   if (name === 'Inbox.Forget') return { ...s, forgottenAt: at }
+
+  // A line of an engine run's own journal. The run is one session, and its rules are its own.
+  if (name.startsWith('Engine.')) return engine(s, e, at)
 
   // The desktop app's own helper. A few seconds after each turn it guesses the next prompt, and
   // that reports as a SubagentStop with an empty agent_type and no SubagentStart before it. It is
@@ -257,4 +261,128 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
   }
 
   return s
+}
+
+// ---------- a run the engine started ----------
+//
+// The events are the lines of the run's own journal (the engine's shapes: engine/src/journal.ts
+// and the plan's table), journaled under names that begin `Engine.`. A run is one row: it is at
+// work from its start to its end, and its end says how it ended and, when a reader knew the
+// script, what that means and what to do next. Nothing here is taken from an agent's words.
+
+const freshRun = (): EngineRun => ({ script: null, repo: null, cap: null, attempts: 0, how: null, what: null, next: null, stopPoint: null, stoppedTask: null, task: null, calls: [], sessions: [] })
+const label = (v: unknown): string | null => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : null)
+const bag = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {})
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+// What the developer does about a result that is not simply done.
+const NEXT: Record<string, string> = {
+  answer: 'Answer it: run again with the same args and every answer so far, this one added.',
+  rule: 'Rule on what is parked.',
+  'new-wave': 'Start a new wave from the returned head and the carried lines.',
+  'fresh-review': 'Run a fresh review.',
+}
+
+function engine(prev: SessionState, e: HookEvent, at: number): SessionState {
+  const s = prev
+  const run: EngineRun = s.engine ? { ...s.engine, calls: s.engine.calls.map((c) => ({ ...c })), sessions: [...s.engine.sessions] } : freshRun()
+  s.engine = run
+  s.lastEventAt = at
+  s.lastEvent = e.hook_event_name
+  s.events += 1
+  s.forgottenAt = 0
+  const id = `${text(e.key)}#${typeof e.attempt === 'number' ? e.attempt : 1}`
+
+  switch (e.hook_event_name.slice('Engine.'.length)) {
+    case 'run_start': {
+      const script = text(e.script).split(/[\\/]/).pop() ?? ''
+      run.script = script || null
+      run.cap = typeof e.cap === 'number' ? e.cap : null
+      if (text(e.cwd)) s.cwd = text(e.cwd)
+      s.title = script || 'An engine run'
+      s.status = 'working'
+      s.ended = false
+      s.turnStartedAt = at
+      break
+    }
+
+    case 'preflight_ok':
+      run.repo = text(e.repo) || null
+      break
+
+    // What stopped it before it started is kept for the end to say.
+    case 'preflight_failed':
+      s.lastMessage = (Array.isArray(e.reasons) ? e.reasons : []).filter((r): r is string => typeof r === 'string').slice(0, 20).join('\n') || null
+      break
+
+    // The task at work is the one a workflow's args name, from its start to its end.
+    case 'workflow_start':
+      if (label(e.task) !== null) run.task = label(e.task)
+      break
+    case 'workflow_end':
+      if (label(e.task) !== null && label(e.task) === run.task) run.task = null
+      break
+
+    // A paid call is written down before it is started. Until its end it is open: started, or
+    // only reserved, which means it may have run.
+    case 'agent_reserved':
+      run.attempts += 1
+      run.calls.push({ id, label: text(e.label) || 'agent', seat: text(e.seat), started: false })
+      break
+    case 'agent_start': {
+      const call = run.calls.find((c) => c.id === id)
+      if (call) call.started = true
+      break
+    }
+    case 'agent_end':
+      run.calls = run.calls.filter((c) => c.id !== id)
+      break
+
+    // The seat's own session id. A hook session under it is this run's seat, not a row of its own.
+    case 'agent_session':
+      if (text(e.session) && !run.sessions.includes(text(e.session)) && run.sessions.length < 500) run.sessions.push(text(e.session))
+      break
+
+    case 'run_end': {
+      const how = text(e.how)
+      run.how = how === 'returned' || how === 'threw' || how === 'precondition' || how === 'capped' || how === 'interrupted' ? how : 'threw'
+      const end = ended(run, e, at, s.lastMessage ?? '')
+      s.ended = true
+      s.endReason = run.how
+      s.need = end.need
+      s.lastMessage = end.said
+      s.lastMessageAt = at
+      s.status = s.need ? 'waiting' : 'idle'
+      break
+    }
+  }
+  return s
+}
+
+// What a run's end asks of the developer, and what it says. Returned is not passed: only a reader
+// that knew the script says complete, and a script with no reader is only said to have returned.
+function ended(run: EngineRun, e: HookEvent, at: number, reasons: string): { need: Need | null; said: string } {
+  const failure = (headline: string, detail: string): { need: Need; said: string } => ({ need: { kind: 'failure', since: at, headline, detail, agent: null }, said: headline })
+  if (run.how === 'precondition') return failure(`Stopped before it started: ${firstLine(reasons, 200) || 'no reason given'}`, reasons)
+  if (run.how === 'threw') return failure(`The script failed: ${firstLine(text(e.error), 200) || 'no reason given'}`, text(e.error))
+  if (run.how === 'capped') return failure(`Ended at its cap of ${count(run.cap ?? run.attempts, 'paid attempt', 'paid attempts')}`, 'The run was ended when it reached the cap it was given. Its script did not finish and returned nothing.')
+  if (run.how === 'interrupted') return { need: null, said: 'Ended by the developer' }
+
+  const outcome = bag(e.outcome)
+  const what = text(outcome.what)
+  const next = text(e.next)
+  run.what = what === 'complete' || what === 'parked' || what === 'stopped' ? what : null
+  run.next = next === 'nothing' || next === 'answer' || next === 'rule' || next === 'new-wave' || next === 'fresh-review' ? next : null
+  run.stopPoint = text(outcome.stopPoint) || null
+  run.stoppedTask = label(outcome.task)
+  if (run.what === null) return { need: null, said: 'The script returned' }
+  if (run.next === null || run.next === 'nothing') return { need: null, said: run.what === 'complete' ? 'Complete' : `Ended ${run.what}` }
+
+  const where = run.stoppedTask !== null ? `Task ${run.stoppedTask} ` : ''
+  const n = (k: string): number => (typeof outcome[k] === 'number' ? (outcome[k] as number) : 0)
+  const parts = [n('questions') ? count(n('questions'), 'question', 'questions') : '', n('escalated') ? count(n('escalated'), 'escalation', 'escalations') : '', n('parked') ? `${n('parked')} parked` : ''].filter(Boolean)
+  const tail = parts.length ? `: ${parts.join(', ')}` : ''
+  const headline = run.what === 'parked' ? `${where}parked${tail}` : `${where}stopped${run.stopPoint ? ` at ${run.stopPoint}` : ''}${tail}`
+  const sentence = headline.charAt(0).toUpperCase() + headline.slice(1)
+  return { need: { kind: 'question', since: at, headline: sentence, detail: [text(outcome.problem), NEXT[run.next] ?? ''].filter(Boolean).join('\n\n'), agent: null, tool: 'engine' }, said: sentence }
 }

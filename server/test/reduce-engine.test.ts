@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { reduce } from '../src/reduce.ts'
+import type { HookEvent, SessionState } from '../src/types.ts'
+
+// An engine run's lines, as the inbox journals them: names that begin Engine., the run's id as
+// the session id. The fields are the engine's own (the plan's journal table).
+const T0 = 1_000_000
+const RUN = 'en_abc123'
+type Step = [string, Record<string, unknown>?]
+
+function run(...steps: Step[]): SessionState {
+  let s: SessionState | undefined
+  let at = T0
+  for (const [type, data] of steps) s = reduce(s, { hook_event_name: `Engine.${type}`, session_id: RUN, ...(data ?? {}) } as HookEvent, (at += 1000))
+  assert.ok(s)
+  return s
+}
+
+const start: Step = ['run_start', { runId: RUN, script: 'C:\\kit\\sdd-task.js', cwd: 'C:\\src\\lab', cap: 12 }]
+const reserved = (key: string, label: string, attempt = 1): Step => ['agent_reserved', { key, label, seat: 'claude', attempt }]
+const started = (key: string, attempt = 1): Step => ['agent_start', { key, attempt, pid: 4242 }]
+const ended = (key: string, attempt = 1): Step => ['agent_end', { key, attempt, ok: true }]
+const end = (how: string, more: Record<string, unknown> = {}): Step => ['run_end', { how, ...more }]
+
+test('a run is at work from its start, named by its script, in the folder it works in', () => {
+  const s = run(start)
+  assert.equal(s.status, 'working')
+  assert.equal(s.ended, false)
+  assert.equal(s.title, 'sdd-task.js')
+  assert.equal(s.cwd, 'C:\\src\\lab')
+  assert.equal(s.turnStartedAt, T0 + 1000)
+  assert.deepEqual([s.engine?.script, s.engine?.cap, s.engine?.how], ['sdd-task.js', 12, null])
+  assert.equal(s.need, null)
+  assert.equal(s.events, 1)
+  assert.equal(s.lastEvent, 'Engine.run_start')
+})
+
+test('an ordinary session has no engine state, and an engine line makes one', () => {
+  assert.equal(reduce(undefined, { hook_event_name: 'UserPromptSubmit', session_id: 'aaa', prompt: 'hi' }, T0).engine, null)
+  assert.notEqual(run(start).engine, null)
+})
+
+test('the repo a run was checked in is kept', () => {
+  assert.equal(run(start, ['preflight_ok', { repo: 'C:\\src\\lab' }]).engine?.repo, 'C:\\src\\lab')
+})
+
+test('a paid call is open from its reservation to its end, and counted as an attempt', () => {
+  const s = run(start, reserved('k1', 'implementer'))
+  assert.deepEqual(s.engine?.calls, [{ id: 'k1#1', label: 'implementer', seat: 'claude', started: false }])
+  assert.equal(s.engine?.attempts, 1)
+  const two = run(start, reserved('k1', 'review'), reserved('k2', 'gate-0'), started('k2'), ended('k1'))
+  assert.deepEqual(two.engine?.calls, [{ id: 'k2#1', label: 'gate-0', seat: 'claude', started: true }])
+  assert.equal(two.engine?.attempts, 2)
+  assert.equal(run(start, reserved('k1', 'review'), started('k1'), ended('k1')).engine?.calls.length, 0)
+})
+
+test('a start marks its own attempt, and an end closes its own attempt', () => {
+  // The first attempt could not be started and ended; the second is reserved under the same key.
+  const s = run(start, reserved('k1', 'review', 1), ended('k1', 1), reserved('k1', 'review', 2))
+  assert.deepEqual(s.engine?.calls, [{ id: 'k1#2', label: 'review', seat: 'claude', started: false }])
+  assert.equal(s.engine?.attempts, 2)
+  assert.equal(run(start, reserved('k1', 'review', 1), reserved('k2', 'gate', 1), started('k2', 1)).engine?.calls.find((c) => c.id === 'k1#1')?.started, false)
+})
+
+test('the task at work is the one a workflow names, from its start to its end', () => {
+  const at = run(start, ['workflow_start', { trail: 'sdd-wave' }], ['workflow_start', { trail: 'sdd-wave/sdd-task#1', task: 4 }])
+  assert.equal(at.engine?.task, '4')
+  const between = run(start, ['workflow_start', { trail: 'w/t#1', task: 4 }], ['workflow_end', { trail: 'w/t#1', task: 4, how: 'returned' }])
+  assert.equal(between.engine?.task, null)
+  // The end of a workflow that names no task, or another, leaves the task at work alone.
+  const still = run(start, ['workflow_start', { trail: 'w/t#2', task: 5 }], ['workflow_end', { trail: 'w/x#1', how: 'returned' }], ['workflow_end', { trail: 'w/t#1', task: 4, how: 'returned' }])
+  assert.equal(still.engine?.task, '5')
+})
+
+test("a seat's own session id is claimed by the run, once", () => {
+  const s = run(start, ['agent_session', { key: 'k1', session: 'sess-1' }], ['agent_session', { key: 'k2', session: 'sess-2' }], ['agent_session', { key: 'k1', session: 'sess-1' }])
+  assert.deepEqual(s.engine?.sessions, ['sess-1', 'sess-2'])
+})
+
+test('a run that a reader read as complete is ended, and asks nothing', () => {
+  const s = run(start, end('returned', { outcome: { what: 'complete', questions: 0, escalated: 0, parked: 0 }, next: 'nothing' }))
+  assert.equal(s.ended, true)
+  assert.equal(s.status, 'idle')
+  assert.equal(s.need, null)
+  assert.equal(s.endReason, 'returned')
+  assert.deepEqual([s.engine?.how, s.engine?.what, s.engine?.next], ['returned', 'complete', 'nothing'])
+  assert.equal(s.lastMessage, 'Complete')
+  assert.equal(s.lastMessageAt, s.lastEventAt)
+})
+
+test('a script that returned with no reader is only said to have returned, never passed', () => {
+  const s = run(start, end('returned'))
+  assert.equal(s.need, null)
+  assert.equal(s.lastMessage, 'The script returned')
+  assert.deepEqual([s.engine?.how, s.engine?.what, s.engine?.next], ['returned', null, null])
+})
+
+test('a stop that wants an answer needs the developer: which task, where, how many, and what to do next', () => {
+  const s = run(start, end('returned', { outcome: { what: 'stopped', task: 4, stopPoint: 'ruler-review', questions: 0, escalated: 2, parked: 0, problem: 'the ruler could not decide' }, next: 'answer' }))
+  assert.equal(s.status, 'waiting')
+  assert.equal(s.ended, true)
+  assert.equal(s.need?.kind, 'question')
+  assert.equal(s.need?.headline, 'Task 4 stopped at ruler-review: 2 escalations')
+  assert.match(String(s.need?.detail), /the ruler could not decide\n\nAnswer it: run again with the same args/)
+  assert.deepEqual([s.engine?.what, s.engine?.next, s.engine?.stopPoint, s.engine?.stoppedTask], ['stopped', 'answer', 'ruler-review', '4'])
+  const one = run(start, end('returned', { outcome: { what: 'stopped', stopPoint: 'implementer', questions: 1, escalated: 0, parked: 0 }, next: 'answer' }))
+  assert.equal(one.need?.headline, 'Stopped at implementer: 1 question')
+})
+
+test('what to do next is said for each kind of result that is not simply done', () => {
+  const parked = run(start, end('returned', { outcome: { what: 'parked', questions: 0, escalated: 0, parked: 3 }, next: 'rule' }))
+  assert.equal(parked.need?.headline, 'Parked: 3 parked')
+  assert.match(String(parked.need?.detail), /Rule on what is parked/)
+  const wave = run(start, end('returned', { outcome: { what: 'stopped', task: 2, questions: 0, escalated: 0, parked: 0, problem: 'sdd-task threw' }, next: 'new-wave' }))
+  assert.equal(wave.need?.headline, 'Task 2 stopped')
+  assert.match(String(wave.need?.detail), /Start a new wave from the returned head/)
+  const review = run(start, end('returned', { outcome: { what: 'stopped', stopPoint: 'minorsOnly', questions: 0, escalated: 0, parked: 0 }, next: 'fresh-review' }))
+  assert.match(String(review.need?.detail), /Run a fresh review/)
+})
+
+test('a run stopped at precondition needs the developer, with each reason', () => {
+  const s = run(start, ['preflight_failed', { reasons: ['the tree is not clean: 2 path(s)', 'the args expect branch "x"'] }], end('precondition'))
+  assert.equal(s.need?.kind, 'failure')
+  assert.equal(s.need?.headline, 'Stopped before it started: the tree is not clean: 2 path(s)')
+  assert.equal(s.need?.detail, 'the tree is not clean: 2 path(s)\nthe args expect branch "x"')
+  assert.equal(s.status, 'waiting')
+  assert.equal(s.engine?.how, 'precondition')
+})
+
+test('a script that threw failed', () => {
+  const s = run(start, end('threw', { error: 'Error: bad args\n    at somewhere' }))
+  assert.equal(s.need?.kind, 'failure')
+  assert.equal(s.need?.headline, 'The script failed: Error: bad args')
+  assert.equal(s.engine?.how, 'threw')
+})
+
+test('a run ended at its cap needs the developer', () => {
+  const s = run(start, reserved('k1', 'a'), ended('k1'), ['capped', { cap: 12 }], end('capped'))
+  assert.equal(s.need?.kind, 'failure')
+  assert.equal(s.need?.headline, 'Ended at its cap of 12 paid attempts')
+  assert.equal(s.ended, true)
+})
+
+test('a run the developer ended asks nothing', () => {
+  const s = run(start, end('interrupted'))
+  assert.equal(s.need, null)
+  assert.equal(s.status, 'idle')
+  assert.equal(s.lastMessage, 'Ended by the developer')
+  assert.equal(s.engine?.how, 'interrupted')
+})
+
+test('an end the inbox does not know is a failure, not a pass', () => {
+  const s = run(start, end('something new'))
+  assert.equal(s.engine?.how, 'threw')
+  assert.equal(s.need?.kind, 'failure')
+})
+
+test("a call left open at the end stays open: it may have run", () => {
+  const s = run(start, reserved('k1', 'implementer'), end('interrupted'))
+  assert.equal(s.engine?.calls.length, 1)
+})
+
+test('the reducer does not change the state it was given', () => {
+  const before = run(start, reserved('k1', 'a'), ['agent_session', { key: 'k1', session: 's1' }])
+  const copy = structuredClone(before)
+  reduce(before, { hook_event_name: 'Engine.agent_end', session_id: RUN, key: 'k1', attempt: 1 } as HookEvent, T0 + 9000)
+  reduce(before, { hook_event_name: 'Engine.agent_session', session_id: RUN, key: 'k2', session: 's2' } as HookEvent, T0 + 9000)
+  reduce(before, { hook_event_name: 'Engine.agent_start', session_id: RUN, key: 'k1', attempt: 1 } as HookEvent, T0 + 9000)
+  assert.deepEqual(before, copy)
+})
+
+test("the developer's marks work on a run as on any row", () => {
+  const s = run(start, end('threw', { error: 'x' }))
+  assert.equal(reduce(s, { hook_event_name: 'Inbox.Seen', session_id: RUN }, T0 + 9000).seenAt, T0 + 9000)
+  assert.equal(reduce(s, { hook_event_name: 'Inbox.Forget', session_id: RUN }, T0 + 9000).forgottenAt, T0 + 9000)
+  // A new line brings a forgotten run back.
+  const forgotten = reduce(run(start), { hook_event_name: 'Inbox.Forget', session_id: RUN }, T0 + 9000)
+  assert.equal(reduce(forgotten, { hook_event_name: 'Engine.log', session_id: RUN } as HookEvent, T0 + 9500).forgottenAt, 0)
+})

@@ -5,11 +5,12 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { TOUCH_MS, release, take, touch } from './checkout.ts'
+import { TOUCH_MS, lockFile, release, take, touch } from './checkout.ts'
 import type { Lock } from './checkout.ts'
 import { Journal, hashOf, keyOf } from './journal.ts'
 import { loadWorkflow } from './load.ts'
 import { runsDir } from './paths.ts'
+import { spaced } from './post.ts'
 import { addedFiles, preflight } from './preflight.ts'
 import type { Checked, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
@@ -124,7 +125,13 @@ export async function run(o: RunSpec): Promise<RunEnd> {
     lock = { runId: o.runId, repo: top, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
     // Another run can have taken the checkout since it was looked at. Creating the lock settles it.
     if (!take(g.data, lock)) return stop(['the checkout was taken by another run while this one was being checked'])
-    register(g.data, o.runId, o.runDir, top)
+    register(g.data, o.runId, o.runDir, top, lockFile(g.data, top))
+    // From here the inbox can find the run. Each line after this asks it to look, a burst as one.
+    const post = g.post
+    if (post) {
+      const say = spaced(() => post(o.runId))
+      journal.onWrite = (line) => (line.type === 'run_end' ? say.now() : say.soon())
+    }
     journal.write('preflight_ok', {
       repo: top, head: checked.head, branch: checked.branch, seatMap: checked.seatMap,
       codex: checked.codex, fallback: checked.fallback, sameVendor: checked.sameVendor,
@@ -187,11 +194,11 @@ export async function run(o: RunSpec): Promise<RunEnd> {
 }
 
 // Makes a run known to the inbox: one small file, written whole and then moved into place.
-function register(data: string, runId: string, runDir: string, repo: string): void {
+function register(data: string, runId: string, runDir: string, repo: string, lock: string): void {
   const dir = runsDir(data)
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, `${runId}.json`)
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ runId, runDir, repo }, null, 2))
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ runId, runDir, repo, lock }, null, 2))
   fs.renameSync(`${file}.tmp`, file)
 }
 

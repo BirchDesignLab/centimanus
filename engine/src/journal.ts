@@ -30,6 +30,8 @@ export function readJournal(text: string): Line[] {
 export class Journal {
   file: string
   seq: number
+  // Called after each line is on disk.
+  onWrite: ((line: Line) => void) | null = null
 
   // Opens the journal in a run folder, making the folder if need be. A last line cut short by a
   // write that died is closed with a newline, so the torn bytes are a line every reader skips and
@@ -50,6 +52,7 @@ export class Journal {
   write(type: string, data: Record<string, unknown> = {}): Line {
     const line: Line = { seq: ++this.seq, t: new Date().toISOString(), type, ...data }
     fs.appendFileSync(this.file, `${JSON.stringify(line)}\n`)
+    this.onWrite?.(line)
     return line
   }
 }

@@ -118,3 +118,25 @@ test("the kit's result is read: what happened and what to do next are on the run
   assert.equal(last.next, 'answer')
   assert.deepEqual(last.outcome, { what: 'stopped', stopPoint: 'implementer', questions: 1, escalated: 0, parked: 0, head: BASE })
 })
+
+// One recorded journal is a fixture on both sides: the server's tests read it as the inbox would,
+// and this test holds that the engine still writes those shapes. The values differ run to run
+// (times, keys, folders); the line types in order and each line's field names do not.
+//   UPDATE_ENGINE_FIXTURE=1 npm test    writes it again, scrubbed of this machine's folders.
+test("the journal the server's tests read is the journal the engine writes", async () => {
+  const file = path.join(import.meta.dirname, '..', '..', 'server', 'test', 'fixtures', 'engine-run', 'journal.jsonl')
+  const finding = { id: 'Q1', severity: 'important', file: 'src/a.ts', line: '3', summary: 'problem Q1', fix: 'fix it', planMandated: false, contestsRuling: '', kind: 'quality' }
+  const r = await go(repo({ review: () => ({ output: { verdict: 'fail', findings: [finding], cannotVerify: [] } }) }).reply)
+  const shape = (lines: Line[]) => lines.map((l) => `${l.type}: ${Object.keys(l).filter((k) => l[k] !== undefined).sort().join(' ')}`)
+  // Review and the first gate run side by side, so their lines may interleave either way.
+  const settled = (lines: Line[]) => shape(lines).sort()
+  if (process.env.UPDATE_ENGINE_FIXTURE) {
+    const runDir = String(r.lines[0]?.cwd)
+    const scrub = (s: string) => s.replaceAll(JSON.stringify(runDir).slice(1, -1), 'C:/work/run').replaceAll(JSON.stringify(path.resolve(import.meta.dirname, '..', '..')).slice(1, -1), 'C:/work/onetool').replace(/"pid":\d+/g, '"pid":4242')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, r.lines.map((l) => `${scrub(JSON.stringify(l))}\n`).join(''))
+  }
+  const kept = readJournal(fs.readFileSync(file, 'utf8'))
+  assert.deepEqual(settled(r.lines), settled(kept))
+  assert.equal(kept.length, r.lines.length)
+})

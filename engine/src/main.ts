@@ -31,6 +31,7 @@ import path from 'node:path'
 import { clearReport, release } from './checkout.ts'
 import { JOURNAL_FILE } from './journal.ts'
 import { dataDir } from './paths.ts'
+import { lookNow } from './post.ts'
 import { MAX_AT_ONCE, run } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
 import { claudeSeat } from './seats/claude.ts'
@@ -116,7 +117,7 @@ async function runCommand(argv: string[]): Promise<number> {
     runId, script, args, argsFile: keptArgs, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, timeoutMs: o.timeoutMin * 60_000, say,
     maxAtOnce: o.atOnce,
     signal: stopper.signal,
-    guard: { data: dataDir(), cli: found, codexLimits: () => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')) },
+    guard: { data: dataDir(), cli: found, codexLimits: () => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), post: lookNow(dataDir()) ?? undefined },
   })
   process.off('SIGINT', onInt)
 
