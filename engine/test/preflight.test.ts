@@ -31,7 +31,8 @@ test("a fresh kit args file passes: the brief is there, the report is not yet, a
   assert.deepEqual(c.reasons, [])
   assert.equal(c.head, r.head)
   assert.equal(c.branch, 'main')
-  assert.equal(path.resolve(c.top as string), path.resolve(r.dir))
+  // Git names the top folder in full; the test's own folder may be spelled by its short name.
+  assert.equal(fs.realpathSync.native(c.top as string), fs.realpathSync.native(r.dir))
   assert.equal(fs.statSync(String(r.args.scratchRoot)).isDirectory(), true, 'a folder the run creates is created')
   assert.equal(c.codex, null, 'no rule gives Codex a seat, so its figures are not read')
   assert.deepEqual(c.marks.sort(), ['sandbox/engine/run1', 'sandbox/engine/run1/kit', 'sandbox/engine/run1/kit/scratch'])

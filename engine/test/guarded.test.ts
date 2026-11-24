@@ -150,7 +150,8 @@ test('a checked run: preflight comes before the first reservation, the checkout 
   assert.deepEqual([ok.head, ok.branch, ok.codex, ok.fallback], [r.head, 'main', null, false])
   // While it ran: the lock names this run and process, and the inbox has been told where the run is.
   const lock = during as unknown as Lock
-  assert.deepEqual([lock.runId, lock.pid, path.resolve(lock.repo)], ['en_g1', process.pid, path.resolve(r.dir)])
+  // The lock names the repo as git does, in full; the test's own folder may be spelled short.
+  assert.deepEqual([lock.runId, lock.pid, fs.realpathSync.native(lock.repo)], ['en_g1', process.pid, fs.realpathSync.native(r.dir)])
   assert.deepEqual(registered, { runId: 'en_g1', runDir: r.runDir, repo: lock.repo, lock: lockFile(r.data, r.dir) })
   // After: the checkout is free, and the run is still known.
   assert.equal(findLock(r.data, 'en_g1'), null)

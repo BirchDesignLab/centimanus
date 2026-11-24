@@ -13,7 +13,7 @@ import { heldReason, namedRunDirs } from './checkout.ts'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
 import type { Line } from './journal.ts'
 import { kitMerge, kitName, reviewSlices, stampedProfile, waveChildArgs, waveTaskScript } from './kit.ts'
-import { git, within } from './paths.ts'
+import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { ROOM_DEFAULTS, codexRoom } from './seats/room.ts'
 import type { Limits, Room } from './seats/room.ts'
@@ -81,21 +81,11 @@ export function pathsOf(args: unknown, stamped: unknown = null, name: string | n
   return p
 }
 
-// A path as it lands: its nearest folder that exists, resolved through links, and the rest as named.
-const realOf = (p: string): string => {
-  try {
-    return fs.realpathSync.native(p)
-  } catch {
-    return path.resolve(p)
-  }
-}
-export function landing(p: string): string {
-  const abs = path.resolve(p)
-  const n = nearest(abs)
-  return n ? path.join(realOf(n), path.relative(n, abs)) : abs
-}
 // Inside the worked repo where it lands, through any link or junction on the way.
 const landsWithin = (top: string, p: string): boolean => within(realOf(top), landing(p))
+// Where a path lands, relative to the worked repo's top folder, both resolved: a short (8.3) name
+// and git's full one compare as the same folder.
+const landsAt = (top: string, p: string): string => path.relative(realOf(top), landing(p))
 
 // Two names for one folder: the same once resolved, through links, and without regard to case
 // on Windows.
@@ -104,16 +94,17 @@ function sameFolder(a: string, b: string): boolean {
   return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
 }
 
-// The nearest folder that exists at or above a path.
-function nearest(p: string): string | null {
-  let at = path.resolve(p)
-  for (;;) {
-    if (fs.existsSync(at)) return at
-    const up = path.dirname(at)
-    if (up === at) return null
-    at = up
+// Named inside the worked repo, before a link or junction on the way is followed: a folder on the
+// way down to it is the top folder, however the two are spelled (a short (8.3) name or git's full
+// one).
+function namedWithin(top: string, p: string): boolean {
+  if (within(top, p)) return true
+  for (let at = path.resolve(p); ; at = path.dirname(at)) {
+    if (fs.existsSync(at) && sameFolder(at, top)) return true
+    if (path.dirname(at) === at) return false
   }
 }
+
 const creatable = (dir: string): boolean => {
   const n = nearest(dir)
   return n !== null && fs.statSync(n).isDirectory()
@@ -136,9 +127,10 @@ export const CLAIM_FILE = 'launch.claim'
 // What is wrong with a folder the run writes to: it must be inside the worked repo where it lands,
 // ignored by git, and makeable. Nothing is made here.
 function folderReasons(top: string, d: string): string[] {
-  if (!within(top, d)) return [`a folder the run writes to is outside the worked repo: ${d}`]
-  if (!landsWithin(top, d)) return [`a folder the run writes to leads outside the worked repo through a link or junction: ${d} lands at ${landing(d)}`]
-  if (!git(top, ['check-ignore', '-q', '--', path.relative(top, path.resolve(d)) || '.']).ok) return [`a folder the run writes to is not ignored by git: ${d}`]
+  if (!landsWithin(top, d)) {
+    return [namedWithin(top, d) ? `a folder the run writes to leads outside the worked repo through a link or junction: ${d} lands at ${landing(d)}` : `a folder the run writes to is outside the worked repo: ${d}`]
+  }
+  if (!git(top, ['check-ignore', '-q', '--', landsAt(top, d) || '.']).ok) return [`a folder the run writes to is not ignored by git: ${d}`]
   if (!creatable(d)) return [`a folder the run writes to cannot be made: ${d}`]
   return []
 }
@@ -333,7 +325,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (top) for (const d of inside) reasons.push(...folderReasons(top, d))
   if (!reasons.length) for (const d of p.makes) fs.mkdirSync(d, { recursive: true })
 
-  const marks = top ? [...new Set([...p.makes, o.runDir].filter((d) => within(top, d)).map((d) => path.relative(top, path.resolve(d)).replace(/\\/g, '/')))] : []
+  const marks = top ? [...new Set([...p.makes, o.runDir].filter((d) => landsWithin(top, d)).map((d) => landsAt(top, d).replace(/\\/g, '/')))] : []
   return { reasons, top, head, branch, seatMap, codex, fallback, sameVendor, marks }
 }
 
