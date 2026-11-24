@@ -1,0 +1,26 @@
+name: Review finding
+description: A finding from a code review, with its ruling.
+labels: ["type: finding"]
+body:
+  - type: input
+    id: id
+    attributes:
+      label: Finding id
+      description: As the review numbered it, e.g. RC-10 or W1-3.
+  - type: textarea
+    id: finding
+    attributes:
+      label: Finding
+      description: What is wrong, where (file and line), and the path that breaks.
+    validations:
+      required: true
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: Verified
+      options: [holds, partly, does not hold, not yet verified]
+  - type: textarea
+    id: ruling
+    attributes:
+      label: Ruling
+      description: Fix now, a later slice, the kit, Later, or turned down, and why.

@@ -1,0 +1,27 @@
+name: Task
+description: A piece of planned work.
+labels: ["type: task"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [inbox (server), interface (web), engine, hooks, kit, repo]
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What is true when this is done.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: The tests or checks that show it.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes

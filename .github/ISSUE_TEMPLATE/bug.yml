@@ -1,0 +1,28 @@
+name: Bug
+description: Something the inbox or the engine does wrong.
+labels: ["type: bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [inbox (server), interface (web), engine, hooks, kit]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How to make it happen
+      description: Steps, a journal line, a probe, or a failing test.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: File and line, output, or a screenshot. State comes from the vendor's events, not output text.
