@@ -35,6 +35,8 @@ export type SeatResult = {
   ms: number
   denials: number // commands the vendor refused the seat
   started: boolean // false when the process could not be started at all
+  // The engine tried to end it and gave up: it, or a command it started, may still be running.
+  unended?: boolean
   error?: string
 }
 

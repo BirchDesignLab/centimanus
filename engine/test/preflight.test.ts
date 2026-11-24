@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { take } from '../src/checkout.ts'
+import { lockFile, take } from '../src/checkout.ts'
 import { addedFiles, pathsOf, preflight } from '../src/preflight.ts'
 import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
@@ -22,11 +22,11 @@ function refused(c: { reasons: string[] }, like: RegExp): void {
   assert.match(c.reasons[0] as string, like)
 }
 
-test("a fresh kit args file passes: the brief is there, the report is not yet, and the folders the run makes are made", () => {
+test("a fresh kit args file passes: the brief is there, the report is not yet, and the folders the run makes are made", async () => {
   const r = repo()
   assert.equal(fs.existsSync(String(r.args.reportPath)), false)
   assert.equal(fs.existsSync(String(r.args.scratchRoot)), false)
-  const c = check(r)
+  const c = await check(r)
   assert.deepEqual(c.reasons, [])
   assert.equal(c.head, r.head)
   assert.equal(c.branch, 'main')
@@ -37,99 +37,106 @@ test("a fresh kit args file passes: the brief is there, the report is not yet, a
   assert.equal(sh(r.dir, 'status', '--porcelain'), '', 'checking left the tree clean')
 })
 
-test('the three kinds of path are told apart, for a task and for a wave', () => {
+test('the three kinds of path are told apart, for a task and for a wave', async () => {
   assert.deepEqual(pathsOf({ briefPath: 'b', reportPath: 'r', workDir: 'w', scratchRoot: 's' }), { inputs: ['b'], outputs: ['r'], makes: ['w', 's'] })
   assert.deepEqual(pathsOf({ workDir: 'w', tasks: [{ briefPath: 'b1', reportPath: 'r1' }, { briefPath: 'b2', reportPath: 'r2' }] }), { inputs: ['b1', 'b2'], outputs: ['r1', 'r2'], makes: ['w'] })
   assert.deepEqual(pathsOf({}), { inputs: [], outputs: [], makes: [] })
 })
 
-test('refused: the script does not exist, or the cap is not a count', () => {
+test('refused: the script does not exist, or the cap is not a count', async () => {
   const r = repo()
-  refused(check(r, { script: path.join(r.dir, 'no-such.js') }), /the script does not exist/)
-  refused(check(r, { cap: 0 }), /the cap on paid attempts/)
+  refused(await check(r, { script: path.join(r.dir, 'no-such.js') }), /the script does not exist/)
+  refused(await check(r, { cap: 0 }), /the cap on paid attempts/)
 })
 
-test('refused: the worked folder is not a git checkout', () => {
+test('refused: the worked folder is not a git checkout', async () => {
   const r = repo()
   const plain = tmp('engine-plain-')
-  refused(check(r, { cwd: plain, args: {}, runDir: path.join(plain, 'run') }), /not a git checkout/)
+  refused(await check(r, { cwd: plain, args: {}, runDir: path.join(plain, 'run') }), /not a git checkout/)
 })
 
-test('refused: the tree is not clean', () => {
+test('refused: the tree is not clean', async () => {
   const r = repo()
   fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
-  refused(check(r), /the tree is not clean: 1 path.*stray\.txt/)
+  refused(await check(r), /the tree is not clean: 1 path.*stray\.txt/)
 })
 
-test('refused: the checkout is on another branch, or at another HEAD, than the args name', () => {
+test('refused: the checkout is on another branch, or at another HEAD, than the args name', async () => {
   const r = repo()
-  refused(check(r, { args: { ...r.args, branch: 'feature' } }), /expect branch "feature".*on "main"/)
-  refused(check(r, { args: { ...r.args, base: 'a'.repeat(40) } }), /expect HEAD aaaaaaaaaaaa/)
+  refused(await check(r, { args: { ...r.args, branch: 'feature' } }), /expect branch "feature".*on "main"/)
+  refused(await check(r, { args: { ...r.args, base: 'a'.repeat(40) } }), /expect HEAD aaaaaaaaaaaa/)
   // A task built by hand names the head it left, which is not its base.
   fs.writeFileSync(path.join(r.dir, 'more.txt'), 'x')
   sh(r.dir, 'add', '.')
   sh(r.dir, 'commit', '-q', '-m', 'by hand')
   const now = sh(r.dir, 'rev-parse', 'HEAD')
-  refused(check(r), /expect HEAD/)
-  assert.deepEqual(check(r, { args: { ...r.args, implemented: { head: now } } }).reasons, [])
+  refused(await check(r), /expect HEAD/)
+  assert.deepEqual((await check(r, { args: { ...r.args, implemented: { head: now } } })).reasons, [])
 })
 
-test('refused: the checkout has a live owner', () => {
+test('refused: the checkout has a live owner, however old its last touch', async () => {
   const r = repo()
-  take(r.data, { runId: 'en_other', repo: r.dir, runDir: r.runDir, pid: process.pid, startedAt: new Date(NOW).toISOString(), touchedAt: new Date(NOW - 5000).toISOString() })
-  refused(check(r), /owned by run en_other, which is running/)
+  const got = await take(r.data, { runId: 'en_other', repo: r.dir, runDir: r.runDir, pid: process.pid, startedAt: new Date(NOW).toISOString(), touchedAt: new Date(NOW - 5 * 60_000).toISOString() })
+  assert.ok(!('refused' in got))
+  try {
+    refused(await check(r), /owned by run en_other, which is running/)
+  } finally {
+    await got.letGo()
+  }
 })
 
-test('refused: the checkout is held by a run that is gone, and it is not taken over', () => {
+test('refused: the checkout holds a lock that no process owns, and it is not taken over', async () => {
   const r = repo()
-  take(r.data, { runId: 'en_dead', repo: r.dir, runDir: r.runDir, pid: process.pid, startedAt: new Date(NOW).toISOString(), touchedAt: new Date(NOW - 5 * 60_000).toISOString() })
-  refused(check(r), /still held by run en_dead, which is not running.*clear en_dead/)
+  // What a dead run leaves: its lock file, with a process id that may name anything by now.
+  fs.mkdirSync(path.dirname(lockFile(r.data, r.dir)), { recursive: true })
+  fs.writeFileSync(lockFile(r.data, r.dir), JSON.stringify({ runId: 'en_dead', repo: r.dir, runDir: r.runDir, pid: process.pid, startedAt: new Date(NOW).toISOString(), touchedAt: new Date(NOW - 5000).toISOString() }))
+  refused(await check(r), /left by run en_dead, which is not running.*clear en_dead/)
 })
 
-test("refused: a seat's program is not found, only for seats the map uses", () => {
+test("refused: a seat's program is not found, only for seats the map uses", async () => {
   const r = repo()
   const none = { cli: () => null }
-  refused(check(r, {}, none), /"claude" command-line program was not found/)
-  const c = check(r, { seatMap: { rules: { review: { seat: 'codex', model: 'm', effort: 'high' } } } }, { cli: (s) => (s === 'codex' ? null : '/bin/claude'), codexLimits: () => limits(NOW, 10, 10) })
+  refused(await check(r, {}, none), /"claude" command-line program was not found/)
+  const c = await check(r, { seatMap: { rules: { review: { seat: 'codex', model: 'm', effort: 'high' } } } }, { cli: (s) => (s === 'codex' ? null : '/bin/claude'), codexLimits: () => limits(NOW, 10, 10) })
   refused(c, /"codex" command-line program was not found/)
 })
 
-test('refused: a rule names a seat that does not exist, or gives another vendor a seat without a model and an effort', () => {
+test('refused: a rule names a seat that does not exist, or gives another vendor a seat without a model and an effort', async () => {
   const r = repo()
-  refused(check(r, { seatMap: { default: { seat: 'gemini' } } }), /rule "default" names a seat that does not exist: "gemini"/)
+  refused(await check(r, { seatMap: { default: { seat: 'gemini' } } }), /rule "default" names a seat that does not exist: "gemini"/)
   const room = { codexLimits: () => limits(NOW, 10, 10) }
-  refused(check(r, { seatMap: { rules: { review: { seat: 'codex', model: 'm' } } } }, room), /rule "review" gives a seat to "codex" without naming both a model and an effort/)
-  refused(check(r, { seatMap: { rules: { review: { seat: 'codex', effort: 'high' } } } }, room), /without naming both/)
+  refused(await check(r, { seatMap: { rules: { review: { seat: 'codex', model: 'm' } } } }, room), /rule "review" gives a seat to "codex" without naming both a model and an effort/)
+  refused(await check(r, { seatMap: { rules: { review: { seat: 'codex', effort: 'high' } } } }, room), /without naming both/)
   // A Claude rule may leave the model and effort to the script, which names them per call.
-  assert.deepEqual(check(r, { seatMap: { default: { seat: 'claude' }, rules: { gate: { seat: 'claude', model: 'haiku' } } } }).reasons, [])
+  assert.deepEqual((await check(r, { seatMap: { default: { seat: 'claude' }, rules: { gate: { seat: 'claude', model: 'haiku' } } } })).reasons, [])
 })
 
-test('refused: an input does not exist', () => {
+test('refused: an input does not exist', async () => {
   const r = repo()
   fs.rmSync(String(r.args.briefPath))
-  refused(check(r), /an input does not exist: .*task-1-brief\.md/)
+  refused(await check(r), /an input does not exist: .*task-1-brief\.md/)
 })
 
-test("refused: an output's folder cannot be made", () => {
+test("refused: an output's folder cannot be made", async () => {
   const r = repo()
   const file = path.join(r.runDir, 'kit', 'a-file')
   fs.writeFileSync(file, 'x')
-  refused(check(r, { args: { ...r.args, reportPath: path.join(file, 'under', 'report.md') } }), /an output's folder cannot be made/)
+  refused(await check(r, { args: { ...r.args, reportPath: path.join(file, 'under', 'report.md') } }), /an output's folder cannot be made/)
 })
 
-test('refused: a folder the run writes to is outside the worked repo, or not ignored by git', () => {
+test('refused: a folder the run writes to is outside the worked repo, or not ignored by git', async () => {
   const r = repo()
   const outside = tmp('engine-outside-')
-  refused(check(r, { args: { ...r.args, workDir: outside } }), /outside the worked repo/)
-  refused(check(r, { args: { ...r.args, scratchRoot: path.join(r.dir, 'scratch') } }), /not ignored by git: .*scratch/)
-  refused(check(r, { runDir: path.join(r.dir, 'runs', 'r1') }), /not ignored by git: .*r1/)
+  refused(await check(r, { args: { ...r.args, workDir: outside } }), /outside the worked repo/)
+  refused(await check(r, { args: { ...r.args, scratchRoot: path.join(r.dir, 'scratch') } }), /not ignored by git: .*scratch/)
+  refused(await check(r, { runDir: path.join(r.dir, 'runs', 'r1') }), /not ignored by git: .*r1/)
 })
 
-test('every reason is given, not only the first', () => {
+test('every reason is given, not only the first', async () => {
   const r = repo()
   fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
   fs.rmSync(String(r.args.briefPath))
-  const c = check(r, { args: { ...r.args, branch: 'feature' }, cap: 0 })
+  const c = await check(r, { args: { ...r.args, branch: 'feature' }, cap: 0 })
   assert.equal(c.reasons.length, 4, c.reasons.join(' | '))
   assert.equal(fs.existsSync(String(r.args.scratchRoot)), false, 'nothing is made when the run is refused')
 })
@@ -137,9 +144,9 @@ test('every reason is given, not only the first', () => {
 // ---------- seats, settled at the start ----------
 const withCodex: SeatMap = { default: { seat: 'claude' }, rules: { review: { seat: 'codex', model: 'gpt-x', effort: 'high' } } }
 
-test('Codex with room keeps its seats for the whole run', () => {
+test('Codex with room keeps its seats for the whole run', async () => {
   const r = repo()
-  const c = check(r, { seatMap: withCodex }, { codexLimits: () => limits(NOW, 40, 60) })
+  const c = await check(r, { seatMap: withCodex }, { codexLimits: () => limits(NOW, 40, 60) })
   assert.deepEqual(c.reasons, [])
   assert.equal(c.codex?.ok, true)
   assert.equal(c.fallback, false)
@@ -147,18 +154,18 @@ test('Codex with room keeps its seats for the whole run', () => {
   assert.deepEqual(c.seatMap, withCodex)
 })
 
-test('refused: Codex has no room, or its figures are missing, and the map names no fallback', () => {
+test('refused: Codex has no room, or its figures are missing, and the map names no fallback', async () => {
   const r = repo()
-  refused(check(r, { seatMap: withCodex }, { codexLimits: () => limits(NOW, 85, 60) }), /five-hour window is at 85 percent, over 80, and the seat map names no fallback/)
-  refused(check(r, { seatMap: withCodex }, { codexLimits: () => null }), /has written no figures.*no fallback/)
+  refused(await check(r, { seatMap: withCodex }, { codexLimits: () => limits(NOW, 85, 60) }), /five-hour window is at 85 percent, over 80, and the seat map names no fallback/)
+  refused(await check(r, { seatMap: withCodex }, { codexLimits: () => null }), /has written no figures.*no fallback/)
   // The thresholds are the seat map's to set.
-  assert.deepEqual(check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 90 } } }, { codexLimits: () => limits(NOW, 85, 60) }).reasons, [])
+  assert.deepEqual((await check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 90 } } }, { codexLimits: () => limits(NOW, 85, 60) })).reasons, [])
 })
 
-test("with no room and a named fallback, Codex's seats go to it for the whole run and the checks are same-vendor", () => {
+test("with no room and a named fallback, Codex's seats go to it for the whole run and the checks are same-vendor", async () => {
   const r = repo()
   const map: SeatMap = { ...withCodex, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
-  const c = check(r, { seatMap: map }, { codexLimits: () => limits(NOW, 85, 60) })
+  const c = await check(r, { seatMap: map }, { codexLimits: () => limits(NOW, 85, 60) })
   assert.deepEqual(c.reasons, [])
   assert.equal(c.fallback, true)
   assert.equal(c.sameVendor, true)
@@ -167,7 +174,7 @@ test("with no room and a named fallback, Codex's seats go to it for the whole ru
 })
 
 // ---------- what the run's commits added ----------
-test("the files a run's commits added are listed, with a mark on any under a work folder or under scripts/", () => {
+test("the files a run's commits added are listed, with a mark on any under a work folder or under scripts/", async () => {
   const r = repo()
   assert.deepEqual(addedFiles(r.dir, r.head, ['sandbox/engine/run1']), { to: r.head, files: [] })
   fs.mkdirSync(path.join(r.dir, 'scripts'))

@@ -11,7 +11,7 @@ export type ProcResult = {
   ms: number
   pid?: number
   aborted?: boolean // the engine ended it
-  unended?: boolean // the engine tried to end it and it did not go
+  unended?: boolean // the engine tried to end it, on an abort or a timeout, and it did not go
 }
 
 // How long a process is given to go after it was ended, before the engine says it could not.
@@ -54,53 +54,126 @@ export type ProcOptions = {
   onStart?: (pid: number) => void
   onStdout?: (chunk: string) => void
   signal?: AbortSignal
+  // How long an ended process is given to go. END_WAIT_MS unless a test says otherwise.
+  endWaitMs?: number
+  // How a process is ended. killTree unless a test says otherwise.
+  kill?: (pid?: number) => void
+  // For tests: the call is past its time when this settles, as at timeoutMs, so a test can say
+  // when that is instead of guessing how long something takes.
+  overdue?: Promise<unknown>
+  // Called once both output pipes have closed and their files are closed: nothing more can come
+  // from the process or anything it started. For a process given up on, that can be long after
+  // the call came back.
+  onClose?: () => void
 }
 
 export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise<ProcResult> {
   return new Promise((resolve) => {
     const t0 = Date.now()
-    const outFd = o.outFile ? fs.openSync(o.outFile, 'a') : null
-    const errFd = o.errFile ? fs.openSync(o.errFile, 'a') : null
-    // No shell: the arguments reach the program as they are.
-    const child = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false })
+    // Each file is closed once, and only when nothing more can come for it: a number closed while
+    // a pipe still delivers can be handed to another file, which would then get this output.
+    let outFd: number | null = null
+    let errFd: number | null = null
+    const closeOut = (): void => {
+      if (outFd !== null) fs.closeSync(outFd)
+      outFd = null
+    }
+    const closeErr = (): void => {
+      if (errFd !== null) fs.closeSync(errFd)
+      errFd = null
+    }
+    // Nothing was started: the files are closed, and the call says so, so the ordinary retry for a
+    // process that could not be started applies.
+    const unstarted = (e: unknown): void => {
+      closeOut()
+      closeErr()
+      resolve({ code: null, stdout: '', stderr: String(e), timedOut: false, started: false, ms: Date.now() - t0 })
+    }
+    let child: ReturnType<typeof spawn>
+    try {
+      if (o.outFile) outFd = fs.openSync(o.outFile, 'a')
+      if (o.errFile) errFd = fs.openSync(o.errFile, 'a')
+      // No shell: the arguments reach the program as they are.
+      child = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false })
+    } catch (e) {
+      unstarted(e)
+      return
+    }
+    const stdoutPipe = child.stdout as NonNullable<typeof child.stdout>
+    const stderrPipe = child.stderr as NonNullable<typeof child.stderr>
+    const stdinPipe = child.stdin as NonNullable<typeof child.stdin>
     let stdout = ''
     let stderr = ''
     let timedOut = false
     let started = false
     let finished = false
-    const timer = setTimeout(() => {
+    let aborted = false
+    // The process itself has exited. Its pipes may stay open for longer, held by something it
+    // started; its id is not signalled after this, as it may name another process by then.
+    let exited = false
+    let ending = false
+    let giveUp: NodeJS.Timeout | null = null
+    // Ends the process by its tree, once, however many reasons there are. If it has not gone in
+    // time, the call comes back saying so; nothing more is tried. The same for a run being ended
+    // and for a call past its time.
+    const end = (): void => {
+      if (ending) return
+      ending = true
+      if (!exited) (o.kill ?? killTree)(child.pid)
+      giveUp = setTimeout(() => done(null, '', true), o.endWaitMs ?? END_WAIT_MS)
+    }
+    const overdue = (): void => {
+      if (finished) return
       timedOut = true
-      killTree(child.pid)
-    }, o.timeoutMs)
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
+      end()
+    }
+    const timer = setTimeout(overdue, o.timeoutMs)
+    void o.overdue?.then(overdue, overdue)
+    stdoutPipe.setEncoding('utf8')
+    stderrPipe.setEncoding('utf8')
+    stdoutPipe.on('data', (d: string) => {
       stdout += d
       if (outFd !== null) fs.writeSync(outFd, d)
       o.onStdout?.(d)
     })
-    child.stderr.on('data', (d: string) => {
+    stderrPipe.on('data', (d: string) => {
       stderr += d
       if (errFd !== null) fs.writeSync(errFd, d)
     })
-    let aborted = false
-    let giveUp: NodeJS.Timeout | null = null
+    let open = 2
+    const pipeClosed = (): void => {
+      open -= 1
+      if (open === 0) o.onClose?.()
+    }
+    stdoutPipe.on('close', () => {
+      closeOut()
+      pipeClosed()
+    })
+    stderrPipe.on('close', () => {
+      closeErr()
+      pipeClosed()
+    })
     const done = (code: number | null, extra = '', unended = false) => {
       if (finished) return
       finished = true
       clearTimeout(timer)
       if (giveUp) clearTimeout(giveUp)
       o.signal?.removeEventListener('abort', onAbort)
-      for (const fd of [outFd, errFd]) if (fd !== null) fs.closeSync(fd)
+      if (unended) {
+        // What it left may hold the pipes open for a long time. They no longer keep the engine up;
+        // what still arrives goes on into this call's own files, closed when the pipes close.
+        for (const h of [stdoutPipe, stderrPipe, stdinPipe] as unknown as Array<{ unref?: () => void }>) h.unref?.()
+        child.unref()
+      } else {
+        closeOut()
+        closeErr()
+      }
       resolve({ code, stdout, stderr: stderr + extra, timedOut, started, ms: Date.now() - t0, pid: child.pid, aborted, unended })
     }
-    // The engine is ending the run: this process and what it started are ended, by the tree. If
-    // it has not gone in time, the call comes back saying so; nothing more is tried.
     const onAbort = (): void => {
       if (finished) return
       aborted = true
-      killTree(child.pid)
-      giveUp = setTimeout(() => done(null, '', true), END_WAIT_MS)
+      end()
     }
     if (o.signal?.aborted) queueMicrotask(onAbort)
     else o.signal?.addEventListener('abort', onAbort, { once: true })
@@ -108,19 +181,35 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
       started = true
       if (child.pid !== undefined) o.onStart?.(child.pid)
     })
+    child.on('exit', () => (exited = true))
     child.on('error', (e) => done(null, String(e)))
     child.on('close', (code) => done(code))
-    child.stdin.on('error', () => {})
-    child.stdin.end(o.input)
+    stdinPipe.on('error', () => {})
+    stdinPipe.end(o.input)
   })
 }
 
+// How long the helper that ends a tree on Windows is given before it is ended itself.
+const KILL_HELPER_MS = 10_000
+
 // Kills one process and its children by process id. Never by name: a name kills every process of
-// that name on the machine.
+// that name on the machine. On Windows a helper does it; the helper failing to start, or hanging,
+// neither throws nor keeps the engine up.
 export function killTree(pid?: number): void {
   if (!pid) return
-  if (process.platform === 'win32') spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true })
-  else {
+  if (process.platform === 'win32') {
+    let helper: ReturnType<typeof spawn>
+    try {
+      helper = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+    } catch {
+      return
+    }
+    helper.on('error', () => {})
+    const bound = setTimeout(() => helper.kill(), KILL_HELPER_MS)
+    bound.unref()
+    helper.on('exit', () => clearTimeout(bound))
+    helper.unref()
+  } else {
     try {
       process.kill(pid, 'SIGKILL')
     } catch {

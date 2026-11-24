@@ -11,7 +11,8 @@ import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 // inbox no hook events, so it is known only through the engine's journal.
 const LEAN = ['--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--exclude-dynamic-system-prompt-sections']
 
-export type ClaudeOptions = { bin?: string; lean?: boolean; permissionMode?: string }
+// `proc`: how the process is run. runProcess unless a test says otherwise.
+export type ClaudeOptions = { bin?: string; lean?: boolean; permissionMode?: string; proc?: typeof runProcess }
 
 export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string): string[] {
   const model = req.model ?? 'sonnet'
@@ -29,8 +30,19 @@ export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string):
   return args
 }
 
-// What one finished call came to, from its stream of events. Pure.
+// What one finished call came to, from its stream of events. Pure. What is known of the process
+// (started, given up on) is settled before anything the vendor said is read, and comes back
+// whatever that reading meets.
 export function claudeResult(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>, session: string): SeatResult & { denied: unknown[] } {
+  try {
+    return readClaude(ran, req, session)
+  } catch (e) {
+    const why = `what claude said could not be read: ${e instanceof Error ? e.message : 'unknown'}`
+    return { ok: false, output: null, session, usage: null, costUsd: null, ms: ran.ms, denials: 0, started: ran.started, ...(ran.unended ? { unended: true } : {}), denied: [], error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
+  }
+}
+
+function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>, session: string): SeatResult & { denied: unknown[] } {
   const events = jsonLines(ran.stdout)
   const result = [...events].reverse().find((e) => e.type === 'result') as Record<string, any> | undefined
   const denied: unknown[] = Array.isArray(result?.permission_denials) ? result.permission_denials : []
@@ -41,13 +53,14 @@ export function claudeResult(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 
     ms: ran.ms,
     denials: denied.length,
     started: ran.started,
+    ...(ran.unended ? { unended: true } : {}),
     denied,
   }
   const fail = (error: string) => ({ ok: false, output: null, ...base, error })
 
   if (!ran.started) return fail(`claude could not be started: ${ran.stderr.slice(-300)}`)
   if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine')
-  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s`)
+  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s${ran.unended ? `; the engine could not end it: process ${ran.pid} may still be running` : ''}`)
   if (!result) return fail(`claude exited ${ran.code} with no result: ${(ran.stderr || ran.stdout).slice(-300)}`)
   if (result.is_error) return fail(typeof result.result === 'string' && result.result ? result.result : 'claude reported an error')
   if (!req.schema) return { ok: true, output: typeof result.result === 'string' ? result.result : '', ...base }
@@ -63,11 +76,12 @@ export function claudeResult(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 
 }
 
 // modelUsage counts every model the call used, subagents included; the top-level usage does not.
-// No result line means the vendor never reported: unknown, not zero.
+// No result line means the vendor never reported: unknown, not zero. A modelUsage with a model it
+// gives no figures for is not counted as zero for that model: the top-level usage is used instead.
 function usageOf(result?: Record<string, any>): Usage | null {
   if (!result) return null
   const byModel = result.modelUsage && typeof result.modelUsage === 'object' ? Object.values(result.modelUsage as Record<string, any>) : []
-  if (byModel.length) {
+  if (byModel.length && byModel.every((m) => m !== null && typeof m === 'object')) {
     const u: Usage = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
     for (const m of byModel) {
       u.input += m.inputTokens ?? 0
@@ -94,7 +108,7 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
       fs.mkdirSync(req.outDir, { recursive: true })
       fs.writeFileSync(path.join(req.outDir, 'argv.json'), JSON.stringify([bin, ...args], null, 2))
       req.onSession?.(session)
-      const ran = await runProcess(bin, args, {
+      const ran = await (o.proc ?? runProcess)(bin, args, {
         cwd: req.cwd,
         env: seatEnv(),
         input: req.prompt,
@@ -104,8 +118,14 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
         onStart: req.onStart,
         signal: req.signal,
       })
+      // What the process came to is settled first, a give-up included, so nothing that goes wrong
+      // with what is kept of it can lose that.
       const { denied, ...res } = claudeResult(ran, req, session)
-      if (denied.length) fs.writeFileSync(path.join(req.outDir, 'permission-denials.json'), JSON.stringify(denied, null, 2))
+      try {
+        if (denied.length) fs.writeFileSync(path.join(req.outDir, 'permission-denials.json'), JSON.stringify(denied, null, 2))
+      } catch {
+        // The refused commands are still counted in the result; only their file is missing.
+      }
       return res
     },
   }

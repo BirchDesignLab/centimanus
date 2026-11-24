@@ -22,8 +22,19 @@ export function codexArgs(req: SeatRequest, last: string, schemaFile: string | n
 const threadOf = (e: Record<string, any>): string | null => (e.type === 'thread.started' && typeof e.thread_id === 'string' ? e.thread_id : null)
 
 // What one finished call came to, from its stream of events and its last message. `lastText` is
-// null when the file was never written. Pure.
-export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>): SeatResult {
+// null when the file was never written; `unread`, when there was one and it could not be read.
+// Pure. What is known of the process is settled before anything the vendor said is read, and
+// comes back whatever that reading meets.
+export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>, unread = ''): SeatResult {
+  try {
+    return readCodex(ran, lastText, req, unread)
+  } catch (e) {
+    const why = `what codex said could not be read: ${e instanceof Error ? e.message : 'unknown'}`
+    return { ok: false, output: null, session: null, usage: null, costUsd: null, ms: ran.ms, denials: 0, started: ran.started, ...(ran.unended ? { unended: true } : {}), error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
+  }
+}
+
+function readCodex(ran: ProcResult, lastText: string | null, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>, unread: string): SeatResult {
   let usage: Usage | null = null
   let session: string | null = null
   let failure = ''
@@ -41,14 +52,15 @@ export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<
     if (e.type === 'turn.failed' || e.type === 'error') failure = JSON.stringify(e.error ?? e.message ?? e).slice(0, 300)
   }
   // Codex reports tokens, not dollars, and no count of refused commands.
-  const base = { session, usage, costUsd: null, ms: ran.ms, denials: 0, started: ran.started }
+  const base = { session, usage, costUsd: null, ms: ran.ms, denials: 0, started: ran.started, ...(ran.unended ? { unended: true } : {}) }
   const fail = (error: string): SeatResult => ({ ok: false, output: null, ...base, error })
 
   if (!ran.started) return fail(`codex could not be started: ${ran.stderr.slice(-300)}`)
   if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine')
-  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s`)
+  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s${ran.unended ? `; the engine could not end it: process ${ran.pid} may still be running` : ''}`)
   if (failure) return fail(`codex failed: ${failure}`)
   if (ran.code !== 0) return fail(`codex exited ${ran.code}: ${(ran.stderr || ran.stdout).slice(-300)}`)
+  if (unread) return fail(`the last message could not be read: ${unread}`)
   if (lastText === null) return fail('codex wrote no last message')
   if (!req.schema) return { ok: true, output: lastText, ...base }
   try {
@@ -58,7 +70,8 @@ export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<
   }
 }
 
-export function codexSeat(o: { bin?: string } = {}): Seat {
+// `proc`: how the process is run. runProcess unless a test says otherwise.
+export function codexSeat(o: { bin?: string; proc?: typeof runProcess } = {}): Seat {
   return {
     name: 'codex',
     async run(req: SeatRequest): Promise<SeatResult> {
@@ -77,7 +90,7 @@ export function codexSeat(o: { bin?: string } = {}): Seat {
       // The session id arrives on the first line of the stream; say so as soon as it does.
       let head = ''
       let told = false
-      const ran = await runProcess(bin, args, {
+      const ran = await (o.proc ?? runProcess)(bin, args, {
         cwd: req.cwd,
         env: seatEnv(['CODEX_HOME']),
         input: req.prompt,
@@ -99,7 +112,16 @@ export function codexSeat(o: { bin?: string } = {}): Seat {
           }
         },
       })
-      return codexResult(ran, fs.existsSync(last) ? fs.readFileSync(last, 'utf8') : null, req)
+      // What the process came to is settled first, a give-up included, so nothing that goes wrong
+      // with what it left can lose that.
+      let lastText: string | null = null
+      let unread = ''
+      try {
+        lastText = fs.existsSync(last) ? fs.readFileSync(last, 'utf8') : null
+      } catch (e) {
+        unread = e instanceof Error ? e.message : String(e)
+      }
+      return codexResult(ran, lastText, req, unread)
     },
   }
 }

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 // hold that what the engine writes is what the inbox can read.
 import { createTail } from '../../server/src/tail.ts'
 import type { Fold } from '../../server/src/tail.ts'
+import { readEngineJournal } from '../../server/src/engine.ts'
 import { JOURNAL_FILE, Journal, keyOf, readJournal } from '../src/journal.ts'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'engine-journal-'))
@@ -82,4 +83,52 @@ test("a call's key changes with the trail, the label, the prompt and the repeat"
   assert.equal(base, keyOf('wave/task#1', 'review', 'p', 0))
   const others = [keyOf('wave/task#2', 'review', 'p', 0), keyOf('wave/task#1', 'gate', 'p', 0), keyOf('wave/task#1', 'review', 'q', 0), keyOf('wave/task#1', 'review', 'p', 1)]
   assert.equal(new Set([base, ...others]).size, 5)
+})
+
+test('a write that fails does not use up its number: the next line takes it, and the inbox reads on to the end', () => {
+  const dir = tmp()
+  const file = path.join(dir, JOURNAL_FILE)
+  const j = new Journal(dir)
+  j.write('run_start')
+  // One line that cannot be made, one that cannot be put on disk.
+  assert.throws(() => j.write('log', { n: 1n }))
+  const real = j.append.bind(j)
+  j.append = () => {
+    throw new Error('the disk is full')
+  }
+  assert.throws(() => j.write('log', { message: 'lost' }))
+  j.append = real
+  assert.equal(j.write('run_end', { how: 'returned' }).seq, 2)
+  const text = fs.readFileSync(file, 'utf8')
+  assert.deepEqual(readJournal(text).map((l) => [l.seq, l.type]), [[1, 'run_start'], [2, 'run_end']])
+  assert.deepEqual(readEngineJournal(text).map((l) => [l.seq, l.type]), [[1, 'run_start'], [2, 'run_end']], "the inbox's reader gets the end")
+})
+
+test('a write that fails halfway leaves no torn bytes in front of the next line', () => {
+  const dir = tmp()
+  const file = path.join(dir, JOURNAL_FILE)
+  const j = new Journal(dir)
+  j.write('run_start')
+  const real = j.append.bind(j)
+  j.append = (text) => {
+    fs.appendFileSync(file, text.slice(0, 12))
+    throw new Error('cut short')
+  }
+  assert.throws(() => j.write('log', { message: 'torn' }))
+  j.append = real
+  j.write('run_end', { how: 'returned' })
+  const text = fs.readFileSync(file, 'utf8')
+  assert.deepEqual(readJournal(text).map((l) => [l.seq, l.type]), [[1, 'run_start'], [2, 'run_end']])
+  assert.deepEqual(readEngineJournal(text).map((l) => [l.seq, l.type]), [[1, 'run_start'], [2, 'run_end']])
+})
+
+test("a journal opened again after its run's last line stays closed", () => {
+  const dir = tmp()
+  const j = new Journal(dir)
+  j.write('run_start')
+  j.write('run_end', { how: 'returned' })
+  const again = new Journal(dir)
+  assert.equal(again.closed, true)
+  again.write('log', { message: 'after the end' })
+  assert.deepEqual(readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8')).map((l) => l.type), ['run_start', 'run_end'])
 })

@@ -3,10 +3,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { claudeArgs, claudeResult } from '../src/seats/claude.ts'
-import { codexArgs, codexResult, dropNulls, strictify } from '../src/seats/codex.ts'
+import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
+import { run } from '../src/runtime.ts'
+import { claudeArgs, claudeResult, claudeSeat } from '../src/seats/claude.ts'
+import { codexArgs, codexResult, codexSeat, dropNulls, strictify } from '../src/seats/codex.ts'
 import { runProcess, seatEnv } from '../src/seats/proc.ts'
-import type { ProcResult } from '../src/seats/proc.ts'
+import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 
 // No test here starts a vendor's CLI. The process tests start Node itself.
@@ -162,4 +164,289 @@ test('a process the engine ends is ended and says so', async () => {
   // What the seats make of it.
   assert.equal(claudeResult(r, req(), 's').error, 'ended by the engine')
   assert.match(String(codexResult({ ...r, unended: true }, null, req()).error), new RegExp(`could not end it: process ${pid} may still be running`))
+})
+
+// ---------- giving up on a process ----------
+const ORPHAN = path.join(import.meta.dirname, 'fixtures', 'orphan.mjs')
+const gone = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch {
+    return true
+  }
+}
+
+// Watches an orphan: its grandchild's id as soon as it is printed, kept apart from the result; a
+// promise that settles once the orphan itself has exited and the engine has had time to hear it;
+// and one that settles once the pipes the grandchild holds have closed.
+function watchOrphan(): { opts: Pick<ProcOptions, 'onStart' | 'onStdout' | 'onClose'>; grandchild: () => number; exited: Promise<void>; closed: Promise<void> } {
+  let pid = 0
+  let head = ''
+  let g = 0
+  let exited!: () => void
+  let closed!: () => void
+  const p = new Promise<void>((done) => (exited = done))
+  const c = new Promise<void>((done) => (closed = done))
+  return {
+    opts: {
+      onStart: (x) => (pid = x),
+      onStdout: (d) => {
+        if (g) return
+        head += d
+        const m = /grandchild (\d+)\n/.exec(head)
+        if (!m) return
+        g = Number(m[1])
+        const t = setInterval(() => {
+          if (!pid || !gone(pid)) return
+          clearInterval(t)
+          setTimeout(exited, 100)
+        }, 20)
+      },
+      onClose: () => closed(),
+    },
+    grandchild: () => g,
+    exited: p,
+    closed: c,
+  }
+}
+
+// Ends the grandchild a test left and waits for the pipes it held to close, so nothing of it
+// outlives the test. Pipes that do not close in time fail the test; nothing expires in silence.
+async function endGrandchild(w: ReturnType<typeof watchOrphan>): Promise<void> {
+  const pid = w.grandchild()
+  if (pid > 0) {
+    try {
+      process.kill(pid)
+    } catch {
+      // already gone
+    }
+  }
+  let t: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, no) => (t = setTimeout(() => no(new Error(`the pipes grandchild ${pid} held did not close`)), 10_000)))
+  try {
+    await Promise.race([w.closed, late])
+  } finally {
+    clearTimeout(t)
+  }
+}
+
+test('ended, with a grandchild that keeps the pipe: the engine gives up in time, and later output stays in its own file', async () => {
+  const dir = tmp()
+  const outFile = path.join(dir, 'events.jsonl')
+  const stopper = new AbortController()
+  const w = watchOrphan()
+  void w.exited.then(() => stopper.abort())
+  try {
+    const t0 = Date.now()
+    const r = await runProcess(process.execPath, [ORPHAN], { cwd: dir, env: process.env, input: '', timeoutMs: 600_000, outFile, signal: stopper.signal, endWaitMs: 300, ...w.opts })
+    assert.ok(Date.now() - t0 < 5000, 'it did not wait for the pipe to close')
+    assert.deepEqual([r.aborted, r.unended], [true, true])
+    assert.ok(w.grandchild() > 0)
+    // Another seat opens its file now: it may be handed the number the first file had.
+    const other = path.join(dir, 'other.jsonl')
+    const fd = fs.openSync(other, 'a')
+    const before = fs.readFileSync(outFile, 'utf8').length
+    await new Promise((done) => setTimeout(done, 400))
+    fs.closeSync(fd)
+    assert.equal(fs.readFileSync(other, 'utf8'), '', "none of the orphan's output landed in another file")
+    assert.ok(fs.readFileSync(outFile, 'utf8').length > before, 'what it wrote after the give-up is in its own file')
+  } finally {
+    await endGrandchild(w)
+  }
+})
+
+test('past its time, with a grandchild that keeps the pipe: the engine gives up in time, and does not signal the process that already exited', async () => {
+  const dir = tmp()
+  const kills: number[] = []
+  const w = watchOrphan()
+  let exitedAt = 0
+  void w.exited.then(() => (exitedAt = Date.now()))
+  try {
+    // Its time is up once the orphan has exited, and not before: no guess at how long that takes.
+    const r = await runProcess(process.execPath, [ORPHAN], { cwd: dir, env: process.env, input: '', timeoutMs: 600_000, overdue: w.exited, outFile: path.join(dir, 'events.jsonl'), endWaitMs: 300, kill: (p) => kills.push(p ?? 0), ...w.opts })
+    assert.ok(exitedAt > 0)
+    assert.ok(Date.now() - exitedAt < 5000, 'it did not wait for the pipe to close')
+    assert.deepEqual([r.timedOut, r.unended], [true, true])
+    assert.deepEqual(kills, [], 'a process id is not signalled once its process has exited: the id may name another by now')
+  } finally {
+    await endGrandchild(w)
+  }
+})
+
+test('ended after it has exited, with a grandchild that keeps the pipe: nothing is signalled', async () => {
+  const dir = tmp()
+  const kills: number[] = []
+  const stopper = new AbortController()
+  const w = watchOrphan()
+  void w.exited.then(() => stopper.abort())
+  try {
+    const r = await runProcess(process.execPath, [ORPHAN], { cwd: dir, env: process.env, input: '', timeoutMs: 600_000, signal: stopper.signal, endWaitMs: 300, kill: (p) => kills.push(p ?? 0), ...w.opts })
+    assert.deepEqual([r.aborted, r.unended], [true, true])
+    assert.deepEqual(kills, [])
+  } finally {
+    await endGrandchild(w)
+  }
+})
+
+test('past its time and then ended as well: the process is ended once', async () => {
+  const kills: number[] = []
+  const stopper = new AbortController()
+  let pid = 0
+  let closed!: () => void
+  const pipesClosed = new Promise<void>((done) => (closed = done))
+  const running = runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+    cwd: tmp(), env: process.env, input: '', timeoutMs: 100, endWaitMs: 500, signal: stopper.signal, kill: (p) => kills.push(p ?? 0), onStart: (p) => (pid = p), onClose: () => closed(),
+  })
+  setTimeout(() => stopper.abort(), 300)
+  const r = await running
+  try {
+    assert.deepEqual(kills, [pid])
+    assert.deepEqual([r.timedOut, r.unended], [true, true])
+  } finally {
+    // The kill was only counted, so the process is still there: it is ended here, and its pipes
+    // closing says it is gone.
+    try {
+      process.kill(pid)
+    } catch {
+      // already gone
+    }
+    let t: NodeJS.Timeout | undefined
+    await Promise.race([pipesClosed, new Promise<never>((_, no) => (t = setTimeout(() => no(new Error(`process ${pid}'s pipes did not close`)), 10_000)))])
+    clearTimeout(t)
+  }
+})
+
+test('a process that goes when ended is not given up on', async () => {
+  const r = await runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { cwd: tmp(), env: process.env, input: '', timeoutMs: 300, endWaitMs: 5000 })
+  assert.deepEqual([r.timedOut, r.unended], [true, false])
+})
+
+// ---------- a process that could not be started ----------
+// The numbers the next two opened files get. Files left open by a call would take some of them.
+function nextTwo(dir: string): number[] {
+  const fds = [fs.openSync(path.join(dir, 'probe-1'), 'a'), fs.openSync(path.join(dir, 'probe-2'), 'a')]
+  for (const fd of fds) fs.closeSync(fd)
+  return fds
+}
+
+test('a spawn refused at once: nothing was started, and neither output file is left open', async () => {
+  const dir = tmp()
+  const before = nextTwo(dir)
+  // A NUL in an argument is refused by spawn itself, before any process exists.
+  const r = await runProcess(process.execPath, ['a\u0000b'], { cwd: dir, env: process.env, input: '', timeoutMs: 20_000, outFile: path.join(dir, 'out'), errFile: path.join(dir, 'err') })
+  assert.deepEqual(nextTwo(dir), before, 'both files it opened were closed again')
+  assert.equal(r.started, false)
+  assert.match(r.stderr, /null bytes|\\0|NUL/i)
+})
+
+test('an output file that cannot be opened: the one already open is closed, and nothing was started', async () => {
+  const dir = tmp()
+  const before = nextTwo(dir)
+  const r = await runProcess(process.execPath, ['-e', ''], { cwd: dir, env: process.env, input: '', timeoutMs: 20_000, outFile: path.join(dir, 'out'), errFile: path.join(dir, 'no-such-folder', 'err') })
+  assert.deepEqual(nextTwo(dir), before)
+  assert.equal(r.started, false)
+})
+
+test('a seat refused at once by spawn was never started: the run tries it once more, as for any process that could not be started', async () => {
+  const dir = tmp()
+  const end = await run({
+    runId: 'en_s1', script: path.join(import.meta.dirname, 'fixtures', 'two-calls.js'), args: {}, argsFile: null, seats: { claude: claudeSeat({ bin: process.execPath }) },
+    // A NUL in the model's name reaches spawn as an argument, which refuses it.
+    seatMap: { default: { seat: 'claude', model: 'a\u0000b' } }, cap: 10, runDir: dir, cwd: dir, extraDirs: [], timeoutMs: 20_000, say: () => {},
+  })
+  assert.deepEqual(end, { how: 'returned', result: [null, null] })
+  const lines = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
+  assert.deepEqual(lines.filter((l) => l.type === 'agent_reserved').map((l) => [l.label, l.attempt]), [['first', 1], ['first', 2], ['second', 1], ['second', 2]])
+  const ends = lines.filter((l) => l.type === 'agent_end')
+  assert.equal(ends.length, 4)
+  for (const e of ends) assert.match(String(e.error), /claude could not be started/)
+  assert.equal(lines.some((l) => l.type === 'agent_start'), false, 'no process was ever started')
+})
+
+// ---------- a give-up survives what comes after it ----------
+const gaveUpRan = (stdout = ''): ProcResult => ({ code: null, stdout, stderr: '', timedOut: true, started: true, ms: 10, pid: 4321, unended: true })
+
+test("codex: a process given up on is still said to be given up on when its last message cannot be read", async () => {
+  const outDir = tmp()
+  const seat = codexSeat({
+    bin: 'codex',
+    proc: async (_cmd, args) => {
+      // What is there in place of its last message cannot be read as a file.
+      fs.mkdirSync(args[args.indexOf('-o') + 1] as string, { recursive: true })
+      return gaveUpRan()
+    },
+  })
+  const r = await seat.run(req({ outDir, cwd: outDir }))
+  assert.equal(r.unended, true)
+  assert.equal(r.started, true)
+  assert.match(String(r.error), /process 4321 may still be running/)
+})
+
+test('claude: a process given up on is still said to be given up on when its refused commands cannot be kept', async () => {
+  const outDir = tmp()
+  const seat = claudeSeat({
+    bin: 'claude',
+    proc: async () => {
+      fs.mkdirSync(path.join(outDir, 'permission-denials.json'), { recursive: true })
+      return gaveUpRan(jsonl({ type: 'result', is_error: false, result: 'x', permission_denials: [{ tool_name: 'Bash' }] }))
+    },
+  })
+  const r = await seat.run(req({ outDir, cwd: outDir }))
+  assert.equal(r.unended, true)
+  assert.equal(r.started, true)
+  assert.equal(r.denials, 1)
+  assert.match(String(r.error), /process 4321 may still be running/)
+})
+
+test('claude: a process given up on is still said to be given up on when its usage cannot be read', async () => {
+  const outDir = tmp()
+  const seat = claudeSeat({ bin: 'claude', proc: async () => gaveUpRan(jsonl({ type: 'result', is_error: false, result: 'x', modelUsage: { m: null } })) })
+  const r = await seat.run(req({ outDir, cwd: outDir }))
+  assert.equal(r.unended, true)
+  assert.equal(r.started, true)
+  assert.match(String(r.error), /process 4321 may still be running/)
+})
+
+test('the seats keep what the process came to through any failure to read what it said', () => {
+  // Output that cannot be read at all: what is known of the process still comes back.
+  const odd = { ...gaveUpRan(), stdout: null as unknown as string }
+  const claude = claudeResult(odd, req(), 's')
+  assert.deepEqual([claude.ok, claude.started, claude.unended], [false, true, true])
+  assert.match(String(claude.error), /process 4321 may still be running/)
+  const codex = codexResult(odd, null, req())
+  assert.deepEqual([codex.ok, codex.started, codex.unended], [false, true, true])
+  assert.match(String(codex.error), /process 4321 may still be running/)
+})
+
+test("claude: usage with a model it cannot count is not a failure, and is not made up", () => {
+  const r = claudeResult(ran(jsonl({ type: 'result', is_error: false, result: 'x', modelUsage: { m: null }, usage: { input_tokens: 3, output_tokens: 1 } })), req(), 's')
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.usage, { input: 3, output: 1, cacheRead: 0, cacheWrite: 0 })
+})
+
+test('codex: a last message that cannot be read is said as that, not as missing', async () => {
+  const outDir = tmp()
+  const seat = codexSeat({
+    bin: 'codex',
+    proc: async (_cmd, args) => {
+      fs.mkdirSync(args[args.indexOf('-o') + 1] as string, { recursive: true })
+      return ran('')
+    },
+  })
+  const r = await seat.run(req({ outDir, cwd: outDir }))
+  assert.equal(r.ok, false)
+  assert.match(String(r.error), /the last message could not be read: /)
+})
+
+test('the seats say when the engine gave up on a process that may still be running', () => {
+  const gaveUp = ran('', { timedOut: true, unended: true, pid: 77 })
+  const claude = claudeResult(gaveUp, req(), 's')
+  assert.equal(claude.unended, true)
+  assert.match(String(claude.error), /timed out after 60s; the engine could not end it: process 77 may still be running/)
+  const codex = codexResult(gaveUp, null, req())
+  assert.equal(codex.unended, true)
+  assert.match(String(codex.error), /timed out after 60s; the engine could not end it: process 77 may still be running/)
+  assert.equal(claudeResult(ran('', { timedOut: true }), req(), 's').unended, undefined)
+  assert.equal(codexResult(ran('', { aborted: true, unended: true, pid: 5 }), null, req()).unended, true)
 })

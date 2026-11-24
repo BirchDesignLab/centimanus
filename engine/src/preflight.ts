@@ -20,7 +20,6 @@ export type Guard = {
   // Tells the inbox to look at the run now. Absent: the inbox finds the run by its own loop.
   post?: (runId: string) => void
   now?: () => number
-  lives?: (pid: number) => boolean
 }
 
 export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; seatNames: string[] }
@@ -72,7 +71,8 @@ const creatable = (dir: string): boolean => {
 
 const rulesOf = (map: SeatMap): Array<[string, SeatRule]> => [['default', map.default ?? { seat: 'claude' }], ...Object.entries(map.rules ?? {})]
 
-export function preflight(o: Launch, g: Guard): Checked {
+// Async only for the checkout: whether its owner lives is asked of the owner's pipe.
+export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
   const reasons: string[] = []
   const a = obj(o.args)
@@ -119,7 +119,7 @@ export function preflight(o: Launch, g: Guard): Checked {
   let branch: string | null = null
   if (!top) reasons.push(`the worked folder is not a git checkout: ${o.cwd}`)
   else {
-    const held = heldReason(g.data, top, now, g.lives)
+    const held = await heldReason(g.data, top)
     if (held) reasons.push(held)
     const status = git(top, ['status', '--porcelain'])
     if (!status.ok) reasons.push(`git status failed: ${status.out}`)

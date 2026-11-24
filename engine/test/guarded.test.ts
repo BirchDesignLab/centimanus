@@ -204,12 +204,12 @@ test('two runs with different ids on one checkout: the second is refused while t
 
 test('a run that died leaves its lock, and the next run is refused until it is cleared', async () => {
   const r = repo()
-  // What a dead engine leaves: a lock nobody touches, under a process id that names nothing.
+  // What a dead engine leaves: its lock file, and no process holding the checkout.
   fs.mkdirSync(path.dirname(lockFile(r.data, r.dir)), { recursive: true })
   fs.writeFileSync(lockFile(r.data, r.dir), JSON.stringify({ runId: 'en_dead', repo: r.dir, runDir: r.runDir, pid: 999_999_999, startedAt: new Date(0).toISOString(), touchedAt: new Date(Date.now() - 5 * 60_000).toISOString() }))
   const got = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: [] } })
   assert.equal(got.end.how, 'precondition')
-  assert.match(String((got.of('preflight_failed')[0]?.reasons as string[])[0]), /still held by run en_dead, which is not running/)
+  assert.match(String((got.of('preflight_failed')[0]?.reasons as string[])[0]), /left by run en_dead, which is not running/)
   assert.equal((readLock(lockFile(r.data, r.dir)) as Lock).runId, 'en_dead', 'it was not taken over')
 })
 

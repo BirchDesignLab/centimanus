@@ -5,8 +5,8 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { TOUCH_MS, lockFile, release, take, touch } from './checkout.ts'
-import type { Lock } from './checkout.ts'
+import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
+import type { Holding, Lock } from './checkout.ts'
 import { Journal, hashOf, keyOf } from './journal.ts'
 import { loadWorkflow } from './load.ts'
 import { runsDir } from './paths.ts'
@@ -49,16 +49,28 @@ export type RunSpec = {
   // and is made known to the inbox. Without one (tests of the runtime alone) only the launch
   // itself is checked.
   guard?: Guard
+  // How often the checkout's lock is touched. TOUCH_MS unless a test says otherwise.
+  touchMs?: number
+  // Handed the run's way of noting a promise nothing waited for, once the run has its journal.
+  // Only a process that runs one run sets it (main.ts), with one catch of its own for the
+  // process: a run installs none, so one run never notes another's.
+  strays?: (note: (e: unknown) => void) => void
 }
 
 export const MAX_AT_ONCE = 4
 
+// `threw`: the script threw. `unkept`: the script returned something that cannot be kept (a
+// BigInt, an object that holds itself, a function, a symbol). `broke`: the engine itself failed.
+// What the script did is in its own `workflow_end` either way. `interrupted` has a reason when the
+// engine ended the run on its own account, not the developer's.
 export type RunEnd =
   | { how: 'returned'; result: unknown }
   | { how: 'threw'; error: string }
+  | { how: 'unkept'; error: string }
+  | { how: 'broke'; error: string }
   | { how: 'precondition'; reasons: string[] }
   | { how: 'capped' }
-  | { how: 'interrupted' }
+  | { how: 'interrupted'; reason?: string }
 
 export function ruleFor(map: SeatMap, label: string): SeatRule {
   const rules = map.rules ?? {}
@@ -81,7 +93,23 @@ export function launchReasons(o: Pick<RunSpec, 'seats' | 'seatMap' | 'cap' | 'sc
 }
 
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 40)
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+// What a thrown value says. Some cannot be made text at all (an object with no prototype has no
+// way to be a string): that is said, instead of a second throw from the saying.
+export const message = (e: unknown): string => {
+  try {
+    return e instanceof Error ? e.message : String(e)
+  } catch {
+    return 'a value that cannot be shown as text'
+  }
+}
+// The same, with where it was thrown when it says.
+const described = (e: unknown): string => {
+  try {
+    return e instanceof Error ? (e.stack ?? e.message) : String(e)
+  } catch {
+    return message(e)
+  }
+}
 // A call the engine will not make, or whose run is being ended, is never answered: the script is
 // not handed a null it would read as an agent's failure.
 const hang = () => new Promise<never>(() => {})
@@ -92,14 +120,27 @@ type State = {
   journal: Journal
   reserved: number // paid attempts written down, against the cap
   calls: number // agent calls, for folder names and default labels
-  ending: 'capped' | 'interrupted' | null // the engine is ending the run; no new call is made
-  pending: number // calls the script made that have not come back, waiting for a slot included
+  ending: 'capped' | 'interrupted' | 'broke' | null // the engine is ending the run; no new call is made
+  reason: string | null // why the engine ended it, when it was not the developer
+  error: string | null // what broke, when the engine itself failed while the run was going
+  fail: (e: unknown) => void // the engine itself failed: the run ends broke, and the script is told nothing
+  closing: boolean // the run's end is being written: no call and no child workflow is admitted
+  stop: AbortController // ends the seats that are running
+  pending: number // calls and child workflows the script started that have not come back, a call waiting for a slot included
   flying: number // calls reserved and not yet ended
   active: number // slots in use
   waiting: Array<() => void>
   idle: Array<() => void>
   ended: () => void
   root: string // the top script's own name
+  unended: number // seat processes the engine gave up on ending: they may still be running
+  kept: number // slots held by those processes: they count against the limit while they may run
+}
+
+// A call or a child workflow is over as far as the run's count goes.
+function settle(st: State): void {
+  st.pending -= 1
+  if (st.pending === 0) for (const done of st.idle.splice(0)) done()
 }
 
 export async function run(o: RunSpec): Promise<RunEnd> {
@@ -117,80 +158,223 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   }
 
   let checked: Checked | null = null
-  let lock: Lock | null = null
+  let holding: Holding | null = null
   if (g) {
-    checked = preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, seatNames: Object.keys(o.seats) }, g)
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, seatNames: Object.keys(o.seats) }, g)
     if (checked.reasons.length) return stop(checked.reasons)
-    const top = checked.top as string
-    lock = { runId: o.runId, repo: top, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
-    // Another run can have taken the checkout since it was looked at. Creating the lock settles it.
-    if (!take(g.data, lock)) return stop(['the checkout was taken by another run while this one was being checked'])
-    register(g.data, o.runId, o.runDir, top, lockFile(g.data, top))
-    // From here the inbox can find the run. Each line after this asks it to look, a burst as one.
-    const post = g.post
-    if (post) {
-      const say = spaced(() => post(o.runId))
-      journal.onWrite = (line) => (line.type === 'run_end' ? say.now() : say.soon())
-    }
-    journal.write('preflight_ok', {
-      repo: top, head: checked.head, branch: checked.branch, seatMap: checked.seatMap,
-      codex: checked.codex, fallback: checked.fallback, sameVendor: checked.sameVendor,
-    })
-    if (checked.fallback) o.say(`Codex has no room (${checked.codex?.why}): its seats go to the fallback for the whole run${checked.sameVendor ? ', so the checks are same-vendor' : ''}`)
+    const lock: Lock = { runId: o.runId, repo: checked.top as string, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
+    // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
+    const got = await take(g.data, lock)
+    if ('refused' in got) return stop([got.refused])
+    holding = got
   } else {
     const reasons = launchReasons(o)
     if (reasons.length) return stop(reasons)
   }
-  const held = lock
-  const beat = held && g ? setInterval(() => touch(g.data, held, now()), TOUCH_MS) : null
 
+  // From here the run owns its checkout. Whatever goes wrong, the run's last line is written, the
+  // touching stops, and the checkout's pipe is let go. Its lock is removed as well, unless a seat
+  // may still be running or the lock is no longer this run's.
+  const held = holding
+  let beat: NodeJS.Timeout | null = null
+  let lost = false
   let ended!: () => void
   const engineEnd = new Promise<void>((done) => (ended = done))
-  const st: State = { o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '' }
-
-  const interrupt = (): void => {
-    if (st.ending) return
+  const st: State = {
+    o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0,
+  }
+  // The seats running are ended, and no new call is made. By the developer, or with a reason when
+  // the engine does it on its own account. A run already at its cap and ended by the developer
+  // stays capped. A checkout found taken keeps its reason, whatever ending began first, except
+  // the engine's own failure.
+  const interrupt = (reason: string | null): void => {
+    st.stop.abort()
+    if (st.ending === 'broke') return
+    if (reason ? st.reason !== null : st.ending !== null) return
     st.ending = 'interrupted'
-    o.say('the run is being ended: the seats it started are ended first')
+    if (reason) st.reason = reason
+    o.say(`${reason ?? 'the run is being ended'}: the seats it started are ended first`)
     if (st.flying === 0) setImmediate(st.ended)
   }
-  if (o.signal?.aborted) interrupt()
-  else o.signal?.addEventListener('abort', interrupt, { once: true })
-
-  const script: Promise<RunEnd> = runWorkflow(st, o.script, o.args, 0, '', 0).then(
-    (result) => ({ how: 'returned', result }),
-    (e: unknown) => ({ how: 'threw', error: e instanceof Error ? (e.stack ?? e.message) : String(e) }),
-  )
-  let end = await Promise.race([script, engineEnd.then((): RunEnd => ({ how: 'capped' }))])
-  // Calls the script did not wait for are still paid for: their ends go in before the run's.
-  if (!st.ending && st.pending > 0) await Promise.race([new Promise<void>((done) => st.idle.push(done)), engineEnd])
-  if (st.ending) {
-    // The seats still out are back, or said they could not be ended, before the run's last line.
-    if (st.flying > 0) await engineEnd
-    end = { how: st.ending }
+  // The engine itself failed while the run was going: its journal would not take a line. The
+  // seats running are ended, nothing new is made, and the run ends broke once they are back. The
+  // script is not told: nothing is thrown into it and no call is answered.
+  st.fail = (e: unknown): void => {
+    st.stop.abort()
+    if (st.ending === 'broke') return
+    st.ending = 'broke'
+    st.error = `the engine broke: ${described(e)}`
+    o.say(`the engine broke: ${message(e)}. The seats it started are ended first`)
+    if (st.flying === 0) setImmediate(st.ended)
   }
-  o.signal?.removeEventListener('abort', interrupt)
+  const onSignal = (): void => interrupt(null)
 
-  // The result is kept whole, and before the run's last line. Then it is read, if a reader knows it.
-  if (end.how === 'returned') fs.writeFileSync(path.join(o.runDir, 'result.json'), JSON.stringify(end.result ?? null, null, 2))
-  if (end.how === 'threw') fs.writeFileSync(path.join(o.runDir, 'result.json'), JSON.stringify({ error: end.error }, null, 2))
-  const reading = end.how === 'returned' ? readResult(st.root, end.result) : null
-
-  // Every file the run's commits added. Reported, not ruled on.
-  if (checked?.top && checked.head) {
-    const added = addedFiles(checked.top, checked.head, checked.marks)
-    journal.write('files_added', added ? { from: checked.head, to: added.to, files: added.files } : { from: checked.head, to: null, files: null })
-    for (const f of added?.files.filter((x) => x.mark) ?? []) o.say(`added by a commit, to look at: ${f.path} (${f.mark === 'work' ? 'under a work folder' : 'under scripts/'})`)
+  // Stops the touching and gives the checkout back, once, before the run's last line: so a
+  // checkout that cannot be given back is said in the journal as well as on the console. The
+  // pipe is let go on every way out. The records are not removed while a seat may still be
+  // working in the checkout (one the engine could not end, or one still out when the engine
+  // broke): the marker is left saying why, so a take is refused though the lock file was lost
+  // too. A lock that is no longer this run's is not removed: a record that no process owns is
+  // not taken over. `clear` lists those calls, and releases the checkout on the developer's word.
+  let giving: Promise<void> | null = null
+  const giveBack = (): Promise<void> => (giving ??= givingBack())
+  const givingBack = async (): Promise<void> => {
+    if (beat) clearInterval(beat)
+    if (!held) return
+    let m: string | null = null
+    const clear = `See it with "npm run engine -- clear ${o.runId}${lost ? ` --cwd "${held.lock.repo}"` : ''}", then release it with --release`
+    const mayRun = st.unended > 0
+      ? `${st.unended} seat process(es) the engine could not end may still be running`
+      : st.flying > 0 ? `${st.flying} call(s) were still out when the engine broke, and their processes may still be running` : null
+    if (mayRun) {
+      const unwritten = await keep(held, mayRun)
+      const marker = unwritten ? ` Its marker could not be rewritten (${unwritten}); the one written when the run began is left.` : ''
+      m = lost
+        ? `the checkout is not given back: ${mayRun}, and its lock file was lost (deleted or replaced by hand). The marker in the checkout's git folder is left, so the checkout is not taken until it is cleared.${marker} ${clear}`
+        : `the checkout is not given back: ${mayRun}.${marker} ${clear}`
+    } else {
+      const r = await release(held)
+      if (r.how === 'failed') m = `the checkout is not given back: ${r.error}. ${clear}`
+      else if (r.how === 'not held' && !lost) m = `the checkout's lock was not this run's at its end (${r.why}; changed by hand), so nothing was removed`
+    }
+    if (m === null) return
+    try {
+      if (!journal.closed) journal.write('log', { trail: st.root, message: m })
+    } catch {
+      // Nothing more can be written; it is still said.
+    }
+    o.say(m)
   }
 
-  journal.write('run_end', {
-    how: end.how,
-    ...(end.how === 'threw' ? { error: end.error } : {}),
-    ...(reading ? { outcome: reading.outcome, next: reading.next } : {}),
-  })
-  if (beat) clearInterval(beat)
-  if (held && g) release(g.data, held.repo, o.runId)
-  return end
+  try {
+    // A promise nothing waited for, as the process's one catch hands it here: noted, and the run
+    // goes on.
+    o.strays?.((e) => {
+      const m = `a promise nothing waited for failed: ${message(e)}`
+      o.say(m)
+      try {
+        if (!journal.closed) journal.write('log', { trail: st.root, message: m })
+      } catch (e2) {
+        // The journal would not take it: the engine is failing, and the run ends broke.
+        st.fail(e2)
+      }
+    })
+
+    if (held && checked && g) {
+      register(g.data, o.runId, o.runDir, held.lock.repo, held.file)
+      // From here the inbox can find the run. Each line after this asks it to look, a burst as one.
+      const post = g.post
+      if (post) {
+        const say = spaced(() => post(o.runId))
+        journal.onWrite = (line) => (line.type === 'run_end' ? say.now() : say.soon())
+      }
+      // A touch that finds the lock is no longer this run's ends the run. While this run lives no
+      // other can take its checkout, so only a hand can have deleted or replaced the lock: the run
+      // stops all the same. A touch that only failed to write is said, and is not counted as a touch.
+      let failing = false
+      beat = setInterval(() => {
+        const t = touch(held, now())
+        if (t === 'lost') {
+          if (beat) clearInterval(beat)
+          lost = true
+          interrupt("the checkout was taken: its lock is no longer this run's (deleted or replaced by hand), and it is not touched from here")
+          return
+        }
+        if (t === 'failed' && !failing) o.say("the checkout's lock could not be touched; it is tried again at each touch. While it fails, the lock's last touch grows old")
+        if (t === 'touched' && failing) o.say("the checkout's lock is touched again")
+        failing = t === 'failed'
+      }, o.touchMs ?? TOUCH_MS)
+      journal.write('preflight_ok', {
+        repo: held.lock.repo, head: checked.head, branch: checked.branch, seatMap: checked.seatMap,
+        codex: checked.codex, fallback: checked.fallback, sameVendor: checked.sameVendor,
+      })
+      if (checked.fallback) o.say(`Codex has no room (${checked.codex?.why}): its seats go to the fallback for the whole run${checked.sameVendor ? ', so the checks are same-vendor' : ''}`)
+    }
+
+    if (o.signal?.aborted) interrupt(null)
+    else o.signal?.addEventListener('abort', onSignal, { once: true })
+
+    const script: Promise<RunEnd> = runWorkflow(st, o.script, o.args, 0, '', 0).then(
+      (result) => ({ how: 'returned', result }),
+      (e: unknown) => ({ how: 'threw', error: described(e) }),
+    )
+    let end = await Promise.race([script, engineEnd.then((): RunEnd => ({ how: 'capped' }))])
+    // Calls and child workflows the script did not wait for are still part of the run: their
+    // ends go in before the run's. One that ends can start another, so the count is looked at
+    // again after every wake. Once nothing is left, the run waits one turn of the event loop: a
+    // promise the script, or the last thing to end, left failing is handed over then, so it is
+    // noted before the run's last line. Whatever that turn started is waited for in its turn.
+    for (;;) {
+      while (!st.ending && st.pending > 0) await Promise.race([new Promise<void>((done) => st.idle.push(done)), engineEnd])
+      await new Promise((done) => setImmediate(done))
+      if (st.ending || st.pending === 0) break
+    }
+    // From here nothing new is admitted: a call or child started now is refused, and said.
+    st.closing = true
+    if (st.ending) {
+      // The seats still out are back, or said they could not be ended, before the run's last line.
+      if (st.flying > 0) await engineEnd
+      if (st.ending === 'capped') end = { how: 'capped' }
+      else if (st.ending === 'broke') end = { how: 'broke', error: st.error as string }
+      else end = { how: 'interrupted', ...(st.reason ? { reason: st.reason } : {}) }
+    }
+
+    // The result is kept whole, and before the run's last line. One that JSON cannot hold as it is
+    // (a BigInt, an object that holds itself, or anywhere in it a function, a symbol, undefined, a
+    // number that is not finite, a Map or a Set) is not kept: the run ends unkept, saying where,
+    // and the script's own end still says it returned.
+    if (end.how === 'returned') {
+      let text: string | undefined
+      let why = end.result === undefined ? null : unjsonable(end.result)
+      if (why === null) {
+        try {
+          text = JSON.stringify(end.result ?? null, null, 2)
+        } catch (e) {
+          why = message(e)
+        }
+      }
+      if (text === undefined) end = { how: 'unkept', error: `the script's result could not be kept: ${why ?? 'it has no JSON'}` }
+      else fs.writeFileSync(path.join(o.runDir, 'result.json'), text)
+    }
+    if (end.how === 'threw' || end.how === 'unkept') fs.writeFileSync(path.join(o.runDir, 'result.json'), JSON.stringify({ error: end.error }, null, 2))
+    // Then it is read, if a reader knows it.
+    const reading = end.how === 'returned' ? readResult(st.root, end.result) : null
+
+    // Every file the run's commits added. Reported, not ruled on.
+    if (checked?.top && checked.head) {
+      const added = addedFiles(checked.top, checked.head, checked.marks)
+      journal.write('files_added', added ? { from: checked.head, to: added.to, files: added.files } : { from: checked.head, to: null, files: null })
+      for (const f of added?.files.filter((x) => x.mark) ?? []) o.say(`added by a commit, to look at: ${f.path} (${f.mark === 'work' ? 'under a work folder' : 'under scripts/'})`)
+    }
+
+    await giveBack()
+    journal.write('run_end', {
+      how: end.how,
+      ...('error' in end ? { error: end.error } : {}),
+      ...(end.how === 'interrupted' && end.reason ? { reason: end.reason } : {}),
+      ...(reading ? { outcome: reading.outcome, next: reading.next } : {}),
+    })
+    return end
+  } catch (e) {
+    // The engine itself broke. The run still gets its last line, as one the engine broke; what the
+    // script did, if it ran, is in its own end. A failure already met while the run was going is
+    // the one said.
+    st.closing = true
+    st.stop.abort()
+    const error = st.error ?? `the engine broke: ${described(e)}`
+    await giveBack()
+    try {
+      if (!journal.closed) journal.write('run_end', { how: 'broke', error })
+    } catch {
+      // Nothing more can be written.
+    }
+    return { how: 'broke', error }
+  } finally {
+    st.closing = true
+    o.signal?.removeEventListener('abort', onSignal)
+    await giveBack()
+  }
 }
 
 // Makes a run known to the inbox: one small file, written whole and then moved into place.
@@ -205,7 +389,27 @@ function register(data: string, runId: string, runDir: string, repo: string, loc
 // Runs one workflow script. The functions it is handed are the whole runtime.
 async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: number, parent: string, ordinal: number): Promise<unknown> {
   const { o, journal } = st
-  const wf = await loadWorkflow(scriptPath)
+  // The engine's own lines. One the journal will not take is the engine failing, not the script:
+  // the run ends broke, and the script is not thrown into. False when the line was not written.
+  const write = (type: string, data: Record<string, unknown>): boolean => {
+    try {
+      journal.write(type, data)
+      return true
+    } catch (e) {
+      st.fail(e)
+      return false
+    }
+  }
+  let wf: Awaited<ReturnType<typeof loadWorkflow>>
+  try {
+    wf = await loadWorkflow(scriptPath)
+  } catch (e) {
+    // It never started, so it has no lines of its own: the failure goes in under where it was asked for.
+    const m = `the workflow ${scriptPath} could not be loaded: ${message(e)}`
+    write('log', { trail: parent || path.basename(scriptPath), message: m })
+    o.say(`${'  '.repeat(depth)}  ${m}`)
+    throw e
+  }
   const name = wf.meta?.name ?? path.basename(scriptPath)
   const here = parent ? `${parent}/${name}#${ordinal}` : name
   if (!parent) st.root = name
@@ -214,15 +418,27 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
   let children = 0
   const task = args !== null && typeof args === 'object' ? (args as { task?: unknown }).task : undefined
   const named = typeof task === 'number' || typeof task === 'string' ? { task } : {}
-  journal.write('workflow_start', { trail: here, script: scriptPath, scriptHash: wf.hash, ...named })
+  // A workflow whose start cannot be written does not run: the engine is failing.
+  if (!write('workflow_start', { trail: here, script: scriptPath, scriptHash: wf.hash, ...named })) return hang()
 
   const log = (m: unknown): void => {
-    journal.write('log', { trail: here, message: String(m) })
+    write('log', { trail: here, message: String(m) })
     o.say(`${pad}  ${String(m)}`)
   }
   const phase = (title: unknown): void => {
-    journal.write('phase', { trail: here, title: String(title) })
+    write('phase', { trail: here, title: String(title) })
     o.say(`${pad}# ${String(title)}`)
+  }
+  // Asked for once the run's end was being written: not made, and said. Its journal may already
+  // be closed, so it is said whether or not it can still be written down.
+  const refuse = (what: string): void => {
+    const m = `${what} was refused: the run is ending`
+    try {
+      journal.write('log', { trail: here, message: m })
+    } catch {
+      // Nothing more can be written; it is still said.
+    }
+    o.say(`${pad}  ${m}`)
   }
 
   const max = o.maxAtOnce ?? MAX_AT_ONCE
@@ -231,15 +447,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     if (next) next()
     else st.active -= 1
   }
-  // The call is over as far as the script's count goes.
-  const settle = (): void => {
-    st.pending -= 1
-    if (st.pending === 0) for (const done of st.idle.splice(0)) done()
-  }
   const cap = (): void => {
     if (!st.ending) {
       st.ending = 'capped'
-      journal.write('capped', { cap: o.cap })
+      write('capped', { cap: o.cap })
       o.say(`the cap of ${o.cap} paid attempt(s) is reached: the run ends once the calls already started are back`)
     }
     // Let whatever a returning call wakes in the script run before the run is ended.
@@ -247,80 +458,107 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
   }
 
   const agent = async (prompt: string, opts: AgentOpts = {}): Promise<unknown> => {
-    st.pending += 1
-    // A slot first, so a call that is only waiting its turn has no reservation that "may have run".
-    if (st.active < max) st.active += 1
-    else await new Promise<void>((go) => st.waiting.push(go))
-    // No await between the check and the count: two branches cannot both take the last attempt.
-    if (st.ending || st.reserved >= o.cap) {
-      cap()
-      free()
-      settle()
+    if (st.closing) {
+      refuse(`the call "${String(opts.label ?? 'agent')}"`)
       return hang()
     }
-    st.reserved += 1
-    st.flying += 1
-    const n = ++st.calls
-    const label = String(opts.label ?? `agent-${n}`)
-    const same = `${label}\u0000${prompt}`
-    const nth = seen.get(same) ?? 0
-    seen.set(same, nth + 1)
-    const key = keyOf(here, label, String(prompt), nth)
-    const rule = ruleFor(st.seatMap, label)
-    const seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
-    const model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
-    const effort = rule.effort ?? opts.effort
-    const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
-    o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
-
-    let res: SeatResult
-    for (let attempt = 1; ; attempt++) {
-      // A paid call is written down before it is started.
-      journal.write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir })
-      try {
-        res = await seat.run({
-          label,
-          prompt: String(prompt),
-          schema: opts.schema,
-          cwd: o.cwd,
-          model,
-          effort,
-          writable: true,
-          extraDirs: o.extraDirs,
-          outDir,
-          timeoutMs: o.timeoutMs,
-          signal: o.signal,
-          onStart: (pid) => journal.write('agent_start', { key, attempt, pid, startedAt: new Date().toISOString() }),
-          onSession: (session) => journal.write('agent_session', { key, session }),
-        })
-      } catch (e) {
-        // A seat that breaks is a failed call. The engine does not throw into the script.
-        res = { ok: false, output: null, session: null, usage: null, costUsd: null, ms: 0, denials: 0, started: true, error: `the seat broke: ${message(e)}` }
+    // A run that is ending, or at its cap, makes no call: looked at before the call waits for a
+    // slot, as a slot held by a seat given up on may never come free.
+    if (st.ending || st.reserved >= o.cap) {
+      cap()
+      return hang()
+    }
+    st.pending += 1
+    // What this call holds, given back in `finally` whatever happens in it, a throw included: the
+    // run never waits on a call that is no longer there.
+    let slot = false
+    let flew = false
+    let kept = false
+    try {
+      // A slot first, so a call that is only waiting its turn has no reservation that "may have run".
+      if (st.active < max) st.active += 1
+      else await new Promise<void>((go) => st.waiting.push(go))
+      slot = true
+      // No await between the check and the count: two branches cannot both take the last attempt.
+      if (st.ending || st.reserved >= o.cap) {
+        cap()
+        return hang()
       }
-      journal.write('agent_end', {
-        key, attempt, ok: res.ok, usageKnown: res.usage !== null, usage: res.usage, costUsd: res.costUsd, ms: res.ms, denials: res.denials,
-        error: res.error, output: res.ok ? res.output : null,
-      })
-      // One more try, and only for a process that could not be started at all: nothing ran, so
-      // nothing is repeated. Anything else is a failed call, and the script decides.
-      if (res.started || attempt > 1 || st.ending || st.reserved >= o.cap) break
       st.reserved += 1
-      o.say(`${pad}  ${label} could not be started; trying once more`)
+      st.flying += 1
+      flew = true
+      const n = ++st.calls
+      const label = String(opts.label ?? `agent-${n}`)
+      const same = `${label}\u0000${prompt}`
+      const nth = seen.get(same) ?? 0
+      seen.set(same, nth + 1)
+      const key = keyOf(here, label, String(prompt), nth)
+      const rule = ruleFor(st.seatMap, label)
+      const seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
+      const model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
+      const effort = rule.effort ?? opts.effort
+      const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
+      o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
+
+      let res: SeatResult
+      for (let attempt = 1; ; attempt++) {
+        // A paid call is written down before it is started; one that cannot be is not started.
+        if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir })) return hang()
+        try {
+          res = await seat.run({
+            label,
+            prompt: String(prompt),
+            schema: opts.schema,
+            cwd: o.cwd,
+            model,
+            effort,
+            writable: true,
+            extraDirs: o.extraDirs,
+            outDir,
+            timeoutMs: o.timeoutMs,
+            signal: st.stop.signal,
+            // Called from the process's own events: a failed write ends the run, and is not thrown there.
+            onStart: (pid) => void write('agent_start', { key, attempt, pid, startedAt: new Date().toISOString() }),
+            onSession: (session) => void write('agent_session', { key, session }),
+          })
+        } catch (e) {
+          // A seat that breaks is a failed call. The engine does not throw into the script.
+          res = { ok: false, output: null, session: null, usage: null, costUsd: null, ms: 0, denials: 0, started: true, error: `the seat broke: ${message(e)}` }
+        }
+        if (res.unended && !kept) {
+          // Given up on: it may still be working, so it keeps its slot. Counted before anything
+          // else is written, so nothing that fails after can lose it.
+          kept = true
+          st.unended += 1
+          st.kept += 1
+        }
+        write('agent_end', {
+          key, attempt, ok: res.ok, usageKnown: res.usage !== null, usage: res.usage, costUsd: res.costUsd, ms: res.ms, denials: res.denials,
+          error: res.error, output: res.ok ? res.output : null,
+          // Given up on: the call is over for the script, but its process may still be running.
+          ...(res.unended ? { unended: true } : {}),
+        })
+        // One more try, and only for a process that could not be started at all: nothing ran, so
+        // nothing is repeated. Anything else is a failed call, and the script decides.
+        if (res.started || attempt > 1 || st.ending || st.reserved >= o.cap) break
+        st.reserved += 1
+        o.say(`${pad}  ${label} could not be started; trying once more`)
+      }
+      const u = res.usage
+      const used = u ? `in ${u.input} / cache write ${u.cacheWrite} / out ${u.output} (cache read ${u.cacheRead})` : 'usage not reported'
+      o.say(`${pad}< ${label}  ${res.ok ? 'ok' : `FAILED: ${res.error}`}  ${Math.round(res.ms / 1000)}s  ${used}${res.denials ? `  ${res.denials} refused` : ''}`)
+      if (kept) o.say(`${pad}  ${label}'s process may still be running, so it keeps its slot: ${Math.max(0, max - st.kept)} of ${max} left for calls at once`)
+      // A call the engine itself ended, or one out when the engine broke, tells the script nothing.
+      if (st.ending === 'interrupted' || st.ending === 'broke') return hang()
+      // A failed agent returns nothing; the script decides what that means.
+      return res.ok ? res.output : null
+    } finally {
+      if (flew) st.flying -= 1
+      if (slot && !kept) free()
+      settle(st)
+      // The run is ending: once the last call out is in the books, it can be.
+      if (flew && st.ending && st.flying === 0) setImmediate(st.ended)
     }
-    const u = res.usage
-    const used = u ? `in ${u.input} / cache write ${u.cacheWrite} / out ${u.output} (cache read ${u.cacheRead})` : 'usage not reported'
-    o.say(`${pad}< ${label}  ${res.ok ? 'ok' : `FAILED: ${res.error}`}  ${Math.round(res.ms / 1000)}s  ${used}${res.denials ? `  ${res.denials} refused` : ''}`)
-    st.flying -= 1
-    free()
-    settle()
-    if (st.ending) {
-      // The run is ending: the call is in the books.
-      if (st.flying === 0) setImmediate(st.ended)
-      // A call the engine itself ended tells the script nothing.
-      if (st.ending === 'interrupted') return hang()
-    }
-    // A failed agent returns nothing; the script decides what that means.
-    return res.ok ? res.output : null
   }
 
   // A branch the script itself makes throw becomes a null and does not take the others down.
@@ -345,15 +583,63 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
 
   const workflow = (ref: { scriptPath?: string }, a: unknown): Promise<unknown> => {
     if (!ref?.scriptPath) throw new Error('workflow(): only { scriptPath } is supported')
-    return runWorkflow(st, ref.scriptPath, a, depth + 1, here, ++children)
+    if (st.closing) {
+      refuse(`the child workflow ${ref.scriptPath}`)
+      return hang()
+    }
+    // A child counts as pending, as a call does, whether the script waits for it or not: the run
+    // does not end while one is still going or about to call a seat.
+    st.pending += 1
+    const child = runWorkflow(st, ref.scriptPath, a, depth + 1, here, ++children)
+    // Its throw is in the journal and reaches a script that waits for it; one nothing waits for
+    // is handled here, so it is no stray.
+    child.then(() => settle(st), () => settle(st))
+    return child
   }
 
+  let result: unknown
   try {
-    const result = await wf.run(agent, parallel, phase, log, args, workflow, pipeline)
-    journal.write('workflow_end', { trail: here, script: scriptPath, scriptHash: wf.hash, ...named, how: 'returned' })
-    return result
+    result = await wf.run(agent, parallel, phase, log, args, workflow, pipeline)
   } catch (e) {
-    journal.write('workflow_end', { trail: here, script: scriptPath, scriptHash: wf.hash, ...named, how: 'threw', error: message(e) })
+    write('workflow_end', { trail: here, script: scriptPath, scriptHash: wf.hash, ...named, how: 'threw', error: message(e) })
     throw e
   }
+  write('workflow_end', { trail: here, script: scriptPath, scriptHash: wf.hash, ...named, how: 'returned' })
+  return result
+}
+
+// Where in a result JSON would drop or change a value, or null when JSON keeps it as it is. An
+// object that holds itself, and a BigInt, are left to JSON itself, which says so. An object with
+// its own toJSON is looked at as that gives it, as JSON would.
+function unjsonable(v: unknown, at = 'result', inside: object[] = []): string | null {
+  const would = (what: string): string => `${at} is ${what}, which JSON would drop or change`
+  if (typeof v === 'function') return would('a function')
+  if (typeof v === 'symbol') return would('a symbol')
+  if (v === undefined) return would('undefined')
+  if (typeof v === 'number' && !Number.isFinite(v)) return would(String(v))
+  if (v === null || typeof v !== 'object' || inside.includes(v)) return null
+  const within = [...inside, v]
+  const toJSON = (v as { toJSON?: unknown }).toJSON
+  if (typeof toJSON === 'function') {
+    try {
+      return unjsonable(toJSON.call(v), at, within)
+    } catch {
+      return null
+    }
+  }
+  if (v instanceof Map) return would('a Map')
+  if (v instanceof Set) return would('a Set')
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) {
+      const w = unjsonable(v[i], `${at}[${i}]`, within)
+      if (w) return w
+    }
+    return null
+  }
+  if (Object.getOwnPropertySymbols(v).length) return `${at} has a property named by a symbol, which JSON would drop`
+  for (const [k, x] of Object.entries(v)) {
+    const w = unjsonable(x, /^[A-Za-z_$][\w$]*$/.test(k) ? `${at}.${k}` : `${at}[${JSON.stringify(k)}]`, within)
+    if (w) return w
+  }
+  return null
 }

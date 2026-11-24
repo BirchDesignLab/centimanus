@@ -13,7 +13,7 @@ export type FakeReply = {
   denials?: number
   write?: { file: string; text: string } // a file the "agent" writes before it answers
   never?: boolean // the call is started and never comes back, unless the engine ends it
-  unendable?: boolean // with never: the engine's ending does not take
+  unendable?: boolean // with never: the engine's ending does not take. Alone: the call comes back given up on, as a timeout whose process would not go
   usage?: Usage | null // null: the vendor never reported
   session?: string
 }
@@ -41,12 +41,13 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       if (r.never) {
         // Only the engine ending the run brings it back, as a real seat's process would be ended.
         return new Promise<SeatResult>((done) => {
-          const end = () => done({ ok: false, output: null, ...base, usage: null, ms: Date.now() - t0, started: true, error: r.unendable ? 'the engine could not end it: process 1 may still be running' : 'ended by the engine' })
+          const end = () => done({ ok: false, output: null, ...base, usage: null, ms: Date.now() - t0, started: true, ...(r.unendable ? { unended: true, error: 'the engine could not end it: process 1 may still be running' } : { error: 'ended by the engine' }) })
           if (req.signal?.aborted) end()
           else req.signal?.addEventListener('abort', end, { once: true })
         })
       }
       if (r.afterMs) await new Promise((done) => setTimeout(done, r.afterMs))
+      if (r.unendable) return { ok: false, output: null, ...base, usage: null, ms: Date.now() - t0, started: true, unended: true, error: 'timed out; the engine could not end it: process 1 may still be running' }
       if (r.write) {
         fs.mkdirSync(path.dirname(r.write.file), { recursive: true })
         fs.writeFileSync(r.write.file, r.write.text)

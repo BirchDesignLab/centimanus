@@ -33,9 +33,16 @@ export class Journal {
   // Called after each line is on disk.
   onWrite: ((line: Line) => void) | null = null
 
+  // Set once this journal has written its run's last line.
+  closed = false
+  // Set when a write failed: what it left may be part of a line, so the next write starts on a
+  // line of its own. An empty line is skipped by every reader.
+  private torn = false
+
   // Opens the journal in a run folder, making the folder if need be. A last line cut short by a
   // write that died is closed with a newline, so the torn bytes are a line every reader skips and
-  // the next line is whole. The numbers go on from the last whole line.
+  // the next line is whole. The numbers go on from the last whole line. A journal that already has
+  // its run's last line stays closed.
   constructor(dir: string) {
     fs.mkdirSync(dir, { recursive: true })
     this.file = path.join(dir, JOURNAL_FILE)
@@ -46,14 +53,35 @@ export class Journal {
       fs.appendFileSync(this.file, '\n')
       text += '\n'
     }
-    for (const line of readJournal(text)) if (line.seq > this.seq) this.seq = line.seq
+    for (const line of readJournal(text)) {
+      if (line.seq > this.seq) this.seq = line.seq
+      if (line.type === 'run_end') this.closed = true
+    }
   }
 
+  // `run_end` is the last line. A child workflow the script left going when the run was ended can
+  // still log or end after it: that is not written. A number is used only once its line is on
+  // disk, so a write that fails leaves no gap for the inbox to stop at.
   write(type: string, data: Record<string, unknown> = {}): Line {
-    const line: Line = { seq: ++this.seq, t: new Date().toISOString(), type, ...data }
-    fs.appendFileSync(this.file, `${JSON.stringify(line)}\n`)
+    if (this.closed) return { seq: this.seq, t: new Date().toISOString(), type, ...data }
+    const line: Line = { seq: this.seq + 1, t: new Date().toISOString(), type, ...data }
+    const text = `${this.torn ? '\n' : ''}${JSON.stringify(line)}\n`
+    try {
+      this.append(text)
+    } catch (e) {
+      this.torn = true
+      throw e
+    }
+    this.torn = false
+    this.seq = line.seq
+    if (type === 'run_end') this.closed = true
     this.onWrite?.(line)
     return line
+  }
+
+  // The one place bytes reach the file. A test may replace it to make a write fail.
+  append(text: string): void {
+    fs.appendFileSync(this.file, text)
   }
 }
 
