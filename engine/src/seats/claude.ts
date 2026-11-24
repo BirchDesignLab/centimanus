@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { claudeEffort } from './effort.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
 import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
@@ -17,8 +18,8 @@ export type ClaudeOptions = { bin?: string; lean?: boolean; permissionMode?: str
 export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string): string[] {
   const model = req.model ?? 'sonnet'
   const args = ['-p', '--model', model]
-  // Haiku takes no effort level.
-  if (req.effort && !/haiku/i.test(model)) args.push('--effort', req.effort)
+  const effort = claudeEffort(model, req.effort)
+  if (effort) args.push('--effort', effort)
   args.push('--output-format', 'stream-json', '--verbose')
   if (req.schema) args.push('--json-schema', JSON.stringify(req.schema))
   if (o.lean !== false) args.push(...LEAN)
