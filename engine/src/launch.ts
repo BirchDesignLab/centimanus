@@ -7,6 +7,7 @@ import { swapCodex } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { kitSeats } from './seats/defaults.ts'
+import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
 import { ROOM_DEFAULTS } from './seats/room.ts'
 
 export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--permission-mode <mode>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
@@ -85,16 +86,18 @@ type Shown = { lean: boolean; permissionMode?: string }
 function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
   if (r.seat === 'claude') {
     const model = r.model ?? kit?.model
-    const effort = r.effort ?? kit?.effort
+    // The effort the adapter will send for this model, not the one named: Haiku is sent none.
+    const effort = claudeEffort(model, r.effort ?? kit?.effort)
     const on = kit
       ? `claude ${model ?? '(no model)'}${effort ? `/${effort}` : ', no effort'}`
       : model
-        ? `claude ${model}${effort ? `/${effort}` : ', the effort the script asks for'}`
+        ? `claude ${model}${effort ? `/${effort}` : takesEffort(model) ? ', the effort the script asks for' : ', no effort'}`
         : effort ? `claude, the model the script asks for, effort ${effort}` : 'claude, the model and effort the script asks for'
     return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${CLAUDE_TOOLS}, ${o.lean ? 'lean context' : 'default context'}`
   }
   // Another vendor's seat ignores the script's Claude model; the effort is the rule's, else the call's.
-  const effort = r.effort ?? kit?.effort
+  const named = r.effort ?? kit?.effort
+  const effort = r.seat === 'codex' ? codexEffort(named) : named
   if (r.seat === 'codex') return `codex ${r.model ?? '(no model)'}/${effort ?? '(no effort)'}, sandbox workspace-write`
   return `${r.seat}${r.model ? ` ${r.model}` : ''}${effort ? `/${effort}` : ''}`
 }
@@ -111,6 +114,10 @@ function mapLines(map: SeatMap, o: Shown): string[] {
 function dispatchLines(map: SeatMap, dispatched: Dispatched, o: Shown): string[] {
   const lines: string[] = []
   for (const part of dispatched) {
+    if (part.unknown) {
+      lines.push(`  ${part.who}: its seats and costs are not known: ${part.unknown}`)
+      continue
+    }
     if (dispatched.length > 1) lines.push(`  ${part.who}:`)
     const pad = dispatched.length > 1 ? '    ' : '  '
     for (const d of part.roles) {
@@ -122,7 +129,8 @@ function dispatchLines(map: SeatMap, dispatched: Dispatched, o: Shown): string[]
       for (const [text, labels] of by) lines.push(`${pad}${d.role} (${labels.join(', ')}): ${text}`)
     }
   }
-  lines.push(`  any other label: ${seatText(map.default ?? { seat: 'claude' }, o)}`)
+  if (dispatched.some((p) => p.unknown)) lines.push('  the map by label, for the calls whose seats are not known:', ...mapLines(map, o).map((l) => `  ${l}`))
+  else lines.push(`  any other label: ${seatText(map.default ?? { seat: 'claude' }, o)}`)
   return lines
 }
 

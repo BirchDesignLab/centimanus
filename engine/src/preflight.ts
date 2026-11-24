@@ -124,9 +124,25 @@ export const KEPT_SEATS = 'seats.json'
 // Held by one launch from before it looks in the run folder until its journal is made.
 export const CLAIM_FILE = 'launch.claim'
 
+// Why a place cannot be resolved to where it lands: the nearest folder that exists on its way
+// cannot be resolved (a link that loops, a folder that cannot be read). Null when it can. Where it
+// lands is not guessed from how it is spelled.
+function unresolved(p: string): string | null {
+  const n = nearest(p)
+  if (n === null) return 'no folder on its way exists'
+  try {
+    fs.realpathSync.native(n)
+    return null
+  } catch (e) {
+    return `${n} cannot be resolved: ${message(e)}`
+  }
+}
+
 // What is wrong with a folder the run writes to: it must be inside the worked repo where it lands,
 // ignored by git, and makeable. Nothing is made here.
 function folderReasons(top: string, d: string): string[] {
+  const lost = unresolved(d)
+  if (lost) return [`a folder the run writes to cannot be resolved to where it lands, so it is refused: ${d} (${lost})`]
   if (!landsWithin(top, d)) {
     return [namedWithin(top, d) ? `a folder the run writes to leads outside the worked repo through a link or junction: ${d} lands at ${landing(d)}` : `a folder the run writes to is outside the worked repo: ${d}`]
   }
@@ -293,7 +309,13 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     // Otherwise the run starts at its base.
     const built = tasks ? obj(tasks[0]?.implemented).head : obj(a.implemented).head
     const expected = str(built) ? built : !tasks && str(a.head) ? a.head : str(a.base) ? a.base : null
-    if (expected && head && !head.startsWith(expected) && !expected.startsWith(head)) reasons.push(`the args expect HEAD ${expected.slice(0, 12)} and the checkout is at ${head.slice(0, 12)}`)
+    // A head a task was built at is read as the kit reads it (sdd-task's verifyHead): trimmed and
+    // lowercased, at least seven characters, a prefix of git's HEAD. A shorter one the kit refuses
+    // only after a paid head check, so it is refused here.
+    if (str(built)) {
+      const named = built.trim().toLowerCase()
+      if (head && !(named.length >= 7 && head.startsWith(named))) reasons.push(`the args expect HEAD ${built.slice(0, 12)} and the checkout is at ${head.slice(0, 12)}${named.length < 7 ? ': the kit takes a head of at least 7 characters' : ''}`)
+    } else if (expected && head && !head.startsWith(expected) && !expected.startsWith(head)) reasons.push(`the args expect HEAD ${expected.slice(0, 12)} and the checkout is at ${head.slice(0, 12)}`)
     if (!tasks && !str(built) && str(a.head) && str(a.base) && !git(top, ['merge-base', '--is-ancestor', a.base, a.head]).ok) {
       reasons.push(`the args' base ${a.base.slice(0, 12)} is not an ancestor of their head ${a.head.slice(0, 12)}: a review of base..head needs the base under the head`)
     }
@@ -316,9 +338,14 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (why) reasons.push(why)
   }
   for (const f of p.outputs) if (!creatable(path.dirname(f))) reasons.push(`an output's folder cannot be made: ${path.dirname(f)}`)
+  // The kit writes a repo output relative to the args' repoDir (branch-review: join(repoDir, artifact)),
+  // which may be a folder inside the checkout: it is checked where the kit writes it.
+  const repoBase = str(a.repoDir) ? path.resolve(o.cwd, a.repoDir) : o.cwd
   for (const f of p.repoOutputs) {
-    const at = path.resolve(top ?? o.cwd, f)
-    if (top && !landsWithin(top, at)) reasons.push(`an output the run writes in the worked repo lands outside it: ${at}`)
+    const at = path.resolve(repoBase, f)
+    const lost = unresolved(at)
+    if (lost) reasons.push(`an output the run writes in the worked repo cannot be resolved to where it lands, so it is refused: ${at} (${lost})`)
+    else if (top && !landsWithin(top, at)) reasons.push(`an output the run writes in the worked repo lands outside it: ${at}`)
     else if (!creatable(path.dirname(at))) reasons.push(`an output's folder cannot be made: ${path.dirname(at)}`)
   }
   const inside = [...p.makes, o.runDir]

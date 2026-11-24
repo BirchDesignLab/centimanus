@@ -22,16 +22,16 @@ function seats(script: string, args: unknown, ...more: string[]): { out: string;
 
 // A kit installed in a folder of its own: its manifest, and each script stamped with a profile and
 // the kit's folder. The scripts' bodies are not needed: nothing runs them.
-function installKit(profile: unknown, body = ''): string {
+function installKit(profile: unknown, body = '', version = '0.2.1'): string {
   const dir = path.join(tmp('engine-kit-'), 'sdd-kit')
   fs.mkdirSync(dir)
   const fwd = dir.replace(/\\/g, '/')
   const scriptPaths: Record<string, string> = {}
   for (const name of ['sdd-task', 'sdd-wave', 'branch-review']) {
     scriptPaths[name] = `${fwd}/${name}.js`
-    fs.writeFileSync(path.join(dir, `${name}.js`), `export const meta = {\n  name: '${name}',\n}\n${body}\nconst STAMPED_PROFILE = ${JSON.stringify(profile)} // sdd-kit:profile\nconst KIT = ${JSON.stringify({ version: '0.2.1', profile: 'test', dir: fwd })} // sdd-kit:kit\n`)
+    fs.writeFileSync(path.join(dir, `${name}.js`), `export const meta = {\n  name: '${name}',\n}\n${body}\nconst STAMPED_PROFILE = ${JSON.stringify(profile)} // sdd-kit:profile\nconst KIT = ${JSON.stringify({ version, profile: 'test', dir: fwd })} // sdd-kit:kit\n`)
   }
-  fs.writeFileSync(path.join(dir, 'sdd-kit.json'), JSON.stringify({ version: '0.2.1', profile: 'test', scriptPaths }))
+  fs.writeFileSync(path.join(dir, 'sdd-kit.json'), JSON.stringify({ version, profile: 'test', scriptPaths }))
   return dir
 }
 
@@ -98,9 +98,76 @@ test("the roles a branch review and a wave will dispatch, as the kit resolves th
   // A wave: its own head checks, and each task as sdd-task runs it, with the wave's defaults.
   const wave = kitDispatch('sdd-wave', path.join(kit, 'sdd-wave.js'), { budget: 'strict', tasks: [{ task: 1 }, { task: 2, budget: 'lean' }] }) ?? []
   assert.deepEqual(wave.map((p) => p.who), ['the wave', 'task 1 (sdd-task)', 'task 2 (sdd-task)'])
-  assert.deepEqual(wave[0]?.roles, [{ role: 'verifyHead', labels: ['verify-head-t1', 'verify-head-t2'], model: 'haiku' }])
+  // The wave reads git after each task but the last: the last one's head is carried into no later task.
+  assert.deepEqual(wave[0]?.roles, [{ role: 'verifyHead', labels: ['verify-head-t1'], model: 'haiku' }])
   const implementer = (i: number) => wave[i]?.roles.find((d) => d.role === 'implementer')
   assert.deepEqual([implementer(1)?.model, implementer(1)?.effort], ['opus', 'medium'], 'strict, from the wave')
   assert.deepEqual([implementer(2)?.model, implementer(2)?.effort], ['sonnet', 'medium'], "lean, the task's own")
   assert.equal(kitDispatch(null, path.join(kit, 'sdd-task.js'), {}), null)
+})
+
+// ---------- what the ask may not claim ----------
+const other = (): string => {
+  const f = path.join(tmp('engine-other-'), 'sdd-task.js')
+  fs.writeFileSync(f, "export const meta = { name: 'sdd-task' }" + '\n')
+  return f
+}
+
+test("a wave whose task script is not the kit's is not described with the kit's roles: its seats and costs are said to be not known", () => {
+  const kit = installKit({ budget: 'lean' })
+  const wave = path.join(kit, 'sdd-wave.js')
+  const tasks = [{ task: 1 }, { task: 2 }]
+  const dispatched = kitDispatch('sdd-wave', wave, { tasks, sddTaskPath: other() }) ?? []
+  assert.deepEqual(dispatched.map((p) => p.who), ['the wave', 'tasks 1, 2 (task script not known)'])
+  const child = dispatched[1]
+  assert.deepEqual(child?.roles, [])
+  assert.match(String(child?.unknown), /is not the sdd-task of an installed kit/)
+  const r = seats(wave, { tasks, sddTaskPath: other() })
+  assert.equal(r.status, 0, r.err)
+  assert.match(r.out, /tasks 1, 2 \(task script not known\): its seats and costs are not known/)
+  assert.doesNotMatch(r.out, /^ +(implementer|reviewer|ruler|checker|fixer|gate|reReviewer) \(/m, 'no stock role is printed for a script that may dispatch others')
+  assert.match(r.out, /verifyHead \(verify-head-t1\)/, "the wave's own head check is still known")
+  assert.match(r.out, /the map by label, for the calls whose seats are not known/)
+  // No path to a task script at all, and a relative one the kit refuses: not known either.
+  const bare = path.join(tmp('engine-bare-'), 'sdd-wave.js')
+  fs.writeFileSync(bare, "export const meta = { name: 'sdd-wave' }" + '\n')
+  assert.equal(kitDispatch(kitName(bare), bare, { tasks }), null, 'not an installed kit script at all')
+  assert.match(String(kitDispatch('sdd-wave', wave, { tasks, sddTaskPath: 'rel/sdd-task.js' })?.[1]?.unknown), /relative/)
+  // Another installed kit's sdd-task is a stock child: its roles are known, from its own profile.
+  const kit2 = installKit({ budget: 'strict' })
+  const same = kitDispatch('sdd-wave', wave, { tasks, sddTaskPath: path.join(kit2, 'sdd-task.js').replace(/\\/g, '/') }) ?? []
+  assert.deepEqual(same.map((p) => p.who), ['the wave', 'tasks 1, 2 (sdd-task)'])
+  assert.deepEqual(same[1]?.roles.find((d) => d.role === 'implementer')?.model, 'opus', "the other kit's strict profile")
+})
+
+test("a kit of a version the roles were not written for is described as not known, never guessed", () => {
+  const kit = installKit({ budget: 'lean' }, '', '0.3.0')
+  for (const name of ['sdd-task', 'sdd-wave', 'branch-review']) {
+    const d = kitDispatch(name, path.join(kit, `${name}.js`), { tasks: [{ task: 1 }] }) ?? []
+    assert.equal(d.length, 1, name)
+    assert.deepEqual(d[0]?.roles, [], name)
+    assert.match(String(d[0]?.unknown), /it is kit 0\.3\.0, and the roles known here are those of kit 0\.2\.1/)
+  }
+  const r = seats(path.join(kit, 'sdd-task.js'), { task: 1 })
+  assert.equal(r.status, 0, r.err)
+  assert.match(r.out, /sdd-task: its seats and costs are not known: it is kit 0\.3\.0/)
+  assert.doesNotMatch(r.out, /^ +\w+ \(/m, 'no role is listed')
+  // A child of another version, under a wave of the known one.
+  const old = installKit({ budget: 'lean' }, '', '0.1.0')
+  const mixed = kitDispatch('sdd-wave', path.join(installKit({ budget: 'lean' }), 'sdd-wave.js'), { tasks: [{ task: 1 }], sddTaskPath: path.join(old, 'sdd-task.js').replace(/\\/g, '/') }) ?? []
+  assert.match(String(mixed[0]?.unknown), /kit 0\.1\.0/)
+  // A stamp and a manifest that disagree, or neither, say nothing either.
+  const split = installKit({}, '', '0.2.1')
+  fs.writeFileSync(path.join(split, 'sdd-kit.json'), JSON.stringify({ version: '0.2.2', scriptPaths: Object.fromEntries(['sdd-task', 'sdd-wave', 'branch-review'].map((n) => [n, path.join(split, `${n}.js`).replace(/\\/g, '/')])) }))
+  assert.match(String(kitDispatch('sdd-task', path.join(split, 'sdd-task.js'), {})?.[0]?.unknown), /different kit versions/)
+})
+
+test("a wave of one task makes no head check between tasks, and the preview shows none", () => {
+  const kit = installKit({ budget: 'lean' })
+  const one = kitDispatch('sdd-wave', path.join(kit, 'sdd-wave.js'), { tasks: [{ task: 5 }] }) ?? []
+  assert.deepEqual(one.map((p) => p.who), ['task 5 (sdd-task)'])
+  const r = seats(path.join(kit, 'sdd-wave.js'), { tasks: [{ task: 5 }] })
+  assert.doesNotMatch(r.out, /verify-head-t/)
+  const three = kitDispatch('sdd-wave', path.join(kit, 'sdd-wave.js'), { tasks: [{ task: 5 }, { task: 6 }, { task: 8 }] }) ?? []
+  assert.deepEqual(three[0]?.roles[0]?.labels, ['verify-head-t5', 'verify-head-t6'])
 })
