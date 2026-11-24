@@ -103,8 +103,12 @@ if (args.includes('--list')) {
   process.exit(0)
 }
 
-function tests() {
-  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--test', 'server/test/**/*.test.ts'], { cwd: work, encoding: 'utf8' })
+// The engine never imports the reducer, so a mutant is run against the server's tests only. The
+// baseline runs the engine's too: the copy has to be a tree where the whole gate passes.
+const SERVER_TESTS = ['server/test/**/*.test.ts']
+const ALL_TESTS = [...SERVER_TESTS, 'engine/test/**/*.test.ts']
+function tests(globs = SERVER_TESTS) {
+  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--test', ...globs], { cwd: work, encoding: 'utf8' })
   return r.status === 0
 }
 
@@ -113,6 +117,7 @@ fs.mkdirSync(work, { recursive: true })
 fs.cpSync(path.join(root, 'server'), path.join(work, 'server'), { recursive: true })
 // The page's wording helpers are tested from server/test and are plain modules.
 fs.cpSync(path.join(root, 'web', 'src'), path.join(work, 'web', 'src'), { recursive: true })
+fs.cpSync(path.join(root, 'engine'), path.join(work, 'engine'), { recursive: true })
 // The copy has no package.json of its own; without this Node would not treat .ts as modules.
 fs.writeFileSync(path.join(work, 'package.json'), '{ "type": "module" }\n')
 
@@ -120,7 +125,7 @@ const file = path.join(work, TARGET)
 const source = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
 fs.writeFileSync(file, source)
 
-if (!tests()) {
+if (!tests(ALL_TESTS)) {
   console.error('The tests fail before any mutant is applied. Fix that first.')
   process.exit(1)
 }

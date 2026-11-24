@@ -145,6 +145,8 @@ The engine that will run workflows over more than one vendor's command-line agen
 - A cold review of the built view, 11-23-26: one reviewer with no context, given the plan's tasks 7 to 9, the stills and the page code. Fixed from it: one Escape closes one opened task when two runs are open; Space on a task's heading presses it and no longer plays the replay; a task too narrow for a heading gets a button on an "Open" line; the figure's clay comes from the figures, not from the sentence's wording; an opened column no longer sets the run's figure over the task's account; with the tone by model the run's own column is plain; the tables have headings; "Every agent" names seats as the tables do; the fold's button says what it folds; a stronger mark on the ridge or plot that has focus; the warm line's age uses the server's clock. The typecheck, the tests and the stills came after; none of these fixes was pressed by hand.
 - **What a figure counts, 11-23-26.** A run's and a session's tokens are input, output and cache write. Cache reads are left out of every total, the line's height and the section's areas, and stay in the readout, the counts by model and the price. Why: on the seven workflow wakes in the journal the old total, cache reads included, was 4.4 to 16.5 times the workflow's own `<subagent_tokens>`; without them it is 0.7 to 1.25 times (`scripts/probes/wake-usage.mjs`). Over 6,244 real transcripts no reply is counted twice inside a session or a run, and a reply's last line is always its largest (`scripts/probes/reply-repeats.mjs`). Gate after the change: 258 tests, typecheck, build, mutants 53 of 53. Looked at by the session on the w3 fixture at 1400 by night, both faces.
 - **A task that ended leaves "Left running" when its wake says so, 11-23-26** (reducer version 4). A wake's `<task-id>` is the `id` Stop gave the task, and its `<status>` is `completed`, `failed` or `killed`: read from the journal's 52 wakes, where the id matched an earlier Stop's in 34 (26 shells, 7 workflows, 1 subagent) and the other 18 tasks ended inside the turn that started them. Three tests and one mutant; 261 tests, mutants 54 of 54. Not seen on the page: the replay of the real journal through the new rule.
+- **The engine's runtime, 11-24-26** (`engine/`, the first task of its first slice; the plan is `docs/plans/engine/`). It runs a workflow script over seats and writes the run's journal. Held by 33 tests over a seat that starts nothing: the kit's task script, as installed here with one comment line changed, runs to `complete` over seats that pass (4 agents), takes one fix round when the review says no once (8 agents, each call in the journal once), and returns its own stop when an agent fails; a cap met inside `parallel` ends the run `capped` with no branch handed a null and no call started past it; a branch the script makes throw becomes a null; a seat map picks by label and by prefix; a paid call is reserved in the journal before it starts; a journal whose last write was cut short is mended on open and read the same by the engine's reader and by the inbox's tail. The process code was run against Node itself: an argument full of shell syntax arrives as it is, and a seat's output is in its file while it still runs.
+- **The gate covers `engine/`, shown 11-24-26.** A test that fails on purpose was put under `engine/test/`; `npm test` failed on it and `npm run mutants` refused at its baseline; it was taken out and both passed.
 
 ## What was not
 
@@ -175,6 +177,8 @@ The engine that will run workflows over more than one vendor's command-line agen
 - **The section has not been drawn on the page.** It was not looked at by the developer; it was drawn on the w3 fixture, made-up runs and one real run of 22 agents, not on a run of 71 or 129 agents. Band gaps are taken from a column's height, so area per token differs between columns with more bands and fewer: under two percent on the fixture at the heights tested, more on a shorter picture. A plot too small for its name has none, and on a phone most do; a task's pips are dropped where its column is too narrow for them, so a fix round can go unshown on a sliver. A fix before review gets no pip of its own; it is shown only as its part of the building band.
 - **The line with cache reads left out, 11-23-26, has not been seen by the developer.** It now stands tall where an agent starts and writes its context to the cache, and low after: on the fixture, spikes at each start. Not looked at: day, 375 wide, a large run, a run moving. The height floor (350,000 a minute) was set from seven runs' peaks, not by eye.
 - **A resumed or forked session counts the earlier session's replies again.** 3,278 replies are in more than one session's transcript, 2.74% of all tokens read. Not fixed: a copied line carries the new session's id and nothing that marks it as a copy, so one transcript alone cannot tell (`scripts/probes/reply-repeats.mjs`).
+- **The engine has started no vendor's CLI.** Every test uses a seat that starts nothing, and `npm run engine` has been run only as far as its refusals (no cap, a seat map naming a seat that does not exist, a run folder already used). The Claude and Codex seats' arguments and the reading of their output came over from the spike, where they ran on 11-21-26; in this repo they are held by tests on made-up output, not by a run.
+- **The engine is not in the inbox yet.** Nothing reads a run's journal, no checkout is locked, nothing is checked before a run but the seat map and the cap, and a run that dies is not resumed. Those are the next three tasks.
 
 ## Layout
 
@@ -187,12 +191,15 @@ The engine that will run workflows over more than one vendor's command-line agen
 | `server/src/runs.ts` | A session's workflow runs, read through the queue and served |
 | `server/src/http.ts` | The hook address, the API, the page |
 | `web/src/` | The interface: React, no other runtime dependency |
+| `engine/src/runtime.ts` | Runs a workflow script: the functions it is handed, the cap, the journal's lines |
+| `engine/src/journal.ts` | A run's own journal, one line per thing that happened |
+| `engine/src/seats/` | One vendor's command-line agent per file, and a fake for tests |
 | `scripts/hooks.mjs` | Install, uninstall, status |
 | `scripts/demo.mjs` | The made-up afternoon |
 | `scripts/mutants.mjs` | Breaks the reducer one rule at a time; every break must fail a test |
 | `scripts/probes/` | The checks, and what they found |
 
-The server has no dependencies beyond Node itself.
+The server and the engine have no dependencies beyond Node itself, and neither imports the other.
 
 ## The look
 

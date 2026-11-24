@@ -1,0 +1,139 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
+import type { ProcResult } from './proc.ts'
+import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
+
+const EFFORT: Record<string, string> = { max: 'xhigh' }
+
+export function codexArgs(req: SeatRequest, last: string, schemaFile: string | null): string[] {
+  const args = ['exec']
+  if (req.model) args.push('-m', req.model)
+  if (req.effort) args.push('-c', `model_reasoning_effort="${EFFORT[req.effort] ?? req.effort}"`)
+  args.push('--sandbox', req.writable ? 'workspace-write' : 'read-only', '-C', req.cwd, '--color', 'never', '--skip-git-repo-check')
+  for (const d of req.extraDirs) args.push('--add-dir', d)
+  args.push('--json')
+  if (schemaFile) args.push('--output-schema', schemaFile)
+  args.push('-o', last)
+  args.push('-') // the prompt comes on stdin
+  return args
+}
+
+const threadOf = (e: Record<string, any>): string | null => (e.type === 'thread.started' && typeof e.thread_id === 'string' ? e.thread_id : null)
+
+// What one finished call came to, from its stream of events and its last message. `lastText` is
+// null when the file was never written. Pure.
+export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>): SeatResult {
+  let usage: Usage | null = null
+  let session: string | null = null
+  let failure = ''
+  for (const e of jsonLines(ran.stdout) as Array<Record<string, any>>) {
+    session = threadOf(e) ?? session
+    if (e.type === 'turn.completed' && e.usage) {
+      // Codex's input figure is gross: the cached part is inside it. Here `input` is net of it.
+      usage ??= { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }
+      const cached = e.usage.cached_input_tokens ?? 0
+      usage.input += Math.max(0, (e.usage.input_tokens ?? 0) - cached)
+      usage.cacheRead += cached
+      usage.cacheWrite += e.usage.cache_write_input_tokens ?? 0
+      usage.output += e.usage.output_tokens ?? 0
+    }
+    if (e.type === 'turn.failed' || e.type === 'error') failure = JSON.stringify(e.error ?? e.message ?? e).slice(0, 300)
+  }
+  // Codex reports tokens, not dollars, and no count of refused commands.
+  const base = { session, usage, costUsd: null, ms: ran.ms, denials: 0, started: ran.started }
+  const fail = (error: string): SeatResult => ({ ok: false, output: null, ...base, error })
+
+  if (!ran.started) return fail(`codex could not be started: ${ran.stderr.slice(-300)}`)
+  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s`)
+  if (failure) return fail(`codex failed: ${failure}`)
+  if (ran.code !== 0) return fail(`codex exited ${ran.code}: ${(ran.stderr || ran.stdout).slice(-300)}`)
+  if (lastText === null) return fail('codex wrote no last message')
+  if (!req.schema) return { ok: true, output: lastText, ...base }
+  try {
+    return { ok: true, output: dropNulls(JSON.parse(lastText), req.schema), ...base }
+  } catch {
+    return fail('the last message is not valid JSON')
+  }
+}
+
+export function codexSeat(o: { bin?: string } = {}): Seat {
+  const bin = o.bin ?? which('codex')
+  return {
+    name: 'codex',
+    async run(req: SeatRequest): Promise<SeatResult> {
+      fs.mkdirSync(req.outDir, { recursive: true })
+      const last = path.join(req.outDir, 'last.json')
+      fs.rmSync(last, { force: true })
+      let schemaFile: string | null = null
+      if (req.schema) {
+        schemaFile = path.join(req.outDir, 'schema.json')
+        fs.writeFileSync(schemaFile, JSON.stringify(strictify(req.schema), null, 2))
+      }
+      const args = codexArgs(req, last, schemaFile)
+      fs.writeFileSync(path.join(req.outDir, 'argv.json'), JSON.stringify([bin, ...args], null, 2))
+
+      // The session id arrives on the first line of the stream; say so as soon as it does.
+      let head = ''
+      let told = false
+      const ran = await runProcess(bin, args, {
+        cwd: req.cwd,
+        env: seatEnv(['CODEX_HOME']),
+        input: req.prompt,
+        timeoutMs: req.timeoutMs,
+        outFile: path.join(req.outDir, 'events.jsonl'),
+        errFile: path.join(req.outDir, 'stderr.txt'),
+        onStart: req.onStart,
+        onStdout: (chunk) => {
+          if (told) return
+          head += chunk
+          for (const e of jsonLines(head.slice(0, head.lastIndexOf('\n') + 1)) as Array<Record<string, any>>) {
+            const id = threadOf(e)
+            if (id) {
+              told = true
+              req.onSession?.(id)
+              return
+            }
+          }
+        },
+      })
+      return codexResult(ran, fs.existsSync(last) ? fs.readFileSync(last, 'utf8') : null, req)
+    },
+  }
+}
+
+// Codex's structured output wants every property required and no extra properties. A schema written
+// for Claude may leave properties optional, so those become "value or null" here and the nulls are
+// removed again from the answer.
+export function strictify(s: any): any {
+  if (!s || typeof s !== 'object') return s
+  if (Array.isArray(s)) return s.map(strictify)
+  const out: any = { ...s }
+  if (out.type === 'object' && out.properties) {
+    const required = new Set<string>(out.required ?? [])
+    const props: Record<string, any> = {}
+    for (const [k, v] of Object.entries(out.properties)) props[k] = required.has(k) ? strictify(v) : nullable(strictify(v))
+    out.properties = props
+    out.required = Object.keys(props)
+    out.additionalProperties = false
+  }
+  if (out.items) out.items = strictify(out.items)
+  return out
+}
+
+function nullable(p: any): any {
+  if (!p || typeof p.type !== 'string') return p
+  return { ...p, type: [p.type, 'null'], ...(p.enum ? { enum: [...p.enum, null] } : {}) }
+}
+
+export function dropNulls(v: any, s: any): any {
+  if (!s || typeof s !== 'object' || v === null || typeof v !== 'object') return v
+  if (Array.isArray(v)) return v.map((x) => dropNulls(x, s.items))
+  const required = new Set<string>(s.required ?? [])
+  const out: Record<string, any> = {}
+  for (const [k, x] of Object.entries(v)) {
+    if (x === null && !required.has(k)) continue
+    out[k] = dropNulls(x, s.properties?.[k])
+  }
+  return out
+}

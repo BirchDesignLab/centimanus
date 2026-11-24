@@ -1,0 +1,63 @@
+// A run's own record: `<run folder>/journal.jsonl`, one JSON object per line, append only. Each
+// line has `seq` (from 1, no gaps), `t` (ISO time) and `type`. The inbox reads this file; nothing
+// is posted to it line by line.
+
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+export type Line = { seq: number; t: string; type: string; [k: string]: unknown }
+
+export const JOURNAL_FILE = 'journal.jsonl'
+
+// The whole lines of a journal. Text after the last newline is a write still in progress, or one
+// that was cut short, and is not a line. A line that is not JSON or has no `seq` is skipped.
+export function readJournal(text: string): Line[] {
+  const out: Line[] = []
+  const lines = text.split('\n')
+  for (const line of lines.slice(0, -1)) {
+    if (!line.trim()) continue
+    try {
+      const v: unknown = JSON.parse(line)
+      if (v !== null && typeof v === 'object' && Number.isInteger((v as Line).seq)) out.push(v as Line)
+    } catch {
+      // Torn or damaged: not a line.
+    }
+  }
+  return out
+}
+
+export class Journal {
+  file: string
+  seq: number
+
+  // Opens the journal in a run folder, making the folder if need be. A last line cut short by a
+  // write that died is closed with a newline, so the torn bytes are a line every reader skips and
+  // the next line is whole. The numbers go on from the last whole line.
+  constructor(dir: string) {
+    fs.mkdirSync(dir, { recursive: true })
+    this.file = path.join(dir, JOURNAL_FILE)
+    this.seq = 0
+    if (!fs.existsSync(this.file)) return
+    let text = fs.readFileSync(this.file, 'utf8')
+    if (text.length > 0 && !text.endsWith('\n')) {
+      fs.appendFileSync(this.file, '\n')
+      text += '\n'
+    }
+    for (const line of readJournal(text)) if (line.seq > this.seq) this.seq = line.seq
+  }
+
+  write(type: string, data: Record<string, unknown> = {}): Line {
+    const line: Line = { seq: ++this.seq, t: new Date().toISOString(), type, ...data }
+    fs.appendFileSync(this.file, `${JSON.stringify(line)}\n`)
+    return line
+  }
+}
+
+// One call's identity: where in the run it sits, its label, its exact prompt, and which repeat of
+// that label and prompt it is. The trail carries each child workflow's ordinal, so two runs of the
+// same child script do not share keys.
+export const keyOf = (trail: string, label: string, prompt: string, nth: number): string =>
+  createHash('sha256').update([trail, label, prompt, String(nth)].join('\u0000')).digest('hex').slice(0, 32)
+
+export const hashOf = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex').slice(0, 16)
