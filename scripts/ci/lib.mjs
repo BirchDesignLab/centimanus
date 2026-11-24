@@ -49,6 +49,18 @@ export function seconds(ms) {
 /** Text safe inside a markdown table cell. */
 export const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
 
+/**
+ * The command that runs npm without a shell: this node with npm's own script. A shell would
+ * rewrite the arguments (cmd.exe eats a caret). Falls back to the npm on the path when npm's
+ * script cannot be found.
+ */
+export function npmArgv(args) {
+  const bin = path.dirname(process.execPath)
+  const candidates = [process.env.npm_execpath, path.join(bin, 'node_modules', 'npm', 'bin', 'npm-cli.js'), path.join(bin, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')]
+  for (const c of candidates) if (c && /npm-cli\.c?js$/.test(c) && fs.existsSync(c)) return [process.execPath, c, ...args]
+  return [process.platform === 'win32' ? 'npm.cmd' : 'npm', ...args]
+}
+
 /** A fence longer than any run of backticks inside the text. */
 export function fence(text) {
   const longest = Math.max(2, ...[...String(text).matchAll(/`+/g)].map((m) => m[0].length))

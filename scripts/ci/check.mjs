@@ -13,18 +13,24 @@
 //
 // Every check: output goes to the terminal and to ci-results/<check>.log; a watchdog ends the
 // whole process tree when the check outlasts its time, so nothing hangs; TypeScript errors become
-// annotations; the test checks write a junit file that report.mjs turns into the summary. The
-// summary goes to $GITHUB_STEP_SUMMARY, or to the terminal when there is none.
+// annotations; the test checks write a junit file that report.mjs turns into the summary, and pass
+// only when that file holds test cases from every test folder. Nothing runs through a shell:
+// cmd.exe rewrites arguments (it eats the caret in HEAD^1). The summary goes to
+// $GITHUB_STEP_SUMMARY, or to the terminal when there is none.
 
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { readJunit, summarize as summarizeTests, annotateFailures } from './report.mjs'
 import { defaultBase } from './rules.mjs'
-import { annotate, cell, fence, repoPath, root, seconds, writeSummary } from './lib.mjs'
+import { annotate, cell, fence, npmArgv, repoPath, root, seconds, writeSummary } from './lib.mjs'
 
 const OUT = path.join(root, 'ci-results')
 const REDUCER = 'server/src/reduce.ts'
+// The test folders a passing run must have reported cases from (the globs of `npm test`).
+export const TEST_DIRS = ['server/test', 'engine/test', 'scripts/ci']
+// How long the output pipes may stay open after the process ended or was killed, before they are cut.
+const PIPE_GRACE_MS = 15_000
 
 // The reporters go in NODE_OPTIONS: `npm test -- <flags>` puts them after the globs, where node reads them as files.
 // Node's own junit reporter writes the file; spec goes to stdout for the log.
@@ -32,26 +38,98 @@ const reporters = (name) => ({ NODE_OPTIONS: [process.env.NODE_OPTIONS, '--test-
 
 // ONETOOL_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run 40 s, build 4 s,
 // mutants 4 min) and under the job's own timeout-minutes, which also covers checkout and npm ci.
-const CHECKS = {
-  typecheck: { title: 'Typecheck', minutes: 4, argv: () => ['npm', 'run', 'typecheck'], tsc: true },
-  test: { title: 'Tests', minutes: 8, argv: () => ['npm', 'test'], env: reporters('test'), junit: 'junit-test.xml' },
-  'test-short-temp': { title: 'Tests, TEMP on a short name', minutes: 8, argv: () => ['node', 'scripts/test-short-temp.mjs'], env: reporters('test-short-temp'), junit: 'junit-test-short-temp.xml' },
-  build: { title: 'Build', minutes: 4, argv: () => ['npm', 'run', 'build'] },
-  rules: { title: 'House rules', minutes: 2, argv: (rest) => ['node', 'scripts/ci/rules.mjs', ...rest], reportsItself: true },
-  mutants: { title: 'Mutants', minutes: 14, argv: () => ['npm', 'run', 'mutants'], onlyIfChanged: REDUCER },
+// argv is [file, ...args]: node itself, or node running npm's own script (see npmArgv).
+export const CHECKS = {
+  typecheck: { title: 'Typecheck', minutes: 4, argv: () => npmArgv(['run', 'typecheck']), tsc: true },
+  test: { title: 'Tests', minutes: 8, argv: () => npmArgv(['test']), env: reporters('test'), junit: 'junit-test.xml' },
+  'test-short-temp': { title: 'Tests, TEMP on a short name', minutes: 8, argv: () => [process.execPath, 'scripts/test-short-temp.mjs'], env: reporters('test-short-temp'), junit: 'junit-test-short-temp.xml' },
+  build: { title: 'Build', minutes: 4, argv: () => npmArgv(['run', 'build']) },
+  rules: { title: 'House rules', minutes: 2, argv: (rest) => [process.execPath, 'scripts/ci/rules.mjs', ...rest], reportsItself: true },
+  mutants: { title: 'Mutants', minutes: 14, argv: () => npmArgv(['run', 'mutants']), onlyIfChanged: REDUCER },
 }
 const ORDER = ['typecheck', 'test', 'test-short-temp', 'build', 'rules', 'mutants']
 
+// Ends a process and everything it started. Bounded: taskkill gets 10 s, and a failed kill falls
+// back to killing the one process. Does nothing for a process that has already ended.
 function killTree(child) {
-  if (!child.pid) return
-  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
-  else {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+  try {
+    if (process.platform === 'win32') {
+      const r = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000, windowsHide: true })
+      if (r.error || r.status !== 0) child.kill('SIGKILL')
+    } else process.kill(-child.pid, 'SIGKILL')
+  } catch {
     try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {
       child.kill('SIGKILL')
-    }
+    } catch {}
   }
+}
+
+/**
+ * Runs argv ([file, ...args]) with no shell. onData(chunk, 'out' | 'err') gets the output. Always
+ * resolves { code, timedOut, stuck }: after timeoutMs the process tree is killed, and when the
+ * output pipes are still open graceMs after the process ended or was killed (a descendant holds
+ * them) they are cut and `stuck` is set with code 1. So it cannot wait forever.
+ */
+export function runProcess(argv, { cwd = root, env = process.env, timeoutMs, graceMs = PIPE_GRACE_MS, onData = () => {} }) {
+  return new Promise((resolve) => {
+    const [file, ...args] = argv
+    const child = spawn(file, args, { cwd, env, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
+    let timedOut = false
+    let stuck = false
+    let done = false
+    let code = null
+    let graceTimer
+    const finish = (c) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      clearTimeout(graceTimer)
+      resolve({ code: stuck ? 1 : (c ?? 1), timedOut, stuck })
+    }
+    const startGrace = () => {
+      graceTimer ??= setTimeout(() => {
+        stuck = true
+        child.stdout.destroy()
+        child.stderr.destroy()
+        finish(1)
+      }, graceMs)
+    }
+    const timer =
+      timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true
+            onData(`\nno end after ${Math.round(timeoutMs / 1000)} s, ending the process tree\n`, 'err')
+            killTree(child)
+            startGrace()
+          }, timeoutMs)
+    child.stdout.on('data', (d) => onData(d, 'out'))
+    child.stderr.on('data', (d) => onData(d, 'err'))
+    child.on('error', (e) => {
+      onData(`could not start ${file}: ${e.message}\n`, 'err')
+      finish(1)
+    })
+    child.on('exit', (c) => {
+      code = c
+      startGrace()
+    })
+    child.on('close', (c) => finish(code ?? c))
+  })
+}
+
+/** Why a junit file cannot vouch for a passing run, or '' when it can: it must be there, be readable, and hold cases from every test folder. */
+export function junitProblem(file, dirs = TEST_DIRS) {
+  if (!fs.existsSync(file)) return 'no junit report was written'
+  let result
+  try {
+    result = readJunit(file)
+  } catch (e) {
+    return `the junit report could not be read: ${e.message}`
+  }
+  if (!result.totals.tests) return 'the junit report holds no test cases'
+  const missing = dirs.filter((d) => !result.tests.some((t) => t.file.startsWith(`${d}/`)))
+  return missing.length ? `the junit report has no test cases from ${missing.join(', ')}` : ''
 }
 
 /** TypeScript's `path(line,col): error TSnnnn: text` lines, with the path made the repo's own. */
@@ -71,24 +149,42 @@ export function tscErrors(log) {
   return found
 }
 
-/** When the check should run at all. Only the mutants check is conditional. */
-function shouldRun(check, rest) {
+/**
+ * Whether `file` differs from <base> in the working tree: { changed } or { error }. Rename
+ * detection is off, so a file renamed away counts as changed (with it on, git lists only the new
+ * name). The exit code of `git diff --quiet` is 0 for same, 1 for different; any other is an error.
+ */
+export function pathChanged(base, file, cwd = root) {
+  const git = (args) => spawnSync('git', ['-c', 'core.quotepath=false', ...args], { cwd, encoding: 'utf8', windowsHide: true })
+  const diff = git(['diff', '--quiet', '--no-renames', base, '--', file])
+  if (diff.error || (diff.status !== 0 && diff.status !== 1)) return { error: `git diff against ${base} failed: ${(diff.error?.message ?? diff.stderr ?? '').trim()}` }
+  if (diff.status === 1) return { changed: true }
+  const untracked = git(['ls-files', '--others', '--exclude-standard', '--', file])
+  if (untracked.error || untracked.status !== 0) return { error: `git ls-files failed: ${(untracked.error?.message ?? untracked.stderr ?? '').trim()}` }
+  return { changed: untracked.stdout.trim() !== '' }
+}
+
+/** When the check should run at all. Only the mutants check is conditional. A git failure is an error, not a skip. */
+export function shouldRun(check, rest) {
   if (!check.onlyIfChanged) return { run: true }
   if (rest.includes('--always')) return { run: true, why: 'forced with --always' }
   const bi = rest.indexOf('--base')
   const base = bi >= 0 ? rest[bi + 1] : defaultBase()
   if (!base) return { run: true, why: 'no base to compare with' }
-  const git = (args) => spawnSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: root, encoding: 'utf8' })
-  const diff = git(['diff', '--name-only', base])
-  if (diff.status !== 0) return { run: true, why: `cannot diff against ${base}` }
-  const names = [...diff.stdout.split('\n'), ...git(['ls-files', '--others', '--exclude-standard']).stdout.split('\n')]
-  const changed = names.includes(check.onlyIfChanged)
-  return { run: changed, why: changed ? `${check.onlyIfChanged} changed` : `${check.onlyIfChanged} did not change since ${base.slice(0, 12)}` }
+  const r = pathChanged(base, check.onlyIfChanged)
+  if (r.error) return { run: false, error: r.error }
+  return { run: r.changed, why: r.changed ? `${check.onlyIfChanged} changed` : `${check.onlyIfChanged} did not change since ${base.slice(0, 12)}` }
 }
 
 async function runCheck(name, rest) {
   const check = CHECKS[name]
   const decision = shouldRun(check, rest)
+  if (decision.error) {
+    console.error(`${check.title}: ${decision.error}`)
+    annotate('error', { title: check.title }, decision.error)
+    writeSummary(`## ${check.title}: FAILED\n\n${decision.error}\n`)
+    return { name, title: check.title, status: 'FAILED', ms: 0 }
+  }
   if (!decision.run) {
     console.log(`${check.title}: skipped, ${decision.why}`)
     writeSummary(`## ${check.title}: skipped\n\n${decision.why}. The check runs only when it can matter.\n`)
@@ -104,32 +200,23 @@ async function runCheck(name, rest) {
   const argv = check.argv(rest)
   console.log(`> ${argv.join(' ')}   (watchdog ${check.minutes} min)`)
   const started = Date.now()
-  const child = spawn(argv.join(' '), { cwd: root, shell: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...check.env, FORCE_COLOR: '0', NO_COLOR: '1' } })
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    console.error(`\n${check.title}: no end after ${check.minutes} min, ending the process tree`)
-    killTree(child)
-  }, check.minutes * 60_000 * (Number(process.env.ONETOOL_CI_WATCHDOG_SCALE) || 1))
-  child.stdout.on('data', (d) => {
-    process.stdout.write(d)
-    log.write(d)
+  const { code, timedOut, stuck } = await runProcess(argv, {
+    env: { ...process.env, ...check.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+    timeoutMs: check.minutes * 60_000 * (Number(process.env.ONETOOL_CI_WATCHDOG_SCALE) || 1),
+    onData: (d, stream) => {
+      const out = stream === 'err' ? process.stderr : process.stdout
+      out.write(d)
+      log.write(d)
+    },
   })
-  child.stderr.on('data', (d) => {
-    process.stderr.write(d)
-    log.write(d)
-  })
-  const code = await new Promise((resolve) => {
-    child.on('error', () => resolve(1))
-    child.on('close', (c) => resolve(c ?? 1))
-  })
-  clearTimeout(timer)
   await new Promise((resolve) => log.end(resolve))
   const ms = Date.now() - started
-  const ok = code === 0 && !timedOut
+  // A test run passes only with a readable report that holds cases from every test folder.
+  const problem = check.junit && code === 0 && !timedOut && !stuck ? junitProblem(junitFile) : ''
+  const ok = code === 0 && !timedOut && !stuck && !problem
 
   // The summary
-  const status = ok ? 'passed' : timedOut ? `TIMED OUT after ${check.minutes} min` : `FAILED (exit ${code})`
+  const status = ok ? 'passed' : timedOut ? `TIMED OUT after ${check.minutes} min` : stuck ? 'FAILED (the output pipes stayed open after the process ended)' : problem ? `FAILED (${problem})` : `FAILED (exit ${code})`
   const parts = [`## ${check.title}: ${status} in ${seconds(ms)}`, '']
   let explained = false
   const text = fs.readFileSync(logFile, 'utf8')

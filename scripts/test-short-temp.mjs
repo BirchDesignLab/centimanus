@@ -6,15 +6,21 @@
 // once do not touch each other), finds its short name, and runs the suite with TEMP and TMP set to
 // it. It removes only that folder afterwards and exits with the suite's code. Off Windows it runs
 // the suite as it is. On a disk that keeps no short names, or where the probe fails, it says so and
-// fails: nothing would be shown.
+// fails: nothing would be shown. The suite runs with ONETOOL_REQUIRE_SHORT_NAMES=1, so a test that
+// finds no short name fails here instead of skipping.
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { npmArgv } from './ci/lib.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
-const run = (env) => spawnSync('npm test', { cwd: root, env, stdio: 'inherit', shell: true }).status ?? 1
+// No shell: the arguments reach npm as they are.
+const run = (env) => {
+  const [file, ...args] = npmArgv(['test'])
+  return spawnSync(file, args, { cwd: root, env, stdio: 'inherit', windowsHide: true }).status ?? 1
+}
 
 // The whole short spelling of a folder, or a reason there is none. Only an ancestor need have an
 // alias (RUNNER~1 is one), so the complete candidate is compared with the long path, and both must
@@ -51,7 +57,7 @@ try {
     console.error(found.reason)
   } else {
     console.log(`TEMP and TMP: ${found.short} (the short name of ${long})`)
-    code = run({ ...process.env, TEMP: found.short, TMP: found.short })
+    code = run({ ...process.env, TEMP: found.short, TMP: found.short, ONETOOL_REQUIRE_SHORT_NAMES: '1' })
   }
 } finally {
   fs.rmSync(long, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
