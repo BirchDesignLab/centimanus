@@ -4,7 +4,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { after, before, test } from 'node:test'
+import { after, before, mock, test } from 'node:test'
 import { DesktopIndex } from '../src/desktop.ts'
 import { READ_NOTICE_MS, createApp } from '../src/http.ts'
 import type { App } from '../src/http.ts'
@@ -366,34 +366,48 @@ test('ten notices of change within 250 ms reach a stream client as one message',
     res.setEncoding('utf8')
     let text = ''
     res.on('data', (d: string) => (text += d))
-    // Waits for the stream to say what `until` looks for, however slow the machine is.
-    const seen = async (until: () => boolean, ms = 5000): Promise<void> => {
+    // Lets what was written reach the client. Turns of the event loop, not timers: the timers are
+    // the test's.
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r))
+    }
+    // Waits for the stream to say what `until` looks for, however slow the machine is. The bound
+    // only ends a hang; no assertion is about how long the stream took.
+    const seen = async (until: () => boolean, ms = 30_000): Promise<void> => {
       for (const end = Date.now() + ms; !until(); ) {
         if (Date.now() > end) assert.fail(`the stream did not say it in ${ms} ms: ${JSON.stringify(text)}`)
-        await new Promise((r) => setTimeout(r, 5))
+        await new Promise((r) => setImmediate(r))
       }
     }
     const messagesFrom = (from: number): string[] => text.slice(from).match(/data: \d+\n\n/g) ?? []
     await seen(() => text.endsWith('\n\n'))
     const opening = text
     assert.match(opening, /^retry: 2000\ndata: \d+\n\n$/)
-    // The ten come one per turn of the event loop, as a burst of reads does: inside one window
-    // however loaded the machine. Spacing them by timers made them span the window under load, and
-    // then two messages was the server keeping its rule, not breaking it.
-    const first = Date.now()
+    // Time is the test's own: the server's window is a timer, and the timer is moved by hand. So
+    // the ten notices are spread across one window (each a step apart) however loaded the machine
+    // is, and no assertion depends on how long anything really took.
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const step = READ_NOTICE_MS / 20
     for (let i = 0; i < 10; i += 1) {
       tell()
-      await new Promise((r) => setImmediate(r))
+      mock.timers.tick(step)
     }
-    const burst = Date.now() - first
-    assert.ok(burst < READ_NOTICE_MS, `the ten notices took ${burst} ms, not within one window`)
+    await settle()
     assert.deepEqual(messagesFrom(opening.length), [], 'no message before the window has run')
-    // One message, once the window has run; and no other after another whole window.
+    // The window runs out: one message. Another whole window passes: no other.
+    mock.timers.tick(READ_NOTICE_MS)
     await seen(() => messagesFrom(opening.length).length > 0)
-    await new Promise((r) => setTimeout(r, READ_NOTICE_MS * 2))
-    req.destroy()
+    mock.timers.tick(READ_NOTICE_MS * 2)
+    await settle()
     assert.equal(messagesFrom(opening.length).length, 1)
+    // A notice after that window opens the next one: its own message, not a lost one.
+    tell()
+    mock.timers.tick(READ_NOTICE_MS)
+    await seen(() => messagesFrom(opening.length).length > 1)
+    req.destroy()
+    assert.equal(messagesFrom(opening.length).length, 2)
   } finally {
+    mock.timers.reset()
     await own.app.close()
     q.close()
   }

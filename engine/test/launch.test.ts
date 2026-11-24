@@ -7,6 +7,9 @@ import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { kitDispatch } from '../src/kit.ts'
 import { MAX_TIMER_MS, describeSeats, launchArgs, parseRun, seatsFor } from '../src/launch.ts'
 import { ruleFor, run } from '../src/runtime.ts'
+import type { SeatRule } from '../src/runtime.ts'
+import { claudeArgs } from '../src/seats/claude.ts'
+import { codexArgs } from '../src/seats/codex.ts'
 import { CODEX_MODEL, KIT_FALLBACK, KIT_SEATS, kitSeats } from '../src/seats/defaults.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
@@ -158,4 +161,27 @@ test("the kit's task script under the default: Codex reviews, Claude Sonnet high
     're-review-r1': ['codex', CODEX_MODEL, 'high'],
     'gate-r1': ['claude', 'sonnet', 'low'],
   })
+})
+
+// ---------- the effort shown is the effort sent ----------
+test("the effort shown is the effort the adapters send: Haiku none, Codex max as xhigh", () => {
+  const req = (model: string | undefined, effort: string | undefined): SeatRequest => ({ label: 'l', prompt: 'p', cwd: '.', model, effort, writable: false, extraDirs: [], outDir: '.', timeoutMs: 1 })
+  const sent = (a: string[], flag: string): string | undefined => a[a.indexOf(flag) + 1]
+  const dispatched = [{ who: 'x', roles: [{ role: 'r', labels: ['l'], model: 'haiku' }, { role: 's', labels: ['m'], model: 'opus', effort: 'max' }] }]
+  const show = (rule: SeatRule): string => describeSeats({ rules: { l: rule, m: rule } }, { cap: 1, lean: true, from: 'file', dispatched }).join('\n')
+  // Haiku named by the rule, or by the kit, with an effort named by the rule: none is sent, none is shown.
+  assert.equal(claudeArgs(req('haiku', 'high'), {}, 's').includes('--effort'), false)
+  assert.match(show({ seat: 'claude', model: 'haiku', effort: 'high' }), /r \(l\): claude haiku, no effort/)
+  assert.match(show({ seat: 'claude', effort: 'high' }), /r \(l\): claude haiku, no effort/)
+  assert.match(show({ seat: 'claude', model: 'haiku', effort: 'high' }), /s \(m\): claude haiku, no effort/)
+  // Another model keeps its effort, in both.
+  assert.equal(sent(claudeArgs(req('opus', 'max'), {}, 's'), '--effort'), 'max')
+  assert.match(show({ seat: 'claude', model: 'opus', effort: 'max' }), /s \(m\): claude opus\/max/)
+  // Codex max is sent as xhigh, and shown so; any other is as named.
+  assert.equal(sent(codexArgs(req('m', 'max'), 'last', null), '-c'), 'model_reasoning_effort="xhigh"')
+  assert.match(show({ seat: 'codex', model: 'gpt-x', effort: 'max' }), /s \(m\): codex gpt-x\/xhigh/)
+  assert.equal(sent(codexArgs(req('m', 'high'), 'last', null), '-c'), 'model_reasoning_effort="high"')
+  assert.match(show({ seat: 'codex', model: 'gpt-x', effort: 'high' }), /s \(m\): codex gpt-x\/high/)
+  // A rule with no model for a script's own: Haiku named alone says none will be asked for.
+  assert.match(describeSeats({ rules: { a: { seat: 'claude', model: 'haiku', effort: 'high' } } }, { cap: 1, lean: true, from: 'file' }).join('\n'), /a: claude haiku, no effort/)
 })

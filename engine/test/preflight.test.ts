@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { lockFile, take } from '../src/checkout.ts'
 import { Journal } from '../src/journal.ts'
 import { addedFiles, folderHolds, pathsOf, preflight, runFolder } from '../src/preflight.ts'
@@ -311,4 +311,80 @@ test("a file a run's commits added is listed though a later commit deleted it, a
     { path: 'scripts/moved.md', mark: 'scripts' },
     { path: 'scripts/probe.mjs', mark: 'scripts' },
   ])
+})
+
+// ---------- what the kit really writes, and reads, where ----------
+test("refused: a head the task was built at that the kit would refuse after a paid head check: under seven characters", async () => {
+  const r = repo()
+  fs.writeFileSync(path.join(r.dir, 'more.txt'), 'x')
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'by hand')
+  const now = sh(r.dir, 'rev-parse', 'HEAD')
+  fs.writeFileSync(String(r.args.reportPath), 'the report')
+  const built = (head: string) => ({ ...r.args, implemented: { head } })
+  // The kit's own rule (sdd-task's verifyHead): trimmed, lowercased, at least seven characters, a prefix of git's HEAD.
+  refused(await check(r, { args: built(now.slice(0, 1)) }), /the args expect HEAD .* the kit takes a head of at least 7 characters/)
+  refused(await check(r, { args: built(now.slice(0, 6)) }), /at least 7 characters/)
+  assert.deepEqual((await check(r, { args: built(now.slice(0, 7)) })).reasons, [])
+  assert.deepEqual((await check(r, { args: built(` ${now.slice(0, 9).toUpperCase()} `) })).reasons, [])
+  refused(await check(r, { args: built(`${now.slice(0, 7)}0`.replace(/.$/, now[7] === '0' ? '1' : '0')) }), /the args expect HEAD/)
+  // A wave hands its first task the same.
+  const wave = { ...r.args, wave: 'w', tasks: [{ task: 1, title: 't', briefPath: r.args.briefPath, reportPath: r.args.reportPath, implemented: { head: now.slice(0, 1) } }] }
+  assert.match((await check(r, { args: wave })).reasons.join('\n'), /at least 7 characters/)
+})
+
+// A checkout whose repoDir is a folder inside it, ignored by git, so a link made there leaves the tree clean.
+function inner(r: Repo): { sub: string; args: Record<string, unknown> } {
+  const sub = path.join(r.dir, 'sandbox', 'sub')
+  fs.mkdirSync(sub, { recursive: true })
+  return { sub, args: { ...r.args, repoDir: sub } }
+}
+const junction = (target: string, link: string): void => fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+
+test("an artifact is checked where the kit writes it: under repoDir, so a junction there that leads outside is refused", async () => {
+  const r = repo()
+  const { sub, args } = inner(r)
+  const away = tmp('engine-away-')
+  junction(away, path.join(sub, 'reviews'))
+  const review = { ...args, artifactPath: 'reviews/branch.md' }
+  // branch-review writes join(repoDir, artifact): the junction under repoDir leads outside the checkout.
+  const c = await check(r, { cwd: sub, args: review })
+  refused(c, /an output the run writes in the worked repo lands outside it: .*sub[\\/]reviews[\\/]branch\.md/)
+  assert.deepEqual(fs.readdirSync(away), [], 'nothing was written where the junction leads')
+  // The same artifact under a folder that is not a link is inside, and is not refused.
+  fs.rmSync(path.join(sub, 'reviews'), { recursive: true, force: true })
+  fs.mkdirSync(path.join(sub, 'reviews'))
+  assert.deepEqual((await check(r, { cwd: sub, args: review })).reasons, [])
+  // The artifact dir the profile names is resolved the same way.
+  const dir = tmp('engine-script-')
+  const script = path.join(dir, 'branch-review.js')
+  const kit = JSON.stringify({ version: '0.2.1', profile: 'x', dir: dir.split(path.sep).join('/') })
+  fs.writeFileSync(script, `export const meta = {\n  name: 'branch-review',\n}\nconst STAMPED_PROFILE = {"name":"x","review":{"artifactDir":"viaprofile"}} // sdd-kit:profile\nconst KIT = ${kit} // sdd-kit:kit\n`)
+  junction(away, path.join(sub, 'viaprofile'))
+  refused(await check(r, { cwd: sub, script, args }), /lands outside it: .*sub[\\/]viaprofile/)
+})
+
+test("refused: a destination whose real path cannot be resolved is not taken as it is spelled", async () => {
+  const r = repo()
+  const bad = path.join(r.dir, 'sandbox', 'unreadable')
+  fs.mkdirSync(bad)
+  const native = fs.realpathSync.native
+  const m = mock.method(fs.realpathSync, 'native', (p: fs.PathLike, ...rest: [] ) => {
+    if (String(p).endsWith('unreadable')) throw Object.assign(new Error(`EACCES: permission denied, lstat '${String(p)}'`), { code: 'EACCES' })
+    return native(p, ...rest)
+  })
+  try {
+    // A folder the run makes, and the run folder: spelled inside the repo and ignored, but not known to land there.
+    const c = await check(r, { args: { ...r.args, workDir: path.join(bad, 'work') } })
+    assert.match(c.reasons.join('\n'), /cannot be resolved to where it lands, so it is refused: .*unreadable[\\/]work .*EACCES/)
+    assert.equal(fs.existsSync(path.join(bad, 'work')), false, 'nothing was made')
+    assert.match((await check(r, { runDir: path.join(bad, 'run') })).reasons.join('\n'), /cannot be resolved to where it lands.*unreadable[\\/]run/)
+    // An output in the worked repo.
+    const out = await check(r, { args: { ...r.args, artifactPath: 'sandbox/unreadable/a.md' } })
+    assert.match(out.reasons.join('\n'), /an output the run writes in the worked repo cannot be resolved to where it lands, so it is refused: .*a\.md/)
+  } finally {
+    m.mock.restore()
+  }
+  // Resolvable again: the same launch passes.
+  assert.deepEqual((await check(r, { args: { ...r.args, workDir: path.join(bad, 'work') } })).reasons, [])
 })
