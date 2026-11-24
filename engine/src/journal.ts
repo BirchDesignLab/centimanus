@@ -27,6 +27,20 @@ export function readJournal(text: string): Line[] {
   return out
 }
 
+// The whole lines of a journal, and how much of it is missing: `damaged` counts the lines that
+// cannot be read (not JSON, or with no `seq`) with any text after the last newline, and the line
+// numbers absent between 1 and the highest read. A journal with any is an incomplete history.
+export function readJournalChecked(text: string): { lines: Line[]; damaged: number; missing: number } {
+  const lines = readJournal(text)
+  const parts = text.split('\n')
+  const written = parts.slice(0, -1).filter((l) => l.trim()).length + (parts.at(-1)?.trim() ? 1 : 0)
+  const seqs = new Set(lines.map((l) => l.seq))
+  const top = lines.reduce((m, l) => Math.max(m, l.seq), 0)
+  let missing = 0
+  for (let n = 1; n <= top; n++) if (!seqs.has(n)) missing += 1
+  return { lines, damaged: written - lines.length, missing }
+}
+
 export class Journal {
   file: string
   seq: number

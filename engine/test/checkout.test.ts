@@ -9,7 +9,7 @@ import { test } from 'node:test'
 // this test does.
 import { dataDir as serverDataDir } from '../../server/src/config.ts'
 import { lockTouch } from '../../server/src/engine.ts'
-import { clearReport, findLock, heldReason, liveness, lockFile, openCalls, pipeName, readLock, release, releaseIfGone, take, touch, whoHolds } from '../src/checkout.ts'
+import { clearReport, findLock, heldReason, journalSays, liveness, lockFile, openCalls, pipeName, readLock, release, releaseIfGone, take, touch, whoHolds } from '../src/checkout.ts'
 import type { ClearReport, Holding, Lock } from '../src/checkout.ts'
 import { Journal } from '../src/journal.ts'
 import { dataDir, locksDir } from '../src/paths.ts'
@@ -607,6 +607,29 @@ test('clear lists what a dead run recorded and ends nothing', async () => {
   } finally {
     left.kill()
   }
+})
+
+test('clear over a journal it cannot read says nothing is known of its calls, not that none is open', async () => {
+  const data = tmp('engine-data-')
+  const repo = checkout()
+  // The run folder the lock names is gone, so its journal cannot be read.
+  leave(data, lock(repo, { runDir: path.join(repo, 'sandbox', 'engine', 'gone'), pid: 999_999_999 }))
+  const r = await report(data, 'en_one')
+  assert.equal(r.ended, false)
+  assert.deepEqual(r.open, [])
+  assert.match(String(r.journal), /it could not be read: .*(ENOENT|no such file)/)
+  assert.match(String(journalSays(r)), /its journal tells nothing \(it could not be read: .*\): nothing is known of the calls it started/)
+  assert.doesNotMatch(String(journalSays(r)), /records no call/)
+  // A record that names no run folder: nothing is known either.
+  assert.match(String(journalSays({ ...r, runDir: null, journal: 'no record names its run folder' })), /nothing is known of the calls it started/)
+  // A journal read whole, with nothing open, says so.
+  const runDir = path.join(repo, 'sandbox', 'engine', 'en_two')
+  new Journal(runDir).write('run_start', { runId: 'en_two' })
+  const data2 = tmp('engine-data-')
+  leave(data2, lock(repo, { runId: 'en_two', runDir, pid: 999_999_999 }))
+  const read = await report(data2, 'en_two')
+  assert.equal(read.journal, null)
+  assert.equal(journalSays(read), 'its journal records no call that was started and never ended')
 })
 
 test('a call the engine could not end stays open in the journal, with an end', () => {

@@ -11,8 +11,10 @@ export type Window = { usedPercent: number; windowMinutes: number; resetsAt: num
 export type Limits = { at: number; windows: Window[] } // at: the line's own time, ms
 
 export type RoomSettings = { fiveHourMax: number; weeklyMax: number; maxAgeHours: number }
-// The session's suggestion of 11-24-26, not yet ruled by the developer. A seat map may set its own.
-export const ROOM_DEFAULTS: RoomSettings = { fiveHourMax: 80, weeklyMax: 90, maxAgeHours: 6 }
+// Room was ruled by the developer, 11-24-26: Codex takes its seats while each window is at or
+// below 90 percent, with no ask. How old the figures may be (six hours) is still the session's
+// suggestion, asked of the developer. A seat map may set its own.
+export const ROOM_DEFAULTS: RoomSettings = { fiveHourMax: 90, weeklyMax: 90, maxAgeHours: 6 }
 
 export type Room = { ok: boolean; why: string; fiveHour: number | null; weekly: number | null; ageMinutes: number | null }
 

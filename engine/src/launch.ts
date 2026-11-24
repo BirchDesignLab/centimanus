@@ -1,0 +1,148 @@
+// What a launch is given on its command line, the seat map it runs with, and how that map is
+// shown before anything is paid for. main.ts runs these; they write nothing and start nothing.
+
+import path from 'node:path'
+import type { Dispatched, Tier } from './kit.ts'
+import { swapCodex } from './preflight.ts'
+import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
+import type { SeatMap, SeatRule } from './runtime.ts'
+import { kitSeats } from './seats/defaults.ts'
+import { ROOM_DEFAULTS } from './seats/room.ts'
+
+export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--permission-mode <mode>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
+
+// The longest a Node timer waits: past it, a timer fires at once.
+export const MAX_TIMER_MS = 2 ** 31 - 1
+
+export type RunOptions = {
+  script?: string; args?: string; seats?: string; cwd?: string; runDir?: string; cap?: number; addDirs: string[]
+  timeoutMin: number; atOnce: number; lean: boolean; permissionMode?: string; fallback: boolean
+}
+
+export function parseRun(argv: string[]): RunOptions {
+  const o: RunOptions = { addDirs: [], timeoutMin: 30, atOnce: MAX_AT_ONCE, lean: true, fallback: false }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string
+    const next = () => {
+      const v = argv[++i]
+      if (v === undefined) throw new Error(`${a} needs a value`)
+      return v
+    }
+    if (a === '--args') o.args = next()
+    else if (a === '--seats') o.seats = next()
+    else if (a === '--cwd') o.cwd = next()
+    else if (a === '--run-dir') o.runDir = next()
+    else if (a === '--cap') o.cap = Number(next())
+    else if (a === '--add-dir') o.addDirs.push(next())
+    else if (a === '--timeout-min') {
+      // A blank, "30m" or a number that is not finite would end every seat at once, or never. One
+      // timer holds at most MAX_TIMER_MS: a longer wait would fire at once, so it is refused.
+      const v = next()
+      o.timeoutMin = v.trim() === '' ? Number.NaN : Number(v)
+      if (!Number.isFinite(o.timeoutMin) || o.timeoutMin <= 0) throw new Error(`--timeout-min must be a number of minutes above 0, not "${v}"`)
+      if (o.timeoutMin * 60_000 > MAX_TIMER_MS) throw new Error(`--timeout-min must be at most ${Math.floor(MAX_TIMER_MS / 60_000)} minutes, the longest one timer can wait, not "${v}"`)
+    } else if (a === '--at-once') o.atOnce = Number(next())
+    else if (a === '--permission-mode') o.permissionMode = next()
+    else if (a === '--default-context') o.lean = false
+    else if (a === '--fallback') o.fallback = true
+    else if (a.startsWith('--')) throw new Error(`unknown option ${a}`)
+    else if (!o.script) o.script = a
+    else throw new Error(`unexpected argument ${a}`)
+  }
+  if (!o.script) throw new Error(USAGE)
+  if (o.cap === undefined) throw new Error('--cap <n> is needed: the most paid attempts this run may make')
+  if (!Number.isInteger(o.atOnce) || o.atOnce < 1) throw new Error('--at-once must be a whole number of 1 or more')
+  return o
+}
+
+// The args as the run is given them, and the folder it works in. A relative repoDir is made
+// absolute once, from the launcher's own folder, and that one path is the worked folder unless
+// --cwd names another (which preflight then refuses) and the repoDir the kit's agents are sent to.
+export function launchArgs(args: unknown, cwd: string | undefined, from = process.cwd()): { args: unknown; cwd: string } {
+  const a = args !== null && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : null
+  const repoDir = a && typeof a.repoDir === 'string' && a.repoDir.length > 0 ? path.resolve(from, a.repoDir) : null
+  const out = a && repoDir ? { ...a, repoDir } : args
+  return { args: out, cwd: path.resolve(from, cwd ?? repoDir ?? from) }
+}
+
+export type SeatsFrom = 'file' | 'kit default' | 'none'
+
+// The seat map a run is given: the --seats file as it is, else the kit's default for a kit
+// script, else none (every seat Claude, with the script's own models). `--fallback` names Codex's
+// fallback in the kit's default only: a file names its own.
+export function seatsFor(scriptName: string | null, file: SeatMap | null, fallback: boolean): { map: SeatMap; from: SeatsFrom } {
+  if (fallback && (file || !kitSeats(scriptName))) throw new Error("--fallback is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own fallback")
+  if (file) return { map: file, from: 'file' }
+  const kit = kitSeats(scriptName, { fallback })
+  return kit ? { map: kit, from: 'kit default' } : { map: {}, from: 'none' }
+}
+
+const CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
+type Shown = { lean: boolean; permissionMode?: string }
+
+// One seat as it would run: who, on what, and with which permissions. `kit`: the model and effort
+// the kit hands the call, when known; unknown, the script's choice is all that can be said.
+function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
+  if (r.seat === 'claude') {
+    const model = r.model ?? kit?.model
+    const effort = r.effort ?? kit?.effort
+    const on = kit
+      ? `claude ${model ?? '(no model)'}${effort ? `/${effort}` : ', no effort'}`
+      : model
+        ? `claude ${model}${effort ? `/${effort}` : ', the effort the script asks for'}`
+        : effort ? `claude, the model the script asks for, effort ${effort}` : 'claude, the model and effort the script asks for'
+    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${CLAUDE_TOOLS}, ${o.lean ? 'lean context' : 'default context'}`
+  }
+  // Another vendor's seat ignores the script's Claude model; the effort is the rule's, else the call's.
+  const effort = r.effort ?? kit?.effort
+  if (r.seat === 'codex') return `codex ${r.model ?? '(no model)'}/${effort ?? '(no effort)'}, sandbox workspace-write`
+  return `${r.seat}${r.model ? ` ${r.model}` : ''}${effort ? `/${effort}` : ''}`
+}
+
+function mapLines(map: SeatMap, o: Shown): string[] {
+  const rules = Object.entries(map.rules ?? {})
+  const lines = rules.map(([label, r]) => `  ${label}: ${seatText(r, o)}`)
+  lines.push(`  ${rules.length ? 'every other label' : 'every label'}: ${seatText(map.default ?? { seat: 'claude' }, o)}`)
+  return lines
+}
+
+// Each role the kit will dispatch, under each label, as this map seats it: labels one role sends
+// to the same seat on the same model are one line.
+function dispatchLines(map: SeatMap, dispatched: Dispatched, o: Shown): string[] {
+  const lines: string[] = []
+  for (const part of dispatched) {
+    if (dispatched.length > 1) lines.push(`  ${part.who}:`)
+    const pad = dispatched.length > 1 ? '    ' : '  '
+    for (const d of part.roles) {
+      const by = new Map<string, string[]>()
+      for (const label of d.labels) {
+        const text = seatText(ruleFor(map, label), o, { model: d.model, effort: d.effort })
+        by.set(text, [...(by.get(text) ?? []), label])
+      }
+      for (const [text, labels] of by) lines.push(`${pad}${d.role} (${labels.join(', ')}): ${text}`)
+    }
+  }
+  lines.push(`  any other label: ${seatText(map.default ?? { seat: 'claude' }, o)}`)
+  return lines
+}
+
+// Both maps a run may settle on, with each seat's permissions and the cap: shown before the
+// paid-run ask (decision 22), and again at launch before anything is paid for. For a kit script,
+// `dispatched` is every role the kit will call, with the model and effort it resolves from its
+// profile, budget, tier and the args: each is shown as each map seats it.
+export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: SeatsFrom; dispatched?: Dispatched | null }): string[] {
+  const whose = o.from === 'file' ? 'the seat map given with --seats' : o.from === 'kit default' ? "the kit's default seat map" : 'no seat map: every seat is Claude'
+  const out = [`seats: ${whose}; cap: ${o.cap} paid attempts`]
+  const lines = (m: SeatMap): string[] => (o.dispatched ? dispatchLines(m, o.dispatched, o) : mapLines(m, o))
+  const usesCodex = [map.default, ...Object.values(map.rules ?? {})].some((r) => r?.seat === 'codex')
+  if (!usesCodex) return [...out, ...lines(map)]
+  const s = map.codex ?? {}
+  const five = s.fiveHourMax ?? ROOM_DEFAULTS.fiveHourMax
+  const week = s.weeklyMax ?? ROOM_DEFAULTS.weeklyMax
+  const age = s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours
+  out.push(`with Codex, when it has room (five-hour window at or below ${five} percent, weekly at or below ${week} percent, figures at most ${age} hours old):`, ...lines(map))
+  if (s.fallback?.seat === 'codex') out.push("the seat map names Codex as Codex's own fallback: such a run stops at precondition")
+  else if (s.fallback) out.push('with the fallback, when Codex has no room or its figures are too old: same-vendor checks', ...lines(swapCodex(map, s.fallback)))
+  else out.push(`no fallback is named: a run where Codex has no room, or figures too old, stops at precondition${o.from === 'kit default' ? ' (--fallback names Claude Opus high)' : ''}`)
+  return out
+}

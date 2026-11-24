@@ -1,13 +1,18 @@
 // What is checked before a run's first paid call. It costs nothing and starts no seat. Every
 // reason found is given, not only the first; any reason is "stopped at precondition".
 //
-// It knows three kinds of path in a script's args. An input must exist. An output's folder must
-// exist or be creatable. A folder the run creates is created, and must be inside the worked repo
-// and ignored by git, so nothing a run writes lands under the home folder or in a commit.
+// It knows three kinds of path in a script's args. An input must exist and be a file that can be
+// read. An output's folder must exist or be creatable. A folder the run creates is created, and
+// must be inside the worked repo and ignored by git, so nothing a run writes lands under the home
+// folder or in a commit. Inside means where the path leads once links are followed, not only how
+// it is spelled.
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { heldReason } from './checkout.ts'
+import { heldReason, namedRunDirs } from './checkout.ts'
+import { JOURNAL_FILE, readJournal } from './journal.ts'
+import type { Line } from './journal.ts'
+import { kitMerge, kitName, reviewSlices, stampedProfile, waveChildArgs, waveTaskScript } from './kit.ts'
 import { git, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { ROOM_DEFAULTS, codexRoom } from './seats/room.ts'
@@ -36,22 +41,67 @@ export type Checked = {
   marks: string[] // folders whose added files are marked at the run's end, relative to the top
 }
 
-type Paths = { inputs: string[]; outputs: string[]; makes: string[] }
+// `repoOutputs`: outputs that must also land inside the worked repo, as a branch review's artifact.
+type Paths = { inputs: string[]; outputs: string[]; makes: string[]; repoOutputs: string[] }
 
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 const obj = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {})
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-// The kit's names: a task's args, and a wave's with a list of tasks.
-export function pathsOf(args: unknown): Paths {
+// The kit's names: a task's args, a wave's with a list of tasks, and a branch review's. Every
+// file the kit reads is an input: a task's brief, the requirements, the ledger, the plan, the
+// spec, the context excerpt, a wave's nested task script, a branch review's focus and slice files,
+// and the report of a task already built (review only), which its reviewers read and no one
+// writes. A wave's tasks are taken as the wave hands them to sdd-task, its defaults included.
+// The requirements doc is the args' own, else the profile's, merged as the kit merges it: the
+// args' profile over `stamped`, the profile stamped in the script that reads it (for a wave, its
+// task script), where null removes a key. `name`: which kit workflow the script is, if one: a
+// branch review's artifact is the profile's when the args name none.
+export function pathsOf(args: unknown, stamped: unknown = null, name: string | null = null): Paths {
   const a = obj(args)
-  const p: Paths = { inputs: [], outputs: [], makes: [] }
-  const each = [a, ...(Array.isArray(a.tasks) ? a.tasks.map(obj) : [])]
+  const p: Paths = { inputs: [], outputs: [], makes: [], repoOutputs: [] }
+  const each = Array.isArray(a.tasks) ? a.tasks.map((t) => waveChildArgs(a, t)) : [a]
   for (const t of each) {
     if (str(t.briefPath)) p.inputs.push(t.briefPath)
-    if (str(t.reportPath)) p.outputs.push(t.reportPath)
+    const built = t.implemented !== undefined && t.implemented !== null
+    if (str(t.reportPath)) (built ? p.inputs : p.outputs).push(t.reportPath)
   }
+  for (const k of ['ledgerPath', 'planPath', 'specPath', 'contextPath', 'sddTaskPath']) if (str(a[k])) p.inputs.push(a[k] as string)
+  const profile = kitMerge(stamped, a.profile)
+  const doc = obj(profile.requirements).doc
+  const req = str(a.requirementsDoc) ? a.requirementsDoc : str(doc) ? doc : null
+  if (req) p.inputs.push(req)
+  if (Array.isArray(a.focusFiles)) for (const f of a.focusFiles) if (str(f)) p.inputs.push(f)
+  if (Array.isArray(a.slices)) for (const s of a.slices) if (Array.isArray(obj(s).files)) for (const f of obj(s).files as unknown[]) if (str(f)) p.inputs.push(f)
+  // A branch review's artifact: the args' own, else <profile.review.artifactDir>/<branch>.md.
+  const dir = obj(profile.review).artifactDir
+  if (str(a.artifactPath)) p.repoOutputs.push(a.artifactPath)
+  else if (name === 'branch-review' && str(dir) && str(a.branch)) p.repoOutputs.push(`${dir.replace(/\\/g, '/').replace(/\/+$/, '')}/${a.branch.split('/').join('-')}.md`)
   for (const k of ['workDir', 'scratchRoot']) if (str(a[k])) p.makes.push(a[k] as string)
   return p
+}
+
+// A path as it lands: its nearest folder that exists, resolved through links, and the rest as named.
+const realOf = (p: string): string => {
+  try {
+    return fs.realpathSync.native(p)
+  } catch {
+    return path.resolve(p)
+  }
+}
+export function landing(p: string): string {
+  const abs = path.resolve(p)
+  const n = nearest(abs)
+  return n ? path.join(realOf(n), path.relative(n, abs)) : abs
+}
+// Inside the worked repo where it lands, through any link or junction on the way.
+const landsWithin = (top: string, p: string): boolean => within(realOf(top), landing(p))
+
+// Two names for one folder: the same once resolved, through links, and without regard to case
+// on Windows.
+function sameFolder(a: string, b: string): boolean {
+  const [x, y] = [realOf(a), realOf(b)]
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
 }
 
 // The nearest folder that exists at or above a path.
@@ -71,6 +121,115 @@ const creatable = (dir: string): boolean => {
 
 const rulesOf = (map: SeatMap): Array<[string, SeatRule]> => [['default', map.default ?? { seat: 'claude' }], ...Object.entries(map.rules ?? {})]
 
+// The map with every Codex seat given to the fallback, for the whole run.
+export function swapCodex(map: SeatMap, to: SeatRule): SeatMap {
+  const swap = (r: SeatRule): SeatRule => (r.seat === 'codex' ? to : r)
+  return { ...map, default: map.default ? swap(map.default) : undefined, rules: Object.fromEntries(Object.entries(map.rules ?? {}).map(([k, r]) => [k, swap(r)])) }
+}
+
+// The launch kept in the run folder (decision 16).
+export const KEPT_ARGS = 'args.json'
+export const KEPT_SEATS = 'seats.json'
+// Held by one launch from before it looks in the run folder until its journal is made.
+export const CLAIM_FILE = 'launch.claim'
+
+// What is wrong with a folder the run writes to: it must be inside the worked repo where it lands,
+// ignored by git, and makeable. Nothing is made here.
+function folderReasons(top: string, d: string): string[] {
+  if (!within(top, d)) return [`a folder the run writes to is outside the worked repo: ${d}`]
+  if (!landsWithin(top, d)) return [`a folder the run writes to leads outside the worked repo through a link or junction: ${d} lands at ${landing(d)}`]
+  if (!git(top, ['check-ignore', '-q', '--', path.relative(top, path.resolve(d)) || '.']).ok) return [`a folder the run writes to is not ignored by git: ${d}`]
+  if (!creatable(d)) return [`a folder the run writes to cannot be made: ${d}`]
+  return []
+}
+
+// Where the run folder is, checked before anything is made or written there: inside the worked
+// repo where it lands, ignored by git, makeable, and named by no lock or marker. A folder a record
+// names is that run's, live or dead: what it left is `clear`'s to show, so no launch writes there.
+// `top`: the worked repo's top folder, when the worked folder is a checkout.
+export function runFolder(cwd: string, runDir: string, data: string | null = null): { reasons: string[]; top: string | null } {
+  const found = git(cwd, ['rev-parse', '--show-toplevel'])
+  if (!found.ok || !found.out) return { reasons: [`the worked folder is not a git checkout: ${cwd}`], top: null }
+  const top = path.resolve(found.out)
+  const reasons = folderReasons(top, runDir)
+  if (reasons.length || data === null) return { reasons, top }
+  for (const n of namedRunDirs(data, top)) {
+    if (within(landing(n.runDir), landing(runDir))) {
+      reasons.push(`the run folder is run ${n.runId}'s, named by the ${n.what}: ${runDir}. No launch writes in a folder a lock or marker names: see what it left with "npm run engine -- clear ${n.runId}", or name a new folder`)
+      break
+    }
+  }
+  return { reasons, top }
+}
+
+export type Claim = { file: string; drop: () => void }
+
+// The run folder, claimed for one launch by a file only one can make, before anything in it is
+// looked at or moved. The folder is made if it is not there. Dropped once the launch's journal is
+// made, or the launch is refused.
+export function claimFolder(runDir: string, runId: string): Claim | { refused: string } {
+  const file = path.join(runDir, CLAIM_FILE)
+  try {
+    fs.mkdirSync(runDir, { recursive: true })
+    fs.writeFileSync(file, JSON.stringify({ runId, pid: process.pid, at: new Date().toISOString() }), { flag: 'wx' })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return { refused: `the run folder could not be claimed: ${message(e)} (${file})` }
+    let who = 'another launch'
+    try {
+      const c = JSON.parse(fs.readFileSync(file, 'utf8')) as { runId?: unknown; pid?: unknown }
+      who = `launch ${String(c.runId)} (process ${String(c.pid)})`
+    } catch {
+      // Being written, or damaged: another launch all the same.
+    }
+    return { refused: `the run folder is claimed by ${who}: ${runDir}. Two launches do not share a folder: name a new one, or, if no launch is starting there, remove ${file}` }
+  }
+  return {
+    file,
+    drop: () => {
+      try {
+        fs.rmSync(file, { force: true })
+      } catch {
+        // Left: the next launch that names the folder is told whose it was.
+      }
+    },
+  }
+}
+
+// What the run folder holds, looked at under the claim: no run, and no kept launch without its
+// journal. A folder whose last launch was refused at precondition holds no run: `refused` is that
+// launch's id, and its record is set aside, not in the way.
+export function folderHolds(runDir: string): { reasons: string[]; refused: string | null } {
+  const journal = path.join(runDir, JOURNAL_FILE)
+  if (fs.existsSync(journal)) {
+    let lines: Line[] = []
+    try {
+      lines = readJournal(fs.readFileSync(journal, 'utf8'))
+    } catch {
+      // Not read: it is not known to be only a refusal, so it is not set aside.
+    }
+    const refusedOnly = lines.some((l) => l.type === 'run_end' && l.how === 'precondition') && !lines.some((l) => l.type === 'preflight_ok')
+    if (!refusedOnly) return { reasons: [`the run folder already holds a run: ${runDir}. A run is not resumed: name a new folder.`], refused: null }
+    const id = lines.find((l) => l.type === 'run_start')?.runId
+    return { reasons: [], refused: typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id) ? id : 'unknown' }
+  }
+  const reasons: string[] = []
+  for (const f of [KEPT_ARGS, KEPT_SEATS]) {
+    if (fs.existsSync(path.join(runDir, f))) reasons.push(`the run folder already holds a kept launch with no journal (${f}): ${runDir}. Name a new folder.`)
+  }
+  return { reasons, refused: null }
+}
+
+// An input the kit reads: a file that is there and can be read. Null when it is.
+function inputReason(f: string): string | null {
+  try {
+    if (!fs.statSync(f).isFile()) return `an input is not a file: ${f}`
+    fs.accessSync(f, fs.constants.R_OK)
+    return null
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? `an input does not exist: ${f}` : `an input cannot be read: ${f} (${message(e)})`
+  }
+}
+
 // Async only for the checkout: whether its owner lives is asked of the owner's pipe.
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
@@ -84,15 +243,17 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   let seatMap = o.seatMap
   let codex: Room | null = null
   let fallback = false
+  // Codex named as its own fallback would leave Codex in its seats with no room.
+  const ownFallback = seatMap.codex?.fallback?.seat === 'codex'
+  if (ownFallback) reasons.push("the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another")
   if (rulesOf(seatMap).some(([, r]) => r.seat === 'codex')) {
     const s = seatMap.codex ?? {}
     codex = codexRoom(g.codexLimits(), now, { fiveHourMax: s.fiveHourMax ?? ROOM_DEFAULTS.fiveHourMax, weeklyMax: s.weeklyMax ?? ROOM_DEFAULTS.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours })
-    if (!codex.ok) {
+    if (!codex.ok && !ownFallback) {
       const to = s.fallback
       if (to) {
         fallback = true
-        const swap = (r: SeatRule): SeatRule => (r.seat === 'codex' ? to : r)
-        seatMap = { ...seatMap, default: seatMap.default ? swap(seatMap.default) : undefined, rules: Object.fromEntries(Object.entries(seatMap.rules ?? {}).map(([k, r]) => [k, swap(r)])) }
+        seatMap = swapCodex(seatMap, to)
       } else reasons.push(`${codex.why}, and the seat map names no fallback for Codex's seats`)
     }
   }
@@ -118,7 +279,12 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   let head: string | null = null
   let branch: string | null = null
   if (!top) reasons.push(`the worked folder is not a git checkout: ${o.cwd}`)
-  else {
+  // The run holds the checkout it works in, and the kit sends its agents to repoDir: one folder,
+  // named the same to both. A relative repoDir would be read from wherever each agent stands.
+  if (str(a.repoDir) && !path.isAbsolute(a.repoDir)) reasons.push(`the args' repoDir is relative: ${a.repoDir}. The kit's agents would read it from the folder they work in; the launch makes it absolute once`)
+  else if (str(a.repoDir) && !sameFolder(a.repoDir, o.cwd)) reasons.push(`the worked folder ${o.cwd} and the args' repoDir ${a.repoDir} are not the same folder: the run would hold one checkout and the kit's agents work in the other`)
+  const tasks = Array.isArray(a.tasks) ? a.tasks.map(obj) : null
+  if (top) {
     const held = await heldReason(g.data, top)
     if (held) reasons.push(held)
     const status = git(top, ['status', '--porcelain'])
@@ -129,22 +295,42 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     const b = git(top, ['branch', '--show-current'])
     branch = b.ok ? b.out : null
     if (str(a.branch) && a.branch !== branch) reasons.push(`the args expect branch "${a.branch}" and the checkout is on "${branch ?? 'no branch'}"`)
-    // A task already built by hand names the head it left; otherwise the run starts at its base.
-    const expected = str(obj(a.implemented).head) ? (obj(a.implemented).head as string) : str(a.base) ? a.base : null
+    // The HEAD the workflow checks first. A task already built by hand names the head it left; a
+    // wave hands its first task the same, so the wave's first task's built head counts. A branch
+    // review names the branch's head, which is checked out, and its base, the merge base under it.
+    // Otherwise the run starts at its base.
+    const built = tasks ? obj(tasks[0]?.implemented).head : obj(a.implemented).head
+    const expected = str(built) ? built : !tasks && str(a.head) ? a.head : str(a.base) ? a.base : null
     if (expected && head && !head.startsWith(expected) && !expected.startsWith(head)) reasons.push(`the args expect HEAD ${expected.slice(0, 12)} and the checkout is at ${head.slice(0, 12)}`)
+    if (!tasks && !str(built) && str(a.head) && str(a.base) && !git(top, ['merge-base', '--is-ancestor', a.base, a.head]).ok) {
+      reasons.push(`the args' base ${a.base.slice(0, 12)} is not an ancestor of their head ${a.head.slice(0, 12)}: a review of base..head needs the base under the head`)
+    }
   }
 
   // ---------- paths ----------
-  const p = pathsOf(o.args)
-  for (const f of p.inputs) if (!fs.existsSync(f)) reasons.push(`an input does not exist: ${f}`)
-  for (const f of p.outputs) if (!creatable(path.dirname(f))) reasons.push(`an output's folder cannot be made: ${path.dirname(f)}`)
-  const inside = [...p.makes, o.runDir]
-  for (const d of inside) {
-    if (!top) continue
-    if (!within(top, d)) reasons.push(`a folder the run writes to is outside the worked repo: ${d}`)
-    else if (!git(top, ['check-ignore', '-q', '--', path.relative(top, path.resolve(d)) || '.']).ok) reasons.push(`a folder the run writes to is not ignored by git: ${d}`)
-    else if (!creatable(d)) reasons.push(`a folder the run writes to cannot be made: ${d}`)
+  // A wave runs each task with its own task script, its sddTaskPath or the one in the kit it was
+  // stamped from: that script is an input, and its stamped profile names the requirements.
+  let reader = o.script
+  if (tasks) {
+    const child = waveTaskScript(o.script, o.args)
+    if (child.relative) reasons.push(`the args' sddTaskPath is relative: ${String(a.sddTaskPath)}. The kit needs it absolute`)
+    if (child.path) reader = child.path
   }
+  const p = pathsOf(o.args, stampedProfile(reader), kitName(o.script))
+  if (reader !== o.script && !p.inputs.includes(reader)) p.inputs.push(reader)
+  // An input named relative is the repo's: the kit's agents work there.
+  for (const f of new Set(p.inputs.map((x) => path.resolve(o.cwd, x)))) {
+    const why = inputReason(f)
+    if (why) reasons.push(why)
+  }
+  for (const f of p.outputs) if (!creatable(path.dirname(f))) reasons.push(`an output's folder cannot be made: ${path.dirname(f)}`)
+  for (const f of p.repoOutputs) {
+    const at = path.resolve(top ?? o.cwd, f)
+    if (top && !landsWithin(top, at)) reasons.push(`an output the run writes in the worked repo lands outside it: ${at}`)
+    else if (!creatable(path.dirname(at))) reasons.push(`an output's folder cannot be made: ${path.dirname(at)}`)
+  }
+  const inside = [...p.makes, o.runDir]
+  if (top) for (const d of inside) reasons.push(...folderReasons(top, d))
   if (!reasons.length) for (const d of p.makes) fs.mkdirSync(d, { recursive: true })
 
   const marks = top ? [...new Set([...p.makes, o.runDir].filter((d) => within(top, d)).map((d) => path.relative(top, path.resolve(d)).replace(/\\/g, '/')))] : []
@@ -154,14 +340,18 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
 export type Added = { path: string; mark: 'work' | 'scripts' | null }
 
 // Every file the run's commits added, with a mark on any under a work folder or under scripts/.
-// It reports and does not rule. Null when git could not say.
+// Each commit is looked at, with renames off: a file one commit added and a later one deleted is
+// listed, and so is one moved in (decision 18), and so is one a merge made that neither side had,
+// as when a conflict is resolved (merges are shown against all their parents). Paths are read
+// NUL-delimited and as they are, spaces included. It reports and does not rule. Null when git
+// could not say.
 export function addedFiles(top: string, from: string, marks: string[]): { to: string; files: Added[] } | null {
   const to = git(top, ['rev-parse', 'HEAD'])
   if (!to.ok) return null
   if (to.out === from) return { to: to.out, files: [] }
-  const diff = git(top, ['diff', '--name-only', '--diff-filter=A', from, to.out])
-  if (!diff.ok) return null
-  const files = diff.out.split('\n').filter(Boolean).map((f): Added => ({
+  const log = git(top, ['log', '--no-renames', '--diff-merges=combined', '--diff-filter=A', '--name-only', '--format=', '-z', `${from}..${to.out}`])
+  if (!log.ok) return null
+  const files = [...new Set(log.out.split('\0').filter((f) => f.length > 0))].map((f): Added => ({
     path: f,
     mark: marks.some((m) => f === m || f.startsWith(`${m}/`)) ? 'work' : f.startsWith('scripts/') ? 'scripts' : null,
   }))

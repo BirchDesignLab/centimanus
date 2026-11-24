@@ -13,7 +13,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { JOURNAL_FILE, readJournal } from './journal.ts'
+import { JOURNAL_FILE, readJournalChecked } from './journal.ts'
 import type { Line } from './journal.ts'
 import { git, locksDir } from './paths.ts'
 
@@ -472,6 +472,37 @@ export async function releaseIfGone(data: string, runId: string | null, repo: st
   }
 }
 
+// The run folders that records still name: every lock under this data folder, and the checkout's
+// marker with the lock it points to under another data folder. A folder named here is a run's
+// that holds, or held and left, a checkout: no other launch writes in it.
+export function namedRunDirs(data: string, repo: string | null): Array<{ runId: string; runDir: string; what: string }> {
+  const out: Array<{ runId: string; runDir: string; what: string }> = []
+  const add = (v: { runId: string; runDir?: unknown }, what: string): void => {
+    if (typeof v.runDir === 'string' && v.runDir) out.push({ runId: v.runId, runDir: v.runDir, what })
+  }
+  let names: string[] = []
+  try {
+    names = fs.readdirSync(locksDir(data))
+  } catch {
+    // No locks folder: no lock names anything.
+  }
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    const seen = look(path.join(locksDir(data), name), parseLock)
+    if (seen.is === 'found') add(seen.v, `lock ${path.join(locksDir(data), name)}`)
+  }
+  const m = repo ? markerFile(repo) : null
+  if (typeof m === 'string') {
+    const seen = look(m, parseMarker)
+    if (seen.is === 'found') {
+      add(seen.v, `marker ${m}`)
+      const away = look(seen.v.lockFile, parseLock)
+      if (away.is === 'found') add(away.v, `lock ${seen.v.lockFile}`)
+    }
+  }
+  return out
+}
+
 export function findLock(data: string, runId: string): Lock | null {
   let names: string[]
   try {
@@ -520,9 +551,13 @@ export function openCalls(lines: Line[]): OpenCall[] {
 // What a run left. `runId`, `runDir` and `touchedAt` are null when no readable record says them.
 // `reason`: why the run left its marker on purpose. `damaged`: records that cannot be read.
 // `owner`: what the process holding the checkout's pipe said, or null when none holds it.
+// `journal`: null when the run's journal was read and is the run's own; otherwise why it tells
+// nothing (it could not be read, or another run's journal is in its folder), and then `ended` and
+// `open` say nothing of what it holds. `incomplete`: null when every line of the journal was read;
+// otherwise what is missing, and then `open` holds only the calls it can still identify.
 export type ClearReport = {
   runId: string | null; repo: string; runDir: string | null; touchedAt: string | null; reason: string | null; damaged: string[]
-  owner: Answer | null; ended: boolean; open: OpenCall[]
+  owner: Answer | null; ended: boolean; open: OpenCall[]; journal: string | null; incomplete: string | null
 }
 
 // What a run left, for the developer to look at. It lists and ends nothing. Null: nothing found.
@@ -533,18 +568,46 @@ export async function clearReport(data: string, runId: string | null, repo: stri
   const lock = [found.lock, found.away].map((x) => (x?.seen.is === 'found' ? x.seen.v : null)).find((v) => v !== null) ?? null
   const marker = found.marker.seen.is === 'found' ? found.marker.seen.v : null
   const runDir = lock?.runDir ?? marker?.runDir ?? null
+  const id = runId ?? lock?.runId ?? marker?.runId ?? null
   let lines: Line[] = []
+  let journal: string | null = runDir ? null : 'no record that can be read names its run folder'
+  let incomplete: string | null = null
   try {
-    if (runDir) lines = readJournal(fs.readFileSync(path.join(runDir, JOURNAL_FILE), 'utf8'))
-  } catch {
-    // Nothing known of the journal: the records are still reported.
+    if (runDir) {
+      const read = readJournalChecked(fs.readFileSync(path.join(runDir, JOURNAL_FILE), 'utf8'))
+      // The journal in the run's folder is the run's own only if it says so: another launch may
+      // have written there since.
+      const owner = read.lines.find((l) => l.type === 'run_start')?.runId
+      if (id !== null && typeof owner === 'string' && owner !== id) journal = `the journal in its folder is run ${owner}'s, not run ${id}'s: another launch wrote there`
+      else {
+        lines = read.lines
+        const gone = [read.damaged ? `${read.damaged} line(s) cannot be read` : '', read.missing ? `${read.missing} line number(s) are missing` : '', typeof owner === 'string' ? '' : 'its first line, naming the run, is not there']
+        incomplete = gone.filter(Boolean).join('; ') || null
+      }
+    }
+  } catch (e) {
+    // Nothing known of the journal: the records are still reported, and so is that.
+    journal = `it could not be read: ${e instanceof Error ? e.message : String(e)}`
   }
   const owner = await ask(pipeOf(data, found.key))
   return {
-    runId: runId ?? lock?.runId ?? marker?.runId ?? null, repo: found.repo, runDir, touchedAt: lock?.touchedAt ?? null, reason: marker?.reason ?? null,
+    runId: id, repo: found.repo, runDir, touchedAt: lock?.touchedAt ?? null, reason: marker?.reason ?? null,
     damaged: each(found).filter((x) => x.seen.is === 'damaged').map((x) => x.file),
-    owner, ended: lines.some((l) => l.type === 'run_end'), open: openCalls(lines),
+    owner, ended: lines.some((l) => l.type === 'run_end'), open: openCalls(lines), journal, incomplete,
   }
+}
+
+// What `clear` can say of the calls a run's journal left open, beside the ones it lists: that none
+// is open only when the whole journal was read and is the run's own. Null when it lists some from
+// a whole journal.
+export function journalSays(r: ClearReport): string | null {
+  if (r.journal !== null) return `its journal tells nothing (${r.journal}): nothing is known of the calls it started, so look for its seat processes yourself`
+  if (r.incomplete !== null) {
+    return r.open.length
+      ? `its journal is incomplete (${r.incomplete}): the calls listed are the ones it can identify, and it may have started others, so look for its seat processes yourself`
+      : `its journal is incomplete (${r.incomplete}): it lists no call it can identify as started and never ended, but one may have been, so look for its seat processes yourself`
+  }
+  return r.open.length ? null : 'its journal records no call that was started and never ended'
 }
 
 // What `clear` can say of the owner, in the words preflight uses.

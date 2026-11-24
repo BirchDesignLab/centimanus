@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { lockFile, take } from '../src/checkout.ts'
-import { addedFiles, pathsOf, preflight } from '../src/preflight.ts'
+import { Journal } from '../src/journal.ts'
+import { addedFiles, folderHolds, pathsOf, preflight, runFolder } from '../src/preflight.ts'
 import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
 import type { SeatMap } from '../src/runtime.ts'
@@ -38,9 +39,9 @@ test("a fresh kit args file passes: the brief is there, the report is not yet, a
 })
 
 test('the three kinds of path are told apart, for a task and for a wave', async () => {
-  assert.deepEqual(pathsOf({ briefPath: 'b', reportPath: 'r', workDir: 'w', scratchRoot: 's' }), { inputs: ['b'], outputs: ['r'], makes: ['w', 's'] })
-  assert.deepEqual(pathsOf({ workDir: 'w', tasks: [{ briefPath: 'b1', reportPath: 'r1' }, { briefPath: 'b2', reportPath: 'r2' }] }), { inputs: ['b1', 'b2'], outputs: ['r1', 'r2'], makes: ['w'] })
-  assert.deepEqual(pathsOf({}), { inputs: [], outputs: [], makes: [] })
+  assert.deepEqual(pathsOf({ briefPath: 'b', reportPath: 'r', workDir: 'w', scratchRoot: 's' }), { inputs: ['b'], outputs: ['r'], makes: ['w', 's'], repoOutputs: [] })
+  assert.deepEqual(pathsOf({ workDir: 'w', tasks: [{ briefPath: 'b1', reportPath: 'r1' }, { briefPath: 'b2', reportPath: 'r2' }] }), { inputs: ['b1', 'b2'], outputs: ['r1', 'r2'], makes: ['w'], repoOutputs: [] })
+  assert.deepEqual(pathsOf({}), { inputs: [], outputs: [], makes: [], repoOutputs: [] })
 })
 
 test('refused: the script does not exist, or the cap is not a count', async () => {
@@ -71,6 +72,8 @@ test('refused: the checkout is on another branch, or at another HEAD, than the a
   sh(r.dir, 'commit', '-q', '-m', 'by hand')
   const now = sh(r.dir, 'rev-parse', 'HEAD')
   refused(await check(r), /expect HEAD/)
+  // Review only: its reviewers read the report it left.
+  fs.writeFileSync(String(r.args.reportPath), 'the report')
   assert.deepEqual((await check(r, { args: { ...r.args, implemented: { head: now } } })).reasons, [])
 })
 
@@ -156,16 +159,16 @@ test('Codex with room keeps its seats for the whole run', async () => {
 
 test('refused: Codex has no room, or its figures are missing, and the map names no fallback', async () => {
   const r = repo()
-  refused(await check(r, { seatMap: withCodex }, { codexLimits: () => limits(NOW, 85, 60) }), /five-hour window is at 85 percent, over 80, and the seat map names no fallback/)
+  refused(await check(r, { seatMap: withCodex }, { codexLimits: () => limits(NOW, 95, 60) }), /five-hour window is at 95 percent, over 90, and the seat map names no fallback/)
   refused(await check(r, { seatMap: withCodex }, { codexLimits: () => null }), /has written no figures.*no fallback/)
   // The thresholds are the seat map's to set.
-  assert.deepEqual((await check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 90 } } }, { codexLimits: () => limits(NOW, 85, 60) })).reasons, [])
+  assert.deepEqual((await check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 96 } } }, { codexLimits: () => limits(NOW, 95, 60) })).reasons, [])
 })
 
 test("with no room and a named fallback, Codex's seats go to it for the whole run and the checks are same-vendor", async () => {
   const r = repo()
   const map: SeatMap = { ...withCodex, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
-  const c = await check(r, { seatMap: map }, { codexLimits: () => limits(NOW, 85, 60) })
+  const c = await check(r, { seatMap: map }, { codexLimits: () => limits(NOW, 95, 60) })
   assert.deepEqual(c.reasons, [])
   assert.equal(c.fallback, true)
   assert.equal(c.sameVendor, true)
@@ -193,5 +196,118 @@ test("the files a run's commits added are listed, with a mark on any under a wor
     { path: 'sandbox/engine/run1/kit/task-1-report.md', mark: 'work' },
     { path: 'scripts/probe.mjs', mark: 'scripts' },
     { path: 'src/a.ts', mark: null },
+  ])
+})
+
+// ---------- the worked repo, named twice ----------
+test("refused: --cwd and the args' repoDir name different folders", async () => {
+  const r = repo()
+  const other = repo()
+  // The run works in `other`, while the kit's agents are sent to r's folder.
+  const c = await check(r, { cwd: other.dir, runDir: other.runDir, args: { ...r.args, base: other.head, workDir: other.args.workDir, scratchRoot: other.args.scratchRoot } })
+  refused(c, /the worked folder .* and the args' repoDir .* are not the same folder/)
+  // The same folder spelled another way agrees.
+  const spelled = process.platform === 'win32' ? String(r.args.repoDir).toUpperCase().replace(/\//g, '\\') : `${String(r.args.repoDir)}/`
+  assert.deepEqual((await check(r, { args: { ...r.args, repoDir: spelled } })).reasons, [])
+})
+
+// ---------- every input the kit reads ----------
+test('every input the kit reads is an input: the brief, the requirements, the ledger, the plan, the spec, the context, the nested task script', () => {
+  const a = { briefPath: 'b', requirementsDoc: 'q', ledgerPath: 'l', planPath: 'p', specPath: 's', contextPath: 'c', reportPath: 'r' }
+  assert.deepEqual(pathsOf(a).inputs.sort(), ['b', 'c', 'l', 'p', 'q', 's'])
+  assert.deepEqual(pathsOf({ ledgerPath: 'l', requirementsDoc: 'q', sddTaskPath: 't', tasks: [{ briefPath: 'b1' }, { briefPath: 'b2' }] }).inputs.sort(), ['b1', 'b2', 'l', 'q', 't'])
+  // The requirements doc is the args' own, else the profile's: args.profile over the script's stamped one.
+  assert.deepEqual(pathsOf({ profile: { requirements: { doc: 'from-args' } } }, { requirements: { doc: 'stamped' } }).inputs, ['from-args'])
+  assert.deepEqual(pathsOf({}, { requirements: { doc: 'stamped' } }).inputs, ['stamped'])
+  assert.deepEqual(pathsOf({ requirementsDoc: 'own' }, { requirements: { doc: 'stamped' } }).inputs, ['own'])
+})
+
+test('refused: the requirements doc or the ledger does not exist', async () => {
+  const r = repo()
+  const c = await check(r, { args: { ...r.args, requirementsDoc: path.join(r.dir, 'NOPE.md'), ledgerPath: path.join(r.dir, 'NOLEDGER.md') } })
+  assert.equal(c.reasons.length, 2, c.reasons.join(' | '))
+  assert.match(c.reasons.join('\n'), /an input does not exist: .*NOPE\.md/)
+  assert.match(c.reasons.join('\n'), /an input does not exist: .*NOLEDGER\.md/)
+})
+
+test("an input named relative to the repo is looked for in the repo, and the script's stamped profile names one too", async () => {
+  const r = repo()
+  fs.mkdirSync(path.join(r.dir, 'docs'))
+  fs.writeFileSync(path.join(r.dir, 'docs', 'req.md'), 'r')
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'requirements')
+  const args = { ...r.args, base: sh(r.dir, 'rev-parse', 'HEAD') }
+  assert.deepEqual((await check(r, { args: { ...args, requirementsDoc: 'docs/req.md' } })).reasons, [])
+  refused(await check(r, { args: { ...args, requirementsDoc: 'docs/none.md' } }), /an input does not exist: .*docs[\\/]none\.md/)
+  // A kit script carries its profile stamped in one line; its requirements doc is an input.
+  const script = path.join(tmp('engine-script-'), 'sdd-task.js')
+  fs.writeFileSync(script, `export const meta = {\n  name: 'sdd-task',\n}\nconst STAMPED_PROFILE = {"name":"x","requirements":{"doc":"docs/stamped.md"}} // sdd-kit:profile\n`)
+  refused(await check(r, { script, args }), /an input does not exist: .*docs[\\/]stamped\.md/)
+})
+
+// ---------- a branch review's head ----------
+test("a branch review is checked at its head, not its base, and its base must be under that head", async () => {
+  const r = repo()
+  fs.writeFileSync(path.join(r.dir, 'feature.txt'), 'x')
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'the branch')
+  const head = sh(r.dir, 'rev-parse', 'HEAD')
+  // The shape branch-review takes: base is the merge base, head the branch's tip, which is checked out.
+  const review = { base: r.head, head, repoDir: r.args.repoDir, branch: 'main', workDir: r.args.workDir, scratchRoot: r.args.scratchRoot, runLabel: 'br', planPath: r.args.briefPath }
+  assert.deepEqual((await check(r, { args: review })).reasons, [])
+  refused(await check(r, { args: { ...review, head: r.head } }), /the args expect HEAD/)
+  // A base that is not under the head is not a review of base..head.
+  sh(r.dir, 'checkout', '-q', '-b', 'side', r.head)
+  fs.writeFileSync(path.join(r.dir, 'side.txt'), 'x')
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'aside')
+  const side = sh(r.dir, 'rev-parse', 'HEAD')
+  sh(r.dir, 'checkout', '-q', 'main')
+  refused(await check(r, { args: { ...review, base: side } }), /the args' base [0-9a-f]{12} is not an ancestor of their head/)
+})
+
+// ---------- the run folder, before anything is written to it ----------
+test('a run folder is refused before anything is written: outside the worked repo, not ignored, or holding a run', async () => {
+  const r = repo()
+  const outside = path.join(tmp('engine-outside-'), 'run')
+  assert.match(runFolder(r.dir, outside).reasons.join(), /outside the worked repo/)
+  assert.match(runFolder(r.dir, path.join(r.dir, 'runs', 'r1')).reasons.join(), /not ignored by git/)
+  assert.deepEqual(runFolder(r.dir, r.runDir).reasons, [])
+  assert.deepEqual(folderHolds(r.runDir), { reasons: [], refused: null })
+  // A run that got past its check, or a launch kept with no journal, is not written over.
+  const held = path.join(r.dir, 'sandbox', 'engine', 'held')
+  const j = new Journal(held)
+  j.write('run_start', { runId: 'en_old' })
+  j.write('preflight_ok', {})
+  assert.match(folderHolds(held).reasons.join(), /already holds a run/)
+  const kept = path.join(r.dir, 'sandbox', 'engine', 'kept')
+  fs.mkdirSync(kept, { recursive: true })
+  fs.writeFileSync(path.join(kept, 'args.json'), '{}')
+  assert.match(folderHolds(kept).reasons.join(), /already holds a kept launch/)
+  // A launch that was refused leaves nothing in the way: its record is set aside, by its id.
+  const was = path.join(r.dir, 'sandbox', 'engine', 'was')
+  const k = new Journal(was)
+  k.write('run_start', { runId: 'en_refused' })
+  k.write('preflight_failed', { reasons: ['the tree is not clean'] })
+  k.write('run_end', { how: 'precondition' })
+  assert.deepEqual(folderHolds(was), { reasons: [], refused: 'en_refused' })
+})
+
+// ---------- what the run's commits added, commit by commit ----------
+test("a file a run's commits added is listed though a later commit deleted it, and so is one moved in by git mv", async () => {
+  const r = repo()
+  fs.mkdirSync(path.join(r.dir, 'scripts'))
+  fs.writeFileSync(path.join(r.dir, 'scripts', 'probe.mjs'), 'x\n')
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'add probe')
+  sh(r.dir, 'rm', '-q', 'scripts/probe.mjs')
+  sh(r.dir, 'commit', '-q', '-m', 'take the probe out')
+  fs.mkdirSync(path.join(r.dir, 'scripts'), { recursive: true })
+  sh(r.dir, 'mv', 'README.md', 'scripts/moved.md')
+  sh(r.dir, 'commit', '-q', '-m', 'move in')
+  const got = addedFiles(r.dir, r.head, [])
+  assert.deepEqual(got?.files.sort((a, b) => a.path.localeCompare(b.path)), [
+    { path: 'scripts/moved.md', mark: 'scripts' },
+    { path: 'scripts/probe.mjs', mark: 'scripts' },
   ])
 })

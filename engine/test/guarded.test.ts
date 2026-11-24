@@ -170,6 +170,61 @@ test('a run that fails preflight starts no seat, reserves nothing, and takes no 
   assert.equal(fs.existsSync(runsDir(r.data)), false, 'a run that never started is not made known')
 })
 
+test('a run folder outside the worked repo is refused before anything is written: no folder made, nothing in one that exists', async () => {
+  const r = repo()
+  const made = path.join(tmp('engine-outside-'), 'not-yet')
+  const got = await run(spec('labels.js', made, fakeSeat('claude', () => ({ output: 'ok' })), { runId: 'en_out', args: { ...r.args, labels: [] }, cwd: r.dir, guard: guard(r.data), keep: true }))
+  assert.equal(got.how, 'precondition')
+  assert.match((got as { reasons: string[] }).reasons.join(), /outside the worked repo/)
+  assert.equal(fs.existsSync(made), false, 'no folder was made outside the repo')
+  // A folder that exists already is left as it was: no journal, no kept launch.
+  const there = tmp('engine-outside-')
+  fs.writeFileSync(path.join(there, 'keep.txt'), 'unrelated')
+  const again = await run(spec('labels.js', there, fakeSeat('claude', () => ({ output: 'ok' })), { runId: 'en_out2', args: { ...r.args, labels: [] }, cwd: r.dir, guard: guard(r.data), keep: true }))
+  assert.equal(again.how, 'precondition')
+  assert.deepEqual(fs.readdirSync(there), ['keep.txt'])
+})
+
+test('a run folder that already holds a run is refused, and nothing in it is written over', async () => {
+  const r = repo()
+  const first = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: [] }, keep: true })
+  assert.equal(first.end.how, 'returned')
+  const before = fs.readFileSync(path.join(r.runDir, JOURNAL_FILE), 'utf8')
+  const keptArgs = fs.readFileSync(path.join(r.runDir, 'args.json'), 'utf8')
+  const second = await run(spec('labels.js', r.runDir, fakeSeat('claude', () => ({ output: 'no' })), { runId: 'en_g2', args: { ...r.args, labels: ['x'] }, cwd: r.dir, guard: guard(r.data), keep: true }))
+  assert.equal(second.how, 'precondition')
+  assert.match((second as { reasons: string[] }).reasons.join(), /already holds a run/)
+  assert.equal(fs.readFileSync(path.join(r.runDir, JOURNAL_FILE), 'utf8'), before)
+  assert.equal(fs.readFileSync(path.join(r.runDir, 'args.json'), 'utf8'), keptArgs)
+})
+
+test('the launch is kept once its folder is checked: the args and the seat map, and the journal names the kept args beside it', async () => {
+  const r = repo()
+  const seatMap = { rules: { a: { seat: 'claude', model: 'opus' } } }
+  const got = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: [] }, seatMap, keep: true })
+  assert.equal(got.end.how, 'returned')
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.runDir, 'args.json'), 'utf8')), { ...r.args, labels: [] })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.runDir, 'seats.json'), 'utf8')), seatMap)
+  // Named relative: the file beside the journal, wherever the two are moved together.
+  assert.equal(got.lines[0]?.argsFile, 'args.json')
+})
+
+test('a folder whose launch was refused can be named again: the refused record is set aside, not in the way', async () => {
+  const r = repo()
+  fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
+  const refusedRun = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { runId: 'en_first', args: { ...r.args, labels: [] }, keep: true })
+  assert.equal(refusedRun.end.how, 'precondition')
+  fs.rmSync(path.join(r.dir, 'stray.txt'))
+  const again = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { runId: 'en_second', args: { ...r.args, labels: ['a'] }, keep: true })
+  assert.deepEqual(again.end, { how: 'returned', result: ['ok', 'ok'] })
+  assert.equal(again.lines[0]?.runId, 'en_second', 'the journal is the new run\'s alone')
+  assert.equal(again.lines.filter((l) => l.type === 'run_start').length, 1)
+  // What the refused launch left is kept, under its own id.
+  const aside = path.join(r.runDir, 'refused-en_first')
+  assert.deepEqual(read(aside).map((l) => l.type), ['run_start', 'preflight_failed', 'run_end'])
+  assert.ok(fs.existsSync(path.join(aside, 'args.json')))
+})
+
 test('two runs with different ids on one checkout: the second is refused while the first runs, and goes once it has ended', async () => {
   const r = repo()
   let release!: () => void
@@ -207,7 +262,8 @@ test('a run that died leaves its lock, and the next run is refused until it is c
   // What a dead engine leaves: its lock file, and no process holding the checkout.
   fs.mkdirSync(path.dirname(lockFile(r.data, r.dir)), { recursive: true })
   fs.writeFileSync(lockFile(r.data, r.dir), JSON.stringify({ runId: 'en_dead', repo: r.dir, runDir: r.runDir, pid: 999_999_999, startedAt: new Date(0).toISOString(), touchedAt: new Date(Date.now() - 5 * 60_000).toISOString() }))
-  const got = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: [] } })
+  // A new folder: the dead run's own is not written in (see the next test).
+  const got = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: [] }, runDir: path.join(r.dir, 'sandbox', 'engine', 'run2') })
   assert.equal(got.end.how, 'precondition')
   assert.match(String((got.of('preflight_failed')[0]?.reasons as string[])[0]), /left by run en_dead, which is not running/)
   assert.equal((readLock(lockFile(r.data, r.dir)) as Lock).runId, 'en_dead', 'it was not taken over')

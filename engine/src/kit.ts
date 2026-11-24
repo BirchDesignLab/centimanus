@@ -1,0 +1,281 @@
+// The kit's workflows, known from data and never by running them: which script is one of the
+// kit's (sdd-task, sdd-wave, branch-review), what the kit stamped into it at install, and which
+// roles it will dispatch, under which labels, with which model and effort. Reading a script's text
+// runs nothing of it; importing it would run its metadata, so nothing here imports a script.
+//
+// The roles follow kit 0.2.1, read in .claude/sdd-kit: sdd-task's presets, common roles, layers
+// and escalation ladder; branch-review's presets, slices and fast path; sdd-wave's head check and
+// the arguments it hands each task. A change to those in the kit is a change here.
+
+import fs from 'node:fs'
+import path from 'node:path'
+
+export const KIT_SCRIPTS = ['sdd-task', 'sdd-wave', 'branch-review']
+export const MANIFEST = 'sdd-kit.json'
+
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+const obj = (v: unknown): Record<string, unknown> => (isObj(v) ? v : {})
+const str = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+
+// One line of a script the installer stamped, as JSON. Null when it has none or it cannot be read.
+function stamped(script: string, name: 'STAMPED_PROFILE' | 'KIT', mark: string): unknown {
+  try {
+    const m = new RegExp(`^const ${name} = (\\{.*\\}) \\/\\/ sdd-kit:${mark}\\s*$`, 'm').exec(fs.readFileSync(script, 'utf8'))
+    return m ? JSON.parse(m[1] as string) : null
+  } catch {
+    return null
+  }
+}
+
+// The profile a kit script carries, stamped into one line at install.
+export const stampedProfile = (script: string): unknown => stamped(script, 'STAMPED_PROFILE', 'profile')
+// The kit the script was installed from: its version, profile and folder.
+export const stampedKit = (script: string): Record<string, unknown> | null => {
+  const k = stamped(script, 'KIT', 'kit')
+  return isObj(k) ? k : null
+}
+
+// The kit's merge of a profile and an override: objects merge, arrays and scalars replace, null
+// removes the key.
+export function kitMerge(base: unknown, over: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...obj(base) }
+  for (const [k, v] of Object.entries(obj(over))) {
+    if (v === null) delete out[k]
+    else out[k] = isObj(v) && isObj(out[k]) ? kitMerge(out[k], v) : v
+  }
+  return out
+}
+
+// A script's profile as the kit runs it: the stamped one with the args' own over it.
+export const profileOf = (script: string, args: unknown): Record<string, unknown> => kitMerge(stampedProfile(script), obj(args).profile)
+
+const real = (p: string): string => {
+  try {
+    return fs.realpathSync.native(p)
+  } catch {
+    return path.resolve(p)
+  }
+}
+const same = (a: string, b: string): boolean => {
+  const [x, y] = [real(a), real(b)]
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
+}
+
+// Which of the kit's workflows a script is, by where it is and never by what it says it is: a file
+// named for the workflow in an installed kit's folder. The folder is an installed kit when it holds
+// the kit's manifest and the manifest names this file for that workflow; with no manifest, when
+// the file carries the kit's stamp naming its own folder. Null for any other script, whatever its
+// meta says.
+export function kitName(script: string): string | null {
+  const file = real(script)
+  const name = path.basename(file).replace(/\.js$/, '')
+  if (!KIT_SCRIPTS.includes(name) || !file.endsWith('.js')) return null
+  const dir = path.dirname(file)
+  const manifest = path.join(dir, MANIFEST)
+  if (fs.existsSync(manifest)) {
+    try {
+      const named = obj(obj(JSON.parse(fs.readFileSync(manifest, 'utf8'))).scriptPaths)[name]
+      return str(named) && same(named, file) ? name : null
+    } catch {
+      return null
+    }
+  }
+  const kit = stampedKit(file)
+  return kit && str(kit.dir) && same(kit.dir, dir) ? name : null
+}
+
+// The task script a wave runs for each task: its own sddTaskPath, else the one in the kit it was
+// stamped from. Null when neither names one. `relative`: sddTaskPath was given and is not
+// absolute, which the kit refuses before anything runs.
+export function waveTaskScript(wave: string, args: unknown): { path: string | null; relative: boolean } {
+  const given = obj(args).sddTaskPath
+  if (str(given)) return /^(?:[A-Za-z]:[\\/]|[\\/])/.test(given) ? { path: given, relative: false } : { path: null, relative: true }
+  const kit = stampedKit(wave)
+  return { path: kit && str(kit.dir) ? `${String(kit.dir).replace(/\\/g, '/').replace(/\/+$/, '')}/sdd-task.js` : null, relative: false }
+}
+
+// ---------- the roles a kit workflow dispatches ----------
+
+export type Tier = { model?: string; effort?: string }
+// One role, the labels it is called under, and the model and effort the kit hands agent() for it.
+export type Dispatch = { role: string; labels: string[] } & Tier
+// The roles of one workflow, or of each part of a wave: `who` names the part.
+export type Dispatched = Array<{ who: string; roles: Dispatch[] }>
+
+type Roles = Record<string, Tier>
+
+const roleOf = (r: Tier): Tier => (r.model === 'haiku' ? { model: 'haiku' } : { ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}) })
+const rolesIn = (v: unknown): Roles => obj(v) as Roles
+const withRetry = (labels: string[]): string[] => labels.flatMap((l) => [l, `${l}-retry`])
+const range = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
+
+// sdd-task's numeric cap: a number or numeric string, truncated, clamped.
+function capArg(raw: unknown, dflt: number, lo: number, hi: number): number {
+  if (raw === undefined || raw === null) return dflt
+  const n = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '') ? Number(raw) : Number.NaN
+  const v = Number.isFinite(n) ? Math.trunc(n) : dflt
+  return Math.min(hi, Math.max(lo, v))
+}
+
+const TASK_PRESETS: Record<string, { maxRounds: number; checkerIsRuler: boolean; progressInGate: boolean; roles: Roles }> = {
+  lean: { maxRounds: 1, checkerIsRuler: true, progressInGate: true, roles: {} },
+  standard: { maxRounds: 1, checkerIsRuler: false, progressInGate: false, roles: {} },
+  strict: {
+    maxRounds: 2, checkerIsRuler: false, progressInGate: false,
+    roles: { implementer: { model: 'opus', effort: 'medium' }, ruler: { model: 'opus', effort: 'medium' }, reReviewer: { model: 'opus', effort: 'medium' }, escalatedFixer: { model: 'opus', effort: 'high' } },
+  },
+}
+const TASK_COMMON: Roles = {
+  implementer: { model: 'sonnet', effort: 'medium' },
+  reviewer: { model: 'opus', effort: 'medium' },
+  ruler: { model: 'opus', effort: 'low' },
+  checker: { model: 'sonnet', effort: 'low' },
+  progressChecker: { model: 'sonnet', effort: 'low' },
+  reReviewer: { model: 'sonnet', effort: 'medium' },
+  gate: { model: 'sonnet', effort: 'low' },
+  verifyHead: { model: 'haiku' },
+}
+const LADDER: Record<string, Tier> = {
+  'haiku/': { model: 'sonnet', effort: 'medium' },
+  'sonnet/low': { model: 'sonnet', effort: 'medium' },
+  'sonnet/medium': { model: 'sonnet', effort: 'high' },
+  'sonnet/high': { model: 'opus', effort: 'medium' },
+  'sonnet/xhigh': { model: 'opus', effort: 'medium' },
+  'opus/low': { model: 'opus', effort: 'medium' },
+  'opus/medium': { model: 'opus', effort: 'high' },
+  'opus/high': { model: 'opus', effort: 'high' },
+}
+
+// sdd-task's roles for its args under a profile already merged.
+export function taskDispatch(profile: Record<string, unknown>, args: unknown): Dispatch[] {
+  const a = obj(args)
+  const tiers = obj(profile.tiers)
+  const tier = str(a.tier) && a.tier !== 'ordinary' ? a.tier : 'ordinary'
+  const tierCfg = tier === 'ordinary' ? {} : obj(tiers[tier])
+  const budget = String(a.budget || tierCfg.budget || profile.budget || 'standard')
+  const preset = TASK_PRESETS[budget] ?? (TASK_PRESETS.standard as (typeof TASK_PRESETS)['standard'])
+  const R = capArg(a.maxRounds, preset.maxRounds, 1, 8)
+  const layers = [preset.roles, profile.roles, tierCfg.roles, a.roles].map(rolesIn)
+  const layered = (name: string): Tier => layers.reduce<Tier>((acc, l) => (l[name] ? Object.assign(acc, l[name]) : acc), {})
+  const resolve = (name: string): Tier => {
+    if (name === 'fixer') return { ...resolve('implementer'), ...layered('fixer') }
+    if (name === 'escalatedFixer') {
+      const f = resolve('fixer')
+      return { ...(LADDER[`${f.model}/${f.effort ?? ''}`] ?? f), ...layered('escalatedFixer') }
+    }
+    return { ...TASK_COMMON[name], ...layered(name) }
+  }
+  const rounds = range(1, R)
+  const out: Array<[string, string[]]> = [
+    ['implementer', a.implemented !== undefined && a.implemented !== null ? [] : ['implementer', 'implementer-retry', 'implementer-continue']],
+    ['reviewer', ['review']],
+    ['ruler', withRetry(['ruler-concerns', 'ruler-review', ...rounds.map((r) => `ruler-r${r}`)])],
+    ['checker', preset.checkerIsRuler ? [] : ['checker', 'checker-retry']],
+    // From the third round the kit may escalate the fixer, under the same label; from the fourth it always does.
+    ['fixer', ['fixer-pre', ...range(1, Math.min(R, 3)).map((r) => `fixer-r${r}`)]],
+    ['escalatedFixer', range(3, R).map((r) => `fixer-r${r}`)],
+    ['progressChecker', preset.progressInGate ? [] : ['progress-pre', ...rounds.map((r) => `progress-r${r}`)]],
+    ['reReviewer', rounds.map((r) => `re-review-r${r}`)],
+    ['gate', withRetry(['gate-0', ...rounds.map((r) => `gate-r${r}`)])],
+    ['verifyHead', withRetry(['verify-head-impl', 'verify-head-pre', ...rounds.map((r) => `verify-head-r${r}`)])],
+  ]
+  return out.filter(([, labels]) => labels.length).map(([role, labels]) => ({ role, labels, ...roleOf(resolve(role)) }))
+}
+
+const REVIEW_ORDER = ['lean', 'standard', 'strict']
+const REVIEW_PRESETS: Record<string, Roles> = {
+  lean: { reviewer: { model: 'opus', effort: 'medium' }, ruler: { model: 'opus', effort: 'low' }, fixer: { model: 'sonnet', effort: 'medium' }, progressChecker: { model: 'sonnet', effort: 'low' }, reReviewer: { model: 'sonnet', effort: 'medium' }, verifyHead: { model: 'haiku' } },
+  standard: { reviewer: { model: 'opus', effort: 'medium' }, ruler: { model: 'opus', effort: 'low' }, fixer: { model: 'opus', effort: 'medium' }, progressChecker: { model: 'sonnet', effort: 'low' }, reReviewer: { model: 'opus', effort: 'medium' }, verifyHead: { model: 'haiku' } },
+  strict: { reviewer: { model: 'opus', effort: 'high' }, ruler: { model: 'opus', effort: 'medium' }, fixer: { model: 'opus', effort: 'medium' }, progressChecker: { model: 'sonnet', effort: 'low' }, reReviewer: { model: 'opus', effort: 'high' }, verifyHead: { model: 'haiku' } },
+}
+
+// The slices a branch review runs, as the kit reads them: each with its files and its budget.
+export function reviewSlices(profile: Record<string, unknown>, args: unknown): Array<{ tier: string; files: string[]; budget: string }> {
+  const tiers = obj(profile.tiers)
+  const slices = obj(args).slices
+  if (!Array.isArray(slices)) return []
+  return slices.map((s) => {
+    const o = obj(s)
+    const tier = String(o.tier ?? '')
+    const files = Array.isArray(o.files) ? o.files.filter(str) : []
+    const budget = String(o.budget || obj(tiers[tier]).budget || 'standard')
+    return { tier, files, budget: REVIEW_PRESETS[budget] ? budget : 'standard' }
+  }).filter((s) => s.files.length)
+}
+
+// branch-review's roles for its args under a profile already merged.
+export function reviewDispatch(profile: Record<string, unknown>, args: unknown): Dispatch[] {
+  const a = obj(args)
+  const review = obj(profile.review)
+  const tiers = obj(profile.tiers)
+  const tierCfg = str(a.tier) && a.tier !== 'ordinary' ? obj(tiers[a.tier]) : {}
+  const slices = reviewSlices(profile, args)
+  const strictest = slices.reduce((acc, s) => (REVIEW_ORDER.indexOf(s.budget) > REVIEW_ORDER.indexOf(acc) ? s.budget : acc), slices.length ? 'lean' : '')
+  const b = String(a.budget || tierCfg.budget || strictest || review.budget || profile.budget || 'standard')
+  const preset = REVIEW_PRESETS[b] ?? (REVIEW_PRESETS.standard as Roles)
+  const fastMax = Number.isInteger(review.fastPathMaxLines) && (review.fastPathMaxLines as number) >= 0 ? (review.fastPathMaxLines as number) : 50
+  const fast = Number.isInteger(a.reviewedLines) && (a.reviewedLines as number) >= 0 && (a.reviewedLines as number) <= fastMax
+  const own = rolesIn(review.roles)
+  const over = rolesIn(a.roles)
+  const role = (name: string): Tier => roleOf({ ...preset[name], ...own[name], ...over[name] })
+  const out: Dispatch[] = []
+  if (slices.length && !fast) {
+    for (const s of slices) {
+      const name = `reviewer-${s.tier}`
+      out.push({ role: name, labels: withRetry([name]), ...roleOf({ ...(REVIEW_PRESETS[s.budget] as Roles).reviewer, ...own.reviewer, ...own[name], ...over.reviewer, ...over[name] }) })
+    }
+  } else out.push({ role: 'reviewer', labels: withRetry(['reviewer']), ...role('reviewer') })
+  out.push(
+    { role: 'ruler', labels: ['ruler'], ...role('ruler') },
+    { role: 'fixer', labels: withRetry(['fixer']), ...role('fixer') },
+    { role: 'progressChecker', labels: ['progress'], ...role('progressChecker') },
+    { role: 'reReviewer', labels: ['re-reviewer'], ...role('reReviewer') },
+    { role: 'verifyHead', labels: withRetry(['verify-head-review', 'verify-head-fix']), ...role('verifyHead') },
+  )
+  return out
+}
+
+// The arguments sdd-wave hands one task's sdd-task run, as far as roles and inputs go.
+export function waveChildArgs(args: unknown, task: unknown): Record<string, unknown> {
+  const a = obj(args)
+  const t = obj(task)
+  const out: Record<string, unknown> = {}
+  const put = (k: string, v: unknown): void => {
+    if (v !== undefined && v !== null) out[k] = v
+  }
+  for (const k of ['repoDir', 'branch', 'workDir', 'scratchRoot', 'ledgerPath', 'globalConstraints', 'trailer', 'requirementsDoc', 'profile']) put(k, a[k])
+  for (const k of ['task', 'title', 'ticket', 'ids', 'specRefs', 'briefPath', 'budget', 'tier', 'ui', 'criticFocus', 'maxAgents', 'maxRounds', 'implemented']) put(k, t[k])
+  for (const k of ['budget', 'tier', 'ui', 'maxAgents', 'maxRounds']) if (!(k in out)) put(k, a[k])
+  put('reportPath', t.reportPath || `${String(a.workDir ?? '').replace(/\\/g, '/').replace(/\/+$/, '')}/task-${String(t.task)}-report.md`)
+  if (a.roles || t.roles) {
+    const roles: Roles = {}
+    for (const src of [rolesIn(a.roles), rolesIn(t.roles)]) for (const [k, v] of Object.entries(src)) roles[k] = { ...roles[k], ...obj(v) }
+    out.roles = roles
+  }
+  return out
+}
+
+// What a kit workflow will dispatch, by name, from its script's stamp and its args. Null for a
+// script that is not one of the kit's.
+export function kitDispatch(name: string | null, script: string, args: unknown): Dispatched | null {
+  if (name === 'sdd-task') return [{ who: 'sdd-task', roles: taskDispatch(profileOf(script, args), args) }]
+  if (name === 'branch-review') return [{ who: 'branch-review', roles: reviewDispatch(profileOf(script, args), args) }]
+  if (name !== 'sdd-wave') return null
+  const a = obj(args)
+  const tasks = Array.isArray(a.tasks) ? a.tasks.map(obj) : []
+  const head = roleOf({ model: 'haiku', ...obj(rolesIn(a.roles).verifyHead) })
+  const out: Dispatched = [{ who: 'the wave', roles: [{ role: 'verifyHead', labels: tasks.map((t) => `verify-head-t${String(t.task)}`), ...head }] }]
+  const child = waveTaskScript(script, args).path
+  // Tasks whose roles come out the same are shown once.
+  const groups = new Map<string, { tasks: string[]; roles: Dispatch[] }>()
+  for (const t of tasks) {
+    const ca = waveChildArgs(args, t)
+    const roles = taskDispatch(kitMerge(child ? stampedProfile(child) : null, ca.profile), ca)
+    const key = JSON.stringify(roles)
+    const g = groups.get(key) ?? { tasks: [], roles }
+    g.tasks.push(String(t.task))
+    groups.set(key, g)
+  }
+  for (const g of groups.values()) out.push({ who: `${g.tasks.length > 1 ? 'tasks' : 'task'} ${g.tasks.join(', ')} (sdd-task)`, roles: g.roles })
+  return out
+}

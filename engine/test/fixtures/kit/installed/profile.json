@@ -1,0 +1,8 @@
+{
+  "name": "test",
+  "shell": "bash",
+  "budget": "lean",
+  "verify": { "test": "npm test" },
+  "globalConstraints": "- No dependencies.",
+  "trailer": "Co-Authored-By: test <test@example.invalid>"
+}

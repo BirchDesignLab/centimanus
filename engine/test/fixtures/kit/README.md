@@ -1,0 +1,1 @@
+The kit's args builder, `scripts/sdd-args.mjs` and `scripts/lib/profile.mjs`, copied from sdd-kit 0.2.1 so the engine's tests build a task's args as the kit does. One comment line changed (it named another project); no line of code differs. `installed/` stands in for a kit installed into a repo: its manifest and a profile made up for the tests.

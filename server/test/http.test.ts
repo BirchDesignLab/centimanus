@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { DesktopIndex } from '../src/desktop.ts'
-import { createApp } from '../src/http.ts'
+import { READ_NOTICE_MS, createApp } from '../src/http.ts'
 import type { App } from '../src/http.ts'
 import { createReads } from '../src/reads.ts'
 import type { Reads } from '../src/reads.ts'
@@ -366,17 +366,33 @@ test('ten notices of change within 250 ms reach a stream client as one message',
     res.setEncoding('utf8')
     let text = ''
     res.on('data', (d: string) => (text += d))
-    await new Promise((r) => setTimeout(r, 50))
+    // Waits for the stream to say what `until` looks for, however slow the machine is.
+    const seen = async (until: () => boolean, ms = 5000): Promise<void> => {
+      for (const end = Date.now() + ms; !until(); ) {
+        if (Date.now() > end) assert.fail(`the stream did not say it in ${ms} ms: ${JSON.stringify(text)}`)
+        await new Promise((r) => setTimeout(r, 5))
+      }
+    }
+    const messagesFrom = (from: number): string[] => text.slice(from).match(/data: \d+\n\n/g) ?? []
+    await seen(() => text.endsWith('\n\n'))
     const opening = text
+    assert.match(opening, /^retry: 2000\ndata: \d+\n\n$/)
+    // The ten come one per turn of the event loop, as a burst of reads does: inside one window
+    // however loaded the machine. Spacing them by timers made them span the window under load, and
+    // then two messages was the server keeping its rule, not breaking it.
+    const first = Date.now()
     for (let i = 0; i < 10; i += 1) {
       tell()
-      await new Promise((r) => setTimeout(r, 15))
+      await new Promise((r) => setImmediate(r))
     }
-    await new Promise((r) => setTimeout(r, 400))
+    const burst = Date.now() - first
+    assert.ok(burst < READ_NOTICE_MS, `the ten notices took ${burst} ms, not within one window`)
+    assert.deepEqual(messagesFrom(opening.length), [], 'no message before the window has run')
+    // One message, once the window has run; and no other after another whole window.
+    await seen(() => messagesFrom(opening.length).length > 0)
+    await new Promise((r) => setTimeout(r, READ_NOTICE_MS * 2))
     req.destroy()
-    assert.match(opening, /^retry: 2000\ndata: \d+\n\n$/)
-    const messages = text.slice(opening.length).match(/data: \d+\n\n/g) ?? []
-    assert.equal(messages.length, 1)
+    assert.equal(messagesFrom(opening.length).length, 1)
   } finally {
     await own.app.close()
     q.close()

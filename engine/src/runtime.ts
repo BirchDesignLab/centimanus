@@ -7,12 +7,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
 import type { Holding, Lock } from './checkout.ts'
-import { Journal, hashOf, keyOf } from './journal.ts'
+import { JOURNAL_FILE, Journal, hashOf, keyOf } from './journal.ts'
 import { loadWorkflow } from './load.ts'
-import { runsDir } from './paths.ts'
+import { refusedDir, runsDir } from './paths.ts'
 import { spaced } from './post.ts'
-import { addedFiles, preflight } from './preflight.ts'
-import type { Checked, Guard } from './preflight.ts'
+import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder } from './preflight.ts'
+import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
 import type { RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
@@ -49,6 +49,10 @@ export type RunSpec = {
   // and is made known to the inbox. Without one (tests of the runtime alone) only the launch
   // itself is checked.
   guard?: Guard
+  // Keep the launch in the run folder: the args as `args.json` and the seat map as `seats.json`,
+  // written once the folder is checked. `run_start` then names `args.json` as its `argsFile`,
+  // relative: the file beside the journal, wherever the two are moved together.
+  keep?: boolean
   // How often the checkout's lock is touched. TOUCH_MS unless a test says otherwise.
   touchMs?: number
   // Handed the run's way of noting a promise nothing waited for, once the run has its journal.
@@ -144,11 +148,60 @@ function settle(st: State): void {
 }
 
 export async function run(o: RunSpec): Promise<RunEnd> {
-  const journal = new Journal(o.runDir)
   const g = o.guard
-  const now = g?.now ?? Date.now
   const scriptHash = fs.existsSync(o.script) ? hashOf(fs.readFileSync(o.script)) : null
-  journal.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile: o.argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid })
+  // The run folder is checked before anything is written to it, or it is made: a folder outside
+  // the worked repo where it lands, not ignored, or named by a lock or marker is refused with
+  // nothing made or written in it. Then it is claimed, so no other launch looks in it or writes
+  // there until this one's journal is made; then what it holds is looked at. A folder holding a
+  // run is refused. What a launch refused there before left is set aside under its own id, so it
+  // is not in the way. A launch refused for its folder is recorded under the inbox's data folder.
+  let claim: Claim | null = null
+  if (g) {
+    const refuse = (reasons: string[], top: string | null): RunEnd => {
+      for (const r of reasons) o.say(`stopped at precondition: ${r}`)
+      const at = recordRefusal(g.data, o, scriptHash, reasons, top)
+      if (at) o.say(`the refused launch is recorded for the inbox in ${at}`)
+      return { how: 'precondition', reasons }
+    }
+    const where = runFolder(o.cwd, o.runDir, g.data)
+    if (where.reasons.length) return refuse(where.reasons, where.top)
+    const got = claimFolder(o.runDir, o.runId)
+    if ('refused' in got) return refuse([got.refused], where.top)
+    claim = got
+    const holds = folderHolds(o.runDir)
+    if (holds.reasons.length) {
+      claim.drop()
+      return refuse(holds.reasons, where.top)
+    }
+    if (holds.refused) {
+      try {
+        const aside = setAside(o.runDir, holds.refused)
+        o.say(`the run folder held a launch that was refused (${holds.refused}); what it left is set aside in ${aside}`)
+      } catch (e) {
+        claim.drop()
+        return refuse([`what a refused launch (${holds.refused}) left in the run folder could not all be set aside: ${message(e)}. Its journal is moved last, so naming the folder again finishes the move`], where.top)
+      }
+    }
+  }
+  // The launch is kept (decision 16): what the run was given, as it was given. The claim is held
+  // until the journal has its first line.
+  const argsFile = o.keep ? KEPT_ARGS : o.argsFile
+  const journal = ((): Journal => {
+    try {
+      if (o.keep) {
+        fs.mkdirSync(o.runDir, { recursive: true })
+        fs.writeFileSync(path.join(o.runDir, KEPT_ARGS), JSON.stringify(o.args ?? null, null, 2))
+        fs.writeFileSync(path.join(o.runDir, KEPT_SEATS), JSON.stringify(o.seatMap, null, 2))
+      }
+      const j = new Journal(o.runDir)
+      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid })
+      return j
+    } finally {
+      claim?.drop()
+    }
+  })()
+  const now = g?.now ?? Date.now
 
   const stop = (reasons: string[]): RunEnd => {
     journal.write('preflight_failed', { reasons })
@@ -377,12 +430,57 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   }
 }
 
-// Makes a run known to the inbox: one small file, written whole and then moved into place.
-function register(data: string, runId: string, runDir: string, repo: string, lock: string): void {
+// How a file is moved. A test may replace it to make a move fail.
+export const folderOps = { rename: (from: string, to: string): void => fs.renameSync(from, to) }
+
+// What a refused launch left in a run folder (its kept launch and its journal), moved under
+// `refused-<its id>`. Returns where. The journal goes last: a move cut short leaves it where it
+// was, so the next launch that names the folder finds the refused launch again, and finishes the
+// move into the same place (one with no journal yet). The journal names its kept args as the file
+// beside it, which moves with it.
+function setAside(runDir: string, id: string): string {
+  const base = path.join(runDir, `refused-${id}`)
+  let to = base
+  for (let n = 2; fs.existsSync(path.join(to, JOURNAL_FILE)); n++) to = `${base}-${n}`
+  fs.mkdirSync(to, { recursive: true })
+  for (const f of [KEPT_ARGS, KEPT_SEATS, JOURNAL_FILE]) {
+    const from = path.join(runDir, f)
+    if (!fs.existsSync(from)) continue
+    if (fs.existsSync(path.join(to, f))) throw new Error(`${f} is both in the run folder and in ${to}`)
+    folderOps.rename(from, path.join(to, f))
+  }
+  return to
+}
+
+// A launch refused for its run folder writes nothing there. It is recorded under the inbox's own
+// data folder instead, as a run the inbox lists: a journal in engine-refused/<run id> (its start,
+// the reasons, and its end at precondition) and the run's registration naming that folder.
+// Returns where, or null when it was not recorded (an id that cannot name a folder, one recorded
+// already, or a disk that said no, which is said).
+function recordRefusal(data: string, o: RunSpec, scriptHash: string | null, reasons: string[], top: string | null): string | null {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(o.runId)) return null
+  const dir = path.join(refusedDir(data), o.runId)
+  try {
+    if (fs.existsSync(path.join(dir, JOURNAL_FILE))) return null
+    const j = new Journal(dir)
+    j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile: o.argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, runDir: o.runDir })
+    j.write('preflight_failed', { reasons })
+    j.write('run_end', { how: 'precondition', reasons })
+    register(data, o.runId, dir, top ?? o.cwd, null)
+    return dir
+  } catch (e) {
+    o.say(`the refused launch could not be recorded for the inbox: ${message(e)}`)
+    return null
+  }
+}
+
+// Makes a run known to the inbox: one small file, written whole and then moved into place. `lock`:
+// its checkout's lock file, when it took one.
+function register(data: string, runId: string, runDir: string, repo: string, lock: string | null): void {
   const dir = runsDir(data)
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, `${runId}.json`)
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ runId, runDir, repo, lock }, null, 2))
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ runId, runDir, repo, ...(lock ? { lock } : {}) }, null, 2))
   fs.renameSync(`${file}.tmp`, file)
 }
 

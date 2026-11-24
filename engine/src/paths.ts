@@ -15,6 +15,8 @@ export function dataDir(): string {
 export const runsDir = (data: string): string => path.join(data, 'engine-runs')
 // One file per checkout that a run owns.
 export const locksDir = (data: string): string => path.join(data, 'engine-locks')
+// One folder per launch refused for its run folder, holding the journal that says so.
+export const refusedDir = (data: string): string => path.join(data, 'engine-refused')
 
 // Git, asked a question. Never throws: a failure is `ok: false` with what git said.
 export function git(cwd: string, args: string[]): { ok: boolean; out: string } {

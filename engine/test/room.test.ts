@@ -16,18 +16,22 @@ const secs = (ms: number) => Math.round(ms / 1000)
 test('room: both windows under their limits, on fresh figures', () => {
   const r = codexRoom(limits(NOW, 40, 78), NOW)
   assert.deepEqual(r, { ok: true, why: 'room', fiveHour: 40, weekly: 78, ageMinutes: 1 })
-  assert.deepEqual(ROOM_DEFAULTS, { fiveHourMax: 80, weeklyMax: 90, maxAgeHours: 6 })
+})
+
+test("the defaults are the developer's ruling of 11-24-26: 90 percent of either window, with no ask below it; six hours is still asked", () => {
+  assert.deepEqual(ROOM_DEFAULTS, { fiveHourMax: 90, weeklyMax: 90, maxAgeHours: 6 })
 })
 
 test('no room: either window over its limit', () => {
-  const five = codexRoom(limits(NOW, 81, 10), NOW)
+  const five = codexRoom(limits(NOW, 91, 10), NOW)
   assert.equal(five.ok, false)
-  assert.match(five.why, /five-hour window is at 81 percent, over 80/)
+  assert.match(five.why, /five-hour window is at 91 percent, over 90/)
   const week = codexRoom(limits(NOW, 10, 91), NOW)
   assert.equal(week.ok, false)
   assert.match(week.why, /weekly window is at 91 percent, over 90/)
-  assert.equal(codexRoom(limits(NOW, 80, 90), NOW).ok, true, 'at the limit is still room')
-  assert.equal(codexRoom(limits(NOW, 85, 10), NOW, { fiveHourMax: 90, weeklyMax: 90, maxAgeHours: 6 }).ok, true)
+  assert.equal(codexRoom(limits(NOW, 90, 90), NOW).ok, true, 'at the limit is still room')
+  assert.equal(codexRoom(limits(NOW, 85, 10), NOW).ok, true, "over the session's old 80 is room now")
+  assert.equal(codexRoom(limits(NOW, 85, 10), NOW, { fiveHourMax: 80, weeklyMax: 90, maxAgeHours: 6 }).ok, false, 'a seat map may set its own')
 })
 
 test('stale: figures older than the limit are too old, whatever they say', () => {

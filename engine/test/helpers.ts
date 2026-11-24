@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { Guard } from '../src/preflight.ts'
 import type { Limits } from '../src/seats/room.ts'
 
@@ -19,10 +20,29 @@ export function sh(cwd: string, ...args: string[]): string {
 
 export type Repo = { dir: string; head: string; data: string; runDir: string; args: Record<string, unknown> }
 
+// The kit's own args builder (fixtures/kit: copied from the kit, see its README). It has no
+// types, so it is imported by its address; importing it runs nothing.
+type Built = { tasks: Array<{ args: Record<string, unknown> }>; wave?: { args: Record<string, unknown> } }
+const kit = (await import(pathToFileURL(path.join(FIXTURES, 'kit', 'scripts', 'sdd-args.mjs')).href)) as { build: (o: Record<string, unknown>) => Built }
+export const KIT_INSTALLED = path.join(FIXTURES, 'kit', 'installed')
+
+// A plan's tasks, as the builder is handed them.
+const PLAN = '# The plan\n\n### Task 1: Add the widget\n\nDo it.\n\n### Task 2: Wire the widget\n\nThen this.\n'
+
+// The kit's builder, told `--kit` and `--work-dir`, so it reads nothing under the home folder.
+// `wave`: one wave's args for tasks 1 and 2 instead of task 1's.
+export function kitArgs(dir: string, work: string, wave?: string): Record<string, unknown> {
+  const plan = path.join(work, 'plan.md')
+  fs.mkdirSync(work, { recursive: true })
+  fs.writeFileSync(plan, PLAN)
+  const built = kit.build({ kit: KIT_INSTALLED, plan, task: wave ? '1,2' : '1', repo: dir, workDir: work, label: 'plan', force: true, ...(wave ? { wave } : {}) })
+  return wave ? (built.wave as { args: Record<string, unknown> }).args : (built.tasks[0] as { args: Record<string, unknown> }).args
+}
+
 // A checkout on `main` with one commit that ignores sandbox/, and a kit task's args as the kit's
 // own builder writes them when told `--work-dir <repo>/sandbox/engine/run1/kit`: the brief is
-// there, the report is not yet, and the work and scratch folders are named but not all made.
-// (Shape taken from the builder's output, 11-24-26.)
+// there, the report is not yet, and the work and scratch folders are named but not all made. The
+// builder also leaves its plan and its own copy of the args there, which git ignores.
 export function repo(): Repo {
   const dir = tmp('engine-repo-')
   sh(dir, 'init', '-q', '-b', 'main', '.')
@@ -31,16 +51,8 @@ export function repo(): Repo {
   sh(dir, 'add', '.')
   sh(dir, 'commit', '-q', '-m', 'init')
   const head = sh(dir, 'rev-parse', 'HEAD')
-  const f = (p: string) => p.replace(/\\/g, '/')
   const runDir = path.join(dir, 'sandbox', 'engine', 'run1')
-  const work = path.join(runDir, 'kit')
-  fs.mkdirSync(work, { recursive: true })
-  fs.writeFileSync(path.join(work, 'task-1-brief.md'), '### Task 1: Add the widget\n\nDo it.\n')
-  const args = {
-    task: 1, title: 'Add the widget', repoDir: f(dir), branch: 'main', base: head,
-    briefPath: f(path.join(work, 'task-1-brief.md')), reportPath: f(path.join(work, 'task-1-report.md')),
-    workDir: f(work), scratchRoot: f(path.join(work, 'scratch')), runLabel: 'plan-t1',
-  }
+  const args = kitArgs(dir, path.join(runDir, 'kit'))
   return { dir, head, data: tmp('engine-data-'), runDir, args }
 }
 

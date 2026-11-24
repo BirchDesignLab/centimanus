@@ -1,8 +1,9 @@
 // Runs a workflow script over the command-line agents installed on this machine.
 //
-//   npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--cwd <dir>]
+//   npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--cwd <dir>]
 //                         [--run-dir <dir>] [--add-dir <dir>]... [--timeout-min <n>] [--at-once <n>]
 //                         [--permission-mode <mode>] [--default-context]
+//   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //
@@ -10,16 +11,35 @@
 //   --cap: the most paid attempts the run may make. There is no default: every paid run is asked
 //     for with its cap.
 //   --seats: a JSON file { "default": { "seat": "claude" }, "rules": { "<label or prefix*>":
-//     { "seat": "codex", "model": "...", "effort": "..." } }, "codex": { "fiveHourMax": 80,
+//     { "seat": "codex", "model": "...", "effort": "..." } }, "codex": { "fiveHourMax": 90,
 //     "weeklyMax": 90, "maxAgeHours": 6, "fallback": { "seat": "claude", ... } } }
+//     Without it, a kit script (sdd-task, sdd-wave, branch-review, known by where it is installed:
+//     kit.ts) runs on the kit's default seat map (seats/defaults.ts), and any other script on
+//     Claude alone.
+//   --fallback: with the kit's default, Codex's seats go to Claude Opus high for the whole run when
+//     Codex has no room. Without it such a run stops at precondition. Name it only when the
+//     paid-run ask did.
 //   --run-dir: where the journal, the kept launch, the result and each agent's raw output go. By
 //     default sandbox/engine/<run id> in the worked repo. It must be inside the worked repo and
-//     ignored by git. A folder that already holds a journal is refused: a run is not resumed.
+//     ignored by git, and is checked before anything is written to it or it is made. A folder that
+//     holds a run is refused: a run is not resumed. One whose launch was refused is not: what that
+//     launch left is set aside.
+//   --cwd: the worked repo. It must be the args' repoDir when they name one. A relative repoDir is
+//     made absolute from the folder the engine is started in, and passed on so.
+//   --timeout-min: how long one seat may run, in minutes above 0 and at most 35791 (the longest
+//     one timer waits). Thirty by default.
 //   --default-context: let the Claude seat load everything an interactive session would. The
 //     default is lean, which also means the seat sends the inbox nothing of its own.
 //   Before anything is paid for the run is checked: the checkout free and clean, on the branch and
 //   HEAD the args name, each seat's program found, Codex with room. Ctrl-C ends the seats it
-//   started and then the run.
+//   started and then the run. Both seat maps the run may settle on are printed first, with each
+//   seat's permissions and the cap.
+//
+// seats
+//   Prints those maps for a launch and exits: for a kit script, every role the kit will dispatch,
+//   under each label, with the model and effort it resolves and the seat each map gives it. It
+//   checks nothing, pays for nothing and runs nothing of the script: it is what the paid-run ask
+//   shows.
 //
 // clear
 //   Lists what a run that is not running left: the calls its journal says were started and never
@@ -33,11 +53,13 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { clearReport, liveness, releaseIfGone } from './checkout.ts'
-import { JOURNAL_FILE } from './journal.ts'
+import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
+import { kitDispatch, kitName } from './kit.ts'
+import { USAGE, describeSeats, launchArgs, parseRun, seatsFor } from './launch.ts'
+import type { RunOptions } from './launch.ts'
 import { dataDir } from './paths.ts'
 import { lookNow } from './post.ts'
-import { MAX_AT_ONCE, run } from './runtime.ts'
+import { run } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
@@ -46,63 +68,43 @@ import { readCodexLimits } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
 
-const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
-
-type Options = { script?: string; args?: string; seats?: string; cwd?: string; runDir?: string; cap?: number; addDirs: string[]; timeoutMin: number; atOnce: number; lean: boolean; permissionMode?: string }
-
-function parse(argv: string[]): Options {
-  const o: Options = { addDirs: [], timeoutMin: 30, atOnce: MAX_AT_ONCE, lean: true }
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i] as string
-    const next = () => {
-      const v = argv[++i]
-      if (v === undefined) throw new Error(`${a} needs a value`)
-      return v
-    }
-    if (a === '--args') o.args = next()
-    else if (a === '--seats') o.seats = next()
-    else if (a === '--cwd') o.cwd = next()
-    else if (a === '--run-dir') o.runDir = next()
-    else if (a === '--cap') o.cap = Number(next())
-    else if (a === '--add-dir') o.addDirs.push(next())
-    else if (a === '--timeout-min') o.timeoutMin = Number(next())
-    else if (a === '--at-once') o.atOnce = Number(next())
-    else if (a === '--permission-mode') o.permissionMode = next()
-    else if (a === '--default-context') o.lean = false
-    else if (a.startsWith('--')) throw new Error(`unknown option ${a}`)
-    else if (!o.script) o.script = a
-    else throw new Error(`unexpected argument ${a}`)
-  }
-  if (!o.script) throw new Error(USAGE)
-  if (o.cap === undefined) throw new Error('--cap <n> is needed: the most paid attempts this run may make')
-  if (!Number.isInteger(o.atOnce) || o.atOnce < 1) throw new Error('--at-once must be a whole number of 1 or more')
-  return o
-}
-
 // A run id sorts by when it was made.
 const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('hex')}`
 const say = (line: string) => console.log(line)
 
-async function runCommand(argv: string[]): Promise<number> {
-  const o = parse(argv)
+// What a launch names: its script, args and seat map, as read, and which of the kit's workflows
+// the script is, known from where it is installed. The script is read as text, never run. A
+// relative repoDir is made absolute here, once. Nothing is written.
+function launchOf(o: RunOptions) {
   const script = path.resolve(o.script as string)
   const argsFile = o.args ? path.resolve(o.args) : null
-  const args = argsFile ? JSON.parse(fs.readFileSync(argsFile, 'utf8')) : {}
-  const seatMap: SeatMap = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : {}
-  const cwd = path.resolve(o.cwd ?? args.repoDir ?? process.cwd())
-  const runId = newRunId()
-  const runDir = path.resolve(o.runDir ?? path.join(cwd, 'sandbox', 'engine', runId))
-  if (fs.existsSync(path.join(runDir, JOURNAL_FILE))) throw new Error(`${runDir} already holds a run. A run is not resumed: name a new folder.`)
+  const given: unknown = argsFile ? JSON.parse(fs.readFileSync(argsFile, 'utf8')) : {}
+  const { args, cwd } = launchArgs(given, o.cwd)
+  const file: SeatMap | null = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : null
+  const name = kitName(script)
+  const seats = seatsFor(name, file, o.fallback)
+  return { script, argsFile, args, cwd, ...seats, dispatched: kitDispatch(name, script, args) }
+}
 
-  // The launch is kept: what the run was given, as it was given.
-  fs.mkdirSync(runDir, { recursive: true })
-  const keptArgs = path.join(runDir, 'args.json')
-  fs.writeFileSync(keptArgs, JSON.stringify(args, null, 2))
-  fs.writeFileSync(path.join(runDir, 'seats.json'), JSON.stringify(seatMap, null, 2))
+function seatsCommand(argv: string[]): number {
+  const o = parseRun(argv)
+  const l = launchOf(o)
+  for (const line of describeSeats(l.map, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from: l.from, dispatched: l.dispatched })) say(line)
+  return 0
+}
+
+async function runCommand(argv: string[]): Promise<number> {
+  const o = parseRun(argv)
+  const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = launchOf(o)
+  const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
+  const runId = newRunId()
+  // Checked before anything is written to it or it is made, inside the run. The launch is kept
+  // there once it passes.
+  const runDir = path.resolve(o.runDir ?? path.join(cwd, 'sandbox', 'engine', runId))
 
   // The folders a workflow's agents write to, when its args name them. The check before the run
   // refuses any that is outside the repo or not ignored, and makes them.
-  const extraDirs = [...new Set([...o.addDirs, args.workDir, args.scratchRoot].filter((d): d is string => typeof d === 'string' && d.length > 0).map((d) => path.resolve(d)))]
+  const extraDirs = [...new Set([...o.addDirs, a.workDir, a.scratchRoot].filter((d): d is string => typeof d === 'string' && d.length > 0).map((d) => path.resolve(d)))]
 
   const seats: Record<string, Seat> = { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode }), codex: codexSeat() }
   const found = (seat: string): string | null => {
@@ -124,10 +126,11 @@ async function runCommand(argv: string[]): Promise<number> {
   say(`run ${runId}`)
   say(`run folder: ${runDir}`)
   say(`repo: ${cwd}`)
+  for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched })) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({
-      runId, script, args, argsFile: keptArgs, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, timeoutMs: o.timeoutMin * 60_000, say,
+      runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, timeoutMs: o.timeoutMin * 60_000, say,
       maxAtOnce: o.atOnce,
       signal: stopper.signal,
       strays: strays.strays,
@@ -186,7 +189,8 @@ async function clearCommand(argv: string[]): Promise<number> {
   if (r.reason) say(`it left the checkout held on purpose: ${r.reason}`)
   for (const f of r.damaged) say(`a record that cannot be read: ${f}. --release removes it, once no process holds the checkout`)
   if (r.ended) say('its journal has an end')
-  if (!r.open.length) say('its journal records no call that was started and never ended')
+  const js = journalSays(r)
+  if (js) say(js)
   for (const c of r.open) {
     say(c.pid === null
       ? `- ${c.label} [${c.seat}] attempt ${c.attempt}: reserved, no start recorded. It may have run.`
@@ -214,6 +218,7 @@ async function clearCommand(argv: string[]): Promise<number> {
 try {
   const [command, ...rest] = process.argv.slice(2)
   if (command === 'run') process.exitCode = await runCommand(rest)
+  else if (command === 'seats') process.exitCode = seatsCommand(rest)
   else if (command === 'clear') process.exitCode = await clearCommand(rest)
   else throw new Error(USAGE)
 } catch (e) {

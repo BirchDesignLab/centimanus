@@ -1,0 +1,9 @@
+{
+  "version": "0.2.1",
+  "profile": "test",
+  "scriptPaths": {
+    "sdd-task": "C:/kit/sdd-task.js",
+    "sdd-wave": "C:/kit/sdd-wave.js",
+    "branch-review": "C:/kit/branch-review.js"
+  }
+}
