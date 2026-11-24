@@ -148,7 +148,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 
 ## What was not
 
-- **No hook is installed at user scope yet, so the inbox has seen one desktop session, in this repo, and no other project.** From the desktop app, permission, question, plan, notice and failure events have not been seen yet. The docs say it fires the same events as the terminal.
+- **Hooks are at user scope as of 11-24-26, and a real day across projects has not yet been watched.** `npm run hooks -- status` found them installed for 13 of 13 events on 11-24-26; the inbox was started, took live events, and replayed its journal under reducer version 4 without error (4,413 events, 36 sessions). No row was checked one by one, and no row read "Left running". From the desktop app, permission, question, plan, notice and failure events have not been looked for since. The docs say it fires the same events as the terminal.
 - A permission you approve for a long-running command looks the same as one still waiting until the command returns. No event marks the approval. The row is marked seen once the session has been on screen.
 - The hold before "Your move" is sized from three queued prompts, which landed 360, 314 and 1,115 ms after `Stop`. A slower one would still flash. The last two came with a hold in place; the page was not watched at those moments, so that the row stayed put rests on the timing and the test.
 - What a desktop session shows while the inbox is down. In `claude -p` it is one line on stderr at exit.
