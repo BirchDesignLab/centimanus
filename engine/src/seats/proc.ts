@@ -61,6 +61,9 @@ export type ProcOptions = {
   // For tests: the call is past its time when this settles, as at timeoutMs, so a test can say
   // when that is instead of guessing how long something takes.
   overdue?: Promise<unknown>
+  // For tests: called once the engine has heard the process exit. From then on its id is not
+  // signalled, so a test can wait for this instead of guessing when the engine hears it.
+  onExit?: () => void
   // Called once both output pipes have closed and their files are closed: nothing more can come
   // from the process or anything it started. For a process given up on, that can be long after
   // the call came back.
@@ -181,7 +184,10 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
       started = true
       if (child.pid !== undefined) o.onStart?.(child.pid)
     })
-    child.on('exit', () => (exited = true))
+    child.on('exit', () => {
+      exited = true
+      o.onExit?.()
+    })
     child.on('error', (e) => done(null, String(e)))
     child.on('close', (code) => done(code))
     stdinPipe.on('error', () => {})
