@@ -4,7 +4,7 @@ The one tool. Its first piece is built: the inbox, one screen for what needs the
 
 ## Read first
 
-1. `README.md`: what the inbox and the engine are, and what was and was not checked.
+1. `README.md`: what the inbox and the engine are. Work is tracked in GitHub issues.
 2. `CLAUDE.local.md`, if this checkout has one: local planning notes and where they live. Planning material (`docs/private/`, `docs/plans/`) is kept out of the repo on purpose; nothing in it can be undone, so look before overwriting.
 
 ## How changes land
@@ -29,10 +29,10 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 - **The address the engine posts to answers an empty 200, always, and carries a run id only.** The inbox reads a run from the run's own folder; nothing from a post is journaled or joined to a path.
 - **The hook address answers an empty 200, always.** It must never return a decision, block, or delay. A hook that misbehaves stalls every session on the machine.
 - **State comes from the vendor's own events, not from output text.** Text is used only to pick which line to show.
-- **The reducer is pure.** Same journal, same state. When its rules change, bump `REDUCER_VERSION` and add a test. Shapes it relies on must come from a real capture (`scripts/probes/`) or the docs, and the README says which.
+- **The reducer is pure.** Same journal, same state. When its rules change, bump `REDUCER_VERSION` and add a test. Shapes it relies on must come from a real capture (`scripts/probes/`) or the docs, and the test that relies on it says which.
 - **The desktop app's records are read only and optional.** Every use must degrade to "nothing known".
 - **The server takes no dependencies, and neither does the engine.** Node 24 runs the TypeScript directly, so only erasable syntax: no enums, no parameter properties, imports end in `.ts`. Neither imports the other; a test may.
 - **The look is fixed:** Birch Design Lab's palette and typefaces, hairlines, no glass, no glow, no gradients. Tokens live at the top of `web/src/styles.css`.
 - **No em dashes** in anything a person reads: interface copy, README, comments.
 - Probes and one-off scripts go under `scripts/` and are committed. Their raw output goes under `sandbox/`.
-- Say what was run and what was not. The README's two lists are the record; keep them true.
+- Say what was run and what was not, in the pull request and on its issue.

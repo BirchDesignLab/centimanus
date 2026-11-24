@@ -17,7 +17,6 @@
 
 ## Checks
 
-- [ ] The README's "What was checked" and "What was not" lists are still true
 - [ ] A reducer rule change bumps `REDUCER_VERSION` and adds a test
 - [ ] No new dependencies in `server/` or `engine/`
 - [ ] No em dashes in anything a person reads
