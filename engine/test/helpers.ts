@@ -15,7 +15,7 @@ export const fixture = (name: string): string => path.join(FIXTURES, name)
 export const tmp = (name = 'engine-'): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), name)))
 
 export function sh(cwd: string, ...args: string[]): string {
-  return execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  return execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }).trim()
 }
 
 export type Repo = { dir: string; head: string; data: string; runDir: string; args: Record<string, unknown> }

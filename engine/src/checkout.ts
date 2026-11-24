@@ -15,7 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { JOURNAL_FILE, readJournalChecked } from './journal.ts'
 import type { Line } from './journal.ts'
-import { git, locksDir } from './paths.ts'
+import { git, landing, locksDir } from './paths.ts'
 
 export type Lock = {
   runId: string
@@ -36,8 +36,11 @@ export const MARKER_FILE = 'onetool-checkout.json'
 // How long one asking the owner who it is waits for its answer. A test may shorten it.
 export const pipeTiming = { answerMs: 1000 }
 
-const same = (p: string) => path.resolve(p).replace(/\\/g, '/').toLowerCase()
-// The checkout's name in the lock file's name and in the pipe's: one hash of its folder.
+// A path as one string however it is spelled: where it lands on disk (through links, and on
+// Windows with short (8.3) names given in full, as git gives them), without regard to case.
+const same = (p: string) => landing(p).replace(/\\/g, '/').toLowerCase()
+// The checkout's name in the lock file's name and in the pipe's: one hash of its folder, so a
+// short and a long spelling of one checkout name one pipe and one lock file.
 const keyOf = (repo: string): string => createHash('sha256').update(same(repo)).digest('hex').slice(0, 20)
 
 export const lockFile = (data: string, repo: string): string => path.join(locksDir(data), `${keyOf(repo)}.json`)

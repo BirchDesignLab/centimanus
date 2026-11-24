@@ -2,6 +2,7 @@
 // same rule the server uses. The engine does not import the server; a test holds the two agree.
 
 import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -33,4 +34,33 @@ export function git(cwd: string, args: string[]): { ok: boolean; out: string } {
 export function within(outer: string, inner: string): boolean {
   const rel = path.relative(path.resolve(outer), path.resolve(inner))
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+// A folder as the disk names it: through links and junctions, and on Windows with its short (8.3)
+// names given in full, as git gives them. A path that cannot be resolved stays as it is spelled.
+export const realOf = (p: string): string => {
+  try {
+    return fs.realpathSync.native(p)
+  } catch {
+    return path.resolve(p)
+  }
+}
+
+// The nearest folder that exists at or above a path.
+export function nearest(p: string): string | null {
+  let at = path.resolve(p)
+  for (;;) {
+    if (fs.existsSync(at)) return at
+    const up = path.dirname(at)
+    if (up === at) return null
+    at = up
+  }
+}
+
+// A path as it lands: its nearest folder that exists, resolved as above, and the rest as named.
+// Two spellings of one place, short or long, land on one path.
+export function landing(p: string): string {
+  const abs = path.resolve(p)
+  const n = nearest(abs)
+  return n ? path.join(realOf(n), path.relative(n, abs)) : abs
 }
