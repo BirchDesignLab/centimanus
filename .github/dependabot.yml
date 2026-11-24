@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Only the actions the workflows use, and the setup action they share. npm is left alone on
+  # purpose: the server and the engine take no packages, and the interface's are updated by hand.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci

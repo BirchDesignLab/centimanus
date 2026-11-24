@@ -1,0 +1,233 @@
+#!/usr/bin/env node
+// The house rules CI can check without a human:
+//
+//   1. No em dash (U+2014) in anything the change adds. On a whole tree: anywhere in a tracked
+//      text file. Fixtures (captured data) and the lockfile are not prose and are left out.
+//   2. No dependencies in server/ or engine/: they take none. The root package.json is the
+//      server's own, so it takes none either. `web/` is a separate package and may.
+//   3. A relative import in server/src and engine/src (and their tests) ends in `.ts`: Node runs
+//      the TypeScript directly and does not guess an extension.
+//
+//   node scripts/ci/rules.mjs                 what this branch changed since main (a local run)
+//   node scripts/ci/rules.mjs --base <rev>    what changed since <rev>, working tree included
+//   node scripts/ci/rules.mjs --all           the whole tree
+//
+// Under GitHub Actions each break is an `::error` annotation on its line; the job summary lists
+// them all. It exits 1 on a break. No dependency.
+
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { annotate, cell, root, writeSummary } from './lib.mjs'
+
+const EM_DASH = String.fromCodePoint(0x2014)
+const BINARY = /\.(woff2?|ttf|png|jpe?g|gif|ico|db|zip|gz|pdf)$/i
+const NOT_PROSE = (file) => /(^|\/)fixtures\//.test(file) || file === 'package-lock.json' || BINARY.test(file)
+const IMPORT_DIRS = ['server/src', 'engine/src', 'server/test', 'engine/test']
+
+function git(args, { allowFail = false } = {}) {
+  const r = spawnSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  if (r.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')} failed: ${r.stderr.trim()}`)
+  return r.status === 0 ? r.stdout : null
+}
+
+/** Where this branch left main: the merge base with origin/main or main, or null when neither is here. */
+export function defaultBase() {
+  for (const ref of ['origin/main', 'main']) {
+    const out = git(['merge-base', 'HEAD', ref], { allowFail: true })
+    if (out?.trim()) return out.trim()
+  }
+  return null
+}
+
+/** The lines a unified diff (-U0) adds: [{ file, line, text }]. */
+export function addedLines(diff) {
+  const out = []
+  let file = ''
+  let line = 0
+  for (const raw of diff.split('\n')) {
+    if (raw.startsWith('+++ ')) {
+      file = raw.startsWith('+++ b/') ? raw.slice(6) : ''
+    } else if (raw.startsWith('@@')) {
+      const m = /\+(\d+)/.exec(raw)
+      line = m ? Number(m[1]) : 0
+    } else if (raw.startsWith('+') && file) {
+      out.push({ file, line, text: raw.slice(1) })
+      line += 1
+    }
+  }
+  return out
+}
+
+/** Em dashes in a set of added lines. */
+export function emDashBreaks(lines) {
+  const found = []
+  for (const l of lines) {
+    if (NOT_PROSE(l.file)) continue
+    const at = l.text.indexOf(EM_DASH)
+    if (at >= 0) found.push({ rule: 'no-em-dash', file: l.file, line: l.line, message: `Em dash at column ${at + 1}. Use a colon, a comma, parentheses or a new sentence.` })
+  }
+  return found
+}
+
+/** Dependencies in a package.json (given as text), as breaks. `who` says why the package takes none. */
+export function dependencyBreaks(file, text, who) {
+  let pkg
+  try {
+    pkg = JSON.parse(text)
+  } catch (e) {
+    return [{ rule: 'no-dependencies', file, line: 1, message: `Not valid JSON: ${e.message}` }]
+  }
+  const lineOf = (key) => {
+    const i = text.indexOf(`"${key}"`)
+    return i < 0 ? 1 : text.slice(0, i).split('\n').length
+  }
+  const found = []
+  for (const key of ['dependencies', 'optionalDependencies']) {
+    const names = Object.keys(pkg[key] ?? {})
+    if (names.length) found.push({ rule: 'no-dependencies', file, line: lineOf(key), message: `${who} takes no ${key}, found: ${names.join(', ')}. Use what Node 24 ships.` })
+  }
+  const workspaces = Array.isArray(pkg.workspaces) ? pkg.workspaces : (pkg.workspaces?.packages ?? [])
+  for (const w of workspaces) {
+    if (/^(server|engine)(\/|$)/.test(w)) found.push({ rule: 'no-dependencies', file, line: lineOf('workspaces'), message: `"${w}" is a workspace: server/ and engine/ are not packages, they take no dependencies.` })
+  }
+  return found
+}
+
+/** Entries in the lockfile that would mean server/ or engine/ installed something. */
+export function lockBreaks(file, text) {
+  let lock
+  try {
+    lock = JSON.parse(text)
+  } catch {
+    return []
+  }
+  const found = []
+  for (const key of Object.keys(lock.packages ?? {})) {
+    if (/^(server|engine)(\/|$)/.test(key)) found.push({ rule: 'no-dependencies', file, line: text.slice(0, text.indexOf(`"${key}"`)).split('\n').length, message: `The lockfile has an entry for "${key}": server/ and engine/ take no dependencies.` })
+  }
+  return found
+}
+
+/** The source with comments blanked out, newlines kept, so a line number still points true. */
+export function blankComments(src) {
+  const blank = (m) => m.replace(/[^\n]/g, ' ')
+  return src.replace(/\/\*[\s\S]*?\*\/|(?<![:\\'"`\w])\/\/[^\n]*/g, blank)
+}
+
+/** Relative imports and re-exports that do not end in `.ts`. */
+export function importBreaks(file, src) {
+  const text = blankComments(src)
+  const found = []
+  const seen = new Set()
+  const patterns = [
+    /\b(?:import|export)\b[\w\s{},*$]*?\bfrom\s*(['"])(\.\.?(?:\/[^'"\n]*)?)\1/g,
+    /\bimport\s*(['"])(\.\.?(?:\/[^'"\n]*)?)\1/g,
+    /\bimport\s*\(\s*(['"])(\.\.?(?:\/[^'"\n]*)?)\1\s*\)/g,
+  ]
+  for (const re of patterns) {
+    for (const m of text.matchAll(re)) {
+      const spec = m[2]
+      if (spec.endsWith('.ts')) continue
+      const at = m.index + m[0].lastIndexOf(spec)
+      if (seen.has(at)) continue
+      seen.add(at)
+      found.push({ rule: 'import-ts', file, line: text.slice(0, at).split('\n').length, message: `Relative import '${spec}' must end in .ts: Node runs the TypeScript directly and adds no extension.` })
+    }
+  }
+  return found.sort((a, b) => a.line - b.line)
+}
+
+function readTracked(file) {
+  try {
+    return fs.readFileSync(path.join(root, file), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function walkTs(dir) {
+  const abs = path.join(root, dir)
+  if (!fs.existsSync(abs)) return []
+  return fs.readdirSync(abs, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.ts')).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/'))
+}
+
+/** Runs the three rules. `mode` is { all: true } or { base: '<rev>' }. Returns the breaks. */
+export function check(mode) {
+  const breaks = []
+
+  // 1. Em dashes
+  let lines = []
+  if (mode.all) {
+    for (const file of git(['ls-files']).split('\n').filter(Boolean)) {
+      if (NOT_PROSE(file)) continue
+      const text = readTracked(file)
+      if (text === null) continue
+      text.split('\n').forEach((t, i) => lines.push({ file, line: i + 1, text: t }))
+    }
+  } else {
+    lines = addedLines(git(['diff', '-U0', '--no-color', '--no-ext-diff', mode.base]))
+    for (const file of git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) {
+      if (NOT_PROSE(file)) continue
+      const text = readTracked(file)
+      if (text !== null) text.split('\n').forEach((t, i) => lines.push({ file, line: i + 1, text: t }))
+    }
+  }
+  breaks.push(...emDashBreaks(lines))
+
+  // 2. No dependencies
+  const pkgs = [['package.json', 'The root package (the server runs from it)'], ['server/package.json', 'server/'], ['engine/package.json', 'engine/']]
+  for (const [file, who] of pkgs) {
+    const text = readTracked(file)
+    if (text !== null) breaks.push(...dependencyBreaks(file, text, who))
+  }
+  const lock = readTracked('package-lock.json')
+  if (lock !== null) breaks.push(...lockBreaks('package-lock.json', lock))
+
+  // 3. Imports end in .ts
+  for (const dir of IMPORT_DIRS) {
+    for (const file of walkTs(dir)) {
+      const text = readTracked(file)
+      if (text !== null) breaks.push(...importBreaks(file, text))
+    }
+  }
+  return breaks
+}
+
+const TITLES = { 'no-em-dash': 'No em dash', 'no-dependencies': 'No dependencies in server/ or engine/', 'import-ts': 'Relative imports end in .ts' }
+
+export function summarize(breaks, scope) {
+  const out = [`### House rules: ${breaks.length ? `${breaks.length} break${breaks.length === 1 ? '' : 's'}` : 'all held'}`, '', `Checked ${scope}.`, '']
+  for (const [rule, title] of Object.entries(TITLES)) {
+    const mine = breaks.filter((b) => b.rule === rule)
+    out.push(`- ${mine.length ? 'BROKEN' : 'held'}: ${title}`)
+  }
+  if (breaks.length) {
+    out.push('', '| Rule | Where | What |', '| --- | --- | --- |')
+    for (const b of breaks) out.push(`| ${b.rule} | \`${b.file}:${b.line}\` | ${cell(b.message)} |`)
+  }
+  return out.join('\n')
+}
+
+function main() {
+  const args = process.argv.slice(2)
+  let mode
+  const bi = args.indexOf('--base')
+  if (args.includes('--all')) mode = { all: true }
+  else if (bi >= 0 && args[bi + 1]) mode = { base: args[bi + 1] }
+  else {
+    const base = defaultBase()
+    mode = base ? { base } : { all: true }
+    if (!base) console.log('no main to compare with: checking the whole tree')
+  }
+  const scope = mode.all ? 'the whole tree' : `what changed since ${mode.base.slice(0, 12)}`
+  const breaks = check(mode)
+  for (const b of breaks) {
+    console.log(`${b.file}:${b.line}: [${b.rule}] ${b.message}`)
+    annotate('error', { file: b.file, line: b.line, title: TITLES[b.rule] }, b.message)
+  }
+  writeSummary(summarize(breaks, scope))
+  process.exit(breaks.length ? 1 : 0)
+}
+
+if (import.meta.main) main()

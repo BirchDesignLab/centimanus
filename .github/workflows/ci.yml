@@ -1,5 +1,13 @@
 name: CI
 
+# Six checks run side by side on Windows with Node 24; one gate job waits for them all. The
+# repository ruleset requires the gate by its name, "Gate (Windows, Node 24)": do not rename it.
+#
+# Each check is `node scripts/ci/check.mjs <name>`, the same command `npm run ci` runs on a laptop.
+# It logs to ci-results/, ends its own process tree when it outlasts its time (so nothing hangs),
+# annotates failures on their lines and writes the job summary. A job's timeout-minutes is the
+# backstop behind that, and a failed job keeps ci-results/ as an artifact for 7 days.
+
 on:
   pull_request:
   push:
@@ -7,43 +15,169 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer push to a pull request replaces its older run. Runs on main all finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node scripts/ci/check.mjs typecheck
+      - name: Keep the results of a failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-results-typecheck
+          path: ci-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  test:
+    name: Tests
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node scripts/ci/check.mjs test
+      - name: Keep the results of a failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-results-test
+          path: ci-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The suite again with TEMP on a Windows short (8.3) name, as the runner has it: git and the disk
+  # name such folders in full, so code that compares paths by how they are spelled shows here.
+  test-short-temp:
+    name: Tests (TEMP on a short name)
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node scripts/ci/check.mjs test-short-temp
+      - name: Keep the results of a failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-results-test-short-temp
+          path: ci-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  build:
+    name: Build
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node scripts/ci/check.mjs build
+      - name: Keep the results of a failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-results-build
+          path: ci-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Plain Node and git: nothing to install. A pull request is checked on what it adds (HEAD^1 is
+  # the base side of the merge commit the runner checks out); a push or a manual run on the tree.
+  rules:
+    name: House rules
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+        with:
+          install: 'false'
+      - run: node scripts/ci/check.mjs rules ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
+      - name: Keep the results of a failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-results-rules
+          path: ci-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Breaks the reducer one rule at a time. The check looks at the diff itself and does nothing
+  # unless server/src/reduce.ts changed (a manual run always goes through). No packages needed.
+  mutants:
+    name: Mutants
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+        with:
+          install: 'false'
+      - run: node scripts/ci/check.mjs mutants ${{ github.event_name == 'workflow_dispatch' && '--always' || '--base HEAD^1' }}
+      - name: Keep the results of a failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-results-mutants
+          path: ci-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The one check the ruleset requires. It runs even when a job failed or was cancelled, and it
+  # passes only if every job succeeded or was skipped on purpose.
   gate:
     name: Gate (Windows, Node 24)
+    if: always()
+    needs: [typecheck, test, test-short-temp, build, rules, mutants]
     runs-on: windows-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 5
+    env:
+      TYPECHECK: ${{ needs.typecheck.result }}
+      TESTS: ${{ needs.test.result }}
+      TESTS_SHORT_TEMP: ${{ needs.test-short-temp.result }}
+      BUILD: ${{ needs.build.result }}
+      RULES: ${{ needs.rules.result }}
+      MUTANTS: ${{ needs.mutants.result }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      # The engine's tests make throwaway git checkouts and commit in them.
-      - name: Git identity for test checkouts
+      - name: Every job succeeded or was skipped on purpose
         run: |
-          git config --global user.name "onetool CI"
-          git config --global user.email "ci@users.noreply.github.com"
-          git config --global init.defaultBranch main
-
-      - name: Install
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Test
-        run: npm test
-
-      - name: Build the interface
-        run: npm run build
+          status=0
+          {
+            echo "## Gate"
+            echo
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for pair in "Typecheck=$TYPECHECK" "Tests=$TESTS" "Tests (TEMP on a short name)=$TESTS_SHORT_TEMP" "Build=$BUILD" "House rules=$RULES" "Mutants=$MUTANTS"; do
+            name="${pair%%=*}"
+            result="${pair#*=}"
+            echo "| $name | $result |" >> "$GITHUB_STEP_SUMMARY"
+            case "$result" in
+              success | skipped) ;;
+              *)
+                echo "::error title=Gate::$name: $result"
+                status=1
+                ;;
+            esac
+          done
+          exit "$status"
