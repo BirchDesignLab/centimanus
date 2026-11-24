@@ -24,7 +24,7 @@ CI uses `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` a
 - State comes from the vendor's own events, not from output text.
 - The reducer is pure. When its rules change, bump `REDUCER_VERSION` and add a test.
 - No em dashes in anything a person reads.
-- Say what was run and what was not. The README's two lists are the record; keep them true.
+- Say what was run and what was not, in the pull request and on its issue.
 
 ## Issues and the board
 
