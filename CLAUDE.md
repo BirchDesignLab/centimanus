@@ -1,0 +1,38 @@
+# onetool
+
+The one tool. Its first piece is built: the inbox, one screen for what needs the developer across every running agent session. The name is a placeholder; do not spread it into user-facing copy.
+
+## Read first
+
+1. `README.md`: what the inbox and the engine are, and what was and was not checked.
+2. `CLAUDE.local.md`, if this checkout has one: local planning notes and where they live. Planning material (`docs/private/`, `docs/plans/`) is kept out of the repo on purpose; nothing in it can be undone, so look before overwriting.
+
+## How changes land
+
+Every change lands on `main` by pull request. CI (typecheck, tests, build on Windows) must pass. Issues and the project board track the work.
+
+## Commands
+
+- `npm test`: the server's and the engine's tests. Run after any change under `server/` or `engine/`.
+- `npm run mutants`: breaks the reducer one rule at a time in a copy; every break must fail a test. Run after any change to `server/src/reduce.ts`. A new rule gets a mutant; a survivor gets a test, or an `accept` saying why it makes no difference.
+- `npm run typecheck`: server, engine and interface.
+- `npm run build`: the interface into `web/dist`, which the server serves.
+- `npm start`: the inbox on 127.0.0.1:7717.
+- `npm run demo`: a made-up afternoon on 7718. Use this to look at a change.
+- `npm run engine -- run <script> --cap <n> [--args <file>] [--seats <file>] [--run-dir <dir>]`: runs a workflow script over the vendors' CLIs. It is paid: ask first, with every seat's model, effort and permission mode, and the cap. It wants a clean tree and takes the checkout for itself.
+- `npm run engine -- clear <run id> [--release]`: what a run that died left. It ends nothing; `--release` gives the checkout back, on the developer's word only.
+- `npm run hooks -- status | print | install | uninstall`.
+
+## Rules
+
+- **Do not install hooks or touch `~/.claude` without the developer's yes.** `--file` points the script at a throwaway settings file for testing.
+- **The address the engine posts to answers an empty 200, always, and carries a run id only.** The inbox reads a run from the run's own folder; nothing from a post is journaled or joined to a path.
+- **The hook address answers an empty 200, always.** It must never return a decision, block, or delay. A hook that misbehaves stalls every session on the machine.
+- **State comes from the vendor's own events, not from output text.** Text is used only to pick which line to show.
+- **The reducer is pure.** Same journal, same state. When its rules change, bump `REDUCER_VERSION` and add a test. Shapes it relies on must come from a real capture (`scripts/probes/`) or the docs, and the README says which.
+- **The desktop app's records are read only and optional.** Every use must degrade to "nothing known".
+- **The server takes no dependencies, and neither does the engine.** Node 24 runs the TypeScript directly, so only erasable syntax: no enums, no parameter properties, imports end in `.ts`. Neither imports the other; a test may.
+- **The look is fixed:** Birch Design Lab's palette and typefaces, hairlines, no glass, no glow, no gradients. Tokens live at the top of `web/src/styles.css`.
+- **No em dashes** in anything a person reads: interface copy, README, comments.
+- Probes and one-off scripts go under `scripts/` and are committed. Their raw output goes under `sandbox/`.
+- Say what was run and what was not. The README's two lists are the record; keep them true.

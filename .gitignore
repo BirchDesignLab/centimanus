@@ -13,3 +13,12 @@ web/dist/
 *.log
 # Holds this machine's hook token.
 .claude/settings.local.json*
+# Internal working material, kept on disk and out of the repo since it went to GitHub
+# (11-24-26): the plans and review findings, the review launches, local tool config.
+docs/plans/
+scripts/reviews/
+scripts/split-engine-plan.mjs
+scripts/proposals.mjs
+scripts/sdd/
+.claude/launch.json
+CLAUDE.local.md
