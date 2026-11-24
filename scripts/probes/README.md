@@ -208,7 +208,7 @@ Slice 0, probes 1, 5 and 6. Seats: Claude on Haiku with no effort level, Codex o
 
 **`engine-launch.mjs`: the launch as it will be made.** The spike's two-agent example, inbox up, then the inbox's journal read for what the seats sent.
 
-- Both seats ran on the machine's own logins with no shell and the cleaned environment: 12 s, both right. Claude lean: 9,273 tokens of cache write, $0.0023 at list price. Codex: 17,370 input of which 16,896 cached; no price reported.
+- Both seats ran on the machine's own logins with no shell and the cleaned environment: 12 s, both right. Claude lean: 9,273 tokens of cache write, $0.0023 at list price. Codex: 34,266 input of which 16,896 cached, so 17,370 not cached, reported once on `turn.completed` with no time on it; no price reported. (Corrected 11-24-26: this line first gave 17,370 as the whole input. The probe prints the spike's figure, which is already the remainder.)
 - **A lean Claude seat sends the inbox nothing.** 0 events from either seat. `--setting-sources project` does leave out the user-scope hooks.
 - **Control, `--default-context`:** the Claude seat sent `UserPromptSubmit`, `PostToolBatch` twice, `Stop` and `SessionEnd`, under the session id the engine itself chose for it. So the id is known before the seat starts. It also carried 122,513 tokens of cache write against 9,273, and cost $0.0248: about eleven times the lean seat.
 - **A Codex seat sends the inbox nothing either way.** No hook path exists for it.
