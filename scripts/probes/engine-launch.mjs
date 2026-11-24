@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Slice 0, probe 1 of docs/plans/2026-11-24-engine.md: the launch as it will be made.
+// Slice 0, probe 1 of docs/plans/engine/README.md: the launch as it will be made.
 //
 //   node scripts/probes/engine-launch.mjs [--default-context]
 //

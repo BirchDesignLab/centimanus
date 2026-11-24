@@ -186,7 +186,7 @@ Nothing documents this format. The inbox treats any surprise in it as "nothing k
 
 ## The engine plan's reads, 11-24-26
 
-Slice 0 of `docs/plans/2026-11-24-engine.md`: the reads that start no vendor's CLI. Four docs pages were fetched as markdown from `https://code.claude.com/docs/en/` (`headless`, `hooks`, `workflows`, `settings`) into `sandbox/engine-plan/docs/`. Claude Code 2.1.311, Codex CLI 0.170.0.
+Slice 0 of `docs/plans/engine/README.md`: the reads that start no vendor's CLI. Four docs pages were fetched as markdown from `https://code.claude.com/docs/en/` (`headless`, `hooks`, `workflows`, `settings`) into `sandbox/engine-plan/docs/`. Claude Code 2.1.311, Codex CLI 0.170.0.
 
 - **`--bare` is not the default for `-p` yet.** The headless page still says it "will become the default for `-p` in a future release", with no date. The installed CLI's help lists `--bare` as a flag to add. The same page says that without it `claude -p` "discovers and loads" hooks, plugins, MCP servers, memory and `CLAUDE.md` "as an interactive session would", and that bare mode "doesn't use your subscription login". Nothing on the page names a flag that keeps the login once bare is the default. So the stop rule is not met today, and the risk stands.
 - **A `-p` session runs a project's hooks with no trust prompt.** "A `-p` session shows no workspace trust dialog." A seat started in a repo runs whatever that repo's `.claude/settings.json` says.

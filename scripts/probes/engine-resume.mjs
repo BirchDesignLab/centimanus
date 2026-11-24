@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Slice 0, probe 6 of docs/plans/2026-11-24-engine.md: a finished seat, resumed.
+// Slice 0, probe 6 of docs/plans/engine/README.md: a finished seat, resumed.
 //
 //   node --disable-warning=ExperimentalWarning scripts/probes/engine-resume.mjs
 //

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Slice 0, probe 5 of docs/plans/2026-11-24-engine.md: does a seat outlive its engine?
+// Slice 0, probe 5 of docs/plans/engine/README.md: does a seat outlive its engine?
 //
 //   node scripts/probes/engine-orphans.mjs
 //
