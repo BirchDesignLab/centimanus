@@ -45,6 +45,7 @@ export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<
   const fail = (error: string): SeatResult => ({ ok: false, output: null, ...base, error })
 
   if (!ran.started) return fail(`codex could not be started: ${ran.stderr.slice(-300)}`)
+  if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine')
   if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s`)
   if (failure) return fail(`codex failed: ${failure}`)
   if (ran.code !== 0) return fail(`codex exited ${ran.code}: ${(ran.stderr || ran.stdout).slice(-300)}`)
@@ -58,10 +59,10 @@ export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<
 }
 
 export function codexSeat(o: { bin?: string } = {}): Seat {
-  const bin = o.bin ?? which('codex')
   return {
     name: 'codex',
     async run(req: SeatRequest): Promise<SeatResult> {
+      const bin = o.bin ?? which('codex')
       fs.mkdirSync(req.outDir, { recursive: true })
       const last = path.join(req.outDir, 'last.json')
       fs.rmSync(last, { force: true })
@@ -84,6 +85,7 @@ export function codexSeat(o: { bin?: string } = {}): Seat {
         outFile: path.join(req.outDir, 'events.jsonl'),
         errFile: path.join(req.outDir, 'stderr.txt'),
         onStart: req.onStart,
+        signal: req.signal,
         onStdout: (chunk) => {
           if (told) return
           head += chunk

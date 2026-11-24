@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { ROOM_DEFAULTS, codexRoom, limitsIn, readCodexLimits } from '../src/seats/room.ts'
+import { limits, tmp } from './helpers.ts'
+
+const NOW = Date.parse('2026-11-24T12:00:00Z')
+const HOUR = 3_600_000
+
+// A made-up line with the fields the probe recorded in Codex's rollout files, and nothing else.
+const line = (at: string, five: number, week: number, fiveResets: number, weekResets: number) =>
+  JSON.stringify({ timestamp: at, type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: five, window_minutes: 300, resets_at: fiveResets }, secondary: { used_percent: week, window_minutes: 10080, resets_at: weekResets }, plan_type: 'plus' } } })
+const secs = (ms: number) => Math.round(ms / 1000)
+
+test('room: both windows under their limits, on fresh figures', () => {
+  const r = codexRoom(limits(NOW, 40, 78), NOW)
+  assert.deepEqual(r, { ok: true, why: 'room', fiveHour: 40, weekly: 78, ageMinutes: 1 })
+  assert.deepEqual(ROOM_DEFAULTS, { fiveHourMax: 80, weeklyMax: 90, maxAgeHours: 6 })
+})
+
+test('no room: either window over its limit', () => {
+  const five = codexRoom(limits(NOW, 81, 10), NOW)
+  assert.equal(five.ok, false)
+  assert.match(five.why, /five-hour window is at 81 percent, over 80/)
+  const week = codexRoom(limits(NOW, 10, 91), NOW)
+  assert.equal(week.ok, false)
+  assert.match(week.why, /weekly window is at 91 percent, over 90/)
+  assert.equal(codexRoom(limits(NOW, 80, 90), NOW).ok, true, 'at the limit is still room')
+  assert.equal(codexRoom(limits(NOW, 85, 10), NOW, { fiveHourMax: 90, weeklyMax: 90, maxAgeHours: 6 }).ok, true)
+})
+
+test('stale: figures older than the limit are too old, whatever they say', () => {
+  const r = codexRoom(limits(NOW, 5, 5, 7 * HOUR, 9 * HOUR), NOW)
+  assert.equal(r.ok, false)
+  assert.match(r.why, /7 hours old, past the 6 allowed/)
+  assert.equal(r.ageMinutes, 420)
+  assert.equal(codexRoom(limits(NOW, 5, 5, 5 * HOUR, 9 * HOUR), NOW).ok, true)
+})
+
+test('missing: no figures is not room', () => {
+  const r = codexRoom(null, NOW)
+  assert.equal(r.ok, false)
+  assert.equal(r.fiveHour, null)
+  assert.match(r.why, /no figures/)
+  const one = codexRoom({ at: NOW - 1000, windows: [{ usedPercent: 5, windowMinutes: 300, resetsAt: NOW + HOUR }] }, NOW)
+  assert.equal(one.ok, false)
+  assert.match(one.why, /only one of its two windows/)
+})
+
+test('a window whose reset has passed is read as reset', () => {
+  // Written an hour ago at 95 percent, with the five-hour window due to reset half an hour later.
+  const r = codexRoom(limits(NOW, 95, 50, HOUR, HOUR / 2), NOW)
+  assert.equal(r.ok, true)
+  assert.equal(r.fiveHour, 0)
+  assert.equal(r.weekly, 50)
+  // Old figures are still too old while a window they name has not reset...
+  assert.equal(codexRoom(limits(NOW, 95, 50, 10 * HOUR, HOUR), NOW).ok, false)
+  // ...and are read as reset once every window has.
+  const all = codexRoom({ at: NOW - 200 * HOUR, windows: [{ usedPercent: 99, windowMinutes: 300, resetsAt: NOW - 195 * HOUR }, { usedPercent: 99, windowMinutes: 10080, resetsAt: NOW - HOUR }] }, NOW)
+  assert.deepEqual([all.ok, all.fiveHour, all.weekly], [true, 0, 0])
+})
+
+test("the figures are the last line that has them, at the line's own time", () => {
+  const text = [
+    '{"timestamp":"2026-11-24T10:00:00Z","type":"session_meta","payload":{}}',
+    line('2026-11-24T10:00:05Z', 3, 76, secs(NOW + HOUR), secs(NOW + 50 * HOUR)),
+    'not json rate_limits',
+    line('2026-11-24T10:20:00Z', 11, 78, secs(NOW + HOUR), secs(NOW + 50 * HOUR)),
+    '{"timestamp":"2026-11-24T10:21:00Z","type":"event_msg","payload":{"type":"task_complete"}}',
+    '',
+  ].join('\n')
+  const l = limitsIn(text)
+  assert.equal(l?.at, Date.parse('2026-11-24T10:20:00Z'))
+  assert.deepEqual(l?.windows.map((w) => [w.usedPercent, w.windowMinutes]), [[11, 300], [78, 10080]])
+  assert.equal(l?.windows[0]?.resetsAt, secs(NOW + HOUR) * 1000, 'seconds are read as seconds')
+  assert.equal(limitsIn('{"timestamp":"x","payload":{"rate_limits":{}}}\n'), null)
+  assert.equal(limitsIn(''), null)
+})
+
+test("read from Codex's home: the newest figures across its session files, and nothing known when there are none", () => {
+  const home = tmp('engine-codex-')
+  assert.equal(readCodexLimits(home), null)
+  const day = path.join(home, 'sessions', '2026', '11', '24')
+  fs.mkdirSync(day, { recursive: true })
+  fs.writeFileSync(path.join(day, 'rollout-a.jsonl'), `${line('2026-11-24T08:00:00Z', 1, 70, secs(NOW), secs(NOW))}\n`)
+  fs.writeFileSync(path.join(day, 'rollout-b.jsonl'), `${line('2026-11-24T11:00:00Z', 11, 78, secs(NOW), secs(NOW))}\n`)
+  fs.writeFileSync(path.join(day, 'rollout-c.jsonl'), 'no limits here\n')
+  fs.writeFileSync(path.join(day, 'other.jsonl'), `${line('2026-11-24T11:30:00Z', 99, 99, secs(NOW), secs(NOW))}\n`)
+  // The file's own time is not the figures' time: the older file is touched last.
+  fs.utimesSync(path.join(day, 'rollout-a.jsonl'), new Date(NOW), new Date(NOW))
+  const l = readCodexLimits(home)
+  assert.equal(l?.at, Date.parse('2026-11-24T11:00:00Z'))
+  assert.equal(l?.windows[0]?.usedPercent, 11)
+})

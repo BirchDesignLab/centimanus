@@ -18,6 +18,8 @@ export type SeatRequest = {
   extraDirs: string[] // folders outside cwd the agent may write to
   outDir: string // where the raw output of this call is kept, written as it arrives
   timeoutMs: number
+  // Aborted when the engine ends the run: the seat ends its process, by the tree.
+  signal?: AbortSignal
   // Called once the process exists, with its id.
   onStart?: (pid: number) => void
   // Called when the vendor's session id is known.

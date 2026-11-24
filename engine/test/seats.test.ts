@@ -132,3 +132,19 @@ test('a schema written for Claude is made strict for Codex, and the nulls it add
   assert.deepEqual(s.properties.c.items.required, ['d'])
   assert.deepEqual(dropNulls({ a: 'v', b: null, c: [{ d: null }] }, schema), { a: 'v', c: [{}] })
 })
+
+test('a process the engine ends is ended and says so', async () => {
+  const stopper = new AbortController()
+  let pid = 0
+  const running = runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { cwd: tmp(), env: process.env, input: '', timeoutMs: 60_000, signal: stopper.signal, onStart: (p) => (pid = p) })
+  await new Promise((done) => setTimeout(done, 300))
+  stopper.abort()
+  const r = await running
+  assert.equal(r.aborted, true)
+  assert.equal(r.unended, false)
+  assert.equal(r.pid, pid)
+  assert.throws(() => process.kill(pid, 0), 'the process is gone')
+  // What the seats make of it.
+  assert.equal(claudeResult(r, req(), 's').error, 'ended by the engine')
+  assert.match(String(codexResult({ ...r, unended: true }, null, req()).error), new RegExp(`could not end it: process ${pid} may still be running`))
+})

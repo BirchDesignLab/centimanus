@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { findLock, lockFile, readLock } from '../src/checkout.ts'
+import type { Lock } from '../src/checkout.ts'
+import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
+import type { Line } from '../src/journal.ts'
+import { runsDir } from '../src/paths.ts'
+import type { Guard } from '../src/preflight.ts'
+import { run } from '../src/runtime.ts'
+import type { RunEnd, RunSpec } from '../src/runtime.ts'
+import { fakeSeat } from '../src/seats/fake.ts'
+import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
+import type { SeatRequest } from '../src/seats/types.ts'
+import { fixture, guard, limits, repo, sh, tmp } from './helpers.ts'
+import type { Repo } from './helpers.ts'
+
+type Ran = { end: RunEnd; lines: Line[]; of: (type: string) => Line[]; logs: string[]; dir: string }
+
+const read = (dir: string): Line[] => readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
+function ran(end: RunEnd, dir: string): Ran {
+  const lines = read(dir)
+  const of = (type: string) => lines.filter((l) => l.type === type)
+  return { end, lines, of, logs: of('log').map((l) => String(l.message)), dir }
+}
+const spec = (script: string, dir: string, seat: FakeSeat, o: Partial<RunSpec> = {}): RunSpec => ({
+  runId: 'en_test', script: fixture(script), args: {}, argsFile: null, seats: { claude: seat }, seatMap: {}, cap: 50, runDir: dir, cwd: dir, extraDirs: [], timeoutMs: 5000, say: () => {}, ...o,
+})
+async function go(script: string, reply: (req: SeatRequest, nth: number) => FakeReply, o: Partial<RunSpec> = {}): Promise<Ran & { seat: FakeSeat }> {
+  const dir = o.runDir ?? tmp('engine-run-')
+  const seat = fakeSeat('claude', reply)
+  return { ...ran(await run(spec(script, dir, seat, o)), dir), seat }
+}
+
+// ---------- agents at once ----------
+test('no more agents run at once than the limit, and a call waiting its turn is not yet reserved', async () => {
+  let now = 0
+  let most = 0
+  const reservedWhenStarted: number[] = []
+  const dir = tmp('engine-run-')
+  const labels = ['a', 'b', 'c', 'd', 'e', 'f']
+  const r = await go('fan.js', () => {
+    now += 1
+    most = Math.max(most, now)
+    reservedWhenStarted.push(read(dir).filter((l) => l.type === 'agent_reserved').length - read(dir).filter((l) => l.type === 'agent_end').length)
+    setTimeout(() => (now -= 1), 25)
+    return { output: 'ok', afterMs: 25 }
+  }, { args: { labels }, maxAtOnce: 2, runDir: dir })
+  assert.deepEqual(r.end, { how: 'returned', result: labels.map(() => 'ok') })
+  assert.equal(most, 2)
+  // At every start, the reservations not yet ended were the calls running: never the ones waiting.
+  assert.ok(reservedWhenStarted.every((n) => n >= 1 && n <= 2), String(reservedWhenStarted))
+  assert.equal(r.of('agent_reserved').length, 6)
+})
+
+test('with the limit left alone, four run at once', async () => {
+  let now = 0
+  let most = 0
+  await go('fan.js', () => {
+    now += 1
+    most = Math.max(most, now)
+    setTimeout(() => (now -= 1), 20)
+    return { output: 'ok', afterMs: 20 }
+  }, { args: { labels: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] } })
+  assert.equal(most, 4)
+})
+
+test('a cap met while calls wait their turn: none of the waiting ones is started', async () => {
+  const r = await go('fan.js', () => ({ output: 'ok', afterMs: 15 }), { args: { labels: ['a', 'b', 'c', 'd', 'e'] }, maxAtOnce: 2, cap: 3 })
+  assert.deepEqual(r.end, { how: 'capped' })
+  assert.equal(r.seat.calls.length, 3)
+  assert.equal(r.of('agent_end').length, 3)
+  assert.deepEqual(r.logs, [], 'the script heard nothing of the calls that were not made')
+})
+
+// ---------- a process that could not be started ----------
+test('a process that could not be started is tried once more, under the same key, and both attempts are in the books', async () => {
+  const r = await go('labels.js', (_req, nth) => (nth === 1 ? { unstarted: true } : { output: 'ok' }), { args: { labels: ['a'] } })
+  assert.deepEqual(r.end, { how: 'returned', result: ['ok', 'ok'] })
+  const first = r.of('agent_reserved').filter((l) => l.label === 'a')
+  assert.deepEqual(first.map((l) => l.attempt), [1, 2])
+  assert.equal(first[0]?.key, first[1]?.key)
+  assert.deepEqual(r.of('agent_end').filter((l) => l.key === first[0]?.key).map((l) => [l.attempt, l.ok]), [[1, false], [2, true]])
+  assert.equal(r.of('agent_start').filter((l) => l.key === first[0]?.key).length, 1, 'only the attempt that started has a start')
+})
+
+test('it is tried once more only: twice unstarted is a failed call, and the script decides', async () => {
+  const r = await go('labels.js', (req) => (req.label === 'a' ? { unstarted: true } : { output: 'ok' }), { args: { labels: ['a'] } })
+  assert.deepEqual(r.end, { how: 'returned', result: [null, 'ok'] })
+  assert.equal(r.seat.calls.filter((c) => c.label === 'a').length, 2)
+})
+
+test('a call that started and failed is not tried again', async () => {
+  const r = await go('labels.js', (req) => (req.label === 'a' ? { fail: 'the window is used up' } : { output: 'ok' }), { args: { labels: ['a'] } })
+  assert.equal(r.seat.calls.filter((c) => c.label === 'a').length, 1)
+  assert.deepEqual(r.end, { how: 'returned', result: [null, 'ok'] })
+})
+
+test('the second try counts against the cap, and is not made past it', async () => {
+  const r = await go('labels.js', () => ({ unstarted: true }), { args: { labels: [] }, cap: 1 })
+  assert.equal(r.seat.calls.length, 1)
+  assert.deepEqual(r.end, { how: 'returned', result: [null] })
+})
+
+// ---------- the engine ending a run ----------
+test('ended in the ordinary way: the seats it started are ended first, their calls are in the books, and the script hears nothing', async () => {
+  const stopper = new AbortController()
+  setTimeout(() => stopper.abort(), 60)
+  const r = await go('cap-race.js', () => ({ never: true }), { signal: stopper.signal })
+  assert.deepEqual(r.end, { how: 'interrupted' })
+  const ended = r.of('agent_end')
+  assert.equal(ended.length, 1)
+  assert.deepEqual([ended[0]?.ok, ended[0]?.error], [false, 'ended by the engine'])
+  assert.deepEqual(r.logs, [], 'the script was not handed a null for a call the engine ended')
+  assert.equal(r.lines.at(-1)?.how, 'interrupted')
+  assert.equal(r.seat.calls.length, 1, 'nothing new was started')
+})
+
+test('a seat that could not be ended says so in the journal', async () => {
+  const stopper = new AbortController()
+  setTimeout(() => stopper.abort(), 40)
+  const r = await go('throws.js', () => ({ never: true, unendable: true }), { signal: stopper.signal })
+  assert.deepEqual(r.end, { how: 'interrupted' })
+  assert.match(String(r.of('agent_end')[0]?.error), /could not end it: process \d+ may still be running/)
+})
+
+// ---------- a run that owns its checkout ----------
+async function guarded(r: Repo, script: string, reply: (req: SeatRequest, nth: number) => FakeReply, o: Partial<RunSpec> = {}, g: Partial<Guard> = {}) {
+  return go(script, reply, { runId: 'en_g1', args: r.args, cwd: r.dir, runDir: r.runDir, guard: guard(r.data, g), ...o })
+}
+
+test('a checked run: preflight comes before the first reservation, the checkout is held while it runs and given back after', async () => {
+  const r = repo()
+  let during: Lock | 'damaged' | null = null
+  let registered: unknown = null
+  const got = await guarded(r, 'labels.js', () => {
+    during = readLock(lockFile(r.data, r.dir))
+    registered = JSON.parse(fs.readFileSync(path.join(runsDir(r.data), 'en_g1.json'), 'utf8'))
+    return { output: 'ok' }
+  }, { args: { ...r.args, labels: ['a'] } })
+  assert.equal(got.end.how, 'returned')
+  const types = got.lines.map((l) => l.type)
+  assert.deepEqual(types.slice(0, 3), ['run_start', 'preflight_ok', 'workflow_start'])
+  assert.deepEqual(types.slice(-2), ['files_added', 'run_end'])
+  const ok = got.of('preflight_ok')[0] as Line
+  assert.deepEqual([ok.head, ok.branch, ok.codex, ok.fallback], [r.head, 'main', null, false])
+  // While it ran: the lock names this run and process, and the inbox has been told where the run is.
+  const lock = during as unknown as Lock
+  assert.deepEqual([lock.runId, lock.pid, path.resolve(lock.repo)], ['en_g1', process.pid, path.resolve(r.dir)])
+  assert.deepEqual(registered, { runId: 'en_g1', runDir: r.runDir, repo: lock.repo })
+  // After: the checkout is free, and the run is still known.
+  assert.equal(findLock(r.data, 'en_g1'), null)
+  assert.ok(fs.existsSync(path.join(runsDir(r.data), 'en_g1.json')))
+  assert.deepEqual(got.of('files_added')[0]?.files, [])
+})
+
+test('a run that fails preflight starts no seat, reserves nothing, and takes no lock', async () => {
+  const r = repo()
+  fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
+  const got = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: ['a'] } })
+  assert.equal(got.end.how, 'precondition')
+  assert.deepEqual(got.lines.map((l) => l.type), ['run_start', 'preflight_failed', 'run_end'])
+  assert.match(String((got.of('preflight_failed')[0]?.reasons as string[])[0]), /the tree is not clean/)
+  assert.equal(got.seat.calls.length, 0)
+  assert.equal(readLock(lockFile(r.data, r.dir)), null)
+  assert.equal(fs.existsSync(runsDir(r.data)), false, 'a run that never started is not made known')
+})
+
+test('two runs with different ids on one checkout: the second is refused while the first runs, and goes once it has ended', async () => {
+  const r = repo()
+  let release!: () => void
+  const hold = new Promise<void>((done) => (release = done))
+  let second: Ran | null = null
+  const first = await guarded(r, 'labels.js', () => ({ output: 'ok', afterMs: 1 }), {
+    args: { ...r.args, labels: [] },
+    // The second run is tried from inside the first one's only call.
+    seats: {
+      claude: {
+        name: 'claude',
+        run: async (req) => {
+          const dir = path.join(r.dir, 'sandbox', 'engine', 'run2')
+          second = ran(await run(spec('labels.js', dir, fakeSeat('claude', () => ({ output: 'no' })), { runId: 'en_g2', args: { ...r.args, labels: [] }, cwd: r.dir, guard: guard(r.data) })), dir)
+          release()
+          req.onStart?.(1)
+          return { ok: true, output: 'ok', session: null, usage: null, costUsd: null, ms: 1, denials: 0, started: true }
+        },
+      },
+    },
+  })
+  await hold
+  const refusedRun = second as unknown as Ran
+  assert.equal(refusedRun.end.how, 'precondition')
+  assert.match(String((refusedRun.of('preflight_failed')[0]?.reasons as string[])[0]), /owned by run en_g1, which is running/)
+  assert.equal(refusedRun.of('agent_reserved').length, 0)
+  assert.equal(first.end.how, 'returned')
+  // The first has ended in the ordinary way, so the checkout is free again.
+  const third = await go('labels.js', () => ({ output: 'ok' }), { runId: 'en_g3', args: { ...r.args, labels: [] }, cwd: r.dir, runDir: path.join(r.dir, 'sandbox', 'engine', 'run3'), guard: guard(r.data) })
+  assert.equal(third.end.how, 'returned')
+})
+
+test('a run that died leaves its lock, and the next run is refused until it is cleared', async () => {
+  const r = repo()
+  // What a dead engine leaves: a lock nobody touches, under a process id that names nothing.
+  fs.mkdirSync(path.dirname(lockFile(r.data, r.dir)), { recursive: true })
+  fs.writeFileSync(lockFile(r.data, r.dir), JSON.stringify({ runId: 'en_dead', repo: r.dir, runDir: r.runDir, pid: 999_999_999, startedAt: new Date(0).toISOString(), touchedAt: new Date(Date.now() - 5 * 60_000).toISOString() }))
+  const got = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: [] } })
+  assert.equal(got.end.how, 'precondition')
+  assert.match(String((got.of('preflight_failed')[0]?.reasons as string[])[0]), /still held by run en_dead, which is not running/)
+  assert.equal((readLock(lockFile(r.data, r.dir)) as Lock).runId, 'en_dead', 'it was not taken over')
+})
+
+test("Codex with no room and a fallback: its seats go to the fallback, and the journal says the checks are same-vendor", async () => {
+  const r = repo()
+  const codex = fakeSeat('codex', () => ({ output: 'x' }))
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const seatMap = { rules: { review: { seat: 'codex', model: 'gpt-x', effort: 'high' } }, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
+  const dir = r.runDir
+  const end = await run(spec('labels.js', dir, claude, { runId: 'en_g1', args: { ...r.args, labels: ['review'] }, cwd: r.dir, seats: { claude, codex }, seatMap, guard: guard(r.data, { codexLimits: () => limits(Date.now(), 95, 50) }) }))
+  const got = ran(end, dir)
+  assert.deepEqual(got.end, { how: 'returned', result: ['c', 'c'] })
+  assert.equal(codex.calls.length, 0)
+  const ok = got.of('preflight_ok')[0] as Line
+  assert.deepEqual([ok.fallback, ok.sameVendor, (ok.codex as { ok: boolean }).ok], [true, true, false])
+  assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.seat, l.model]), [['review', 'claude', 'opus'], ['agent-2', 'claude', undefined]])
+  // run_start keeps the map as it was asked for.
+  assert.deepEqual((got.lines[0]?.seatMap as typeof seatMap).rules.review.seat, 'codex')
+})
+
+test("at the run's end the files its commits added are listed, with marks", async () => {
+  const r = repo()
+  const got = await guarded(r, 'labels.js', () => {
+    fs.mkdirSync(path.join(r.dir, 'scripts'), { recursive: true })
+    fs.writeFileSync(path.join(r.dir, 'scripts', 'probe.mjs'), 'x')
+    fs.writeFileSync(path.join(r.dir, 'a.ts'), 'x')
+    fs.writeFileSync(String(r.args.reportPath), 'a report')
+    sh(r.dir, 'add', 'scripts/probe.mjs', 'a.ts')
+    sh(r.dir, 'add', '-f', path.relative(r.dir, String(r.args.reportPath)))
+    sh(r.dir, 'commit', '-q', '-m', 'the task')
+    return { output: 'ok' }
+  }, { args: { ...r.args, labels: [] } })
+  const added = got.of('files_added')[0] as Line
+  assert.equal(added.from, r.head)
+  assert.equal(added.to, sh(r.dir, 'rev-parse', 'HEAD'))
+  assert.deepEqual((added.files as Array<{ path: string; mark: string | null }>).sort((a, b) => a.path.localeCompare(b.path)), [
+    { path: 'a.ts', mark: null },
+    { path: 'sandbox/engine/run1/kit/task-1-report.md', mark: 'work' },
+    { path: 'scripts/probe.mjs', mark: 'scripts' },
+  ])
+})

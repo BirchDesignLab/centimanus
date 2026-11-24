@@ -46,6 +46,7 @@ export function claudeResult(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 
   const fail = (error: string) => ({ ok: false, output: null, ...base, error })
 
   if (!ran.started) return fail(`claude could not be started: ${ran.stderr.slice(-300)}`)
+  if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine')
   if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s`)
   if (!result) return fail(`claude exited ${ran.code} with no result: ${(ran.stderr || ran.stdout).slice(-300)}`)
   if (result.is_error) return fail(typeof result.result === 'string' && result.result ? result.result : 'claude reported an error')
@@ -82,11 +83,12 @@ function usageOf(result?: Record<string, any>): Usage | null {
 }
 
 export function claudeSeat(o: ClaudeOptions = {}): Seat {
-  const bin = o.bin ?? which('claude')
   return {
     name: 'claude',
     async run(req: SeatRequest): Promise<SeatResult> {
       // The engine picks the session id, so it is known before the process starts.
+      // Looked up when a call is made, so a run with no Claude seat does not need the program.
+      const bin = o.bin ?? which('claude')
       const session = randomUUID()
       const args = claudeArgs(req, o, session)
       fs.mkdirSync(req.outDir, { recursive: true })
@@ -100,6 +102,7 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
         outFile: path.join(req.outDir, 'events.jsonl'),
         errFile: path.join(req.outDir, 'stderr.txt'),
         onStart: req.onStart,
+        signal: req.signal,
       })
       const { denied, ...res } = claudeResult(ran, req, session)
       if (denied.length) fs.writeFileSync(path.join(req.outDir, 'permission-denials.json'), JSON.stringify(denied, null, 2))

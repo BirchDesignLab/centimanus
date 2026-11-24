@@ -12,7 +12,8 @@ export type FakeReply = {
   unstarted?: boolean // the process could not be started
   denials?: number
   write?: { file: string; text: string } // a file the "agent" writes before it answers
-  never?: boolean // the call is started and never comes back
+  never?: boolean // the call is started and never comes back, unless the engine ends it
+  unendable?: boolean // with never: the engine's ending does not take
   usage?: Usage | null // null: the vendor never reported
   session?: string
 }
@@ -37,7 +38,14 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       // What a real seat leaves as it goes: its output file exists from the start.
       fs.mkdirSync(req.outDir, { recursive: true })
       fs.writeFileSync(path.join(req.outDir, 'events.jsonl'), '')
-      if (r.never) return new Promise<SeatResult>(() => {})
+      if (r.never) {
+        // Only the engine ending the run brings it back, as a real seat's process would be ended.
+        return new Promise<SeatResult>((done) => {
+          const end = () => done({ ok: false, output: null, ...base, usage: null, ms: Date.now() - t0, started: true, error: r.unendable ? 'the engine could not end it: process 1 may still be running' : 'ended by the engine' })
+          if (req.signal?.aborted) end()
+          else req.signal?.addEventListener('abort', end, { once: true })
+        })
+      }
       if (r.afterMs) await new Promise((done) => setTimeout(done, r.afterMs))
       if (r.write) {
         fs.mkdirSync(path.dirname(r.write.file), { recursive: true })

@@ -2,7 +2,20 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-export type ProcResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean; started: boolean; ms: number }
+export type ProcResult = {
+  code: number | null
+  stdout: string
+  stderr: string
+  timedOut: boolean
+  started: boolean
+  ms: number
+  pid?: number
+  aborted?: boolean // the engine ended it
+  unended?: boolean // the engine tried to end it and it did not go
+}
+
+// How long a process is given to go after it was ended, before the engine says it could not.
+export const END_WAIT_MS = 5000
 
 // The environment a seat runs in: ours minus every agent variable, so a seat never inherits the
 // session that launched it (base URLs, session ids, API keys). No API key is passed on: a seat
@@ -40,6 +53,7 @@ export type ProcOptions = {
   errFile?: string
   onStart?: (pid: number) => void
   onStdout?: (chunk: string) => void
+  signal?: AbortSignal
 }
 
 export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise<ProcResult> {
@@ -69,13 +83,27 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
       stderr += d
       if (errFd !== null) fs.writeSync(errFd, d)
     })
-    const done = (code: number | null, extra = '') => {
+    let aborted = false
+    let giveUp: NodeJS.Timeout | null = null
+    const done = (code: number | null, extra = '', unended = false) => {
       if (finished) return
       finished = true
       clearTimeout(timer)
+      if (giveUp) clearTimeout(giveUp)
+      o.signal?.removeEventListener('abort', onAbort)
       for (const fd of [outFd, errFd]) if (fd !== null) fs.closeSync(fd)
-      resolve({ code, stdout, stderr: stderr + extra, timedOut, started, ms: Date.now() - t0 })
+      resolve({ code, stdout, stderr: stderr + extra, timedOut, started, ms: Date.now() - t0, pid: child.pid, aborted, unended })
     }
+    // The engine is ending the run: this process and what it started are ended, by the tree. If
+    // it has not gone in time, the call comes back saying so; nothing more is tried.
+    const onAbort = (): void => {
+      if (finished) return
+      aborted = true
+      killTree(child.pid)
+      giveUp = setTimeout(() => done(null, '', true), END_WAIT_MS)
+    }
+    if (o.signal?.aborted) queueMicrotask(onAbort)
+    else o.signal?.addEventListener('abort', onAbort, { once: true })
     child.on('spawn', () => {
       started = true
       if (child.pid !== undefined) o.onStart?.(child.pid)

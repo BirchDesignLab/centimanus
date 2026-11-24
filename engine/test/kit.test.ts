@@ -108,3 +108,13 @@ test("a failed agent returns nothing to the kit's script, and the script's own s
   // The run itself returned: a stop is the script's answer, not the engine's failure.
   assert.equal(r.lines.at(-1)?.how, 'returned')
 })
+
+test("the kit's result is read: what happened and what to do next are on the run's last line", async () => {
+  const done = await go(repo().reply)
+  assert.deepEqual([done.lines.at(-1)?.next, (done.lines.at(-1)?.outcome as { what: string }).what], ['nothing', 'complete'])
+  const stopped = await go(repo({ implementer: () => ({ fail: 'the window is used up', usage: null }) }).reply)
+  const last = stopped.lines.at(-1) as Line
+  assert.equal(last.how, 'returned', 'returned is how it ended; the reading says what that means')
+  assert.equal(last.next, 'answer')
+  assert.deepEqual(last.outcome, { what: 'stopped', stopPoint: 'implementer', questions: 1, escalated: 0, parked: 0, head: BASE })
+})
