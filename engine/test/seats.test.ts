@@ -113,6 +113,21 @@ test('the Codex seat: its arguments, and input counted net of the cached part', 
   assert.equal(r.costUsd, null)
 })
 
+// The launch probe's two seats, 11-24-26, kept by scripts/probes/engine-launch-fixture.mjs. The
+// fixture lives with the server's, since both sides read it.
+const launch = (name: string): string => fs.readFileSync(new URL(`../../server/test/fixtures/engine-launch/${name}`, import.meta.url), 'utf8')
+
+test("the launch probe's seats: Codex's gross input is split into net and cached, Claude's is counted across models", () => {
+  const codex = codexResult(ran(launch('codex.jsonl')), 'free text', req())
+  // 34,266 gross, of which 16,896 cached: 17,370 not cached.
+  assert.deepEqual(codex.usage, { input: 17_370, cacheRead: 16_896, cacheWrite: 0, output: 144 })
+  assert.equal(codex.costUsd, null, 'Codex reports no price')
+  const claude = claudeResult(ran(launch('claude.jsonl')), req(), 's')
+  assert.deepEqual(claude.usage, { input: 4, cacheWrite: 9_273, cacheRead: 8_644, output: 708 })
+  assert.equal(claude.costUsd, 0.00229544)
+  assert.equal(claude.denials, 0)
+})
+
 test("the Codex seat's result: a failed turn, a missing last message, and usage unknown", () => {
   const failed = codexResult(ran(jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.failed', error: { message: 'usage limit' } })), null, req())
   assert.equal(failed.ok, false)

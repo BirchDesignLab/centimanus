@@ -7,16 +7,20 @@
 // invented sessions in every state, and keeps one of them changing so the page can be seen to
 // update by itself. Two more show a workflow run, built from the run the tests are held against
 // (server/test/fixtures/run-w3): one replayed at speed, start to end in about ninety seconds and
-// then again, and one a minute old that moves at the pace it really ran. Nothing here reads Claude
-// Code's settings or the desktop app's records.
+// then again, and one a minute old that moves at the pace it really ran. One more is an engine run,
+// made up and written to disk under the demo's data folder as the engine writes one, then read by
+// the engine's own loop (scripts/demo-engine.mjs). Nothing here reads Claude Code's settings or the
+// desktop app's records.
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DesktopIndex } from '../server/src/desktop.ts'
+import { createEngineRuns } from '../server/src/engine-runs.ts'
 import { createApp } from '../server/src/http.ts'
 import { buildRun, cutRun, readReplies } from '../server/src/run.ts'
-import { summary } from '../server/src/runs.ts'
+import { createRuns, summary } from '../server/src/runs.ts'
+import { writeEngineRun } from './demo-engine.mjs'
 import { Store } from '../server/src/store.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -166,21 +170,28 @@ const runNow = {
   },
   minute: () => cutRun(moved(whole, now - 60_000 - began), Date.now()),
 }
+// The engine run is read as the real inbox reads one; the other two are the cut runs above.
+writeEngineRun(dataDir, now)
+let notify = () => {}
+const engine = createEngineRuns({ store, dir: dataDir, onChange: () => notify() })
+const real = createRuns({ store, engine })
 const runs = {
-  list: (sessionId) => (runNow[sessionId] ? [summary(runNow[sessionId]())] : []),
-  get: (sessionId, runId) => (runNow[sessionId] && runId === whole.id ? { ...runNow[sessionId](), reading: null } : null),
+  list: (sessionId) => (runNow[sessionId] ? [summary(runNow[sessionId]())] : real.list(sessionId)),
+  get: (sessionId, runId) => (runNow[sessionId] ? (runId === whole.id ? { ...runNow[sessionId](), reading: null, books: null } : null) : real.get(sessionId, runId)),
 }
 at(1.6, 'replay', 'C:\\work\\field-notes', 'UserPromptSubmit', { session_title: 'Wave 3, replayed at speed', prompt: 'Run wave 3. This one is a replay: ten minutes of a real run in ninety seconds, then again.' })
 at(1.5, 'replay', 'C:\\work\\field-notes', 'PostToolBatch', { tool_calls: [{ tool_name: 'Workflow' }] })
 at(1.1, 'minute', 'C:\\work\\field-notes', 'UserPromptSubmit', { session_title: 'Wave 4, its first minutes', prompt: 'Run wave 4.' })
 at(1, 'minute', 'C:\\work\\field-notes', 'PostToolBatch', { tool_calls: [{ tool_name: 'Workflow' }] })
 
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs })
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine })
+notify = () => app.notify()
+engine.start()
 // The two runs move by the clock alone, so open pages are told once a second.
 setInterval(() => app.notify(), 1000).unref()
 app.server.listen(port, '127.0.0.1', () => {
   console.log(`demo inbox  http://127.0.0.1:${port}/`)
-  console.log('one session ("Live example") changes every few seconds; two show a workflow run; the rest stand still')
+  console.log('one session ("Live example") changes every few seconds; two show a workflow run; one is an engine run; the rest stand still')
 })
 
 // One session that keeps moving, through the real hook address, so the page is seen to update.

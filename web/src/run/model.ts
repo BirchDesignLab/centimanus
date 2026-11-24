@@ -92,6 +92,10 @@ function kindOf(label: string, seat: string, round: number | 'pre', side: Side):
   return side === 'check' ? 'check' : 'build'
 }
 
+// Whose CLI ran a seat and on what model: "codex gpt-6.2-astra" for an engine run, where seats
+// differ by vendor; the model alone for a workflow run, all of whose agents are Claude's.
+export const ranOn = (run: Run, a: RunAgent): string | null => (run.source === 'engine' ? [a.vendor, a.model].filter((x): x is string => Boolean(x)).join(' ') || null : a.model)
+
 // An agent's figure: input, output and cache write. Cache reads are left out: every reply reads the
 // whole cache again, so adding them counts one context many times over (4 to 16 times a workflow's
 // own figure on seven real runs, scripts/probes/wake-usage.mjs). The readout gives them apart.
@@ -106,15 +110,22 @@ function shape(run: Run, t: number): Shape {
     const side = sideOf(a.label, a.phase)
     return { ...a, seat, round, side, kind: kindOf(a.label, seat, round, side), chapter: -1 }
   })
-  const byPhase = new Map<string, { phase: string; start: number | null; end: number | null; agents: Agent[] }>()
+  // An engine run says which kit task each agent belongs to: its agents are grouped by task first,
+  // by the trail of the workflow that ran it, so two runs of one task, or two tasks with the same
+  // seats and phases, stay apart. Inside a task they keep the order they were reserved in, which is
+  // the order of its phases.
+  // An agent outside any task, and any agent of a workflow run, is grouped by its phase.
+  const byTask = agents.some((a) => a.group !== null)
+  const byPhase = new Map<string, { phase: string; task: string | null; start: number | null; end: number | null; agents: Agent[] }>()
   for (const a of agents) {
-    if (!a.phase || a.phase === 'Wave') continue
-    const c = byPhase.get(a.phase) ?? { phase: a.phase, start: null, end: null, agents: [] }
+    const key = a.group !== null ? `task ${a.group}` : a.phase && a.phase !== 'Wave' ? `phase ${a.phase}` : null
+    if (key === null) continue
+    const c = byPhase.get(key) ?? { phase: a.group !== null ? '' : a.phase, task: a.task, start: null, end: null, agents: [] }
     const end = endOf(a, t)
     if (a.start !== null) c.start = c.start === null ? a.start : Math.min(c.start, a.start)
     if (end !== null) c.end = c.end === null ? end : Math.max(c.end, end)
     c.agents.push(a)
-    byPhase.set(a.phase, c)
+    byPhase.set(key, c)
   }
   // A phase whose agents have no time at all sits at the run's last word.
   const fallback = run.lastWordAt ?? t
@@ -122,14 +133,14 @@ function shape(run: Run, t: number): Shape {
     .map((c) => ({ ...c, start: c.start ?? fallback, end: c.end ?? c.start ?? fallback }))
     .sort((a, b) => a.start - b.start)
   // Phases are chapters only when they follow one another. Where they interleave they name a kind
-  // of work, not a stretch of time.
-  const inOrder = found.every((c, k) => {
+  // of work, not a stretch of time. A task the record names is a chapter whenever it ran.
+  const inOrder = byTask || found.every((c, k) => {
     const prev = found[k - 1]
     return !prev || prev.end - c.start < 0.5 * Math.min(c.end - c.start, prev.end - prev.start)
   })
   if (!inOrder) found = []
   const chapters: Chapter[] = found.map((c, k) => {
-    const m = /task(?:\s*#(\d+))?/i.exec(c.phase)
+    const m = c.task !== null ? [c.task, c.task] : /task(?:\s*#(\d+))?/i.exec(c.phase)
     for (const a of c.agents) a.chapter = k
     return {
       k,

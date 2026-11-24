@@ -119,8 +119,9 @@ test('the run reads back as task 1 fixed it, and its summary is the list', async
   feed(ROWS)
   const got = await served()
   assert.ok(got)
-  const { reading, ...run } = got
+  const { reading, books, ...run } = got
   assert.equal(reading, null)
+  assert.equal(books, null, 'a workflow run has no books of its own')
   assert.deepEqual(run, expected())
   assert.equal(run.agents.length, 15)
   assert.ok(run.agents.every((a) => a.state === 'returned'))

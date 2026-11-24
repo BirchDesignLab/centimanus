@@ -10,6 +10,7 @@ import type { Moment } from './run/model.ts'
 import { needs, readout, sayCost, sayDone, sayNow, sayTask, toLookAt } from './run/say.ts'
 import { sectionMarks } from './run/section.ts'
 import { cx, Figures, MarkKey, MIN_HEAD, ModelKey, modelRank, Said, Section } from './RunSection.tsx'
+import { Books } from './Books.tsx'
 import { Fold } from './RunFold.tsx'
 import { FOLD_MAX_AGENTS } from './run/fold.ts'
 import { tables } from './run/tables.ts'
@@ -337,6 +338,7 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
       )}
 
       {face === 'section' && <Figures m={m} open={shown} detail={cost.detail} />}
+      {run.books && <Books books={run.books} />}
 
       <details className="run__how">
         <summary>How to read it</summary>

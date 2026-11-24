@@ -61,6 +61,12 @@ function agent(s: Spec): RunAgent {
     tokens: { input: amount, output: 0, cacheRead: 0, cacheWrite: 0 },
     burn,
     hook: { start, stop: end },
+    vendor: 'claude',
+    effort: null,
+    attempt: 1,
+    denials: null,
+    task: null,
+    group: null,
   }
 }
 
@@ -70,6 +76,9 @@ function makeRun(specs: Spec[], o: { endedAt?: number; sessionEndedAt?: number }
   const endedAt = o.endedAt === undefined ? null : sec(o.endedAt)
   return {
     id: 'wf_test',
+    source: 'workflow',
+    openedAt: null,
+    how: null,
     name: endedAt === null ? null : 'test',
     nameAt: endedAt,
     state: endedAt === null ? 'running' : 'ended',

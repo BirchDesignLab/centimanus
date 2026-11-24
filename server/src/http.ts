@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createCost } from './cost.ts'
 import type { DesktopIndex } from './desktop.ts'
 import { digest } from './digest.ts'
+import { ENGINE_RUN_ID } from './engine.ts'
 import type { EngineRuns } from './engine-runs.ts'
 import { PRICES } from './prices.ts'
 import { transcripts } from './reads.ts'
@@ -76,7 +77,7 @@ export function createApp(o: AppOptions): App {
   const clients = new Set<http.ServerResponse>()
   const timers = new Set<NodeJS.Timeout>()
   const reads = o.reads ?? transcripts
-  const runs = o.runs ?? createRuns({ store: o.store, reads, now })
+  const runs = o.runs ?? createRuns({ store: o.store, reads, now, engine: o.engine })
   let revision = 0
   let dropped = 0
   let notice: NodeJS.Timeout | null = null
@@ -275,7 +276,7 @@ export function createApp(o: AppOptions): App {
       if (!o.store.get(id)) return json(res, 404, { error: 'no such session' })
       if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
       if (r[2] === undefined) return json(res, 200, runs.list(id))
-      const run = RUN_ID.test(r[2]) ? runs.get(id, r[2]) : null
+      const run = RUN_ID.test(r[2]) || ENGINE_RUN_ID.test(r[2]) ? runs.get(id, r[2]) : null
       return run ? json(res, 200, run) : json(res, 404, { error: 'no such run' })
     }
     const m = /^\/api\/sessions\/([\w-]{1,80})(?:\/(seen|unseen|snooze|forget|trail))?$/.exec(p)

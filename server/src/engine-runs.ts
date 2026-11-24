@@ -31,6 +31,8 @@ export interface EngineRuns {
   tick(): boolean
   // When the run's owner last touched its lock. Null: no lock names that run.
   touch(runId: string): number | null
+  // A run's registration, looked up among the files listed. Null: no such run.
+  registration(runId: string): Registration | null
   // The loop on its timer. Returns a stop.
   start(): () => void
 }
@@ -200,10 +202,17 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
     return changed
   }
 
+  const registration = (runId: string): Registration | null => {
+    if (typeof runId !== 'string' || !ENGINE_RUN_ID.test(runId)) return null
+    if (!known.has(runId)) list()
+    return known.get(runId) ?? null
+  }
+
   return {
     look,
     tick,
     touch,
+    registration,
     start(): () => void {
       tick()
       const timer = setInterval(tick, ENGINE_PERIOD_MS)

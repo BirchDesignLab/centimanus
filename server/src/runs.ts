@@ -1,9 +1,14 @@
 // A session's workflow runs: found in its folder, read through the one queue, built by run.ts, and
-// served. Read only and optional: no transcript path, a missing folder or an unreadable file is
+// served. An engine run is the other source: found by its id among the runs the engine registered,
+// read from its own folder through the same queue, built by engine-run.ts, served by the same route. Read only and optional: no transcript path, a missing folder or an unreadable file is
 // "nothing known", never an error. No request reads a file; each is answered from what the queue
 // has read so far, and says how far that is.
 
 import path from 'node:path'
+import { ENGINE_RUN_ID } from './engine.ts'
+import type { Registration } from './engine.ts'
+import { buildEngineRun, claudeOutDirs, engineBooks, engineRecordFold, lastLineAt } from './engine-run.ts'
+import type { EngineRunInput } from './engine-run.ts'
 import { reduce } from './reduce.ts'
 import { transcripts } from './reads.ts'
 import type { Fold, Reads } from './reads.ts'
@@ -11,7 +16,7 @@ import { buildRun, readJournal, repliesFold } from './run.ts'
 import type { RunInput } from './run.ts'
 import type { Store } from './store.ts'
 import type { HookEvent, NeedKind, Run, RunReading, RunStop, RunSummary, ServedRun, SessionState } from './types.ts'
-import { PERMISSION_GRACE_MS } from './view.ts'
+import { ENGINE_GONE_MS, PERMISSION_GRACE_MS } from './view.ts'
 
 // What a run's folder is called. Nothing from an address is joined to a path: an id that matches
 // this is looked up among the folders as listed, and the listed name is the one used.
@@ -29,8 +34,17 @@ export interface RunsSource {
   get(sessionId: string, runId: string): ServedRun | null
 }
 
+// What the runs source asks of the engine's loop: a run's registration as listed, and when its
+// owner last touched its lock.
+export interface EngineLookup {
+  registration(runId: string): Registration | null
+  touch(runId: string): number | null
+}
+
 export interface RunsOptions {
   store: Store
+  // The engine's runs. Absent: none are served.
+  engine?: EngineLookup
   // Where files are read: the server's one queue unless given.
   reads?: Reads
   now?: () => number
@@ -107,7 +121,7 @@ export function summary(run: Run): RunSummary {
     // Cache reads are left out, as the run's page leaves them out: each reply reads the cache again.
     tokens: count((a) => a.tokens.input + a.tokens.output + a.tokens.cacheWrite),
     noes: count((a) => (a.outcome === 'fail' ? 1 : 0)),
-    toLookAt: count((a) => (a.asks > 0 ? 1 : 0) + (a.held !== null ? 1 : 0) + (a.wants > 0 ? 1 : 0) + (a.state === 'failed' || a.state === 'lost' ? 1 : 0)),
+    toLookAt: count((a) => (a.asks > 0 ? 1 : 0) + (a.held !== null ? 1 : 0) + (a.wants > 0 ? 1 : 0) + ((a.denials ?? 0) > 0 ? 1 : 0) + (a.state === 'failed' || a.state === 'lost' ? 1 : 0)),
   }
 }
 
@@ -165,12 +179,52 @@ export function createRuns(o: RunsOptions): RunsSource {
       now: at,
     })
     const reading: RunReading | null = journal.settled && done === started.length ? null : { done, of: started.length }
-    return { ...run, reading }
+    return { ...run, reading, books: null }
+  }
+
+  // An engine run by its id, as the engine registered it. Each Claude seat's raw output is read only
+  // from inside the run's folder, and only a file its folder listed.
+  function buildEngine(runId: string): ServedRun | null {
+    const reg = o.engine?.registration(runId)
+    if (!reg) return null
+    const runDir = path.resolve(reg.runDir)
+    const journal = from.file(path.join(runDir, 'journal.jsonl'), engineRecordFold)
+    if (!journal.value) return null
+    const record = journal.value
+    const outputs: EngineRunInput['outputs'] = Object.create(null)
+    const dirs = claudeOutDirs(record)
+    let done = 0
+    for (const outDir of dirs) {
+      const dir = path.resolve(runDir, outDir)
+      const rel = path.relative(runDir, dir)
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+        done += 1
+        continue
+      }
+      const listed = from.folder(dir)
+      const replies = listed.value?.includes('events.jsonl') ? from.file(path.join(dir, 'events.jsonl'), repliesFold) : null
+      if (replies?.value) outputs[outDir] = replies.value
+      if (listed.settled && (replies?.settled ?? true)) done += 1
+    }
+    const at = now()
+    let goneAt: number | null = null
+    if (record.close === null) {
+      const last = o.engine?.touch(runId) ?? lastLineAt(record)
+      if (last !== null && at - last >= ENGINE_GONE_MS) goneAt = last + ENGINE_GONE_MS
+    }
+    const run = buildEngineRun({ id: runId, journal: record, outputs, goneAt, now: at })
+    const reading: RunReading | null = journal.settled && done === dirs.length ? null : { done, of: dirs.length }
+    return { ...run, reading, books: engineBooks(record, goneAt) }
   }
 
   return {
     list(sessionId) {
       try {
+        // An engine run is its own session, and its one run.
+        if (ENGINE_RUN_ID.test(sessionId)) {
+          const run = buildEngine(sessionId)
+          return run ? [summary(run)] : []
+        }
         const state = o.store.get(sessionId)
         const root = workflowsOf(state)
         if (!state || !root) return []
@@ -188,6 +242,7 @@ export function createRuns(o: RunsOptions): RunsSource {
     },
     get(sessionId, runId) {
       try {
+        if (typeof runId === 'string' && ENGINE_RUN_ID.test(runId)) return runId === sessionId ? buildEngine(runId) : null
         if (typeof runId !== 'string' || !RUN_ID.test(runId)) return null
         const state = o.store.get(sessionId)
         const root = workflowsOf(state)

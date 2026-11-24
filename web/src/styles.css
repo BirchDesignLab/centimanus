@@ -1538,6 +1538,25 @@ html[data-face='day'] .run__plot--m3 {
   font-variant-numeric: tabular-nums lining-nums;
 }
 
+.run__books {
+  margin-top: 14px;
+}
+
+.run__scroll {
+  overflow-x: auto;
+  margin: 14px 0;
+}
+
+.run__table--books {
+  width: auto;
+  min-width: 100%;
+}
+
+.run__table--books th[scope='row'] {
+  width: auto;
+  white-space: nowrap;
+}
+
 .run__every li {
   padding: 3px 0;
   border-bottom: 1px solid var(--hair);

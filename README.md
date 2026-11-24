@@ -24,7 +24,7 @@ To look at it without connecting anything:
 npm run demo
 ```
 
-That serves a made-up afternoon at http://127.0.0.1:7718/, with one session that keeps changing. Two more show a workflow run: one a real run replayed at speed, and one in its first minutes at the pace it ran.
+That serves a made-up afternoon at http://127.0.0.1:7718/, with one session that keeps changing. Two more show a workflow run: one a real run replayed at speed, and one in its first minutes at the pace it ran. One more is an engine run, made up and written to disk under the demo's own data folder, and read the way the real inbox reads one.
 
 ## Connect it
 
@@ -90,6 +90,28 @@ A run is in one of three states:
 
 When each agent started and stopped comes from the `SubagentStart` and `SubagentStop` hooks of `workflow-subagent`s, by agent id; the rest from the run's own files. A question or permission one of the run's agents raised is found by replaying the session's events through the reducer as it is, as the digest does, and kept with when it was raised and cleared; a permission only if it stood. The reducer is unchanged.
 
+## The engine
+
+The engine runs a workflow script outside any one vendor's app, over the command-line agents of more than one vendor, and leaves a record the inbox reads. A script is not changed: the engine hands it the same functions Claude Code does. The plan is `docs/plans/engine/`.
+
+```
+npm run engine -- run <script> --cap <n> [--args <file>] [--seats <file>] [--run-dir <dir>]
+npm run engine -- clear <run id> [--release]
+```
+
+A run is paid: every seat starts a vendor's CLI on this machine's own login. It wants a clean tree, takes the checkout for itself until it ends, and stops before its first paid call if anything it checks is wrong. `--cap` is the most paid attempts it may reserve. `--seats` says which vendor, model and effort each seat runs on, by label. `clear` lists what a run that died left open and ends nothing; `--release` gives the checkout back.
+
+An engine run is one row in the inbox and its own session. `GET /api/sessions/<run>/runs/<run>` answers it whole, by the same route as a workflow run; `<run>` must be `en_` and then 6 to 40 lowercase letters or digits, and is looked up among the runs the engine registered under the inbox's data folder. A Claude seat's raw output is read only from inside the run's own folder, and only a file that folder lists.
+
+What is counted, per attempt of every seat, seats outside any task included (the books):
+
+- **Usage is the vendor's own figure,** from the attempt's end, or "not reported". Never zero for unknown. An attempt reserved and never started counts against the cap and its usage is not reported.
+- **Tokens are input, output and cache write.** Cache reads are given apart, since every reply reads the same context again.
+- **Over time:** a Claude seat's input and cache are drawn as its replies came, from its own stream. Its output is drawn at its end: the stream carries each reply's output only as it stood when the reply began (`scripts/probes/stream-usage.mjs`). Codex reports once, at its end, with no time on the line, so nothing of it is drawn before then. Codex's input is given net of its cached part, which is counted as cache read.
+- **A price** is the vendor's own figure. Claude reports one; Codex does not, and its attempts read "not reported" and are left out of the sum, which says how many it leaves out.
+- **Refused commands** are counted per attempt and shown: a seat that was refused a command did not simply succeed.
+- **The controlling session's own tokens** are not the engine's to count. A run started from a Claude Code session costs that session's tokens too, and they are not in these books.
+
 ## What it reads
 
 1. **Hook events.** Documented and supported by Claude Code. The whole feed.
@@ -101,7 +123,7 @@ When each agent started and stopped comes from the `SubagentStart` and `Subagent
 
 `data/journal.db` (SQLite, not committed) holds every event as it arrived, clipped of tool output, for 30 days. Session state is a cache over that journal: change the rules in `server/src/reduce.ts`, bump `REDUCER_VERSION`, and the next start replays the journal through them.
 
-The engine that will run workflows over more than one vendor's command-line agent writes to the same journal, under its own `source`.
+An engine run's lines are journaled here too, under the source `engine`, each once, at the line's own time. The run's own folder stays the truth: its journal and each seat's raw output.
 
 ## Safety
 
@@ -152,6 +174,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 - **One recorded journal is a fixture on both sides.** `server/test/fixtures/engine-run/journal.jsonl` is the kit's task script with one fix round, written by the engine over seats that start nothing and scrubbed of this machine's folders. The server's tests read it as the inbox would; the engine's tests hold that the engine still writes those line types and fields.
 - **Seen end to end with nothing paid, 11-24-26** (`scripts/probes/engine-inbox.mjs`: the engine's runtime in its own process over a seat that starts nothing, an inbox on a spare port with its own data folder). With the inbox up the row went from "builder at work" to "checker at work" to ended within 0.4 s of each line. Made with the inbox off, the run was there when the inbox started, with the journal's own times. With the engine's process killed while a seat was at work, the row said "Not running" 59 s later and named the seat that may still be running; a second run on that checkout was refused; `clear` listed the call and ended nothing; after `clear --release` a run went through.
 - **The hook answer time with a run being read, 11-24-26** (the same probe, not `hook-latency.mjs`): 200 hook posts, each sent beside a post telling the inbox to read a run whose journal had just grown by 100 lines of 1.5 KB, 32 MB in all. Median 6.6 ms, 95th 24 ms, worst 26.5 ms, against a median of 0.9 ms with no run being read. A real run writes about four lines an agent, not a hundred a post. Before the read was made to cost only what is new, the same measure gave a median of 76 ms.
+- **An engine run on the page, 11-24-26** (the fourth task). A run's start is its own, not its first agent's. Each agent carries its vendor, effort, try and refusals, and the kit task it belongs to by the trail of the workflow that ran it. Held by tests: a cut of an engine run equals a build from what had been written by then, at 73 moments over a made-up wave of two tasks, once ended and once found not running; the launch probe's two real seats (`server/test/fixtures/engine-launch/`, scrubbed) give each seat's vendor total, Claude's input and cache in the slices its replies came in and its output at its end, Codex's whole total at its end, and Codex's 34,266 gross input as 17,370 net and 16,896 cached; two tasks with the same seats and phases, or the same task number twice, stay two groups; the books for one attempt finished, one never started, one that died with usage unknown and one that may have run; a Claude seat's stream outside the run's folder is not read, and a Codex seat's raw output is never read as Claude's stream. Two of these rules were broken by hand: one was caught, one survived and was given a test that catches it. Looked at in the demo by the session at 800 wide, by night: the row's sheet opens on the run, both faces draw it grouped by task, the plots name vendor and model, the books list every attempt.
 - **The gate covers `engine/`, shown 11-24-26.** A test that fails on purpose was put under `engine/test/`; `npm test` failed on it and `npm run mutants` refused at its baseline; it was taken out and both passed.
 
 ## What was not
@@ -184,7 +207,10 @@ The engine that will run workflows over more than one vendor's command-line agen
 - **The line with cache reads left out, 11-23-26, has not been seen by the developer.** It now stands tall where an agent starts and writes its context to the cache, and low after: on the fixture, spikes at each start. Not looked at: day, 375 wide, a large run, a run moving. The height floor (350,000 a minute) was set from seven runs' peaks, not by eye.
 - **A resumed or forked session counts the earlier session's replies again.** 3,278 replies are in more than one session's transcript, 2.74% of all tokens read. Not fixed: a copied line carries the new session's id and nothing that marks it as a copy, so one transcript alone cannot tell (`scripts/probes/reply-repeats.mjs`).
 - **The engine has started no vendor's CLI.** Every test uses a seat that starts nothing, and `npm run engine` has been run only as far as its refusals (no cap, a run folder already used, a tree that is not clean, a Codex rule with no model) and `clear` only for a run that holds nothing. The Claude and Codex seats' arguments and the reading of their output came over from the spike, where they ran on 11-21-26; in this repo they are held by tests on made-up output, not by a run.
-- **An engine run has not been looked at on the page.** Its row is built and served; the page shows it as it shows any row, with no picture, no vendor per seat and no books. That is the next task. Nothing was looked at in a browser for this one.
+- **An engine run on the page has been seen on a made-up run only,** in the demo, by the session, at 800 wide by night. Not by the developer; not by day, not at 375, not a run moving, not a run with stops. The demo's run is invented: its replies, usage and prices are not any vendor's.
+- **The books have not been matched against each vendor's own files.** That needs a real run (slice 1's last check).
+- **Claude's stream was checked on five captures from slice 0,** two of which thought. That every Claude seat's stream carries input and cache exactly as its result line does rests on those five.
+- **Codex's line has no time on it.** Its end is the time the engine wrote the attempt's end, a moment after the process exited.
 - **An engine run in the real inbox has not been seen.** The probe uses its own data folder and port. Nothing has been written under `data/` by the engine, and the running inbox on 7717 has read no run.
 - **A run that dies is not resumed or taken over.** Its row says "Not running" about a minute after its last touch, and stays under "Needs you" until the developer forgets it.
 - **An engine run in the "since you looked" digest** was not looked at. The digest replays every first-class session through the reducer, so a run's needs are counted there; no test holds what it says.
@@ -204,6 +230,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 | `server/src/http.ts` | The hook address, the address the engine posts to, the API, the page |
 | `server/src/engine.ts` | The engine's journal as the inbox reads it, pure |
 | `server/src/engine-runs.ts` | The loop that reads registered runs from their own folders |
+| `server/src/engine-run.ts` | An engine run as a run picture, and its books, pure |
 | `web/src/` | The interface: React, no other runtime dependency |
 | `engine/src/runtime.ts` | Runs a workflow script: the functions it is handed, the cap, the journal's lines |
 | `engine/src/journal.ts` | A run's own journal, one line per thing that happened |
@@ -213,6 +240,7 @@ The engine that will run workflows over more than one vendor's command-line agen
 | `engine/src/seats/` | One vendor's command-line agent per file, and a fake for tests |
 | `scripts/hooks.mjs` | Install, uninstall, status |
 | `scripts/demo.mjs` | The made-up afternoon |
+| `scripts/demo-engine.mjs` | The demo's made-up engine run, written to disk as the engine writes one |
 | `scripts/mutants.mjs` | Breaks the reducer one rule at a time; every break must fail a test |
 | `scripts/probes/` | The checks, and what they found |
 

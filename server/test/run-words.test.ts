@@ -64,6 +64,12 @@ function agent(s: Spec): RunAgent {
     tokens: { input: known ? amount : 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     burn: known ? [[k, amount, 0, 0, 0]] : [],
     hook: { start, stop: state === 'running' ? null : end },
+    vendor: 'claude',
+    effort: null,
+    attempt: 1,
+    denials: null,
+    task: null,
+    group: null,
   }
 }
 
@@ -80,6 +86,9 @@ function makeRun(specs: Spec[], o: RunSpec = {}): Run {
   const endedAt = o.ended ? sec(o.ended.at) : null
   return {
     id: 'wf_test',
+    source: 'workflow',
+    openedAt: null,
+    how: null,
     name: o.ended ? 'test' : null,
     nameAt: endedAt,
     state: o.ended ? 'ended' : 'running',

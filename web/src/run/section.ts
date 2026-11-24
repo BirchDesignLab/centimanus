@@ -12,7 +12,7 @@
 // figure spread over its time, a fix before review is building set apart, a pip is a ring only for
 // a task that is clean, and no text is rotated.
 
-import { endOf, taskOf, tokensOf, type Agent, type Ending, type Kind, type Moment } from './model.ts'
+import { endOf, ranOn, taskOf, tokensOf, type Agent, type Ending, type Kind, type Moment } from './model.ts'
 import { boxOf, NARROW_PX, OPEN_SHARE, widthOf, type Box, type Ink } from './line.ts'
 import { pct } from './say.ts'
 import { duration, tokenCount } from '../words.ts'
@@ -531,7 +531,7 @@ export function sectionMarks(m: Moment, box: { width: number; height: number }, 
     if (p.h < (big ? 76 : 56)) continue
     const end = endOf(a, m.t)
     const ran = a.start === null || end === null ? null : `${duration(end - a.start)}${p.live ? ' so far' : ''}`
-    const line = [a.model, ran].filter((s): s is string => Boolean(s)).join(' · ')
+    const line = [ranOn(run, a), ran].filter((s): s is string => Boolean(s)).join(' · ')
     if (line) place(bound, { kind: 'plot-line', text: line, x: p.x + 7, y: p.y + (big ? 66 : 48), size: 12, anchor: 'start', ink: 'muted', agentId: a.id, ...quiet })
   }
 

@@ -3,7 +3,7 @@
 // whose tokens are not recorded is counted as an agent and never said as zero tokens.
 
 import { duration, tokenCount } from '../words.ts'
-import { endOf, tokensOf, type Agent, type Kind, type Moment } from './model.ts'
+import { endOf, ranOn, tokensOf, type Agent, type Kind, type Moment } from './model.ts'
 import { pct, readout } from './say.ts'
 
 export interface TableRow {
@@ -55,7 +55,7 @@ export function tables(m: Moment, chapter: number | null): Tables {
     agents: agents.length,
     kinds: rows(agents, (a) => a.kind, (k) => KIND_WORD[k as Kind], (a, b) => KIND_ORDER.indexOf(a as Kind) - KIND_ORDER.indexOf(b as Kind)),
     seats: rows(agents, (a) => a.seat, (s) => (s === 'agent' ? 'unnamed' : s.replace(/-/g, ' ')), null),
-    models: rows(agents, (a) => a.model ?? '', (k) => k || 'model not recorded', null),
+    models: rows(agents, (a) => ranOn(m.run, a) ?? '', (k) => k || 'model not recorded', null),
     every: started.map((a) => {
       const r = readout(m, a)
       const end = endOf(a, m.t)

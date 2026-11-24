@@ -1,0 +1,209 @@
+// An engine run as a Run, its cut, and its books. The launch fixture is one real launch from slice
+// 0's probe (scripts/probes/engine-launch-fixture.mjs): a lean Claude seat and a Codex seat.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { buildEngineRun, engineBooks, readEngineRecord } from '../src/engine-run.ts'
+import { createReads } from '../src/reads.ts'
+import { cutRun, RUN_SLICE_MS } from '../src/run.ts'
+import { createRuns, summary } from '../src/runs.ts'
+import { Store } from '../src/store.ts'
+import { agentOf, asStoodAt, BUILDER, CHECKER, CLAUDE, CLAUDE_USAGE, CODEX_USAGE, journalOf, launchRun, s, T, W0, waveRun } from './engine-runs-fixture.ts'
+
+test("the launch run: each seat's total is its vendor's own, Codex's from its end and nothing before", () => {
+  // A Codex seat's raw output is not Claude's stream, whatever it holds.
+  const run = buildEngineRun({ id: 'en_launch', journal: journalOf(launchRun()), outputs: { [BUILDER]: CLAUDE, [CHECKER]: CLAUDE }, goneAt: null, now: T('11:21:00') })
+  assert.equal(run.source, 'engine')
+  assert.equal(run.state, 'ended')
+  assert.equal(run.status, 'completed')
+  assert.equal(run.how, 'returned')
+  assert.equal(run.startedAt, T('11:20:05.717'), "the run's start is its own, not its first agent's")
+  const b = agentOf(run, 'builder')
+  const c = agentOf(run, 'checker')
+  assert.deepEqual(b.tokens, CLAUDE_USAGE)
+  assert.deepEqual([b.vendor, b.model, b.effort, b.attempt, b.denials], ['claude', 'haiku', null, 1, 0])
+  assert.deepEqual(c.tokens, CODEX_USAGE)
+  assert.deepEqual([c.vendor, c.model, c.effort], ['codex', 'gpt-6-luna', 'low'])
+  // Codex's gross input on its own line, 34,266, is the net and the cached part together.
+  assert.equal(c.tokens.input + c.tokens.cacheRead, 34_266)
+  // Ended at 17.279, in the second slice: nothing of it before that.
+  assert.deepEqual(c.burn, [[1, 17_370, 144, 16_896, 0]])
+  assert.equal(cutRun(run, T('11:20:15.717')).agents.find((a) => a.label === 'checker')?.usageKnown, false)
+})
+test("a Claude seat's input and cache are drawn as its replies came, and its output at its end", () => {
+  // The same seat, its end 40 s on: the stream's lines sit in the first slice, the end in the fourth.
+  const run = buildEngineRun({ id: 'en_launch', journal: journalOf(launchRun(T('11:20:45.000'))), outputs: { [BUILDER]: CLAUDE }, goneAt: null, now: T('11:21:00') })
+  const b = agentOf(run, 'builder')
+  assert.deepEqual(b.burn, [
+    [0, 4, 0, 8_644, 9_273],
+    [3, 0, 708, 0, 0],
+  ])
+  assert.deepEqual(b.tokens, CLAUDE_USAGE)
+  // With no raw output read, the whole total lands at the end, as Codex's does.
+  const bare = buildEngineRun({ id: 'en_launch', journal: journalOf(launchRun(T('11:20:45.000'))), outputs: {}, goneAt: null, now: T('11:21:00') })
+  assert.deepEqual(agentOf(bare, 'builder').burn, [[3, 4, 708, 8_644, 9_273]])
+})
+
+test('a cut of the whole engine run equals a build from what had been written by then', () => {
+  for (const [end, gone] of [
+    [true, null],
+    [false, s(150)],
+  ] as const) {
+    const lines = waveRun(end)
+    const whole = buildEngineRun(asStoodAt(lines, s(200), gone))
+    const moments = [s(-2), s(0), s(0.5)]
+    for (let k = 1; k <= 210; k += 3) moments.push(s(k))
+    for (const t of moments) {
+      assert.deepEqual({ ...cutRun(whole, t), asOf: 0 }, { ...buildEngineRun(asStoodAt(lines, t, gone)), asOf: 0 }, `${end ? 'ended' : 'gone'}, at ${(t - W0) / 1000} s`)
+    }
+    // The moments reach the states that matter.
+    assert.equal(cutRun(whole, s(-2)).startedAt, null)
+    assert.equal(cutRun(whole, s(30)).state, 'running')
+    assert.equal(agentOf(cutRun(whole, s(30)), 'implementer').state, 'running')
+    assert.equal(agentOf(cutRun(whole, s(30)), 'implementer').denials, null, 'refusals are known at its end')
+    assert.equal(agentOf(cutRun(whole, s(50)), 'implementer').denials, 2)
+    if (end) {
+      assert.equal(whole.state, 'ended')
+      assert.equal(whole.status, 'killed')
+      assert.equal(cutRun(whole, s(94)).how, null)
+    } else {
+      assert.equal(whole.state, 'unconfirmed')
+      assert.equal(whole.sessionEndedAt, s(150))
+    }
+    assert.equal(agentOf(whole, 'review', 1).state, 'returned')
+  }
+})
+
+test("each agent knows its kit task by its workflow's trail: two tasks, one seat outside both", () => {
+  const run = buildEngineRun(asStoodAt(waveRun(true), s(200), null))
+  const by = run.agents.map((a) => [a.label, a.attempt, a.task, a.group])
+  assert.deepEqual(by, [
+    ['preflight', 1, null, null],
+    ['preflight', 2, null, null],
+    ['implementer', 1, '3', 'sdd-wave/sdd-task#1'],
+    ['review', 1, '3', 'sdd-wave/sdd-task#1'],
+    ['implementer', 1, '5', 'sdd-wave/sdd-task#2'],
+    ['review', 1, '5', 'sdd-wave/sdd-task#2'],
+  ])
+  assert.deepEqual(
+    run.agents.map((a) => a.state),
+    ['failed', 'returned', 'returned', 'returned', 'failed', 'lost'],
+  )
+})
+
+test('the books: one finished, one never started, one died with usage unknown, one that may have run', () => {
+  const books = engineBooks(journalOf(waveRun(true)))
+  assert.deepEqual(
+    books.lines.map((l) => [l.label, l.attempt, l.state, l.usage === null ? 'unknown' : 'known', l.costUsd]),
+    [
+      ['preflight', 1, 'not started', 'unknown', null],
+      ['preflight', 2, 'finished', 'known', 0.001],
+      ['implementer', 1, 'finished', 'known', 0.0023],
+      ['review', 1, 'finished', 'known', null],
+      ['implementer', 1, 'failed', 'unknown', null],
+      ['review', 1, 'may have run', 'unknown', null],
+    ],
+  )
+  assert.equal(books.attempts, 6, 'every reservation counts against the cap')
+  assert.equal(books.known, 3)
+  assert.equal(books.unknown, 3)
+  // Input, output and cache write; cache reads apart.
+  assert.equal(books.tokens, 5 + 9 + 100 + (4 + 708 + 9_273) + (17_370 + 144))
+  assert.equal(books.cacheRead, 8_644 + 16_896)
+  assert.equal(books.costUsd, 0.001 + 0.0023)
+  assert.equal(books.unpriced, 1, "Codex's attempt has usage and no price")
+  assert.equal(books.denials, 2)
+  assert.equal(books.lines[2]?.task, '3')
+  // While the run goes on, an attempt with no end is running, not "may have run".
+  assert.equal(engineBooks(journalOf(waveRun(false))).lines[5]?.state, 'running')
+  assert.equal(engineBooks(journalOf(waveRun(false)), s(150)).lines[5]?.state, 'may have run')
+})
+
+test('a journal read in pieces makes the same record, and stops at a gap', () => {
+  const text = journalOf(waveRun(true))
+  assert.deepEqual(readEngineRecord(text.slice(0, text.length - 5)).lines.length, waveRun(true).length - 1, 'a torn last line is not a line')
+  const lines = text.split('\n')
+  lines.splice(3, 1)
+  assert.equal(readEngineRecord(lines.join('\n')).lines.length, 3)
+})
+
+test('the runs source serves an engine run by its id, reads raw output only inside its folder, and lists it', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-engine-run-'))
+  const runDir = path.join(root, 'run')
+  const inside = path.join(runDir, 'agents', '01-builder')
+  const outside = path.join(root, 'elsewhere')
+  fs.mkdirSync(inside, { recursive: true })
+  fs.mkdirSync(outside, { recursive: true })
+  fs.writeFileSync(path.join(inside, 'events.jsonl'), CLAUDE)
+  fs.writeFileSync(path.join(outside, 'events.jsonl'), CLAUDE)
+  const lines = launchRun(T('11:20:45.000')).map((l) => (l.key === 'b' && l.type === 'agent_reserved' ? { ...l, outDir: inside } : l.key === 'c' && l.type === 'agent_reserved' ? { ...l, seat: 'claude', outDir: outside } : l))
+  fs.writeFileSync(path.join(runDir, 'journal.jsonl'), journalOf(lines))
+  const clock = T('11:21:00')
+  const q = createReads({ now: () => clock, recheckMs: 0 })
+  const store = new Store(':memory:')
+  const runs = createRuns({
+    store,
+    reads: q,
+    now: () => clock,
+    engine: { registration: (id) => (id === 'en_launch' ? { runId: id, runDir, lock: null } : null), touch: () => null },
+  })
+  try {
+    let got = runs.get('en_launch', 'en_launch')
+    for (let i = 0; i < 12; i++) {
+      await q.drain()
+      got = runs.get('en_launch', 'en_launch')
+    }
+    assert.ok(got)
+    assert.equal(got.reading, null)
+    assert.deepEqual(agentOf(got, 'builder').burn, [
+      [0, 4, 0, 8_644, 9_273],
+      [3, 0, 708, 0, 0],
+    ])
+    // The second seat's folder is outside the run's: its stream is not read, and its total lands at its end.
+    assert.equal(agentOf(got, 'checker').burn.length, 1)
+    assert.equal(got.books?.attempts, 2)
+    assert.equal(runs.get('wf_other', 'en_launch'), null, 'an engine run is served under its own id only')
+    assert.equal(runs.get('en_nothere', 'en_nothere'), null)
+    const { reading: _r, books: _b, ...run } = got
+    assert.deepEqual(runs.list('en_launch'), [summary(run)])
+  } finally {
+    q.close()
+    store.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('an engine run whose owner stopped touching its lock is not running, from a minute after the touch', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-engine-run-'))
+  const lines = launchRun().filter((l) => l.type !== 'run_end' && l.type !== 'workflow_end' && !(l.type === 'agent_end' && l.key === 'c'))
+  fs.writeFileSync(path.join(root, 'journal.jsonl'), journalOf(lines))
+  let clock = T('11:20:30')
+  const touched = T('11:20:20')
+  const q = createReads({ now: () => clock, recheckMs: 0 })
+  const store = new Store(':memory:')
+  const runs = createRuns({ store, reads: q, now: () => clock, engine: { registration: (id) => ({ runId: id, runDir: root, lock: null }), touch: () => touched } })
+  try {
+    for (let i = 0; i < 6; i++) {
+      runs.get('en_launch', 'en_launch')
+      await q.drain()
+    }
+    assert.equal(runs.get('en_launch', 'en_launch')?.state, 'running')
+    clock = touched + 60_000
+    const gone = runs.get('en_launch', 'en_launch')
+    assert.equal(gone?.state, 'unconfirmed')
+    assert.equal(gone?.sessionEndedAt, touched + 60_000)
+    assert.equal(gone && agentOf(gone, 'checker').state, 'lost')
+    assert.equal(gone?.books?.lines[1]?.state, 'may have run')
+  } finally {
+    q.close()
+    store.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the slice width is the one the run picture uses', () => {
+  assert.equal(buildEngineRun({ id: 'en_x', journal: '', outputs: {}, goneAt: null, now: 0 }).slice, RUN_SLICE_MS)
+})

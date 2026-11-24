@@ -1,5 +1,6 @@
 // One workflow run from what it left behind: its journal, each agent's transcript, the hook times
-// of its agents, the wake that ended it. Pure: it takes text and values and reads no file.
+// of its agents, the wake that ended it. An engine run is built from its own journal by
+// engine-run.ts, from the same parts, and cut by the same cutRun. Pure: it takes text and values and reads no file.
 // Nothing here throws; anything unexpected is "nothing known".
 
 import type { Fold } from './tail.ts'
@@ -66,17 +67,17 @@ export interface RunInput {
 }
 
 type Counts = [input: number, output: number, cacheRead: number, cacheWrite: number]
-type Slice = RunAgent['burn'][number]
+export type Slice = RunAgent['burn'][number]
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const count = (v: unknown): number => num(v) ?? 0
-const text = (v: unknown): string => (typeof v === 'string' ? v : '')
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+export const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const lower = (v: unknown): string | null => (typeof v === 'string' ? v.toLowerCase() : null)
 const own = (record: unknown, key: string): unknown => (isObject(record) && Object.hasOwn(record, key) ? record[key] : undefined)
-const latest = (values: Array<number | null>): number | null => values.reduce<number | null>((m, v) => (v === null ? m : m === null ? v : Math.max(m, v)), null)
-const earliest = (values: Array<number | null>): number | null => values.reduce<number | null>((m, v) => (v === null ? m : m === null ? v : Math.min(m, v)), null)
+export const latest = (values: Array<number | null>): number | null => values.reduce<number | null>((m, v) => (v === null ? m : m === null ? v : Math.max(m, v)), null)
+export const earliest = (values: Array<number | null>): number | null => values.reduce<number | null>((m, v) => (v === null ? m : m === null ? v : Math.min(m, v)), null)
 
 function jsonLines(source: unknown): unknown[] {
   const out: unknown[] = []
@@ -93,7 +94,7 @@ function jsonLines(source: unknown): unknown[] {
 }
 
 // What follows a colon can be task text, so a label or phase keeps only what comes before it.
-const short = (v: unknown): string => Array.from(text(v).split(':')[0] ?? '').slice(0, 32).join('')
+export const short = (v: unknown): string => Array.from(text(v).split(':')[0] ?? '').slice(0, 32).join('')
 
 export function readJournal(source: string): Journal {
   const out: Journal = { launched: false, started: [], results: new Map(), failed: new Set() }
@@ -111,7 +112,7 @@ export function readJournal(source: string): Journal {
   return out
 }
 
-const stamp = (v: unknown): number | null => (typeof v === 'string' ? num(Date.parse(v)) : num(v))
+export const stamp = (v: unknown): number | null => (typeof v === 'string' ? num(Date.parse(v)) : num(v))
 
 // first and last are the earliest and latest timestamps. A transcript is written in time order
 // to within a millisecond, so these are its first and last lines, and they stay put when the
@@ -222,7 +223,7 @@ const sliceEnd = (startedAt: number, k: number): number => startedAt + (k + 1) *
 // start, a reply's count at a moment being the count on its latest line at or before that moment.
 // So a line at time t lands in the slice whose span (start, end] holds t, and adds what it grew by.
 // Only slices that have ended by now are given; empty ones are left out.
-function burnOf(lines: ReplyLine[], startedAt: number, now: number): Slice[] {
+export function burnOf(lines: ReplyLine[], startedAt: number, now: number): Slice[] {
   const order = lines
     .map((line, i) => ({ line, i }))
     .sort((a, b) => a.line.at - b.line.at || a.i - b.i)
@@ -245,7 +246,7 @@ function burnOf(lines: ReplyLine[], startedAt: number, now: number): Slice[] {
     .map(([k, [i, o, r, w]]): Slice => [k, i, o, r, w])
 }
 
-const tokensOf = (burn: Slice[]): RunAgent['tokens'] => {
+export const tokensOf = (burn: Slice[]): RunAgent['tokens'] => {
   const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   for (const [, i, o, r, w] of burn) {
     t.input += i
@@ -257,7 +258,7 @@ const tokensOf = (burn: Slice[]): RunAgent['tokens'] => {
 }
 
 // The newest of every agent's start, hook stop, and the end of its last slice given.
-function lastWordOf(agents: RunAgent[], startedAt: number | null): number | null {
+export function lastWordOf(agents: RunAgent[], startedAt: number | null): number | null {
   const words: Array<number | null> = []
   for (const a of agents) {
     words.push(a.start, a.hook.stop)
@@ -270,7 +271,7 @@ function lastWordOf(agents: RunAgent[], startedAt: number | null): number | null
 // The same, with a slice's start in place of its end: the earliest its last reply line can have
 // been. The Run keeps a reply only as the slice it was billed in, so a cut cannot know the line's own
 // time; a session that ended after a slice began counts as ended after what was said in it.
-function saidSinceOf(agents: RunAgent[], startedAt: number | null): number | null {
+export function saidSinceOf(agents: RunAgent[], startedAt: number | null): number | null {
   const words: Array<number | null> = []
   for (const a of agents) {
     words.push(a.start, a.hook.stop)
@@ -280,7 +281,7 @@ function saidSinceOf(agents: RunAgent[], startedAt: number | null): number | nul
   return latest(words)
 }
 
-function timesFromOf(agents: RunAgent[]): Run['timesFrom'] {
+export function timesFromOf(agents: RunAgent[]): Run['timesFrom'] {
   const timed = agents.filter((a) => a.start !== null)
   const hooked = timed.filter((a) => a.hook.start !== null).length
   if (hooked === timed.length) return 'hooks'
@@ -289,13 +290,13 @@ function timesFromOf(agents: RunAgent[]): Run['timesFrom'] {
 
 const TERMINAL = new Set(['completed', 'failed', 'killed'])
 
-type RunState = Pick<Run, 'state' | 'status' | 'unconfirmedWhy' | 'endedAt'>
+export type RunState = Pick<Run, 'state' | 'status' | 'unconfirmedWhy' | 'endedAt'>
 
 // A run is ended only on the vendor's word. A session ending, or an hour with no word, leaves its
 // end unconfirmed, and a run that writes again after either is running again. The session's end is
 // held against saidSince, not lastWordAt: a slice ends up to 10 s after its last line, and a session
 // closed inside that span would otherwise read running for the hour.
-function stateOf(wake: RunWake | null, sessionEndedAt: number | null, lastWordAt: number | null, saidSince: number | null, now: number): RunState {
+export function stateOf(wake: RunWake | null, sessionEndedAt: number | null, lastWordAt: number | null, saidSince: number | null, now: number): RunState {
   if (wake && TERMINAL.has(wake.status)) {
     return { state: 'ended', status: wake.status as Run['status'], unconfirmedWhy: null, endedAt: wake.at }
   }
@@ -308,7 +309,8 @@ function stateOf(wake: RunWake | null, sessionEndedAt: number | null, lastWordAt
   return { state: 'running', status: null, unconfirmedWhy: null, endedAt: null }
 }
 
-const NOTHING_BACK = { outcome: null, fails: null, of: null, what: null, asks: 0, wants: 0, held: null } as const
+// What an agent has not yet said: its result and, for an engine seat, its refusals.
+export const NOTHING_BACK = { outcome: null, fails: null, of: null, what: null, asks: 0, wants: 0, held: null, denials: null } as const
 
 function cleanStops(v: unknown): RunStop[] {
   const out: RunStop[] = []
@@ -361,6 +363,12 @@ export function buildRun(input: RunInput): Run {
       tokens: tokensOf(burn),
       burn,
       hook,
+      // A workflow run inside Claude Code: its agents are Claude's, with no effort or try recorded.
+      vendor: 'claude',
+      effort: null,
+      attempt: 1,
+      task: null,
+      group: null,
     }
   })
   const lastWordAt = lastWordOf(drafts, startedAt)
@@ -380,6 +388,9 @@ export function buildRun(input: RunInput): Run {
 
   return {
     id: text(src.id),
+    source: 'workflow',
+    openedAt: null,
+    how: null,
     name: wake?.name ?? null,
     nameAt: wake?.at ?? null,
     ...run,
@@ -419,10 +430,16 @@ export function cutRun(run: Run, at: number): Run {
       return kept
     })
 
-  const cutStartedAt = earliest(agents.map((a) => a.start))
+  // A run with a start of its own has it from that moment; any other starts with its first agent.
+  const whole = num(src.openedAt)
+  const openedAt = whole !== null && whole <= t ? whole : null
+  const cutStartedAt = whole !== null ? openedAt : earliest(agents.map((a) => a.start))
   const lastWordAt = lastWordOf(agents, startedAt)
   return {
     id: text(src.id),
+    source: src.source === 'engine' ? 'engine' : 'workflow',
+    openedAt,
+    how: wakeKnown && typeof src.how === 'string' ? src.how : null,
     name: wake?.name ?? null,
     nameAt: wake?.at ?? null,
     ...stateOf(wake, sessionEndedAt !== null && sessionEndedAt <= t ? sessionEndedAt : null, lastWordAt, saidSinceOf(agents, startedAt), t),

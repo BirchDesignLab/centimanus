@@ -27,7 +27,9 @@ export function Sheet({ detail, now, revision, onAct, onBack }: Props) {
   const running = detail.runs.find((r) => r.state === 'running') ?? null
   const pinned = useRef<string | null>(null)
   if (running) pinned.current = running.id
-  const live = running ?? detail.runs.find((r) => r.id === pinned.current) ?? null
+  // An engine run is its own row: its picture is what the row is, so it is shown opened, ended or not.
+  const own = detail.runs.find((r) => r.id === row.id) ?? null
+  const live = running ?? own ?? detail.runs.find((r) => r.id === pinned.current) ?? null
   const others = detail.runs.filter((r) => r !== live)
   const fetched = useRun(row.id, live?.id ?? null, revision)
   const [folded, setFolded] = useState(() => recall(`inbox.run.fold.${row.id}`) === 'folded')

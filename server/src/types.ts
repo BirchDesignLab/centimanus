@@ -269,11 +269,34 @@ export interface RunAgent {
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }
   burn: Array<[slice: number, input: number, output: number, cacheRead: number, cacheWrite: number]>
   // The hook times as the events gave them, so a cut can tell a hook start or stop from a file's.
+  // For an engine run, the times its own journal gave: the reservation and the end.
   hook: { start: number | null; stop: number | null }
+  // Whose CLI ran it: "claude" for a workflow run inside Claude Code, the seat for an engine run.
+  vendor: string | null
+  // The effort it was asked to run at, when its record says.
+  effort: string | null
+  // Which try of the same call this was: 1 unless the engine tried again.
+  attempt: number
+  // Commands it was refused, as its vendor reported at its end. Null until then, and when not reported.
+  denials: number | null
+  // The kit task it belongs to, as the script's args named it, and the trail of the workflow that
+  // ran that task: two runs of one task number are two groups. Null outside any task.
+  task: string | null
+  group: string | null
 }
+
+// What a run's own record says about where it came from. A workflow run inside Claude Code has no
+// start of its own; an engine run does, and its start is the run's, not its first agent's.
+export type RunSource = 'workflow' | 'engine'
 
 export interface Run {
   id: string
+  source: RunSource
+  // The run's own start, when its record has one: an engine run's first line. Null for a workflow run.
+  openedAt: number | null
+  // How an engine run ended, by its last line: returned, threw, precondition, capped or interrupted.
+  // Null until it has, and for a workflow run.
+  how: string | null
   name: string | null
   nameAt: number | null
   state: 'running' | 'ended' | 'unconfirmed'
@@ -298,8 +321,47 @@ export interface RunReading {
   of: number
 }
 
-// A run as the server answers it: reading is null once every file of it has been read.
-export type ServedRun = Run & { reading: RunReading | null }
+// One attempt of one seat, as an engine run's books close it. Usage is known or it is null, never
+// zero for unknown. A price is the vendor's own figure, or null where it reports none.
+export interface BookLine {
+  agentId: string
+  label: string
+  vendor: string
+  model: string | null
+  effort: string | null
+  attempt: number
+  task: string | null
+  // finished: it ended and said it succeeded. failed: it ended and did not. not started: its process
+  // never started. may have run: reserved, and the run ended or stopped with no end for it.
+  // running: no end yet in a run still going.
+  state: 'finished' | 'failed' | 'not started' | 'may have run' | 'running'
+  start: number | null
+  end: number | null
+  ms: number | null
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number } | null
+  costUsd: number | null
+  denials: number | null
+}
+
+export interface Books {
+  lines: BookLine[]
+  // Every attempt reserved: what counts against the cap.
+  attempts: number
+  // Attempts whose usage was reported, and those whose was not.
+  known: number
+  unknown: number
+  // Input, output and cache write over the attempts known. Cache reads apart.
+  tokens: number
+  cacheRead: number
+  // The sum of the prices reported, and how many attempts with usage known reported none.
+  costUsd: number | null
+  unpriced: number
+  denials: number
+}
+
+// A run as the server answers it: reading is null once every file of it has been read. Books are an
+// engine run's, and null for a workflow run.
+export type ServedRun = Run & { reading: RunReading | null; books: Books | null }
 
 // One run as a list line shows it. Everything the line shows comes from here.
 export interface RunSummary {
@@ -317,8 +379,9 @@ export interface RunSummary {
   tokens: number
   // Agents whose check said no.
   noes: number
-  // What the records hold for the developer: each agent that returned questions, stopped blocked or
-  // marked something for the developer, and each agent that failed or never reported.
+  // What the records hold for the developer: each agent that returned questions, stopped blocked,
+  // marked something for the developer or was refused a command, and each agent that failed or
+  // never reported.
   toLookAt: number
 }
 

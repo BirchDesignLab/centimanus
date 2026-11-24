@@ -54,8 +54,7 @@ export interface Warm {
 export function needs(m: Moment): Warm[] {
   const r = m.run
   if (r.state !== 'ended' || r.endedAt === null) return []
-  if (r.status === 'killed') return [{ text: 'The run was killed.', since: r.endedAt }]
-  if (r.status === 'failed') return [{ text: 'The run failed.', since: r.endedAt }]
+  if (r.status === 'killed' || r.status === 'failed') return [{ text: endedLine(r), since: r.endedAt }]
   return []
 }
 
@@ -89,7 +88,10 @@ export function toLookAt(m: Moment): LookAt {
     if (a.asks > 0) items.push({ at, text: `${name} returned ${spell(a.asks)} ${plural(a.asks, 'question', 'questions')}.` })
     if (a.held !== null) items.push({ at, text: `${name} stopped, ${a.held === 'blocked' ? 'blocked' : 'needing context'}.` })
     if (a.wants > 0) items.push({ at, text: `${name} marked ${spell(a.wants)} ${plural(a.wants, 'thing', 'things')} for you.` })
-    count += (a.asks > 0 ? 1 : 0) + (a.held !== null ? 1 : 0) + (a.wants > 0 ? 1 : 0)
+    // A seat that was refused a command did not simply succeed.
+    const refused = a.denials ?? 0
+    if (refused > 0) items.push({ at, text: `${name} was refused ${spell(refused)} ${plural(refused, 'command', 'commands')}.` })
+    count += (a.asks > 0 ? 1 : 0) + (a.held !== null ? 1 : 0) + (a.wants > 0 ? 1 : 0) + (refused > 0 ? 1 : 0)
     if (a.state === 'failed') failed.push(a)
     if (a.state === 'lost') lost.push(a)
   }
@@ -104,7 +106,17 @@ export function toLookAt(m: Moment): LookAt {
   return { count, items: items.sort((a, b) => a.at - b.at).map((i) => i.text) }
 }
 
+// How the engine said a run ended, where it said so: its own words, not the vendor's statuses.
+const ENGINE_ENDED: Record<string, string> = {
+  returned: 'The run ended.',
+  threw: 'The script threw.',
+  precondition: 'The run stopped at precondition.',
+  capped: 'The run reached its cap on paid attempts.',
+  interrupted: 'The run was ended by you.',
+}
+
 function endedLine(r: Run): string {
+  if (r.source === 'engine' && r.how !== null && ENGINE_ENDED[r.how]) return ENGINE_ENDED[r.how]!
   if (r.status === 'killed') return 'The run was killed.'
   if (r.status === 'failed') return 'The run failed.'
   return 'The run ended.'
@@ -189,9 +201,12 @@ export function sayNow(m: Moment): string[] {
   const r = m.run
   if (r.state === 'ended') return [endedLine(r)]
   if (r.state === 'unconfirmed') {
+    // For an engine run, the moment it was found not running stands where a session's end would.
     const out =
       r.unconfirmedWhy === 'session ended' && r.sessionEndedAt !== null
-        ? [`Its session ended at ${clock(r.sessionEndedAt)}.`, "The run's end was not reported."]
+        ? r.source === 'engine'
+          ? [`Not running since ${clock(r.sessionEndedAt)}: the engine stopped without ending this run.`, 'Its seats may still be running.']
+          : [`Its session ended at ${clock(r.sessionEndedAt)}.`, "The run's end was not reported."]
         : [`No word of this run for ${duration(m.t - (r.lastWordAt ?? r.startedAt ?? m.t))}.`, 'Its end was not reported.']
     const open = m.agents.filter((a) => a.state === 'running')
     if (open.length === 1) out.push(`${cap(who(m, open[0]!))} had not returned when the record stops.`)
@@ -468,12 +483,17 @@ export function readout(m: Moment, agent: { id: string }): Readout | null {
   const end = endOf(a, m.t)
   const from = m.run.startedAt
   const began = a.start !== null && end !== null && from !== null ? `began ${duration(a.start - from)} in, ${a.state === 'running' ? 'running' : 'ran'} ${duration(end - a.start)}` : 'no time recorded'
+  // An engine run says whose CLI ran each seat, at what effort, which try it was, and what it was refused.
+  const engine = m.run.source === 'engine'
+  const seat = engine ? [a.vendor, a.model, a.effort].filter((x): x is string => Boolean(x)).join(' ') || 'seat not recorded' : a.model
   const parts = [
     c ? c.title.toLowerCase() : null,
-    a.model,
+    seat,
+    engine && a.attempt > 1 ? `try ${spell(a.attempt)}` : null,
     began,
     tokensSaid(a),
     verdictOf(m, a),
+    engine && a.denials !== null && a.denials > 0 ? `refused ${spell(a.denials)} ${plural(a.denials, 'command', 'commands')}` : null,
     a.asks > 0 ? `returned ${spell(a.asks)} ${plural(a.asks, 'question', 'questions')}` : null,
     a.wants > 0 ? `marked ${spell(a.wants)} ${plural(a.wants, 'thing', 'things')} for you` : null,
   ].filter((p): p is string => p !== null)

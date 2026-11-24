@@ -236,3 +236,17 @@ An engine run seen through a real inbox with nothing paid. The engine's runtime 
 - **The engine killed** (its process ended by the probe with a seat at work). The row said "Not running: the engine stopped without ending this run" 59 s after the kill, with the seat named as one that may still be running. A second run on that checkout stopped at precondition: held by a run that is not running, not taken over. `clear` listed the open call and ended nothing; `clear --release` released; the next run went through.
 - **Hook answer time with a run being read.** 200 hook posts, each beside a post to read a run whose journal had just grown by 100 lines of 1.5 KB (20,001 lines, 32 MB): median 6.6 ms, 95th 24 ms, worst 26.5 ms, and the inbox held every line. The first build parsed the whole journal on every look and gave a median of 76 ms; the read now costs what is new, in one write to the journal, at most 500 lines a turn.
 - Not shown: a real seat, a real vendor's process left behind, the page, the real data folder. The "seat" is a promise that never resolves, so nothing was actually left running.
+
+## stream-usage.mjs, 11-24-26
+
+`node scripts/probes/stream-usage.mjs [events.jsonl ...]`. Asked before slice 1's task 4: does a Claude seat's `stream-json` output carry per-reply counts as a transcript does. Reads the five Claude seat captures from slice 0 under `sandbox/engine-plan/`; starts nothing. Output in `sandbox/stream-usage/out.txt`.
+
+- **Same shape as a transcript.** Each `assistant` line has `timestamp`, `message.id` and `message.usage` with the four counts, one line per content block, several lines per reply.
+- **Input, cache read and cache write are exact.** Summed over each reply's last line, they equal the seat's `result` line in all five.
+- **Output is not.** Each line holds the output count as it stood when that block began, and no later line for the reply follows. The two seats that thought: 30 of 708 and 11 of 519. The three that did not: equal, at 3 tokens each. So the stream cannot draw output over time; only the `result` line has it, once, at the end.
+- Not looked at: the seat's own transcript, which the reply-repeats probe found always ends a reply on its largest line; `--include-partial-messages`, which the engine does not pass.
+- Ruled by the developer, 11-24: a Claude seat's output is drawn at its end ("Output at agent's end").
+
+## engine-launch-fixture.mjs, 11-24-26
+
+`node scripts/probes/engine-launch-fixture.mjs`. Makes `server/test/fixtures/engine-launch/` from the launch probe's raw output: the Claude seat's assistant lines (time, reply id, model, usage) and result line (usage, per-model usage, price, refusals), and the Codex seat's `turn.completed` line. No text, no tool input, no path. Both sides' tests read it.
