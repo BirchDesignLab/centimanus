@@ -15,7 +15,8 @@ const MAIN = path.join(import.meta.dirname, '..', 'src', 'main.ts')
 function seats(script: string, args: unknown, ...more: string[]): { out: string; err: string; status: number | null } {
   const file = path.join(tmp('engine-args-'), 'args.json')
   fs.writeFileSync(file, JSON.stringify(args))
-  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', MAIN, 'seats', script, '--cap', '7', '--args', file, ...more], { encoding: 'utf8', windowsHide: true })
+  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', MAIN, 'seats', script, '--cap', '7', '--args', file, ...more], { encoding: 'utf8', windowsHide: true, timeout: 30_000 })
+  if (r.error) throw r.error
   return { out: r.stdout, err: r.stderr, status: r.status }
 }
 
