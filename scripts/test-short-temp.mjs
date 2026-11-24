@@ -2,9 +2,11 @@
 // Windows runner names it (C:\Users\RUNNER~1\AppData\Local\Temp). Git and the disk name the same
 // folders in full, so any code that keys or compares paths by how they are spelled shows here.
 //
-// It makes a long-named folder under the temporary folder, finds its short name, and runs the
-// suite with TEMP and TMP set to it. It exits with the suite's code. Off Windows it runs the suite
-// as it is. On a disk that keeps no short names it says so and fails: nothing would be shown.
+// It makes a long-named folder of its own under the temporary folder (one per run, so two runs at
+// once do not touch each other), finds its short name, and runs the suite with TEMP and TMP set to
+// it. It removes only that folder afterwards and exits with the suite's code. Off Windows it runs
+// the suite as it is. On a disk that keeps no short names, or where the probe fails, it says so and
+// fails: nothing would be shown.
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -14,21 +16,44 @@ import path from 'node:path'
 const root = path.resolve(import.meta.dirname, '..')
 const run = (env) => spawnSync('npm test', { cwd: root, env, stdio: 'inherit', shell: true }).status ?? 1
 
+// The whole short spelling of a folder, or a reason there is none. Only an ancestor need have an
+// alias (RUNNER~1 is one), so the complete candidate is compared with the long path, and both must
+// reach the same folder.
+function shortOf(long) {
+  const out = spawnSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${long}") do @echo %~sI"`], { windowsVerbatimArguments: true, encoding: 'utf8', timeout: 10_000 })
+  if (out.error) return { reason: `the short-name probe failed to run: ${out.error.message}` }
+  if (out.status !== 0) return { reason: `the short-name probe exited with status ${out.status}: ${(out.stderr ?? '').trim()}` }
+  const short = (out.stdout ?? '').trim()
+  if (!short) return { reason: 'the short-name probe printed nothing' }
+  const nativeLong = fs.realpathSync.native(long)
+  let nativeShort
+  try {
+    nativeShort = fs.realpathSync.native(short)
+  } catch (e) {
+    return { reason: `the short name ${short} does not resolve: ${e.message}` }
+  }
+  if (nativeShort.toLowerCase() !== nativeLong.toLowerCase()) return { reason: `the short name ${short} reaches ${nativeShort}, not ${nativeLong}` }
+  if (short.toLowerCase() === nativeLong.toLowerCase()) return { reason: `this disk keeps no short name for ${long}: nothing to show` }
+  return { short }
+}
+
 if (process.platform !== 'win32') {
   console.log('not Windows: no short names, running the suite as it is')
   process.exit(run(process.env))
 }
 
-const long = path.join(os.tmpdir(), 'onetool-short-temp-folder')
-fs.rmSync(long, { recursive: true, force: true })
-fs.mkdirSync(long, { recursive: true })
-
-const out = spawnSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${long}") do @echo %~sI"`], { windowsVerbatimArguments: true, encoding: 'utf8', timeout: 10_000 })
-const short = (out.stdout ?? '').trim()
-if (!short || path.basename(short).toLowerCase() === path.basename(long).toLowerCase()) {
-  console.error(`this disk keeps no short name for ${long}: nothing to show`)
-  process.exit(1)
+// The prefix alone is longer than 8.3 allows, so the folder gets an alias however the suffix falls.
+const long = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-short-temp-'))
+let code = 1
+try {
+  const found = shortOf(long)
+  if (found.reason) {
+    console.error(found.reason)
+  } else {
+    console.log(`TEMP and TMP: ${found.short} (the short name of ${long})`)
+    code = run({ ...process.env, TEMP: found.short, TMP: found.short })
+  }
+} finally {
+  fs.rmSync(long, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
-
-console.log(`TEMP and TMP: ${short} (the short name of ${long})`)
-process.exit(run({ ...process.env, TEMP: short, TMP: short }))
+process.exit(code)
