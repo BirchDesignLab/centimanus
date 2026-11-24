@@ -22,3 +22,5 @@ scripts/proposals.mjs
 scripts/sdd/
 .claude/launch.json
 CLAUDE.local.md
+# What the CI scripts write: logs and junit files, uploaded on a failure.
+ci-results/

@@ -4,13 +4,18 @@ Every change lands on `main` by pull request. `main` is protected: no direct pus
 
 ## The gate
 
-CI runs on Windows with Node 24:
+CI runs on Windows with Node 24, one job per check, side by side. The job named `Gate (Windows, Node 24)` waits for them all and is the check the ruleset requires; do not rename it.
 
-- `npm run typecheck`: server, engine and interface.
-- `npm test`: the server's and the engine's tests.
-- `npm run build`: the interface into `web/dist`.
+- Typecheck: `npm run typecheck`, server, engine and interface. Errors are annotated on their lines.
+- Tests: `npm test`, with a report in the job summary (counts, the slowest ten, each failure with its place).
+- Tests on a short-named TEMP: `npm run test:short-temp`, the suite again with TEMP on an 8.3 name, as the runner has it.
+- Build: `npm run build`, the interface into `web/dist`.
+- House rules: `node scripts/ci/rules.mjs`. No em dash in what a pull request adds, no dependencies in `server/` or `engine/`, relative imports there end in `.ts`.
+- Mutants: `npm run mutants`, run only when the pull request changes `server/src/reduce.ts`. It breaks the reducer one rule at a time, and every break must fail a test.
 
-Run `npm run mutants` yourself after any change to `server/src/reduce.ts`: it breaks the reducer one rule at a time, and every break must fail a test.
+`npm run ci` runs the same checks here, in that order, and stops at the first failure. Each check logs to `ci-results/` (not committed) and a check that outlasts its time is ended, never left hanging. A failed job keeps `ci-results/` as an artifact for 7 days.
+
+CI uses `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` at v7 (they run on Node 24); Dependabot proposes updates weekly.
 
 ## Rules that hold everywhere
 

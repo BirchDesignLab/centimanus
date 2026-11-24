@@ -1,0 +1,29 @@
+name: Set up onetool
+description: Node 24 with the npm cache, a git identity for the tests' throwaway checkouts, and npm ci.
+
+inputs:
+  install:
+    description: Run npm ci. The house rules job and the mutants job need no installed packages.
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        # No cache where nothing is installed: an empty one saved under the same key would be a poor hit.
+        cache: ${{ inputs.install == 'true' && 'npm' || '' }}
+
+    # The engine's tests make throwaway git checkouts and commit in them.
+    - name: Git identity for test checkouts
+      shell: bash
+      run: |
+        git config --global user.name "onetool CI"
+        git config --global user.email "ci@users.noreply.github.com"
+        git config --global init.defaultBranch main
+
+    - name: Install
+      if: inputs.install == 'true'
+      shell: bash
+      run: npm ci
