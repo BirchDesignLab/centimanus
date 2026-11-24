@@ -168,40 +168,32 @@ test('a process the engine ends is ended and says so', async () => {
 
 // ---------- giving up on a process ----------
 const ORPHAN = path.join(import.meta.dirname, 'fixtures', 'orphan.mjs')
-const gone = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return false
-  } catch {
-    return true
-  }
-}
 
 // Watches an orphan: its grandchild's id as soon as it is printed, kept apart from the result; a
-// promise that settles once the orphan itself has exited and the engine has had time to hear it;
+// promise that settles once the orphan itself has exited and the engine has heard it (no guess at
+// how long hearing takes: under load it can be long after the system says the process is gone);
 // and one that settles once the pipes the grandchild holds have closed.
-function watchOrphan(): { opts: Pick<ProcOptions, 'onStart' | 'onStdout' | 'onClose'>; grandchild: () => number; exited: Promise<void>; closed: Promise<void> } {
-  let pid = 0
+function watchOrphan(): { opts: Pick<ProcOptions, 'onStdout' | 'onExit' | 'onClose'>; grandchild: () => number; exited: Promise<void>; closed: Promise<void> } {
   let head = ''
   let g = 0
+  let heard = false
   let exited!: () => void
   let closed!: () => void
   const p = new Promise<void>((done) => (exited = done))
   const c = new Promise<void>((done) => (closed = done))
   return {
     opts: {
-      onStart: (x) => (pid = x),
       onStdout: (d) => {
         if (g) return
         head += d
         const m = /grandchild (\d+)\n/.exec(head)
         if (!m) return
         g = Number(m[1])
-        const t = setInterval(() => {
-          if (!pid || !gone(pid)) return
-          clearInterval(t)
-          setTimeout(exited, 100)
-        }, 20)
+        if (heard) exited()
+      },
+      onExit: () => {
+        heard = true
+        if (g) exited()
       },
       onClose: () => closed(),
     },
