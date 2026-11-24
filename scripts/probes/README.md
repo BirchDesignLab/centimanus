@@ -201,3 +201,28 @@ Slice 0 of `docs/plans/2026-11-24-engine.md`: the reads that start no vendor's C
 - **The kit against the lessons, by search and not by a full read.** The task script gives each reviewing and checking seat a scratch folder by label and tells it to write nowhere else; the implementer's prompt names no scratch folder. Nothing checks which files a commit added. The clean tree is checked by the implementer itself, which costs an agent; the args builder only warns. A wave refuses a relative task-script path before anything runs. The checker's results are `verified` (the check ran), `failed` or `needsJudgment`, each with the command as evidence. The history of the earlier build was not read.
 
 Not done here: the three probes that start a vendor's CLI (the launch as it will be made, ending the engine under a running seat, resuming a finished seat).
+
+## The engine plan's three paid probes, 11-24-26
+
+Slice 0, probes 1, 5 and 6. Seats: Claude on Haiku with no effort level, Codex on `gpt-6-luna` at low. Seven short Claude calls and five short Codex calls in all. Raw output under `sandbox/engine-plan/`.
+
+**`engine-launch.mjs`: the launch as it will be made.** The spike's two-agent example, inbox up, then the inbox's journal read for what the seats sent.
+
+- Both seats ran on the machine's own logins with no shell and the cleaned environment: 12 s, both right. Claude lean: 9,273 tokens of cache write, $0.0023 at list price. Codex: 17,370 input of which 16,896 cached; no price reported.
+- **A lean Claude seat sends the inbox nothing.** 0 events from either seat. `--setting-sources project` does leave out the user-scope hooks.
+- **Control, `--default-context`:** the Claude seat sent `UserPromptSubmit`, `PostToolBatch` twice, `Stop` and `SessionEnd`, under the session id the engine itself chose for it. So the id is known before the seat starts. It also carried 122,513 tokens of cache write against 9,273, and cost $0.0248: about eleven times the lean seat.
+- **A Codex seat sends the inbox nothing either way.** No hook path exists for it.
+
+**`engine-orphans.mjs`: does a seat outlive its engine?** One Haiku seat told to run `sleep 150`, then the engine process ended alone.
+
+- With the seat at work the tree under the engine was `claude.exe`, under it `bash.exe`, `bash.exe` and a `conhost.exe`.
+- **The seat died with its engine; its command did not.** Four seconds after the engine was ended, `claude.exe` was gone and both `bash.exe` and their `conhost.exe` were still running: 3 of 6.
+- **A tree kill on the seat's id cannot reach them,** because the seat is no longer there to walk from. They were ended one id at a time, from the list taken while the seat was alive. Windows keeps a dead parent's id on its children, so they can also be found as processes whose parent id is the seat's.
+- The probe watched for a process named `sleep` and never saw one: the command ran inside `bash.exe`. It waited its full 90 s and then went on; the tree it printed is the tree with the command running.
+
+**`engine-resume.mjs`: a finished seat, resumed.** The two finished seats from the launch probe, through the spike's own seats.
+
+- **Both resume and remember.** Each gave back the number from its earlier turn, under the same session id. Claude 2 s, Codex 4 s.
+- **Two resumes at once: Codex refuses the second, Claude takes both.** Codex: "thread-store conflict: thread ... already has an active writer", exit 1, in under a second, and the other went through. Claude ran both to the end under the one id, with no refusal and no warning. What the session's transcript holds afterwards was not looked at.
+
+After all of it Codex's weekly figure still read 78 percent.
