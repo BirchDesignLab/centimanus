@@ -20,6 +20,12 @@ import type { Repo } from './helpers.ts'
 
 // How a run ends when something goes wrong after it took its checkout, and what it leaves.
 
+// A bound against a hang, not a measure of speed: each test makes a git repo and a pipe first,
+// which takes about a second here, several on a loaded machine (one took 7.9 s in a full run) and
+// about four times as long on GitHub's runner. Tests that start processes in checkout.test.ts
+// use the same bound.
+const BOUND_MS = 30_000
+
 const read = (dir: string): Line[] => readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
 const types = (dir: string): string[] => read(dir).map((l) => l.type)
 
@@ -282,7 +288,7 @@ test('a seat the engine could not end keeps the checkout held, and clear lists i
   await after.letGo()
 })
 
-test('a lock file lost while a seat the engine could not end may still be running: a record stays in the checkout, and the next take is refused until clear --release', { timeout: 10_000 }, async () => {
+test('a lock file lost while a seat the engine could not end may still be running: a record stays in the checkout, and the next take is refused until clear --release', { timeout: BOUND_MS }, async () => {
   const r = repo()
   const got = await guarded(r, 'two-calls.js', (_req, nth) => {
     if (nth === 1) fs.rmSync(lockFile(r.data, r.dir))
@@ -432,7 +438,7 @@ const other = (r: Repo): Lock => ({ runId: 'en_B', repo: r.dir, runDir: r.runDir
 // only by hand.
 const replaceByHand = (r: Repo): void => fs.writeFileSync(lockFile(r.data, r.dir), JSON.stringify(other(r), null, 2))
 
-test('a run whose lock file was deleted by hand stops: no new call, and it ends interrupted saying why, putting nothing back', { timeout: 5000 }, async () => {
+test('a run whose lock file was deleted by hand stops: no new call, and it ends interrupted saying why, putting nothing back', { timeout: BOUND_MS }, async () => {
   const r = repo()
   const got = await guarded(r, 'two-calls.js', (_req, nth) => {
     if (nth === 1) fs.rmSync(lockFile(r.data, r.dir))
@@ -447,7 +453,7 @@ test('a run whose lock file was deleted by hand stops: no new call, and it ends 
   assert.equal(readLock(lockFile(r.data, r.dir)), null, 'the lock was not put back')
 })
 
-test("a run whose lock file was replaced by hand stops, and leaves the other run's lock untouched", { timeout: 5000 }, async () => {
+test("a run whose lock file was replaced by hand stops, and leaves the other run's lock untouched", { timeout: BOUND_MS }, async () => {
   const r = repo()
   const got = await guarded(r, 'two-calls.js', (_req, nth) => {
     if (nth === 1) replaceByHand(r)
@@ -459,7 +465,7 @@ test("a run whose lock file was replaced by hand stops, and leaves the other run
   assert.equal((readLock(lockFile(r.data, r.dir)) as Lock).runId, 'en_B', "the other run's lock is still there")
 })
 
-test('a run whose lock was lost ends the seats it started, within the bounded wait', { timeout: 5000 }, async () => {
+test('a run whose lock was lost ends the seats it started, within the bounded wait', { timeout: BOUND_MS }, async () => {
   const r = repo()
   const got = await guarded(r, 'two-calls.js', (_req, nth) => {
     if (nth === 1) replaceByHand(r)
@@ -472,7 +478,7 @@ test('a run whose lock was lost ends the seats it started, within the bounded wa
   assert.equal((readLock(lockFile(r.data, r.dir)) as Lock).runId, 'en_B')
 })
 
-test('a lost checkout keeps its reason in the run\'s end, though the developer began ending the run first', { timeout: 5000 }, async () => {
+test('a lost checkout keeps its reason in the run\'s end, though the developer began ending the run first', { timeout: BOUND_MS }, async () => {
   const r = repo()
   const stopper = new AbortController()
   // A seat that takes a while to end. While it ends, its lock file is replaced by hand.
@@ -513,7 +519,7 @@ function failing(type: string): () => void {
   }
 }
 
-test('a reservation that cannot be written ends the run as broke: the script is handed nothing, nothing starts, the checkout is given back', { timeout: 5000 }, async () => {
+test('a reservation that cannot be written ends the run as broke: the script is handed nothing, nothing starts, the checkout is given back', { timeout: BOUND_MS }, async () => {
   const r = repo()
   const restore = failing('agent_reserved')
   let got: Awaited<ReturnType<typeof guarded>>
@@ -533,7 +539,7 @@ test('a reservation that cannot be written ends the run as broke: the script is 
   assert.equal(findLock(r.data, 'en_l1'), null)
 })
 
-test('a reservation that cannot be written inside parallel is not made a null for the branch', { timeout: 5000 }, async () => {
+test('a reservation that cannot be written inside parallel is not made a null for the branch', { timeout: BOUND_MS }, async () => {
   const r = repo()
   const restore = failing('agent_reserved')
   let got: Awaited<ReturnType<typeof guarded>>
@@ -549,7 +555,7 @@ test('a reservation that cannot be written inside parallel is not made a null fo
   assert.equal(findLock(r.data, 'en_l1'), null)
 })
 
-test("a process's start that cannot be written ends the run as broke, from inside the process's own callback", { timeout: 10_000 }, async () => {
+test("a process's start that cannot be written ends the run as broke, from inside the process's own callback", { timeout: BOUND_MS }, async () => {
   const r = repo()
   const restore = failing('agent_start')
   let end: Awaited<ReturnType<typeof run>>
@@ -571,7 +577,7 @@ test("a process's start that cannot be written ends the run as broke, from insid
 })
 
 // ---------- the cap with a slot held ----------
-test('a cap met while the one slot is held by a seat given up on: the run ends capped, with the checkout held', { timeout: 5000 }, async () => {
+test('a cap met while the one slot is held by a seat given up on: the run ends capped, with the checkout held', { timeout: BOUND_MS }, async () => {
   const r = repo()
   const got = await guarded(r, 'two-calls.js', (_req, nth) => (nth === 1 ? { unendable: true, afterMs: 5 } : { output: 'ok' }), { cap: 1, maxAtOnce: 1 })
   assert.deepEqual(got.end, { how: 'capped' })
@@ -633,7 +639,7 @@ for (const [which, inArray, where] of NESTED) {
 }
 
 // ---------- the checkout cannot be given back ----------
-test('a checkout that cannot be given back at the end is said, on the console and in the journal before its end, and left for clear', { timeout: 10_000 }, async () => {
+test('a checkout that cannot be given back at the end is said, on the console and in the journal before its end, and left for clear', { timeout: BOUND_MS }, async () => {
   const r = repo()
   const file = lockFile(r.data, r.dir)
   // Removing the lock fails, as a disk that says no would, for as long as the run lasts.
