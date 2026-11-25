@@ -1,0 +1,52 @@
+{
+  "about": "The sensitive paths: where review goes deep and every fix is proved by a test that failed first. House rules read this file. A pull request that changes a file of an area changes one of that area's proof tests too, or its body says why in a line \"No proof test for S<n>: <reason>\". Every file under `watched` is in an area or under `notSensitive`, so a new file is placed when it is added. Outside the areas a finding needs a scenario that bites in normal use at about six runs at once.",
+  "areas": [
+    {
+      "id": "S1",
+      "title": "Money",
+      "why": "A wrong ask spends without consent; a preflight that passes what the kit then refuses throws paid calls away; the cap and reserve-before-start bound the spend.",
+      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/room.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts"],
+      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts"]
+    },
+    {
+      "id": "S2",
+      "title": "Where runs and agents write",
+      "why": "A run must not write outside the worked checkout, through a link, a junction or a subfolder; and a run's scratch is evidence another run must not share or remove.",
+      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/main.ts"],
+      "proofs": ["engine/test/runfolder.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts"]
+    },
+    {
+      "id": "S3",
+      "title": "The hook address and the server's loop",
+      "why": "Hooks are installed at user scope: a slow or hung inbox delays every hook in every session on the machine, and a bad settings write breaks every session.",
+      "files": ["server/src/http.ts", "server/src/store.ts", "server/src/engine-runs.ts", "server/src/tail.ts", "server/src/desktop.ts", "server/src/main.ts", "scripts/hooks.mjs"],
+      "proofs": ["server/test/http.test.ts", "server/test/http-engine.test.ts", "server/test/tail.test.ts", "server/test/desktop.test.ts", "server/test/gather.test.ts"]
+    },
+    {
+      "id": "S4",
+      "title": "A run's record",
+      "why": "A record lost hides a paid call; one pinned on the wrong run sends the developer to the wrong process; a misread outcome makes the controller act wrongly. The area that kept finding real bugs.",
+      "files": ["engine/src/journal.ts", "engine/src/runtime.ts", "engine/src/checkout.ts", "engine/src/reader.ts", "engine/src/post.ts", "server/src/engine.ts", "server/src/engine-runs.ts", "server/src/store.ts"],
+      "proofs": ["engine/test/checkout.test.ts", "engine/test/journal.test.ts", "engine/test/lifecycle.test.ts", "engine/test/runfolder.test.ts", "engine/test/reader.test.ts", "engine/test/guarded.test.ts", "server/test/engine.test.ts", "server/test/http-engine.test.ts", "server/test/reduce-engine.test.ts", "server/test/view-engine.test.ts"]
+    },
+    {
+      "id": "S5",
+      "title": "Hangs, and flakes that block every pull request",
+      "why": "A hung run holds its checkout; a flaky test or a hung check blocks every pull request, and six runs make six times the pull requests.",
+      "files": ["engine/src/seats/proc.ts", "engine/src/strays.ts", "engine/src/checkout.ts", ".github/workflows/ci.yml", ".github/actions/**", "scripts/ci/check.mjs", "scripts/test-short-temp.mjs"],
+      "proofs": ["engine/test/seats.test.ts", "engine/test/checkout.test.ts", "scripts/ci/check.test.mjs", "scripts/ci/workflow.test.mjs"]
+    }
+  ],
+  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**"],
+  "notSensitive": [
+    "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts",
+    "server/src/reduce.ts",
+    "engine/src/load.ts", "engine/src/seats/fake.ts", "engine/src/seats/types.ts",
+    "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
+  ],
+  "notes": {
+    "server/src/reduce.ts": "Held by its mutants (npm run mutants), not by review depth.",
+    "server/src/run.ts": "The run picture and the books: wrong is visible on sight and costs nothing.",
+    "scripts/ci/rules.mjs": "House rules: a wrong rule fails loudly."
+  }
+}

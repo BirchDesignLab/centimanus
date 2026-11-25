@@ -1,15 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { codexEffort } from './effort.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
 import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
-const EFFORT: Record<string, string> = { max: 'xhigh' }
-
 export function codexArgs(req: SeatRequest, last: string, schemaFile: string | null): string[] {
   const args = ['exec']
   if (req.model) args.push('-m', req.model)
-  if (req.effort) args.push('-c', `model_reasoning_effort="${EFFORT[req.effort] ?? req.effort}"`)
+  const effort = codexEffort(req.effort)
+  if (effort) args.push('-c', `model_reasoning_effort="${effort}"`)
   args.push('--sandbox', req.writable ? 'workspace-write' : 'read-only', '-C', req.cwd, '--color', 'never', '--skip-git-repo-check')
   for (const d of req.extraDirs) args.push('--add-dir', d)
   args.push('--json')

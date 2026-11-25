@@ -107,6 +107,10 @@ jobs:
     name: House rules
     runs-on: windows-latest
     timeout-minutes: 5
+    # The pull request body is data for the rules (the "No proof test for S<n>" line). It goes in
+    # an env var, never into the script text.
+    env:
+      PR_BODY: ${{ github.event.pull_request.body }}
     steps:
       - uses: actions/checkout@v7
         with:

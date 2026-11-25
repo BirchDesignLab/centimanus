@@ -5,13 +5,16 @@
 //
 // The roles follow kit 0.2.1, read in .claude/sdd-kit: sdd-task's presets, common roles, layers
 // and escalation ladder; branch-review's presets, slices and fast path; sdd-wave's head check and
-// the arguments it hands each task. A change to those in the kit is a change here.
+// the arguments it hands each task. A change to those in the kit is a change here, and a script
+// of another kit version is not described: its roles are said to be not known.
 
 import fs from 'node:fs'
 import path from 'node:path'
 
 export const KIT_SCRIPTS = ['sdd-task', 'sdd-wave', 'branch-review']
 export const MANIFEST = 'sdd-kit.json'
+// The kit versions whose roles are written below.
+export const KIT_VERSIONS = ['0.2.1']
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const obj = (v: unknown): Record<string, unknown> => (isObj(v) ? v : {})
@@ -84,6 +87,26 @@ export function kitName(script: string): string | null {
   return kit && str(kit.dir) && same(kit.dir, dir) ? name : null
 }
 
+// Whether the roles written here describe a script: they do for a kit version in KIT_VERSIONS,
+// read from the script's own stamp and its folder's manifest, and for no other, nor for a script
+// with no version, or whose stamp and manifest name two.
+export function rolesKnown(script: string): { ok: true } | { ok: false; why: string } {
+  const file = real(script)
+  const seen = new Set<string>()
+  const k = stampedKit(file)
+  if (k && str(k.version)) seen.add(k.version)
+  try {
+    const v = obj(JSON.parse(fs.readFileSync(path.join(path.dirname(file), MANIFEST), 'utf8'))).version
+    if (str(v)) seen.add(v)
+  } catch {
+    // No manifest, or none that can be read: the stamp alone says.
+  }
+  if (seen.size === 0) return { ok: false, why: `no kit version is stamped in it or listed beside it (${file})` }
+  if (seen.size > 1) return { ok: false, why: `its stamp and its manifest name different kit versions (${[...seen].join(', ')})` }
+  const v = [...seen][0] as string
+  return KIT_VERSIONS.includes(v) ? { ok: true } : { ok: false, why: `it is kit ${v}, and the roles known here are those of kit ${KIT_VERSIONS.join(', ')}` }
+}
+
 // The task script a wave runs for each task: its own sddTaskPath, else the one in the kit it was
 // stamped from. Null when neither names one. `relative`: sddTaskPath was given and is not
 // absolute, which the kit refuses before anything runs.
@@ -99,8 +122,9 @@ export function waveTaskScript(wave: string, args: unknown): { path: string | nu
 export type Tier = { model?: string; effort?: string }
 // One role, the labels it is called under, and the model and effort the kit hands agent() for it.
 export type Dispatch = { role: string; labels: string[] } & Tier
-// The roles of one workflow, or of each part of a wave: `who` names the part.
-export type Dispatched = Array<{ who: string; roles: Dispatch[] }>
+// The roles of one workflow, or of each part of a wave: `who` names the part. `unknown`: why the
+// part's roles are not known; `roles` is then empty and nothing is said of its seats or costs.
+export type Dispatched = Array<{ who: string; roles: Dispatch[]; unknown?: string }>
 
 type Roles = Record<string, Tier>
 
@@ -255,22 +279,41 @@ export function waveChildArgs(args: unknown, task: unknown): Record<string, unkn
   return out
 }
 
+// The task script a wave will run, when its roles are known: the sdd-task of an installed kit, of
+// a kit version the roles here describe. Otherwise why not.
+function knownChild(child: { path: string | null; relative: boolean }): { script: string } | { why: string } {
+  if (child.relative) return { why: "the args' sddTaskPath is relative, which the kit refuses before anything runs" }
+  if (!child.path) return { why: 'no task script is named: the args have no sddTaskPath and the wave carries no kit stamp' }
+  if (kitName(child.path) !== 'sdd-task') return { why: `the wave's task script ${child.path} is not the sdd-task of an installed kit, so the calls it makes, and what they cost, are not known` }
+  const known = rolesKnown(child.path)
+  return known.ok ? { script: child.path } : { why: `the wave's task script ${child.path}: ${known.why}` }
+}
+
 // What a kit workflow will dispatch, by name, from its script's stamp and its args. Null for a
-// script that is not one of the kit's.
+// script that is not one of the kit's. A part whose roles are not known says so and lists none.
 export function kitDispatch(name: string | null, script: string, args: unknown): Dispatched | null {
+  if (name === null || !KIT_SCRIPTS.includes(name)) return null
+  const own = rolesKnown(script)
+  if (!own.ok) return [{ who: name, roles: [], unknown: own.why }]
   if (name === 'sdd-task') return [{ who: 'sdd-task', roles: taskDispatch(profileOf(script, args), args) }]
   if (name === 'branch-review') return [{ who: 'branch-review', roles: reviewDispatch(profileOf(script, args), args) }]
-  if (name !== 'sdd-wave') return null
   const a = obj(args)
   const tasks = Array.isArray(a.tasks) ? a.tasks.map(obj) : []
+  const out: Dispatched = []
+  // The wave reads git after each task but the last: the last one's head is carried into no later task.
   const head = roleOf({ model: 'haiku', ...obj(rolesIn(a.roles).verifyHead) })
-  const out: Dispatched = [{ who: 'the wave', roles: [{ role: 'verifyHead', labels: tasks.map((t) => `verify-head-t${String(t.task)}`), ...head }] }]
-  const child = waveTaskScript(script, args).path
+  const between = tasks.slice(0, -1)
+  if (between.length) out.push({ who: 'the wave', roles: [{ role: 'verifyHead', labels: between.map((t) => `verify-head-t${String(t.task)}`), ...head }] })
+  const child = knownChild(waveTaskScript(script, args))
+  if (!('script' in child)) {
+    out.push({ who: `${tasks.length === 1 ? 'task' : 'tasks'} ${tasks.map((t) => String(t.task)).join(', ')} (task script not known)`, roles: [], unknown: child.why })
+    return out
+  }
   // Tasks whose roles come out the same are shown once.
   const groups = new Map<string, { tasks: string[]; roles: Dispatch[] }>()
   for (const t of tasks) {
     const ca = waveChildArgs(args, t)
-    const roles = taskDispatch(kitMerge(child ? stampedProfile(child) : null, ca.profile), ca)
+    const roles = taskDispatch(kitMerge(stampedProfile(child.script), ca.profile), ca)
     const key = JSON.stringify(roles)
     const g = groups.get(key) ?? { tasks: [], roles }
     g.tasks.push(String(t.task))

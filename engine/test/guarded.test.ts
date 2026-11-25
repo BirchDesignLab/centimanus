@@ -370,7 +370,10 @@ test('with no inbox listening the post is lost and nothing breaks', async () => 
   await new Promise((done) => setTimeout(done, 100))
 })
 
-test('posts are spaced: the first at once, a burst as one more, the last when asked', async () => {
+// The clock is the test's own: under load, real time can pass the gap between two calls the test
+// makes back to back, and a burst would then look like two posts.
+test('posts are spaced: the first at once, a burst as one more, the last when asked', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
   let n = 0
   const s = spaced(() => (n += 1), 40)
   s.soon()
@@ -379,16 +382,20 @@ test('posts are spaced: the first at once, a burst as one more, the last when as
   s.soon()
   s.soon()
   assert.equal(n, 1)
-  await new Promise((done) => setTimeout(done, 80))
-  assert.equal(n, 2)
+  t.mock.timers.tick(39)
+  assert.equal(n, 1, 'nothing more inside the gap')
+  t.mock.timers.tick(1)
+  assert.equal(n, 2, 'the burst goes as one post when the gap ends')
+  t.mock.timers.tick(40)
   // The gap has passed, so the next goes at once; one asked for inside the gap waits...
   s.soon()
   assert.equal(n, 3)
+  t.mock.timers.tick(10)
   s.soon()
   assert.equal(n, 3)
   // ...unless a post is made now, which takes its place.
   s.now()
   assert.equal(n, 4)
-  await new Promise((done) => setTimeout(done, 80))
+  t.mock.timers.tick(200)
   assert.equal(n, 4, 'a post made now leaves none waiting')
 })

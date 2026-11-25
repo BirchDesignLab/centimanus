@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addedLines, dependencyBreaks, emDashBreaks, importBreaks, lockBreaks, tokenize } from './rules.mjs'
+import { addedLines, dependencyBreaks, emDashBreaks, importBreaks, lockBreaks, sensitiveBreaks, tokenize } from './rules.mjs'
 
 const DASH = String.fromCodePoint(0x2014)
 
@@ -113,3 +113,96 @@ test('code after a string, a template or a regex is still read as code', () => {
   assert.deepEqual(importBreaks('server/src/x.ts', src).map((b) => b.line), [2, 3])
 })
 
+
+// The sensitive paths. sensitiveBreaks(text, input) is pure: the JSON as text, the file lists and
+// the pull request body in, breaks out.
+const AREAS = JSON.stringify({
+  areas: [
+    { id: 'S1', title: 'Money', files: ['engine/src/kit.ts', 'engine/src/seats/*.ts'], proofs: ['engine/test/kit.test.ts'] },
+    { id: 'S2', title: 'Where runs write', files: ['engine/src/paths.ts'], proofs: ['engine/test/runfolder.test.ts'] },
+  ],
+  watched: ['engine/src/**'],
+  notSensitive: ['engine/src/load.ts'],
+})
+const TRACKED = ['engine/src/kit.ts', 'engine/src/paths.ts', 'engine/src/load.ts', 'engine/src/seats/room.ts', 'engine/test/kit.test.ts', 'engine/test/runfolder.test.ts']
+const input = (over = {}) => ({ all: false, tracked: TRACKED, added: [], changed: [], body: '', ...over })
+const sens = (over, text = AREAS) => sensitiveBreaks(text, input(over))
+
+test('a new watched file in no area is a break; placed in an area or notSensitive it passes', () => {
+  const found = sens({ added: ['engine/src/new.ts'], tracked: [...TRACKED, 'engine/src/new.ts'] })
+  assert.equal(found.length, 1)
+  assert.equal(found[0]?.rule, 'sensitive-paths')
+  assert.equal(found[0]?.message, 'engine/src/new.ts is in no area of scripts/ci/sensitive.json: add it to an area or to notSensitive')
+  assert.deepEqual(sens({ added: ['engine/src/seats/room.ts'] }).filter((b) => /no area/.test(b.message)), [])
+  assert.deepEqual(sens({ added: ['engine/src/load.ts'] }), [])
+  assert.deepEqual(sens({ added: ['README.md'] }), [])
+})
+
+test('in base mode only an added file is placed; an old unplaced file is left alone, and --all checks every file', () => {
+  const tracked = [...TRACKED, 'engine/src/old.ts']
+  assert.deepEqual(sens({ tracked }), [])
+  const found = sens({ all: true, tracked })
+  assert.equal(found.length, 1)
+  assert.match(found[0]?.message ?? '', /^engine\/src\/old\.ts is in no area/)
+})
+
+test('a glob that matches no tracked file is a break, in every list and in both modes', () => {
+  for (const all of [false, true]) {
+    const text = JSON.stringify({ ...JSON.parse(AREAS), notSensitive: ['engine/src/load.ts', 'engine/src/gone.ts'] })
+    const found = sens({ all }, text)
+    assert.equal(found.length, 1)
+    assert.match(found[0]?.message ?? '', /engine\/src\/gone\.ts/)
+  }
+  const area = JSON.parse(AREAS)
+  area.areas[0].proofs.push('engine/test/nope.test.ts')
+  area.areas[1].files.push('engine/src/missing/**')
+  const found = sens({}, JSON.stringify(area))
+  assert.equal(found.length, 2)
+  assert.ok(found.some((b) => /nope\.test\.ts/.test(b.message)) && found.some((b) => /missing/.test(b.message)))
+})
+
+test('an area file changed with no proof test is a break naming the area, its files, the proofs and the exemption line', () => {
+  const found = sens({ changed: ['engine/src/paths.ts'] })
+  assert.equal(found.length, 1)
+  const m = found[0]?.message ?? ''
+  assert.match(m, /S2/)
+  assert.match(m, /Where runs write/)
+  assert.match(m, /engine\/src\/paths\.ts/)
+  assert.match(m, /engine\/test\/runfolder\.test\.ts/)
+  assert.match(m, /No proof test for S2: <reason>/)
+})
+
+test('a changed proof test, or the body line for that area, lets the change pass', () => {
+  assert.deepEqual(sens({ changed: ['engine/src/paths.ts', 'engine/test/runfolder.test.ts'] }), [])
+  assert.deepEqual(sens({ changed: ['engine/src/paths.ts'], body: 'Why\n\nNo proof test for S2: a rename, nothing moves\n' }), [])
+  assert.deepEqual(sens({ changed: ['engine/src/paths.ts'], body: 'x\r\n  no proof test for s2 :why not\r\n' }), [])
+})
+
+test('the body line for another area, or one with no reason, does not excuse', () => {
+  assert.equal(sens({ changed: ['engine/src/paths.ts'], body: 'No proof test for S1: wrong area' }).length, 1)
+  assert.equal(sens({ changed: ['engine/src/paths.ts'], body: 'No proof test for S2:' }).length, 1)
+  assert.equal(sens({ changed: ['engine/src/paths.ts'], body: 'we said No proof test for S2: inside a sentence' }).length, 1)
+})
+
+test('a file in two areas needs a proof for each; one proof can answer both', () => {
+  const found = sens({ changed: ['engine/src/kit.ts', 'engine/src/paths.ts', 'engine/test/kit.test.ts'] })
+  assert.equal(found.length, 1)
+  assert.match(found[0]?.message ?? '', /S2/)
+})
+
+test('changing sensitive.json alone touches no area; a change to no area file asks for no proof', () => {
+  assert.deepEqual(sens({ changed: ['scripts/ci/sensitive.json', 'engine/src/load.ts', 'README.md'] }), [])
+})
+
+test('proofs are not asked for with --all', () => {
+  assert.deepEqual(sens({ all: true, changed: ['engine/src/paths.ts'] }), [])
+})
+
+test('a malformed or misshapen sensitive.json is one break, not a crash', () => {
+  for (const text of ['{ not json', '[]', '{"areas":[{"id":"S1"}],"watched":[],"notSensitive":[]}', '{"areas":[],"watched":"engine/src/**","notSensitive":[]}', null]) {
+    const found = sens({ added: ['engine/src/new.ts'], changed: ['engine/src/paths.ts'] }, text)
+    assert.equal(found.length, 1, String(text))
+    assert.equal(found[0]?.file, 'scripts/ci/sensitive.json')
+    assert.match(found[0]?.message ?? '', /sensitive\.json/)
+  }
+})
