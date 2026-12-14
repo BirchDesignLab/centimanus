@@ -484,3 +484,22 @@ test("a session's runs and one run are served, refused where they should be, and
     fs.rmSync(folder, { recursive: true, force: true })
   }
 })
+
+// The layout is git's own (gitrepository-layout): a linked worktree's `.git` is a file naming
+// <main>/.git/worktrees/<name>.
+test('a session in a worktree beside its main checkout is served under the repository, and the hook is still answered at once', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-wt-')))
+  const main = path.join(root, 'lab')
+  const lane = path.join(root, 'lab-pages-a')
+  fs.mkdirSync(path.join(main, '.git', 'worktrees', 'lab-pages-a'), { recursive: true })
+  fs.mkdirSync(lane)
+  fs.writeFileSync(path.join(lane, '.git'), `gitdir: ${path.join(main, '.git', 'worktrees', 'lab-pages-a')}\n`)
+  const id = 'wt-session-1'
+  const answered = await hook({ hook_event_name: 'UserPromptSubmit', session_id: id, cwd: lane, prompt: 'build the lane' })
+  assert.deepEqual([answered.status, answered.text], [200, ''])
+  const row = (await inbox()).rows.find((r) => r.id === id)
+  assert.deepEqual([row?.project, row?.branch], ['lab', 'lab-pages-a'])
+  // A folder with nothing to read keeps its own name.
+  await hook({ hook_event_name: 'UserPromptSubmit', session_id: 'wt-session-2', cwd: path.join(root, 'loose'), prompt: 'x' })
+  assert.equal((await inbox()).rows.find((r) => r.id === 'wt-session-2')?.project, 'loose')
+})

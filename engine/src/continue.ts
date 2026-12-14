@@ -34,6 +34,7 @@ export type Prior = {
   launch: Record<string, unknown> | null // null for a run made before launches were kept
   result: unknown
   results: Map<string, unknown> // what each call that came back well returned, by key
+  failed: number // calls whose last attempt failed: a run with the same args makes those again
 }
 
 const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
@@ -64,9 +65,13 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   if (!end) return { refused: `run ${runId} has no end: it is running, or it died. See it with "npm run engine -- clear ${runId}"` }
   if (end.how === 'precondition' || !lines.some((l) => l.type === 'preflight_ok')) return { refused: `run ${runId} stopped at precondition and never began: mend what it named and start it again with run` }
   const results = new Map<string, unknown>()
+  const bad = new Set<string>()
   for (const l of lines) {
     if (typeof l.key !== 'string') continue
-    if ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed') results.set(l.key, l.output)
+    if ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed') {
+      results.set(l.key, l.output)
+      bad.delete(l.key)
+    } else if (l.type === 'agent_end') bad.add(l.key)
   }
   const seatMap = obj(json(path.join(runDir, KEPT_SEATS)))
   return {
@@ -75,7 +80,7 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
     paid: lines.filter((l) => l.type === 'agent_reserved').length,
     how: String(end.how), next: typeof end.next === 'string' ? end.next : null, outcome: obj(end.outcome),
     args: json(path.join(runDir, KEPT_ARGS)), seatMap: seatMap as SeatMap | null, launch: obj(start.launch),
-    result: json(path.join(runDir, 'result.json')), results,
+    result: json(path.join(runDir, 'result.json')), results, failed: bad.size,
   }
 }
 
@@ -119,7 +124,8 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
   const at = p.outcome?.what === 'stopped' && typeof p.outcome.stopPoint === 'string' ? p.outcome.stopPoint : null
   if (!o.answers.length) {
     // Every call would be answered from the run before, and the script would stop where it did.
-    if (p.how === 'returned' && p.next === 'answer') return { refused: `run ${p.runId} stopped${at ? ` at ${at}` : ''} and waits for an answer: with the same args it would stop there again. Pass --answer "<text>", or the args with the answer in them as --args` }
+    // Not so when a call failed there: that one is made again, and the script may get past it.
+    if (p.how === 'returned' && p.next === 'answer' && p.failed === 0) return { refused: `run ${p.runId} stopped${at ? ` at ${at}` : ''} and waits for an answer: with the same args it would stop there again. Pass --answer "<text>", or the args with the answer in them as --args` }
     return { args: p.args, replay: true, says: ['the same args as the run before'] }
   }
   if (!a || !at) return { refused: `run ${p.runId} did not stop at a point an answer goes to` }

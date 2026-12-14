@@ -5,15 +5,15 @@
       "id": "S1",
       "title": "Money",
       "why": "A wrong ask spends without consent; a preflight that passes what the kit then refuses throws paid calls away; the cap and reserve-before-start bound the spend.",
-      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts"],
-      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts", "engine/src/wave.ts"],
+      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts"]
     },
     {
       "id": "S2",
       "title": "Where runs and agents write",
       "why": "A run must not write outside the worked checkout, through a link, a junction or a subfolder; and a run's scratch is evidence another run must not share or remove.",
-      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/main.ts"],
-      "proofs": ["engine/test/runfolder.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/main.ts", "engine/src/wave.ts"],
+      "proofs": ["engine/test/runfolder.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts", "engine/test/wave.test.ts"]
     },
     {
       "id": "S3",
@@ -39,13 +39,14 @@
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**"],
   "notSensitive": [
-    "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts",
+    "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
     "server/src/reduce.ts",
     "engine/src/load.ts", "engine/src/seats/fake.ts", "engine/src/seats/types.ts",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
   ],
   "notes": {
     "server/src/reduce.ts": "Held by its mutants (npm run mutants), not by review depth.",
+    "server/src/repo.ts": "Reads a folder's own .git entry, kept five minutes; anything unreadable is nothing known. Wrong is a wrong project name on a row.",
     "server/src/run.ts": "The run picture and the books: wrong is visible on sight and costs nothing.",
     "scripts/ci/rules.mjs": "House rules: a wrong rule fails loudly."
   }

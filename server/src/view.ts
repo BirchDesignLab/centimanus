@@ -37,6 +37,9 @@ export interface ViewContext {
   // The engine runs that a later run came after in the same checkout. buildInbox works it out
   // from the states.
   followed?: ReadonlySet<string>
+  // Which repository a folder is in, and which of its worktrees, supplied by the server (repo.ts).
+  // Absent, or null for a folder: nothing is known, and the folder's own name is the project.
+  repo?: (cwd: string) => { project: string; worktree: string | null } | null
 }
 
 const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'recent', 'quiet']
@@ -96,7 +99,9 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   else if (firstClass && c.now - s.lastEventAt < QUIET_WINDOW_MS) group = !snoozed && said > 0 && c.now - said < RECENT_WINDOW_MS ? 'recent' : 'quiet'
   else return null
 
-  const { project, branch } = projectOf(d?.cwd ?? s.cwd)
+  const at = d?.cwd ?? s.cwd
+  const known = at ? (c.repo?.(at) ?? null) : null
+  const { project, branch } = known ? { project: known.project, branch: known.worktree } : projectOf(at)
   const title = d?.title || s.title || (s.lastPrompt ? firstLine(s.lastPrompt, 64) : '') || `Session in ${project}`
   const shown = group === 'needs' || group === 'move' ? need : null
 

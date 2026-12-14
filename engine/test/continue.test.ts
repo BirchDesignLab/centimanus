@@ -74,6 +74,7 @@ test('a call that failed in the run before is made again', async () => {
   const r = repo()
   const first = await launch(r, ['a', 'b'], (req) => (req.label === 'b' ? { fail: 'broke' } : { output: 'ok' }))
   assert.equal(prior(r, first.id).results.size, 2, 'a and the call with no label')
+  assert.equal(prior(r, first.id).failed, 1)
   const second = await launch(r, ['a', 'b'], () => ({ output: 'new' }), on(r, first.id))
   assert.deepEqual(second.of('agent_replayed').map((l) => l.label), ['a'])
   assert.equal(second.seat.calls[0]?.label, 'b')
@@ -142,7 +143,7 @@ test('a run that is not registered, never began, or has no end is not gone on fr
 // ---------- the args the next run is given ----------
 const base: Prior = {
   runId: 'en_p', runDir: '/runs/en_p', script: '/kit/sdd-wave.js', scriptHash: null, cwd: '/repo', cap: 20, paid: 4, how: 'returned', next: 'answer', outcome: null,
-  args: null, seatMap: null, launch: null, result: null, results: new Map(),
+  args: null, seatMap: null, launch: null, result: null, results: new Map(), failed: 0,
 }
 const planned = (v: Plan | { refused: string }): Plan => {
   if ('refused' in v) throw new Error(v.refused)
@@ -177,6 +178,8 @@ test('an answer is refused where the kit would not take it: a fixer round, no st
   assert.match(refusal(planOf('sdd-wave', { ...base, next: 'nothing', args: {} }, { answers: [], head: null })), /is complete/)
   // A stop with no answer given: the same args would only stop there again, for nothing.
   assert.match(refusal(planOf('sdd-wave', { ...base, outcome: stop, args: {} }, { answers: [], head: null })), /stopped at implementer and waits for an answer/)
+  // Unless a call failed in it: that call is made again, so the same args may get past the stop.
+  assert.deepEqual(planned(planOf('sdd-wave', { ...base, outcome: stop, args: { wave: 'w' }, failed: 1 }, { answers: [], head: null })), { args: { wave: 'w' }, replay: true, says: ['the same args as the run before'] })
 })
 
 test('a wave that left a task parked goes on as a new wave of the tasks not done, from HEAD, with what it carried', () => {

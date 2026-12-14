@@ -5,6 +5,9 @@
 //                         [--permission-mode <mode>] [--default-context]
 //                         [--hold-max-min <n>]
 //   npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
+//   npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>]
+//                         [--budget <b>] [--carries <text|@file>] [--commit <mode>] [--kit <dir>]
+//                         [--retries <n>] [--then push|pr] [run's options]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
@@ -58,6 +61,19 @@
 //   done, from the checkout's HEAD, with the carried lines it returned: the parked task is the
 //   controller's to rule on, and nothing is replayed.
 //
+// wave
+//   One command for a wave of a plan's tasks in a repo or a worktree of one. The kit is installed
+//   there if it is not (from --kit or ONETOOL_KIT, the kit's own folder), the wave's args are built
+//   by the kit's own builder in sandbox/sdd/<plan>-<name> of the repo, and the wave is run as run
+//   would run it. It is paid like any run.
+//   --retries: when calls failed in it (a seat that broke, timed out or was refused), the run is
+//     gone on from by itself, this many times: only the failed calls are made again, so nothing is
+//     decided by it. One by default; 0 never. A stop that asks something is never gone on from
+//     without its answer: the questions and the command that answers them are printed.
+//   --then: what to do with a wave that came out complete, said now so nobody is asked later.
+//     push: its branch is pushed. pr: and a pull request is opened from its commits. Never a merge.
+//   It exits 0 when the wave is complete, 3 when it ended needing an answer or a ruling.
+//
 // seats
 //   Prints those maps for a launch and exits: for a kit script, every role the kit will dispatch,
 //   under each label, with the model and effort it resolves and the seat each map gives it. It
@@ -79,20 +95,21 @@ import path from 'node:path'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
 import { planOf, readPrior } from './continue.ts'
 import { hashOf } from './journal.ts'
-import { kitDispatch, kitName, stampedProfile } from './kit.ts'
+import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts'
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions } from './launch.ts'
 import { dataDir, git } from './paths.ts'
 import { pathsOf } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { run } from './runtime.ts'
-import type { SeatMap } from './runtime.ts'
+import type { RunEnd, SeatMap } from './runtime.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
 import { readCodexLimits } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
+import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
 
 // A run id sorts by when it was made.
 const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('hex')}`
@@ -103,7 +120,7 @@ const say = (line: string) => console.log(line)
 // relative repoDir is made absolute here, once. Nothing is written.
 // `kept`: the args and seat map of the run this one goes on from, used where the launch names none.
 type Kept = { args: unknown; seatMap: SeatMap | null }
-function launchOf(o: RunOptions, kept?: Kept) {
+async function launchOf(o: RunOptions, kept?: Kept) {
   const script = path.resolve(o.script as string)
   const argsFile = o.args ? path.resolve(o.args) : null
   const given: unknown = argsFile ? JSON.parse(fs.readFileSync(argsFile, 'utf8')) : kept ? kept.args : {}
@@ -111,12 +128,13 @@ function launchOf(o: RunOptions, kept?: Kept) {
   const file: SeatMap | null = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : kept?.seatMap ?? null
   const name = kitName(script)
   const seats = seatsFor(name, file, o.fallback, o.builds)
-  return { script, argsFile, args, cwd, ...seats, dispatched: kitDispatch(name, script, args) }
+  // What the kit says of itself, when it does; else what is written here of the versions known.
+  return { script, argsFile, args, cwd, ...seats, dispatched: (await declaredDispatch(name, script, args)) ?? kitDispatch(name, script, args) }
 }
 
-function seatsCommand(argv: string[]): number {
+async function seatsCommand(argv: string[]): Promise<number> {
   const o = parseRun(argv)
-  const l = launchOf(o)
+  const l = await launchOf(o)
   for (const line of describeSeats(l.map, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from: l.from, dispatched: l.dispatched })) say(line)
   return 0
 }
@@ -124,8 +142,32 @@ function seatsCommand(argv: string[]): number {
 // What a run that goes on from another is given beyond a launch's own.
 type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null; says: string[] }
 
-function runCommand(argv: string[]): Promise<number> {
-  return launch(parseRun(argv))
+// A run as it was launched and as it ended. `runId` is null when nothing was started.
+type Launched = { code: number; runId: string; end: RunEnd }
+
+async function runCommand(argv: string[]): Promise<number> {
+  return (await launch(parseRun(argv))).code
+}
+
+async function waveCommand(argv: string[]): Promise<number> {
+  if (!argv.length) throw new Error(WAVE_USAGE)
+  const w = parseWave(argv)
+  const script = ensureKit(w, say)
+  const argsFile = await buildWave(w, say)
+  let got = await launch(parseRun([script, '--args', argsFile, '--cwd', w.repo, ...w.rest]))
+  // Calls that failed are made again, and only those: the rest is answered from the run before.
+  for (let tries = 0; tries < w.retries; tries++) {
+    const p = readPrior(dataDir(), got.runId)
+    if ('refused' in p || p.failed === 0 || p.how === 'capped' || p.how === 'interrupted' || (p.how === 'returned' && p.next === 'nothing')) break
+    say('')
+    say(`${p.failed} call(s) failed in run ${got.runId}: going on from it, try ${tries + 1} of ${w.retries}`)
+    got = await goOn(got.runId, [], [])
+  }
+  const p = readPrior(dataDir(), got.runId)
+  const complete = !('refused' in p) && p.how === 'returned' && p.outcome?.what === 'complete'
+  if (!complete) return got.code === 0 ? 3 : got.code
+  if (w.then) afterWave(w.then, w.repo, say)
+  return 0
 }
 
 async function continueCommand(argv: string[]): Promise<number> {
@@ -146,6 +188,11 @@ async function continueCommand(argv: string[]): Promise<number> {
     else throw new Error(`unexpected argument ${a}`)
   }
   if (runId === null) throw new Error(USAGE)
+  return (await goOn(runId, answers, rest)).code
+}
+
+// Starts the run that goes on from another. `rest`: run's own options, named again.
+async function goOn(runId: string, answers: string[], rest: string[]): Promise<Launched> {
   if (rest.includes('--cwd')) throw new Error('continue works in the checkout of the run it follows: --cwd is not taken')
   const p = readPrior(dataDir(), runId)
   if ('refused' in p) throw new Error(p.refused)
@@ -180,8 +227,8 @@ async function continueCommand(argv: string[]): Promise<number> {
   return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says })
 }
 
-async function launch(o: RunOptions, follows?: Follows): Promise<number> {
-  const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = launchOf(o, follows?.kept)
+async function launch(o: RunOptions, follows?: Follows): Promise<Launched> {
+  const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = await launchOf(o, follows?.kept)
   const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
   const runId = newRunId()
   // Checked before anything is written to it or it is made, inside the run. The launch is kept
@@ -239,12 +286,17 @@ async function launch(o: RunOptions, follows?: Follows): Promise<number> {
   }
 
   say('')
+  // What it came to, and the command that goes on from it, read back from what the run left.
+  const now = (): string[] => {
+    const p = readPrior(dataDir(), runId)
+    return 'refused' in p ? [] : whatNow(p)
+  }
   if (end.how === 'returned') {
     // Returned is not passed: the journal's last line says what a reader made of it, if one knew it.
     say(`the script returned: ${(JSON.stringify(end.result) ?? 'undefined').slice(0, 400)}`)
     say(`full result: ${path.join(runDir, 'result.json')}`)
-    say(`to go on from it, if it stopped: npm run engine -- continue ${runId} [--answer "<text>"]`)
-    return 0
+    for (const line of now()) say(line)
+    return { code: 0, runId, end }
   }
   if (end.how === 'threw') console.error(`the script threw:\n${end.error}`)
   else if (end.how === 'unkept') console.error(`the script returned, but what it returned cannot be kept:\n${end.error}`)
@@ -252,7 +304,8 @@ async function launch(o: RunOptions, follows?: Follows): Promise<number> {
   else if (end.how === 'capped') console.error(`the run ended at its cap of ${o.cap} paid attempt(s)`)
   else if (end.how === 'interrupted') console.error(end.reason ? `the engine ended the run: ${end.reason}` : 'the run was ended')
   else console.error(`stopped at precondition:\n${end.reasons.map((r) => `- ${r}`).join('\n')}`)
-  return 1
+  for (const line of now()) say(line)
+  return { code: 1, runId, end }
 }
 
 async function clearCommand(argv: string[]): Promise<number> {
@@ -317,7 +370,8 @@ try {
   const [command, ...rest] = process.argv.slice(2)
   if (command === 'run') process.exitCode = await runCommand(rest)
   else if (command === 'continue') process.exitCode = await continueCommand(rest)
-  else if (command === 'seats') process.exitCode = seatsCommand(rest)
+  else if (command === 'wave') process.exitCode = await waveCommand(rest)
+  else if (command === 'seats') process.exitCode = await seatsCommand(rest)
   else if (command === 'clear') process.exitCode = await clearCommand(rest)
   else throw new Error(USAGE)
 } catch (e) {
