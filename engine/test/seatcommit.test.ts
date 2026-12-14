@@ -5,7 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { run } from '../src/runtime.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, headOf } from '../src/seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf } from '../src/seatcommit.ts'
 import type { Seat, SeatRequest, SeatResult } from '../src/seats/types.ts'
 import { fixture, tmp } from './helpers.ts'
 
@@ -135,6 +135,23 @@ test('in a linked worktree a Codex build call is told not to commit, and the eng
   const logged = lines.filter((l) => l.type === 'seat_commit')
   assert.equal(logged.length, 1)
   assert.deepEqual([logged[0]?.label, logged[0]?.ok, logged[0]?.files], ['implementer', true, ['built.txt']])
+})
+
+test('a task whose kit commit mode is none or controller is not committed for, and its prompt is the kit own: the kit decides who commits', async () => {
+  for (const commit of ['none', 'controller']) {
+    const { wt } = worktree()
+    const seat = leaver('codex', wt)
+    const before = headOf(wt)
+    const got = await runIn(wt, seat, { default: { seat: 'codex' } }, true, { commit })
+    assert.equal(got.end.how, 'returned', commit)
+    assert.equal(headOf(wt), before, commit)
+    assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /Engine note/, commit)
+    assert.equal(got.said.some((l) => /for the seat|no commit made/.test(l)), false, commit)
+  }
+  assert.equal(commitModeOf({}), 'implementer')
+  assert.equal(commitModeOf({ commit: 'implementer' }), 'implementer')
+  assert.equal(commitModeOf({ commit: 'bogus' }), 'implementer')
+  assert.equal(commitModeOf(null), 'implementer')
 })
 
 test('outside a linked worktree, or for a Claude seat, nothing is added to the prompt and nothing is committed for the seat', async () => {

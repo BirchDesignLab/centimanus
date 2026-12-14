@@ -153,6 +153,30 @@ test("the tare kit's releases whose role text was checked (kit-roles-diff probe)
   }
 })
 
+test('kit 1.7.0: the committer is dispatched for commit "controller" only, and only by a kit that has the modes', () => {
+  const roleOf = (version: string, args: unknown) => {
+    const kit = installKit({ budget: 'lean' }, '', version)
+    return (kitDispatch('sdd-task', path.join(kit, 'sdd-task.js'), args) ?? [])[0]?.roles.find((r) => r.role === 'committer')
+  }
+  assert.deepEqual(roleOf('1.7.0', { commit: 'controller' }), { role: 'committer', labels: ['committer'], model: 'sonnet', effort: 'low' })
+  assert.equal(roleOf('1.7.0', { commit: 'none' }), undefined)
+  assert.equal(roleOf('1.7.0', {}), undefined)
+  assert.equal(roleOf('1.7.0', { commit: 'controller', implemented: { head: 'a'.repeat(40) } }), undefined, 'the implementer is skipped, and the kit refuses the mode')
+  assert.equal(roleOf('1.6.4', { commit: 'controller' }), undefined, 'an older kit has no such mode')
+  // A wave hands each task its own mode, else the wave's.
+  const kit = installKit({ budget: 'lean' }, '', '1.7.0')
+  const d = kitDispatch('sdd-wave', path.join(kit, 'sdd-wave.js'), { commit: 'controller', tasks: [{ task: 1 }, { task: 2, commit: 'none' }] }) ?? []
+  const withCommitter = d.filter((p) => p.roles.some((r) => r.role === 'committer')).map((p) => p.who)
+  assert.deepEqual(withCommitter, ['task 1 (sdd-task)'])
+})
+
+test('a kit newer than the last one checked is said to be newer, with what to do, and its roles are not guessed', () => {
+  const kit = installKit({ budget: 'lean' }, '', '9.0.0')
+  const d = kitDispatch('sdd-task', path.join(kit, 'sdd-task.js'), {}) ?? []
+  assert.deepEqual(d[0]?.roles, [])
+  assert.match(String(d[0]?.unknown), /kit 9\.0\.0 is newer than the last one checked \(1\.7\.0\), so its roles may differ; run scripts\/probes\/kit-roles-diff\.mjs/)
+})
+
 test("a kit of a version the roles were not written for is described as not known, never guessed", () => {
   const kit = installKit({ budget: 'lean' }, '', '0.3.0')
   for (const name of ['sdd-task', 'sdd-wave', 'branch-review']) {

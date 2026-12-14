@@ -27,7 +27,8 @@ export { KIT_SCRIPTS, CODEX_MODEL }
 
 // Who takes the kit's seats (--builds). 'claude' is the default: Claude builds, Codex checks.
 // 'codex' sends the build and fix seats to Codex too. 'codex-only' puts every seat on Codex, the
-// kit's own gate, ruler and head checks included, so a run needs no Claude seat at all. The models
+// kit's own gate, ruler and head checks included, except the committer (Codex cannot commit in a
+// linked worktree), which stays Claude. The models
 // and efforts are in tiers.ts.
 export type Builds = 'claude' | 'codex' | 'codex-only'
 
@@ -38,7 +39,13 @@ function mapFor(builds: Builds): SeatMap {
   const build: SeatRule = builds === 'claude' ? CLAUDE_BUILD : CODEX_SEAT
   return {
     default: builds === 'codex-only' ? CODEX_SEAT : { seat: 'claude' },
-    rules: { ...Object.fromEntries(BUILD_LABELS.map((l) => [l, build])), ...Object.fromEntries(CHECK_LABELS.map((l) => [l, CODEX_SEAT])) },
+    rules: {
+      ...Object.fromEntries(BUILD_LABELS.map((l) => [l, build])),
+      ...Object.fromEntries(CHECK_LABELS.map((l) => [l, CODEX_SEAT])),
+      // Kit 1.7.0's committer, for a task whose implementer cannot write git (commit "controller"): a
+      // Codex seat cannot commit in a linked worktree either, so it is Claude, on the kit's own model.
+      ...(builds === 'codex-only' ? { committer: { seat: 'claude' } } : {}),
+    },
   }
 }
 

@@ -14,7 +14,7 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, headOf, worktreeNote } from './seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, worktreeNote } from './seatcommit.ts'
 import type { RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
 
@@ -603,7 +603,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
 
       // A Codex build seat in a linked worktree leaves its changes uncommitted, with its message in a file.
-      const commitsFor = Boolean(o.seatCommits) && seat.name === 'codex' && BUILD_LABEL.test(label)
+      const commitsFor = Boolean(o.seatCommits) && seat.name === 'codex' && BUILD_LABEL.test(label) && commitModeOf(args) === 'implementer'
       const messageFile = path.join(outDir, MESSAGE_FILE)
       const headBefore = commitsFor ? headOf(o.cwd) : null
       if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
