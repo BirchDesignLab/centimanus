@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { kitDispatch } from '../src/kit.ts'
-import { MAX_TIMER_MS, describeSeats, launchArgs, parseRun, seatsFor } from '../src/launch.ts'
+import { MAX_TIMER_MS, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from '../src/launch.ts'
+import { realOf } from '../src/paths.ts'
 import { ruleFor, run } from '../src/runtime.ts'
 import type { SeatRule } from '../src/runtime.ts'
 import { claudeArgs } from '../src/seats/claude.ts'
 import { codexArgs } from '../src/seats/codex.ts'
 import { CODEX_MODEL, KIT_FALLBACK, KIT_SEATS, kitSeats } from '../src/seats/defaults.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
+import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_SEAT } from '../src/seats/tiers.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 
 // ---------- --timeout-min ----------
@@ -50,7 +54,6 @@ const claude = (model?: string, effort?: string) => ({ seat: 'claude', ...(model
 const codex = { seat: 'codex', model: CODEX_MODEL, effort: 'high' }
 
 test("the kit's default: build and fix seats are Claude Sonnet high, review seats Codex high, and every other seat keeps the kit's own choice", () => {
-  assert.equal(CODEX_MODEL, 'gpt-6.2-astra')
   const want: Record<string, unknown> = {
     // sdd-task: build and fix
     implementer: claude('sonnet', 'high'), 'implementer-retry': claude('sonnet', 'high'), 'implementer-continue': claude('sonnet', 'high'),
@@ -67,6 +70,46 @@ test("the kit's default: build and fix seats are Claude Sonnet high, review seat
     checker: claude(), 'checker-retry': claude(), 'progress-pre': claude(), 'progress-r1': claude(), progress: claude(), 'fixer-r3': claude(), 'fixer-r4': claude(),
   }
   for (const [label, rule] of Object.entries(want)) assert.deepEqual(ruleFor(KIT_SEATS, label), rule, label)
+})
+
+test('--builds codex puts the build and fix seats on Codex too, in the kit default only; the others stay as they were', () => {
+  const map = kitSeats('sdd-task', { builds: 'codex' }) as NonNullable<ReturnType<typeof kitSeats>>
+  for (const label of ['implementer', 'implementer-retry', 'implementer-continue', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['review', 're-review-r1', 'reviewer', 're-reviewer']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['gate-0', 'ruler-review', 'checker', 'verify-head-impl', 'fixer-r3']) assert.deepEqual(ruleFor(map, label), claude(), label)
+  assert.deepEqual(kitSeats('sdd-task', { builds: 'claude' }), KIT_SEATS)
+  assert.deepEqual(kitSeats('sdd-task', { builds: 'codex', fallback: true })?.codex?.fallback, KIT_FALLBACK)
+  assert.equal(kitSeats('labels', { builds: 'codex' }), null)
+  assert.deepEqual(seatsFor('sdd-wave', null, false, 'codex').from, 'kit default')
+  assert.throws(() => seatsFor('sdd-task', { default: { seat: 'claude' } }, false, 'codex'), /--builds is for the kit's default/)
+  assert.throws(() => seatsFor('labels', null, false, 'codex'), /--builds is for the kit's default/)
+  assert.equal(parseRun(['s.js', '--cap', '3', '--builds', 'codex']).builds, 'codex')
+  assert.equal(parseRun(['s.js', '--cap', '3']).builds, 'claude')
+  assert.throws(() => parseRun(['s.js', '--cap', '3', '--builds', 'gemini']), /--builds must be claude, codex or codex-only/)
+})
+
+test('--builds codex-only puts every seat on Codex, the kit own gate, ruler and head checks included', () => {
+  const map = kitSeats('sdd-wave', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>
+  for (const label of ['implementer', 'fixer-r1', 'fixer-r3', 'review', 'reviewer', 'gate-0', 'ruler-review', 'checker', 'progress-pre', 'verify-head-t1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
+  assert.equal(parseRun(['s.js', '--cap', '3', '--builds', 'codex-only']).builds, 'codex-only')
+  assert.throws(() => seatsFor('labels', null, false, 'codex-only'), /--builds is for the kit's default/)
+})
+
+test("the models the default names are the ones in tiers.ts, and nowhere else in the engine's source", () => {
+  assert.deepEqual(codex, CODEX_SEAT)
+  assert.deepEqual(ruleFor(KIT_SEATS, 'implementer'), CLAUDE_BUILD)
+  assert.deepEqual(KIT_FALLBACK, CLAUDE_FALLBACK)
+  const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
+  const spelled: string[] = []
+  const walk = (d: string): void => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name)
+      if (e.isDirectory()) walk(p)
+      else if (e.name.endsWith('.ts') && e.name !== 'tiers.ts' && fs.readFileSync(p, 'utf8').split(/\r?\n/).some((l) => !l.trimStart().startsWith('//') && l.includes(CODEX_MODEL))) spelled.push(e.name)
+    }
+  }
+  walk(src)
+  assert.deepEqual(spelled, [])
 })
 
 test("the kit's default is for the kit's workflows only, and names the Opus high fallback only when asked", () => {
@@ -100,7 +143,7 @@ test('both maps a run may settle on are shown with each seat, its model and effo
   assert.match(text, /the kit's default seat map/)
   assert.match(text, /with Codex.*90 percent/)
   assert.match(text, /implementer \(implementer, implementer-retry, implementer-continue\): claude sonnet\/high, permission mode auto/)
-  assert.match(text, /reviewer \(review\): codex gpt-6\.2-astra\/high, sandbox workspace-write/)
+  assert.ok(text.includes(`reviewer (review): codex ${CODEX_MODEL}/high, sandbox workspace-write`), text)
   // The kit's own seats are shown with what they cost, not left to "what the script asks for".
   assert.match(text, /gate \(gate-0, gate-0-retry, gate-r1, gate-r1-retry\): claude sonnet\/low, permission mode auto/)
   assert.match(text, /ruler \(.*\): claude opus\/low/)
@@ -184,4 +227,40 @@ test("the effort shown is the effort the adapters send: Haiku none, Codex max as
   assert.match(show({ seat: 'codex', model: 'gpt-x', effort: 'high' }), /s \(m\): codex gpt-x\/high/)
   // A rule with no model for a script's own: Haiku named alone says none will be asked for.
   assert.match(describeSeats({ rules: { a: { seat: 'claude', model: 'haiku', effort: 'high' } } }, { cap: 1, lean: true, from: 'file' }).join('\n'), /a: claude haiku, no effort/)
+})
+
+// ---------- a linked worktree, and files outside the repo ----------
+function sh(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+test("a linked worktree is given the main checkout's .git, which its commits are written in; a plain checkout is given none", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-wt-'))
+  const main = path.join(base, 'main')
+  const wt = path.join(base, 'wt')
+  fs.mkdirSync(main)
+  sh(main, 'init', '-q')
+  sh(main, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
+  sh(main, 'worktree', 'add', '-q', '-b', 'side', wt)
+  assert.equal(worktreeGitDir(main), null)
+  assert.equal(worktreeGitDir(path.join(base, 'nowhere')), null)
+  const got = worktreeGitDir(wt)
+  assert.equal(got && realOf(got), realOf(path.join(main, '.git')))
+  // From a folder inside the worktree it is the same.
+  fs.mkdirSync(path.join(wt, 'sub'))
+  assert.equal(worktreeGitDir(path.join(wt, 'sub')), got)
+})
+
+test('files the run reads outside the repo, under no folder the seats are given, are named; the rest are not', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-rd-'))
+  const repo = path.join(base, 'repo')
+  fs.mkdirSync(repo)
+  sh(repo, 'init', '-q')
+  const priv = path.join(base, 'private')
+  fs.mkdirSync(priv)
+  const inRepo = path.join(repo, 'brief.md')
+  const plan = path.join(priv, 'plan.md')
+  assert.deepEqual(readsOutside(repo, [inRepo, 'rel.md'], []), [])
+  assert.deepEqual(readsOutside(repo, [inRepo, plan], []).map((d) => realOf(d)), [realOf(priv)])
+  assert.deepEqual(readsOutside(repo, [plan], [priv]), [])
 })

@@ -374,8 +374,8 @@ export async function run(o: RunSpec): Promise<RunEnd> {
     }
 
     // The result is kept whole, and before the run's last line. One that JSON cannot hold as it is
-    // (a BigInt, an object that holds itself, or anywhere in it a function, a symbol, undefined, a
-    // number that is not finite, a Map or a Set) is not kept: the run ends unkept, saying where,
+    // (a BigInt, an object that holds itself, or anywhere in it a function, a symbol, undefined in
+    // an array, a number that is not finite, a Map or a Set) is not kept: the run ends unkept, saying where,
     // and the script's own end still says it returned.
     if (end.how === 'returned') {
       let text: string | undefined
@@ -706,7 +706,8 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
   return result
 }
 
-// Where in a result JSON would drop or change a value, or null when JSON keeps it as it is. An
+// Where in a result JSON would drop or change a value, or null when JSON keeps it as it is (a
+// property that is undefined is left out and is not counted as a change; see below). An
 // object that holds itself, and a BigInt, are left to JSON itself, which says so. An object with
 // its own toJSON is looked at as that gives it, as JSON would.
 function unjsonable(v: unknown, at = 'result', inside: object[] = []): string | null {
@@ -736,6 +737,10 @@ function unjsonable(v: unknown, at = 'result', inside: object[] = []): string | 
   }
   if (Object.getOwnPropertySymbols(v).length) return `${at} has a property named by a symbol, which JSON would drop`
   for (const [k, x] of Object.entries(v)) {
+    // A property that is undefined is left out by JSON, and reads as undefined whether it is there
+    // or not, so nothing is lost: a wave that stops early returns a stop with no stopPoint this way.
+    // In an array, undefined becomes null, which is a change, so it is still said.
+    if (x === undefined) continue
     const w = unjsonable(x, /^[A-Za-z_$][\w$]*$/.test(k) ? `${at}.${k}` : `${at}[${JSON.stringify(k)}]`, within)
     if (w) return w
   }

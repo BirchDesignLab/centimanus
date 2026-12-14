@@ -626,7 +626,7 @@ test("the process's catch for strays lasts the run only: one after the run's end
 })
 
 // ---------- a result JSON would change ----------
-const NESTED = [['fn', false, 'result.items[1].x'], ['sym', false, 'result.items[1].x'], ['undef', false, 'result.items[1].x'], ['nan', false, 'result.items[1].x'], ['fn', true, 'result.items[1]'], ['undef', true, 'result.items[1]']] as const
+const NESTED = [['fn', false, 'result.items[1].x'], ['sym', false, 'result.items[1].x'], ['nan', false, 'result.items[1].x'], ['fn', true, 'result.items[1]'], ['undef', true, 'result.items[1]']] as const
 const NAMED: Record<string, string> = { fn: 'a function', sym: 'a symbol', undef: 'undefined', nan: 'NaN' }
 for (const [which, inArray, where] of NESTED) {
   test(`a result holding ${NAMED[which]} deep inside${inArray ? ' an array' : ''} is unkept, and the error says where`, async () => {
@@ -637,6 +637,15 @@ for (const [which, inArray, where] of NESTED) {
     assert.equal(read(got.dir).at(-1)?.how, 'unkept')
   })
 }
+
+// A property that is undefined is left out by JSON and reads the same either way: a wave that
+// stops early returns a stop with no stopPoint, and the result is kept.
+test('a result holding an undefined property deep inside is kept, the property left out', async () => {
+  const got = await bare('returns-nested.js', () => ({ output: 'ok' }), { args: { which: 'undef', inArray: false } })
+  assert.equal(got.end.how, 'returned')
+  const saved = JSON.parse(fs.readFileSync(path.join(got.dir, 'result.json'), 'utf8'))
+  assert.deepEqual(saved, { ok: true, items: [1, {}] })
+})
 
 // ---------- the checkout cannot be given back ----------
 test('a checkout that cannot be given back at the end is said, on the console and in the journal before its end, and left for clear', { timeout: BOUND_MS }, async () => {

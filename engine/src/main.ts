@@ -1,7 +1,7 @@
 // Runs a workflow script over the command-line agents installed on this machine.
 //
-//   npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--cwd <dir>]
-//                         [--run-dir <dir>] [--add-dir <dir>]... [--timeout-min <n>] [--at-once <n>]
+//   npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only]
+//                         [--cwd <dir>] [--run-dir <dir>] [--add-dir <dir>]... [--timeout-min <n>] [--at-once <n>]
 //                         [--permission-mode <mode>] [--default-context]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
@@ -19,6 +19,9 @@
 //   --fallback: with the kit's default, Codex's seats go to Claude Opus high for the whole run when
 //     Codex has no room. Without it such a run stops at precondition. Name it only when the
 //     paid-run ask did.
+//   --builds: who takes the kit's default seats. claude (the default): Claude builds, Codex
+//     reviews. codex: the build and fix seats go to Codex too. codex-only: every seat is Codex.
+//     The models are in seats/tiers.ts. With codex, build and review are one vendor.
 //   --run-dir: where the journal, the kept launch, the result and each agent's raw output go. By
 //     default sandbox/engine/<run id> in the worked repo. It must be inside the worked repo and
 //     ignored by git, and is checked before anything is written to it or it is made. A folder that
@@ -54,10 +57,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
-import { kitDispatch, kitName } from './kit.ts'
-import { USAGE, describeSeats, launchArgs, parseRun, seatsFor } from './launch.ts'
+import { kitDispatch, kitName, stampedProfile } from './kit.ts'
+import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions } from './launch.ts'
 import { dataDir } from './paths.ts'
+import { pathsOf } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { run } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
@@ -82,7 +86,7 @@ function launchOf(o: RunOptions) {
   const { args, cwd } = launchArgs(given, o.cwd)
   const file: SeatMap | null = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : null
   const name = kitName(script)
-  const seats = seatsFor(name, file, o.fallback)
+  const seats = seatsFor(name, file, o.fallback, o.builds)
   return { script, argsFile, args, cwd, ...seats, dispatched: kitDispatch(name, script, args) }
 }
 
@@ -105,6 +109,11 @@ async function runCommand(argv: string[]): Promise<number> {
   // The folders a workflow's agents write to, when its args name them. The check before the run
   // refuses any that is outside the repo or not ignored, and makes them.
   const extraDirs = [...new Set([...o.addDirs, a.workDir, a.scratchRoot].filter((d): d is string => typeof d === 'string' && d.length > 0).map((d) => path.resolve(d)))]
+  // A linked worktree commits into the main checkout's .git, outside the worktree: the seats are
+  // given that folder, or every commit is refused for want of index.lock.
+  const gitDir = worktreeGitDir(cwd)
+  if (gitDir && !extraDirs.includes(gitDir)) extraDirs.push(gitDir)
+  const outside = readsOutside(cwd, pathsOf(args, stampedProfile(script), kitName(script)).inputs, extraDirs)
 
   const seats: Record<string, Seat> = { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode }), codex: codexSeat() }
   const found = (seat: string): string | null => {
@@ -126,6 +135,8 @@ async function runCommand(argv: string[]): Promise<number> {
   say(`run ${runId}`)
   say(`run folder: ${runDir}`)
   say(`repo: ${cwd}`)
+  if (gitDir) say(`a linked worktree: the seats may write to ${gitDir}, where its commits go`)
+  for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
   for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched })) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {

@@ -3,18 +3,22 @@
 // roles it will dispatch, under which labels, with which model and effort. Reading a script's text
 // runs nothing of it; importing it would run its metadata, so nothing here imports a script.
 //
-// The roles follow kit 0.2.1, read in .claude/sdd-kit: sdd-task's presets, common roles, layers
-// and escalation ladder; branch-review's presets, slices and fast path; sdd-wave's head check and
-// the arguments it hands each task. A change to those in the kit is a change here, and a script
-// of another kit version is not described: its roles are said to be not known.
+// The roles follow the kit versions in KIT_VERSIONS: sdd-task's presets, common roles, layers and
+// escalation ladder; branch-review's presets, slices and fast path; sdd-wave's head check and the
+// arguments it hands each task. A change to those in the kit is a change here, and a script of
+// another kit version is not described: its roles are said to be not known. A version is added
+// only after `node scripts/probes/kit-roles-diff.mjs` shows its role text the same as the others'.
 
 import fs from 'node:fs'
 import path from 'node:path'
 
 export const KIT_SCRIPTS = ['sdd-task', 'sdd-wave', 'branch-review']
 export const MANIFEST = 'sdd-kit.json'
-// The kit versions whose roles are written below.
-export const KIT_VERSIONS = ['0.2.1']
+// The kit versions whose roles are written below: 0.2.1 (the sdd-kit this repo installed) and the
+// tare plugin's releases up to 1.6.3, each checked by scripts/probes/kit-roles-diff.mjs (12-14-26;
+// 1.0.0 and 0.2.1 differ from the rest only in sdd-wave's report file name and ledger lines, which
+// decide no role). A release not listed, such as 1.5.x, was not in the cache and is not known.
+export const KIT_VERSIONS = ['0.2.1', '1.0.0', '1.3.2', '1.3.3', '1.3.4', '1.4.0', '1.4.1', '1.6.0', '1.6.1', '1.6.2', '1.6.3']
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const obj = (v: unknown): Record<string, unknown> => (isObj(v) ? v : {})

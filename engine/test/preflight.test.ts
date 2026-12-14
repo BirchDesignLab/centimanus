@@ -131,8 +131,8 @@ test("refused: an output's folder cannot be made", async () => {
 test('refused: a folder the run writes to is outside the worked repo, or not ignored by git', async () => {
   const r = repo()
   const outside = tmp('engine-outside-')
-  refused(await check(r, { args: { ...r.args, workDir: outside } }), /outside the worked repo/)
-  refused(await check(r, { args: { ...r.args, scratchRoot: path.join(r.dir, 'scratch') } }), /not ignored by git: .*scratch/)
+  refused(await check(r, { args: { ...r.args, workDir: outside } }), /outside the worked repo: .*--work-dir.*--run-dir.*git-ignored/)
+  refused(await check(r, { args: { ...r.args, scratchRoot: path.join(r.dir, 'scratch') } }), /not ignored by git: .*scratch.*\/sandbox\/.*sandbox\/engine\/<run id>/)
   refused(await check(r, { runDir: path.join(r.dir, 'runs', 'r1') }), /not ignored by git: .*r1/)
 })
 
