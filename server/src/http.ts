@@ -10,6 +10,7 @@ import { ENGINE_RUN_ID } from './engine.ts'
 import type { EngineRuns } from './engine-runs.ts'
 import { PRICES } from './prices.ts'
 import { transcripts } from './reads.ts'
+import { repoLookup } from './repo.ts'
 import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
@@ -109,7 +110,8 @@ export function createApp(o: AppOptions): App {
 
   const cost = createCost(PRICES, reads)
   const engine = o.engine
-  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id), engineTouch: engine ? (id) => engine.touch(id) : undefined })
+  const repo = repoLookup(now)
+  const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id), engineTouch: engine ? (id) => engine.touch(id) : undefined, repo })
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {

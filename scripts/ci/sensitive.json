@@ -39,13 +39,14 @@
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**"],
   "notSensitive": [
-    "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts",
+    "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
     "server/src/reduce.ts",
     "engine/src/load.ts", "engine/src/seats/fake.ts", "engine/src/seats/types.ts",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
   ],
   "notes": {
     "server/src/reduce.ts": "Held by its mutants (npm run mutants), not by review depth.",
+    "server/src/repo.ts": "Reads a folder's own .git entry, kept five minutes; anything unreadable is nothing known. Wrong is a wrong project name on a row.",
     "server/src/run.ts": "The run picture and the books: wrong is visible on sight and costs nothing.",
     "scripts/ci/rules.mjs": "House rules: a wrong rule fails loudly."
   }
