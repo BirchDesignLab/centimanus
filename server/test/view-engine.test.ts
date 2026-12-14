@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { reduce } from '../src/reduce.ts'
 import type { HookEvent, SessionState } from '../src/types.ts'
-import { ENGINE_GONE_MS, QUIET_WINDOW_MS, buildDetail, buildInbox, claimedBy, toRow } from '../src/view.ts'
+import { ENGINE_GONE_MS, QUIET_WINDOW_MS, buildDetail, buildInbox, claimedBy, followedBy, toRow } from '../src/view.ts'
 import type { ViewContext } from '../src/view.ts'
 
 const T0 = 1_000_000
@@ -174,4 +174,31 @@ test('a run that is not running is never shown as at work, snoozed or not', () =
   const row = toRow(snoozed, ctx(s.lastEventAt + 5 * 60_000, { engineTouch: () => null }))
   assert.notEqual(row?.group, 'working')
   assert.deepEqual([row?.group, row?.engine?.notRunning], ['quiet', true])
+})
+
+// The shapes are the engine's own journal lines; the day this is from is 12-14-26, when nine runs
+// that had each been started again sat under "Needs you".
+test('a run that another came after in the same checkout leaves "Needs you"; the newest one there stays', () => {
+  const at = (id: string, t: number, cwd: string, ...steps: Step[]): SessionState => {
+    let s: SessionState | undefined
+    for (const [type, data] of steps) s = reduce(s, { hook_event_name: `Engine.${type}`, session_id: id, ...(data ?? {}) } as HookEvent, (t += 1000))
+    assert.ok(s)
+    assert.equal(s.cwd, cwd)
+    return s
+  }
+  const begin = (id: string, cwd: string): Step => ['run_start', { runId: id, script: 'C:\\kit\\sdd-wave.js', cwd, cap: 12 }]
+  const stopped: Step = ['run_end', { how: 'returned', outcome: { what: 'stopped', stopPoint: 'implementer', task: 3, questions: 1, escalated: 0, parked: 0 }, next: 'answer' }]
+  const first = at('en_1', T0, 'C:\\src\\lab-a', begin('en_1', 'C:\\src\\lab-a'), stopped)
+  const second = at('en_2', T0 + HOUR, 'C:/src/LAB-a/', begin('en_2', 'C:/src/LAB-a/'), stopped)
+  const other = at('en_3', T0, 'C:\\src\\lab-b', begin('en_3', 'C:\\src\\lab-b'), stopped)
+  const now = T0 + 2 * HOUR
+  assert.deepEqual([...followedBy([first, second, other])], ['en_1'], 'one folder by two spellings is one checkout')
+  const inbox = buildInbox([first, second, other], ctx(now), 1)
+  const group = (id: string) => inbox.rows.find((r) => r.id === id)?.group
+  assert.equal(group('en_1'), 'recent', 'it keeps its row')
+  assert.equal(group('en_2'), 'needs')
+  assert.equal(group('en_3'), 'needs', 'another checkout is not touched')
+  assert.equal(inbox.counts.needs, 2)
+  // Alone, the same run still needs the developer.
+  assert.equal(toRow(first, ctx(now))?.group, 'needs')
 })
