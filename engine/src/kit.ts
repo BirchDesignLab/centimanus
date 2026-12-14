@@ -18,7 +18,7 @@ export const MANIFEST = 'sdd-kit.json'
 // tare plugin's releases up to 1.7.0, each checked by scripts/probes/kit-roles-diff.mjs (12-14-26;
 // 1.0.0 and 0.2.1 differ from the rest only in sdd-wave's report file name and ledger lines, which
 // decide no role). A release not listed, such as 1.5.x, was not in the cache and is not known.
-export const KIT_VERSIONS = ['0.2.1', '1.0.0', '1.3.2', '1.3.3', '1.3.4', '1.4.0', '1.4.1', '1.6.0', '1.6.1', '1.6.2', '1.6.3', '1.6.4', '1.7.0']
+export const KIT_VERSIONS = ['0.2.1', '1.0.0', '1.3.2', '1.3.3', '1.3.4', '1.4.0', '1.4.1', '1.6.0', '1.6.1', '1.6.2', '1.6.3', '1.6.4', '1.7.0', '1.7.1']
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const obj = (v: unknown): Record<string, unknown> => (isObj(v) ? v : {})
@@ -97,6 +97,8 @@ export function kitName(script: string): string | null {
 export const COMMIT_MODES = ['implementer', 'none', 'controller']
 // The first kit version with sdd-task's `commit` mode and its committer role (tare 1.7.0).
 export const COMMIT_MODES_FROM = '1.7.0'
+// The first kit version whose committer also commits each fixer round (tare 1.7.1: committer-pre, committer-r<n>).
+export const COMMITTER_ROUNDS_FROM = '1.7.1'
 
 // -1, 0 or 1 for two versions of whole numbers joined by dots; null when either is not one.
 export function compareVersions(a: string, b: string): number | null {
@@ -137,6 +139,12 @@ export function rolesKnown(script: string): { ok: true } | { ok: false; why: str
   // A kit newer than the last one checked is said plainly: its roles may differ, and are not guessed.
   if (compareVersions(v, last) === 1) return { ok: false, why: `kit ${v} is newer than the last one checked (${last}), so its roles may differ; run scripts/probes/kit-roles-diff.mjs against it, read what changed, and add it to KIT_VERSIONS in engine/src/kit.ts` }
   return { ok: false, why: `it is kit ${v}, and the roles known here are those of kit ${KIT_VERSIONS.join(', ')}` }
+}
+
+// Whether a script's kit has a committer after each fixer round.
+export function hasCommitterRounds(script: string): boolean {
+  const got = kitVersionOf(script)
+  return 'version' in got && compareVersions(got.version, COMMITTER_ROUNDS_FROM) !== -1 && compareVersions(got.version, COMMITTER_ROUNDS_FROM) !== null
 }
 
 // Whether a script's kit has sdd-task's commit modes.
@@ -211,7 +219,7 @@ const LADDER: Record<string, Tier> = {
 }
 
 // sdd-task's roles for its args under a profile already merged.
-export function taskDispatch(profile: Record<string, unknown>, args: unknown, o: { commitModes?: boolean } = {}): Dispatch[] {
+export function taskDispatch(profile: Record<string, unknown>, args: unknown, o: { commitModes?: boolean; committerRounds?: boolean } = {}): Dispatch[] {
   const a = obj(args)
   const tiers = obj(profile.tiers)
   const tier = str(a.tier) && a.tier !== 'ordinary' ? a.tier : 'ordinary'
@@ -242,7 +250,7 @@ export function taskDispatch(profile: Record<string, unknown>, args: unknown, o:
     ['reReviewer', rounds.map((r) => `re-review-r${r}`)],
     ['gate', withRetry(['gate-0', ...rounds.map((r) => `gate-r${r}`)])],
     ['verifyHead', withRetry(['verify-head-impl', 'verify-head-pre', ...rounds.map((r) => `verify-head-r${r}`)])],
-    ['committer', o.commitModes && a.commit === 'controller' && !(a.implemented !== undefined && a.implemented !== null) ? ['committer'] : []],
+    ['committer', o.commitModes && a.commit === 'controller' && !(a.implemented !== undefined && a.implemented !== null) ? ['committer', ...(o.committerRounds ? ['committer-pre', ...rounds.map((r) => `committer-r${r}`)] : [])] : []],
   ]
   return out.filter(([, labels]) => labels.length).map(([role, labels]) => ({ role, labels, ...roleOf(resolve(role)) }))
 }
@@ -336,7 +344,7 @@ export function kitDispatch(name: string | null, script: string, args: unknown):
   if (name === null || !KIT_SCRIPTS.includes(name)) return null
   const own = rolesKnown(script)
   if (!own.ok) return [{ who: name, roles: [], unknown: own.why }]
-  if (name === 'sdd-task') return [{ who: 'sdd-task', roles: taskDispatch(profileOf(script, args), args, { commitModes: hasCommitModes(script) }) }]
+  if (name === 'sdd-task') return [{ who: 'sdd-task', roles: taskDispatch(profileOf(script, args), args, { commitModes: hasCommitModes(script), committerRounds: hasCommitterRounds(script) }) }]
   if (name === 'branch-review') return [{ who: 'branch-review', roles: reviewDispatch(profileOf(script, args), args) }]
   const a = obj(args)
   const tasks = Array.isArray(a.tasks) ? a.tasks.map(obj) : []
@@ -354,7 +362,7 @@ export function kitDispatch(name: string | null, script: string, args: unknown):
   const groups = new Map<string, { tasks: string[]; roles: Dispatch[] }>()
   for (const t of tasks) {
     const ca = waveChildArgs(args, t)
-    const roles = taskDispatch(kitMerge(stampedProfile(child.script), ca.profile), ca, { commitModes: hasCommitModes(child.script) })
+    const roles = taskDispatch(kitMerge(stampedProfile(child.script), ca.profile), ca, { commitModes: hasCommitModes(child.script), committerRounds: hasCommitterRounds(child.script) })
     const key = JSON.stringify(roles)
     const g = groups.get(key) ?? { tasks: [], roles }
     g.tasks.push(String(t.task))
