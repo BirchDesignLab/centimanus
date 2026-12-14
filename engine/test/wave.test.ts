@@ -1,0 +1,163 @@
+// The wave command's parts: what it is given, the kit installed and asked for the wave's args,
+// what is said when a run ends, what is done with a wave that came out complete, and a kit that
+// says for itself which roles it calls.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import type { Prior } from '../src/continue.ts'
+import { DISPATCH_FILE, declaredDispatch } from '../src/kit.ts'
+import { afterWave, buildWave, ensureKit, installedKit, parseWave, whatNow } from '../src/wave.ts'
+import { FIXTURES, KIT_INSTALLED, repo, tmp } from './helpers.ts'
+import type { Repo } from './helpers.ts'
+
+const KIT = path.join(FIXTURES, 'kit')
+const PLAN = '# The plan\n\n### Task 1: Add the widget\n\nDo it.\n\n### Task 2: Wire the widget\n\nThen this.\n'
+
+// A checkout with the fixture kit installed as install.mjs leaves it, and a stand-in wave script.
+function withKit(): Repo & { plan: string } {
+  const r = repo()
+  fs.cpSync(KIT_INSTALLED, installedKit(r.dir), { recursive: true })
+  fs.writeFileSync(path.join(installedKit(r.dir), 'sdd-wave.js'), "export const meta = { name: 'sdd-wave' }\nreturn null\n")
+  const plan = path.join(r.dir, 'sandbox', 'plan.md')
+  fs.writeFileSync(plan, PLAN)
+  return { ...r, plan }
+}
+
+// ---------- what it is given ----------
+test('a wave names its plan, tasks and repo; the rest has defaults, and run\'s own options pass through', () => {
+  const o = parseWave(['--plan', 'p.md', '--task', '3,4', '--repo', 'r', '--cap', '40', '--fallback', '--add-dir', '--odd', '--timeout-min', '45'], { ONETOOL_KIT: 'k' }, 1_000_000)
+  assert.equal(o.plan, path.resolve('p.md'))
+  assert.equal(o.repo, path.resolve('r'))
+  assert.deepEqual([o.tasks, o.name, o.retries, o.then, o.kit], ['3,4', `w${(1_000_000).toString(36)}`, 1, null, path.resolve('k')])
+  assert.deepEqual(o.rest, ['--cap', '40', '--fallback', '--add-dir', '--odd', '--timeout-min', '45'], 'a value that begins with dashes stays with its option')
+  const named = parseWave(['--plan', 'p.md', '--task', '1', '--repo', 'r', '--name', 'pagesB2', '--kit', 'x', '--retries', '0', '--then', 'pr', '--budget', 'lean', '--commit', 'controller', '--carries', 'own only lib/'], {})
+  assert.deepEqual([named.name, named.kit, named.retries, named.then, named.budget, named.commit, named.carries], ['pagesB2', path.resolve('x'), 0, 'pr', 'lean', 'controller', 'own only lib/'])
+})
+
+test('a wave is refused for what it cannot be given', () => {
+  const base = ['--plan', 'p.md', '--task', '1', '--repo', 'r']
+  assert.throws(() => parseWave(['--task', '1', '--repo', 'r'], {}), /usage: npm run engine -- wave/)
+  assert.throws(() => parseWave(['--plan', 'p.md', '--task', '1;2', '--repo', 'r'], {}), /task numbers joined by commas/)
+  assert.throws(() => parseWave([...base, '--then', 'merge'], {}), /--then must be push or pr/)
+  assert.throws(() => parseWave([...base, '--cwd', 'x'], {}), /--cwd is not taken/)
+  assert.throws(() => parseWave([...base, '--args', 'x'], {}), /--args is not taken/)
+  assert.throws(() => parseWave([...base, '--retries', '9'], {}), /--retries must be/)
+  assert.throws(() => parseWave([...base, '--name', 'a b'], {}), /--name must be/)
+})
+
+// ---------- the kit ----------
+test('a kit already installed in the repo is used as it is; one that is not is installed from the kit named', () => {
+  const r = withKit()
+  const said: string[] = []
+  assert.equal(ensureKit({ kit: null, repo: r.dir }, (l) => said.push(l)), path.join(installedKit(r.dir), 'sdd-wave.js'))
+  assert.equal(said.length, 0)
+  const bare = repo()
+  assert.throws(() => ensureKit({ kit: null, repo: bare.dir }, () => {}), /none is named to install from: name the kit's folder with --kit <dir> or ONETOOL_KIT/)
+  assert.throws(() => ensureKit({ kit: tmp('not-a-kit-'), repo: bare.dir }, () => {}), /has no scripts\/install\.mjs/)
+  // A kit whose installer does what install.mjs says it does: --for <repo> leaves <repo>/.claude/sdd-kit.
+  const kit = tmp('kit-src-')
+  fs.mkdirSync(path.join(kit, 'scripts'))
+  fs.writeFileSync(path.join(kit, 'scripts', 'install.mjs'), "import fs from 'node:fs'\nimport path from 'node:path'\nconst repo = process.argv[process.argv.indexOf('--for') + 1]\nconst to = path.join(repo, '.claude', 'sdd-kit')\nfs.mkdirSync(to, { recursive: true })\nfs.writeFileSync(path.join(to, 'sdd-wave.js'), '')\n")
+  assert.equal(ensureKit({ kit, repo: bare.dir }, (l) => said.push(l)), path.join(installedKit(bare.dir), 'sdd-wave.js'))
+  assert.match(said.join('\n'), /the kit was installed in/)
+  // An installer that leaves nothing is said, not believed.
+  fs.writeFileSync(path.join(kit, 'scripts', 'install.mjs'), "console.error('no profile for this repo')\nprocess.exit(2)\n")
+  assert.throws(() => ensureKit({ kit, repo: repo().dir }, () => {}), /could not be installed.*no profile for this repo/)
+})
+
+test("the wave's args are built by the kit's own builder, in a work folder of the wave's own inside the repo", async () => {
+  const r = withKit()
+  const said: string[] = []
+  const o = parseWave(['--plan', r.plan, '--task', '1,2', '--repo', r.dir, '--name', 'w1', '--kit', KIT], {})
+  const file = await buildWave(o, (l) => said.push(l))
+  assert.equal(path.resolve(path.dirname(file)), path.join(r.dir, 'sandbox', 'sdd', 'plan-w1'))
+  const args = JSON.parse(fs.readFileSync(file, 'utf8')) as { wave: string; tasks: Array<{ task: number }>; workDir: string; base: string }
+  assert.deepEqual([args.wave, args.tasks.map((t) => t.task), args.base], ['w1', [1, 2], r.head])
+  assert.equal(path.resolve(args.workDir), path.join(r.dir, 'sandbox', 'sdd', 'plan-w1'), 'never under the home folder')
+  assert.deepEqual(said.filter((l) => l.startsWith('task ')), ['task 1: Add the widget', 'task 2: Wire the widget'])
+  await assert.rejects(buildWave({ ...o, kit: null }, () => {}), /name the kit's folder with --kit <dir> or ONETOOL_KIT/)
+  await assert.rejects(buildWave({ ...o, plan: path.join(r.dir, 'none.md') }, () => {}), /the plan does not exist/)
+  await assert.rejects(buildWave({ ...o, kit: tmp('not-a-kit-') }, () => {}), /has no scripts\/sdd-args\.mjs/)
+})
+
+// ---------- what is said when a run ends ----------
+const prior: Prior = {
+  runId: 'en_p', runDir: path.join('runs', 'en_p'), script: 'sdd-wave.js', scriptHash: null, cwd: 'repo', cap: 20, paid: 4, how: 'returned', next: 'answer', outcome: null,
+  args: null, seatMap: null, launch: null, result: null, results: new Map(), failed: 0,
+}
+
+test('a stop says where, what it asks, and the command that answers it', () => {
+  // The shape is a real run's result (12-14-26): a wave stopped at its implementer with two questions.
+  const p: Prior = { ...prior, outcome: { what: 'stopped', stopPoint: 'implementer', task: 12, questions: 2, escalated: 0, parked: 0 }, result: { status: 'stopped', stop: { task: 12, stopped: 'implementer', questions: ['May I edit line 29?', 'Is the period kept?'] } } }
+  assert.deepEqual(whatNow(p), ['stopped at task 12, at implementer', '  it asks: May I edit line 29?', '  it asks: Is the period kept?', 'to go on: npm run engine -- continue en_p --answer "<your answer>"'])
+  const dirty: Prior = { ...prior, outcome: { what: 'stopped', stopPoint: 'precondition:ruler-review', task: 8, problem: 'ruler-review: tree dirty', questions: 0, escalated: 0, parked: 0 }, result: { stop: {} } }
+  assert.deepEqual(whatNow(dirty).slice(0, 2), ['stopped at task 8, at precondition:ruler-review', '  it says: ruler-review: tree dirty'])
+  const fixer: Prior = { ...prior, outcome: { what: 'stopped', stopPoint: 'fixer-r1', task: 11, questions: 0, escalated: 0, parked: 7 }, result: { stop: {} } }
+  assert.match(whatNow(fixer).join('\n'), /0 escalated and 7 parked item\(s\) are in .*result\.json\nto go on, with a ruling on each item written into the args: npm run engine -- continue en_p --args <file>/)
+  // The same stop, when a call failed in the run: going on makes that call again, with no answer.
+  assert.match(whatNow({ ...fixer, failed: 1 }).at(-1) ?? '', /^1 call\(s\) failed in it; going on makes only those again: npm run engine -- continue en_p$/)
+})
+
+test('a parked task, a cap, an ending that was not a return, and a complete run each say their own', () => {
+  const parked: Prior = { ...prior, next: 'new-wave', outcome: { what: 'parked', task: 13, parked: 3 } }
+  assert.deepEqual(whatNow(parked), [`task 13 is parked with 3 item(s) to rule on: ${path.join('runs', 'en_p', 'result.json')}`, 'to run the tasks not done, leaving it parked: npm run engine -- continue en_p'])
+  assert.deepEqual(whatNow({ ...prior, how: 'capped', next: null }), ['it ended at its cap of 20 paid attempt(s). To go on with more: npm run engine -- continue en_p --cap <n>'])
+  assert.deepEqual(whatNow({ ...prior, how: 'threw', next: null }), ['it ended threw. To go on from where it was: npm run engine -- continue en_p'])
+  assert.deepEqual(whatNow({ ...prior, next: 'nothing', outcome: { what: 'complete', head: 'abcdef1234567890' } }), ['complete, at HEAD abcdef123456'])
+  assert.deepEqual(whatNow({ ...prior, next: null }), [], 'a script with no reader: nothing is claimed of it')
+})
+
+// ---------- a wave that came out complete ----------
+test('--then pushes the branch, and with pr opens a pull request; it never merges, and says what it could not do', () => {
+  const ran: string[] = []
+  const ok = (cmd: string, args: string[]) => {
+    ran.push([cmd, ...args].join(' '))
+    return { status: 0, out: cmd === 'git' && args[0] === 'branch' ? 'lane-a' : cmd === 'gh' ? 'Creating pull request\nhttps://example.invalid/pull/7' : '' }
+  }
+  const said: string[] = []
+  afterWave('push', 'repo', (l) => said.push(l), ok)
+  assert.deepEqual(ran, ['git branch --show-current', 'git push -u origin lane-a'])
+  ran.length = 0
+  afterWave('pr', 'repo', (l) => said.push(l), ok)
+  assert.deepEqual(ran, ['git branch --show-current', 'git push -u origin lane-a', 'gh pr create --fill --head lane-a'])
+  assert.deepEqual(said, ['pushed lane-a', 'pushed lane-a', 'opened https://example.invalid/pull/7'])
+  assert.throws(() => afterWave('pr', 'repo', () => {}, (cmd, args) => (args[0] === 'push' ? { status: 1, out: 'rejected' } : ok(cmd, args))), /was not pushed: rejected/)
+  assert.throws(() => afterWave('pr', 'repo', () => {}, (cmd, args) => (cmd === 'gh' ? { status: 1, out: 'no commits' } : ok(cmd, args))), /is pushed, and no pull request was opened: no commits/)
+  assert.throws(() => afterWave('push', 'repo', () => {}, () => ({ status: 0, out: '' })), /its branch cannot be read/)
+})
+
+// ---------- a kit that says for itself ----------
+test('a kit with dispatch.mjs beside its scripts is asked which roles it calls; one that says nothing usable is not believed', async () => {
+  const dir = tmp('kit-says-')
+  const script = path.join(dir, 'sdd-task.js')
+  fs.writeFileSync(script, '')
+  assert.equal(await declaredDispatch('sdd-task', script, {}), null, 'no file: the roles written in the engine are used')
+  fs.writeFileSync(path.join(dir, DISPATCH_FILE), "export const dispatch = (name, args) => [{ who: name, roles: [{ role: 'implementer', labels: ['implementer'], model: args.big ? 'opus' : 'sonnet', effort: 'medium' }, { role: 'verifyHead', labels: ['verify-head-impl'], model: 'haiku' }] }]\n")
+  assert.deepEqual(await declaredDispatch('sdd-task', script, { big: true }), [{ who: 'sdd-task', roles: [{ role: 'implementer', labels: ['implementer'], model: 'opus', effort: 'medium' }, { role: 'verifyHead', labels: ['verify-head-impl'], model: 'haiku' }] }])
+  assert.equal(await declaredDispatch(null, script, {}), null, 'a script that is not the kit\'s is not asked')
+  for (const [i, bad] of ["export const dispatch = () => [{ who: 'x', roles: [{ role: 'r', labels: 'not a list' }] }]\n", "export const dispatch = () => { throw new Error('no') }\n", 'export const other = 1\n', "export const dispatch = () => []\n"].entries()) {
+    const d = tmp(`kit-bad-${i}-`)
+    fs.writeFileSync(path.join(d, 'sdd-task.js'), '')
+    fs.writeFileSync(path.join(d, DISPATCH_FILE), bad)
+    assert.equal(await declaredDispatch('sdd-task', path.join(d, 'sdd-task.js'), {}), null, bad)
+  }
+})
+
+// ---------- the command ----------
+// The seat map names a seat the engine does not have, so the run stops at precondition: nothing
+// is paid for, whatever is installed on the machine.
+test('the wave command installs nothing it does not need, builds the args, launches the run, and stops before anything is paid for', () => {
+  const r = withKit()
+  const seats = path.join(r.dir, 'sandbox', 'seats.json')
+  fs.writeFileSync(seats, JSON.stringify({ default: { seat: 'nope', model: 'm', effort: 'high' } }))
+  const main = path.join(import.meta.dirname, '..', 'src', 'main.ts')
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'wave', '--plan', r.plan, '--task', '1', '--repo', r.dir, '--cap', '5', '--name', 'w1', '--kit', KIT, '--seats', seats, '--then', 'push'], { encoding: 'utf8', env: { ...process.env, ONETOOL_DATA: r.data }, timeout: 60_000 })
+  assert.equal(got.status, 1, got.stdout + got.stderr)
+  assert.match(got.stdout, /task 1: Add the widget/)
+  assert.match(got.stderr, /names a seat that does not exist: "nope"/)
+  assert.ok(fs.existsSync(path.join(r.dir, 'sandbox', 'sdd', 'plan-w1')), 'the args were built')
+  assert.doesNotMatch(got.stdout, /pushed/, 'nothing is pushed for a wave that did not come out complete')
+})

@@ -11,6 +11,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 export const KIT_SCRIPTS = ['sdd-task', 'sdd-wave', 'branch-review']
 export const MANIFEST = 'sdd-kit.json'
@@ -336,6 +337,41 @@ function knownChild(child: { path: string | null; relative: boolean }): { script
   if (kitName(child.path) !== 'sdd-task') return { why: `the wave's task script ${child.path} is not the sdd-task of an installed kit, so the calls it makes, and what they cost, are not known` }
   const known = rolesKnown(child.path)
   return known.ok ? { script: child.path } : { why: `the wave's task script ${child.path}: ${known.why}` }
+}
+
+export const DISPATCH_FILE = 'dispatch.mjs'
+
+function dispatchedOf(v: unknown): Dispatched | null {
+  if (!Array.isArray(v) || !v.length) return null
+  const out: Dispatched = []
+  for (const part of v) {
+    if (!isObj(part) || !str(part.who) || !Array.isArray(part.roles)) return null
+    const roles: Dispatch[] = []
+    for (const r of part.roles) {
+      if (!isObj(r) || !str(r.role) || !Array.isArray(r.labels) || !r.labels.every(str)) return null
+      if ((r.model !== undefined && !str(r.model)) || (r.effort !== undefined && !str(r.effort))) return null
+      roles.push({ role: r.role, labels: r.labels as string[], ...(str(r.model) ? { model: r.model } : {}), ...(str(r.effort) ? { effort: r.effort } : {}) })
+    }
+    out.push({ who: part.who, roles, ...(str(part.unknown) ? { unknown: part.unknown } : {}) })
+  }
+  return out
+}
+
+// What a kit says of itself: an installed kit that has `dispatch.mjs` beside its scripts, exporting
+// `dispatch(name, args)`, is asked which roles it will call, under which labels, on which model and
+// effort. A kit that says so is believed over what is written here, whatever its version, so a new
+// kit needs no change in the engine. Null when the kit says nothing, or what it says is not that
+// shape: then the roles written here are used, for the versions they describe.
+export async function declaredDispatch(name: string | null, script: string, args: unknown): Promise<Dispatched | null> {
+  if (name === null || !KIT_SCRIPTS.includes(name)) return null
+  const file = path.join(path.dirname(real(script)), DISPATCH_FILE)
+  if (!fs.existsSync(file)) return null
+  try {
+    const mod = (await import(pathToFileURL(file).href)) as { dispatch?: (name: string, args: unknown) => unknown }
+    return typeof mod.dispatch === 'function' ? dispatchedOf(mod.dispatch(name, args)) : null
+  } catch {
+    return null
+  }
 }
 
 // What a kit workflow will dispatch, by name, from its script's stamp and its args. Null for a

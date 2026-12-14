@@ -31,6 +31,7 @@ The hooks post to `127.0.0.1` only and get an empty 200 back, so they can never 
 ```
 npm run engine -- seats <script> --cap <n>     # who runs each seat, on which model; pays nothing
 npm run engine -- run <script> --cap <n> [--args <file>] [--seats <file>] [--fallback]
+npm run engine -- wave --plan <plan.md> --task <n,m> --repo <dir> --cap <n> [--then push|pr]   # one command: kit installed, args built, wave run, failed calls tried again
 npm run engine -- continue <run id> [--answer "<text>"]   # go on from a run that stopped; what it already did is not paid for again
 npm run engine -- clear <run id> [--release]   # what a dead run left
 ```
