@@ -3,9 +3,10 @@
 // default, so a Claude-only script is never refused for want of Codex room.
 //
 // Ruled 11-24-26 (findings.md, RC-7; decision 20, "Claude builds, Codex checks"): build and fix
-// seats are Claude Sonnet high, review seats Codex at high effort, and every other seat keeps the
-// kit's own choice: a Claude rule with no model or effort leaves both to the script. The labels
-// are the ones the kit's scripts give their calls (read in .claude/sdd-kit, kit 0.2.1):
+// seats are Claude Sonnet high, review seats Codex at high effort (the models are in tiers.ts), and
+// every other seat keeps the kit's own choice: a Claude rule with no model or effort leaves both to the script. The labels
+// are the ones the kit's scripts give their calls (read in .claude/sdd-kit, kit 0.2.1, and the
+// same in every kit version in kit.ts's KIT_VERSIONS):
 //   sdd-task       implementer, implementer-retry, implementer-continue; fixer-pre, fixer-r<r>;
 //                  review; re-review-r<r>. Its own: verify-head-*, gate-*, ruler-*, checker*,
 //                  progress-*.
@@ -20,34 +21,37 @@
 
 import { KIT_SCRIPTS } from '../kit.ts'
 import type { SeatMap, SeatRule } from '../runtime.ts'
+import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_MODEL, CODEX_SEAT } from './tiers.ts'
 
-export { KIT_SCRIPTS }
-export const CODEX_MODEL = 'gpt-6.2-astra'
+export { KIT_SCRIPTS, CODEX_MODEL }
 
-const build: SeatRule = { seat: 'claude', model: 'sonnet', effort: 'high' }
-const check: SeatRule = { seat: 'codex', model: CODEX_MODEL, effort: 'high' }
+// Who takes the kit's seats (--builds). 'claude' is the default: Claude builds, Codex checks.
+// 'codex' sends the build and fix seats to Codex too. 'codex-only' puts every seat on Codex, the
+// kit's own gate, ruler and head checks included, so a run needs no Claude seat at all. The models
+// and efforts are in tiers.ts.
+export type Builds = 'claude' | 'codex' | 'codex-only'
 
-export const KIT_SEATS: SeatMap = {
-  default: { seat: 'claude' },
-  rules: {
-    'implementer*': build,
-    'fixer-pre': build,
-    'fixer-r1': build,
-    'fixer-r2': build,
-    fixer: build,
-    'fixer-retry': build,
-    review: check,
-    're-review-r*': check,
-    'reviewer*': check,
-    're-reviewer': check,
-  },
+const BUILD_LABELS = ['implementer*', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']
+const CHECK_LABELS = ['review', 're-review-r*', 'reviewer*', 're-reviewer']
+
+function mapFor(builds: Builds): SeatMap {
+  const build: SeatRule = builds === 'claude' ? CLAUDE_BUILD : CODEX_SEAT
+  return {
+    default: builds === 'codex-only' ? CODEX_SEAT : { seat: 'claude' },
+    rules: { ...Object.fromEntries(BUILD_LABELS.map((l) => [l, build])), ...Object.fromEntries(CHECK_LABELS.map((l) => [l, CODEX_SEAT])) },
+  }
 }
 
-export const KIT_FALLBACK: SeatRule = { seat: 'claude', model: 'opus', effort: 'high' }
+export const KIT_SEATS: SeatMap = mapFor('claude')
+export const KIT_SEATS_CODEX_BUILDS: SeatMap = mapFor('codex')
+export const KIT_SEATS_CODEX_ONLY: SeatMap = mapFor('codex-only')
+export const KIT_FALLBACK: SeatRule = CLAUDE_FALLBACK
 
 // The default for a kit script, known by kitName (kit.ts) from where it is installed, with the
-// fallback when it was asked for. Null for a script the default does not describe.
-export function kitSeats(name: string | null | undefined, o: { fallback?: boolean } = {}): SeatMap | null {
+// fallback when it was asked for, and Codex's builds when they were. Null for a script the default
+// does not describe.
+export function kitSeats(name: string | null | undefined, o: { fallback?: boolean; builds?: Builds } = {}): SeatMap | null {
   if (!name || !KIT_SCRIPTS.includes(name)) return null
-  return o.fallback ? { ...KIT_SEATS, codex: { ...KIT_SEATS.codex, fallback: KIT_FALLBACK } } : KIT_SEATS
+  const base = o.builds === 'codex-only' ? KIT_SEATS_CODEX_ONLY : o.builds === 'codex' ? KIT_SEATS_CODEX_BUILDS : KIT_SEATS
+  return o.fallback ? { ...base, codex: { ...base.codex, fallback: KIT_FALLBACK } } : base
 }

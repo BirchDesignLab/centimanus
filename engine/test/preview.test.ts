@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { kitDispatch, kitName } from '../src/kit.ts'
+import { CODEX_MODEL } from '../src/seats/tiers.ts'
 import { tmp } from './helpers.ts'
 
 const MAIN = path.join(import.meta.dirname, '..', 'src', 'main.ts')
@@ -67,8 +68,8 @@ test("the preview shows every role the kit will dispatch, with the model and eff
   const [withCodex, withFallback] = r.out.split('with the fallback')
   // With Codex: what the kit's default map gives each, over what the kit resolves.
   assert.match(String(withCodex), /implementer \(implementer, implementer-retry, implementer-continue\): claude sonnet\/high, permission mode auto/)
-  assert.match(String(withCodex), /reviewer \(review\): codex gpt-6\.2-astra\/high, sandbox workspace-write/)
-  assert.match(String(withCodex), /reReviewer \(re-review-r1, re-review-r2, re-review-r3\): codex gpt-6\.2-astra\/high/)
+  assert.ok(String(withCodex).includes(`reviewer (review): codex ${CODEX_MODEL}/high, sandbox workspace-write`), String(withCodex))
+  assert.ok(String(withCodex).includes(`reReviewer (re-review-r1, re-review-r2, re-review-r3): codex ${CODEX_MODEL}/high`), String(withCodex))
   // The kit's own seats, each with its cost: the profile's ruler, the args' gate, the Haiku head check.
   assert.match(String(withCodex), /ruler \(ruler-concerns, .*ruler-r3-retry\): claude opus\/medium/)
   assert.match(String(withCodex), /gate \(gate-0, gate-0-retry, .*\): claude opus\/high/)
@@ -140,13 +141,25 @@ test("a wave whose task script is not the kit's is not described with the kit's 
   assert.deepEqual(same[1]?.roles.find((d) => d.role === 'implementer')?.model, 'opus', "the other kit's strict profile")
 })
 
+test("the tare kit's releases whose role text was checked (kit-roles-diff probe) are described, with the roles the kit gives, not as not known", () => {
+  for (const version of ['1.0.0', '1.3.2', '1.6.3']) {
+    const kit = installKit({ budget: 'lean' }, '', version)
+    for (const name of ['sdd-task', 'sdd-wave', 'branch-review']) {
+      const d = kitDispatch(name, path.join(kit, `${name}.js`), { tasks: [{ task: 1 }, { task: 2 }] }) ?? []
+      assert.ok(d.every((p) => !p.unknown), `${name} ${version}: ${d.map((p) => p.unknown).join('; ')}`)
+    }
+    const task = kitDispatch('sdd-task', path.join(kit, 'sdd-task.js'), {}) ?? []
+    assert.deepEqual(task[0]?.roles.find((r) => r.role === 'implementer'), { role: 'implementer', labels: ['implementer', 'implementer-retry', 'implementer-continue'], model: 'sonnet', effort: 'medium' }, version)
+  }
+})
+
 test("a kit of a version the roles were not written for is described as not known, never guessed", () => {
   const kit = installKit({ budget: 'lean' }, '', '0.3.0')
   for (const name of ['sdd-task', 'sdd-wave', 'branch-review']) {
     const d = kitDispatch(name, path.join(kit, `${name}.js`), { tasks: [{ task: 1 }] }) ?? []
     assert.equal(d.length, 1, name)
     assert.deepEqual(d[0]?.roles, [], name)
-    assert.match(String(d[0]?.unknown), /it is kit 0\.3\.0, and the roles known here are those of kit 0\.2\.1/)
+    assert.match(String(d[0]?.unknown), /it is kit 0\.3\.0, and the roles known here are those of kit 0\.2\.1, 1\.0\.0, .*1\.6\.3/)
   }
   const r = seats(path.join(kit, 'sdd-task.js'), { task: 1 })
   assert.equal(r.status, 0, r.err)

@@ -138,15 +138,20 @@ function unresolved(p: string): string | null {
   }
 }
 
+// What to do about a folder refused as outside the repo, or not ignored. The folders come from the
+// args (workDir, scratchRoot), --add-dir and --run-dir; the kit's args builder sets workDir.
+const FIX_INSIDE = "the work folder is the args' workDir (sdd-args.mjs build --work-dir <a folder inside the repo>), the run folder is --run-dir, and any other is --add-dir; all must be inside the worked repo and git-ignored (sandbox/ is the usual place)"
+const FIX_IGNORED = 'git-ignore it, for example /sandbox/ in .gitignore or .git/info/exclude; that one rule covers the run folders (sandbox/engine/<run id>) and a work folder under sandbox/ (sandbox/sdd/...)'
+
 // What is wrong with a folder the run writes to: it must be inside the worked repo where it lands,
 // ignored by git, and makeable. Nothing is made here.
 function folderReasons(top: string, d: string): string[] {
   const lost = unresolved(d)
   if (lost) return [`a folder the run writes to cannot be resolved to where it lands, so it is refused: ${d} (${lost})`]
   if (!landsWithin(top, d)) {
-    return [namedWithin(top, d) ? `a folder the run writes to leads outside the worked repo through a link or junction: ${d} lands at ${landing(d)}` : `a folder the run writes to is outside the worked repo: ${d}`]
+    return [namedWithin(top, d) ? `a folder the run writes to leads outside the worked repo through a link or junction: ${d} lands at ${landing(d)}` : `a folder the run writes to is outside the worked repo: ${d}; ${FIX_INSIDE}`]
   }
-  if (!git(top, ['check-ignore', '-q', '--', landsAt(top, d) || '.']).ok) return [`a folder the run writes to is not ignored by git: ${d}`]
+  if (!git(top, ['check-ignore', '-q', '--', landsAt(top, d) || '.']).ok) return [`a folder the run writes to is not ignored by git: ${d}; ${FIX_IGNORED}`]
   if (!creatable(d)) return [`a folder the run writes to cannot be made: ${d}`]
   return []
 }

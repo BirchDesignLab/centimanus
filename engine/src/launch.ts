@@ -3,25 +3,27 @@
 
 import path from 'node:path'
 import type { Dispatched, Tier } from './kit.ts'
+import { git, realOf, within } from './paths.ts'
 import { swapCodex } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { kitSeats } from './seats/defaults.ts'
+import type { Builds } from './seats/defaults.ts'
 import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
 import { ROOM_DEFAULTS } from './seats/room.ts'
 
-export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--permission-mode <mode>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
+export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex] [--permission-mode <mode>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
 
 // The longest a Node timer waits: past it, a timer fires at once.
 export const MAX_TIMER_MS = 2 ** 31 - 1
 
 export type RunOptions = {
   script?: string; args?: string; seats?: string; cwd?: string; runDir?: string; cap?: number; addDirs: string[]
-  timeoutMin: number; atOnce: number; lean: boolean; permissionMode?: string; fallback: boolean
+  timeoutMin: number; atOnce: number; lean: boolean; permissionMode?: string; fallback: boolean; builds: Builds
 }
 
 export function parseRun(argv: string[]): RunOptions {
-  const o: RunOptions = { addDirs: [], timeoutMin: 30, atOnce: MAX_AT_ONCE, lean: true, fallback: false }
+  const o: RunOptions = { addDirs: [], timeoutMin: 30, atOnce: MAX_AT_ONCE, lean: true, fallback: false, builds: 'claude' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     const next = () => {
@@ -46,6 +48,11 @@ export function parseRun(argv: string[]): RunOptions {
     else if (a === '--permission-mode') o.permissionMode = next()
     else if (a === '--default-context') o.lean = false
     else if (a === '--fallback') o.fallback = true
+    else if (a === '--builds') {
+      const v = next()
+      if (v !== 'claude' && v !== 'codex' && v !== 'codex-only') throw new Error(`--builds must be claude, codex or codex-only, not "${v}"`)
+      o.builds = v
+    }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`)
     else if (!o.script) o.script = a
     else throw new Error(`unexpected argument ${a}`)
@@ -66,15 +73,43 @@ export function launchArgs(args: unknown, cwd: string | undefined, from = proces
   return { args: out, cwd: path.resolve(from, cwd ?? repoDir ?? from) }
 }
 
+// The folder a linked worktree's git writes in, which is the main checkout's .git: a commit there
+// takes index.lock under <main>/.git/worktrees/<name>, outside the worktree, so a seat limited to
+// the worktree cannot commit. Null when the folder is not a linked worktree, or git cannot say.
+export function worktreeGitDir(cwd: string): string | null {
+  const got = git(cwd, ['rev-parse', '--git-dir', '--git-common-dir'])
+  const [own, common] = got.ok ? got.out.split('\n') : []
+  if (!own || !common) return null
+  const [a, b] = [realOf(path.resolve(cwd, own)), realOf(path.resolve(cwd, common))]
+  const same = process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  return same ? null : b
+}
+
+// The folders of the files the run reads that lie outside the worked repo and under no folder the
+// seats are given, as a plan in the main checkout's private/ is for a run in a worktree. Said, not
+// refused: a seat may still read them. `inputs`: pathsOf's, relative ones the repo's.
+export function readsOutside(cwd: string, inputs: string[], extraDirs: string[]): string[] {
+  const top = git(cwd, ['rev-parse', '--show-toplevel'])
+  const root = realOf(top.ok && top.out ? top.out : cwd)
+  const dirs = new Set<string>()
+  for (const f of inputs) {
+    const at = realOf(path.dirname(path.resolve(cwd, f)))
+    if (!within(root, at) && !extraDirs.some((d) => within(realOf(d), at))) dirs.add(at)
+  }
+  return [...dirs]
+}
+
 export type SeatsFrom = 'file' | 'kit default' | 'none'
 
 // The seat map a run is given: the --seats file as it is, else the kit's default for a kit
 // script, else none (every seat Claude, with the script's own models). `--fallback` names Codex's
-// fallback in the kit's default only: a file names its own.
-export function seatsFor(scriptName: string | null, file: SeatMap | null, fallback: boolean): { map: SeatMap; from: SeatsFrom } {
+// fallback, and `--builds codex` puts the build and fix seats on Codex, in the kit's default only:
+// a file names its own.
+export function seatsFor(scriptName: string | null, file: SeatMap | null, fallback: boolean, builds: Builds = 'claude'): { map: SeatMap; from: SeatsFrom } {
   if (fallback && (file || !kitSeats(scriptName))) throw new Error("--fallback is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own fallback")
+  if (builds !== 'claude' && (file || !kitSeats(scriptName))) throw new Error("--builds is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own builders")
   if (file) return { map: file, from: 'file' }
-  const kit = kitSeats(scriptName, { fallback })
+  const kit = kitSeats(scriptName, { fallback, builds })
   return kit ? { map: kit, from: 'kit default' } : { map: {}, from: 'none' }
 }
 
