@@ -11,10 +11,11 @@ import { JOURNAL_FILE, Journal, hashOf, keyOf } from './journal.ts'
 import { loadWorkflow } from './load.ts'
 import { refusedDir, runsDir } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder } from './preflight.ts'
+import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
 import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, worktreeNote } from './seatcommit.ts'
+import { isUsageWall, wallUntil } from './seats/room.ts'
 import type { RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
 
@@ -63,7 +64,39 @@ export type RunSpec = {
   // Only a process that runs one run sets it (main.ts), with one catch of its own for the
   // process: a run installs none, so one run never notes another's.
   strays?: (note: (e: unknown) => void) => void
+  // The run goes on from one that ended (`engine continue`); `follows` names it.
+  follows?: string
+  // What that run's calls returned, by key. A call whose key is here is answered from it and not
+  // paid for, until the first call that is not, as the vendor's own resume does. From then on
+  // every call runs: what comes after a call that ran again cannot be taken from before it.
+  replay?: Map<string, unknown>
+  // What the launch was given beyond its args and seats, kept in the run's first line, so a run
+  // that continues this one is started the same way.
+  launch?: Record<string, unknown>
+  // The longest a call waits for Codex's window to reset when Codex refuses it for usage and the
+  // seat map names no fallback. Past it, or with no reset known, the call fails as any other.
+  holdMaxMs?: number
+  // How long past the reset a held call waits. A minute unless a test says otherwise.
+  holdSpareMs?: number
 }
+
+// Five and a half hours: Codex's short window, and a little.
+export const HOLD_MAX_MS = 5.5 * 3_600_000
+
+// Waits, unless the run is ended first.
+const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((done) => {
+    if (signal.aborted) return done()
+    const stop = (): void => {
+      clearTimeout(t)
+      done()
+    }
+    const t = setTimeout(() => {
+      signal.removeEventListener('abort', stop)
+      done()
+    }, ms)
+    signal.addEventListener('abort', stop, { once: true })
+  })
 
 export const MAX_AT_ONCE = 4
 
@@ -143,6 +176,7 @@ type State = {
   root: string // the top script's own name
   unended: number // seat processes the engine gave up on ending: they may still be running
   kept: number // slots held by those processes: they count against the limit while they may run
+  replay: Map<string, unknown> | null // the run before's results, until the first call that is not among them
 }
 
 // A call or a child workflow is over as far as the run's count goes.
@@ -199,7 +233,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
         fs.writeFileSync(path.join(o.runDir, KEPT_SEATS), JSON.stringify(o.seatMap, null, 2))
       }
       const j = new Journal(o.runDir)
-      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid })
+      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, ...(o.follows ? { follows: o.follows } : {}), ...(o.launch ? { launch: o.launch } : {}) })
       return j
     } finally {
       claim?.drop()
@@ -217,7 +251,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   let checked: Checked | null = null
   let holding: Holding | null = null
   if (g) {
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, seatNames: Object.keys(o.seats) }, g)
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) }, g)
     if (checked.reasons.length) return stop(checked.reasons)
     const lock: Lock = { runId: o.runId, repo: checked.top as string, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
@@ -239,7 +273,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0,
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -346,6 +380,10 @@ export async function run(o: RunSpec): Promise<RunEnd> {
         repo: held.lock.repo, head: checked.head, branch: checked.branch, seatMap: checked.seatMap,
         codex: checked.codex, fallback: checked.fallback, sameVendor: checked.sameVendor,
       })
+      for (const n of checked.notes) {
+        journal.write('log', { trail: '', message: n })
+        o.say(n)
+      }
       if (checked.fallback) o.say(`Codex has no room (${checked.codex?.why}): its seats go to the fallback for the whole run${checked.sameVendor ? ', so the checks are same-vendor' : ''}`)
     }
 
@@ -564,6 +602,24 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       refuse(`the call "${String(opts.label ?? 'agent')}"`)
       return hang()
     }
+    // A call the run before made, with the same label and prompt in the same place, is answered
+    // from that run and costs nothing. The first call that is not ends it for the whole run.
+    if (st.replay && !st.ending) {
+      const label = opts.label === undefined ? null : String(opts.label)
+      const same = `${label}\u0000${prompt}`
+      const nth = seen.get(same) ?? 0
+      const key = label === null ? null : keyOf(here, label, String(prompt), nth)
+      if (key !== null && st.replay.has(key)) {
+        if (!write('agent_replayed', { key, trail: here, label, phase: opts.phase, from: o.follows, output: st.replay.get(key) })) return hang()
+        seen.set(same, nth + 1)
+        o.say(`${pad}= ${label}  as run ${o.follows} had it`)
+        return st.replay.get(key)
+      }
+      st.replay = null
+      const m = `from "${label ?? 'a call with no label'}" on, every call runs: run ${o.follows} did not make this call, or it failed there`
+      write('log', { trail: here, message: m })
+      o.say(`${pad}  ${m}`)
+    }
     // A run that is ending, or at its cap, makes no call: looked at before the call waits for a
     // slot, as a slot held by a seat given up on may never come free.
     if (st.ending || st.reserved >= o.cap) {
@@ -595,10 +651,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const nth = seen.get(same) ?? 0
       seen.set(same, nth + 1)
       const key = keyOf(here, label, String(prompt), nth)
-      const rule = ruleFor(st.seatMap, label)
-      const seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
-      const model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
-      const effort = rule.effort ?? opts.effort
+      let rule = ruleFor(st.seatMap, label)
+      let seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
+      let model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
+      let effort = rule.effort ?? opts.effort
+      let holds = 0
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
 
@@ -645,6 +702,35 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           // Given up on: the call is over for the script, but its process may still be running.
           ...(res.unended ? { unended: true } : {}),
         })
+        // Codex refused the call for usage, so nothing ran. Its seats go to the fallback the seat
+        // map names, for the rest of the run; with none, the call waits for the window to reset.
+        // Either way the call is made again, as one more paid attempt. Twice at most for one call.
+        if (!res.ok && seat.name === 'codex' && isUsageWall(res.error) && !st.ending && st.reserved < o.cap && holds < 2) {
+          const to = st.seatMap.codex?.fallback
+          let m: string
+          if (to && to.seat !== 'codex' && o.seats[to.seat]) {
+            st.seatMap = swapCodex(st.seatMap, to)
+            rule = ruleFor(st.seatMap, label)
+            seat = o.seats[rule.seat] as Seat
+            model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
+            effort = rule.effort ?? opts.effort
+            m = `Codex refused "${label}" for usage: its seats go to the fallback (${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+            write('log', { trail: here, message: m })
+            o.say(`${pad}  ${m}`)
+          } else {
+            const at = (o.guard?.now ?? Date.now)()
+            const until = wallUntil(res.error, o.guard?.codexLimits() ?? null, at, o.holdSpareMs)
+            if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) break
+            m = `Codex refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
+            write('log', { trail: here, message: m })
+            o.say(`${pad}  ${m}`)
+            await sleep(until - at, st.stop.signal)
+            if (st.ending) break
+          }
+          holds += 1
+          st.reserved += 1
+          continue
+        }
         // One more try, and only for a process that could not be started at all: nothing ran, so
         // nothing is repeated. Anything else is a failed call, and the script decides.
         if (res.started || attempt > 1 || st.ending || st.reserved >= o.cap) break

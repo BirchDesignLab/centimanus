@@ -27,10 +27,15 @@ export type Guard = {
   now?: () => number
 }
 
-export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; seatNames: string[] }
+// `continues`: the run goes on from one that ended. The tree is taken as that run left it (a
+// stopped build seat leaves its work uncommitted, and the kit's own checks rule on it), and HEAD
+// is not held to the args' base, which the earlier run's commits have moved past. Both are said.
+export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; seatNames: string[]; continues?: boolean }
 
 export type Checked = {
   reasons: string[]
+  // Said and not refused: what a run that continues another found changed.
+  notes: string[]
   top: string | null // the worked repo's top folder
   head: string | null
   branch: string | null
@@ -247,6 +252,7 @@ function inputReason(f: string): string | null {
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
   const reasons: string[] = []
+  const notes: string[] = []
   const a = obj(o.args)
 
   if (!fs.existsSync(o.script)) reasons.push(`the script does not exist: ${o.script}`)
@@ -302,7 +308,11 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (held) reasons.push(held)
     const status = git(top, ['status', '--porcelain'])
     if (!status.ok) reasons.push(`git status failed: ${status.out}`)
-    else if (status.out) reasons.push(`the tree is not clean: ${status.out.split('\n').length} path(s) changed or untracked, the first "${status.out.split('\n')[0]?.trim()}"`)
+    else if (status.out) {
+      const dirty = `the tree is not clean: ${status.out.split('\n').length} path(s) changed or untracked, the first "${status.out.split('\n')[0]?.trim()}"`
+      if (o.continues) notes.push(`${dirty}. It is taken as the run before left it`)
+      else reasons.push(dirty)
+    }
     const h = git(top, ['rev-parse', 'HEAD'])
     head = h.ok ? h.out : null
     const b = git(top, ['branch', '--show-current'])
@@ -317,7 +327,9 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     // A head a task was built at is read as the kit reads it (sdd-task's verifyHead): trimmed and
     // lowercased, at least seven characters, a prefix of git's HEAD. A shorter one the kit refuses
     // only after a paid head check, so it is refused here.
-    if (str(built)) {
+    if (o.continues) {
+      if (expected && head && !head.startsWith(expected) && !expected.startsWith(head)) notes.push(`HEAD is ${head.slice(0, 12)}, past the args' ${expected.slice(0, 12)}: the run before, or the controller, committed since`)
+    } else if (str(built)) {
       const named = built.trim().toLowerCase()
       if (head && !(named.length >= 7 && head.startsWith(named))) reasons.push(`the args expect HEAD ${built.slice(0, 12)} and the checkout is at ${head.slice(0, 12)}${named.length < 7 ? ': the kit takes a head of at least 7 characters' : ''}`)
     } else if (expected && head && !head.startsWith(expected) && !expected.startsWith(head)) reasons.push(`the args expect HEAD ${expected.slice(0, 12)} and the checkout is at ${head.slice(0, 12)}`)
@@ -358,7 +370,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (!reasons.length) for (const d of p.makes) fs.mkdirSync(d, { recursive: true })
 
   const marks = top ? [...new Set([...p.makes, o.runDir].filter((d) => landsWithin(top, d)).map((d) => landsAt(top, d).replace(/\\/g, '/')))] : []
-  return { reasons, top, head, branch, seatMap, codex, fallback, sameVendor, marks }
+  return { reasons, notes, top, head, branch, seatMap, codex, fallback, sameVendor, marks }
 }
 
 export type Added = { path: string; mark: 'work' | 'scripts' | null }

@@ -3,6 +3,8 @@
 //   npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only]
 //                         [--cwd <dir>] [--run-dir <dir>] [--add-dir <dir>]... [--timeout-min <n>] [--at-once <n>]
 //                         [--permission-mode <mode>] [--default-context]
+//                         [--hold-max-min <n>]
+//   npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
@@ -38,6 +40,24 @@
 //   started and then the run. Both seat maps the run may settle on are printed first, with each
 //   seat's permissions and the cap.
 //
+//   --hold-max-min: when Codex refuses a call for usage and the seat map names no fallback, the
+//     longest the call waits for Codex's window to reset before it is made again. 330 by default;
+//     0 never waits. With a fallback named, Codex's seats go to it for the rest of the run instead.
+//
+// continue
+//   Goes on from a run that ended without finishing: one that stopped, was capped or ended, or
+//   whose script threw. It is a new run, in its own folder, that names the one it follows. It is
+//   given that run's script, args, seat map and options, and what is left of its cap, unless
+//   named again here. Calls that run made are answered from its journal and not paid for, up to
+//   the first call that differs; from there every call runs. The tree is taken as that run left
+//   it, clean or not.
+//   --answer: the answer to the stop, added to the kept args as the kit takes it. More than one
+//     may be given. A stop at a fixer round takes a ruling instead: write it into the args.
+//   --args: other args, whole, in place of the kept ones.
+//   A wave that left a task parked, or whose child threw, goes on as a new wave of the tasks not
+//   done, from the checkout's HEAD, with the carried lines it returned: the parked task is the
+//   controller's to rule on, and nothing is replayed.
+//
 // seats
 //   Prints those maps for a launch and exits: for a kit script, every role the kit will dispatch,
 //   under each label, with the model and effort it resolves and the seat each map gives it. It
@@ -57,10 +77,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
+import { planOf, readPrior } from './continue.ts'
+import { hashOf } from './journal.ts'
 import { kitDispatch, kitName, stampedProfile } from './kit.ts'
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions } from './launch.ts'
-import { dataDir } from './paths.ts'
+import { dataDir, git } from './paths.ts'
 import { pathsOf } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { run } from './runtime.ts'
@@ -79,12 +101,14 @@ const say = (line: string) => console.log(line)
 // What a launch names: its script, args and seat map, as read, and which of the kit's workflows
 // the script is, known from where it is installed. The script is read as text, never run. A
 // relative repoDir is made absolute here, once. Nothing is written.
-function launchOf(o: RunOptions) {
+// `kept`: the args and seat map of the run this one goes on from, used where the launch names none.
+type Kept = { args: unknown; seatMap: SeatMap | null }
+function launchOf(o: RunOptions, kept?: Kept) {
   const script = path.resolve(o.script as string)
   const argsFile = o.args ? path.resolve(o.args) : null
-  const given: unknown = argsFile ? JSON.parse(fs.readFileSync(argsFile, 'utf8')) : {}
+  const given: unknown = argsFile ? JSON.parse(fs.readFileSync(argsFile, 'utf8')) : kept ? kept.args : {}
   const { args, cwd } = launchArgs(given, o.cwd)
-  const file: SeatMap | null = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : null
+  const file: SeatMap | null = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : kept?.seatMap ?? null
   const name = kitName(script)
   const seats = seatsFor(name, file, o.fallback, o.builds)
   return { script, argsFile, args, cwd, ...seats, dispatched: kitDispatch(name, script, args) }
@@ -97,9 +121,67 @@ function seatsCommand(argv: string[]): number {
   return 0
 }
 
-async function runCommand(argv: string[]): Promise<number> {
-  const o = parseRun(argv)
-  const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = launchOf(o)
+// What a run that goes on from another is given beyond a launch's own.
+type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null; says: string[] }
+
+function runCommand(argv: string[]): Promise<number> {
+  return launch(parseRun(argv))
+}
+
+async function continueCommand(argv: string[]): Promise<number> {
+  const answers: string[] = []
+  const rest: string[] = []
+  let runId: string | null = null
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string
+    if (a === '--answer') {
+      const v = argv[++i]
+      if (v === undefined || !v.trim()) throw new Error('--answer needs its text')
+      answers.push(v)
+    } else if (a.startsWith('--')) {
+      rest.push(a)
+      // Every other option but these two takes a value, which may itself begin with dashes.
+      if (a !== '--default-context' && a !== '--fallback' && i + 1 < argv.length) rest.push(argv[++i] as string)
+    } else if (runId === null) runId = a
+    else throw new Error(`unexpected argument ${a}`)
+  }
+  if (runId === null) throw new Error(USAGE)
+  if (rest.includes('--cwd')) throw new Error('continue works in the checkout of the run it follows: --cwd is not taken')
+  const p = readPrior(dataDir(), runId)
+  if ('refused' in p) throw new Error(p.refused)
+
+  // The options the run before was started with, then the ones named here, which win.
+  const l = p.launch ?? {}
+  const before: string[] = ['--cwd', p.cwd]
+  for (const d of Array.isArray(l.addDirs) ? l.addDirs : []) before.push('--add-dir', String(d))
+  for (const [flag, v] of [['--timeout-min', l.timeoutMin], ['--at-once', l.atOnce], ['--permission-mode', l.permissionMode], ['--hold-max-min', l.holdMaxMin]] as const) {
+    if (typeof v === 'number' || typeof v === 'string') before.push(flag, String(v))
+  }
+  if (l.lean === false) before.push('--default-context')
+  const left = p.cap - p.paid
+  if (!rest.includes('--cap')) {
+    if (left < 1) throw new Error(`run ${runId} used all ${p.cap} paid attempt(s) of its cap: name a new one with --cap <n>`)
+    before.push('--cap', String(left))
+  }
+  const o = parseRun([p.script, ...before, ...rest])
+
+  const head = git(p.cwd, ['rev-parse', 'HEAD'])
+  const given = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
+  const plan = planOf(kitName(path.resolve(p.script)), p, { answers, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
+  if ('refused' in plan) throw new Error(plan.refused)
+  delete o.args
+
+  const says = [`continues run ${runId}, which ${p.how === 'returned' ? `returned${p.outcome ? ` ${String(p.outcome.what)}${p.outcome.stopPoint ? ` at ${String(p.outcome.stopPoint)}` : ''}` : ''}` : `ended ${p.how}`} after ${p.paid} paid attempt(s)`, ...plan.says]
+  if (plan.replay) says.push(`${p.results.size} call(s) of that run can be answered from it, up to the first call that differs`)
+  if (!p.launch) says.push('that run kept no options (it was made before they were kept): --add-dir, --timeout-min and the like are as named here, or the defaults')
+  if (!rest.includes('--cap')) says.push(`cap: ${left} paid attempt(s), what is left of that run's ${p.cap}`)
+  const now = fs.existsSync(p.script) ? hashOf(fs.readFileSync(p.script)) : null
+  if (p.scriptHash && now && now !== p.scriptHash) says.push('the script has changed since that run: a call it now words differently is made again, and every call after it')
+  return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says })
+}
+
+async function launch(o: RunOptions, follows?: Follows): Promise<number> {
+  const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = launchOf(o, follows?.kept)
   const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
   const runId = newRunId()
   // Checked before anything is written to it or it is made, inside the run. The launch is kept
@@ -133,6 +215,7 @@ async function runCommand(argv: string[]): Promise<number> {
   const strays = catchStrays()
 
   say(`run ${runId}`)
+  for (const line of follows?.says ?? []) say(line)
   say(`run folder: ${runDir}`)
   say(`repo: ${cwd}`)
   if (gitDir) say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; a Codex build seat cannot commit there, so the engine commits for it when it returns`)
@@ -143,6 +226,9 @@ async function runCommand(argv: string[]): Promise<number> {
     end = await run({
       runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say,
       maxAtOnce: o.atOnce,
+      ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
+      launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }) },
+      ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
       guard: { data: dataDir(), cli: found, codexLimits: () => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), post: lookNow(dataDir()) ?? undefined },
@@ -157,6 +243,7 @@ async function runCommand(argv: string[]): Promise<number> {
     // Returned is not passed: the journal's last line says what a reader made of it, if one knew it.
     say(`the script returned: ${(JSON.stringify(end.result) ?? 'undefined').slice(0, 400)}`)
     say(`full result: ${path.join(runDir, 'result.json')}`)
+    say(`to go on from it, if it stopped: npm run engine -- continue ${runId} [--answer "<text>"]`)
     return 0
   }
   if (end.how === 'threw') console.error(`the script threw:\n${end.error}`)
@@ -229,6 +316,7 @@ async function clearCommand(argv: string[]): Promise<number> {
 try {
   const [command, ...rest] = process.argv.slice(2)
   if (command === 'run') process.exitCode = await runCommand(rest)
+  else if (command === 'continue') process.exitCode = await continueCommand(rest)
   else if (command === 'seats') process.exitCode = seatsCommand(rest)
   else if (command === 'clear') process.exitCode = await clearCommand(rest)
   else throw new Error(USAGE)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { ROOM_DEFAULTS, codexRoom, limitsIn, readCodexLimits } from '../src/seats/room.ts'
+import { ROOM_DEFAULTS, codexRoom, isUsageWall, limitsIn, readCodexLimits, wallUntil } from '../src/seats/room.ts'
 import { limits, tmp } from './helpers.ts'
 
 const NOW = Date.parse('2026-11-24T12:00:00Z')
@@ -96,4 +96,34 @@ test("read from Codex's home: the newest figures across its session files, and n
   const l = readCodexLimits(home)
   assert.equal(l?.at, Date.parse('2026-11-24T11:00:00Z'))
   assert.equal(l?.windows[0]?.usedPercent, 11)
+})
+
+// ---------- refused for usage ----------
+// Codex's own words, from a real run's journal (12-14-26).
+const REFUSED = 'codex failed: {"message":"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 2:20 PM."}'
+
+test('a usage refusal is known by Codex\'s own words, and nothing else is', () => {
+  assert.equal(isUsageWall(REFUSED), true)
+  assert.equal(isUsageWall('codex failed: the model refused'), false)
+  assert.equal(isUsageWall(undefined), false)
+})
+
+test('when to try again: the last reset among the windows the figures show used up, a minute on', () => {
+  const short = { usedPercent: 100, windowMinutes: 300, resetsAt: NOW + HOUR }
+  const long = { usedPercent: 40, windowMinutes: 10080, resetsAt: NOW + 48 * HOUR }
+  assert.equal(wallUntil(REFUSED, { at: NOW, windows: [short, long] }, NOW), NOW + HOUR + 60_000)
+  assert.equal(wallUntil(REFUSED, { at: NOW, windows: [short, { ...long, usedPercent: 100 }] }, NOW), NOW + 48 * HOUR + 60_000, 'both used up: the later reset')
+})
+
+test('when to try again, with no window shown used up: the time of day the message names, the next such time', () => {
+  const noon = new Date(2026, 11, 14, 12, 0, 0).getTime()
+  assert.equal(wallUntil(REFUSED, limits(noon, 50, 50), noon), new Date(2026, 11, 14, 14, 20, 0).getTime() + 60_000)
+  const evening = new Date(2026, 11, 14, 18, 0, 0).getTime()
+  assert.equal(wallUntil(REFUSED, null, evening), new Date(2026, 11, 15, 14, 20, 0).getTime() + 60_000, 'already past today')
+  assert.equal(wallUntil('try again at 12:05 AM', null, noon), new Date(2026, 11, 15, 0, 5, 0).getTime() + 60_000)
+})
+
+test('when to try again, with neither: the short window\'s reset, or not known', () => {
+  assert.equal(wallUntil('usage limit', limits(NOW, 50, 50, 0, HOUR), NOW), NOW + HOUR + 60_000)
+  assert.equal(wallUntil('usage limit', null, NOW), null)
 })
