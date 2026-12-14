@@ -12,6 +12,16 @@ import { git } from './paths.ts'
 // The labels whose seats build: sdd-task's implementer and its fixers, and branch-review's fixer.
 export const BUILD_LABEL = /^(implementer|fixer)/
 
+// Who commits a task, as the kit's args name it (tare 1.7.0: sdd-task's `commit`): the implementer
+// (the default), nobody ("none": the task changes no tracked file), or a committer agent
+// ("controller": the implementer leaves its work in the tree and the kit's committer commits it).
+// The engine commits for a seat only in the first mode: in the other two the kit's own prompt
+// already tells the seat not to commit, and a second note, or a second commit, would fight it.
+export function commitModeOf(args: unknown): 'implementer' | 'none' | 'controller' {
+  const c = args !== null && typeof args === 'object' ? (args as Record<string, unknown>).commit : undefined
+  return c === 'none' || c === 'controller' ? c : 'implementer'
+}
+
 export const MESSAGE_FILE = 'commit-message.txt'
 
 // Said to the seat after the script's own prompt.

@@ -91,6 +91,9 @@ test('--builds codex puts the build and fix seats on Codex too, in the kit defau
 test('--builds codex-only puts every seat on Codex, the kit own gate, ruler and head checks included', () => {
   const map = kitSeats('sdd-wave', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>
   for (const label of ['implementer', 'fixer-r1', 'fixer-r3', 'review', 'reviewer', 'gate-0', 'ruler-review', 'checker', 'progress-pre', 'verify-head-t1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
+  // Except the committer (kit 1.7.0): Codex cannot commit in a linked worktree, so it stays Claude, on the kit's model.
+  assert.deepEqual(ruleFor(map, 'committer'), claude())
+  assert.deepEqual(ruleFor(KIT_SEATS, 'committer'), claude())
   assert.equal(parseRun(['s.js', '--cap', '3', '--builds', 'codex-only']).builds, 'codex-only')
   assert.throws(() => seatsFor('labels', null, false, 'codex-only'), /--builds is for the kit's default/)
 })

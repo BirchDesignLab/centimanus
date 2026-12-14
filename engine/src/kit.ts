@@ -15,10 +15,10 @@ import path from 'node:path'
 export const KIT_SCRIPTS = ['sdd-task', 'sdd-wave', 'branch-review']
 export const MANIFEST = 'sdd-kit.json'
 // The kit versions whose roles are written below: 0.2.1 (the sdd-kit this repo installed) and the
-// tare plugin's releases up to 1.6.4, each checked by scripts/probes/kit-roles-diff.mjs (12-14-26;
+// tare plugin's releases up to 1.7.0, each checked by scripts/probes/kit-roles-diff.mjs (12-14-26;
 // 1.0.0 and 0.2.1 differ from the rest only in sdd-wave's report file name and ledger lines, which
 // decide no role). A release not listed, such as 1.5.x, was not in the cache and is not known.
-export const KIT_VERSIONS = ['0.2.1', '1.0.0', '1.3.2', '1.3.3', '1.3.4', '1.4.0', '1.4.1', '1.6.0', '1.6.1', '1.6.2', '1.6.3', '1.6.4']
+export const KIT_VERSIONS = ['0.2.1', '1.0.0', '1.3.2', '1.3.3', '1.3.4', '1.4.0', '1.4.1', '1.6.0', '1.6.1', '1.6.2', '1.6.3', '1.6.4', '1.7.0']
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const obj = (v: unknown): Record<string, unknown> => (isObj(v) ? v : {})
@@ -94,7 +94,25 @@ export function kitName(script: string): string | null {
 // Whether the roles written here describe a script: they do for a kit version in KIT_VERSIONS,
 // read from the script's own stamp and its folder's manifest, and for no other, nor for a script
 // with no version, or whose stamp and manifest name two.
-export function rolesKnown(script: string): { ok: true } | { ok: false; why: string } {
+export const COMMIT_MODES = ['implementer', 'none', 'controller']
+// The first kit version with sdd-task's `commit` mode and its committer role (tare 1.7.0).
+export const COMMIT_MODES_FROM = '1.7.0'
+
+// -1, 0 or 1 for two versions of whole numbers joined by dots; null when either is not one.
+export function compareVersions(a: string, b: string): number | null {
+  const parts = (v: string): number[] | null => (/^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null)
+  const [x, y] = [parts(a), parts(b)]
+  if (!x || !y) return null
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0)
+    if (d) return d < 0 ? -1 : 1
+  }
+  return 0
+}
+
+// The kit version a script says it is, from its stamp and its folder's manifest: one version, or
+// why not.
+export function kitVersionOf(script: string): { version: string } | { why: string } {
   const file = real(script)
   const seen = new Set<string>()
   const k = stampedKit(file)
@@ -105,10 +123,26 @@ export function rolesKnown(script: string): { ok: true } | { ok: false; why: str
   } catch {
     // No manifest, or none that can be read: the stamp alone says.
   }
-  if (seen.size === 0) return { ok: false, why: `no kit version is stamped in it or listed beside it (${file})` }
-  if (seen.size > 1) return { ok: false, why: `its stamp and its manifest name different kit versions (${[...seen].join(', ')})` }
-  const v = [...seen][0] as string
-  return KIT_VERSIONS.includes(v) ? { ok: true } : { ok: false, why: `it is kit ${v}, and the roles known here are those of kit ${KIT_VERSIONS.join(', ')}` }
+  if (seen.size === 0) return { why: `no kit version is stamped in it or listed beside it (${file})` }
+  if (seen.size > 1) return { why: `its stamp and its manifest name different kit versions (${[...seen].join(', ')})` }
+  return { version: [...seen][0] as string }
+}
+
+export function rolesKnown(script: string): { ok: true } | { ok: false; why: string } {
+  const got = kitVersionOf(script)
+  if ('why' in got) return { ok: false, why: got.why }
+  const v = got.version
+  if (KIT_VERSIONS.includes(v)) return { ok: true }
+  const last = KIT_VERSIONS[KIT_VERSIONS.length - 1] as string
+  // A kit newer than the last one checked is said plainly: its roles may differ, and are not guessed.
+  if (compareVersions(v, last) === 1) return { ok: false, why: `kit ${v} is newer than the last one checked (${last}), so its roles may differ; run scripts/probes/kit-roles-diff.mjs against it, read what changed, and add it to KIT_VERSIONS in engine/src/kit.ts` }
+  return { ok: false, why: `it is kit ${v}, and the roles known here are those of kit ${KIT_VERSIONS.join(', ')}` }
+}
+
+// Whether a script's kit has sdd-task's commit modes.
+export function hasCommitModes(script: string): boolean {
+  const got = kitVersionOf(script)
+  return 'version' in got && compareVersions(got.version, COMMIT_MODES_FROM) !== -1 && compareVersions(got.version, COMMIT_MODES_FROM) !== null
 }
 
 // The task script a wave runs for each task: its own sddTaskPath, else the one in the kit it was
@@ -162,6 +196,8 @@ const TASK_COMMON: Roles = {
   reReviewer: { model: 'sonnet', effort: 'medium' },
   gate: { model: 'sonnet', effort: 'low' },
   verifyHead: { model: 'haiku' },
+  // Kit 1.7.0, commit "controller" only: stages the implementer's files and commits them.
+  committer: { model: 'sonnet', effort: 'low' },
 }
 const LADDER: Record<string, Tier> = {
   'haiku/': { model: 'sonnet', effort: 'medium' },
@@ -175,7 +211,7 @@ const LADDER: Record<string, Tier> = {
 }
 
 // sdd-task's roles for its args under a profile already merged.
-export function taskDispatch(profile: Record<string, unknown>, args: unknown): Dispatch[] {
+export function taskDispatch(profile: Record<string, unknown>, args: unknown, o: { commitModes?: boolean } = {}): Dispatch[] {
   const a = obj(args)
   const tiers = obj(profile.tiers)
   const tier = str(a.tier) && a.tier !== 'ordinary' ? a.tier : 'ordinary'
@@ -206,6 +242,7 @@ export function taskDispatch(profile: Record<string, unknown>, args: unknown): D
     ['reReviewer', rounds.map((r) => `re-review-r${r}`)],
     ['gate', withRetry(['gate-0', ...rounds.map((r) => `gate-r${r}`)])],
     ['verifyHead', withRetry(['verify-head-impl', 'verify-head-pre', ...rounds.map((r) => `verify-head-r${r}`)])],
+    ['committer', o.commitModes && a.commit === 'controller' && !(a.implemented !== undefined && a.implemented !== null) ? ['committer'] : []],
   ]
   return out.filter(([, labels]) => labels.length).map(([role, labels]) => ({ role, labels, ...roleOf(resolve(role)) }))
 }
@@ -272,8 +309,8 @@ export function waveChildArgs(args: unknown, task: unknown): Record<string, unkn
     if (v !== undefined && v !== null) out[k] = v
   }
   for (const k of ['repoDir', 'branch', 'workDir', 'scratchRoot', 'ledgerPath', 'globalConstraints', 'trailer', 'requirementsDoc', 'profile']) put(k, a[k])
-  for (const k of ['task', 'title', 'ticket', 'ids', 'specRefs', 'briefPath', 'budget', 'tier', 'ui', 'criticFocus', 'maxAgents', 'maxRounds', 'implemented']) put(k, t[k])
-  for (const k of ['budget', 'tier', 'ui', 'maxAgents', 'maxRounds']) if (!(k in out)) put(k, a[k])
+  for (const k of ['task', 'title', 'ticket', 'ids', 'specRefs', 'briefPath', 'budget', 'tier', 'ui', 'criticFocus', 'maxAgents', 'maxRounds', 'implemented', 'commit']) put(k, t[k])
+  for (const k of ['budget', 'tier', 'ui', 'maxAgents', 'maxRounds', 'commit']) if (!(k in out)) put(k, a[k])
   put('reportPath', t.reportPath || `${String(a.workDir ?? '').replace(/\\/g, '/').replace(/\/+$/, '')}/task-${String(t.task)}-report.md`)
   if (a.roles || t.roles) {
     const roles: Roles = {}
@@ -299,7 +336,7 @@ export function kitDispatch(name: string | null, script: string, args: unknown):
   if (name === null || !KIT_SCRIPTS.includes(name)) return null
   const own = rolesKnown(script)
   if (!own.ok) return [{ who: name, roles: [], unknown: own.why }]
-  if (name === 'sdd-task') return [{ who: 'sdd-task', roles: taskDispatch(profileOf(script, args), args) }]
+  if (name === 'sdd-task') return [{ who: 'sdd-task', roles: taskDispatch(profileOf(script, args), args, { commitModes: hasCommitModes(script) }) }]
   if (name === 'branch-review') return [{ who: 'branch-review', roles: reviewDispatch(profileOf(script, args), args) }]
   const a = obj(args)
   const tasks = Array.isArray(a.tasks) ? a.tasks.map(obj) : []
@@ -317,7 +354,7 @@ export function kitDispatch(name: string | null, script: string, args: unknown):
   const groups = new Map<string, { tasks: string[]; roles: Dispatch[] }>()
   for (const t of tasks) {
     const ca = waveChildArgs(args, t)
-    const roles = taskDispatch(kitMerge(stampedProfile(child.script), ca.profile), ca)
+    const roles = taskDispatch(kitMerge(stampedProfile(child.script), ca.profile), ca, { commitModes: hasCommitModes(child.script) })
     const key = JSON.stringify(roles)
     const g = groups.get(key) ?? { tasks: [], roles }
     g.tasks.push(String(t.task))
