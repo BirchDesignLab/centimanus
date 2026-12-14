@@ -250,3 +250,16 @@ An engine run seen through a real inbox with nothing paid. The engine's runtime 
 ## engine-launch-fixture.mjs, 11-24-26
 
 `node scripts/probes/engine-launch-fixture.mjs`. Makes `server/test/fixtures/engine-launch/` from the launch probe's raw output: the Claude seat's assistant lines (time, reply id, model, usage) and result line (usage, per-model usage, price, refusals), and the Codex seat's `turn.completed` line. No text, no tool input, no path. Both sides' tests read it.
+
+## journal-waits.mjs, 12-14-26
+
+`node scripts/probes/journal-waits.mjs`. Asked when the developer pointed at the journal as data: where does the time go. Reads the inbox's journal, counts only. Run over 11-21-26 to 12-14-26: 116 sessions, 1,885 turns.
+
+- **Agents wait longer than they work.** 87.9 hours of turns; 166.9 hours finished with nothing running, until the next typed prompt (waits under four hours only: a longer one is a night away). An upper figure: the inbox is started by hand, and a prompt it missed makes a wait look longer.
+- **The time is in the tail.** The median wait is 2.2 minutes. The 188 waits of ten minutes or more are 22 percent of the waits and 86 percent of the waiting time.
+- **A fifth of the waits end in a go-ahead.** 175 of 840 were ended by 80 characters or less that only let work go on: a yes (72), "push" or "open a PR" (51), "commit" (26), "merged" (26). 22.1 hours waited for them.
+- **The queue is deep when it is deep.** Other sessions waiting when one was answered: median 0, 14 at the ninetieth percentile, 18 at most.
+- **Claude's usage limit is a hook event.** `StopFailure` with `error: "rate_limit"`: 14 main turns (47 with subagents). Prompted again after a median of 22 minutes, 22.9 hours at most, one never.
+- **An engine run that stopped waited to be started again.** 12 ended, none complete; 9 were started again in the same checkout after a median of 9.8 minutes, 3.8 hours at most.
+- **Half the prompts are not typed.** Typed 1,146; a subagent's hand-back 284, a background task's wake 244, another session's message 204, the app's note that a started session ended a turn 171.
+- Not looked at: what was asked in the long waits; tokens; anything from before the store's 30 day prune.
