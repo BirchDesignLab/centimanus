@@ -135,13 +135,13 @@ async function runCommand(argv: string[]): Promise<number> {
   say(`run ${runId}`)
   say(`run folder: ${runDir}`)
   say(`repo: ${cwd}`)
-  if (gitDir) say(`a linked worktree: the seats may write to ${gitDir}, where its commits go`)
+  if (gitDir) say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; a Codex build seat cannot commit there, so the engine commits for it when it returns`)
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
   for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched })) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({
-      runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, timeoutMs: o.timeoutMin * 60_000, say,
+      runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say,
       maxAtOnce: o.atOnce,
       signal: stopper.signal,
       strays: strays.strays,

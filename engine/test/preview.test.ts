@@ -142,7 +142,7 @@ test("a wave whose task script is not the kit's is not described with the kit's 
 })
 
 test("the tare kit's releases whose role text was checked (kit-roles-diff probe) are described, with the roles the kit gives, not as not known", () => {
-  for (const version of ['1.0.0', '1.3.2', '1.6.3']) {
+  for (const version of ['1.0.0', '1.3.2', '1.6.4']) {
     const kit = installKit({ budget: 'lean' }, '', version)
     for (const name of ['sdd-task', 'sdd-wave', 'branch-review']) {
       const d = kitDispatch(name, path.join(kit, `${name}.js`), { tasks: [{ task: 1 }, { task: 2 }] }) ?? []

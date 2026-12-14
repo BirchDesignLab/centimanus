@@ -15,10 +15,10 @@ import path from 'node:path'
 export const KIT_SCRIPTS = ['sdd-task', 'sdd-wave', 'branch-review']
 export const MANIFEST = 'sdd-kit.json'
 // The kit versions whose roles are written below: 0.2.1 (the sdd-kit this repo installed) and the
-// tare plugin's releases up to 1.6.3, each checked by scripts/probes/kit-roles-diff.mjs (12-14-26;
+// tare plugin's releases up to 1.6.4, each checked by scripts/probes/kit-roles-diff.mjs (12-14-26;
 // 1.0.0 and 0.2.1 differ from the rest only in sdd-wave's report file name and ledger lines, which
 // decide no role). A release not listed, such as 1.5.x, was not in the cache and is not known.
-export const KIT_VERSIONS = ['0.2.1', '1.0.0', '1.3.2', '1.3.3', '1.3.4', '1.4.0', '1.4.1', '1.6.0', '1.6.1', '1.6.2', '1.6.3']
+export const KIT_VERSIONS = ['0.2.1', '1.0.0', '1.3.2', '1.3.3', '1.3.4', '1.4.0', '1.4.1', '1.6.0', '1.6.1', '1.6.2', '1.6.3', '1.6.4']
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const obj = (v: unknown): Record<string, unknown> => (isObj(v) ? v : {})
