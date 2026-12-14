@@ -20,6 +20,7 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 - `npm start`: the inbox on 127.0.0.1:7717.
 - `npm run demo`: a made-up afternoon on 7718. Use this to look at a change.
 - `npm run engine -- run <script> --cap <n> [--args <file>] [--seats <file>] [--run-dir <dir>]`: runs a workflow script over the vendors' CLIs. It is paid: ask first, with every seat's model, effort and permission mode, and the cap. It wants a clean tree and takes the checkout for itself.
+- `npm run engine -- continue <run id> [--answer <text>] [--args <file>] [--cap <n>]`: goes on from a run that stopped, was capped or ended. A new run that names the one it follows; calls that run made are answered from its journal and not paid for, up to the first that differs. It is paid like any run: ask first.
 - `npm run engine -- clear <run id> [--release]`: what a run that died left. It ends nothing; `--release` gives the checkout back, on the developer's word only.
 - `npm run hooks -- status | print | install | uninstall`.
 

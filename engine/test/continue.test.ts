@@ -1,0 +1,282 @@
+// A run that goes on from another: what it is started with, which calls are answered from the
+// run before, and what happens when Codex refuses a call for usage.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { test } from 'node:test'
+import { planOf, readPrior } from '../src/continue.ts'
+import type { Plan, Prior } from '../src/continue.ts'
+import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
+import type { Line } from '../src/journal.ts'
+import type { Guard } from '../src/preflight.ts'
+import { run } from '../src/runtime.ts'
+import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
+import { fakeSeat } from '../src/seats/fake.ts'
+import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
+import type { Limits } from '../src/seats/room.ts'
+import type { SeatRequest } from '../src/seats/types.ts'
+import { fixture, guard, limits, repo, sh } from './helpers.ts'
+import type { Repo } from './helpers.ts'
+
+type Reply = (req: SeatRequest, nth: number) => FakeReply
+type Ran = { id: string; end: RunEnd; lines: Line[]; of: (type: string) => Line[]; logs: string[]; seat: FakeSeat }
+
+let made = 0
+// One guarded run of labels.js in a throwaway checkout, in its own folder under sandbox/engine.
+async function launch(r: Repo, labels: string[], reply: Reply, o: Partial<RunSpec> = {}, g: Partial<Guard> = {}): Promise<Ran> {
+  const id = `en_c${++made}`
+  const dir = path.join(r.dir, 'sandbox', 'engine', id)
+  const seat = fakeSeat('claude', reply)
+  const end = await run({
+    runId: id, script: fixture('labels.js'), args: { ...r.args, labels }, argsFile: null, seats: { claude: seat }, seatMap: {}, cap: 50, runDir: dir, cwd: r.dir,
+    extraDirs: [], timeoutMs: 5000, say: () => {}, keep: true, guard: guard(r.data, g), ...o,
+  })
+  const lines = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
+  const of = (type: string) => lines.filter((l) => l.type === type)
+  return { id, end, lines, of, logs: of('log').map((l) => String(l.message)), seat }
+}
+const prior = (r: Repo, id: string): Prior => {
+  const p = readPrior(r.data, id)
+  if ('refused' in p) throw new Error(p.refused)
+  return p
+}
+const on = (r: Repo, id: string): Partial<RunSpec> => ({ follows: id, replay: prior(r, id).results })
+const ok: Reply = () => ({ output: 'ok' })
+
+// ---------- replay ----------
+test('a run that continues another answers that run\'s calls from its journal and pays only for what is new', async () => {
+  const r = repo()
+  const first = await launch(r, ['a', 'b'], ok)
+  const p = prior(r, first.id)
+  assert.equal(p.paid, 3)
+  assert.equal(p.results.size, 3)
+  const second = await launch(r, ['a', 'b'], () => ({ output: 'new' }), on(r, first.id))
+  assert.deepEqual(second.end, { how: 'returned', result: ['ok', 'ok', 'new'] })
+  assert.deepEqual(second.of('agent_replayed').map((l) => [l.label, l.output, l.from]), [['a', 'ok', first.id], ['b', 'ok', first.id]])
+  assert.equal(second.seat.calls.length, 1, 'only the call with no label, which is never matched, is made')
+  assert.equal(second.of('agent_reserved').length, 1)
+  assert.equal(second.lines[0]?.follows, first.id)
+})
+
+test('the first call the run before did not make ends the replay: every call after it runs, though it was made before', async () => {
+  const r = repo()
+  const first = await launch(r, ['a', 'b'], ok)
+  const second = await launch(r, ['a', 'x', 'b'], () => ({ output: 'new' }), on(r, first.id))
+  assert.deepEqual(second.of('agent_replayed').map((l) => l.label), ['a'])
+  assert.deepEqual(second.seat.calls.map((c) => c.label).slice(0, 2), ['x', 'b'])
+  assert.deepEqual(second.end, { how: 'returned', result: ['ok', 'new', 'new', 'new'] })
+  assert.ok(second.logs.some((m) => /from "x" on, every call runs/.test(m)))
+})
+
+test('a call that failed in the run before is made again', async () => {
+  const r = repo()
+  const first = await launch(r, ['a', 'b'], (req) => (req.label === 'b' ? { fail: 'broke' } : { output: 'ok' }))
+  assert.equal(prior(r, first.id).results.size, 2, 'a and the call with no label')
+  const second = await launch(r, ['a', 'b'], () => ({ output: 'new' }), on(r, first.id))
+  assert.deepEqual(second.of('agent_replayed').map((l) => l.label), ['a'])
+  assert.equal(second.seat.calls[0]?.label, 'b')
+})
+
+test('a call answered from the run before is not a paid attempt: it does not count against the cap', async () => {
+  const r = repo()
+  const first = await launch(r, ['a', 'b'], ok)
+  const second = await launch(r, ['a', 'b'], ok, { ...on(r, first.id), cap: 1 })
+  assert.equal(second.end.how, 'returned')
+  assert.equal(second.of('capped').length, 0)
+})
+
+test('a run that continues one that itself continued takes the calls both made', async () => {
+  const r = repo()
+  const first = await launch(r, ['a'], ok)
+  const second = await launch(r, ['a', 'b'], () => ({ output: 'two' }), on(r, first.id))
+  const third = await launch(r, ['a', 'b', 'c'], () => ({ output: 'three' }), on(r, second.id))
+  assert.deepEqual(third.of('agent_replayed').map((l) => [l.label, l.output]), [['a', 'ok'], ['b', 'two']])
+  assert.equal(third.seat.calls[0]?.label, 'c')
+})
+
+// ---------- the checkout, as the run before left it ----------
+test('a tree left changed stops a new run and not one that continues: it is said, and the run goes on', async () => {
+  const r = repo()
+  const first = await launch(r, ['a'], ok)
+  fs.writeFileSync(path.join(r.dir, 'half-built.txt'), 'left by a stopped seat\n')
+  const fresh = await launch(r, ['a'], ok)
+  assert.equal(fresh.end.how, 'precondition')
+  const second = await launch(r, ['a'], ok, on(r, first.id))
+  assert.equal(second.end.how, 'returned')
+  assert.ok(second.logs.some((m) => /not clean.*taken as the run before left it/.test(m)), second.logs.join('\n'))
+})
+
+test('a HEAD past the args\' base stops a new run and not one that continues', async () => {
+  const r = repo()
+  const first = await launch(r, ['a'], ok, { args: { ...r.args, base: r.head, labels: ['a'] } })
+  fs.writeFileSync(path.join(r.dir, 'built.txt'), 'a task\'s commit\n')
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'a task')
+  const fresh = await launch(r, ['a'], ok, { args: { ...r.args, base: r.head, labels: ['a'] } })
+  assert.equal(fresh.end.how, 'precondition')
+  const second = await launch(r, ['a'], ok, { ...on(r, first.id), args: { ...r.args, base: r.head, labels: ['a'] } })
+  assert.equal(second.end.how, 'returned')
+  assert.ok(second.logs.some((m) => /past the args'/.test(m)), second.logs.join('\n'))
+})
+
+// ---------- what can be gone on from ----------
+test('a run that is not registered, never began, or has no end is not gone on from', async () => {
+  const r = repo()
+  assert.match((readPrior(r.data, 'en_nope') as { refused: string }).refused, /no run en_nope is registered/)
+  assert.match((readPrior(r.data, '../x') as { refused: string }).refused, /not a run id/)
+  const first = await launch(r, ['a'], ok)
+  // A launch refused for its folder is registered with a journal that ends at precondition.
+  const refusedDir = path.join(r.data, 'engine-refused', 'en_ref')
+  fs.mkdirSync(refusedDir, { recursive: true })
+  fs.writeFileSync(path.join(refusedDir, JOURNAL_FILE), [{ seq: 1, t: 't', type: 'run_start', script: 's.js', cwd: r.dir, cap: 5 }, { seq: 2, t: 't', type: 'run_end', how: 'precondition' }].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  fs.writeFileSync(path.join(r.data, 'engine-runs', 'en_ref.json'), JSON.stringify({ runId: 'en_ref', runDir: refusedDir }))
+  assert.match((readPrior(r.data, 'en_ref') as { refused: string }).refused, /never began/)
+  const file = path.join(prior(r, first.id).runDir, JOURNAL_FILE)
+  const text = fs.readFileSync(file, 'utf8').trimEnd().split('\n')
+  fs.writeFileSync(file, `${text.slice(0, -1).join('\n')}\n`)
+  assert.match((readPrior(r.data, first.id) as { refused: string }).refused, /has no end/)
+})
+
+// ---------- the args the next run is given ----------
+const base: Prior = {
+  runId: 'en_p', runDir: '/runs/en_p', script: '/kit/sdd-wave.js', scriptHash: null, cwd: '/repo', cap: 20, paid: 4, how: 'returned', next: 'answer', outcome: null,
+  args: null, seatMap: null, launch: null, result: null, results: new Map(),
+}
+const planned = (v: Plan | { refused: string }): Plan => {
+  if ('refused' in v) throw new Error(v.refused)
+  return v
+}
+const refusal = (v: Plan | { refused: string }): string => ('refused' in v ? v.refused : '')
+
+test('an answer to a wave\'s stop is added under its task, at its stop point, after the answers already there', () => {
+  const p: Prior = { ...base, outcome: { what: 'stopped', stopPoint: 'implementer', task: 12 }, args: { wave: 'w', tasks: [{ task: 12 }], answers: { '12': [{ at: 'precondition', text: 'first' }] } } }
+  const got = planned(planOf('sdd-wave', p, { answers: ['yes, edit it'], head: 'abc' }))
+  assert.equal(got.replay, true)
+  assert.deepEqual((got.args as { answers: unknown }).answers, { '12': [{ at: 'precondition', text: 'first' }, { at: 'implementer', text: 'yes, edit it' }] })
+  assert.deepEqual((got.args as { tasks: unknown }).tasks, [{ task: 12 }], 'every other arg is as it was')
+})
+
+test('an answer to a task\'s stop is added to its list', () => {
+  const p: Prior = { ...base, outcome: { what: 'stopped', stopPoint: 'precondition:checker' }, args: { task: 3 } }
+  assert.deepEqual((planned(planOf('sdd-task', p, { answers: ['a', 'b'], head: null })).args as { answers: unknown }).answers, [{ at: 'precondition:checker', text: 'a' }, { at: 'precondition:checker', text: 'b' }])
+})
+
+test('with no answer the same args go again, and the run before is replayed', () => {
+  const p: Prior = { ...base, how: 'capped', next: null, args: { wave: 'w' } }
+  assert.deepEqual(planned(planOf('sdd-wave', p, { answers: [], head: null })), { args: { wave: 'w' }, replay: true, says: ['the same args as the run before'] })
+})
+
+test('an answer is refused where the kit would not take it: a fixer round, no stop, a script with no reader', () => {
+  const stop = { what: 'stopped', stopPoint: 'implementer', task: 1 }
+  assert.match(refusal(planOf('sdd-wave', { ...base, outcome: { what: 'stopped', stopPoint: 'fixer-r1', task: 1 }, args: {} }, { answers: ['x'], head: null })), /ruling with a decision/)
+  assert.match(refusal(planOf('sdd-wave', { ...base, how: 'threw', next: null, args: {} }, { answers: ['x'], head: null })), /did not stop at a point/)
+  assert.match(refusal(planOf(null, { ...base, outcome: stop, args: {} }, { answers: ['x'], head: null })), /task and wave scripts only/)
+  assert.match(refusal(planOf('sdd-wave', { ...base, outcome: stop, args: {} }, { answers: ['x'], args: {}, head: null })), /with --args the answers go in that file/)
+  assert.match(refusal(planOf('sdd-wave', { ...base, next: 'nothing', args: {} }, { answers: [], head: null })), /is complete/)
+  // A stop with no answer given: the same args would only stop there again, for nothing.
+  assert.match(refusal(planOf('sdd-wave', { ...base, outcome: stop, args: {} }, { answers: [], head: null })), /stopped at implementer and waits for an answer/)
+})
+
+test('a wave that left a task parked goes on as a new wave of the tasks not done, from HEAD, with what it carried', () => {
+  const p: Prior = {
+    ...base, next: 'new-wave', outcome: { what: 'parked', task: 14 },
+    args: { wave: 'w', base: 'old', tasks: [{ task: 13 }, { task: 14 }, { task: 15 }, { task: 16 }], answers: { '13': [{ at: 'implementer', text: 'x' }], '15': [{ at: 'implementer', text: 'y' }] } },
+    result: { status: 'parked', head: 'ret', carried: ['- Task 13 carry forward: z'], tasks: [{ task: 13, status: 'complete' }, { task: 14, status: 'parked' }] },
+  }
+  const got = planned(planOf('sdd-wave', p, { answers: [], head: 'now1234567890abcdef' }))
+  assert.equal(got.replay, false, 'a new wave has new prompts: nothing is replayed')
+  assert.deepEqual(got.args, { wave: 'w', base: 'now1234567890abcdef', tasks: [{ task: 15 }, { task: 16 }], carried: ['- Task 13 carry forward: z'], answers: { '15': [{ at: 'implementer', text: 'y' }] } })
+  assert.ok(got.says.some((s) => /task 14 stays parked: rule on it/.test(s)))
+  assert.match(refusal(planOf('sdd-wave', p, { answers: ['x'], head: 'h' })), /ruled on, not answered/)
+  const none: Prior = { ...p, args: { wave: 'w', tasks: [{ task: 13 }, { task: 14 }] } }
+  assert.match(refusal(planOf('sdd-wave', none, { answers: [], head: 'h' })), /no task left to run; task 14 stays parked/)
+})
+
+// ---------- Codex refuses a call for usage ----------
+// Codex's own words, from a real run's journal (12-14-26).
+const WALL = 'codex failed: {"message":"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 2:20 PM."}'
+const toCodex = (fallback: boolean): SeatMap => ({
+  default: { seat: 'claude' }, rules: { 'r*': { seat: 'codex', model: 'gpt-x', effort: 'high' } },
+  ...(fallback ? { codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } } : {}),
+})
+
+test('refused for usage with a fallback named: Codex\'s seats go to it for the rest of the run, and the call is made again', async () => {
+  const r = repo()
+  const codex = fakeSeat('codex', () => ({ fail: WALL }))
+  const claude = fakeSeat('claude', ok)
+  const got = await launch(r, ['r1', 'r2'], ok, { seats: { claude, codex }, seatMap: toCodex(true) }, { codexLimits: () => limits(Date.now(), 10, 10) })
+  assert.deepEqual(got.end, { how: 'returned', result: ['ok', 'ok', 'ok'] })
+  assert.equal(codex.calls.length, 1, 'the second call for Codex never reaches it')
+  assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.seat, l.attempt]).slice(0, 3), [['r1', 'codex', 1], ['r1', 'claude', 2], ['r2', 'claude', 1]])
+  assert.ok(got.logs.some((m) => /Codex refused "r1" for usage: its seats go to the fallback \(claude opus\/high\)/.test(m)))
+})
+
+test('refused for usage with no fallback: the call is held until Codex\'s own figures say the window resets, then made again', async () => {
+  const r = repo()
+  let asked = 0
+  const codex = fakeSeat('codex', (_req, nth) => (nth === 1 ? { fail: WALL } : { output: 'late' }))
+  const figures = (): Limits => {
+    const now = Date.now()
+    // Room when the run is checked; used up, and resetting in a moment, once it has been refused.
+    return asked++ === 0 ? limits(now, 10, 10) : { at: now, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: now + 40 }, { usedPercent: 10, windowMinutes: 10080, resetsAt: now + 48 * 3_600_000 }] }
+  }
+  const got = await launch(r, ['r1'], ok, { seats: { claude: fakeSeat('claude', ok), codex }, seatMap: toCodex(false), holdSpareMs: 10 }, { codexLimits: figures })
+  assert.deepEqual(got.end, { how: 'returned', result: ['late', 'ok'] })
+  assert.equal(codex.calls.length, 2)
+  assert.deepEqual(got.of('agent_reserved').filter((l) => l.label === 'r1').map((l) => [l.seat, l.attempt]), [['codex', 1], ['codex', 2]], 'the second try is one more paid attempt')
+  assert.ok(got.logs.some((m) => /the call is held until .*, then made again/.test(m)))
+})
+
+test('a reset further off than the longest wait, or none known, is not waited for: the call fails and the script decides', async () => {
+  const r = repo()
+  const codex = fakeSeat('codex', () => ({ fail: WALL }))
+  const far = await launch(r, ['r1'], ok, { seats: { claude: fakeSeat('claude', ok), codex }, seatMap: toCodex(false), holdMaxMs: 0 }, { codexLimits: () => limits(Date.now(), 10, 10) })
+  assert.deepEqual(far.end, { how: 'returned', result: [null, 'ok'] })
+  assert.equal(codex.calls.length, 1)
+  assert.equal(far.logs.filter((m) => /held until/.test(m)).length, 0)
+})
+
+test('any other failure of a Codex seat is a failed call, as before', async () => {
+  const r = repo()
+  const codex = fakeSeat('codex', () => ({ fail: 'the model refused' }))
+  const got = await launch(r, ['r1'], ok, { seats: { claude: fakeSeat('claude', ok), codex }, seatMap: toCodex(true) }, { codexLimits: () => limits(Date.now(), 10, 10) })
+  assert.deepEqual(got.end, { how: 'returned', result: [null, 'ok'] })
+  assert.equal(got.of('agent_reserved').filter((l) => l.label === 'r1').length, 1)
+})
+
+// ---------- the command ----------
+// The kept seat map names a seat the engine does not have, so the run it starts stops at
+// precondition: nothing is paid for, whatever is installed on the machine.
+test('the continue command starts a run that names the one it follows, with its kept args and seats and what is left of its cap', async () => {
+  const r = repo()
+  const nope = fakeSeat('nope', ok)
+  const first = await launch(r, ['a'], ok, { seats: { nope }, seatMap: { default: { seat: 'nope', model: 'm', effort: 'high' } }, cap: 9, launch: { addDirs: [], timeoutMin: 7, atOnce: 2, lean: true } }, { cli: () => '/bin/nope' })
+  assert.equal(first.end.how, 'returned')
+  const main = path.join(import.meta.dirname, '..', 'src', 'main.ts')
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'continue', first.id], { encoding: 'utf8', env: { ...process.env, ONETOOL_DATA: r.data }, timeout: 60_000 })
+  assert.equal(got.status, 1, got.stdout + got.stderr)
+  assert.match(got.stdout, new RegExp(`continues run ${first.id}, which returned after 2 paid attempt\\(s\\)`))
+  assert.match(got.stdout, /cap: 7 paid attempt\(s\), what is left of that run's 9/)
+  assert.match(got.stderr, /names a seat that does not exist: "nope"/)
+  const runs = fs.readdirSync(path.join(r.dir, 'sandbox', 'engine')).filter((d) => d !== first.id && d.startsWith('en_') && !d.startsWith('en_c'))
+  assert.equal(runs.length, 1)
+  const dir = path.join(r.dir, 'sandbox', 'engine', runs[0] as string)
+  const start = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))[0] as Line
+  assert.equal(start.follows, first.id)
+  assert.equal(start.cap, 7)
+  assert.deepEqual(start.launch, { addDirs: [], timeoutMin: 7, atOnce: 2, lean: true })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')), { ...r.args, repoDir: path.resolve(String(r.args.repoDir)), labels: ['a'] }, 'the kept args, their repoDir as the launch spells it')
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'seats.json'), 'utf8')), { default: { seat: 'nope', model: 'm', effort: 'high' } })
+})
+
+test('the continue command says why a run cannot be gone on from, and starts nothing', () => {
+  const r = repo()
+  const main = path.join(import.meta.dirname, '..', 'src', 'main.ts')
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'continue', 'en_nope', '--answer', 'x'], { encoding: 'utf8', env: { ...process.env, ONETOOL_DATA: r.data }, timeout: 60_000 })
+  assert.equal(got.status, 2)
+  assert.match(got.stderr, /no run en_nope is registered/)
+  assert.equal(fs.existsSync(path.join(r.dir, 'sandbox', 'engine')), true)
+  assert.deepEqual(fs.readdirSync(path.join(r.dir, 'sandbox', 'engine')), ['run1'], 'only what the checkout began with')
+})

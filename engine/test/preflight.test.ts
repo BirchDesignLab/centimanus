@@ -388,3 +388,21 @@ test("refused: a destination whose real path cannot be resolved is not taken as 
   // Resolvable again: the same launch passes.
   assert.deepEqual((await check(r, { args: { ...r.args, workDir: path.join(bad, 'work') } })).reasons, [])
 })
+
+// ---------- a run that continues another ----------
+test('a run that continues another takes the tree and HEAD as that run left them: said, not refused', async () => {
+  const r = repo()
+  fs.writeFileSync(path.join(r.dir, 'half-built.txt'), 'left by a stopped seat\n')
+  refused(await check(r), /the tree is not clean/)
+  const c = await check(r, { continues: true })
+  assert.deepEqual(c.reasons, [])
+  assert.match(c.notes.join('\n'), /the tree is not clean: 1 path\(s\).*taken as the run before left it/)
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'a task')
+  refused(await check(r, { args: { ...r.args, base: r.head } }), /the args expect HEAD/)
+  const moved = await check(r, { args: { ...r.args, base: r.head }, continues: true })
+  assert.deepEqual(moved.reasons, [])
+  assert.match(moved.notes.join('\n'), /past the args'/)
+  // Everything else is still checked.
+  refused(await check(r, { args: { ...r.args, branch: 'other' }, continues: true }), /expect branch "other"/)
+})

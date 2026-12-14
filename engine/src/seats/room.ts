@@ -101,3 +101,27 @@ export function readCodexLimits(home: string, files = 5): Limits | null {
   }
   return best
 }
+
+// Codex's own words when the account's window is used up, from a real run's journal (12-14-26):
+// "You've hit your usage limit. Upgrade to Pro (...), visit ... to purchase more credits or try
+// again at 2:20 PM."
+export const isUsageWall = (error: string | undefined): boolean => typeof error === 'string' && /usage limit/i.test(error)
+
+// When a call Codex refused for usage can be made again, with a minute to spare (`spare`): the last reset
+// among the windows its own figures show used up; else the time of day its message names, the
+// next such time; else the short window's reset. Null when nothing says. Pure.
+export function wallUntil(error: string | undefined, limits: Limits | null, now: number, spare = 60_000): number | null {
+  const ahead = (limits?.windows ?? []).filter((w) => w.resetsAt > now)
+  const full = ahead.filter((w) => w.usedPercent >= 99)
+  if (full.length) return Math.max(...full.map((w) => w.resetsAt)) + spare
+  const m = /try again at (\d{1,2}):(\d{2})\s*([AP]M)/i.exec(error ?? '')
+  if (m) {
+    const hour = (Number(m[1]) % 12) + (/p/i.test(m[3] as string) ? 12 : 0)
+    const at = new Date(now)
+    at.setHours(hour, Number(m[2]), 0, 0)
+    if (at.getTime() <= now) at.setDate(at.getDate() + 1)
+    return at.getTime() + spare
+  }
+  const short = ahead.sort((a, b) => a.windowMinutes - b.windowMinutes)[0]
+  return short ? short.resetsAt + spare : null
+}

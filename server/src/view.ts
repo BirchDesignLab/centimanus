@@ -34,6 +34,9 @@ export interface ViewContext {
   engineTouch?: (runId: string) => number | null
   // The session ids that engine runs' seats ran under. buildInbox works it out from the states.
   claimed?: ReadonlySet<string>
+  // The engine runs that a later run came after in the same checkout. buildInbox works it out
+  // from the states.
+  followed?: ReadonlySet<string>
 }
 
 const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'recent', 'quiet']
@@ -64,6 +67,9 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   const gone = engineGone(s, c)
   const notRunning = gone !== null
   if (gone) need = gone
+  // A run that another came after in the same checkout is not waiting for the developer: whoever
+  // started the next one read what this one came to. It keeps its row, with what it ended on.
+  if (need && run && c.followed?.has(s.id)) need = null
   if (need && need.kind === 'permission' && need.provisional && c.now - need.since < PERMISSION_GRACE_MS) {
     need = null
     pending = true
@@ -178,9 +184,21 @@ export function claimedBy(states: Iterable<SessionState>): Set<string> {
   return out
 }
 
+// Every engine run that a later run came after in the same checkout. A checkout has one owner at
+// a time, so a later start there means this run was over and someone went on from it: a run that
+// continues it, a new wave, or the same launch mended. Worked out here, over all of them, as the
+// reducer sees one run at a time.
+export function followedBy(states: Iterable<SessionState>): Set<string> {
+  const where = (s: SessionState): string => (s.cwd ?? '').replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
+  const runs = [...states].filter((s) => s.engine && s.cwd)
+  const newest = new Map<string, number>()
+  for (const s of runs) newest.set(where(s), Math.max(newest.get(where(s)) ?? 0, s.firstEventAt))
+  return new Set(runs.filter((s) => s.firstEventAt < (newest.get(where(s)) ?? 0)).map((s) => s.id))
+}
+
 export function buildInbox(states: Iterable<SessionState>, given: ViewContext, revision: number): Inbox {
   const all = [...states]
-  const c: ViewContext = { ...given, claimed: given.claimed ?? claimedBy(all) }
+  const c: ViewContext = { ...given, claimed: given.claimed ?? claimedBy(all), followed: given.followed ?? followedBy(all) }
   const rows: Row[] = []
   for (const s of all) {
     const row = toRow(s, c)
