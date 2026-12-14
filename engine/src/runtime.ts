@@ -14,6 +14,7 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
+import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, headOf, worktreeNote } from './seatcommit.ts'
 import type { RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
 
@@ -39,6 +40,9 @@ export type RunSpec = {
   runDir: string
   cwd: string
   extraDirs: string[]
+  // The worked folder is a linked worktree, where a Codex seat cannot commit (seatcommit.ts): its
+  // build calls are told not to, and the engine commits for them when they return.
+  seatCommits?: boolean
   timeoutMs: number
   say: (line: string) => void
   // The most agents at once. Four, until a real wave says otherwise.
@@ -598,6 +602,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
 
+      // A Codex build seat in a linked worktree leaves its changes uncommitted, with its message in a file.
+      const commitsFor = Boolean(o.seatCommits) && seat.name === 'codex' && BUILD_LABEL.test(label)
+      const messageFile = path.join(outDir, MESSAGE_FILE)
+      const headBefore = commitsFor ? headOf(o.cwd) : null
+      if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
       let res: SeatResult
       for (let attempt = 1; ; attempt++) {
         // A paid call is written down before it is started; one that cannot be is not started.
@@ -605,7 +614,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         try {
           res = await seat.run({
             label,
-            prompt: String(prompt),
+            prompt: commitsFor ? `${String(prompt)}\n${worktreeNote(messageFile)}` : String(prompt),
             schema: opts.schema,
             cwd: o.cwd,
             model,
@@ -641,6 +650,12 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         if (res.started || attempt > 1 || st.ending || st.reserved >= o.cap) break
         st.reserved += 1
         o.say(`${pad}  ${label} could not be started; trying once more`)
+      }
+      if (commitsFor && res.ok) {
+        const trailer = o.args !== null && typeof o.args === 'object' ? (o.args as Record<string, unknown>).trailer : undefined
+        const made = commitForSeat(o.cwd, { before: headBefore, label, messageFile, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
+        write('seat_commit', { key, label, ...(made.committed ? { ok: true, head: made.head, files: made.files } : { ok: false, why: made.why }) })
+        o.say(`${pad}  ${label}: ${made.committed ? `committed ${made.head.slice(0, 7)} for the seat (${made.files.length} file${made.files.length === 1 ? '' : 's'})` : `no commit made for the seat: ${made.why}`}`)
       }
       const u = res.usage
       const used = u ? `in ${u.input} / cache write ${u.cacheWrite} / out ${u.output} (cache read ${u.cacheRead})` : 'usage not reported'

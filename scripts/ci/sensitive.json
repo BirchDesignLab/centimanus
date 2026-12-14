@@ -5,8 +5,8 @@
       "id": "S1",
       "title": "Money",
       "why": "A wrong ask spends without consent; a preflight that passes what the kit then refuses throws paid calls away; the cap and reserve-before-start bound the spend.",
-      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seats/room.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts"],
-      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts"],
+      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts"]
     },
     {
       "id": "S2",
@@ -27,7 +27,7 @@
       "title": "A run's record",
       "why": "A record lost hides a paid call; one pinned on the wrong run sends the developer to the wrong process; a misread outcome makes the controller act wrongly. The area that kept finding real bugs.",
       "files": ["engine/src/journal.ts", "engine/src/runtime.ts", "engine/src/checkout.ts", "engine/src/reader.ts", "engine/src/post.ts", "server/src/engine.ts", "server/src/engine-runs.ts", "server/src/store.ts"],
-      "proofs": ["engine/test/checkout.test.ts", "engine/test/journal.test.ts", "engine/test/lifecycle.test.ts", "engine/test/runfolder.test.ts", "engine/test/reader.test.ts", "engine/test/guarded.test.ts", "server/test/engine.test.ts", "server/test/http-engine.test.ts", "server/test/reduce-engine.test.ts", "server/test/view-engine.test.ts"]
+      "proofs": ["engine/test/seatcommit.test.ts", "engine/test/checkout.test.ts", "engine/test/journal.test.ts", "engine/test/lifecycle.test.ts", "engine/test/runfolder.test.ts", "engine/test/reader.test.ts", "engine/test/guarded.test.ts", "server/test/engine.test.ts", "server/test/http-engine.test.ts", "server/test/reduce-engine.test.ts", "server/test/view-engine.test.ts"]
     },
     {
       "id": "S5",
