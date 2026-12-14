@@ -170,11 +170,20 @@ test('kit 1.7.0: the committer is dispatched for commit "controller" only, and o
   assert.deepEqual(withCommitter, ['task 1 (sdd-task)'])
 })
 
+test('kit 1.7.1: the committer also follows each fixer round; 1.7.0 has the implementer\'s committer only', () => {
+  const labels = (version: string) => {
+    const kit = installKit({ budget: 'lean' }, '', version)
+    return (kitDispatch('sdd-task', path.join(kit, 'sdd-task.js'), { commit: 'controller' }) ?? [])[0]?.roles.find((r) => r.role === 'committer')?.labels
+  }
+  assert.deepEqual(labels('1.7.1'), ['committer', 'committer-pre', 'committer-r1'])
+  assert.deepEqual(labels('1.7.0'), ['committer'])
+})
+
 test('a kit newer than the last one checked is said to be newer, with what to do, and its roles are not guessed', () => {
   const kit = installKit({ budget: 'lean' }, '', '9.0.0')
   const d = kitDispatch('sdd-task', path.join(kit, 'sdd-task.js'), {}) ?? []
   assert.deepEqual(d[0]?.roles, [])
-  assert.match(String(d[0]?.unknown), /kit 9\.0\.0 is newer than the last one checked \(1\.7\.0\), so its roles may differ; run scripts\/probes\/kit-roles-diff\.mjs/)
+  assert.match(String(d[0]?.unknown), /kit 9\.0\.0 is newer than the last one checked \(1\.7\.1\), so its roles may differ; run scripts\/probes\/kit-roles-diff\.mjs/)
 })
 
 test("a kit of a version the roles were not written for is described as not known, never guessed", () => {

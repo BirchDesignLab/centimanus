@@ -42,9 +42,9 @@ function mapFor(builds: Builds): SeatMap {
     rules: {
       ...Object.fromEntries(BUILD_LABELS.map((l) => [l, build])),
       ...Object.fromEntries(CHECK_LABELS.map((l) => [l, CODEX_SEAT])),
-      // Kit 1.7.0's committer, for a task whose implementer cannot write git (commit "controller"): a
+      // Kit 1.7.0's committer, and from 1.7.1 its one after each fixer round (committer-pre, committer-r<n>), for a task whose implementer cannot write git (commit "controller"): a
       // Codex seat cannot commit in a linked worktree either, so it is Claude, on the kit's own model.
-      ...(builds === 'codex-only' ? { committer: { seat: 'claude' } } : {}),
+      ...(builds === 'codex-only' ? { 'committer*': { seat: 'claude' } } : {}),
     },
   }
 }
