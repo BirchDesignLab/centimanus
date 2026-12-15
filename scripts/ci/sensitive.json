@@ -5,8 +5,8 @@
       "id": "S1",
       "title": "Money",
       "why": "A wrong ask spends without consent; a preflight that passes what the kit then refuses throws paid calls away; the cap and reserve-before-start bound the spend.",
-      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts", "engine/src/wave.ts"],
-      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts", "engine/src/wave.ts", "engine/src/budget.ts"],
+      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts", "engine/test/budget.test.ts"]
     },
     {
       "id": "S2",

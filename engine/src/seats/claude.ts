@@ -4,6 +4,8 @@ import path from 'node:path'
 import { claudeEffort } from './effort.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
+import { claudeLimits } from './room.ts'
+import type { Limits } from './room.ts'
 import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
 // What a lean seat leaves out. Measured 11-21-26 on a one-word prompt: the default `claude -p`
@@ -43,12 +45,39 @@ export function claudeResult(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 
   }
 }
 
-function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>, session: string): SeatResult & { denied: unknown[] } {
+// The windows as the call's last `rate_limit_event` gave them, read as of now: the call has just ended.
+function limitsOf(events: Array<Record<string, unknown>>, now: number): Limits | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]?.type !== 'rate_limit_event') continue
+    const l = claudeLimits(events[i], now)
+    if (l) return l
+  }
+  return null
+}
+
+// The largest input any one reply was given (fresh, read from cache and written to it), and the
+// window of the model that did the most, as the result line names it. Null when no reply said.
+function contextOf(events: Array<Record<string, unknown>>, result?: Record<string, any>): { peak: number; window: number | null } | null {
+  let peak = 0
+  for (const e of events) {
+    const u = e.type === 'assistant' ? (e.message as { usage?: Record<string, unknown> } | undefined)?.usage : null
+    if (!u) continue
+    const n = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens].reduce((a: number, v) => a + (typeof v === 'number' ? v : 0), 0)
+    if (n > peak) peak = n
+  }
+  if (!peak) return null
+  const windows = Object.values((result?.modelUsage ?? {}) as Record<string, { contextWindow?: unknown }>).map((m) => m?.contextWindow).filter((w): w is number => typeof w === 'number' && w > 0)
+  return { peak, window: windows.length ? Math.max(...windows) : null }
+}
+
+function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>, session: string, now = Date.now()): SeatResult & { denied: unknown[] } {
   const events = jsonLines(ran.stdout)
   const result = [...events].reverse().find((e) => e.type === 'result') as Record<string, any> | undefined
   const denied: unknown[] = Array.isArray(result?.permission_denials) ? result.permission_denials : []
   const base = {
     session,
+    limits: limitsOf(events, now),
+    context: contextOf(events, result),
     usage: usageOf(result),
     costUsd: typeof result?.total_cost_usd === 'number' ? result.total_cost_usd : null,
     ms: ran.ms,
