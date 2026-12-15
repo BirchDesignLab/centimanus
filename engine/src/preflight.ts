@@ -12,7 +12,7 @@ import path from 'node:path'
 import { heldReason, namedRunDirs } from './checkout.ts'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
 import type { Line } from './journal.ts'
-import { kitMerge, kitName, reviewSlices, stampedProfile, waveChildArgs, waveTaskScript } from './kit.ts'
+import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveChildArgs, waveTaskScript } from './kit.ts'
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { ROOM_DEFAULTS, codexRoom } from './seats/room.ts'
@@ -248,6 +248,28 @@ function inputReason(f: string): string | null {
   }
 }
 
+// The paths that make a tree not clean. For a kit that judges by content (tare 1.7.2 on) they are
+// the kit's own: a stat refresh first (a line-ending restat that changes no content is then not a
+// change; its failure is ignored), then what differs from HEAD, what is staged, what is unmerged
+// and what is untracked and not ignored. Otherwise `git status --porcelain`, as an older kit's
+// implementer reads it. Empty output is the answer in every case, so no exit code is read.
+function dirtyPaths(top: string, byContent: boolean): { ok: true; paths: string[] } | { ok: false; out: string } {
+  if (!byContent) {
+    const status = git(top, ['status', '--porcelain'])
+    if (!status.ok) return { ok: false, out: status.out }
+    return { ok: true, paths: status.out ? status.out.split('\n').map((l) => l.trim()) : [] }
+  }
+  git(top, ['update-index', '-q', '--refresh'])
+  const found = new Set<string>()
+  for (const args of [['diff', '--name-only', '--ignore-submodules=none', 'HEAD'], ['diff', '--cached', '--name-only', '--ignore-submodules=none'], ['ls-files', '-u'], ['ls-files', '--others', '--exclude-standard']]) {
+    const got = git(top, args)
+    if (!got.ok) return { ok: false, out: got.out }
+    // `ls-files -u` is "<mode> <object> <stage>\t<path>"; the others are a path to a line.
+    for (const line of got.out.split('\n')) if (line.trim()) found.add(args[0] === 'ls-files' && args[1] === '-u' ? (line.split('\t')[1] ?? line).trim() : line.trim())
+  }
+  return { ok: true, paths: [...found] }
+}
+
 // Async only for the checkout: whether its owner lives is asked of the owner's pipe.
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
@@ -306,10 +328,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (top) {
     const held = await heldReason(g.data, top)
     if (held) reasons.push(held)
-    const status = git(top, ['status', '--porcelain'])
-    if (!status.ok) reasons.push(`git status failed: ${status.out}`)
-    else if (status.out) {
-      const dirty = `the tree is not clean: ${status.out.split('\n').length} path(s) changed or untracked, the first "${status.out.split('\n')[0]?.trim()}"`
+    const tree = dirtyPaths(top, kitName(o.script) !== null && hasContentClean(o.script))
+    if (!tree.ok) reasons.push(`git status failed: ${tree.out}`)
+    else if (tree.paths.length) {
+      const dirty = `the tree is not clean: ${tree.paths.length} path(s) changed or untracked, the first "${tree.paths[0]}"`
       if (o.continues) notes.push(`${dirty}. It is taken as the run before left it`)
       else reasons.push(dirty)
     }

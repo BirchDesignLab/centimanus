@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
+import { CONTENT_CLEAN_FROM, hasContentClean } from '../src/kit.ts'
 import type { Line } from '../src/journal.ts'
 import { run } from '../src/runtime.ts'
 import type { RunEnd } from '../src/runtime.ts'
@@ -139,4 +140,18 @@ test("the journal the server's tests read is the journal the engine writes", asy
   const kept = readJournal(fs.readFileSync(file, 'utf8'))
   assert.deepEqual(settled(r.lines), settled(kept))
   assert.equal(kept.length, r.lines.length)
+})
+
+test("a kit judges a tree by content from 1.7.2, by its script's own manifest, and not before or without a version", () => {
+  const at = (version: string | null): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-clean-'))
+    const script = path.join(dir, 'sdd-task.js')
+    fs.writeFileSync(script, '')
+    if (version !== null) fs.writeFileSync(path.join(dir, 'sdd-kit.json'), JSON.stringify({ version }))
+    return script
+  }
+  assert.equal(CONTENT_CLEAN_FROM, '1.7.2')
+  for (const v of ['1.7.2', '1.7.7', '1.10.0', '2.0.0']) assert.equal(hasContentClean(at(v)), true, v)
+  for (const v of ['1.7.1', '1.7.0', '0.2.1', 'next']) assert.equal(hasContentClean(at(v)), false, v)
+  assert.equal(hasContentClean(at(null)), false, 'no version: the old check stays')
 })

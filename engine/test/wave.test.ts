@@ -51,23 +51,23 @@ test('a wave is refused for what it cannot be given', () => {
 })
 
 // ---------- the kit ----------
-test('a kit already installed in the repo is used as it is; one that is not is installed from the kit named', () => {
+test('a kit already installed in the repo is used as it is; one that is not is installed from the kit named', async () => {
   const r = withKit()
   const said: string[] = []
-  assert.equal(ensureKit({ kit: null, repo: r.dir }, (l) => said.push(l)), path.join(installedKit(r.dir), 'sdd-wave.js'))
+  assert.equal(await ensureKit({ kit: null, repo: r.dir }, (l) => said.push(l)), path.join(installedKit(r.dir), 'sdd-wave.js'))
   assert.equal(said.length, 0)
   const bare = repo()
-  assert.throws(() => ensureKit({ kit: null, repo: bare.dir }, () => {}), /none is named to install from: name the kit's folder with --kit <dir> or ONETOOL_KIT/)
-  assert.throws(() => ensureKit({ kit: tmp('not-a-kit-'), repo: bare.dir }, () => {}), /has no scripts\/install\.mjs/)
+  await assert.rejects(ensureKit({ kit: null, repo: bare.dir }, () => {}), /none is named to install from: name the kit's folder with --kit <dir> or ONETOOL_KIT/)
+  await assert.rejects(ensureKit({ kit: tmp('not-a-kit-'), repo: bare.dir }, () => {}), /has no scripts\/install\.mjs/)
   // A kit whose installer does what install.mjs says it does: --for <repo> leaves <repo>/.claude/sdd-kit.
   const kit = tmp('kit-src-')
   fs.mkdirSync(path.join(kit, 'scripts'))
   fs.writeFileSync(path.join(kit, 'scripts', 'install.mjs'), "import fs from 'node:fs'\nimport path from 'node:path'\nconst repo = process.argv[process.argv.indexOf('--for') + 1]\nconst to = path.join(repo, '.claude', 'sdd-kit')\nfs.mkdirSync(to, { recursive: true })\nfs.writeFileSync(path.join(to, 'sdd-wave.js'), '')\n")
-  assert.equal(ensureKit({ kit, repo: bare.dir }, (l) => said.push(l)), path.join(installedKit(bare.dir), 'sdd-wave.js'))
+  assert.equal(await ensureKit({ kit, repo: bare.dir }, (l) => said.push(l)), path.join(installedKit(bare.dir), 'sdd-wave.js'))
   assert.match(said.join('\n'), /the kit was installed in/)
   // An installer that leaves nothing is said, not believed.
   fs.writeFileSync(path.join(kit, 'scripts', 'install.mjs'), "console.error('no profile for this repo')\nprocess.exit(2)\n")
-  assert.throws(() => ensureKit({ kit, repo: repo().dir }, () => {}), /could not be installed.*no profile for this repo/)
+  await assert.rejects(ensureKit({ kit, repo: repo().dir }, () => {}), /could not be installed.*no profile for this repo/)
 })
 
 test("the wave's args are built by the kit's own builder, in a work folder of the wave's own inside the repo", async () => {
@@ -162,4 +162,115 @@ test('the wave command installs nothing it does not need, builds the args, launc
   assert.match(got.stderr, /names a seat that does not exist: "nope"/)
   assert.ok(fs.existsSync(path.join(r.dir, 'sandbox', 'sdd', 'plan-w1')), 'the args were built')
   assert.doesNotMatch(got.stdout, /pushed/, 'nothing is pushed for a wave that did not come out complete')
+})
+
+// ---------- the task names the kit takes ----------
+test("a task's name is the kit's own rule, each name alone, and a repeat is refused before anything is built", () => {
+  const tasks = (t: string) => parseWave(['--plan', 'p.md', '--task', t, '--repo', 'r'], {}).tasks
+  for (const ok of ['SW1', '7', 'a.b-c_d', '1,2,SW3', 'x'.repeat(40), 'a']) assert.equal(tasks(ok), ok)
+  for (const bad of ['01', '-x', 'x-', 'x'.repeat(41), '1,,2', '1,', ',1', '.a', 'a b', '0']) {
+    assert.throws(() => tasks(bad), /task names joined by commas; ".*" is not one: a name is a positive whole number, or letters/, JSON.stringify(bad))
+  }
+  assert.throws(() => tasks('01,2'), /"01" is not one/, 'the bad one is named')
+  assert.throws(() => tasks('3,3'), /names a task twice: "3,3"/)
+  assert.throws(() => tasks('sw1,SW1'), /names a task twice/, 'the kit compares them without case')
+})
+
+// ---------- the seat's time limit, told to the kit ----------
+// A builder that records what it was handed and writes the args file it names.
+function standInBuilder(): { kit: string; seen: string } {
+  const kit = tmp('kit-build-')
+  const seen = path.join(kit, 'seen.json')
+  fs.mkdirSync(path.join(kit, 'scripts'))
+  const src = [
+    "import fs from 'node:fs'", "import path from 'node:path'", 'export function build(o) {',
+    `  fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify(o))`, '  fs.mkdirSync(o.workDir, { recursive: true })',
+    "  const argsFile = path.join(o.workDir, 'wave-args.json')", "  fs.writeFileSync(argsFile, '{}')", '  return { tasks: [], wave: { argsFile } }', '}', '',
+  ]
+  fs.writeFileSync(path.join(kit, 'scripts', 'sdd-args.mjs'), src.join('\n'))
+  return { kit, seen }
+}
+
+test("the seat's time limit is told to the kit's builder: the run's own --timeout-min, floored, none under a minute, at most a day", async () => {
+  const r = withKit()
+  const { kit, seen } = standInBuilder()
+  const told = async (...limit: string[]): Promise<Record<string, unknown>> => {
+    fs.rmSync(seen, { force: true })
+    await buildWave(parseWave(['--plan', r.plan, '--task', '1', '--repo', r.dir, '--kit', kit, ...limit], {}), () => {})
+    return JSON.parse(fs.readFileSync(seen, 'utf8')) as Record<string, unknown>
+  }
+  assert.equal((await told()).timeoutMin, 30, 'the default of a run')
+  assert.equal((await told('--timeout-min', '45.9')).timeoutMin, 45)
+  assert.equal((await told('--timeout-min', '1')).timeoutMin, 1)
+  assert.equal('timeoutMin' in (await told('--timeout-min', '0.5')), false)
+  assert.equal((await told('--timeout-min', '5000')).timeoutMin, 1440)
+  assert.equal((await told('--timeout-min', '1440')).timeoutMin, 1440)
+  // What the run's own parser refuses is not the kit's to be told.
+  assert.equal('timeoutMin' in (await told('--timeout-min', 'soon')), false)
+})
+
+// ---------- an installed kit older than the one named ----------
+// A kit folder that says its version (scripts/lib/profile.mjs's kitVersion) and installs a manifest of it.
+function sourceKit(version: string | null): string {
+  const kit = tmp('kit-src-')
+  fs.mkdirSync(path.join(kit, 'scripts', 'lib'), { recursive: true })
+  if (version !== null) fs.writeFileSync(path.join(kit, 'scripts', 'lib', 'profile.mjs'), `export const kitVersion = () => ${JSON.stringify(version)}\n`)
+  const stamped = JSON.stringify({ version: version ?? 'unknown' })
+  const src = [
+    "import fs from 'node:fs'", "import path from 'node:path'", "const repo = process.argv[process.argv.indexOf('--for') + 1]",
+    "const to = path.join(repo, '.claude', 'sdd-kit')", 'fs.mkdirSync(to, { recursive: true })', "fs.writeFileSync(path.join(to, 'sdd-wave.js'), '')",
+    `fs.writeFileSync(path.join(to, 'sdd-kit.json'), ${JSON.stringify(stamped)})`, "fs.appendFileSync(path.join(to, 'ran.log'), 'x')", '',
+  ]
+  fs.writeFileSync(path.join(kit, 'scripts', 'install.mjs'), src.join('\n'))
+  return kit
+}
+const installedAt = (r: Repo, version: string | null): void => {
+  const dir = installedKit(r.dir)
+  fs.rmSync(path.join(dir, 'sdd-kit.json'), { force: true })
+  if (version !== null) fs.writeFileSync(path.join(dir, 'sdd-kit.json'), JSON.stringify({ version }))
+}
+const ran = (r: Repo): boolean => fs.existsSync(path.join(installedKit(r.dir), 'ran.log'))
+
+test('an installed kit older than the kit named is installed again and said; equal, newer, or a kit that does not say its version, is left', async () => {
+  const kit = sourceKit('1.7.7')
+  const older = withKit()
+  installedAt(older, '1.7.1')
+  const said: string[] = []
+  assert.equal(await ensureKit({ kit, repo: older.dir }, (l) => said.push(l)), path.join(installedKit(older.dir), 'sdd-wave.js'))
+  assert.ok(ran(older), 'the installer ran again')
+  assert.deepEqual(said, [`the kit in ${installedKit(older.dir)} was 1.7.1; installed 1.7.7 from ${kit}`])
+
+  const equal = withKit()
+  installedAt(equal, '1.7.7')
+  const none: string[] = []
+  await ensureKit({ kit, repo: equal.dir }, (l) => none.push(l))
+  assert.equal(ran(equal), false, 'the installer is not run')
+  assert.deepEqual(none, [])
+
+  const newer = withKit()
+  installedAt(newer, '1.8.0')
+  const one: string[] = []
+  await ensureKit({ kit, repo: newer.dir }, (l) => one.push(l))
+  assert.equal(ran(newer), false)
+  assert.equal(one.length, 1)
+  assert.match(one[0] as string, /is 1\.8\.0, newer than 1\.7\.7 in .*; it is left as it is/)
+
+  // A kit folder with no lib/profile.mjs: its version is not known, so the install is left alone.
+  const unknown = withKit()
+  installedAt(unknown, '1.7.1')
+  const quiet: string[] = []
+  await ensureKit({ kit: sourceKit(null), repo: unknown.dir }, (l) => quiet.push(l))
+  assert.equal(ran(unknown), false)
+  assert.deepEqual(quiet, [])
+
+  // An install that says no version is not known to be older either.
+  const unstamped = withKit()
+  installedAt(unstamped, null)
+  await ensureKit({ kit, repo: unstamped.dir }, () => {})
+  assert.equal(ran(unstamped), false)
+
+  // No kit named: what is installed is used, as ever.
+  const bare = withKit()
+  installedAt(bare, '1.0.0')
+  assert.equal(await ensureKit({ kit: null, repo: bare.dir }, () => {}), path.join(installedKit(bare.dir), 'sdd-wave.js'))
 })

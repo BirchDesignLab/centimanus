@@ -164,7 +164,7 @@ async function runCommand(argv: string[]): Promise<number> {
 async function waveCommand(argv: string[]): Promise<number> {
   if (!argv.length) throw new Error(WAVE_USAGE)
   const w = parseWave(argv)
-  const script = ensureKit(w, say)
+  const script = await ensureKit(w, say)
   const argsFile = await buildWave(w, say)
   let got = await launch(parseRun([script, '--args', argsFile, '--cwd', w.repo, ...w.rest]))
   // Calls that failed are made again, and only those: the rest is answered from the run before.
