@@ -39,15 +39,28 @@ npm run engine -- clear <run id> [--release]   # what a dead run left
 
 A run is paid: every seat starts a vendor's CLI on this machine's login. It wants a clean tree, holds the checkout until it ends, and stops before its first paid call if anything is wrong.
 
+## The records
+
+```
+npm run records -- put <kind> <name> [--over <id>] [--text <text> | --file <path>]   # a versioned record: plan, ruling, handoff, brief, note
+npm run records -- add <kind> <name> [--text <text> | --file <path>]                 # a list: ledger lines, findings
+npm run records -- get <kind> <name>     # the body, and nothing else, on stdout
+npm run records -- list | history <kind> <name> | search <words> | projects
+npm run records -- import <folder> --kind <k> [--dry]   # loose files in, the folder untouched
+npm run records -- scratch               # a new scratch folder under data/, recorded
+```
+
+One SQLite file for the whole machine (`data/records.db`, or `ONETOOL_RECORDS`) holds what people and agents write while working, so it is not loose files inside checkouts where a worktree cannot see it. It is append only. A writer names the version it writes over; two writers on one version both land, and the record shows as split until a later write is over both.
+
 ## Develop
 
 ```
-npm test           # server and engine
+npm test           # server, engine and records
 npm run typecheck
 npm run mutants    # after any change to server/src/reduce.ts
 ```
 
-The server and the engine take no dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md); work is tracked in issues.
+The server, the engine and the records take no dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md); work is tracked in issues.
 
 ## Safety
 

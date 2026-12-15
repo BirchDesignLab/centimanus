@@ -126,6 +126,7 @@ test('a test run passes only with a readable report that has cases from every te
     assert.match(junitProblem(empty.file), /no test cases/)
     assert.match(junitProblem(junk.file), /no test cases/)
     assert.match(junitProblem(path.join(os.tmpdir(), 'onetool-no-such-junit.xml')), /no junit report was written/)
+    assert.match(junitProblem(partial.file), /records\/test/, 'the records tests are one of the folders a passing run must have reported')
     assert.equal(junitProblem(partial.file, ['server/test', 'engine/test']), '')
   } finally {
     for (const j of [whole, partial, empty, junk]) j.done()
