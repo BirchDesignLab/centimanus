@@ -120,11 +120,12 @@ function checkProject(project: string): string | null {
 
 // ---------- the writes ----------
 
-// Takes the write lock. SQLite's own wait for a lock sleeps longer and longer between tries, so
-// with eight writers hammering one file most of the time went to sleeping while the lock sat free
-// (probe records-writers: 59 s and a dozen writes timed out, against 23 s and about none with the
-// short random waits below). So the file's own wait is switched off for this one statement and
-// the tries are made here, for as long as the file's wait would have been.
+// Takes the write lock. SQLite keeps no queue for it, and its own wait sleeps longer and longer
+// between tries (up to a tenth of a second), so with eight writers hammering one file a writer
+// could sleep through every free moment for the whole ten seconds: 4 to 12 writes of 4,000 gave up
+// with the file's own wait, 0 to 2 with the short random waits below, in the same total time
+// (probe records-writers). So the file's own wait is switched off for this one statement and the
+// tries are made here, for as long as the file's wait would have been.
 function lock(db: DatabaseSync, wait: number): void {
   const giveUp = Date.now() + wait
   db.exec('pragma busy_timeout = 0')
