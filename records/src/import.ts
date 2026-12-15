@@ -24,6 +24,8 @@ export type ImportArgs = {
   dry?: boolean
   meta?: Meta
   now: number
+  /** For tests: runs just before each write, after the current version was read. */
+  beforeWrite?: (name: string) => void
 }
 
 export type ImportResult = {
@@ -32,6 +34,8 @@ export type ImportResult = {
   changed: number
   same: number
   skipped: { name: string; reason: string }[]
+  /** Names whose write landed beside another writer's version, so the record is now split. */
+  split: string[]
 }
 
 const SKIP_DIRS = new Set(['node_modules', '.git'])
@@ -80,7 +84,7 @@ function readText(file: string): { text: string; mtime: number } | { reason: str
 export function importFolder(a: ImportArgs): ImportResult {
   const exts = (a.exts ?? ['.md', '.txt']).map((e) => e.toLowerCase())
   const folder = path.resolve(a.folder)
-  const result: ImportResult = { files: 0, added: 0, changed: 0, same: 0, skipped: [] }
+  const result: ImportResult = { files: 0, added: 0, changed: 0, same: 0, skipped: [], split: [] }
   const badKind = checkKind(a.kind)
   if (badKind) throw new Error(badKind)
 
@@ -127,11 +131,13 @@ export function importFolder(a: ImportArgs): ImportResult {
       else result.added += 1
       continue
     }
+    a.beforeWrite?.(name)
     const w = put(a.db, { project: a.project, root: a.root, kind: a.kind, name, body: read.text, ...(head ? { over: [head.id] } : {}), meta, now: a.now })
     if (!w.ok) result.skipped.push({ name, reason: w.refused })
     else if (w.unchanged) result.same += 1
     else if (head) result.changed += 1
     else result.added += 1
+    if (w.ok && w.split) result.split.push(name)
     if (w.ok && w.split) result.skipped.push({ name, reason: `landed, and is now split: current versions ${w.split.join(', ')}` })
   }
   return result

@@ -71,15 +71,27 @@ function pause(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+class WalError extends Error {}
+
+/** Throws unless the answer to `pragma journal_mode = wal` says the file is in WAL mode. */
+export function mustBeWal(answer: unknown, file: string): void {
+  const mode = answer && typeof answer === 'object' ? (answer as { journal_mode?: unknown }).journal_mode : undefined
+  if (typeof mode === 'string' && mode.toLowerCase() === 'wal') return
+  // Some disks (a network share, for one) cannot do WAL and SQLite quietly keeps the old mode. Several
+  // writers on that file would then lock each other out, so it is refused rather than used.
+  throw new WalError(`the file could not be put in WAL mode (it answered ${mode === undefined ? 'nothing' : String(mode)}): ${file}. Several writers need WAL`)
+}
+
 // Turning WAL on takes a lock that SQLite's busy wait does not always cover when two processes
 // meet on a brand-new file, so a busy answer here is tried again for as long as the wait is.
-function inWal(db: DatabaseSync): void {
+function inWal(db: DatabaseSync, file: string): void {
   const giveUp = Date.now() + BUSY_MS
   for (;;) {
     try {
-      db.exec('pragma journal_mode = wal')
+      mustBeWal(db.prepare('pragma journal_mode = wal').get(), file)
       return
     } catch (e) {
+      if (e instanceof WalError) throw e
       const message = e instanceof Error ? e.message : String(e)
       if (!/locked|busy/i.test(message) || Date.now() > giveUp) throw e
       pause(15)
@@ -90,9 +102,22 @@ function inWal(db: DatabaseSync): void {
 export function open(file: string): DatabaseSync {
   fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true })
   const db = new DatabaseSync(file, { timeout: BUSY_MS })
-  inWal(db)
+  try {
+    inWal(db, file)
+  } catch (e) {
+    db.close()
+    throw e
+  }
   db.exec('pragma foreign_keys = on')
-  if (versionOf(db) === 0) {
+  // Without this, `insert or replace` naming an existing id deletes the old row without firing the
+  // delete trigger, so the append-only rule could be got around.
+  db.exec('pragma recursive_triggers = on')
+  const found = versionOf(db)
+  if (found > SCHEMA_VERSION) {
+    db.close()
+    throw new Error(`${file} was made by a newer version of this tool (file version ${found}, this tool knows ${SCHEMA_VERSION}); nothing was read or written`)
+  }
+  if (found === 0) {
     db.exec('begin immediate')
     try {
       if (versionOf(db) === 0) {

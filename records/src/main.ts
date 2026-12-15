@@ -2,7 +2,8 @@
 // is; records.ts does. Run it as `npm run records -- <command> ...`.
 //
 // Exit codes: 0 done (an unchanged write is done), 2 refused or wrong usage (the reason on
-// stderr), 3 the write landed but the record is now split, or a read found it split.
+// stderr), 3 the write landed but the record is now split, or a read found it split, or an import
+// landed a write split.
 //
 // `run` takes its input and output as arguments so a test can call it without a process.
 
@@ -296,6 +297,10 @@ export function run(argv: string[], io: Io): number {
         const verb = p.flag.has('dry') ? 'would ' : ''
         io.out(`${r.files} files: ${verb}add ${r.added}, ${verb}change ${r.changed}, same ${r.same}, skipped ${r.skipped.length}\n`)
         for (const s of r.skipped) io.out(`skipped ${s.name}: ${s.reason}\n`)
+        if (r.split.length) {
+          io.err(`${r.split.length} landed split, another writer wrote over the same version: ${r.split.join(', ')}\n`)
+          return 3
+        }
         return 0
       }
 

@@ -3,10 +3,12 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { open } from '../src/db.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { BUSY_MS, SCHEMA_VERSION, mustBeWal, open } from '../src/db.ts'
 import { MAX_BODY_BYTES, add, drop, get, getById, history, list, projects, put, search } from '../src/records.ts'
 import type { Written } from '../src/records.ts'
-import { clock, fresh } from './helpers.ts'
+import { clock, fresh, tmp } from './helpers.ts'
+import path from 'node:path'
 
 const P = 'lab'
 const base = (now: () => number) => ({ project: P, kind: 'plan', name: 'engine', now: now() })
@@ -284,4 +286,77 @@ test('opening the file again keeps what is there, in WAL mode, at version 1', ()
   assert.equal((again.prepare('pragma user_version').get() as { user_version: number }).user_version, 1)
   assert.equal((again.prepare('pragma journal_mode').get() as { journal_mode: string }).journal_mode, 'wal')
   again.close()
+})
+
+test('mustBeWal passes wal and refuses any other answer, or none, naming the mode and the file', () => {
+  mustBeWal({ journal_mode: 'wal' }, 'x.db')
+  assert.throws(() => mustBeWal({ journal_mode: 'delete' }, 'x.db'), /WAL mode.*delete.*x\.db/)
+  assert.throws(() => mustBeWal(undefined, 'x.db'), /WAL mode.*nothing.*x\.db/)
+  assert.throws(() => mustBeWal({}, 'x.db'), /WAL mode/)
+})
+
+test('a file made by a newer version is refused, with both numbers, and left alone', () => {
+  const file = path.join(tmp(), 'new.db')
+  const raw = new DatabaseSync(file)
+  raw.exec('pragma user_version = 99')
+  raw.close()
+  assert.throws(() => open(file), (e: Error) => /newer version/.test(e.message) && e.message.includes('99') && e.message.includes(String(SCHEMA_VERSION)) && /nothing was read or written/.test(e.message))
+  const check = new DatabaseSync(file)
+  assert.equal((check.prepare('select count(*) as n from sqlite_master').get() as { n: number }).n, 0, 'no schema was made')
+  check.close()
+})
+
+test('insert or replace over an existing id cannot get round the append-only rule', () => {
+  const { db } = fresh()
+  put(db, { ...base(clock()), body: 'one' })
+  assert.throws(() => db.exec(`insert or replace into records (id, at, project_id, kind, name, how, body, sha) values (1, 9, 1, 'plan', 'engine', 'put', 'changed', 'x')`), /append only/)
+  assert.equal(getById(db, 1)?.body, 'one')
+})
+
+test('a search whose words hold a NUL or other control characters does not throw', () => {
+  const { db } = fresh()
+  put(db, { ...base(clock()), body: 'alpha beta' })
+  assert.doesNotThrow(() => search(db, { words: 'alpha\u0000beta' }))
+  assert.doesNotThrow(() => search(db, { words: '\u0001\u007f' }))
+  assert.equal(search(db, { words: 'al\u0000pha' }).length, 0, 'control characters split words, they are not matched')
+})
+
+test('a writer blocked by another connection gives up with a busy error, and its connection stays good', () => {
+  const { db: first, file } = fresh()
+  const second = open(file)
+  first.exec('begin immediate')
+  const t0 = Date.now()
+  assert.throws(() => put(second, { ...base(clock()), body: 'one', wait: 200 }), /locked|busy/i)
+  assert.ok(Date.now() - t0 < 2000, 'it gave up in about the wait it was given')
+  assert.equal((second.prepare('pragma busy_timeout').get() as { timeout: number }).timeout, BUSY_MS)
+  assert.equal(second.isTransaction, false)
+  first.exec('commit')
+  assert.deepEqual(put(second, { ...base(clock()), body: 'one' }), { ok: true, id: 1 })
+  second.close()
+})
+
+test('a write that fails half way leaves nothing: the record and its overs land together or not at all', () => {
+  const { db } = fresh()
+  const now = clock()
+  put(db, { ...base(now), body: 'one' })
+  const count = () => (db.prepare('select count(*) as n from records').get() as { n: number }).n
+  db.exec(`create trigger boom before insert on overs begin select raise(abort, 'boom'); end`)
+  assert.throws(() => put(db, { ...base(now), body: 'two', over: [1] }), /boom/)
+  assert.equal(count(), 1)
+  assert.equal(db.isTransaction, false)
+  db.exec('drop trigger boom')
+  assert.deepEqual(put(db, { ...base(now), body: 'two', over: [1] }), { ok: true, id: 2 })
+  assert.equal(count(), 2)
+})
+
+test('search stays in step with versions: old ones only with all, dropped ones not at all', () => {
+  const { db } = fresh()
+  const now = clock()
+  put(db, { ...base(now), body: 'alpha' })
+  put(db, { ...base(now), body: 'beta', over: [1] })
+  assert.deepEqual(search(db, { words: 'alpha' }), [])
+  assert.deepEqual(search(db, { words: 'alpha', all: true }).map((f) => f.id), [1])
+  assert.deepEqual(search(db, { words: 'beta' }).map((f) => f.id), [2])
+  drop(db, { project: P, kind: 'plan', name: 'engine', over: [2], now: now() })
+  assert.deepEqual(search(db, { words: 'beta' }), [])
 })

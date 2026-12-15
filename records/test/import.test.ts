@@ -149,3 +149,25 @@ test('a file whose name is not a record name is skipped and said so', () => {
   assert.equal(r.skipped.length, 1)
   assert.equal(r.added, 0)
 })
+
+test('a write that lands beside another writer\'s version is named in split', () => {
+  const { db } = fresh()
+  const { folder } = plans()
+  importFolder({ db, folder, project: P, kind: 'plan', now: 5 })
+  fs.writeFileSync(path.join(folder, 'alpha.md'), '# alpha, changed\n')
+  // Another writer puts a version over the same head after the import has read it.
+  const r = importFolder({
+    db,
+    folder,
+    project: P,
+    kind: 'plan',
+    now: 6,
+    beforeWrite: (name) => {
+      if (name === 'alpha') put(db, { project: P, kind: 'plan', name, body: 'theirs', over: [1], now: 6 })
+    },
+  })
+  assert.deepEqual(r.split, ['alpha'])
+  assert.equal(r.changed, 1)
+  assert.match(r.skipped[0]?.reason ?? '', /now split/)
+  assert.equal(importFolder({ db, folder, project: P, kind: 'plan', now: 7 }).split.length, 0)
+})

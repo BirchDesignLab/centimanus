@@ -46,9 +46,10 @@ export type Row = {
   meta: Meta
 }
 
-export type Put = { project: string; root?: string | null; kind: string; name: string; body: string; over?: number[]; meta?: Meta; now: number }
-export type Add = { project: string; root?: string | null; kind: string; name: string; body: string; meta?: Meta; now: number }
-export type Drop = { project: string; root?: string | null; kind: string; name: string; over: number[]; meta?: Meta; now: number }
+// `wait` is how long to wait for the file, default ten seconds.
+export type Put = { project: string; root?: string | null; kind: string; name: string; body: string; over?: number[]; meta?: Meta; now: number; wait?: number }
+export type Add = { project: string; root?: string | null; kind: string; name: string; body: string; meta?: Meta; now: number; wait?: number }
+export type Drop = { project: string; root?: string | null; kind: string; name: string; over: number[]; meta?: Meta; now: number; wait?: number }
 
 export type Got = { form: 'versioned'; heads: Row[]; split: boolean } | { form: 'list'; entries: Row[] }
 
@@ -124,8 +125,8 @@ function checkProject(project: string): string | null {
 // (probe records-writers: 59 s and a dozen writes timed out, against 23 s and about none with the
 // short random waits below). So the file's own wait is switched off for this one statement and
 // the tries are made here, for as long as the file's wait would have been.
-function lock(db: DatabaseSync): void {
-  const giveUp = Date.now() + BUSY_MS
+function lock(db: DatabaseSync, wait: number): void {
+  const giveUp = Date.now() + wait
   db.exec('pragma busy_timeout = 0')
   try {
     for (;;) {
@@ -142,8 +143,8 @@ function lock(db: DatabaseSync): void {
   }
 }
 
-function transaction<T>(db: DatabaseSync, f: () => T): T {
-  lock(db)
+function transaction<T>(db: DatabaseSync, wait: number, f: () => T): T {
+  lock(db, wait)
   try {
     const r = f()
     db.exec('commit')
@@ -220,7 +221,7 @@ function version(db: DatabaseSync, w: Put & { how: 'put' | 'drop' }): Written {
   if (over.some((o) => !Number.isInteger(o) || o < 1)) return { ok: false, refused: 'over names records by their ids, which are whole numbers from 1' }
   const sha = sha256(w.body)
 
-  return transaction(db, (): Written => {
+  return transaction(db, w.wait ?? BUSY_MS, (): Written => {
     const pid = projectId(db, w.project, w.root, w.now)
     const shape = shapeIn(db, pid, w.kind, name.name)
     if (shape === 'list' || shape === 'mixed') return { ok: false, refused: `${w.kind} ${name.name} is a list: it takes add, not ${w.how}` }
@@ -239,6 +240,8 @@ function version(db: DatabaseSync, w: Put & { how: 'put' | 'drop' }): Written {
       if (!r) return { ok: false, refused: `${o} is not a version of ${w.kind} ${name.name}`, heads: headIds }
     }
     const only = heads[0]
+    // The second writer's meta (who, branch) is not kept when the body is the same, on purpose: an
+    // import run twice must write nothing, and the body is what is being protected.
     if (w.how === 'put' && heads.length === 1 && only && over.length === 1 && over[0] === only.id && only.how === 'put' && only.sha === sha) return { ok: true, id: only.id, unchanged: true }
 
     const id = insert(db, pid, { ...w, name: name.name, sha }, over)
@@ -266,7 +269,7 @@ export function add(db: DatabaseSync, w: Add): Written {
   const badProject = checkProject(w.project)
   if (badProject) return { ok: false, refused: badProject }
   const sha = sha256(w.body)
-  return transaction(db, (): Written => {
+  return transaction(db, w.wait ?? BUSY_MS, (): Written => {
     const pid = projectId(db, w.project, w.root, w.now)
     const shape = shapeIn(db, pid, w.kind, name.name)
     if (shape === 'versioned' || shape === 'mixed') return { ok: false, refused: `${w.kind} ${name.name} is a versioned record: it takes put, not add` }
@@ -377,7 +380,10 @@ export function history(db: DatabaseSync, q: { project: string; kind: string; na
 
 /** The words as FTS5 phrases, so punctuation in a search is read as text and never as syntax. */
 export function quoteWords(words: string): string {
+  // A NUL or other control character in an FTS5 phrase raises an error, so they are dropped first.
   return words
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .split(/\s+/)
     .filter(Boolean)
     .map((w) => `"${w.replace(/"/g, '""')}"`)
