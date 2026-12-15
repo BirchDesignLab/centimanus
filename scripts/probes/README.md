@@ -283,3 +283,19 @@ An engine run seen through a real inbox with nothing paid. The engine's runtime 
 - **The cause is how SQLite waits.** Its wait for a lock sleeps longer and longer between tries, so a crowd of writers sleeps while the lock sits free. Taking the write lock with tries of 1 to 4 milliseconds apart (what `records/src/records.ts` does now) gave 4,000, 4,000 and 3,998 of 4,000 rows over three runs, 1, 0 and 2 failed writes, 30.6 to 31.5 seconds. Three runs with the same tries and `synchronous = normal` were 22 to 23 seconds; that setting was not kept, because a power cut could then lose the last writes of a file that is the only copy.
 - **What still fails is a writer starved for the whole 10 seconds.** A process that has just committed asks again at once and wins before a sleeping one wakes. The probe writes in a tight loop, which six sessions writing a plan now and then never do; the writers test (6 processes, 50 entries each, no pause) lands all 300.
 - Not looked at: a network drive, or a file on a different disk from the temp folder; a writer killed in the middle of a write.
+
+## merge-waits.mjs, 12-14-26
+
+How long a pull request waited between opened and merged, in three repositories the developer merges by hand. Read with `gh pr list`; nothing paid.
+
+| Repository | Merged | Median | p90 | Most in a day | Not on the main branch |
+|---|---|---|---|---|---|
+| mardiGras (11-24 to 12-15) | 98 | 20.0 min | 113 min | 19 | 7 |
+| queryModule (09-25 to 12-09) | 352 | 15.3 min | 99 min | 62 | 2 |
+| birchdesignlab (08-03 to 12-07) | 150 | 6.6 min | 100 min | 18 | 2 |
+
+What that settled:
+
+- **The merge is quick while the developer is there.** Half are merged within 7 to 20 minutes, so starting the next wave before the merge gains little then. The long tail (one in ten waits over an hour and a half) is the time away.
+- **Stacking is rare.** 11 of 600 pull requests were opened on another branch.
+- **The developer is the gate many times a day:** up to 62 merges in one.
