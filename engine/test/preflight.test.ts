@@ -406,3 +406,54 @@ test('a run that continues another takes the tree and HEAD as that run left them
   // Everything else is still checked.
   refused(await check(r, { args: { ...r.args, branch: 'other' }, continues: true }), /expect branch "other"/)
 })
+
+// ---------- the clean tree, as the kit judges it ----------
+// A kit script of one version, as an install leaves it: the script and the manifest beside it.
+function kitScript(version: string): string {
+  const dir = tmp('engine-kit-')
+  const script = path.join(dir, 'sdd-task.js')
+  fs.writeFileSync(script, "export const meta = {\n  name: 'sdd-task',\n}\n")
+  fs.writeFileSync(path.join(dir, 'sdd-kit.json'), JSON.stringify({ version, scriptPaths: { 'sdd-task': script.split(path.sep).join('/') } }))
+  return script
+}
+
+test('a kit of 1.7.2 or later judges a tree by content: an untracked file, a changed file and a staged-only change each refuse it, naming the path', async () => {
+  for (const version of ['1.7.2', '1.7.7']) {
+    const script = kitScript(version)
+    const r = repo()
+    assert.deepEqual((await check(r, { script })).reasons, [], 'a clean tree passes')
+    // untracked
+    fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
+    refused(await check(r, { script }), /the tree is not clean: 1 path\(s\) changed or untracked, the first "stray\.txt"/)
+    fs.rmSync(path.join(r.dir, 'stray.txt'))
+    // a tracked file changed
+    fs.writeFileSync(path.join(r.dir, 'README.md'), 'changed\n')
+    refused(await check(r, { script }), /the tree is not clean: 1 path\(s\).*"README\.md"/)
+    sh(r.dir, 'checkout', '--', 'README.md')
+    // staged only: the index differs from HEAD and the working file is put back
+    fs.writeFileSync(path.join(r.dir, 'README.md'), 'staged\n')
+    sh(r.dir, 'add', 'README.md')
+    fs.writeFileSync(path.join(r.dir, 'README.md'), 'a repo\n')
+    assert.notEqual(sh(r.dir, 'status', '--porcelain'), '')
+    refused(await check(r, { script }), /the tree is not clean: 1 path\(s\).*"README\.md"/)
+    // the paths are counted once each, whatever lists them
+    fs.writeFileSync(path.join(r.dir, 'README.md'), 'both\n')
+    fs.writeFileSync(path.join(r.dir, 'other.txt'), 'x')
+    refused(await check(r, { script }), /2 path\(s\)/)
+  }
+})
+
+test('an older kit and a script of no kit keep the `git status` check, said as it was; a 1.7.2 kit takes the content check, and a continuing run notes it', async () => {
+  // A tree that git status lists with its content unchanged (a line-ending restat) could not be made
+  // with git 2.53 on this machine, however autocrlf and .gitattributes were set, so the two checks
+  // are told apart by the form of what they name: `?? path` for status, the bare path for content.
+  const r = repo()
+  fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
+  refused(await check(r, { script: kitScript('1.7.1') }), /the tree is not clean: 1 path\(s\) changed or untracked, the first "\?\? stray\.txt"/)
+  refused(await check(r), /the first "\?\? stray\.txt"/)
+  refused(await check(r, { script: kitScript('1.7.2') }), /the first "stray\.txt"/)
+  // A dirty tree of a 1.7.2 kit is still a note, not a reason, for a run that continues another.
+  const c = await check(r, { script: kitScript('1.7.2'), continues: true })
+  assert.deepEqual(c.reasons, [])
+  assert.match(c.notes.join('\n'), /the tree is not clean: 1 path\(s\).*"stray\.txt".*taken as the run before left it/)
+})

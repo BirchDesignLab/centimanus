@@ -18,7 +18,9 @@ export const MANIFEST = 'sdd-kit.json'
 // The kit versions whose roles are written below: 0.2.1 (the sdd-kit this repo installed) and the
 // tare plugin's releases up to 1.7.0, each checked by scripts/probes/kit-roles-diff.mjs (12-14-26;
 // 1.0.0 and 0.2.1 differ from the rest only in sdd-wave's report file name and ledger lines, which
-// decide no role). A release not listed, such as 1.5.x, was not in the cache and is not known.
+// decide no role). A release not listed, such as 1.5.x, was not in the cache and is not known. A kit
+// that ships dispatch.mjs (tare 1.7.3 on) says its own roles and needs no entry here; the list is
+// for installs without one.
 export const KIT_VERSIONS = ['0.2.1', '1.0.0', '1.3.2', '1.3.3', '1.3.4', '1.4.0', '1.4.1', '1.6.0', '1.6.1', '1.6.2', '1.6.3', '1.6.4', '1.7.0', '1.7.1']
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -98,6 +100,10 @@ export function kitName(script: string): string | null {
 export const COMMIT_MODES = ['implementer', 'none', 'controller']
 // The first kit version with sdd-task's `commit` mode and its committer role (tare 1.7.0).
 export const COMMIT_MODES_FROM = '1.7.0'
+// The first kit version whose own seats judge a tree by content, not by `git status` (tare 1.7.2).
+// The engine does too from then on; an older kit's implementer still reads `git status`, and passing
+// it a tree it will refuse would throw a paid call away, so for those the old check stays.
+export const CONTENT_CLEAN_FROM = '1.7.2'
 // The first kit version whose committer also commits each fixer round (tare 1.7.1: committer-pre, committer-r<n>).
 export const COMMITTER_ROUNDS_FROM = '1.7.1'
 
@@ -152,6 +158,12 @@ export function hasCommitterRounds(script: string): boolean {
 export function hasCommitModes(script: string): boolean {
   const got = kitVersionOf(script)
   return 'version' in got && compareVersions(got.version, COMMIT_MODES_FROM) !== -1 && compareVersions(got.version, COMMIT_MODES_FROM) !== null
+}
+
+// Whether a script's kit judges a clean tree by content.
+export function hasContentClean(script: string): boolean {
+  const got = kitVersionOf(script)
+  return 'version' in got && compareVersions(got.version, CONTENT_CLEAN_FROM) !== -1 && compareVersions(got.version, CONTENT_CLEAN_FROM) !== null
 }
 
 // The task script a wave runs for each task: its own sddTaskPath, else the one in the kit it was

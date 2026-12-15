@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Prior } from './continue.ts'
+import { MANIFEST, compareVersions } from './kit.ts'
 
 export type Then = 'push' | 'pr'
 export type WaveOptions = {
@@ -23,6 +24,9 @@ export type WaveOptions = {
   carries?: string
   commit?: string
   kit: string | null
+  // The seat's time limit as the kit is told it (whole minutes, 1 to 1440), from the run's own
+  // --timeout-min. Absent when that is under a minute: the kit is told nothing then.
+  timeoutMin?: number
   // How many times a run whose calls failed is gone on from without asking: only the failed calls
   // are made again, so nothing is decided by it.
   retries: number
@@ -31,6 +35,19 @@ export type WaveOptions = {
 }
 
 export const WAVE_USAGE = 'usage: npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>] [--budget lean|standard|strict] [--carries <text|@file>] [--commit implementer|none|controller] [--kit <dir>] [--retries <n>] [--then push|pr] [run\'s options]'
+
+// One task's name, as the kit's builder takes it (sdd-args.mjs): the engine refuses the rest before
+// anything is built.
+const TASK_NAME = /^(?!0)[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9])?$/
+
+// What the kit is told of the seat's time limit: the run's --timeout-min (default 30) floored, none
+// under a minute, at most a day. A seat told less time than it has is safe; told more, it is not.
+export function seatMinutes(rest: string[]): number | undefined {
+  const at = rest.lastIndexOf('--timeout-min')
+  const n = at < 0 ? 30 : rest[at + 1] === undefined || rest[at + 1]?.trim() === '' ? Number.NaN : Number(rest[at + 1])
+  if (!Number.isFinite(n)) return undefined
+  return n < 1 ? undefined : Math.min(1440, Math.floor(n))
+}
 
 const FLAGS_ALONE = new Set(['--default-context', '--fallback'])
 
@@ -66,27 +83,67 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
     } else throw new Error(`unexpected argument ${a}`)
   }
   if (!o.plan || !o.tasks || !o.repo) throw new Error(WAVE_USAGE)
-  // Which names a task may have is the kit's to say: its builder refuses what it does not take.
-  if (!/^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$/.test(o.tasks)) throw new Error(`--task must be task names joined by commas, not "${o.tasks}"`)
+  const names = o.tasks.split(',')
+  const bad = names.find((n) => !TASK_NAME.test(n))
+  if (bad !== undefined) throw new Error(`--task must be task names joined by commas; "${bad}" is not one: a name is a positive whole number, or letters, digits, dots, dashes and underscores that start and end with a letter or digit, at most 40 characters, with no leading zero`)
+  if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) throw new Error(`--task names a task twice: "${o.tasks}"`)
   const name = o.name ?? `w${now.toString(36)}`
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(name)) throw new Error(`--name must be letters, digits, dots, dashes and underscores, not "${name}"`)
   const kit = o.kit ?? (env.ONETOOL_KIT ? path.resolve(env.ONETOOL_KIT) : null)
-  return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, rest: o.rest }
+  const timeoutMin = seatMinutes(o.rest)
+  return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(timeoutMin === undefined ? {} : { timeoutMin }), ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, rest: o.rest }
 }
 
 export const installedKit = (repo: string): string => path.join(repo, '.claude', 'sdd-kit')
 
-// The wave script installed in the worked repo, installed first when it is not there. Throws,
-// saying why, when there is no kit to install from or the install did not leave one.
-export function ensureKit(o: Pick<WaveOptions, 'kit' | 'repo'>, say: (line: string) => void): string {
+// The kit's own version, as its source folder says it: the kitVersion() of scripts/lib/profile.mjs.
+// Null when the module or the function is not there, or throws: then it is not known.
+async function sourceVersion(kit: string): Promise<string | null> {
+  const file = path.join(kit, 'scripts', 'lib', 'profile.mjs')
+  if (!fs.existsSync(file)) return null
+  try {
+    const mod = (await import(pathToFileURL(file).href)) as { kitVersion?: () => unknown }
+    const v = typeof mod.kitVersion === 'function' ? mod.kitVersion() : null
+    return typeof v === 'string' && v.trim() !== '' ? v.trim() : null
+  } catch {
+    return null
+  }
+}
+
+// The version the repo's installed kit says it is, from its manifest. Null when it says none.
+function installedVersion(repo: string): string | null {
+  try {
+    const v = (JSON.parse(fs.readFileSync(path.join(installedKit(repo), MANIFEST), 'utf8')) as { version?: unknown }).version
+    return typeof v === 'string' && v.trim() !== '' ? v.trim() : null
+  } catch {
+    return null
+  }
+}
+
+// The wave script installed in the worked repo, installed first when it is not there, and again when
+// the kit folder named is newer than what is installed (a repo keeps running the kit it was given
+// until it is told otherwise, so the kit's fixes would never reach it). A kit folder older than the
+// installed one is left, and said. Throws, saying why, when there is no kit to install from or the
+// install did not leave one.
+export async function ensureKit(o: Pick<WaveOptions, 'kit' | 'repo'>, say: (line: string) => void): Promise<string> {
   const script = path.join(installedKit(o.repo), 'sdd-wave.js')
-  if (fs.existsSync(script)) return script
+  const there = fs.existsSync(script)
+  let was: string | null = null
+  if (there) {
+    if (!o.kit) return script
+    was = installedVersion(o.repo)
+    const now = await sourceVersion(o.kit)
+    const order = was !== null && now !== null ? compareVersions(now, was) : null
+    if (order === -1) say(`the kit in ${installedKit(o.repo)} is ${was}, newer than ${now} in ${o.kit}; it is left as it is`)
+    if (order !== 1) return script
+    was = was as string
+  }
   if (!o.kit) throw new Error(`no kit is installed in ${o.repo}, and none is named to install from: name the kit's folder with --kit <dir> or ONETOOL_KIT`)
   const installer = path.join(o.kit, 'scripts', 'install.mjs')
   if (!fs.existsSync(installer)) throw new Error(`${o.kit} is not the kit's folder: it has no scripts/install.mjs`)
   const got = spawnSync(process.execPath, [installer, '--for', o.repo], { encoding: 'utf8', timeout: 120_000 })
   if (got.status !== 0 || !fs.existsSync(script)) throw new Error(`the kit could not be installed in ${o.repo}: ${(got.stderr || got.stdout || String(got.error ?? 'no output')).trim().split('\n').slice(-3).join(' ')}`)
-  say(`the kit was installed in ${installedKit(o.repo)}`)
+  say(was === null ? `the kit was installed in ${installedKit(o.repo)}` : `the kit in ${installedKit(o.repo)} was ${was}; installed ${installedVersion(o.repo) ?? (await sourceVersion(o.kit)) ?? 'a newer one'} from ${o.kit}`)
   return script
 }
 
@@ -104,6 +161,8 @@ export async function buildWave(o: WaveOptions, say: (line: string) => void): Pr
   const workDir = path.join(o.repo, 'sandbox', 'sdd', `${path.basename(o.plan, path.extname(o.plan))}-${o.name}`)
   const r = mod.build({
     kit: installedKit(o.repo), plan: o.plan, task: o.tasks, repo: o.repo, wave: o.name, workDir,
+    // An older kit's build() ignores it, so it is always safe to pass.
+    ...(o.timeoutMin === undefined ? {} : { timeoutMin: o.timeoutMin }),
     ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}),
   })
   for (const w of r.warnings ?? []) say(`the kit warns: ${w}`)
