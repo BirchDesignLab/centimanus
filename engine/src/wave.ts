@@ -66,7 +66,8 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
     } else throw new Error(`unexpected argument ${a}`)
   }
   if (!o.plan || !o.tasks || !o.repo) throw new Error(WAVE_USAGE)
-  if (!/^[1-9]\d*(,[1-9]\d*)*$/.test(o.tasks)) throw new Error(`--task must be task numbers joined by commas, not "${o.tasks}"`)
+  // Which names a task may have is the kit's to say: its builder refuses what it does not take.
+  if (!/^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$/.test(o.tasks)) throw new Error(`--task must be task names joined by commas, not "${o.tasks}"`)
   const name = o.name ?? `w${now.toString(36)}`
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(name)) throw new Error(`--name must be letters, digits, dots, dashes and underscores, not "${name}"`)
   const kit = o.kit ?? (env.ONETOOL_KIT ? path.resolve(env.ONETOOL_KIT) : null)

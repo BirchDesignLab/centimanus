@@ -5,6 +5,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { callsOut, isVendor, keepClaudeLimits, markOut, readClaudeLimits } from './budget.ts'
 import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
 import type { Holding, Lock } from './checkout.ts'
 import { JOURNAL_FILE, Journal, hashOf, keyOf } from './journal.ts'
@@ -14,9 +15,9 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, worktreeNote } from './seatcommit.ts'
-import { isUsageWall, wallUntil } from './seats/room.ts'
-import type { RoomSettings } from './seats/room.ts'
+import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, keepLeft, worktreeNote } from './seatcommit.ts'
+import { BUDGETS, admit, isUsageWall, wallUntil } from './seats/room.ts'
+import type { Budget, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
 
 // Which seat runs an agent, chosen by the label the script gives it: an exact label first, then
@@ -25,7 +26,9 @@ import type { Seat, SeatResult } from './seats/types.ts'
 export type SeatRule = { seat: string; model?: string; effort?: string }
 // `codex`: what counts as room for Codex, and the rule its seats fall back to, for the whole run,
 // when it has none.
-export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; codex?: Partial<RoomSettings> & { fallback?: SeatRule } }
+// `claude`, and the same names under `codex`: how far each vendor's windows may be filled and what
+// one call is allowed (seats/room.ts, Budget).
+export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: SeatRule }; claude?: Partial<Budget> }
 
 export type AgentOpts = { label?: string; model?: string; effort?: string; schema?: unknown; phase?: string; [k: string]: unknown }
 
@@ -78,7 +81,14 @@ export type RunSpec = {
   holdMaxMs?: number
   // How long past the reset a held call waits. A minute unless a test says otherwise.
   holdSpareMs?: number
+  // How often a call that may not start yet looks at the windows again. LOOK_MS unless a test says otherwise.
+  lookMs?: number
 }
+
+// How often a call that may not start yet looks again.
+const LOOK_MS = 20_000
+// A call that filled this much of its context is said: the task is near too big for one seat.
+const CONTEXT_SAID = 0.8
 
 // Five and a half hours: Codex's short window, and a little.
 export const HOLD_MAX_MS = 5.5 * 3_600_000
@@ -177,6 +187,7 @@ type State = {
   unended: number // seat processes the engine gave up on ending: they may still be running
   kept: number // slots held by those processes: they count against the limit while they may run
   replay: Map<string, unknown> | null // the run before's results, until the first call that is not among them
+  interrupt: (reason: string) => void // the engine ends the run on its own account
 }
 
 // A call or a child workflow is over as far as the run's count goes.
@@ -273,7 +284,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null,
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {},
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -299,6 +310,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
     o.say(`the engine broke: ${message(e)}. The seats it started are ended first`)
     if (st.flying === 0) setImmediate(st.ended)
   }
+  st.interrupt = (reason) => interrupt(reason)
   const onSignal = (): void => interrupt(null)
 
   // Stops the touching and gives the checkout back, once, before the run's last line: so a
@@ -632,6 +644,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     let slot = false
     let flew = false
     let kept = false
+    let release: (() => void) | null = null // takes away this call's mark as one that is out
     try {
       // A slot first, so a call that is only waiting its turn has no reservation that "may have run".
       if (st.active < max) st.active += 1
@@ -656,6 +669,47 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       let model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
       let effort = rule.effort ?? opts.effort
       let holds = 0
+      // The vendor's windows are looked at before every paid call, with every call out on that
+      // vendor across all runs. A call that may not start waits: for calls to come back, or for the
+      // window to reset when that is within the longest wait. Past it, Codex's seats go to the
+      // fallback when one is named; else the run is ended, to be gone on from after the reset.
+      const data = o.guard?.data
+      for (let said = false; data && isVendor(seat.name); ) {
+        const at = (o.guard?.now ?? Date.now)()
+        const vendor = seat.name
+        const limits = vendor === 'codex' ? (o.guard?.codexLimits() ?? null) : readClaudeLimits(data)
+        const a = admit(vendor === 'codex' ? 'Codex' : 'Claude', limits, callsOut(data, vendor, at), at, { ...BUDGETS[vendor], ...(st.seatMap[vendor] ?? {}) })
+        if (a.ok) {
+          release = markOut(data, vendor, o.runId, n, at)
+          break
+        }
+        const far = a.until !== null && a.until - at > (o.holdMaxMs ?? HOLD_MAX_MS)
+        const to = st.seatMap.codex?.fallback
+        if (far && vendor === 'codex' && to && to.seat !== 'codex' && o.seats[to.seat]) {
+          st.seatMap = swapCodex(st.seatMap, to)
+          rule = ruleFor(st.seatMap, label)
+          seat = o.seats[rule.seat] as Seat
+          model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
+          effort = rule.effort ?? opts.effort
+          const m = `${a.why}: Codex's seats go to the fallback (${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+          write('log', { trail: here, message: m })
+          o.say(`${pad}  ${m}`)
+          said = false
+          continue
+        }
+        if (far) {
+          st.interrupt(`${a.why}, until ${new Date(a.until as number).toISOString()}: nothing more is started. Go on from this run after that`)
+          return hang()
+        }
+        if (!said) {
+          const m = `"${label}" waits: ${a.why}${a.until === null ? '' : `, until ${new Date(a.until).toISOString()}`}`
+          write('log', { trail: here, message: m })
+          o.say(`${pad}  ${m}`)
+          said = true
+        }
+        await sleep(o.lookMs ?? LOOK_MS, st.stop.signal)
+        if (st.ending) return hang()
+      }
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
 
@@ -696,9 +750,12 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           st.unended += 1
           st.kept += 1
         }
+        if (data && res.limits && seat.name === 'claude') keepClaudeLimits(data, res.limits)
         write('agent_end', {
           key, attempt, ok: res.ok, usageKnown: res.usage !== null, usage: res.usage, costUsd: res.costUsd, ms: res.ms, denials: res.denials,
           error: res.error, output: res.ok ? res.output : null,
+          ...(res.limits ? { limits: res.limits } : {}),
+          ...(res.context ? { context: res.context } : {}),
           // Given up on: the call is over for the script, but its process may still be running.
           ...(res.unended ? { unended: true } : {}),
         })
@@ -737,6 +794,15 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         st.reserved += 1
         o.say(`${pad}  ${label} could not be started; trying once more`)
       }
+      // A call that failed in a checked run: what it left in the tree is kept beside its output.
+      if (!res.ok && res.started && o.guard) {
+        const left = keepLeft(o.cwd, outDir)
+        if (left) {
+          const m = `"${label}" failed, and the tree has ${left.paths} changed path(s) after it: the diff as it stood is kept in ${left.file}`
+          write('log', { trail: here, message: m })
+          o.say(`${pad}  ${m}`)
+        }
+      }
       if (commitsFor && res.ok) {
         const trailer = o.args !== null && typeof o.args === 'object' ? (o.args as Record<string, unknown>).trailer : undefined
         const made = commitForSeat(o.cwd, { before: headBefore, label, messageFile, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
@@ -746,12 +812,18 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const u = res.usage
       const used = u ? `in ${u.input} / cache write ${u.cacheWrite} / out ${u.output} (cache read ${u.cacheRead})` : 'usage not reported'
       o.say(`${pad}< ${label}  ${res.ok ? 'ok' : `FAILED: ${res.error}`}  ${Math.round(res.ms / 1000)}s  ${used}${res.denials ? `  ${res.denials} refused` : ''}`)
+      if (res.context?.window && res.context.peak / res.context.window >= CONTEXT_SAID) {
+        const m = `"${label}" filled ${Math.round((100 * res.context.peak) / res.context.window)} percent of its context window (${res.context.peak} of ${res.context.window} tokens): the task is near too big for one seat`
+        write('log', { trail: here, message: m })
+        o.say(`${pad}  ${m}`)
+      }
       if (kept) o.say(`${pad}  ${label}'s process may still be running, so it keeps its slot: ${Math.max(0, max - st.kept)} of ${max} left for calls at once`)
       // A call the engine itself ended, or one out when the engine broke, tells the script nothing.
       if (st.ending === 'interrupted' || st.ending === 'broke') return hang()
       // A failed agent returns nothing; the script decides what that means.
       return res.ok ? res.output : null
     } finally {
+      release?.()
       if (flew) st.flying -= 1
       if (slot && !kept) free()
       settle(st)

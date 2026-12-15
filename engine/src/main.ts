@@ -9,6 +9,7 @@
 //                         [--budget <b>] [--carries <text|@file>] [--commit <mode>] [--kit <dir>]
 //                         [--retries <n>] [--then push|pr] [run's options]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
+//   npm run engine -- room
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //
@@ -25,7 +26,8 @@
 //     Codex has no room. Without it such a run stops at precondition. Name it only when the
 //     paid-run ask did.
 //   --builds: who takes the kit's default seats. claude (the default): Claude builds, Codex
-//     reviews. codex: the build and fix seats go to Codex too. codex-only: every seat is Codex.
+//     reviews. claude-only: every seat is Claude, on the kit's own models. codex: the build and
+//     fix seats go to Codex too. codex-only: every seat is Codex.
 //     The models are in seats/tiers.ts. With codex, build and review are one vendor.
 //   --run-dir: where the journal, the kept launch, the result and each agent's raw output go. By
 //     default sandbox/engine/<run id> in the worked repo. It must be inside the worked repo and
@@ -74,6 +76,15 @@
 //     push: its branch is pushed. pr: and a pull request is opened from its commits. Never a merge.
 //   It exits 0 when the wave is complete, 3 when it ended needing an answer or a ruling.
 //
+// room
+//   Where each vendor's usage windows stand, how many paid calls are out on each across every run,
+//   and whether one more call may start. It reads what the engine and Codex have written, and pays
+//   for nothing. Every paid call of every run is held to the same check before it starts: a call
+//   that may not start waits for calls to come back, or for the window to reset; when the reset is
+//   past the longest wait (--hold-max-min), Codex's seats go to the fallback, or the run is ended
+//   to be gone on from. A seat map's `claude` and `codex` may set fiveHourMax, weeklyMax, reserve
+//   and weeklyReserve.
+//
 // seats
 //   Prints those maps for a launch and exits: for a kit script, every role the kit will dispatch,
 //   under each label, with the model and effort it resolves and the seat each map gives it. It
@@ -92,6 +103,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
 import { planOf, readPrior } from './continue.ts'
 import { hashOf } from './journal.ts'
@@ -106,7 +118,7 @@ import type { RunEnd, SeatMap } from './runtime.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
-import { readCodexLimits } from './seats/room.ts'
+import { BUDGETS, readCodexLimits, roomLine } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
@@ -308,6 +320,14 @@ async function launch(o: RunOptions, follows?: Follows): Promise<Launched> {
   return { code: 1, runId, end }
 }
 
+function roomCommand(): number {
+  const data = dataDir()
+  const now = Date.now()
+  say(roomLine('Claude', readClaudeLimits(data), callsOut(data, 'claude', now), now, BUDGETS.claude))
+  say(roomLine('Codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), callsOut(data, 'codex', now), now, BUDGETS.codex))
+  return 0
+}
+
 async function clearCommand(argv: string[]): Promise<number> {
   let runId: string | null = null
   let cwd: string | null = null
@@ -373,6 +393,7 @@ try {
   else if (command === 'wave') process.exitCode = await waveCommand(rest)
   else if (command === 'seats') process.exitCode = await seatsCommand(rest)
   else if (command === 'clear') process.exitCode = await clearCommand(rest)
+  else if (command === 'room') process.exitCode = roomCommand()
   else throw new Error(USAGE)
 } catch (e) {
   console.error(e instanceof Error ? e.message : String(e))

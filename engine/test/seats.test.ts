@@ -442,3 +442,17 @@ test('the seats say when the engine gave up on a process that may still be runni
   assert.equal(claudeResult(ran('', { timedOut: true }), req(), 's').unended, undefined)
   assert.equal(codexResult(ran('', { aborted: true, unended: true, pid: 5 }), null, req()).unended, true)
 })
+
+// The lines are a real Claude seat's (12-14-26), less ids: its stream names its usage windows,
+// each reply its input, and the result line its model's context window.
+test("a Claude call's own output gives its usage windows and how full its context got", () => {
+  const limit = { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.11, resetsAt: 1797278400, status: 'allowed' }, seven_day: { utilization: 0.71, resetsAt: 1797534000, status: 'allowed' } } } }
+  const reply = (input: number, read: number, write: number) => ({ type: 'assistant', message: { usage: { input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write, output_tokens: 9 } } })
+  const result = { type: 'result', is_error: false, result: 'done', modelUsage: { 'claude-sonnet-5-5': { inputTokens: 118, outputTokens: 54899, cacheReadInputTokens: 7081875, cacheCreationInputTokens: 170259, contextWindow: 1000000 } } }
+  const r = claudeResult(ran(jsonl({ type: 'system' }, { ...limit, rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.02, resetsAt: 1797278400 }, seven_day: { utilization: 0.71, resetsAt: 1797534000 } } } }, reply(3, 9000, 500), reply(118, 150000, 20141), limit, reply(5, 90000, 0), result)), req(), 's')
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.limits?.windows, [{ usedPercent: 11, windowMinutes: 300, resetsAt: 1797278400000 }, { usedPercent: 71, windowMinutes: 10080, resetsAt: 1797534000000 }], 'the last it named')
+  assert.deepEqual(r.context, { peak: 170259, window: 1000000 }, 'the largest single reply, not the sum')
+  const bare = claudeResult(ran(jsonl({ type: 'system' }, { type: 'result', is_error: false, result: 'done' })), req(), 's')
+  assert.deepEqual([bare.limits, bare.context], [null, null], 'a stream that names neither: not known')
+})

@@ -77,3 +77,21 @@ export function commitForSeat(cwd: string, o: { before: string | null; label: st
   const head = headOf(cwd)
   return head ? { committed: true, head, files, message } : { committed: false, why: 'the commit was made but HEAD cannot be read' }
 }
+
+// What a call that failed left in the tree, kept beside its output: the paths git lists as changed
+// or untracked, and the diff against HEAD as it stood. A seat that ran out of time has often done
+// most of its work, and nothing else records it. Null when the tree is clean or git cannot say.
+// The tree itself is left as it is.
+export function keepLeft(cwd: string, outDir: string): { paths: number; file: string } | null {
+  const status = git(cwd, ['status', '--porcelain'])
+  if (!status.ok || !status.out) return null
+  const diff = git(cwd, ['diff', 'HEAD'])
+  const file = path.join(outDir, 'left.diff')
+  try {
+    fs.mkdirSync(outDir, { recursive: true })
+    fs.writeFileSync(file, `# git status --porcelain\n${status.out}\n\n# git diff HEAD\n${diff.ok ? diff.out : `(not read: ${diff.out.slice(0, 200)})`}\n`)
+  } catch {
+    return null
+  }
+  return { paths: status.out.split('\n').length, file }
+}

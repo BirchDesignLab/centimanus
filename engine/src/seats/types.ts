@@ -1,5 +1,7 @@
 // A seat is one vendor's command-line agent, run headless for a single call.
 
+import type { Limits } from './room.ts'
+
 export type Usage = {
   input: number // uncached input tokens
   cacheWrite: number
@@ -38,6 +40,11 @@ export type SeatResult = {
   // The engine tried to end it and gave up: it, or a command it started, may still be running.
   unended?: boolean
   error?: string
+  // The vendor's usage windows as this call's own output gave them last, when it gives them.
+  limits?: Limits | null
+  // How full the call's context got: the largest input of any one reply, and the model's window
+  // when the vendor names it.
+  context?: { peak: number; window: number | null } | null
 }
 
 export interface Seat {

@@ -3,6 +3,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import type { Limits } from './room.ts'
 import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
 export type FakeReply = {
@@ -16,6 +17,8 @@ export type FakeReply = {
   unendable?: boolean // with never: the engine's ending does not take. Alone: the call comes back given up on, as a timeout whose process would not go
   usage?: Usage | null // null: the vendor never reported
   session?: string
+  limits?: Limits // the windows the call's own output named
+  context?: { peak: number; window: number | null }
 }
 
 export type FakeSeat = Seat & { calls: SeatRequest[] }
@@ -56,7 +59,7 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       const ms = Date.now() - t0
       if (r.fail) return { ok: false, output: null, ...base, usage, ms, started: true, error: r.fail }
       fs.appendFileSync(path.join(req.outDir, 'events.jsonl'), `${JSON.stringify({ type: 'result', output: r.output ?? null })}\n`)
-      return { ok: true, output: r.output ?? null, ...base, usage, ms, started: true }
+      return { ok: true, output: r.output ?? null, ...base, usage, ms, started: true, ...(r.limits ? { limits: r.limits } : {}), ...(r.context ? { context: r.context } : {}) }
     },
   }
 }

@@ -220,10 +220,14 @@ test('refused for usage with no fallback: the call is held until Codex\'s own fi
   const r = repo()
   let asked = 0
   const codex = fakeSeat('codex', (_req, nth) => (nth === 1 ? { fail: WALL } : { output: 'late' }))
+  let resets = 0
   const figures = (): Limits => {
     const now = Date.now()
-    // Room when the run is checked; used up, and resetting in a moment, once it has been refused.
-    return asked++ === 0 ? limits(now, 10, 10) : { at: now, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: now + 40 }, { usedPercent: 10, windowMinutes: 10080, resetsAt: now + 48 * 3_600_000 }] }
+    // Room when the run is checked and when the call is let start: the figures are as old as
+    // Codex's last turn. Used up, and resetting in a moment, once it has been refused.
+    if (asked++ < 2) return limits(now, 10, 10)
+    resets ||= now + 40
+    return { at: now, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: resets }, { usedPercent: 10, windowMinutes: 10080, resetsAt: now + 48 * 3_600_000 }] }
   }
   const got = await launch(r, ['r1'], ok, { seats: { claude: fakeSeat('claude', ok), codex }, seatMap: toCodex(false), holdSpareMs: 10 }, { codexLimits: figures })
   assert.deepEqual(got.end, { how: 'returned', result: ['late', 'ok'] })

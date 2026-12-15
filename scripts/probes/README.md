@@ -263,3 +263,13 @@ An engine run seen through a real inbox with nothing paid. The engine's runtime 
 - **An engine run that stopped waited to be started again.** 12 ended, none complete; 9 were started again in the same checkout after a median of 9.8 minutes, 3.8 hours at most.
 - **Half the prompts are not typed.** Typed 1,146; a subagent's hand-back 284, a background task's wake 244, another session's message 204, the app's note that a started session ended a turn 171.
 - Not looked at: what was asked in the long waits; tokens; anything from before the store's 30 day prune.
+
+## window-costs.mjs, 12-14-26
+
+`node scripts/probes/window-costs.mjs`. Asked by the developer: can the engine get right up to each usage window and never hit one. Reads every registered run's kept output, counts only. 83 calls in 13 runs, 53 on Claude and 30 on Codex.
+
+- **Claude's windows are in its own stream.** Every one of the 53 Claude calls carried `rate_limit_event` lines: `rate_limit_info.unifiedWindows.five_hour` and `seven_day`, each `utilization` from 0 to 1 and `resetsAt` in seconds. One line a call at the median, ten at most. The engine plan had this as "no known signal".
+- **What one Claude call moved the five-hour window** (whole points): Haiku 0; Opus low and medium 1, 2 at most; Sonnet low 1; Sonnet medium 2, with one implementer of 14. The weekly window stood at 71 to 76 percent all day.
+- **What one Codex session moved its five-hour window,** from Codex's own rollout files that day (38 sessions, 698 figures): 4 points at the median, 21 at the ninetieth percentile, 46 at most. The weekly went from 0 to 36 in the day. Four Codex seats ran at once across three runs; one call was refused for usage.
+- **Context is not near its edge.** The largest single reply's input, Claude: 14,210 tokens at the median, 170,261 at most, against a window the result line gives as 1,000,000.
+- Not looked at: Codex's context (its stream gives totals, not a reply's input); what an interactive session costs a window; any plan but the two on this machine.

@@ -30,12 +30,15 @@ export { KIT_SCRIPTS, CODEX_MODEL }
 // kit's own gate, ruler and head checks included, except the committer (Codex cannot commit in a
 // linked worktree), which stays Claude. The models
 // and efforts are in tiers.ts.
-export type Builds = 'claude' | 'codex' | 'codex-only'
+// 'claude-only' puts every seat on Claude, each on the kit's own model and effort: no Codex seat,
+// so no window of Codex's is looked at.
+export type Builds = 'claude' | 'claude-only' | 'codex' | 'codex-only'
 
 const BUILD_LABELS = ['implementer*', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']
 const CHECK_LABELS = ['review', 're-review-r*', 'reviewer*', 're-reviewer']
 
 function mapFor(builds: Builds): SeatMap {
+  if (builds === 'claude-only') return { default: { seat: 'claude' } }
   const build: SeatRule = builds === 'claude' ? CLAUDE_BUILD : CODEX_SEAT
   return {
     default: builds === 'codex-only' ? CODEX_SEAT : { seat: 'claude' },
@@ -52,6 +55,7 @@ function mapFor(builds: Builds): SeatMap {
 export const KIT_SEATS: SeatMap = mapFor('claude')
 export const KIT_SEATS_CODEX_BUILDS: SeatMap = mapFor('codex')
 export const KIT_SEATS_CODEX_ONLY: SeatMap = mapFor('codex-only')
+export const KIT_SEATS_CLAUDE_ONLY: SeatMap = mapFor('claude-only')
 export const KIT_FALLBACK: SeatRule = CLAUDE_FALLBACK
 
 // The default for a kit script, known by kitName (kit.ts) from where it is installed, with the
@@ -59,6 +63,6 @@ export const KIT_FALLBACK: SeatRule = CLAUDE_FALLBACK
 // does not describe.
 export function kitSeats(name: string | null | undefined, o: { fallback?: boolean; builds?: Builds } = {}): SeatMap | null {
   if (!name || !KIT_SCRIPTS.includes(name)) return null
-  const base = o.builds === 'codex-only' ? KIT_SEATS_CODEX_ONLY : o.builds === 'codex' ? KIT_SEATS_CODEX_BUILDS : KIT_SEATS
+  const base = o.builds === 'codex-only' ? KIT_SEATS_CODEX_ONLY : o.builds === 'codex' ? KIT_SEATS_CODEX_BUILDS : o.builds === 'claude-only' ? KIT_SEATS_CLAUDE_ONLY : KIT_SEATS
   return o.fallback ? { ...base, codex: { ...base.codex, fallback: KIT_FALLBACK } } : base
 }

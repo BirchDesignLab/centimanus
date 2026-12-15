@@ -40,7 +40,9 @@ test('a wave names its plan, tasks and repo; the rest has defaults, and run\'s o
 test('a wave is refused for what it cannot be given', () => {
   const base = ['--plan', 'p.md', '--task', '1', '--repo', 'r']
   assert.throws(() => parseWave(['--task', '1', '--repo', 'r'], {}), /usage: npm run engine -- wave/)
-  assert.throws(() => parseWave(['--plan', 'p.md', '--task', '1;2', '--repo', 'r'], {}), /task numbers joined by commas/)
+  assert.throws(() => parseWave(['--plan', 'p.md', '--task', '1;2', '--repo', 'r'], {}), /task names joined by commas/)
+  // A task's name is the kit's to take or refuse: a plan may head its tasks SW1, SW2.
+  assert.equal(parseWave(['--plan', 'p.md', '--task', 'SW1,SW2', '--repo', 'r'], {}).tasks, 'SW1,SW2')
   assert.throws(() => parseWave([...base, '--then', 'merge'], {}), /--then must be push or pr/)
   assert.throws(() => parseWave([...base, '--cwd', 'x'], {}), /--cwd is not taken/)
   assert.throws(() => parseWave([...base, '--args', 'x'], {}), /--args is not taken/)

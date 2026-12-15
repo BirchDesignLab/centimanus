@@ -56,7 +56,7 @@ export function parseRun(argv: string[]): RunOptions {
     else if (a === '--fallback') o.fallback = true
     else if (a === '--builds') {
       const v = next()
-      if (v !== 'claude' && v !== 'codex' && v !== 'codex-only') throw new Error(`--builds must be claude, codex or codex-only, not "${v}"`)
+      if (v !== 'claude' && v !== 'claude-only' && v !== 'codex' && v !== 'codex-only') throw new Error(`--builds must be claude, claude-only, codex or codex-only, not "${v}"`)
       o.builds = v
     }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`)
