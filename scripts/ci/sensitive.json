@@ -35,19 +35,31 @@
       "why": "A hung run holds its checkout; a flaky test or a hung check blocks every pull request, and six runs make six times the pull requests.",
       "files": ["engine/src/seats/proc.ts", "engine/src/strays.ts", "engine/src/checkout.ts", ".github/workflows/ci.yml", ".github/actions/**", "scripts/ci/check.mjs", "scripts/test-short-temp.mjs"],
       "proofs": ["engine/test/seats.test.ts", "engine/test/checkout.test.ts", "scripts/ci/check.test.mjs", "scripts/ci/workflow.test.mjs"]
+    },
+    {
+      "id": "S6",
+      "title": "The records",
+      "why": "A record that is lost, or written over by a writer who never saw it, cannot be got back; this file is the only copy.",
+      "files": ["records/src/db.ts", "records/src/records.ts"],
+      "proofs": ["records/test/records.test.ts", "records/test/writers.test.ts"]
     }
   ],
-  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**"],
+  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**"],
   "notSensitive": [
     "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
     "server/src/reduce.ts",
     "engine/src/load.ts", "engine/src/seats/fake.ts", "engine/src/seats/types.ts",
+    "records/src/where.ts", "records/src/import.ts", "records/src/scratch.ts", "records/src/main.ts",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
   ],
   "notes": {
     "server/src/reduce.ts": "Held by its mutants (npm run mutants), not by review depth.",
     "server/src/repo.ts": "Reads a folder's own .git entry, kept five minutes; anything unreadable is nothing known. Wrong is a wrong project name on a row.",
     "server/src/run.ts": "The run picture and the books: wrong is visible on sight and costs nothing.",
-    "scripts/ci/rules.mjs": "House rules: a wrong rule fails loudly."
+    "scripts/ci/rules.mjs": "House rules: a wrong rule fails loudly.",
+    "records/src/where.ts": "Reads a folder's own .git entry; anything unreadable is nothing known. Wrong is a wrong project name on a record.",
+    "records/src/import.ts": "Only reads the folder it is given and writes through records.ts, so a wrong import adds versions and loses nothing.",
+    "records/src/scratch.ts": "Only makes folders under the data folder and deletes nothing; the sweep only names folders.",
+    "records/src/main.ts": "Only parses arguments and prints; every write goes through records.ts."
   }
 }

@@ -13,9 +13,9 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 
 ## Commands
 
-- `npm test`: the server's and the engine's tests. Run after any change under `server/` or `engine/`.
+- `npm test`: the server's, the engine's and the records' tests. Run after any change under `server/`, `engine/` or `records/`.
 - `npm run mutants`: breaks the reducer one rule at a time in a copy; every break must fail a test. Run after any change to `server/src/reduce.ts`. A new rule gets a mutant; a survivor gets a test, or an `accept` saying why it makes no difference.
-- `npm run typecheck`: server, engine and interface.
+- `npm run typecheck`: server, engine, records and interface.
 - `npm run build`: the interface into `web/dist`, which the server serves.
 - `npm start`: the inbox on 127.0.0.1:7717.
 - `npm run demo`: a made-up afternoon on 7718. Use this to look at a change.
@@ -24,6 +24,7 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 - `npm run engine -- continue <run id> [--answer <text>] [--args <file>] [--cap <n>]`: goes on from a run that stopped, was capped or ended. A new run that names the one it follows; calls that run made are answered from its journal and not paid for, up to the first that differs. It is paid like any run: ask first.
 - `npm run engine -- room`: where Claude's and Codex's five-hour and weekly windows stand, the paid calls out across every run, and whether one more may start. It pays for nothing. Every paid call is held to that check before it starts, so a run waits at a window instead of hitting it.
 - `npm run engine -- clear <run id> [--release]`: what a run that died left. It ends nothing; `--release` gives the checkout back, on the developer's word only.
+- `npm run records -- put|add|drop|get|list|history|search|projects|import|scratch ...`: the one append-only file (`data/records.db`) for what people and agents write: plans, rulings, handoffs, ledger lines, briefs, findings, notes. A `put` on a name that exists must name the version it writes over (`--over <id>`); `get` prints the body and nothing else. `--help` has the rest.
 - `npm run hooks -- status | print | install | uninstall`.
 
 ## Rules
@@ -33,6 +34,7 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 - **The hook address answers an empty 200, always.** It must never return a decision, block, or delay. A hook that misbehaves stalls every session on the machine.
 - **State comes from the vendor's own events, not from output text.** Text is used only to pick which line to show.
 - **The reducer is pure.** Same journal, same state. When its rules change, bump `REDUCER_VERSION` and add a test. Shapes it relies on must come from a real capture (`scripts/probes/`) or the docs, and the test that relies on it says which.
+- **Records are append only.** Nothing in `data/records.db` is updated or deleted; a writer names the version it writes over, and two writers on one version both land.
 - **The desktop app's records are read only and optional.** Every use must degrade to "nothing known".
 - **The server takes no dependencies, and neither does the engine.** Node 24 runs the TypeScript directly, so only erasable syntax: no enums, no parameter properties, imports end in `.ts`. Neither imports the other; a test may.
 - **The look is fixed:** Birch Design Lab's palette and typefaces, hairlines, no glass, no glow, no gradients. Tokens live at the top of `web/src/styles.css`.

@@ -273,3 +273,30 @@ An engine run seen through a real inbox with nothing paid. The engine's runtime 
 - **What one Codex session moved its five-hour window,** from Codex's own rollout files that day (38 sessions, 698 figures): 4 points at the median, 21 at the ninetieth percentile, 46 at most. The weekly went from 0 to 36 in the day. Four Codex seats ran at once across three runs; one call was refused for usage.
 - **Context is not near its edge.** The largest single reply's input, Claude: 14,210 tokens at the median, 170,261 at most, against a window the result line gives as 1,000,000.
 - Not looked at: Codex's context (its stream gives totals, not a reply's input); what an interactive session costs a window; any plan but the two on this machine.
+
+## records-writers.mjs, 12-14-26
+
+`node scripts/probes/records-writers.mjs [--writers 8] [--rows 500] [--size 2000]`. Asked before the records file was built: do several writer processes at once lose anything in one SQLite file in WAL mode, on this machine. Prints the SQLite version `node:sqlite` carries and whether FTS5 is in it, then runs 8 processes that each append 500 rows of 2,000 characters through the package's own `open` and `add` (one transaction a row, the full-text index kept up by a trigger), and prints rows landed, failed writes and milliseconds. The file lands under `sandbox/records-writers/`.
+
+- **SQLite 3.53.4, FTS5 present.** The same as the hand run earlier that day.
+- **Nothing is lost, but a hard burst is slow and not clean.** With the file's own 10 second wait for a lock: 3,988 and 3,989 of 4,000 rows landed in two runs, 12 and 11 writes failed with "database is locked", 58.8 and 59.0 seconds. A failed write is an error the writer sees; no row is half written. The hand run of that day was 4,000 of 4,000 in about 8.2 seconds; how it wrote is not recorded, so the gap is not explained beyond this: one writer alone does 1,000 of these rows in 1.7 seconds, 4 at once take 7.5 seconds for 2,000, 8 at once 45 to 59 seconds for 4,000. The wait is what grows, not the work.
+- **The cause is how SQLite waits.** Its wait for a lock sleeps longer and longer between tries, so a crowd of writers sleeps while the lock sits free. Taking the write lock with tries of 1 to 4 milliseconds apart (what `records/src/records.ts` does now) gave 4,000, 4,000 and 3,998 of 4,000 rows over three runs, 1, 0 and 2 failed writes, 30.6 to 31.5 seconds. Three runs with the same tries and `synchronous = normal` were 22 to 23 seconds; that setting was not kept, because a power cut could then lose the last writes of a file that is the only copy.
+- **What still fails is a writer starved for the whole 10 seconds.** A process that has just committed asks again at once and wins before a sleeping one wakes. The probe writes in a tight loop, which six sessions writing a plan now and then never do; the writers test (6 processes, 50 entries each, no pause) lands all 300.
+- **A second measure the same day did not find the 59 seconds.** A reviewer ran the file's own wait again: 3,994 and 3,996 of 4,000 rows, 6 and 4 failed, 31.9 and 29.3 seconds, the same total time as the short tries (about 7.3 ms a write either way). So the short tries buy fairness, not speed: fewer writers starved, the slowest write 7.5 to 10 seconds against 11.
+- Not looked at: a network drive, or a file on a different disk from the temp folder; a writer killed in the middle of a write.
+
+## merge-waits.mjs, 12-14-26
+
+How long a pull request waited between opened and merged, in three repositories the developer merges by hand. Read with `gh pr list`; nothing paid.
+
+| Repository | Merged | Median | p90 | Most in a day | Not on the main branch |
+|---|---|---|---|---|---|
+| mardiGras (11-24 to 12-15) | 98 | 20.0 min | 113 min | 19 | 7 |
+| queryModule (09-25 to 12-09) | 352 | 15.3 min | 99 min | 62 | 2 |
+| birchdesignlab (08-03 to 12-07) | 150 | 6.6 min | 100 min | 18 | 2 |
+
+What that settled:
+
+- **The merge is quick while the developer is there.** Half are merged within 7 to 20 minutes, so starting the next wave before the merge gains little then. The long tail (one in ten waits over an hour and a half) is the time away.
+- **Stacking is rare.** 11 of 600 pull requests were opened on another branch.
+- **The developer is the gate many times a day:** up to 62 merges in one.
