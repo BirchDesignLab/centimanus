@@ -26,7 +26,8 @@
 //     Codex has no room. Without it such a run stops at precondition. Name it only when the
 //     paid-run ask did.
 //   --builds: who takes the kit's default seats. claude (the default): Claude builds, Codex
-//     reviews. codex: the build and fix seats go to Codex too. codex-only: every seat is Codex.
+//     reviews. claude-only: every seat is Claude, on the kit's own models. codex: the build and
+//     fix seats go to Codex too. codex-only: every seat is Codex.
 //     The models are in seats/tiers.ts. With codex, build and review are one vendor.
 //   --run-dir: where the journal, the kept launch, the result and each agent's raw output go. By
 //     default sandbox/engine/<run id> in the worked repo. It must be inside the worked repo and

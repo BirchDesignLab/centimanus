@@ -85,7 +85,7 @@ test('--builds codex puts the build and fix seats on Codex too, in the kit defau
   assert.throws(() => seatsFor('labels', null, false, 'codex'), /--builds is for the kit's default/)
   assert.equal(parseRun(['s.js', '--cap', '3', '--builds', 'codex']).builds, 'codex')
   assert.equal(parseRun(['s.js', '--cap', '3']).builds, 'claude')
-  assert.throws(() => parseRun(['s.js', '--cap', '3', '--builds', 'gemini']), /--builds must be claude, codex or codex-only/)
+  assert.throws(() => parseRun(['s.js', '--cap', '3', '--builds', 'gemini']), /--builds must be claude, claude-only, codex or codex-only/)
 })
 
 test('--builds codex-only puts every seat on Codex, the kit own gate, ruler and head checks included', () => {
@@ -266,4 +266,11 @@ test('files the run reads outside the repo, under no folder the seats are given,
   assert.deepEqual(readsOutside(repo, [inRepo, 'rel.md'], []), [])
   assert.deepEqual(readsOutside(repo, [inRepo, plan], []).map((d) => realOf(d)), [realOf(priv)])
   assert.deepEqual(readsOutside(repo, [plan], [priv]), [])
+})
+
+test('--builds claude-only puts every seat on Claude, each on the kit own model and effort, with no Codex seat to find room for', () => {
+  assert.deepEqual(kitSeats('sdd-wave', { builds: 'claude-only' }), { default: { seat: 'claude' } })
+  assert.equal(parseRun(['s.js', '--cap', '3', '--builds', 'claude-only']).builds, 'claude-only')
+  assert.deepEqual(seatsFor('sdd-wave', null, false, 'claude-only'), { map: { default: { seat: 'claude' } }, from: 'kit default' })
+  assert.throws(() => seatsFor('labels', null, false, 'claude-only'), /--builds is for the kit's default/)
 })

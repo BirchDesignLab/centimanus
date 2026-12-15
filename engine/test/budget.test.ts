@@ -188,3 +188,22 @@ test('a vendor\'s windows as one line: where they stand, how old, the calls out,
   assert.equal(roomLine('Claude', null, 0, NOW, BUDGETS.claude), 'Claude: nothing known of its windows yet; 0 call(s) out; one more call may start')
   assert.match(roomLine('Claude', at(12, 76), 0, NOW, BUDGETS.claude), /^Claude: five-hour 12 percent, weekly 76 percent .*; 0 call\(s\) out; one more call may start$/)
 })
+
+// ---------- a call that failed, and what it left ----------
+// From a real run (12-14-26): a fixer ran its whole 45 minutes, timed out, and left about 124
+// changed lines in the tree that nothing recorded.
+test('what a failed call left in the tree is kept beside its output, and the tree is left as it is', async () => {
+  const r = repo()
+  const file = path.join(r.dir, 'half-fixed.txt')
+  const claude = fakeSeat('claude', (req) => (req.label === 'a' ? { fail: 'timed out after 2700s', write: { file, text: 'most of the fix\n' } } : { output: 'ok' }))
+  const got = await launch(r, ['a'], { claude })
+  assert.deepEqual(got.end, { how: 'returned', result: [null, 'ok'] })
+  const said = got.logs.find((m) => /"a" failed, and the tree has 1 changed path\(s\) after it: the diff as it stood is kept in /.test(m))
+  assert.ok(said, got.logs.join('\n'))
+  const kept = fs.readFileSync(String(said).split('kept in ')[1] as string, 'utf8')
+  assert.match(kept, /# git status --porcelain\n\?\? half-fixed\.txt/)
+  assert.equal(fs.readFileSync(file, 'utf8'), 'most of the fix\n')
+  // A call that failed and left nothing says nothing.
+  const clean = await launch(repo(), ['a'], { claude: fakeSeat('claude', () => ({ fail: 'broke' })) })
+  assert.equal(clean.logs.filter((m) => /kept in/.test(m)).length, 0)
+})

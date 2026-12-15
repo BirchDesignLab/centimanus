@@ -15,7 +15,7 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, worktreeNote } from './seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, keepLeft, worktreeNote } from './seatcommit.ts'
 import { BUDGETS, admit, isUsageWall, wallUntil } from './seats/room.ts'
 import type { Budget, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
@@ -793,6 +793,15 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         if (res.started || attempt > 1 || st.ending || st.reserved >= o.cap) break
         st.reserved += 1
         o.say(`${pad}  ${label} could not be started; trying once more`)
+      }
+      // A call that failed in a checked run: what it left in the tree is kept beside its output.
+      if (!res.ok && res.started && o.guard) {
+        const left = keepLeft(o.cwd, outDir)
+        if (left) {
+          const m = `"${label}" failed, and the tree has ${left.paths} changed path(s) after it: the diff as it stood is kept in ${left.file}`
+          write('log', { trail: here, message: m })
+          o.say(`${pad}  ${m}`)
+        }
       }
       if (commitsFor && res.ok) {
         const trailer = o.args !== null && typeof o.args === 'object' ? (o.args as Record<string, unknown>).trailer : undefined
