@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { dataDir, hookUrl, port, ROOT, token } from './config.ts'
+import { createCodexLanes, defaultCodexDir } from './codex-lanes.ts'
 import { DesktopIndex } from './desktop.ts'
 import { createEngineRuns } from './engine-runs.ts'
 import { createApp } from './http.ts'
@@ -14,6 +15,9 @@ desktop.refresh()
 
 // The engine's runs are read from their own folders: at start, on a post, and every 15 seconds.
 const engine = createEngineRuns({ store, dir: dataDir(), onChange: () => app.notify() })
+// Codex lanes are read from the rollouts Codex writes: at start and every 15 seconds.
+const codexDir = defaultCodexDir()
+const codex = createCodexLanes({ store, dir: codexDir, onChange: () => app.notify() })
 const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), log: (line) => console.error(line), engine })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
@@ -31,6 +35,8 @@ app.server.listen(port(), '127.0.0.1', () => {
   console.log(`hooks    ${hookUrl(secret).replace(secret, '<token>')}   (npm run hooks -- status)`)
   // After the page can be told: a run that finished while the inbox was off is read now.
   engine.start()
+  console.log(`codex    ${codexDir ? `lanes read from ${codexDir}` : 'lanes not read (ONETOOL_CODEX_DIR is empty)'}`)
+  codex.start()
 })
 
 const stop = (): void => {

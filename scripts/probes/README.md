@@ -59,6 +59,21 @@ First run, 11-21-26, against a real desktop session with hooks at project scope:
 
 `--json <from> <to>` writes events as a test fixture, with the home folder as `~` and long strings clipped.
 
+## codex-rollouts.mjs
+
+Read only. Summarizes the rollouts under `~/.codex/sessions` touched in the last 45 days: line kinds, the payload keys of the lifecycle lines, and per file the originator, source, cli, model, effort and which `event_msg` kinds came. Key names and short values only; no instructions, prompt, reply or account id. Output in `sandbox/codex-rollouts/summary.json`. The inbox's reading of Codex lanes (`server/src/codex.ts`) is built on this run.
+
+**Run 12-16-26, cli 0.177.4, 59 rollouts, every one `originator: codex_exec`:**
+
+- Every line has `timestamp`, `ordinal` (from 0, one per line), `type`, `payload`. No line failed to parse.
+- `session_meta` first, with `id`, `cwd`, `runtime_workspace_roots` (a worktree beside its checkout lists the checkout's `.git`), `originator`, `cli_version`, `source`, `git` (`commit_hash`, `branch`, `repository_url`), `parent_thread_id`, and the instructions and account ids. `source` is `exec`, or an object (`{"subagent":"review"}`) for a lane's subagent.
+- `turn_context` once, with `model`, `effort`, `cwd`, `approval_policy`, `sandbox_policy`.
+- `event_msg/task_started` once; `event_msg/task_complete` once, last, with `last_agent_message`, `duration_ms`, `error` (absent in all 58 that completed). One rollout from 12-14-26 has no `task_complete`: a lane that died.
+- `response_item/message` (the brief is the first `user` message after Codex's own AGENTS.md one), `custom_tool_call` (`name: exec`, `input` a script calling `tools.exec_command({cmd})`), `function_call`, their outputs, `reasoning`, `event_msg/token_count`, `event_msg/item_completed`, `token_usage_record`, `world_state`.
+- The longest gap between two tool calls or lifecycle lines in one rollout was 155 seconds.
+
+**Not seen:** an interactive session's rollout, a turn aborted or refused, a `task_complete` with an `error`.
+
 ## codex-probe.mjs
 
 Read only, except that `--run` starts one small `codex exec`. Prints shapes: event types, field names, the values of a few status-like columns. No prompt, reply or credential; `auth.json` is never opened. Run 11-22-26 against Codex CLI 0.170.0 with the Codex desktop app installed. Nothing in the inbox is built on this yet.

@@ -19,6 +19,11 @@ export const RECENT_WINDOW_MS = 6 * 3600_000
 // An engine run touches its checkout's lock every ten seconds. A run that says it is working
 // whose last touch is this old is not running.
 export const ENGINE_GONE_MS = 60_000
+// A Codex lane's journaled facts include every tool call it makes. One that never said its task
+// was complete and has had none for this long is not running: its process ended (killed, or the
+// machine slept) without a word. The longest gap between facts in 59 real rollouts was 155
+// seconds (scripts/probes/codex-rollouts.mjs, 12-16-26); this leaves room for a long think.
+export const CODEX_GONE_MS = 20 * 60_000
 
 export interface ViewContext {
   now: number
@@ -60,15 +65,18 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   // A seat of an engine run that reported through its own hooks is shown under the run, whichever
   // was heard of first.
   if (!run && c.claimed?.has(s.id)) return null
-  // A run the engine started is the developer's own, whatever the desktop app knows.
-  const firstClass = run !== null || d !== null || !c.desktopKnown
+  const lane = s.codex ?? null
+  // A run the engine started is the developer's own, whatever the desktop app knows. So is a Codex
+  // lane: someone started it by hand, and it reports nowhere else.
+  const firstClass = run !== null || lane !== null || d !== null || !c.desktopKnown
 
   let need: Need | null = s.need
   let pending = false
   // Alive is a fact that can be checked: a run that never said it ended, whose owner has stopped
   // touching the lock, is not running. It is not taken over, so it needs the developer.
   const gone = engineGone(s, c)
-  const notRunning = gone !== null
+  const laneGone = codexGone(s, c)
+  const notRunning = gone !== null || laneGone
   if (gone) need = gone
   // A run that another came after in the same checkout is not waiting for the developer: whoever
   // started the next one read what this one came to. It keeps its row, with what it ended on.
@@ -101,7 +109,9 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
 
   const at = d?.cwd ?? s.cwd
   const known = at ? (c.repo?.(at) ?? null) : null
-  const { project, branch } = known ? { project: known.project, branch: known.worktree } : projectOf(at)
+  // A lane's worktree is often gone once its work merged: the repository its roots named stands in.
+  const fallback = lane?.repo ? { project: lane.repo, branch: lane.branch ?? projectOf(at).project } : projectOf(at)
+  const { project, branch } = known ? { project: known.project, branch: known.worktree } : fallback
   const title = d?.title || s.title || (s.lastPrompt ? firstLine(s.lastPrompt, 64) : '') || `Session in ${project}`
   const shown = group === 'needs' || group === 'move' ? need : null
 
@@ -115,6 +125,12 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
     const seats = run.calls.map((k) => k.label).join(', ')
     headline = seats ? `${run.task !== null ? `Task ${run.task}: ` : ''}${seats} at work` : run.attempts ? `${run.task !== null ? `Task ${run.task}: ` : ''}between seats` : 'Starting'
     since = s.turnStartedAt || s.firstEventAt
+  } else if (lane && group === 'working') {
+    headline = lane.tool ? `Running: ${lane.tool}` : 'Starting'
+    since = s.turnStartedAt || s.firstEventAt
+  } else if (lane && laneGone) {
+    headline = 'Not running: Codex went still without finishing its task'
+    since = s.lastEventAt
   } else if (group === 'working' || group === 'runs') {
     headline = s.lastPrompt ? firstLine(s.lastPrompt, 160) : ''
     since = s.turnStartedAt || s.firstEventAt
@@ -147,6 +163,7 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
     firstClass,
     link: d?.link ?? null,
     tokens: c.cost?.(s.transcriptPath)?.tokens ?? null,
+    codex: lane ? { model: s.model, effort: lane.effort, notRunning: laneGone } : null,
     engine: run ? { script: run.script, how: run.how, next: run.next, notRunning, task: run.task, seats: run.calls.map((k) => k.label), attempts: run.attempts, cap: run.cap } : null,
   }
 }
@@ -179,6 +196,11 @@ export function engineGone(s: SessionState, c: ViewContext): Need | null {
     `To see what it left and give the checkout back: npm run engine -- clear ${s.id}`,
   ].filter(Boolean).join('\n')
   return { kind: 'failure', since: last + ENGINE_GONE_MS, headline: 'Not running: the engine stopped without ending this run', detail, agent: null }
+}
+
+// A Codex lane that never said its task was complete and has said nothing for CODEX_GONE_MS.
+export function codexGone(s: SessionState, c: ViewContext): boolean {
+  return !!s.codex && !s.ended && c.now - s.lastEventAt >= CODEX_GONE_MS
 }
 
 // Every session id that an engine run's seats ran under. The reducer sees one session at a time,

@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { root } from './lib.mjs'
+import { CHECKS } from './check.mjs'
 
 const KEY = /^("[^"]*"|'[^']*'|[^\s:#'"[{-][^:]*?):(?:\s+(.*))?$/
 
@@ -171,4 +172,14 @@ test('the rules job reads the pull request body from an env var, never from the 
   const rules = doc.jobs.rules
   assert.equal(rules.env.PR_BODY, '${{ github.event.pull_request.body }}')
   for (const s of rules.steps) assert.ok(!/github\.event\.pull_request\.body/.test(s.run ?? ''), 'the body must not be interpolated into a script')
+})
+
+// A check's own watchdog must end it before the job's timeout does, with room for checkout and
+// npm ci, or the job dies without the check saying why.
+test('each check ends by its own watchdog before its job times out', () => {
+  for (const [name, check] of Object.entries(CHECKS)) {
+    const job = doc.jobs[name]
+    assert.ok(job, name)
+    assert.ok(check.minutes + 3 <= Number(job['timeout-minutes']), `${name}: watchdog ${check.minutes} min, job ${job['timeout-minutes']} min`)
+  }
 })
