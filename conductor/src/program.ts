@@ -19,10 +19,15 @@ export type Step = {
   branch?: string
   // wave only: the plan's task names joined by commas, as `engine wave --task` takes them.
   tasks?: string
+  // wave and session: the paid call's cap, and what to do with a finished branch.
   cap?: number
   builds?: string
   commit?: string
   then?: 'push' | 'pr'
+  // session only, all optional: the brief file the session is started on, and the vendor that runs
+  // it. Provisional with the session command (see sessionCommand in main.ts).
+  brief?: string
+  on?: 'claude' | 'codex'
 }
 
 export type Program = {
@@ -69,8 +74,11 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const NEED = /^(merged|done|ruled):(\S+)$/
 const KINDS: readonly StepKind[] = ['wave', 'session', 'you']
 const TOP_KEYS = ['version', 'name', 'repo', 'base', 'plan', 'atOnce', 'steps']
-const STEP_KEYS = ['id', 'kind', 'tasks', 'branch', 'cap', 'builds', 'commit', 'then', 'needs', 'what']
-const WAVE_ONLY = ['tasks', 'cap', 'builds', 'commit', 'then']
+const STEP_KEYS = ['id', 'kind', 'tasks', 'branch', 'cap', 'builds', 'commit', 'then', 'needs', 'what', 'brief', 'on']
+// Fields by kind: a wave takes WAVE_ONLY and BOTH; a session takes SESSION_ONLY and BOTH; a you step none.
+const WAVE_ONLY = ['tasks', 'builds', 'commit']
+const SESSION_ONLY = ['brief', 'on']
+const BOTH = ['cap', 'then']
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -156,6 +164,8 @@ function parseStep(s: unknown, where: string, add: Add): Step | undefined {
   if (has(s, 'commit') && !text(s.commit)) note('type', label, 'commit must be a non-empty string')
   if (has(s, 'cap') && !count(s.cap)) note('type', label, 'cap must be a positive whole number')
   if (has(s, 'then') && s.then !== 'push' && s.then !== 'pr') note('type', label, 'then must be "push" or "pr"')
+  if (has(s, 'brief') && !text(s.brief)) note('type', label, 'brief must be a non-empty string: the brief file')
+  if (has(s, 'on') && s.on !== 'claude' && s.on !== 'codex') note('type', label, 'on must be "claude" or "codex"')
   if (has(s, 'branch') && !(typeof s.branch === 'string' && /^\S+$/.test(s.branch))) note('type', label, 'branch must be a non-empty string with no spaces')
   if (has(s, 'tasks')) {
     if (typeof s.tasks !== 'string') note('type', label, 'tasks must be a string of task names joined by commas')
@@ -189,6 +199,12 @@ function parseStep(s: unknown, where: string, add: Add): Step | undefined {
   if (kind !== undefined && kind !== 'wave') {
     for (const k of WAVE_ONLY) if (has(s, k)) note('field-for-kind', label, `${k} belongs to a wave, not a ${kind}`)
   }
+  if (kind !== undefined && kind !== 'session') {
+    for (const k of SESSION_ONLY) if (has(s, k)) note('field-for-kind', label, `${k} belongs to a session, not a ${kind}`)
+  }
+  if (kind === 'you') {
+    for (const k of BOTH) if (has(s, k)) note('field-for-kind', label, `${k} belongs to a wave or a session, not a you step`)
+  }
 
   if (id === undefined || kind === undefined) return undefined
   const step: Step = { id, kind, needs }
@@ -199,6 +215,8 @@ function parseStep(s: unknown, where: string, add: Add): Step | undefined {
   if (typeof s.builds === 'string') step.builds = s.builds
   if (typeof s.commit === 'string') step.commit = s.commit
   if (s.then === 'push' || s.then === 'pr') step.then = s.then
+  if (typeof s.brief === 'string') step.brief = s.brief
+  if (s.on === 'claude' || s.on === 'codex') step.on = s.on
   return step
 }
 

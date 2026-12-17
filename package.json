@@ -19,6 +19,7 @@
     "hooks": "node scripts/hooks.mjs",
     "mutants": "node scripts/mutants.mjs",
     "records": "node --disable-warning=ExperimentalWarning records/src/main.ts",
+    "conduct": "node --disable-warning=ExperimentalWarning conductor/src/main.ts",
     "engine": "node --disable-warning=ExperimentalWarning engine/src/main.ts",
     "demo": "node --disable-warning=ExperimentalWarning scripts/demo.mjs"
   },

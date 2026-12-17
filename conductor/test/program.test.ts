@@ -173,9 +173,27 @@ test('a you step with a branch is refused', () => {
   assert.match(p[0]?.message ?? '', /branch/)
 })
 
-test('the fields only a wave has are refused on a session and on a you step', () => {
-  const cases: [number, string, unknown][] = [[3, 'tasks', 'T1'], [3, 'cap', 5], [3, 'builds', 'codex'], [1, 'commit', 'controller'], [1, 'then', 'pr']]
+test('the fields only a wave has are refused on a session and on a you step; cap and then are for a wave or a session', () => {
+  const cases: [number, string, unknown][] = [[3, 'tasks', 'T1'], [3, 'builds', 'codex'], [3, 'commit', 'controller'], [1, 'tasks', 'T1'], [1, 'cap', 5], [1, 'builds', 'codex'], [1, 'commit', 'controller'], [1, 'then', 'pr']]
   for (const [i, field, value] of cases) assert.deepEqual(codes(withStep(i, { [field]: value })), ['field-for-kind'], field)
+})
+
+test('a session may carry brief, on, cap and then, each read and each held to its type', () => {
+  const s = program(withStep(3, { brief: 'briefs/key.md', on: 'codex', cap: 12, then: 'push' })).steps[3]
+  assert.deepEqual([s?.brief, s?.on, s?.cap, s?.then], ['briefs/key.md', 'codex', 12, 'push'])
+  assert.equal(program(withStep(3, { on: 'claude' })).steps[3]?.on, 'claude')
+  assert.equal(program(withStep(3, { cap: 5 })).steps[3]?.cap, 5)
+  assert.equal(program(withStep(3, { then: 'pr' })).steps[3]?.then, 'pr')
+  assert.deepEqual(codes(withStep(3, { brief: '' })), ['type'])
+  assert.deepEqual(codes(withStep(3, { on: 'gemini' })), ['type'])
+  assert.deepEqual(codes(withStep(3, { cap: 0 })), ['type'])
+  assert.deepEqual(codes(withStep(3, { then: 'merge' })), ['type'])
+})
+
+test('brief and on belong to a session: a wave and a you step are refused them', () => {
+  for (const [i, field, value] of [[0, 'brief', 'b.md'], [0, 'on', 'claude'], [1, 'brief', 'b.md'], [1, 'on', 'codex']] as [number, string, unknown][]) {
+    assert.deepEqual(codes(withStep(i, { [field]: value })), ['field-for-kind'], `${i} ${field}`)
+  }
 })
 
 test('task names follow the kit\'s rule: whole numbers or names that start and end with a letter or digit', () => {

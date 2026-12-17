@@ -1,0 +1,391 @@
+// The conductor's command line: check a program, keep it in records, say where it stands and what
+// may start, and take the developer's word (a done, a ruling). Run it as `npm run conduct -- <command>`.
+//
+//   check <file>                         every problem (exit 2), or the order and the longest chain
+//   put <file>                           check, then write the program to records over its current version
+//   status <name> [--project <p>]        each step's state, what waits on the developer, what may start
+//   done <name> <step> [--text <note>]   the developer says a you step is done
+//   rule <name> <ruling> --text <words>  the developer makes a ruling
+//
+// It starts nothing and pays for nothing: the engine commands it prints are for the developer or a
+// session to run. The only process the package starts is `gh` (facts.ts); this file starts none.
+// Every write goes through the records' own `put`, so who and when are kept as the records keep them
+// (--who, the folder, the worktree and the branch; the time is the record's own).
+//
+// Exit codes, as the records': 0 done, 2 refused or wrong usage (the reason on stderr), 3 a write
+// landed and the record is now split.
+//
+// `run` takes everything outside the process as arguments (the records file, the data folder, the
+// `gh` runner, liveness, whether a folder exists) so a test calls it with stand-ins.
+
+import fs from 'node:fs'
+import path from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { open as openFile } from '../../records/src/db.ts'
+import { parseArgs } from '../../records/src/main.ts'
+import type { Parsed } from '../../records/src/main.ts'
+import { get, list, put } from '../../records/src/records.ts'
+import type { Meta, Row } from '../../records/src/records.ts'
+import { branchOf, dataDir, projectOf, recordsFile } from '../../records/src/where.ts'
+import { DONE_KIND, RULING_KIND, doneName, ghRunner, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
+import type { Runner } from './facts.ts'
+import { known } from './known.ts'
+import { order, parseProgram } from './program.ts'
+import type { Problem, Program, Step } from './program.ts'
+import { processAlive, runsFor } from './runs.ts'
+import type { Run } from './runs.ts'
+import { mayStart, queue, stateOf } from './state.ts'
+import type { Facts, StepState } from './state.ts'
+import type { Known } from './known.ts'
+
+export const PROGRAM_KIND = 'program'
+
+const USAGE = `conduct: the steps of one build, where each stands, and what may start. It starts nothing.
+
+  check <file>
+  put <file>
+  status <name> [--project <p>]
+  done <name> <step> [--text <note>]
+  rule <name> <ruling> --text <words>
+
+put, status, done and rule keep and read the program in the records file (--db <file>, or the
+machine's). A program is found by its name; --project <p> says which when two projects have one.
+done and rule take --who <text>, kept with the record as the records' own writes keep it.`
+
+// ---------- what a step runs in, and the commands printed for it ----------
+
+/**
+ * The folder a step's branch is worked in: a worktree beside the repository, named
+ * `<repo folder>-<branch>` (a `/` in the branch is a `-`), as the registrations of real runs are
+ * (C:/git/mardiGras-sweep-tour). Slashes forward, no trailing slash. One function so it can change.
+ */
+export function stepFolder(step: Pick<Step, 'id' | 'branch'>, program: Pick<Program, 'repo'>): string {
+  const repo = program.repo.replace(/\\/g, '/').replace(/\/+$/, '')
+  const at = repo.lastIndexOf('/')
+  const parent = at < 0 ? '' : repo.slice(0, at + 1)
+  const base = at < 0 ? repo : repo.slice(at + 1)
+  return `${parent}${base}-${(step.branch ?? step.id).replace(/[\\/]+/g, '-')}`
+}
+
+// An argument as a shell reads it back as one word: quoted when it has a space, a quote or nothing.
+// A placeholder (<n>, <brief file>) is left as it is: it is for the developer to replace.
+const quote = (s: string): string => (/^<[^<>]*>$/.test(s) ? s : s === '' || /[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s)
+
+const line = (args: string[]): string => args.map(quote).join(' ')
+
+/**
+ * The exact `engine wave` command for a wave step: only flags the engine's wave command takes
+ * (--plan --task --repo --cap, --commit, --then; --builds goes through to the run, which takes it).
+ * --kit, --retries, --name, --budget and --carries are not named by a step and are not printed.
+ */
+export function waveCommand(step: Step, program: Program): string {
+  const a = ['npm', 'run', 'engine', '--', 'wave', '--plan', program.plan ?? '<plan.md>', '--task', step.tasks ?? '<tasks>', '--repo', stepFolder(step, program), '--cap', String(step.cap ?? '<n>')]
+  if (step.builds !== undefined) a.push('--builds', step.builds)
+  if (step.commit !== undefined) a.push('--commit', step.commit)
+  if (step.then !== undefined) a.push('--then', step.then)
+  return line(a)
+}
+
+/**
+ * PROVISIONAL. The command for a session step follows the vendor-neutral `engine brief` command
+ * designed on the branch engine-brief, which is not merged: it is to be checked against the engine
+ * when it lands (flags, order, and whether --repo is the step's folder). Until then the engine has
+ * no `brief` command and this line is a plan for one, not a command that runs. The brief is
+ * positional (a file, or `-`); there is no --branch, --repo is the step's folder. A value the step
+ * does not name prints as a placeholder. --model, --effort, --name and --read-only are the developer's
+ * to add; a step has no field for them.
+ */
+export function sessionCommand(step: Step, program: Program): string {
+  const a = ['npm', 'run', 'engine', '--', 'brief', step.brief ?? '<brief file>', '--on', step.on ?? '<claude|codex>', '--repo', stepFolder(step, program), '--cap', step.cap === undefined ? '<n>' : String(step.cap)]
+  if (step.then !== undefined) a.push('--then', step.then)
+  return line(a)
+}
+
+// The command for a step that may start, whichever its kind.
+export const commandFor = (step: Step, program: Program): string => (step.kind === 'session' ? sessionCommand(step, program) : waveCommand(step, program))
+
+// ---------- the facts ----------
+
+// What the commands are given from outside: nothing here reads the machine by itself.
+export type Env = {
+  // The records file, and the inbox's data folder (its engine-runs folder holds the runs).
+  records: string
+  data: string
+  // The only process the conductor starts.
+  gh: Runner
+  alive: (pid: number) => boolean
+  exists: (folder: string) => boolean
+}
+
+/** Gathers the facts of one program: one `gh` call, the rulings and dones, the runs in each step's folder. */
+export function gather(program: Program, project: string, db: Known<DatabaseSync>, env: Pick<Env, 'data' | 'gh' | 'alive'>): Facts {
+  const runs = new Map<string, Known<Run[]>>()
+  for (const s of program.steps) if (s.kind !== 'you') runs.set(s.id, runsFor(stepFolder(s, program), { data: env.data, isAlive: env.alive }))
+  return { prs: pullRequests(program.repo, env.gh), rulings: rulings(db, project), done: saidDone(db, project, program), runs }
+}
+
+// ---------- the records ----------
+
+class Usage extends Error {}
+function refuse(message: string): never {
+  throw new Usage(message)
+}
+
+const ok = (k: Known<DatabaseSync>): DatabaseSync => (k.known ? k.value : refuse(k.why))
+
+// The current versions of a record, unless every one is a drop (or there is none).
+function current(db: DatabaseSync, project: string, kind: string, name: string): { heads: Row[]; live: Row | null } {
+  const got = get(db, { project, kind, name })
+  if (!got || got.form !== 'versioned') return { heads: [], live: null }
+  const live = got.heads.find((h) => h.how !== 'drop') ?? null
+  return { heads: got.heads, live }
+}
+
+// The project a program is kept in, and the program: found by name across the projects, or in the
+// one named. Two with one name is a refusal that says so.
+function findProgram(db: DatabaseSync, name: string, only: string | undefined): { project: string; program: Program; id: number } {
+  const found = list(db, { kind: PROGRAM_KIND, ...(only === undefined ? {} : { project: only }) }).filter((l) => l.name === name && !l.dropped)
+  if (found.length === 0) refuse(`no program ${name}${only === undefined ? '' : ` in ${only}`}. Write one with: conduct put <file>`)
+  if (found.length > 1) refuse(`a program ${name} is kept in ${found.map((f) => f.project).join(' and ')}: say which with --project`)
+  const at = found[0] as (typeof found)[number]
+  const { live } = current(db, at.project, PROGRAM_KIND, name)
+  if (live === null) refuse(`no program ${name} in ${at.project}`)
+  const parsed = parseProgram((live as Row).body)
+  if (!parsed.ok) refuse(`program ${name} in ${at.project} does not pass its check:\n${describe(parsed.problems)}`)
+  return { project: at.project, program: parsed.program, id: (live as Row).id }
+}
+
+// The project a program drives: the repository its `repo` is in, as the records' own where.ts
+// names a folder's project; the folder's name when it is not a repository on this machine.
+export const projectFor = (program: Program): string => projectOf(program.repo)?.project ?? (path.basename(program.repo.replace(/[\\/]+$/, '')) || program.repo)
+
+const describe = (problems: Problem[]): string => problems.map((p) => `  ${p.where}: ${p.message}`).join('\n')
+
+// ---------- the commands ----------
+
+export type Io = {
+  cwd: string
+  now: () => number
+  out: (text: string) => void
+  err: (text: string) => void
+  env: Env
+}
+
+function readFile(io: Io, file: string): string {
+  try {
+    return fs.readFileSync(path.resolve(io.cwd, file), 'utf8')
+  } catch {
+    return refuse(`cannot read ${file}`)
+  }
+}
+
+function checkedProgram(io: Io, file: string): { program: Program; text: string } | null {
+  const text = readFile(io, file)
+  const parsed = parseProgram(text)
+  if (!parsed.ok) {
+    io.err(`${file} does not pass its check, ${parsed.problems.length} problem${parsed.problems.length === 1 ? '' : 's'}:\n${describe(parsed.problems)}\n`)
+    return null
+  }
+  return { program: parsed.program, text }
+}
+
+function check(io: Io, file: string): number {
+  const got = checkedProgram(io, file)
+  if (got === null) return 2
+  const { steps, chain } = order(got.program)
+  io.out(`${got.program.name}: ${steps.length} step${steps.length === 1 ? '' : 's'}, in this order\n`)
+  for (const s of steps) io.out(`  ${s.id}  ${s.kind}${s.needs.length > 0 ? `  needs ${s.needs.map((n) => `${n.kind}:${n.name}`).join(', ')}` : ''}\n`)
+  io.out(`longest chain (${chain.length}): ${chain.join(' -> ')}\n`)
+  return 0
+}
+
+const meta = (p: Parsed, io: Io): Meta => {
+  const place = projectOf(io.cwd)
+  const m: Meta = {}
+  if (p.value.who) m.who = p.value.who
+  m.cwd = io.cwd
+  m.worktree = place?.worktree ?? null
+  m.branch = branchOf(io.cwd)
+  return m
+}
+
+// What a write came to, said as the records say it.
+function wrote(io: Io, w: ReturnType<typeof put>, kind: string, name: string, project: string): number {
+  if (!w.ok) {
+    io.err(`${w.refused}\n`)
+    return 2
+  }
+  io.out(`${kind} ${name}: version ${w.id} (project ${project})${w.unchanged ? ', unchanged, nothing written' : ''}\n`)
+  if (w.split) {
+    io.err(`${kind} ${name} is now split: two writers wrote over the same version. Current versions: ${w.split.join(', ')}.\n`)
+    return 3
+  }
+  return 0
+}
+
+function putProgram(io: Io, p: Parsed, file: string): number {
+  const got = checkedProgram(io, file)
+  if (got === null) return 2
+  const project = projectFor(got.program)
+  const db = ok(openOrMake(io))
+  try {
+    const { heads } = current(db, project, PROGRAM_KIND, got.program.name)
+    const w = put(db, { project, root: projectOf(got.program.repo)?.root ?? null, kind: PROGRAM_KIND, name: got.program.name, body: got.text, ...(heads.length > 0 ? { over: heads.map((h) => h.id) } : {}), meta: meta(p, io), now: io.now() })
+    return wrote(io, w, 'program', got.program.name, project)
+  } finally {
+    db.close()
+  }
+}
+
+// `put` makes the file when there is none, as the records' own commands do.
+function openOrMake(io: Io): Known<DatabaseSync> {
+  if (fs.existsSync(io.env.records)) return openRecords(io.env.records)
+  fs.mkdirSync(path.dirname(io.env.records), { recursive: true })
+  return known(openNew(io.env.records))
+}
+
+// The records' own open makes the file; facts.ts's openRecords refuses a file that is not there.
+const openNew = (file: string): DatabaseSync => openFile(file)
+
+const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - s.length))
+
+export function statusText(program: Program, states: StepState[], env: Pick<Env, 'exists'>): string {
+  const out: string[] = []
+  const wide = Math.max(...program.steps.map((s) => s.id.length))
+  const kindWide = Math.max(...states.map((s) => s.kind.length))
+  out.push(`${program.name}  ${program.repo}  base ${program.base}  ${program.atOnce} at once`)
+  if (states.every((s) => s.kind === 'not known')) out.push('', 'Nothing is known: every step is not known, so nothing is ready and nothing is done. The reasons are below; fix them and ask again.')
+  out.push('', 'Steps')
+  for (const st of states) out.push(`  ${pad(st.step, wide)}  ${pad(st.kind, kindWide)}  ${st.reason}`)
+
+  const waiting = queue(states, program)
+  out.push('', 'Waiting on you')
+  if (waiting.length === 0) out.push('  nothing')
+  for (const item of waiting) {
+    out.push(`  - ${item.text}`)
+    if (item.kind === 'answer') {
+      if (item.died) out.push(`      npm run engine -- clear ${item.runId}`)
+      out.push(`      npm run engine -- continue ${item.runId}${item.died ? '' : ' --answer <text>'}`)
+    }
+    if (item.kind === 'you') out.push(`      npm run conduct -- done ${program.name} ${item.step}`)
+    if (item.kind === 'ruling') out.push(`      npm run conduct -- rule ${program.name} ${quote(item.ruling)} --text <words>`)
+  }
+
+  const start = mayStart(states, program)
+  out.push('', 'May start now')
+  if (start.length === 0) out.push('  nothing')
+  for (const s of start) {
+    out.push(`  ${s.id}${s.kind === 'session' ? '  (session; the command is provisional, see sessionCommand)' : ''}`)
+    out.push(`      ${commandFor(s, program)}`)
+    const folder = stepFolder(s, program)
+    if (!env.exists(folder)) out.push(`      first: make the worktree ${folder} on branch ${s.branch ?? s.id}`)
+  }
+  return `${out.join('\n')}\n`
+}
+
+function status(io: Io, p: Parsed, name: string): number {
+  const db = openRecords(io.env.records)
+  const dbv = ok(db)
+  try {
+    const { project, program } = findProgram(dbv, name, p.value.project)
+    const states = stateOf(program, gather(program, project, db, io.env))
+    io.out(statusText(program, states, io.env))
+    return 0
+  } finally {
+    dbv.close()
+  }
+}
+
+function done(io: Io, p: Parsed, name: string, stepId: string): number {
+  const dbv = ok(openRecords(io.env.records))
+  try {
+    const { project, program } = findProgram(dbv, name, p.value.project)
+    const step = program.steps.find((s) => s.id === stepId)
+    if (step === undefined) return refuse(`program ${name} has no step ${stepId}. Its steps: ${program.steps.map((s) => s.id).join(', ')}`)
+    if (step.kind !== 'you') return refuse(`${stepId} is a ${step.kind} step: it is done when its pull request is merged into ${program.base}, not when somebody says so`)
+    const record = doneName(program, stepId)
+    const { heads, live } = current(dbv, project, DONE_KIND, record)
+    if (live !== null) {
+      io.out(`${stepId} was already said done (version ${live.id})\n`)
+      return 0
+    }
+    const w = put(dbv, { project, kind: DONE_KIND, name: record, body: p.value.text ?? '', ...(heads.length > 0 ? { over: heads.map((h) => h.id) } : {}), meta: meta(p, io), now: io.now() })
+    return wrote(io, w, 'done', record, project)
+  } finally {
+    dbv.close()
+  }
+}
+
+function rule(io: Io, p: Parsed, name: string, ruling: string): number {
+  if (p.value.text === undefined || p.value.text.trim() === '') return refuse('a ruling needs its words: --text <words>')
+  const dbv = ok(openRecords(io.env.records))
+  try {
+    const { project } = findProgram(dbv, name, p.value.project)
+    const { heads } = current(dbv, project, RULING_KIND, ruling)
+    const w = put(dbv, { project, kind: RULING_KIND, name: ruling, body: p.value.text, ...(heads.length > 0 ? { over: heads.map((h) => h.id) } : {}), meta: meta(p, io), now: io.now() })
+    return wrote(io, w, 'ruling', ruling, project)
+  } finally {
+    dbv.close()
+  }
+}
+
+/** Runs one command line. Returns the exit code. */
+export function run(argv: string[], io: Io): number {
+  const parsed = parseArgs(argv)
+  if (!parsed.ok) {
+    io.err(`${parsed.error}\n`)
+    return 2
+  }
+  const p = parsed.parsed
+  if (p.flag.has('help')) {
+    io.out(`${USAGE}\n`)
+    return 0
+  }
+  if (!p.command) {
+    io.err(`${USAGE}\n`)
+    return 2
+  }
+  const records = p.value.db ? path.resolve(io.cwd, p.value.db) : io.env.records
+  const here: Io = { ...io, env: { ...io.env, records } }
+  try {
+    const arity = (n: number, shape: string): void => {
+      if (p.pos.length !== n) refuse(`usage: conduct ${p.command} ${shape}`)
+    }
+    const [a = '', b = ''] = p.pos
+    switch (p.command) {
+      case 'check':
+        arity(1, '<file>')
+        return check(here, a)
+      case 'put':
+        arity(1, '<file>')
+        return putProgram(here, p, a)
+      case 'status':
+        arity(1, '<name> [--project <p>]')
+        return status(here, p, a)
+      case 'done':
+        arity(2, '<name> <step> [--text <note>]')
+        return done(here, p, a, b)
+      case 'rule':
+        arity(2, '<name> <ruling> --text <words>')
+        return rule(here, p, a, b)
+    }
+    return refuse(`unknown command ${p.command}. Commands: check, put, status, done, rule`)
+  } catch (e) {
+    if (e instanceof Usage) {
+      io.err(`${e.message}\n`)
+      return 2
+    }
+    throw e
+  }
+}
+
+if (import.meta.main) {
+  const code = run(process.argv.slice(2), {
+    cwd: process.cwd(),
+    now: Date.now,
+    out: (t) => process.stdout.write(t),
+    err: (t) => process.stderr.write(t),
+    env: { records: recordsFile(), data: dataDir(), gh: ghRunner, alive: processAlive, exists: (f) => fs.existsSync(f) },
+  })
+  process.exitCode = code
+}
