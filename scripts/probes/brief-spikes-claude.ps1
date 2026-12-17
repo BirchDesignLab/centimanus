@@ -10,14 +10,14 @@ Set-Location (Join-Path $PSScriptRoot '..\..')
 $secure = Read-Host 'Paste your Claude token (hidden)' -AsSecureString
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 try { $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
-if (-not $token.Trim()) { Write-Host 'no token given; nothing done'; exit 2 }
-[Environment]::SetEnvironmentVariable('CLAUDE_CODE_OAUTH_TOKEN', $token.Trim(), 'User')
-$env:CLAUDE_CODE_OAUTH_TOKEN = $token.Trim()
+if (-not ($token -replace '\s', '')) { Write-Host 'no token given; nothing done'; exit 2 }
+[Environment]::SetEnvironmentVariable('CLAUDE_CODE_OAUTH_TOKEN', ($token -replace '\s', ''), 'User')
+$env:CLAUDE_CODE_OAUTH_TOKEN = ($token -replace '\s', '')
 Remove-Variable token, secure
 Write-Host 'token saved for new shells and set for this one'
 
 Write-Host '--- spike 2: continue the Claude writable brief'
-npm run -s engine -- continue $Spike2Run *> sandbox/spikes/spike2-continue.log
+npm run -s engine -- continue $Spike2Run --cap 1 *> sandbox/spikes/spike2-continue.log
 Write-Host "spike 2 exit $LASTEXITCODE"
 node scripts/probes/brief-spikes.mjs check claude-writable *> sandbox/spikes/spike2-check.log
 
