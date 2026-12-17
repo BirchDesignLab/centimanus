@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { buildRun, cutRun, readReplies, RUN_SLICE_MS, type RunInput } from '../src/run.ts'
 import { summary } from '../src/runs.ts'
 import type { Run, RunAgent, RunOutcome, RunStop } from '../src/types.ts'
-import { at, prepare, taskOf, type Moment } from '../../web/src/run/model.ts'
+import { at, prepare, replayEnd, taskOf, type Moment } from '../../web/src/run/model.ts'
 import { needs, raisedBy, readout, sayCost, sayDone, sayNow, sayTask, toLookAt, usual } from '../../web/src/run/say.ts'
 import { tables } from '../../web/src/run/tables.ts'
 import { clock } from '../../web/src/time.ts'
@@ -153,6 +153,13 @@ test('durations and counts are said one way', () => {
 })
 
 // prepare and at
+
+test('a session that ends inside the last billing slice replays through that slice', () => {
+  const run = makeRun([{ start: 0, end: 5 }], { sessionEndedAt: 8 })
+  const whole = cutRun(run, sec(15))
+  assert.equal(whole.state, 'unconfirmed')
+  assert.deepEqual(at(prepare(whole), replayEnd(whole)).agents, prepare(whole).agents)
+})
 
 test('a seat is its label without a round, -pre, -impl or task suffix, and its side comes from the label then the phase', () => {
   const p = prepare(
@@ -732,7 +739,7 @@ test('at 40 moments over the fixture, every function says the same of the whole 
         assert.equal(r, null, `${a.label} at ${t - first} ms`)
         continue
       }
-      const closed = a.burn.filter((b) => first + (b[0] + 1) * RUN_SLICE_MS <= t)
+      const closed = a.burn.filter((b) => Math.min(end, first + (b[0] + 1) * RUN_SLICE_MS) <= t)
       const tokens = closed.reduce((n, b) => n + b[1] + b[2] + b[4], 0)
       assert.ok(r, `${a.label} at ${t - first} ms`)
       assert.ok(r.parts.includes(closed.length ? tokenCount(tokens) : 'tokens not recorded'), `${a.label} at ${t - first} ms: ${r.parts.join(', ')}`)

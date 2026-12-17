@@ -6,8 +6,10 @@ import { test } from 'node:test'
 import { buildEngineRun, engineBooks } from '../src/engine-run.ts'
 import { summary } from '../src/runs.ts'
 import { sayBooks } from '../../web/src/run/books.ts'
-import { at, prepare } from '../../web/src/run/model.ts'
-import { needs, readout, sayNow, toLookAt } from '../../web/src/run/say.ts'
+import { at, modelRank, modelTones, prepare, replayEnd, taskOf } from '../../web/src/run/model.ts'
+import { lineMarks } from '../../web/src/run/line.ts'
+import { sectionMarks } from '../../web/src/run/section.ts'
+import { needs, readout, sayCost, sayNow, toLookAt } from '../../web/src/run/say.ts'
 import { clock } from '../../web/src/time.ts'
 import { asStoodAt, journalOf, s, waveRun } from './engine-runs-fixture.ts'
 
@@ -43,17 +45,17 @@ test('a seat is named by its vendor, model and effort; a retry and refusals are 
   const parts = readout(m, impl)!.parts
   assert.equal(parts[0], 'task 3')
   assert.equal(parts[1], 'claude sonnet medium')
-  assert.ok(parts.includes('refused two commands'), parts.join(' | '))
+  assert.ok(parts.includes('refused two tool uses'), parts.join(' | '))
   const retry = m.agents.find((a) => a.label === 'preflight' && a.attempt === 2)!
   assert.deepEqual(readout(m, retry)!.parts.slice(0, 2), ['claude haiku', 'try two'])
   const review = m.agents.find((a) => a.label === 'review' && a.task === '3')!
   assert.equal(readout(m, review)!.parts[1], 'codex gpt-6.2-astra high')
 })
 
-test('a refused command is something to look at, counted alike on the page and the list line', () => {
+test('a refused tool use is something to look at, counted alike on the page and the list line', () => {
   const run = wave()
   const look = toLookAt(momentOf(run))
-  assert.ok(look.items.includes('The implementer of task 3 was refused two commands.'), look.items.join(' | '))
+  assert.ok(look.items.includes('The implementer of task 3 was refused two tool uses.'), look.items.join(' | '))
   assert.equal(summary(run).toLookAt, look.count)
 })
 
@@ -70,9 +72,9 @@ test("the engine's own way of ending is said, and a run whose owner died says no
 
 test('the books in words: usage not reported is never zero, and a price is the vendor\'s or "not reported"', () => {
   const said = sayBooks(engineBooks(journalOf(waveRun(true))))
-  assert.equal(said.head, 'Six paid attempts, three with usage not reported.')
+  assert.equal(said.head, 'Six attempts, three with usage not reported.')
   assert.match(said.totals, /^28k tokens, and 26k tokens of cache reads apart\. /)
-  assert.match(said.totals, /\$0\.0033 as the vendors priced it, leaving out one attempt whose vendor reports none\. Two commands were refused\.$/)
+  assert.match(said.totals, /\$0\.0033 as the vendors priced it, leaving out one attempt whose vendor reports none\. Two tool uses were refused\.$/)
   assert.deepEqual(
     said.rows.map((r) => [r.seat, r.ran, r.task, r.state, r.tokens, r.price, r.refused]),
     [
@@ -84,4 +86,90 @@ test('the books in words: usage not reported is never zero, and a price is the v
       ['review', 'codex gpt-6.2-astra high', 'Task 5', 'may have run', 'not reported', '', ''],
     ],
   )
+})
+
+test('a price is shown even if every attempt lacks usage', () => {
+  const lines = waveRun(true).map((l) => l.type === 'agent_end' ? { ...l, usageKnown: false, usage: null } : l)
+  assert.match(sayBooks(engineBooks(journalOf(lines))).totals, /No usage reported\. \$0\.0033/)
+})
+
+test('a report of zero beside an unknown attempt does not settle the whole bill', () => {
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  const lines = waveRun(true).filter((l) => l.at <= s(6)).map((l) => l.usageKnown ? { ...l, usage } : l)
+  const m = momentOf(buildEngineRun(asStoodAt(lines, s(20), null)))
+  assert.equal(readout(m, m.agents[0]!)!.tokens, null)
+  assert.equal(readout(m, m.agents[1]!)!.tokens![0]!.value, '0 tokens')
+  assert.match(sayCost(m).line, /one agent not recorded/)
+})
+
+test('the model key distinguishes two vendors with the same model name', () => {
+  const run = wave()
+  const agents = run.agents.map((a) => ({ ...a, model: 'shared' }))
+  const m = momentOf({ ...run, agents })
+  assert.deepEqual([...modelRank(m)], [['codex shared', 0], ['claude shared', 1]])
+  assert.deepEqual([...modelTones(m).values()], [1, 1, 1, 0, 1, 0])
+})
+
+test('replay reaches the moment the owner was found gone, including the last lost seat', () => {
+  const run = wave(false, undefined, s(150))
+  const to = replayEnd(run)
+  assert.equal(to, s(150))
+  assert.equal(momentOf(run, to - 1).run.state, 'running')
+  assert.deepEqual(sayNow(momentOf(run, to)), sayNow(momentOf(run)))
+  assert.equal(momentOf(run, to).agents.at(-1)?.state, 'lost')
+})
+
+test('lost seats span the time from reservation to loss on both faces, without inventing usage', () => {
+  for (const run of [wave(), wave(false, undefined, s(150))]) {
+    const m = momentOf(run)
+    const seat = m.agents.at(-1)!
+    assert.equal(seat.end, seat.seenAt)
+    const box = { width: 1200, height: 440 }
+    const section = sectionMarks(m, box, null)
+    const mark = section.strip.marks.find((x) => x.agentId === seat.id)!
+    assert.ok(mark.x1 > mark.x0)
+    assert.equal(section.strip.to, seat.seenAt)
+    const line = lineMarks(m, box, null)
+    const ridge = line.ridges.find((x) => x.agentId === seat.id)!
+    assert.ok(ridge.tail.at(-1)!.x > ridge.tail[0]!.x)
+    assert.equal(ridge.tokens, 0)
+    assert.equal(readout(m, seat)?.tokens, null)
+    assert.ok(!line.texts.some((x) => x.chapter === seat.chapter && x.kind === 'heading-figure'))
+  }
+})
+
+test('parallel lets the second workflow finish before the first makes its next call', () => {
+  // parallel schedules both thunks in order. Each enters workflow and calls its
+  // implementer before awaiting it. The second returns while the first is still building.
+  const lines = waveRun(true).filter((l) => l.key !== 'r2').map((l) => {
+    if (l.type === 'workflow_start' && l.task === 5) return { ...l, at: s(9) }
+    if (l.key === 'i2') return { ...l, at: s(l.type === 'agent_end' ? 30 : 10) }
+    return l
+  })
+  lines.push({ type: 'workflow_end', at: s(31), trail: 'sdd-wave/sdd-task#2', task: 5, how: 'returned' })
+  lines.sort((a, b) => a.at - b.at)
+  const run = buildEngineRun(asStoodAt(lines, s(200), null))
+  const both = momentOf(run, s(20))
+  assert.deepEqual([taskOf(both, 0).ended, taskOf(both, 1).ended], [false, false])
+  assert.match(sayNow(both)[0]!, /Task 3.*Task 5/)
+  assert.equal(taskOf(momentOf(run, s(30)), 1).ended, false)
+  const one = momentOf(run, s(31))
+  assert.deepEqual([taskOf(one, 0).ended, taskOf(one, 1).ended], [false, true])
+  assert.equal(sayNow(one)[0], 'Task 3 is being built.')
+  assert.equal(taskOf(momentOf(run, s(44)), 0).ended, false)
+  assert.match(sayNow(momentOf(run, s(50)))[0]!, /^Task 3 is built\./)
+  assert.equal(taskOf(momentOf(run, s(72)), 0).clean, true)
+  const repeated = lines.map((l) => l.task === 5 ? { ...l, task: 3 } : l)
+  const twice = buildEngineRun(asStoodAt(repeated, s(200), null))
+  assert.equal(sayNow(momentOf(twice, s(20)))[0], 'Two runs of Task 3 are under way.')
+  assert.equal(taskOf(momentOf(twice, s(31)), 0).ended, false)
+  assert.equal(taskOf(momentOf(twice, s(31)), 1).ended, true)
+})
+
+test('an unknown total leaves no area on either face, even after a partial Claude stream', () => {
+  const lines = waveRun(true).map((l) => l.type === 'agent_end' && l.key === 'i' ? { ...l, usageKnown: false, usage: null } : l)
+  const m = momentOf(buildEngineRun(asStoodAt(lines, s(200), null)))
+  const box = { width: 1000, height: 440 }
+  assert.deepEqual(lineMarks(m, box, null).ridges.find((r) => r.agentId === 'i.1')!.top, [])
+  assert.ok(!sectionMarks(m, box, null).plots.some((p) => p.agentId === 'i.1'))
 })

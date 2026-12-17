@@ -13,6 +13,82 @@ import { createRuns, summary } from '../src/runs.ts'
 import { Store } from '../src/store.ts'
 import { agentOf, asStoodAt, BUILDER, CHECKER, CLAUDE, CLAUDE_USAGE, CODEX_USAGE, journalOf, launchRun, s, T, W0, waveRun } from './engine-runs-fixture.ts'
 
+test("a retry's stream belongs only to the attempt that started in the shared folder", () => {
+  const lines = waveRun(true).map((l) => l.key === 'p' && l.attempt === 2 && l.type === 'agent_end' ? { ...l, at: s(15) } : l)
+  const input = asStoodAt(lines, s(200), null)
+  const stream = JSON.stringify({ type: 'assistant', timestamp: s(3), message: { id: 'm', usage: { input_tokens: 5 } } })
+  const run = buildEngineRun({ ...input, outputs: { 'C:/run/agents/01-preflight': stream } })
+  assert.deepEqual(agentOf(run, 'preflight').burn, [])
+  assert.equal(agentOf(cutRun(run, s(10)), 'preflight', 2).tokens.input, 5)
+  assert.equal(agentOf(run, 'preflight', 2).tokens.input, 5)
+})
+
+test('a lost Claude seat writing after the engine disappeared cannot restart the replay', () => {
+  const lines = waveRun(false).filter((l) => l.at <= s(7))
+  const input = asStoodAt(lines, s(200), s(80))
+  const late = JSON.stringify({ type: 'assistant', timestamp: s(120), message: { id: 'late', usage: { input_tokens: 17 } } })
+  for (const dir of Object.keys(input.outputs)) input.outputs[dir] += '\n' + late
+  const run = buildEngineRun(input)
+  assert.equal(run.state, 'unconfirmed')
+  assert.equal(agentOf(run, 'implementer').usageKnown, false)
+  assert.deepEqual(cutRun(run, s(80)), buildEngineRun(asStoodAt(lines, s(80), s(80))))
+})
+
+test('each seat closes its last slice at its end, even when the run ends before the next tick', () => {
+  const journal = journalOf(launchRun())
+  const at = (now: number) => buildEngineRun({ id: 'en_launch', journal, outputs: { [BUILDER]: CLAUDE }, goneAt: null, now })
+  const whole = at(T('11:21:00'))
+  for (const run of [at(whole.endedAt!), cutRun(whole, whole.endedAt!)]) {
+    assert.deepEqual(agentOf(run, 'checker').tokens, CODEX_USAGE)
+    assert.equal(run.lastWordAt, T('11:20:17.279'))
+  }
+  for (const [seat, usage] of [['builder', CLAUDE_USAGE], ['checker', CODEX_USAGE]] as const) {
+    const end = agentOf(whole, seat).end!
+    assert.equal(agentOf(cutRun(whole, end - 1), seat).usageKnown, false)
+    assert.deepEqual(agentOf(cutRun(whole, end), seat).tokens, usage)
+  }
+})
+
+test('a partial stream is visible while working and cannot stand in for an unreported final usage', () => {
+  const lines = waveRun(true).map((l) => l.type === 'agent_end' && l.key === 'i' ? { ...l, usageKnown: false, usage: null } : l)
+  const build = (t: number) => buildEngineRun(asStoodAt(lines, t, null))
+  const whole = build(s(200))
+  assert.ok(agentOf(build(s(31)), 'implementer').tokens.input > 0)
+  for (const t of [s(31), s(44), s(60)]) assert.deepEqual(cutRun(whole, t), build(t))
+  assert.equal(agentOf(whole, 'implementer').usageKnown, false)
+  assert.equal(agentOf(whole, 'implementer').tokens.input, 0)
+  assert.equal(summary(whole).tokens, engineBooks(journalOf(lines)).tokens)
+})
+
+test('explicit zero usage is known at the seat end and stays known in replay', () => {
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  const lines = waveRun(true).map((l) => l.type === 'agent_end' && l.key === 'r' ? { ...l, usage } : l)
+  const run = buildEngineRun(asStoodAt(lines, s(200), null))
+  assert.equal(agentOf(run, 'review').usageKnown, true)
+  assert.equal(agentOf(cutRun(run, s(70)), 'review').usageKnown, false)
+  assert.equal(agentOf(cutRun(run, s(71)), 'review').usageKnown, true)
+})
+
+test('the books count a reported price even if no usage was reported', () => {
+  const lines = waveRun(true).map((l) => l.type === 'agent_end' && l.key === 'i2' ? { ...l, costUsd: 0.75 } : l)
+  const books = engineBooks(journalOf(lines))
+  assert.equal(books.costUsd, 0.001 + 0.0023 + 0.75)
+  assert.equal(books.unpriced, 1)
+  assert.equal(books.unknown, 3)
+})
+
+test('a cut of the books matches the journal then, including an interrupted or missing run end', () => {
+  for (const gone of [null, s(150)]) {
+    const lines = waveRun(gone === null)
+    const input = asStoodAt(lines, s(200), gone)
+    const run = { ...buildEngineRun(input), books: engineBooks(input.journal, gone) }
+    for (const n of [0, 1, 5, 6, 31, 44, 71, 92, 95, 149, 150, 200]) {
+      const then = asStoodAt(lines, s(n), gone)
+      assert.deepEqual(cutRun(run, s(n)).books, engineBooks(then.journal, then.goneAt), 'at ' + n)
+    }
+  }
+})
+
 test("the launch run: each seat's total is its vendor's own, Codex's from its end and nothing before", () => {
   // A Codex seat's raw output is not Claude's stream, whatever it holds.
   const run = buildEngineRun({ id: 'en_launch', journal: journalOf(launchRun()), outputs: { [BUILDER]: CLAUDE, [CHECKER]: CLAUDE }, goneAt: null, now: T('11:21:00') })

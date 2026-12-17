@@ -56,10 +56,11 @@ export function sayBooks(b: Books): BooksSaid {
     }
   })
   const n = b.attempts
-  const head = `${cap(spell(n))} paid ${plural(n, 'attempt', 'attempts')}${b.unknown ? `, ${spell(b.unknown)} with usage not reported` : ''}.`
+  const head = `${cap(spell(n))} ${plural(n, 'attempt', 'attempts')}${b.unknown ? `, ${spell(b.unknown)} with usage not reported` : ''}.`
   const price = b.costUsd !== null ? `${usd(b.costUsd)} as the vendors priced it` : 'no price reported'
   const left = b.unpriced ? `, leaving out ${spell(b.unpriced)} ${plural(b.unpriced, 'attempt', 'attempts')} whose vendor reports none` : ''
-  const refused = b.denials ? ` ${cap(spell(b.denials))} ${plural(b.denials, 'command was', 'commands were')} refused.` : ''
-  const totals = b.known ? `${tokenCount(b.tokens)}, and ${tokenCount(b.cacheRead)} of cache reads apart. ${cap(price)}${left}.${refused}` : `No usage reported.${refused}`
+  const refused = b.denials ? ` ${cap(spell(b.denials))} ${plural(b.denials, 'tool use was', 'tool uses were')} refused.` : ''
+  const usage = b.known ? `${tokenCount(b.tokens)}, and ${tokenCount(b.cacheRead)} of cache reads apart.` : 'No usage reported.'
+  const totals = usage + (b.known || b.costUsd !== null ? ` ${cap(price)}${left}.` : '') + refused
   return { head, totals, rows }
 }

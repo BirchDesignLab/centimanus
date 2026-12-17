@@ -5,11 +5,11 @@ import { getRun } from './api.ts'
 import { lineMarks, NARROW_PX } from './run/line.ts'
 import type { LineMarks, Point } from './run/line.ts'
 import type { SectionMarks } from './run/section.ts'
-import { at, prepare } from './run/model.ts'
+import { at, modelTones, prepare, replayEnd } from './run/model.ts'
 import type { Moment } from './run/model.ts'
 import { needs, readout, sayCost, sayDone, sayNow, sayTask, toLookAt } from './run/say.ts'
 import { sectionMarks } from './run/section.ts'
-import { cx, Figures, MarkKey, MIN_HEAD, ModelKey, modelRank, Said, Section } from './RunSection.tsx'
+import { cx, Figures, MarkKey, MIN_HEAD, ModelKey, Said, Section } from './RunSection.tsx'
 import { Books } from './Books.tsx'
 import { Fold } from './RunFold.tsx'
 import { FOLD_MAX_AGENTS } from './run/fold.ts'
@@ -76,7 +76,7 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
 
   // Replay: a run that is not running, shown again from zero through the same at() as live.
   const from = run.startedAt
-  const to = run.endedAt ?? run.lastWordAt ?? run.asOf
+  const to = replayEnd(run)
   const canReplay = !live && from !== null && to > from
   const [replay, setReplay] = useState<number | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -152,8 +152,8 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
     // Only a change of face starts it: what the run is at that moment is what is folded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [face])
-  const rank = useMemo(() => modelRank(m), [m])
-  const plotClass = (agentId: string, kind: string): string => (tone === 'model' ? `run__plot--m${rank.get(m.agents.find((a) => a.id === agentId)?.model ?? '') ?? 3}` : `run__plot--${kind}`)
+  const tones = useMemo(() => modelTones(m), [m])
+  const plotClass = (agentId: string, kind: string): string => (tone === 'model' ? `run__plot--m${tones.get(agentId) ?? 3}` : `run__plot--${kind}`)
 
   // What has keyboard focus stays where it was across a switch: the same agent, or the same task.
   // Read while the old picture is still on the page, since taking it away drops the focus.
@@ -338,7 +338,7 @@ export function RunView({ fetched, now }: { fetched: Fetched; now: number }) {
       )}
 
       {face === 'section' && <Figures m={m} open={shown} detail={cost.detail} />}
-      {run.books && <Books books={run.books} />}
+      {m.run.books && <Books books={m.run.books} />}
 
       <details className="run__how">
         <summary>How to read it</summary>

@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import type { Ink } from './run/line.ts'
-import { tokensOf, type Moment } from './run/model.ts'
+import { modelRank, modelTones, type Moment } from './run/model.ts'
 import type { SectionMarks } from './run/section.ts'
 import { tables } from './run/tables.ts'
 import type { TableRow } from './run/tables.ts'
@@ -36,13 +36,6 @@ export function Said({ text: x }: { text: Words }) {
       {x.caps ? x.text.toUpperCase() : x.text}
     </text>
   )
-}
-
-// By model: the model that billed the most is the darkest, and a fourth and later share the lightest.
-export function modelRank(m: Moment): Map<string, number> {
-  const totals = new Map<string, number>()
-  for (const a of m.agents) totals.set(a.model ?? '', (totals.get(a.model ?? '') ?? 0) + tokensOf(a))
-  return new Map([...totals].sort((a, b) => b[1] - a[1]).map(([model], i) => [model, Math.min(i, 3)]))
 }
 
 // Which tone is which model, in the order of what each billed.
@@ -134,8 +127,8 @@ export function Section({ marks, m, open, onOpen, pointed, onPoint, tone }: Sect
     plots.current[next]?.focus()
   }
   const byId = useMemo(() => new Map(m.agents.map((a) => [a.id, a])), [m])
-  const rank = useMemo(() => modelRank(m), [m])
-  const toneOf = (agentId: string, kind: string): string => (tone === 'model' ? `run__plot--m${rank.get(byId.get(agentId)?.model ?? '') ?? 3}` : `run__plot--${kind}`)
+  const tones = useMemo(() => modelTones(m), [m])
+  const toneOf = (agentId: string, kind: string): string => (tone === 'model' ? `run__plot--m${tones.get(agentId) ?? 3}` : `run__plot--${kind}`)
   const strip = marks.strip
   const foot = strip.y0 + strip.lanes * strip.lane
 

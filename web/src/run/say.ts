@@ -88,9 +88,9 @@ export function toLookAt(m: Moment): LookAt {
     if (a.asks > 0) items.push({ at, text: `${name} returned ${spell(a.asks)} ${plural(a.asks, 'question', 'questions')}.` })
     if (a.held !== null) items.push({ at, text: `${name} stopped, ${a.held === 'blocked' ? 'blocked' : 'needing context'}.` })
     if (a.wants > 0) items.push({ at, text: `${name} marked ${spell(a.wants)} ${plural(a.wants, 'thing', 'things')} for you.` })
-    // A seat that was refused a command did not simply succeed.
+    // A seat that was refused a tool use did not simply succeed.
     const refused = a.denials ?? 0
-    if (refused > 0) items.push({ at, text: `${name} was refused ${spell(refused)} ${plural(refused, 'command', 'commands')}.` })
+    if (refused > 0) items.push({ at, text: `${name} was refused ${spell(refused)} ${plural(refused, 'tool use', 'tool uses')}.` })
     count += (a.asks > 0 ? 1 : 0) + (a.held !== null ? 1 : 0) + (a.wants > 0 ? 1 : 0) + (refused > 0 ? 1 : 0)
     if (a.state === 'failed') failed.push(a)
     if (a.state === 'lost') lost.push(a)
@@ -111,7 +111,7 @@ const ENGINE_ENDED: Record<string, string> = {
   returned: 'The run ended.',
   threw: 'The script threw.',
   precondition: 'The run stopped at precondition.',
-  capped: 'The run reached its cap on paid attempts.',
+  capped: 'The run reached its cap on attempts.',
   interrupted: 'The run was ended by you.',
 }
 
@@ -137,7 +137,15 @@ function lastBilled(m: Moment): number {
 // Which task and which step, as sayLive's first sentence.
 function stepLine(m: Moment): string {
   const live = m.agents.filter((a) => a.state === 'running')
-  const ch = [...m.chapters].reverse().find((c) => c.start <= m.t)
+  const working = new Set(live.map((a) => a.chapter))
+  const active = m.chapters.filter((c) => working.has(c.k))
+  if (active.length > 1 && active.every((c) => c.isTask)) {
+    const counts = new Map<string, number>()
+    for (const c of active) counts.set(c.title, (counts.get(c.title) ?? 0) + 1)
+    const names = [...counts].map(([name, n]) => n === 1 ? name : `${spell(n)} runs of ${name}`)
+    return `${cap(list(names))} are under way.`
+  }
+  const ch = live.length ? active.at(-1) : m.chapters.findLast((c) => c.start <= m.t && !taskOf(m, c.k).ended)
   if (ch && ch.isTask) {
     const T = ch.title
     const here = live.filter((a) => a.chapter === ch.k)
@@ -433,6 +441,7 @@ export function sayCost(m: Moment): Cost {
   const rework = by.fix + by.recheck
   const went = wentLine(m, rework > 0)
   if (notRecorded) return { figure: notRecorded, line: `${forAll}.`, detail: went }
+  if (total <= 0 && unknown) return { figure: tokenCount(total), line: `with ${agentsWord(unknown)} not recorded.`, detail: went }
   if (total <= 0) return { figure: '0%', line: 'Nothing has been billed.', detail: went }
   const pre = sum(m.agents.filter((a) => a.round === 'pre'))
   const preLine = pre > 0 ? ` A fix made before review took ${pct(pre / total)} and is counted as building.` : ''
@@ -493,7 +502,7 @@ export function readout(m: Moment, agent: { id: string }): Readout | null {
     began,
     tokensSaid(a),
     verdictOf(m, a),
-    engine && a.denials !== null && a.denials > 0 ? `refused ${spell(a.denials)} ${plural(a.denials, 'command', 'commands')}` : null,
+    engine && a.denials !== null && a.denials > 0 ? `refused ${spell(a.denials)} ${plural(a.denials, 'tool use', 'tool uses')}` : null,
     a.asks > 0 ? `returned ${spell(a.asks)} ${plural(a.asks, 'question', 'questions')}` : null,
     a.wants > 0 ? `marked ${spell(a.wants)} ${plural(a.wants, 'thing', 'things')} for you` : null,
   ].filter((p): p is string => p !== null)

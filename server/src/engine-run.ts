@@ -25,9 +25,10 @@ import {
   text,
   timesFromOf,
   tokensOf,
+  totalBooks,
   RUN_SLICE_MS,
 } from './run.ts'
-import type { AgentFacts, ReplyLine, RunWake } from './run.ts'
+import type { AgentFacts, ReplyLine, RunPicture, RunWake } from './run.ts'
 import type { BookLine, Books, Run, RunAgent } from './types.ts'
 
 export interface EngineRunInput {
@@ -76,6 +77,7 @@ export interface EngineRecord {
   attempts: Attempt[]
   // The task each workflow ran, by its trail.
   tasks: Map<string, string>
+  taskEnds: Map<string, number>
   root: string | null
 }
 
@@ -101,7 +103,7 @@ export function readEngineRecord(journal: string): EngineRecord {
 const recordFrom = (v: unknown): EngineRecord => (typeof v === 'string' ? readEngineRecord(v) : isObject(v) && Array.isArray(v.lines) ? (v as unknown as EngineRecord) : readEngineRecord(''))
 
 function recordOf(lines: EngineLine[]): EngineRecord {
-  const out: EngineRecord = { lines, open: null, close: null, attempts: [], tasks: new Map(), root: null }
+  const out: EngineRecord = { lines, open: null, close: null, attempts: [], tasks: new Map(), taskEnds: new Map(), root: null }
   const byId = new Map<string, Attempt>()
   for (const l of lines) {
     if (l.type === 'run_start' && !out.open) out.open = l
@@ -110,6 +112,9 @@ function recordOf(lines: EngineLine[]): EngineRecord {
       out.root ??= l.trail
       const task = word(l.task)
       if (task !== null) out.tasks.set(l.trail, task)
+    } else if (l.type === 'workflow_end' && typeof l.trail === 'string' && out.tasks.has(l.trail)) {
+      const end = stamp(l.t)
+      if (end !== null) out.taskEnds.set(l.trail, end)
     } else if (l.type === 'agent_reserved' || l.type === 'agent_start' || l.type === 'agent_end') {
       if (typeof l.key !== 'string' || !Number.isInteger(l.attempt)) continue
       const id = `${l.key}.${l.attempt as number}`
@@ -140,21 +145,22 @@ const time = (l: EngineLine | null): number | null => (l ? stamp(l.t) : null)
 
 // The reply lines to draw for one attempt: a Claude seat's input and cache as they came, with output
 // left out, then one line at its end for whatever the end reported beyond them.
-function linesOf(a: Attempt, outputs: EngineRunInput['outputs']): ReplyLine[] {
+function linesOf(a: Attempt, outputs: EngineRunInput['outputs'], reported: Usage | null): ReplyLine[] {
   const out: ReplyLine[] = []
+  const start = time(a.reserved)
+  const end = time(a.end)
   const raw = typeof a.reserved.outDir === 'string' && Object.hasOwn(outputs, a.reserved.outDir) ? outputs[a.reserved.outDir] : undefined
   const facts: unknown = typeof raw === 'string' ? readReplies(raw) : raw
-  if (a.reserved.seat === 'claude' && isObject(facts)) {
+  // A retry appends to the same file. A failed launch owns none of it.
+  if (a.reserved.seat === 'claude' && a.start && isObject(facts)) {
     for (const l of Array.isArray(facts.lines) ? facts.lines : []) {
       if (!isObject(l) || typeof l.id !== 'string') continue
       const at = num(l.at)
-      if (at !== null) out.push({ at, id: l.id, input: num(l.input) ?? 0, output: 0, cacheRead: num(l.cacheRead) ?? 0, cacheWrite: num(l.cacheWrite) ?? 0 })
+      if (at === null || (start !== null && at < start) || (end !== null && at > end)) continue
+      out.push({ at, id: l.id, input: num(l.input) ?? 0, output: 0, cacheRead: num(l.cacheRead) ?? 0, cacheWrite: num(l.cacheWrite) ?? 0 })
     }
   }
-  const end = a.end
-  const at = time(end)
-  const reported = end && end.usageKnown === true ? usageOf(end.usage) : null
-  if (at !== null && reported) {
+  if (end !== null && reported) {
     // Each reply's last line is what it reached.
     const reached = new Map<string, ReplyLine>()
     for (const l of out) reached.set(l.id, l)
@@ -171,12 +177,12 @@ function linesOf(a: Attempt, outputs: EngineRunInput['outputs']): ReplyLine[] {
       cacheWrite: Math.max(0, reported.cacheWrite - drawn.cacheWrite),
     }
     // An id no reply can have: the seat's end, as one more reply.
-    out.push({ at, id: `\u0000end ${a.id}`, ...rest })
+    out.push({ at: end, id: `\u0000end ${a.id}`, ...rest })
   }
   return out
 }
 
-export function buildEngineRun(input: EngineRunInput): Run {
+export function buildEngineRun(input: EngineRunInput): RunPicture {
   const src: Record<string, unknown> = isObject(input) ? input : {}
   const now = num(src.now) ?? 0
   const outputs = isObject(src.outputs) ? (src.outputs as EngineRunInput['outputs']) : {}
@@ -193,13 +199,19 @@ export function buildEngineRun(input: EngineRunInput): Run {
   // A run's slices count from its own start; with none read yet, from its first agent's.
   const starts = p.attempts.map((a) => time(a.reserved))
   const startedAt = openedAt ?? earliest(starts)
+  const lostAt = closedAt ?? goneAt
   const agents: RunAgent[] = p.attempts.map((a, i): RunAgent => {
     const r = a.reserved
     // An attempt starts when it was reserved: a paid call is written down before it starts, and a
     // cut can only know what was written by then.
     const start = starts[i] ?? null
     const end = time(a.end)
-    const burn = startedAt !== null ? burnOf(linesOf(a, outputs), startedAt, now) : []
+    const reported = a.end?.usageKnown === true ? usageOf(a.end.usage) : null
+    // A seat may keep writing after its owner disappears. Replay stops with the owner.
+    const until = end === null && lostAt !== null ? Math.min(now, lostAt) : now
+    const burn = startedAt !== null ? burnOf(linesOf(a, outputs, reported), startedAt, until, end) : []
+    // Keep partial slices for replay before the loss or failure. Only the vendor can give a final total.
+    const usageKnown = end !== null ? reported !== null : lostAt === null && burn.length > 0
     const { task, group } = taskOf(r.trail, p.tasks)
     const base: RunAgent = {
       id: a.id,
@@ -211,8 +223,8 @@ export function buildEngineRun(input: EngineRunInput): Run {
       state: 'running',
       seenAt: null,
       ...NOTHING_BACK,
-      usageKnown: burn.length > 0,
-      tokens: tokensOf(burn),
+      usageKnown,
+      tokens: tokensOf(usageKnown ? burn : []),
       burn,
       hook: { start, stop: end },
       vendor: word(r.seat),
@@ -227,16 +239,16 @@ export function buildEngineRun(input: EngineRunInput): Run {
       return { ...base, state: 'failed', seenAt: end, end, denials }
     }
     // No end for it: lost once the run ended, or was found not running.
-    const lostAt = earliest([closedAt, goneAt])
-    if (lostAt !== null) return { ...base, state: 'lost', seenAt: lostAt, end: start }
+    if (lostAt !== null) return { ...base, state: 'lost', seenAt: lostAt, end: lostAt }
     return base
   })
 
-  const lastWordAt = lastWordOf(agents, startedAt)
+  const lastWordAt = lastWordOf(agents, startedAt, true)
   const run = stateOf(wake, goneAt, lastWordAt, saidSinceOf(agents, startedAt), now)
   return {
     id: text(src.id),
     source: 'engine',
+    taskEnds: Object.fromEntries(p.taskEnds),
     openedAt,
     how: closedAt === null ? null : how,
     name: own ?? wake?.name ?? null,
@@ -280,21 +292,7 @@ export function engineBooks(journal: string | EngineRecord, goneAt: number | nul
       denials: e ? num(e.denials) : null,
     }
   })
-  let tokens = 0
-  let cacheRead = 0
-  let cost: number | null = null
-  let unpriced = 0
-  let denials = 0
-  for (const l of lines) {
-    denials += l.denials ?? 0
-    if (!l.usage) continue
-    tokens += l.usage.input + l.usage.output + l.usage.cacheWrite
-    cacheRead += l.usage.cacheRead
-    if (l.costUsd === null) unpriced += 1
-    else cost = (cost ?? 0) + l.costUsd
-  }
-  const known = lines.filter((l) => l.usage !== null).length
-  return { lines, attempts: lines.length, known, unknown: lines.length - known, tokens, cacheRead, costUsd: cost, unpriced, denials }
+  return totalBooks(lines)
 }
 
 // The outDirs of the run's Claude seats, as their reservations named them, for the reader to fetch.

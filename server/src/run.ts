@@ -4,7 +4,10 @@
 // Nothing here throws; anything unexpected is "nothing known".
 
 import type { Fold } from './tail.ts'
-import type { Run, RunAgent, RunList, RunOutcome, RunStop } from './types.ts'
+import type { BookLine, Books, Run, RunAgent, RunList, RunOutcome, RunStop } from './types.ts'
+
+// Engine records carried through replay. A task ends when its own workflow returns or throws.
+export type RunPicture = Run & { taskEnds?: Record<string, number>; books?: Books | null }
 
 // The width of one slice of billing. The same for every run, so a cut and a whole read agree.
 export const RUN_SLICE_MS = 10_000
@@ -222,8 +225,8 @@ const sliceEnd = (startedAt: number, k: number): number => startedAt + (k + 1) *
 // A slice k holds what the agent's replies had reached by its end less what they had reached by its
 // start, a reply's count at a moment being the count on its latest line at or before that moment.
 // So a line at time t lands in the slice whose span (start, end] holds t, and adds what it grew by.
-// Only slices that have ended by now are given; empty ones are left out.
-export function burnOf(lines: ReplyLine[], startedAt: number, now: number): Slice[] {
+// A seat's end closes its last slice. Keep a first report of zero so a cut can tell it from silence.
+export function burnOf(lines: ReplyLine[], startedAt: number, now: number, end: number | null = null): Slice[] {
   const order = lines
     .map((line, i) => ({ line, i }))
     .sort((a, b) => a.line.at - b.line.at || a.i - b.i)
@@ -232,7 +235,7 @@ export function burnOf(lines: ReplyLine[], startedAt: number, now: number): Slic
   const slices = new Map<number, Counts>()
   for (const line of order) {
     const k = Math.ceil((line.at - startedAt) / RUN_SLICE_MS) - 1
-    if (sliceEnd(startedAt, k) > now) break
+    if (line.at > now || Math.min(sliceEnd(startedAt, k), end ?? Infinity) > now) break
     const was = reached.get(line.id) ?? [0, 0, 0, 0]
     const is: Counts = [line.input, line.output, line.cacheRead, line.cacheWrite]
     reached.set(line.id, is)
@@ -241,7 +244,7 @@ export function burnOf(lines: ReplyLine[], startedAt: number, now: number): Slic
     slices.set(k, slice)
   }
   return [...slices.entries()]
-    .filter(([, c]) => c.some((n) => n !== 0))
+    .filter(([, c], i) => i === 0 || c.some((n) => n !== 0))
     .sort((a, b) => a[0] - b[0])
     .map(([k, [i, o, r, w]]): Slice => [k, i, o, r, w])
 }
@@ -258,12 +261,12 @@ export const tokensOf = (burn: Slice[]): RunAgent['tokens'] => {
 }
 
 // The newest of every agent's start, hook stop, and the end of its last slice given.
-export function lastWordOf(agents: RunAgent[], startedAt: number | null): number | null {
+export function lastWordOf(agents: RunAgent[], startedAt: number | null, engine = false): number | null {
   const words: Array<number | null> = []
   for (const a of agents) {
     words.push(a.start, a.hook.stop)
     const last = a.burn[a.burn.length - 1]
-    if (last && startedAt !== null) words.push(sliceEnd(startedAt, last[0]))
+    if (last && startedAt !== null && !(engine && a.hook.stop !== null)) words.push(sliceEnd(startedAt, last[0]))
   }
   return latest(words)
 }
@@ -347,8 +350,9 @@ export function buildRun(input: RunInput): Run {
     return { s, facts, model: typeof model === 'string' ? model : null, hook, start: hook.start ?? facts?.first ?? null }
   })
   const startedAt = earliest(timed.map((t) => t.start))
+  const endedAt = wake && TERMINAL.has(wake.status) ? wake.at : null
   const drafts: RunAgent[] = timed.map(({ s, facts, model, hook, start }) => {
-    const burn = startedAt !== null && facts ? burnOf(facts.lines, startedAt, now) : []
+    const burn = startedAt !== null && facts ? burnOf(facts.lines, startedAt, now, endedAt) : []
     return {
       id: s.agentId,
       label: s.label,
@@ -405,10 +409,42 @@ export function buildRun(input: RunInput): Run {
   }
 }
 
+// Sum the same rows on a full read and in replay. A price can arrive without token counts.
+export function totalBooks(lines: BookLine[]): Books {
+  let tokens = 0
+  let cacheRead = 0
+  let cost: number | null = null
+  let unpriced = 0
+  let denials = 0
+  let known = 0
+  for (const l of lines) {
+    denials += l.denials ?? 0
+    if (l.costUsd !== null) cost = (cost ?? 0) + l.costUsd
+    if (!l.usage) continue
+    known++
+    tokens += l.usage.input + l.usage.output + l.usage.cacheWrite
+    cacheRead += l.usage.cacheRead
+    if (l.costUsd === null) unpriced += 1
+  }
+  return { lines, attempts: lines.length, known, unknown: lines.length - known, tokens, cacheRead, costUsd: cost, unpriced, denials }
+}
+
+function cutBooks(books: Books, agents: RunAgent[]): Books {
+  const visible = new Map(agents.map((a) => [a.id, a]))
+  const lines: BookLine[] = []
+  for (const l of Array.isArray(books.lines) ? books.lines : []) {
+    if (!isObject(l)) continue
+    const a = visible.get(l.agentId)
+    if (!a) continue
+    lines.push(a.state === 'running' ? { ...l, state: 'running', end: null, ms: null, usage: null, costUsd: null, denials: null } : l)
+  }
+  return totalBooks(lines)
+}
+
 // The run as it would have been read at that moment: what buildRun returns from the inputs as they
 // stood then, worked out from the run alone. The run given is not changed.
-export function cutRun(run: Run, at: number): Run {
-  const src: Partial<Run> = isObject(run) ? run : {}
+export function cutRun(run: RunPicture, at: number): RunPicture {
+  const src: Partial<RunPicture> = isObject(run) ? run : {}
   const t = num(at) ?? num(src.asOf) ?? 0
   const startedAt = num(src.startedAt)
   const wholeLastWord = num(src.lastWordAt)
@@ -423,9 +459,12 @@ export function cutRun(run: Run, at: number): Run {
     // An agent with no start appears with the run's last word, since nothing says when it came.
     .filter((a) => (a.start !== null ? a.start <= t : wholeLastWord === null || t >= wholeLastWord))
     .map((a): RunAgent => {
-      const burn = startedAt === null ? [] : list(a.burn).filter((b): b is Slice => Array.isArray(b) && sliceEnd(startedAt, b[0]) <= t)
+      const final = src.source === 'engine' && a.seenAt !== null && a.seenAt <= t
+      const closed = final || (src.source === 'workflow' && src.endedAt != null && src.endedAt <= t)
+      const burn = startedAt === null ? [] : list(a.burn).filter((b): b is Slice => Array.isArray(b) && (closed || sliceEnd(startedAt, b[0]) <= t))
       const hook = { start: a.hook?.start ?? null, stop: a.hook?.stop != null && a.hook.stop <= t ? a.hook.stop : null }
-      const kept = { ...a, usageKnown: burn.length > 0, tokens: tokensOf(burn), burn, hook }
+      const usageKnown = final ? a.usageKnown : burn.length > 0
+      const kept = { ...a, usageKnown, tokens: tokensOf(usageKnown ? burn : []), burn, hook }
       if (a.seenAt !== null && a.seenAt > t) return { ...kept, state: 'running', seenAt: null, end: null, ...NOTHING_BACK }
       return kept
     })
@@ -434,9 +473,11 @@ export function cutRun(run: Run, at: number): Run {
   const whole = num(src.openedAt)
   const openedAt = whole !== null && whole <= t ? whole : null
   const cutStartedAt = whole !== null ? openedAt : earliest(agents.map((a) => a.start))
-  const lastWordAt = lastWordOf(agents, startedAt)
+  const lastWordAt = lastWordOf(agents, startedAt, src.source === 'engine')
   return {
     id: text(src.id),
+    ...(src.books ? { books: cutBooks(src.books, agents) } : {}),
+    ...(src.taskEnds ? { taskEnds: Object.fromEntries(Object.entries(src.taskEnds).filter(([, end]) => end <= t)) } : {}),
     source: src.source === 'engine' ? 'engine' : 'workflow',
     openedAt,
     how: wakeKnown && typeof src.how === 'string' ? src.how : null,
