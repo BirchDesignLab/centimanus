@@ -252,7 +252,7 @@ test('a child started when the first child ends holds the run open: its call is 
 test('a call or a child started after the run began to end is refused, and said', async () => {
   const got = await bare('late-timer.js', () => ({ output: 'ok' }), { args: { child: fixture('child.js') } })
   assert.deepEqual(got.end, { how: 'returned', result: 'done' })
-  await new Promise((done) => setTimeout(done, 150))
+  await new Promise((done) => setTimeout(done, 600))
   assert.equal(got.seat.calls.length, 0, 'no seat was called after the run ended')
   assert.ok(got.said.some((l) => /refused/.test(l) && /late/.test(l)), got.said.join('\n'))
   assert.ok(got.said.some((l) => /refused/.test(l) && /child\.js/.test(l)), got.said.join('\n'))
