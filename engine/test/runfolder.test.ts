@@ -21,7 +21,7 @@ import type { Repo } from './helpers.ts'
 
 const read = (dir: string): Line[] => readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
 const ok = (): FakeSeat => fakeSeat('claude', () => ({ output: 'ok' }))
-const launch = (r: Repo, runDir: string, o: Partial<RunSpec> = {}): Promise<RunEnd> =>
+const launch = (r: Pick<Repo, 'dir' | 'data' | 'args'>, runDir: string, o: Partial<RunSpec> = {}): Promise<RunEnd> =>
   run({ runId: 'en_launch1', script: fixture('labels.js'), args: { ...r.args, labels: [] }, argsFile: null, seats: { claude: ok() }, seatMap: {}, cap: 5, runDir, cwd: r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, guard: guard(r.data), keep: true, ...o })
 const reasons = (e: RunEnd): string => (e.how === 'precondition' ? e.reasons.join(' | ') : `not refused: ${e.how}`)
 // What a dead engine leaves: its lock, naming its run folder, and no process holding the checkout.
@@ -34,6 +34,50 @@ async function report(data: string, runId: string): Promise<ClearReport> {
   if (got === null || 'failed' in got) return assert.fail(`clear found nothing: ${JSON.stringify(got)}`)
   return got
 }
+
+// ---------- the run folder's local git exclusion ----------
+test('a checkout that ignores nothing gets one default entry across two launches, with the old lines intact', async () => {
+  const dir = tmp('engine-empty-')
+  sh(dir, 'init', '-q', '.')
+  const r = { dir, data: tmp('engine-data-'), args: {} }
+  const exclude = path.join(dir, '.git', 'info', 'exclude')
+  fs.mkdirSync(path.dirname(exclude), { recursive: true })
+  fs.writeFileSync(exclude, '# first\r\n# last')
+  const said: string[] = []
+  for (const runId of ['en_first01', 'en_second1']) {
+    const end = await launch(r, path.join(dir, 'sandbox', 'engine', runId), { runId, say: (line) => said.push(line) })
+    assert.equal(end.how, 'returned', reasons(end))
+    assert.equal(fs.readFileSync(exclude, 'utf8'), '# first\r\n# last\r\n/sandbox/engine/\r\n')
+    assert.equal(sh(dir, 'status', '--porcelain'), '')
+    assert.equal(fs.existsSync(path.join(dir, '.gitignore')), false)
+  }
+  assert.equal(said.filter((line) => line.includes('/sandbox/engine/') && line.includes('info/exclude')).length, 1)
+})
+
+test('a linked worktree excludes only the custom run folder in the common git directory', async () => {
+  const r = repo()
+  const dir = tmp('engine-linked-')
+  sh(r.dir, 'worktree', 'add', '-q', '--detach', dir)
+  const exclude = path.join(r.dir, '.git', 'info', 'exclude')
+  fs.writeFileSync(exclude, '# keep\n')
+  const end = await launch({ ...r, dir, args: {} }, path.join(dir, 'runs', 'one [2]'))
+  assert.equal(end.how, 'returned', reasons(end))
+  assert.equal(fs.readFileSync(exclude, 'utf8'), '# keep\n/runs/one \\[2]/\n')
+  assert.equal(sh(dir, 'status', '--porcelain'), '')
+})
+
+test('an unignored work folder or --add-dir is still refused and gets no exclusion', async () => {
+  const r = repo()
+  const exclude = path.join(r.dir, '.git', 'info', 'exclude')
+  const before = fs.readFileSync(exclude, 'utf8')
+  const work = path.join(r.dir, 'work')
+  for (const opts of [{ args: { labels: [], workDir: work } }, { extraDirs: [work] }]) {
+    const end = await launch(r, r.runDir, opts)
+    assert.match(reasons(end), /not ignored by git: .*work.*git-ignore it/)
+    assert.equal(fs.existsSync(work), false)
+    assert.equal(fs.readFileSync(exclude, 'utf8'), before)
+  }
+})
 
 // ---------- a dead run's folder ----------
 test("a folder a dead run's lock names is refused before anything is made or written in it", async () => {
@@ -210,10 +254,15 @@ test('a launch refused for its folder writes nothing there, and is recorded unde
   assert.equal(reg.runDir, dir)
   const runs = createEngineRuns({ store: {} as Store, dir: r.data })
   assert.equal(runs.registration('en_refused2')?.runDir, dir)
-  // The other refusals of a folder are recorded the same way: not ignored, held by a dead run, claimed.
-  const notIgnored = await launch(r, path.join(r.dir, 'runs', 'x'), { runId: 'en_refused3' })
-  assert.match(reasons(notIgnored), /not ignored by git/)
-  assert.equal(fs.existsSync(path.join(r.dir, 'runs')), false)
-  assert.ok(fs.existsSync(path.join(r.data, 'engine-refused', 'en_refused3', JOURNAL_FILE)))
   assert.equal(sh(r.dir, 'status', '--porcelain'), '', 'the worked repo is as it was')
+  // A tree rule can override info/exclude. Git must confirm the exclusion before a claim.
+  fs.appendFileSync(path.join(r.dir, '.gitignore'), '!/runs/x/\n')
+  for (const runId of ['en_refused3', 'en_refused4']) {
+    const notIgnored = await launch(r, path.join(r.dir, 'runs', 'x'), { runId })
+    assert.match(reasons(notIgnored), /not ignored by git/)
+    assert.equal(fs.existsSync(path.join(r.dir, 'runs')), false)
+    assert.ok(fs.existsSync(path.join(r.data, 'engine-refused', runId, JOURNAL_FILE)))
+  }
+  const linesAdded = fs.readFileSync(path.join(r.dir, '.git', 'info', 'exclude'), 'utf8').split(/\r?\n/)
+  assert.equal(linesAdded.filter((line) => line === '/runs/x/').length, 1)
 })

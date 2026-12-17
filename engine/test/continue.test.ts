@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { planOf, readPrior } from '../src/continue.ts'
 import type { Plan, Prior } from '../src/continue.ts'
-import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
+import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import type { Guard } from '../src/preflight.ts'
 import { run } from '../src/runtime.ts'
@@ -52,6 +52,9 @@ test('a run that continues another answers that run\'s calls from its journal an
   const p = prior(r, first.id)
   assert.equal(p.paid, 3)
   assert.equal(p.results.size, 3)
+  const rule = 'If a check refuses something, leave it out and report it; never encode, split or disguise a value to pass a check.'
+  for (const call of first.seat.calls) assert.deepEqual(call.prompt.split('\n').filter((line) => line === rule), [rule])
+  assert.equal(p.results.get(keyOf('labels', 'a', 'say a', 0)), 'ok', 'the journal still uses the script prompt alone')
   const second = await launch(r, ['a', 'b'], () => ({ output: 'new' }), on(r, first.id))
   assert.deepEqual(second.end, { how: 'returned', result: ['ok', 'ok', 'new'] })
   assert.deepEqual(second.of('agent_replayed').map((l) => [l.label, l.output, l.from]), [['a', 'ok', first.id], ['b', 'ok', first.id]])
