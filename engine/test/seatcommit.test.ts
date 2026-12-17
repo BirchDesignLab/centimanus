@@ -3,9 +3,12 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { briefArgs, briefOutcome, finishLines } from '../src/brief.ts'
+import { ROOT } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf } from '../src/seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, readOnlyBrief } from '../src/seatcommit.ts'
+import { fakeSeat } from '../src/seats/fake.ts'
 import type { Seat, SeatRequest, SeatResult } from '../src/seats/types.ts'
 import { fixture, tmp } from './helpers.ts'
 
@@ -95,13 +98,16 @@ test('a commit git refuses is said and not thrown', () => {
 // ---------- in a run ----------
 // A seat of the given name that leaves a file, and a message where it was told to put one, as a
 // seat told not to commit would; it answers DONE with no commits.
-function leaver(name: string, cwd: string): Seat & { prompts: Map<string, string> } {
+function leaver(name: string, cwd: string): Seat & { prompts: Map<string, string>; writables: boolean[] } {
   const prompts = new Map<string, string>()
+  const writables: boolean[] = []
   return {
     name,
     prompts,
+    writables,
     async run(req: SeatRequest): Promise<SeatResult> {
       prompts.set(req.label, req.prompt)
+      writables.push(req.writable)
       fs.mkdirSync(req.outDir, { recursive: true })
       if (req.label === 'implementer') {
         fs.writeFileSync(path.join(cwd, 'built.txt'), 'built\n')
@@ -148,10 +154,10 @@ test('a task whose kit commit mode is none or controller is not committed for, a
     assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /Engine note/, commit)
     assert.equal(got.said.some((l) => /for the seat|no commit made/.test(l)), false, commit)
   }
-  assert.equal(commitModeOf({}), 'implementer')
-  assert.equal(commitModeOf({ commit: 'implementer' }), 'implementer')
-  assert.equal(commitModeOf({ commit: 'bogus' }), 'implementer')
-  assert.equal(commitModeOf(null), 'implementer')
+  assert.equal(commitModeOf({}, false), 'implementer')
+  assert.equal(commitModeOf({ commit: 'implementer' }, false), 'implementer')
+  assert.equal(commitModeOf({ commit: 'bogus' }, false), 'implementer')
+  assert.equal(commitModeOf(null, false), 'implementer')
 })
 
 test('outside a linked worktree, or for a Claude seat, nothing is added to the prompt and nothing is committed for the seat', async () => {
@@ -164,5 +170,251 @@ test('outside a linked worktree, or for a Claude seat, nothing is added to the p
     assert.equal(headOf(wt), before, name)
     assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /Engine note/, name)
     assert.equal(got.said.some((l) => /for the seat|no commit made/.test(l)), false, name)
+  }
+})
+
+// ---------- the brief: the engine commits for any build seat, on either vendor, in any checkout ----------
+// The bundled workflow, with the args `brief` builds. One call: `implementer` when writable (commit:
+// engine), `reviewer` when read-only (commit: none, writable: false).
+const BRIEF = path.join(ROOT, 'engine', 'workflows', 'brief.js')
+const writableArgs = (extra: Record<string, unknown> = {}) => ({ ...briefArgs({ readOnly: false, name: 'A brief' }, 'Do the thing.'), ...extra })
+const readOnlyArgs = () => briefArgs({ readOnly: true, name: 'A look' }, 'Look at the thing.')
+
+// A fake seat that changes a file in the tree, and writes the commit message where it was told to,
+// when it is told to; with `change` false it changes nothing.
+function builder(name: string, cwd: string, o: { change: boolean; message?: string }) {
+  return fakeSeat(name, (req) => {
+    const at = /^(.*commit-message\.txt)$/m.exec(req.prompt)?.[1]
+    if (at && o.message) {
+      fs.mkdirSync(path.dirname(at), { recursive: true })
+      fs.writeFileSync(at, o.message)
+    }
+    return { output: 'done', ...(o.change ? { write: { file: path.join(cwd, 'built.txt'), text: 'built\n' } } : {}) }
+  })
+}
+
+async function runBrief(cwd: string, seat: Seat, args: unknown, seatCommits: boolean) {
+  const said: string[] = []
+  const runDir = path.join(cwd, 'sandbox', 'engine', 'rb')
+  const end = await run({ runId: 'en_br1', script: BRIEF, args, argsFile: null, seats: { [seat.name]: seat }, seatMap: { default: { seat: seat.name, model: 'm', effort: 'high' } }, cap: 5, runDir, cwd, extraDirs: [], seatCommits, timeoutMs: 5000, say: (l) => said.push(l) })
+  const journal = fs.readFileSync(path.join(runDir, 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+  return { end, said, runDir, journal }
+}
+
+const finishOf = (end: Awaited<ReturnType<typeof run>>) => (end.how === 'returned' ? end.finish : undefined)
+
+test('commit mode engine is named by the args, and the kit modes are read as before', () => {
+  assert.equal(commitModeOf({ commit: 'engine' }, true), 'engine')
+  assert.equal(commitModeOf(writableArgs(), true), 'engine')
+  assert.equal(commitModeOf(readOnlyArgs(), true), 'none')
+  assert.equal(commitModeOf({ commit: 'none' }, true), 'none')
+  assert.equal(commitModeOf({ commit: 'controller' }, true), 'controller')
+  assert.equal(commitModeOf({}, true), 'implementer')
+  assert.equal(commitModeOf({ commit: 'engine' }, false), 'implementer', 'another script that names engine is the kit default')
+  assert.equal(readOnlyBrief(readOnlyArgs(), true), true)
+  assert.equal(readOnlyBrief(readOnlyArgs(), false), false, 'another script is never read-only')
+  assert.equal(readOnlyBrief({ commit: 'none' }, true), false, 'the kit none mode is not a read-only brief')
+  assert.equal(readOnlyBrief(writableArgs(), true), false)
+  assert.equal(readOnlyBrief(null, true), false)
+})
+
+test('in engine mode the engine commits for a Claude or a Codex seat, in a plain checkout and in a linked worktree: one behavior everywhere', async () => {
+  for (const vendor of ['claude', 'codex']) {
+    for (const place of ['plain', 'worktree'] as const) {
+      const w = worktree()
+      const cwd = place === 'plain' ? w.main : w.wt
+      const seat = builder(vendor, cwd, { change: true, message: 'feat: did the thing\n' })
+      const before = headOf(cwd)
+      // seatCommits is what main.ts sets for a linked worktree; engine mode does not depend on it.
+      const got = await runBrief(cwd, seat, writableArgs({ trailer: 'Co-Authored-By: T <t@t>' }), place === 'worktree')
+      const at = `${vendor} in a ${place}`
+      assert.equal(got.end.how, 'returned', at)
+      assert.notEqual(headOf(cwd), before, at)
+      assert.equal(sh(cwd, 'log', '-1', '--format=%B').trim(), 'feat: did the thing\n\nCo-Authored-By: T <t@t>', at)
+      assert.equal(sh(cwd, 'status', '--porcelain'), '', at)
+      const prompt = seat.calls[0]?.prompt ?? ''
+      assert.match(prompt, /Do the thing\./, at)
+      assert.match(prompt, /do not run `git add` or `git commit`/, at)
+      assert.match(prompt, /commit-message\.txt$/m, at)
+      assert.doesNotMatch(prompt, /worktree/, `${at}: the note is not about worktrees`)
+      assert.ok(got.said.some((l) => /implementer: committed [0-9a-f]{7} for the seat \(1 file\)/.test(l)), got.said.join('\n'))
+      const want = { commits: [{ label: 'implementer', ok: true, head: headOf(cwd), files: ['built.txt'] }], left: [] }
+      assert.deepEqual(finishOf(got.end), want, at)
+      assert.deepEqual(got.journal.filter((l) => l.type === 'seat_commit').map((l) => [l.label, l.ok, l.files]), [['implementer', true, ['built.txt']]], at)
+      assert.deepEqual(got.journal.find((l) => l.type === 'run_end')?.finish, want, at)
+    }
+  }
+})
+
+test('without a message file the engine commit says who made it, and a Claude seat is not called a Codex seat', async () => {
+  const w = worktree()
+  await runBrief(w.main, builder('claude', w.main, { change: true }), writableArgs(), false)
+  assert.equal(sh(w.main, 'log', '-1', '--format=%s'), 'implementer: changes made by a Claude seat, committed by the engine')
+})
+
+test('a writable brief whose seat changed nothing makes no commit, and the result says so', async () => {
+  for (const vendor of ['claude', 'codex']) {
+    const w = worktree()
+    const before = headOf(w.main)
+    const got = await runBrief(w.main, builder(vendor, w.main, { change: false, message: 'feat: nothing\n' }), writableArgs(), false)
+    assert.equal(got.end.how, 'returned', vendor)
+    assert.equal(headOf(w.main), before, vendor)
+    assert.deepEqual(finishOf(got.end), { commits: [{ label: 'implementer', ok: false, why: 'nothing was changed' }], left: [] }, vendor)
+    assert.ok(got.said.some((l) => /implementer: no commit made for the seat: nothing was changed/.test(l)), got.said.join('\n'))
+  }
+})
+
+test('a read-only brief that leaves the tree dirty is reported, and the tree is not committed and not cleaned; a clean one reports nothing', async () => {
+  for (const vendor of ['claude', 'codex']) {
+    const w = worktree()
+    const seat = builder(vendor, w.main, { change: true })
+    const before = headOf(w.main)
+    const got = await runBrief(w.main, seat, readOnlyArgs(), false)
+    assert.equal(got.end.how, 'returned', vendor)
+    assert.equal(headOf(w.main), before, `${vendor}: not committed`)
+    assert.equal(sh(w.main, 'status', '--porcelain'), '?? built.txt', `${vendor}: not cleaned`)
+    assert.doesNotMatch(seat.calls[0]?.prompt ?? '', /Engine note/, vendor)
+    const finish = finishOf(got.end)
+    assert.deepEqual(finish?.commits, [], vendor)
+    assert.equal(finish?.left.length, 1, vendor)
+    assert.deepEqual([finish?.left[0]?.label, finish?.left[0]?.paths], ['reviewer', 1], vendor)
+    assert.match(fs.readFileSync(finish?.left[0]?.file as string, 'utf8'), /built\.txt/, vendor)
+    assert.ok(got.said.some((l) => /reviewer: a read-only brief left 1 changed path\(s\) in the tree/.test(l)), got.said.join('\n'))
+    assert.equal((got.journal.find((l) => l.type === 'run_end')?.finish as { left: unknown[] }).left.length, 1, vendor)
+  }
+  const w = worktree()
+  const clean = await runBrief(w.main, builder('claude', w.main, { change: false }), readOnlyArgs(), false)
+  assert.equal(finishOf(clean.end), undefined)
+  assert.equal(clean.journal.find((l) => l.type === 'run_end')?.finish, undefined)
+})
+
+test('the kit modes are unchanged: implementer, controller and none, with nothing recorded as a finish', async () => {
+  // implementer, Codex, linked worktree: the kit note, the engine commits.
+  const a = worktree()
+  const codex = leaver('codex', a.wt)
+  const before = headOf(a.wt)
+  const got = await runIn(a.wt, codex, { default: { seat: 'codex' } }, true, { commit: 'implementer' })
+  assert.notEqual(headOf(a.wt), before)
+  assert.match(codex.prompts.get('implementer') ?? '', /this sandbox does not let you run `git add`/)
+  assert.match(codex.prompts.get('implementer') ?? '', /git cannot write its index in a linked worktree/)
+  assert.equal('finish' in got.end, false)
+  // implementer, Claude, any folder; Codex outside a linked worktree: nothing added, nothing committed.
+  for (const [name, on] of [['claude', true], ['claude', false], ['codex', false]] as const) {
+    const w = worktree()
+    const seat = leaver(name, w.wt)
+    const head = headOf(w.wt)
+    const r = await runIn(w.wt, seat, { default: { seat: name } }, on, { commit: 'implementer' })
+    assert.equal(headOf(w.wt), head, `${name} ${on}`)
+    assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /Engine note/, `${name} ${on}`)
+    assert.equal('finish' in r.end, false, `${name} ${on}`)
+  }
+  // controller and none, on both vendors, in a linked worktree: the kit decides who commits.
+  for (const commit of ['controller', 'none']) {
+    for (const name of ['claude', 'codex']) {
+      const w = worktree()
+      const seat = leaver(name, w.wt)
+      const head = headOf(w.wt)
+      const r = await runIn(w.wt, seat, { default: { seat: name } }, true, { commit })
+      assert.equal(headOf(w.wt), head, `${commit} ${name}`)
+      assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /Engine note/, `${commit} ${name}`)
+      assert.equal('finish' in r.end, false, `${commit} ${name}`)
+      assert.equal(r.said.some((l) => /for the seat|no commit made|read-only brief/.test(l)), false, `${commit} ${name}`)
+    }
+  }
+})
+
+test('a kit none-mode call that leaves the tree dirty is not reported as a read-only brief: that is the kit own business', async () => {
+  const w = worktree()
+  const r = await runIn(w.wt, leaver('claude', w.wt), { default: { seat: 'claude' } }, true, { commit: 'none' })
+  assert.equal('finish' in r.end, false)
+  assert.equal(r.said.some((l) => /read-only brief/.test(l)), false)
+  assert.equal(sh(w.wt, 'status', '--porcelain'), '?? built.txt')
+})
+
+// ---------- findings: what a brief's seat did to HEAD, and a commit git refused ----------
+// A fake seat that commits `commit` itself (git add, git commit) and may leave `leave` uncommitted.
+function committer(vendor: string, cwd: string, o: { commit: string; leave?: string }) {
+  return fakeSeat(vendor, () => {
+    fs.writeFileSync(path.join(cwd, o.commit), 'x\n')
+    sh(cwd, 'add', o.commit)
+    sh(cwd, 'commit', '-q', '-m', `seat commit of ${o.commit}`)
+    if (o.leave) fs.writeFileSync(path.join(cwd, o.leave), 'y\n')
+    return { output: 'done' }
+  })
+}
+
+test('a read-only brief whose seat commits: HEAD moved is recorded, the closing text says so and never says nothing was changed, and it is not pushable', async () => {
+  const w = worktree()
+  const before = headOf(w.main) as string
+  const got = await runBrief(w.main, committer('claude', w.main, { commit: 'sneak.txt' }), readOnlyArgs(), false)
+  assert.equal(got.end.how, 'returned')
+  const finish = finishOf(got.end)
+  const after = headOf(w.main) as string
+  assert.deepEqual(finish?.moved, [{ label: 'reviewer', from: before, to: after }])
+  const lines = finishLines(finish, true, w.main).join('\n')
+  assert.match(lines, /read-only, yet the seat committed/)
+  assert.ok(lines.includes(`${before.slice(0, 12)}..${after.slice(0, 12)}`), lines)
+  assert.doesNotMatch(lines, /nothing was changed/)
+  assert.deepEqual(briefOutcome('returned', 0, finish), { complete: false, pushable: false })
+  assert.equal((got.journal.find((l) => l.type === 'run_end')?.finish as { moved: unknown[] }).moved.length, 1)
+})
+
+test('a seat that commits its own work and leaves some: the leftover is kept as left.diff and recorded, the outcome is not pushable, and the text names it', async () => {
+  const w = worktree()
+  const before = headOf(w.main)
+  const got = await runBrief(w.main, committer('codex', w.main, { commit: 'a.txt', leave: 'b.txt' }), writableArgs(), false)
+  assert.equal(got.end.how, 'returned')
+  const finish = finishOf(got.end)
+  assert.notEqual(headOf(w.main), before)
+  assert.equal(finish?.left.length, 1)
+  assert.equal(finish?.left[0]?.afterCommit, true)
+  assert.equal(finish?.left[0]?.paths, 1)
+  assert.match(fs.readFileSync(finish?.left[0]?.file as string, 'utf8'), /b\.txt/)
+  assert.equal(sh(w.main, 'status', '--porcelain'), '?? b.txt', 'not cleaned, not committed')
+  const lines = finishLines(finish, false, w.main).join('\n')
+  assert.ok(lines.includes('left 1 changed path(s)') && lines.includes(finish?.left[0]?.file as string), lines)
+  assert.deepEqual(briefOutcome('returned', 0, finish), { complete: false, pushable: false })
+  // A seat that committed everything stays pushable.
+  const w2 = worktree()
+  const ok = await runBrief(w2.main, committer('codex', w2.main, { commit: 'a.txt' }), writableArgs(), false)
+  assert.deepEqual(briefOutcome('returned', 0, finishOf(ok.end)), { complete: true, pushable: true })
+})
+
+test('an engine commit git refuses (a failing pre-commit hook): the text gives the reason, says the work is staged in the repo, that continue will not commit it again, and the real message file', async () => {
+  const w = worktree()
+  const hook = path.join(w.main, '.git', 'hooks', 'pre-commit')
+  fs.mkdirSync(path.dirname(hook), { recursive: true })
+  fs.writeFileSync(hook, '#!/bin/sh\necho "lint says no" >&2\nexit 1\n', { mode: 0o755 })
+  const got = await runBrief(w.main, builder('claude', w.main, { change: true, message: 'feat: x\n' }), writableArgs(), false)
+  assert.equal(got.end.how, 'returned')
+  const finish = finishOf(got.end)
+  const c = finish?.commits[0]
+  assert.equal(c?.ok, false)
+  const file = c && !c.ok ? c.file : undefined
+  assert.ok(file && fs.existsSync(file), 'the message file used exists')
+  assert.equal(path.basename(file as string), 'commit-message.used.txt')
+  assert.equal(sh(w.main, 'diff', '--cached', '--name-only'), 'built.txt', 'the work is staged')
+  const lines = finishLines(finish, false, w.main).join('\n')
+  assert.match(lines, /the engine's commit failed: .*lint says no/)
+  assert.ok(lines.includes(`staged in ${w.main}`), lines)
+  assert.match(lines, /continue will not commit it again/)
+  assert.ok(lines.includes(`git commit -F ${file}`), lines)
+  assert.doesNotMatch(lines, /no commit was made/)
+  assert.equal(briefOutcome('returned', 0, finish).complete, false)
+})
+
+test('the engine modes are the brief script alone: another script naming commit engine, or none with writable false, is the kit default (no engine commit, still writable)', async () => {
+  for (const args of [{ commit: 'engine' }, { commit: 'none', writable: false }]) {
+    const w = worktree()
+    const seat = leaver('claude', w.main)
+    const before = headOf(w.main)
+    const got = await runIn(w.main, seat, { default: { seat: 'claude' } }, false, args)
+    const at = JSON.stringify(args)
+    assert.equal(headOf(w.main), before, `${at}: no engine commit`)
+    assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /Engine note/, at)
+    assert.equal('finish' in got.end, false, at)
+    assert.equal(got.said.some((l) => /for the seat|no commit made|read-only brief/.test(l)), false, at)
+    assert.equal(sh(w.main, 'status', '--porcelain'), '?? built.txt', `${at}: left as it is`)
+    assert.ok(seat.writables.length > 0 && seat.writables.every((x) => x), `${at}: writable`)
   }
 })

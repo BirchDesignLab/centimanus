@@ -1,0 +1,170 @@
+// The brief command's parts: what it is given (a file or stdin, the vendor, the repo and cap, the
+// defaults the tiers file names), what is refused, the seat map and args built from it, and the
+// bundled workflow that makes the one call.
+
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { test } from 'node:test'
+import { BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseBrief } from '../src/brief.ts'
+import type { BriefIO } from '../src/brief.ts'
+import { loadWorkflow } from '../src/load.ts'
+import { BUILD_LABEL } from '../src/seatcommit.ts'
+import { CLAUDE_BUILD, CODEX_EFFORT, CODEX_MODEL } from '../src/seats/tiers.ts'
+
+const TEXT = '# Fix the parser\n\nIt drops the last token.\n'
+const files: Record<string, string> = { 'b.md': TEXT, 'plain.md': '\n\nJust do the thing now\nand then more\n', 'empty.md': '  \n\n' }
+const io = (stdin = ''): BriefIO => ({
+  readFile: (f) => {
+    const t = files[f]
+    if (t === undefined) throw new Error(`ENOENT: ${f}`)
+    return t
+  },
+  readStdin: () => stdin,
+})
+const base = ['b.md', '--on', 'claude', '--repo', 'r', '--cap', '5']
+const refused = (argv: string[], like: RegExp, i = io()): void => assert.throws(() => parseBrief(argv, i), like)
+
+// ---------- what it is given ----------
+test('a Claude brief takes its model and effort from the tiers file, and the rest has defaults', () => {
+  const o = parseBrief(base, io())
+  assert.equal(o.text, TEXT)
+  assert.equal(o.on, 'claude')
+  assert.equal(o.repo, path.resolve('r'))
+  assert.equal(o.cap, 5)
+  assert.deepEqual([o.model, o.effort], [CLAUDE_BUILD.model, CLAUDE_BUILD.effort])
+  assert.deepEqual([o.readOnly, o.then, o.rest], [false, null, []])
+})
+
+test('a Codex brief takes the Codex model and effort, and either is replaced by its flag', () => {
+  const o = parseBrief(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '3'], io())
+  assert.deepEqual([o.on, o.model, o.effort], ['codex', CODEX_MODEL, CODEX_EFFORT])
+  const own = parseBrief(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '3', '--model', 'm1', '--effort', 'xhigh'], io())
+  assert.deepEqual([own.model, own.effort], ['m1', 'xhigh'])
+  const half = parseBrief([...base, '--effort', 'low'], io())
+  assert.deepEqual([half.model, half.effort], [CLAUDE_BUILD.model, 'low'], 'one flag leaves the other at its default')
+})
+
+test('the brief is read from stdin when the file is a dash', () => {
+  const o = parseBrief(['-', '--on', 'codex', '--repo', 'r', '--cap', '2'], io('# From a pipe\n\nDo it.\n'))
+  assert.equal(o.text, '# From a pipe\n\nDo it.\n')
+  assert.equal(o.name, 'From a pipe')
+})
+
+test('the name is the first heading, else the first line, clipped, and --name replaces it', () => {
+  assert.equal(parseBrief(base, io()).name, 'Fix the parser')
+  assert.equal(parseBrief(['plain.md', ...base.slice(1)], io()).name, 'Just do the thing now')
+  const long = 'x'.repeat(200)
+  files['long.md'] = `${long}\nmore\n`
+  assert.equal(parseBrief(['long.md', ...base.slice(1)], io()).name.length, 80)
+  files['late.md'] = 'First line\n\n## A later heading\n'
+  assert.equal(parseBrief(['late.md', ...base.slice(1)], io()).name, 'A later heading', 'a heading wins over an earlier plain line')
+  assert.equal(parseBrief([...base, '--name', 'My run'], io()).name, 'My run')
+})
+
+test('--read-only and --then are read, and run\'s own options pass through as wave passes them', () => {
+  const o = parseBrief([...base, '--read-only', '--add-dir', '--odd', '--fallback', '--timeout-min', '45'], io())
+  assert.equal(o.readOnly, true)
+  assert.deepEqual(o.rest, ['--add-dir', '--odd', '--fallback', '--timeout-min', '45'], 'a value that begins with dashes stays with its option; --fallback takes none')
+  assert.equal(parseBrief([...base, '--then', 'pr'], io()).then, 'pr')
+  assert.equal(parseBrief([...base, '--then', 'push'], io()).then, 'push')
+  assert.deepEqual(parseBrief(['--on', 'claude', 'b.md', '--cap', '9', '--repo', 'r'], io()).rest, [], 'the file may stand anywhere among the options')
+})
+
+// ---------- refused ----------
+test('a brief is refused for what it cannot be given, each with its own message', () => {
+  refused([], new RegExp(BRIEF_USAGE.slice(0, 20)))
+  refused(['empty.md', ...base.slice(1)], /brief is empty/)
+  refused(['-', '--on', 'claude', '--repo', 'r', '--cap', '5'], /brief is empty/, io('   \n'))
+  refused(['nope.md', ...base.slice(1)], /ENOENT/)
+  refused(['b.md', '--on', 'gemini', '--repo', 'r', '--cap', '5'], /--on must be claude or codex, not "gemini"/)
+  refused(['b.md', '--repo', 'r', '--cap', '5'], /--on is needed/)
+  refused(['b.md', '--on', 'claude', '--cap', '5'], /--repo is needed/)
+  refused(['b.md', '--on', 'claude', '--repo', 'r'], /--cap is needed/)
+  refused([...base.slice(0, -1), '0'], /--cap must be a whole number of 1 or more, not "0"/)
+  refused([...base.slice(0, -1), '2x'], /--cap must be a whole number/)
+  refused([...base, '--read-only', '--then', 'push'], /--then cannot go with --read-only/)
+  refused([...base, '--then', 'merge'], /--then must be push or pr, not "merge"/)
+  refused([...base, '--name', '  '], /--name is empty/)
+  refused([...base, '--model'], /--model needs a value/)
+  refused([...base, '--cwd', 'x'], /--cwd is not taken/)
+  refused([...base, '--args', 'x'], /--args is not taken/)
+  refused([...base, '--seats', 'x'], /--seats is not taken/)
+  refused([...base, 'other.md'], /unexpected argument other.md/)
+})
+
+// ---------- what it builds ----------
+test('the seat map gives the one rule to every call, and the args carry the brief', () => {
+  const o = parseBrief(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '3'], io())
+  assert.deepEqual(briefSeatMap(o), { default: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT } })
+  assert.deepEqual(briefArgs(o, TEXT), { brief: TEXT, writable: true, name: 'Fix the parser', commit: 'engine' })
+  const ro = parseBrief([...base, '--read-only', '--name', 'Look'], io())
+  assert.deepEqual(briefArgs(ro, TEXT), { brief: TEXT, writable: false, name: 'Look', commit: 'none' })
+  assert.deepEqual(briefSeatMap(ro), { default: { seat: 'claude', model: CLAUDE_BUILD.model, effort: CLAUDE_BUILD.effort } })
+})
+
+// ---------- the bundled workflow ----------
+const SCRIPT = path.join(import.meta.dirname, '..', 'workflows', 'brief.js')
+
+async function runBrief(args: Record<string, unknown>): Promise<{ calls: Array<[string, { label?: string }]>; got: unknown }> {
+  const wf = await loadWorkflow(SCRIPT)
+  const calls: Array<[string, { label?: string }]> = []
+  const agent = async (prompt: string, opts: { label?: string }): Promise<string> => {
+    calls.push([prompt, opts])
+    return 'the agent said this'
+  }
+  const none = (): never => {
+    throw new Error('not used')
+  }
+  const got = await wf.run(agent, none, () => {}, () => {}, args, none)
+  return { calls, got }
+}
+
+test('the workflow makes one call with the brief as its prompt, labeled implementer when writable', async () => {
+  const wf = await loadWorkflow(SCRIPT)
+  assert.equal(wf.meta?.name, 'brief')
+  const { calls, got } = await runBrief({ brief: TEXT, writable: true, name: 'n' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]?.[0], TEXT)
+  assert.equal(calls[0]?.[1].label, 'implementer')
+  assert.ok(BUILD_LABEL.test('implementer'), 'the label is one the commit path knows')
+  assert.equal(got, 'the agent said this')
+})
+
+test('the workflow labels a read-only brief reviewer, which is not a build label', async () => {
+  const { calls } = await runBrief({ brief: TEXT, writable: false, name: 'n' })
+  assert.equal(calls[0]?.[1].label, 'reviewer')
+  assert.equal(BUILD_LABEL.test('reviewer'), false)
+})
+
+test('the workflow refuses args with no brief', async () => {
+  await assert.rejects(runBrief({ writable: true }), /brief/)
+})
+
+// ---------- the closing text ----------
+test('what the tree came to is said: each commit with its sha and files, or why none, and what a read-only call left', () => {
+  const head = 'a'.repeat(40)
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: true, head, files: ['a.txt', 'b.txt'] }], left: [] }), [`committed ${'a'.repeat(12)} (2 files): a.txt, b.txt`])
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: true, head, files: ['a.txt'] }], left: [] }), [`committed ${'a'.repeat(12)} (1 file): a.txt`])
+  const many = Array.from({ length: 11 }, (_, i) => `f${i}.txt`)
+  assert.match(finishLines({ commits: [{ label: 'implementer', ok: true, head, files: many }], left: [] })[0] ?? '', /\(11 files\): f0\.txt, .*, f7\.txt and 3 more$/)
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: false, why: 'nothing was changed' }], left: [] }), ['nothing was changed'])
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: false, why: 'git commit failed: no', file: 'm/commit-message.used.txt' }], left: [] }, false, 'R'), ["the engine's commit failed: no", 'the work is staged in R, not committed; continue will not commit it again (the call is answered from the journal). Commit it by hand, or fix the hook and run: git commit -F m/commit-message.used.txt'])
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: false, why: 'git add failed: x' }], left: [] }), ['no commit was made: git add failed: x'])
+  assert.deepEqual(finishLines({ commits: [], left: [{ label: 'reviewer', paths: 2, file: 'x/left.diff' }] }, true), ['read-only, yet it left 2 changed path(s) in the tree, not committed and not cleaned: the diff is in x/left.diff'])
+  assert.deepEqual(finishLines(undefined, true), ['read-only: nothing was changed'])
+  assert.deepEqual(finishLines(undefined, false), [], 'a run that is not a brief says nothing')
+})
+
+test('a brief is complete when nothing failed and no commit the engine tried to make failed; it is pushable when a commit is there', () => {
+  const ok = { commits: [{ label: 'implementer', ok: true as const, head: 'h', files: ['a'] }], left: [] }
+  const none = { commits: [{ label: 'implementer', ok: false as const, why: 'nothing was changed' }], left: [] }
+  const moved = { commits: [{ label: 'implementer', ok: false as const, why: 'HEAD moved: the seat committed itself' }], left: [] }
+  const broke = { commits: [{ label: 'implementer', ok: false as const, why: 'git commit failed: hook' }], left: [] }
+  assert.deepEqual(briefOutcome('returned', 0, ok), { complete: true, pushable: true })
+  assert.deepEqual(briefOutcome('returned', 0, none), { complete: true, pushable: false })
+  assert.deepEqual(briefOutcome('returned', 0, moved), { complete: true, pushable: true })
+  assert.deepEqual(briefOutcome('returned', 0, undefined), { complete: true, pushable: false }, 'a read-only brief')
+  assert.deepEqual(briefOutcome('returned', 0, broke), { complete: false, pushable: false })
+  assert.deepEqual(briefOutcome('returned', 1, ok), { complete: false, pushable: false })
+  assert.deepEqual(briefOutcome('capped', 0, undefined), { complete: false, pushable: false })
+})

@@ -34,12 +34,26 @@ Codex needs nothing installed. A `codex exec` started by hand (a lane outside th
 npm run engine -- seats <script> --cap <n>     # who runs each seat, on which model; pays nothing
 npm run engine -- run <script> --cap <n> [--args <file>] [--seats <file>] [--fallback]
 npm run engine -- wave --plan <plan.md> --task <n,m> --repo <dir> --cap <n> [--then push|pr]   # one command: kit installed, args built, wave run, failed calls tried again
+npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n>   # one free-form brief on either vendor
 npm run engine -- continue <run id> [--answer "<text>"]   # go on from a run that stopped; what it already did is not paid for again
 npm run engine -- room   # where each vendor's usage windows stand, and whether one more call may start
 npm run engine -- clear <run id> [--release]   # what a dead run left
 ```
 
 A run is paid: every seat starts a vendor's CLI on this machine's login. It wants a clean tree, holds the checkout until it ends, and stops before its first paid call if anything is wrong.
+
+### Run one brief
+
+A brief is a free-form task in a file, or on stdin with `-`. `--on` picks the vendor. It goes through the same room check, journal, inbox row, `continue` and commit as any run, and the engine commits a writable brief's work for either vendor.
+
+```
+npm run engine -- brief brief.md --on claude --repo C:\git\app --cap 2 --model sonnet --effort high
+cat brief.md | npm run engine -- brief - --on codex --repo C:\git\app --cap 2 --name "fix the parser"
+```
+
+`--read-only` is for research or review: nothing is committed. On Codex that is a read-only sandbox. On Claude only Edit and Write are dropped, so it is softer. `--then push|pr` is a go-ahead for after the run; `--fallback` (Codex only) goes to Claude Opus high when Codex has no room.
+
+The Codex seat passes `approval_policy="never"`, and the sandbox is the limit. Without it a seat takes `~/.codex/config.toml`, which can ask for approval; `codex exec` has no one to ask and rejects every such request without saying so, so work stops mid-way.
 
 ## The records
 

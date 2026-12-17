@@ -17,6 +17,7 @@ import { JOURNAL_FILE, readJournal } from './journal.ts'
 import { runsDir } from './paths.ts'
 import { KEPT_ARGS, KEPT_SEATS } from './preflight.ts'
 import type { SeatMap } from './runtime.ts'
+import type { Finish } from './seatcommit.ts'
 
 export type Prior = {
   runId: string
@@ -35,6 +36,7 @@ export type Prior = {
   result: unknown
   results: Map<string, unknown> // what each call that came back well returned, by key
   failed: number // calls whose last attempt failed: a run with the same args makes those again
+  finish?: Finish | undefined // what a brief's calls came to in the tree, when it said (seatcommit.ts)
 }
 
 const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
@@ -81,6 +83,7 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
     how: String(end.how), next: typeof end.next === 'string' ? end.next : null, outcome: obj(end.outcome),
     args: json(path.join(runDir, KEPT_ARGS)), seatMap: seatMap as SeatMap | null, launch: obj(start.launch),
     result: json(path.join(runDir, 'result.json')), results, failed: bad.size,
+    finish: obj(end.finish) ? (end.finish as unknown as Finish) : undefined,
   }
 }
 

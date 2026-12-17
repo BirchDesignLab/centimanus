@@ -105,7 +105,7 @@ export function readsOutside(cwd: string, inputs: string[], extraDirs: string[])
   return [...dirs]
 }
 
-export type SeatsFrom = 'file' | 'kit default' | 'none'
+export type SeatsFrom = 'file' | 'kit default' | 'none' | 'brief'
 
 // The seat map a run is given: the --seats file as it is, else the kit's default for a kit
 // script, else none (every seat Claude, with the script's own models). `--fallback` names Codex's
@@ -120,7 +120,10 @@ export function seatsFor(scriptName: string | null, file: SeatMap | null, fallba
 }
 
 const CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
-type Shown = { lean: boolean; permissionMode?: string }
+// What a read-only seat is given (seats/claude.ts): Edit and Write are left out, Bash is not.
+const CLAUDE_TOOLS_READ = 'Bash,Read,Glob,Grep'
+// `readOnly`: the run is a read-only brief, whose seat is not writable.
+type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean }
 
 // One seat as it would run: who, on what, and with which permissions. `kit`: the model and effort
 // the kit hands the call, when known; unknown, the script's choice is all that can be said.
@@ -134,12 +137,12 @@ function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
       : model
         ? `claude ${model}${effort ? `/${effort}` : takesEffort(model) ? ', the effort the script asks for' : ', no effort'}`
         : effort ? `claude, the model the script asks for, effort ${effort}` : 'claude, the model and effort the script asks for'
-    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${CLAUDE_TOOLS}, ${o.lean ? 'lean context' : 'default context'}`
+    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.readOnly ? CLAUDE_TOOLS_READ : CLAUDE_TOOLS}, ${o.lean ? 'lean context' : 'default context'}`
   }
   // Another vendor's seat ignores the script's Claude model; the effort is the rule's, else the call's.
   const named = r.effort ?? kit?.effort
   const effort = r.seat === 'codex' ? codexEffort(named) : named
-  if (r.seat === 'codex') return `codex ${r.model ?? '(no model)'}/${effort ?? '(no effort)'}, sandbox workspace-write`
+  if (r.seat === 'codex') return `codex ${r.model ?? '(no model)'}/${effort ?? '(no effort)'}, sandbox ${o.readOnly ? 'read-only' : 'workspace-write'}`
   return `${r.seat}${r.model ? ` ${r.model}` : ''}${effort ? `/${effort}` : ''}`
 }
 
@@ -180,7 +183,7 @@ function dispatchLines(map: SeatMap, dispatched: Dispatched, o: Shown): string[]
 // `dispatched` is every role the kit will call, with the model and effort it resolves from its
 // profile, budget, tier and the args: each is shown as each map seats it.
 export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: SeatsFrom; dispatched?: Dispatched | null }): string[] {
-  const whose = o.from === 'file' ? 'the seat map given with --seats' : o.from === 'kit default' ? "the kit's default seat map" : 'no seat map: every seat is Claude'
+  const whose = o.from === 'brief' ? "the brief's own seat map" : o.from === 'file' ? 'the seat map given with --seats' : o.from === 'kit default' ? "the kit's default seat map" : 'no seat map: every seat is Claude'
   const out = [`seats: ${whose}; cap: ${o.cap} paid attempts`]
   const lines = (m: SeatMap): string[] => (o.dispatched ? dispatchLines(m, o.dispatched, o) : mapLines(m, o))
   const usesCodex = [map.default, ...Object.values(map.rules ?? {})].some((r) => r?.seat === 'codex')
@@ -192,6 +195,6 @@ export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: Seat
   out.push(`with Codex, when it has room (five-hour window at or below ${five} percent, weekly at or below ${week} percent, figures at most ${age} hours old):`, ...lines(map))
   if (s.fallback?.seat === 'codex') out.push("the seat map names Codex as Codex's own fallback: such a run stops at precondition")
   else if (s.fallback) out.push('with the fallback, when Codex has no room or its figures are too old: same-vendor checks', ...lines(swapCodex(map, s.fallback)))
-  else out.push(`no fallback is named: a run where Codex has no room, or figures too old, stops at precondition${o.from === 'kit default' ? ' (--fallback names Claude Opus high)' : ''}`)
+  else out.push(`no fallback is named: a run where Codex has no room, or figures too old, stops at precondition${o.from === 'kit default' || o.from === 'brief' ? ' (--fallback names Claude Opus high)' : ''}`)
   return out
 }
