@@ -8,6 +8,7 @@ import { addedFiles, folderHolds, pathsOf, preflight, runFolder } from '../src/p
 import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
 import type { SeatMap } from '../src/runtime.ts'
+import { which } from '../src/seats/proc.ts'
 import { fixture, guard, limits, repo, sh, signedIn, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 
@@ -103,6 +104,22 @@ test("refused: a seat's program is not found, only for seats the map uses", asyn
   refused(await check(r, {}, none), /"claude" command-line program was not found/)
   const c = await check(r, { seatMap: { rules: { review: { seat: 'codex', model: 'm', effort: 'high' } } } }, { cli: (s) => (s === 'codex' ? null : '/bin/claude'), codexLimits: () => limits(NOW, 10, 10) })
   refused(c, /"codex" command-line program was not found/)
+})
+
+test('refused: a Windows seat with only a .cmd names the file and the fix', async (t) => {
+  const dir = tmp()
+  fs.writeFileSync(path.join(dir, 'claude.cmd'), '')
+  const cli = (seat: string) => {
+    // Only the seat lookup sees this PATH. Preflight still needs git.
+    t.mock.property(process, 'platform', 'win32')
+    t.mock.property(process, 'env', { PATH: dir, PATHEXT: '.cmd;.exe' })
+    try {
+      return which(seat)
+    } finally {
+      t.mock.restoreAll()
+    }
+  }
+  refused(await check(repo(), {}, { cli }), /"claude" command-line program was not found on PATH.*claude\.cmd.*claude\.exe on PATH/)
 })
 
 test('refused: a rule names a seat that does not exist, or gives another vendor a seat without a model and an effort', async () => {

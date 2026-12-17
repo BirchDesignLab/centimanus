@@ -381,7 +381,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
-      guard: { data: dataDir(), cli: found, signIn: seams.signIn, codexLimits: seams.codexLimits ?? (() => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'))), post: lookNow(dataDir()) ?? undefined },
+      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, codexLimits: seams.codexLimits ?? (() => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'))), post: lookNow(dataDir()) ?? undefined },
     })
   } finally {
     strays.done()

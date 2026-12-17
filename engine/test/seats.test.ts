@@ -7,7 +7,7 @@ import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { run } from '../src/runtime.ts'
 import { claudeArgs, claudeResult, claudeSeat } from '../src/seats/claude.ts'
 import { codexArgs, codexResult, codexSeat, dropNulls, strictify } from '../src/seats/codex.ts'
-import { runProcess, seatEnv } from '../src/seats/proc.ts'
+import { runProcess, seatEnv, which } from '../src/seats/proc.ts'
 import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 
@@ -27,6 +27,45 @@ test("a seat's environment has none of the launching session's agent variables",
   const from = { PATH: '/bin', HOME: '/home/x', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'u', OPENAI_API_KEY: 'k', CODEX_HOME: '/c', claude_lower: 'x' }
   assert.deepEqual(seatEnv([], from), { PATH: '/bin', HOME: '/home/x' })
   assert.deepEqual(seatEnv(['CODEX_HOME'], from), { PATH: '/bin', HOME: '/home/x', CODEX_HOME: '/c' })
+})
+
+test('on Windows the first .exe on PATH wins over earlier npm shims', (t) => {
+  const npm = tmp()
+  const first = tmp()
+  const last = tmp()
+  for (const ext of ['', '.cmd', '.ps1']) fs.writeFileSync(path.join(npm, 'tool' + ext), '')
+  for (const dir of [first, last]) fs.writeFileSync(path.join(dir, 'tool.exe'), '')
+  t.mock.property(process, 'platform', 'win32')
+  t.mock.property(process, 'env', { PATH: [npm, first, last].join(path.delimiter), PATHEXT: '.cmd;.ps1;.exe' })
+  assert.equal(which('tool'), path.join(first, 'tool.exe'))
+})
+
+test('on Windows a shim alone cannot start without a shell', (t) => {
+  const dir = tmp()
+  t.mock.property(process, 'platform', 'win32')
+  t.mock.property(process, 'env', { PATH: dir, PATHEXT: '.CMD;.BAT;.EXE' })
+  for (const name of ['one.CMD', 'two.BAT', 'three']) {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, '')
+    const cli = path.parse(name).name
+    assert.throws(() => which(cli), (e: Error) => {
+      assert.ok(e.message.includes(file))
+      assert.match(e.message, /cannot start.*without a shell/i)
+      assert.ok(e.message.includes(`${cli}.exe on PATH`))
+      return true
+    })
+  }
+})
+
+test('outside Windows only the extensionless program is looked up', (t) => {
+  const dir = tmp()
+  fs.writeFileSync(path.join(dir, 'tool.exe'), '')
+  t.mock.property(process, 'platform', 'linux')
+  t.mock.property(process, 'env', { PATH: dir, PATHEXT: '.exe' })
+  assert.throws(() => which('tool'), /not found on PATH/)
+  const file = path.join(dir, 'tool')
+  fs.writeFileSync(file, '')
+  assert.equal(which('tool'), file)
 })
 
 test('a seat is not started through a shell: shell syntax in an argument arrives as it is', async () => {
