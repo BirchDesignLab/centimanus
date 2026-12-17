@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { roomCommand, seams } from '../src/main.ts'
+import { dataFolder } from '../src/paths.ts'
 import { BUDGETS, ROOM_DEFAULTS, codexRoom, inForce, isUsageWall, limitsIn, readCodexLimits, readLimits, setLimit, wallUntil } from '../src/seats/room.ts'
 import { limits, signedIn, tmp } from './helpers.ts'
 
@@ -342,5 +343,20 @@ test('room --set: writes limits.json in the data folder, prints the new line, an
     assert.equal(await roomCommand([]), 0)
     assert.equal(lines.filter((l) => /limits\.json cannot be read/.test(l)).length, 1)
     assert.match(lines.join('\n'), /^  limits: five-hour 90 \(default\), weekly 90 \(default\)$/m)
+  })
+})
+
+test('room: says which data folder it is using and why, on one line', async () => {
+  const data = tmp('engine-data-')
+  await inRoom(data, async (lines) => {
+    assert.equal(await roomCommand([]), 0)
+    assert.deepEqual(lines.filter((l) => l.startsWith('data folder:')), [`data folder: ${data} (set by ONETOOL_DATA)`])
+    // Without ONETOOL_DATA it is the folder dataFolder() finds, named for its reason.
+    delete process.env.ONETOOL_DATA
+    lines.length = 0
+    assert.equal(await roomCommand([]), 0)
+    const found = dataFolder()
+    const why = found.why === 'main checkout' ? "the main checkout's, shared by its worktrees" : "this checkout's own"
+    assert.deepEqual(lines.filter((l) => l.startsWith('data folder:')), [`data folder: ${found.dir} (${why})`])
   })
 })

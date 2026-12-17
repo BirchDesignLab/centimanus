@@ -124,7 +124,7 @@ Pages are served with a content security policy of `default-src 'self'`, `nosnif
 | Variable | Default | Effect |
 |---|---|---|
 | `ONETOOL_PORT` | `7717` | The port. Anything that is not a whole number from 1 to 65535 falls back to 7717. |
-| `ONETOOL_DATA` | `<repo>/data` | The data folder: `journal.db`, `token`, `engine-runs/`. |
+| `ONETOOL_DATA` | `data/` in the main checkout | The data folder: `journal.db`, `token`, `engine-runs/`. In a linked git worktree the default is the main checkout's `data/`, found by reading the worktree's `.git` file and its `commondir`, so every worktree shares one. `/api/health` reports the folder in use as `data` (`dir` and `why`). |
 | `ONETOOL_CODEX_DIR` | `<CODEX_HOME>/sessions` | Where Codex's rollouts are read. Set and empty turns the reading off. |
 | `CODEX_HOME` | `~/.codex` | Used for the default above. |
 | `ONETOOL_DESKTOP_DIR` | the desktop app's `claude-code-sessions` folder for the platform | Where the desktop app's session records are read. Set and empty turns the reading off. |
@@ -174,7 +174,7 @@ All in `server/src/`.
 | File | What it does |
 |---|---|
 | `main.ts` | Starts the server: reads the token, opens the journal, starts the engine and Codex loops, listens on `127.0.0.1`, closes on SIGINT and SIGTERM. |
-| `config.ts` | The port, the data folder, the hook token and the hook address. |
+| `config.ts` | The port, the data folder (and why it is that one), the hook token and the hook address. |
 | `http.ts` | The hook address, the engine's address, the `/api/` routes, the event stream and the static page. |
 | `store.ts` | The SQLite journal: appends events, keeps each session's state, replays on a reducer version change, prunes at 30 days. |
 | `reduce.ts` | The pure reducer, `REDUCER_VERSION`, and the rules for hook events, the developer's marks, engine runs and Codex lanes. |

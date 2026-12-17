@@ -32,6 +32,8 @@ export interface AppOptions {
   runs?: RunsSource
   // The engine's runs, read from their own folders. Absent: none are read.
   engine?: EngineRuns
+  // The data folder in use and why, shown in /api/health. Absent: not shown.
+  data?: { dir: string; why: string }
 }
 
 export interface App {
@@ -267,7 +269,7 @@ export function createApp(o: AppOptions): App {
       return json(res, 200, { ok: true, looked })
     }
     if (p === '/api/health' && req.method === 'GET') {
-      return json(res, 200, { ok: true, revision, dropped, staleToken, watching: clients.size, desktopKnown: o.desktop.known, ...o.store.stats() })
+      return json(res, 200, { ok: true, revision, dropped, staleToken, watching: clients.size, desktopKnown: o.desktop.known, data: o.data ?? null, ...o.store.stats() })
     }
     if (p === '/api/stream' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' })
