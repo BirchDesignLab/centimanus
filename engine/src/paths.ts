@@ -1,6 +1,5 @@
 // Where the engine keeps what the inbox reads: under the inbox's own data folder, found by the
 // same rule the server uses. The engine does not import the server; a test holds the two agree.
-
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,8 +7,39 @@ import { fileURLToPath } from 'node:url'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
+// The data folder: `ONETOOL_DATA`, else `data/` in the main checkout, so every worktree of a repo
+// shares one (limits, calls out, runs, records, the hook token). The main checkout is found by reading
+// files only, never by running git: a linked worktree's `.git` is a file "gitdir: <common>/worktrees/<name>",
+// that folder's `commondir` names the common git folder (relative to it), and the main checkout is
+// that folder's parent. Anything unreadable or unexpected is this checkout's own `data/`; it never throws.
+// The same rule is kept, as a small copy of its own, in server/src/config.ts and records/src/where.ts
+// (no package imports another); a test in each holds the three to the same cases.
+export type DataWhy = 'ONETOOL_DATA' | 'main checkout' | 'this checkout'
+
+function mainCheckoutOf(root: string): string | null {
+  try {
+    const entry = path.join(root, '.git')
+    const stat = fs.statSync(entry)
+    if (!stat.isFile() || stat.size > 4096) return null
+    const said = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(entry, 'utf8'))
+    if (!said) return null
+    const gitDir = path.resolve(root, said[1] as string)
+    const common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim())
+    if (path.basename(common) !== '.git' || !fs.statSync(common).isDirectory()) return null
+    return path.dirname(common)
+  } catch {
+    return null
+  }
+}
+
+export function dataFolder(root: string = ROOT, env: Record<string, string | undefined> = process.env): { dir: string; why: DataWhy } {
+  if (env.ONETOOL_DATA) return { dir: path.resolve(env.ONETOOL_DATA), why: 'ONETOOL_DATA' }
+  const main = mainCheckoutOf(root)
+  return main ? { dir: path.join(main, 'data'), why: 'main checkout' } : { dir: path.join(root, 'data'), why: 'this checkout' }
+}
+
 export function dataDir(): string {
-  return process.env.ONETOOL_DATA ? path.resolve(process.env.ONETOOL_DATA) : path.join(ROOT, 'data')
+  return dataFolder().dir
 }
 
 // One small file per run, so the inbox knows a run exists and where its folder is.

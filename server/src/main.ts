@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { dataDir, hookUrl, port, ROOT, token } from './config.ts'
+import { dataDir, dataFolder, hookUrl, port, ROOT, token } from './config.ts'
 import { createCodexLanes, defaultCodexDir } from './codex-lanes.ts'
 import { DesktopIndex } from './desktop.ts'
 import { createEngineRuns } from './engine-runs.ts'
@@ -18,7 +18,7 @@ const engine = createEngineRuns({ store, dir: dataDir(), onChange: () => app.not
 // Codex lanes are read from the rollouts Codex writes: at start and every 15 seconds.
 const codexDir = defaultCodexDir()
 const codex = createCodexLanes({ store, dir: codexDir, onChange: () => app.notify() })
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), log: (line) => console.error(line), engine })
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)

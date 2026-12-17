@@ -140,7 +140,7 @@ import { hashOf } from './journal.ts'
 import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts'
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
-import { dataDir, git } from './paths.ts'
+import { dataDir, dataFolder, git } from './paths.ts'
 import { pathsOf } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { run } from './runtime.ts'
@@ -445,6 +445,8 @@ export async function roomCommand(argv: string[]): Promise<number> {
   }
   line('Claude', 'claude', readClaudeLimits(data), claude)
   line('Codex', 'codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex)
+  const folder = dataFolder()
+  say(`data folder: ${folder.dir} (${folder.why === 'ONETOOL_DATA' ? 'set by ONETOOL_DATA' : folder.why === 'main checkout' ? "the main checkout's, shared by its worktrees" : "this checkout's own"})`)
   say(`limits file: ${file}${read.exists ? '' : ' (not made yet: the defaults are in force)'}`)
   say('to change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>   (=default puts the default back; a run\'s seat map still wins for that run)')
   return 0

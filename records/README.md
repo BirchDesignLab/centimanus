@@ -8,8 +8,8 @@ Notes kept in loose files in a checkout get lost, overwritten by a second sessio
 
 | what | where |
 | --- | --- |
-| The file | `data/records.db`, or the path in `ONETOOL_RECORDS` |
-| The data folder (scratch folders live here) | `data/`, or the path in `ONETOOL_DATA` |
+| The file | `data/records.db` in the data folder, or the path in `ONETOOL_RECORDS` |
+| The data folder (scratch folders live here) | `data/` in the main checkout (a linked worktree uses its main checkout's, found by reading files, so every worktree shares one file), or the path in `ONETOOL_DATA` |
 | The command line | `npm run records -- <command>` |
 | The code | `records/src/` |
 | The tests | `records/test/` |
@@ -134,6 +134,6 @@ A write that names a stale version does not win silently: it lands beside the ne
 | `records/src/db.ts` | Opens the file, puts it in WAL mode, makes the schema once under one lock, holds the append-only triggers, refuses a newer file. |
 | `records/src/records.ts` | The writes (`put`, `add`, `drop`) and the reads (`get`, `list`, `history`, `search`, `projects`, `entries`). Holds the versioning and split rules. |
 | `records/src/main.ts` | The command line: parses arguments, calls, prints, sets the exit code. Decides nothing about what a record is. |
-| `records/src/where.ts` | The data folder, the records file, and which project and branch a folder belongs to. |
+| `records/src/where.ts` | The data folder (and why it is that one), the records file, and which project and branch a folder belongs to. |
 | `records/src/import.ts` | Reads a folder of text files into versioned records. |
 | `records/src/scratch.ts` | Makes, lists and sweeps (prints only) scratch folders. |

@@ -569,3 +569,18 @@ test('a session in a worktree beside its main checkout is served under the repos
   await hook({ hook_event_name: 'UserPromptSubmit', session_id: 'wt-session-2', cwd: path.join(root, 'loose'), prompt: 'x' })
   assert.equal((await inbox()).rows.find((r) => r.id === 'wt-session-2')?.project, 'loose')
 })
+
+test('/api/health names the data folder in use and why, and null when it is not told', async () => {
+  assert.equal((JSON.parse((await request('GET', '/api/health')).text) as { data: unknown }).data, null)
+  const q = createReads({ recheckMs: 0 })
+  const data = { dir: path.join(os.tmpdir(), 'main-checkout', 'data'), why: 'main checkout' }
+  const own = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => clock, reads: q, data })
+  await new Promise<void>((resolve) => own.server.listen(0, '127.0.0.1', resolve))
+  try {
+    const reply = await request('GET', '/api/health', { port: (own.server.address() as AddressInfo).port })
+    assert.deepEqual((JSON.parse(reply.text) as { data: unknown }).data, data)
+  } finally {
+    await own.close()
+    q.close()
+  }
+})

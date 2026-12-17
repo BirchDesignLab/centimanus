@@ -80,7 +80,7 @@ Goes on from a run that stopped, was capped, was ended, or whose script threw. I
 npm run engine -- room [--set <claude|codex>.<five-hour|weekly>=<n | default>]
 ```
 
-Free. Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and where that limit came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (a whole number from 1 to 100) to `limits.json` in the data folder. `=default` takes it away and keeps the other keys.
+Free. Names the data folder it is using and why (`ONETOOL_DATA`, the main checkout's, or this checkout's own). Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and where that limit came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (a whole number from 1 to 100) to `limits.json` in the data folder. `=default` takes it away and keeps the other keys.
 
 Before reserving a call, preflight checks each vendor in the settled seat map once. If the CLI reports signed out, run `claude auth login` or `codex login` as indicated. A failed or timed-out check also stops the launch and appears as “sign-in not known” in `room`. When the environment includes `CLAUDE_CODE_OAUTH_TOKEN`, Claude counts as signed in without a status check.
 
@@ -213,7 +213,7 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
 
 Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. A run that is continued names the one it follows in `run_start`.
 
-Under the data folder (`ONETOOL_DATA`, else `data/` at the repo root) the engine keeps what the inbox and other runs share:
+Under the data folder the engine keeps what the inbox and other runs share. The folder is `ONETOOL_DATA` when that is set, else `data/` in the main checkout. A linked worktree (how lanes run) finds its main checkout by reading its `.git` file and the `commondir` it points to, with no process started, so every worktree of a repo shares one folder. If that cannot be read, the checkout's own `data/` is used. `room` prints which folder it is using and why on one line. The server and the records package follow the same rule.
 
 ```
 <data>/
@@ -233,7 +233,6 @@ These are plans. None has a date.
 - Local open-source model seats, so a run can use a model on this machine. <!-- TODO -->
 - Nested waves: a wave whose tasks are themselves waves. <!-- TODO -->
 - Messages between sessions, so a running session can be told something by another. <!-- TODO -->
-- One data folder for every engine on the machine, so a run in a worktree sees the limits set in the main checkout and the calls other runs have out (#64). <!-- TODO -->
 - The per-call reserve as a `room --set` setting, like the limits (#66). <!-- TODO -->
 - Holding queued work until a window resets, so a run waits across a reset instead of ending to be continued. <!-- TODO -->
 
@@ -257,7 +256,7 @@ These are plans. None has a date.
 | `seatcommit.ts` | Commits made by the engine for a seat, and what a brief's calls left in the tree. |
 | `reader.ts` | Reads a kit script's result into an outcome. A script with no reader only "returned". |
 | `post.ts` | Tells the inbox to look at a run now, with the run id and nothing else. |
-| `paths.ts` | The data folder, its subfolders, and path and git helpers. |
+| `paths.ts` | The data folder (and why it is that one), its subfolders, and path and git helpers. |
 | `load.ts` | Loads a workflow script as a module without changing its text. |
 | `strays.ts` | One catch for a promise a script left failing, for the run's length. |
 | `seats/claude.ts` | The Claude seat. |

@@ -32,7 +32,7 @@ Status: **Built** is on `main` and tested. **Building** has a plan and work in f
 | | A wave of a plan's tasks in one command | Built |
 | | Check every sign-in before the first paid call | Built |
 | | Run folders kept out of git by the engine itself | Built |
-| | One data folder for every engine on the machine, worktrees included | Planned |
+| | One data folder for every engine on the machine, worktrees included | Built |
 | | The per-call reserve as a setting, like the limits | Planned |
 | | Hold queued work until a window resets, then wake it | Planned |
 | | Nested waves | Planned |
