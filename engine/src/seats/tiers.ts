@@ -6,6 +6,7 @@ import type { SeatRule } from '../runtime.ts'
 // Codex's model for the kit's default, and the effort it works at. Checked 12-14-26 on a ChatGPT
 // login, Codex CLI 0.177.4: gpt-6.3-astra works; 6.3 sol, luna and terra are rejected. Effort high
 // and xhigh are known good; max and ultra were accepted without an error but are unproven.
+// gpt-6-luna (no .3) ran in codex exec on 12-16-26, per mambo's Codex lane logs; unproven in the engine.
 export const CODEX_MODEL = 'gpt-6.3-astra'
 export const CODEX_EFFORT = 'high'
 

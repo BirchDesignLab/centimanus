@@ -10,6 +10,10 @@ export function codexArgs(req: SeatRequest, last: string, schemaFile: string | n
   if (req.model) args.push('-m', req.model)
   const effort = codexEffort(req.effort)
   if (effort) args.push('-c', `model_reasoning_effort="${effort}"`)
+  // Without this the seat takes its approval setting from ~/.codex/config.toml. With
+  // "on-request", codex exec has nobody to ask and rejects every approval request without a
+  // word, so the call fails in a way nobody sees. The sandbox below is what limits the seat.
+  args.push('-c', 'approval_policy="never"')
   args.push('--sandbox', req.writable ? 'workspace-write' : 'read-only', '-C', req.cwd, '--color', 'never', '--skip-git-repo-check')
   for (const d of req.extraDirs) args.push('--add-dir', d)
   args.push('--json')

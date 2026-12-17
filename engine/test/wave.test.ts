@@ -274,3 +274,10 @@ test('an installed kit older than the kit named is installed again and said; equ
   installedAt(bare, '1.0.0')
   assert.equal(await ensureKit({ kit: null, repo: bare.dir }, () => {}), path.join(installedKit(bare.dir), 'sdd-wave.js'))
 })
+
+// A brief is a script with no reader: what is said of it is whether its calls came back, and
+// --then names it as a brief, not a wave.
+test('a script with no reader whose call failed says the continue command; --then names what it pushed', () => {
+  assert.deepEqual(whatNow({ ...prior, next: null, failed: 1 }), ['1 call(s) failed in it; going on makes only those again: npm run engine -- continue en_p'])
+  assert.throws(() => afterWave('push', 'repo', () => {}, () => ({ status: 1, out: '' }), 'the brief'), /^Error: the brief is complete, and its branch cannot be read, so nothing was pushed$/)
+})

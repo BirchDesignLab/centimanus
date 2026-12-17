@@ -79,6 +79,18 @@ export interface EngineRun {
   sessions: string[]
 }
 
+// What a Codex lane's rollout has said so far. Present only on a lane `codex exec` started.
+export interface CodexLane {
+  // The repository its workspace roots name, for when its folder (a worktree) is gone.
+  repo: string | null
+  branch: string | null
+  effort: string | null
+  // The last tool it ran, as one line.
+  tool: string | null
+  // How long its task took, in Codex's own count, once it is complete.
+  durationMs: number | null
+}
+
 export interface SessionState {
   id: string
   cwd: string | null
@@ -110,6 +122,8 @@ export interface SessionState {
   endReason: string | null
   // Set when the session is a run the engine started, from its event names.
   engine: EngineRun | null
+  // Set when the session is a Codex lane, from its event names. Absent in a state from before it.
+  codex?: CodexLane | null
 }
 
 // What the desktop app's own session record adds: a title, a link back, and when it was last on screen.
@@ -152,6 +166,15 @@ export interface Row {
   tokens: number | null
   // Set when the row is a run the engine started.
   engine: RowEngine | null
+  // Set when the row is a Codex lane.
+  codex?: RowCodex | null
+}
+
+export interface RowCodex {
+  model: string | null
+  effort: string | null
+  // It never said its task was complete, and it has said nothing for a long while.
+  notRunning: boolean
 }
 
 export interface RowEngine {

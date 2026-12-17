@@ -207,3 +207,17 @@ test('an engine run whose owner stopped touching its lock is not running, from a
 test('the slice width is the one the run picture uses', () => {
   assert.equal(buildEngineRun({ id: 'en_x', journal: '', outputs: {}, goneAt: null, now: 0 }).slice, RUN_SLICE_MS)
 })
+
+test("a run that names itself in its first line is that name's row, from the start and after it ends; one that does not is the script's, once it has ended", () => {
+  const lines = launchRun()
+  const named = lines.map((l) => (l.type === 'run_start' ? { ...l, name: 'Fix the parser' } : l))
+  const live = buildEngineRun({ id: 'en_launch', journal: journalOf(named.slice(0, 4)), outputs: {}, goneAt: null, now: T('11:20:10') })
+  assert.equal(live.state, 'running')
+  assert.deepEqual([live.name, live.nameAt], ['Fix the parser', T('11:20:05.717')])
+  const done = buildEngineRun({ id: 'en_launch', journal: journalOf(named), outputs: { [BUILDER]: CLAUDE, [CHECKER]: CLAUDE }, goneAt: null, now: T('11:21:00') })
+  assert.equal(done.name, 'Fix the parser', "its own name, not the script's")
+  const plain = buildEngineRun({ id: 'en_launch', journal: journalOf(lines), outputs: {}, goneAt: null, now: T('11:21:00') })
+  assert.equal(plain.name, 'pair')
+  const early = buildEngineRun({ id: 'en_launch', journal: journalOf(lines.slice(0, 4)), outputs: {}, goneAt: null, now: T('11:20:10') })
+  assert.deepEqual([early.name, early.nameAt], [null, null])
+})

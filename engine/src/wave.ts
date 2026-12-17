@@ -49,7 +49,7 @@ export function seatMinutes(rest: string[]): number | undefined {
   return n < 1 ? undefined : Math.min(1440, Math.floor(n))
 }
 
-const FLAGS_ALONE = new Set(['--default-context', '--fallback'])
+export const FLAGS_ALONE = new Set(['--default-context', '--fallback'])
 
 export function parseWave(argv: string[], env: Record<string, string | undefined> = process.env, now = Date.now()): WaveOptions {
   const o: Partial<WaveOptions> & { rest: string[] } = { rest: [] }
@@ -184,7 +184,8 @@ export function whatNow(p: Prior): string[] {
     return [`it ended ${p.how}. To go on from where it was: ${go}`]
   }
   const out = p.outcome
-  if (!out) return []
+  // A script nobody can read the result of (a brief): what is known is whether its calls came back.
+  if (!out) return failed
   const where = out.task === undefined ? '' : `task ${String(out.task)}`
   if (out.what === 'complete') return [`complete${typeof out.head === 'string' ? `, at HEAD ${out.head.slice(0, 12)}` : ''}`]
   const result = path.join(p.runDir, 'result.json')
@@ -206,11 +207,12 @@ export function whatNow(p: Prior): string[] {
 // What is done with a wave that came out complete, named when it was launched: its branch pushed,
 // and with `pr` a pull request opened from its commits. Never a merge. Returns what was done, or
 // throws saying what was not.
-export function afterWave(then: Then, repo: string, say: (line: string) => void, run: (cmd: string, args: string[]) => { status: number | null; out: string } = runIn(repo)): void {
+// `what` names the run in what is said of it: a wave, or a brief.
+export function afterWave(then: Then, repo: string, say: (line: string) => void, run: (cmd: string, args: string[]) => { status: number | null; out: string } = runIn(repo), what = 'the wave'): void {
   const branch = run('git', ['branch', '--show-current'])
-  if (branch.status !== 0 || !branch.out) throw new Error('the wave is complete, and its branch cannot be read, so nothing was pushed')
+  if (branch.status !== 0 || !branch.out) throw new Error(`${what} is complete, and its branch cannot be read, so nothing was pushed`)
   const pushed = run('git', ['push', '-u', 'origin', branch.out])
-  if (pushed.status !== 0) throw new Error(`the wave is complete, and its branch ${branch.out} was not pushed: ${pushed.out.split('\n').slice(-2).join(' ')}`)
+  if (pushed.status !== 0) throw new Error(`${what} is complete, and its branch ${branch.out} was not pushed: ${pushed.out.split('\n').slice(-2).join(' ')}`)
   say(`pushed ${branch.out}`)
   if (then !== 'pr') return
   const pr = run('gh', ['pr', 'create', '--fill', '--head', branch.out])

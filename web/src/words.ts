@@ -43,9 +43,13 @@ export function stateOf(row: Row): string {
     parts.push(`snoozed until ${clock(row.snoozeUntil)}`)
   } else if (row.kind === 'turn_end') {
     parts.push('seen')
+  } else if (row.codex?.notRunning) {
+    parts.push('not running')
   } else {
     parts.push(row.ended ? 'ended' : 'idle')
   }
+  // A Codex lane says so first, with the model it runs on.
+  if (row.codex) parts.unshift(['Codex', row.codex.model, row.codex.effort].filter(Boolean).join(' '))
   return parts.join(' · ')
 }
 

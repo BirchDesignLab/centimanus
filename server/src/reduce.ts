@@ -1,9 +1,9 @@
 import { backgroundTasks, describePlan, describeQuestion, describeTool, isWake, wakeEnded } from './describe.ts'
 import { clip, firstLine, lastLine } from './text.ts'
-import type { EngineRun, HookEvent, Need, NeedKind, SessionState } from './types.ts'
+import type { CodexLane, EngineRun, HookEvent, Need, NeedKind, SessionState } from './types.ts'
 
 // Bump when the rules below change: the store then replays its journal through them.
-export const REDUCER_VERSION = 5
+export const REDUCER_VERSION = 6
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -36,6 +36,7 @@ export function fresh(id: string, at: number): SessionState {
     ended: false,
     endReason: null,
     engine: null,
+    codex: null,
   }
 }
 
@@ -55,6 +56,8 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
 
   // A line of an engine run's own journal. The run is one session, and its rules are its own.
   if (name.startsWith('Engine.')) return engine(s, e, at)
+  // A fact of a Codex lane's own rollout. The lane is one session, and its rules are its own.
+  if (name.startsWith('Codex.')) return codex(s, e, at)
 
   // The desktop app's own helper. A few seconds after each turn it guesses the next prompt, and
   // that reports as a SubagentStop with an empty agent_type and no SubagentStart before it. It is
@@ -385,4 +388,78 @@ function ended(run: EngineRun, e: HookEvent, at: number, reasons: string): { nee
   const headline = run.what === 'parked' ? `${where}parked${tail}` : `${where}stopped${run.stopPoint ? ` at ${run.stopPoint}` : ''}${tail}`
   const sentence = headline.charAt(0).toUpperCase() + headline.slice(1)
   return { need: { kind: 'question', since: at, headline: sentence, detail: [text(outcome.problem), NEXT[run.next] ?? ''].filter(Boolean).join('\n\n'), agent: null, tool: 'engine' }, said: sentence }
+}
+
+// ---------- a Codex lane ----------
+//
+// The events are facts from the rollout Codex writes for a `codex exec` (codex.ts, from a capture
+// of 59 real rollouts: scripts/probes/codex-rollouts.mjs), journaled under names that begin
+// `Codex.`. A lane is one row: at work from its start until its one task is complete. Whoever
+// started it reads what it came to, so a lane that finished needs nobody; one that failed does.
+
+const freshLane = (): CodexLane => ({ repo: null, branch: null, effort: null, tool: null, durationMs: null })
+
+// The brief's own heading, when it has one: "# Lane GN-A: ..." is a better title than its first line.
+function heading(prompt: string): string | null {
+  const m = /^#{1,3}\s+(.+)$/m.exec(prompt)
+  return m && m[1] ? firstLine(m[1], 80) : null
+}
+
+function codex(prev: SessionState, e: HookEvent, at: number): SessionState {
+  const s = prev
+  const lane: CodexLane = s.codex ? { ...s.codex } : freshLane()
+  s.codex = lane
+  s.lastEventAt = at
+  s.events += 1
+  s.lastEvent = e.hook_event_name
+  s.forgottenAt = 0
+
+  switch (e.hook_event_name.slice('Codex.'.length)) {
+    case 'start':
+      if (text(e.cwd)) s.cwd = text(e.cwd)
+      lane.repo = text(e.repo) || null
+      lane.branch = text(e.branch) || null
+      s.status = 'working'
+      s.ended = false
+      s.turnStartedAt = at
+      break
+
+    case 'context':
+      if (text(e.model)) s.model = text(e.model)
+      if (text(e.effort)) lane.effort = text(e.effort)
+      break
+
+    case 'prompt': {
+      const prompt = text(e.prompt)
+      s.lastPrompt = clip(prompt, 8000)
+      s.lastPromptAt = at
+      s.turns += 1
+      s.title = heading(prompt) ?? (firstLine(prompt, 64) || null)
+      break
+    }
+
+    case 'task_started':
+      s.status = 'working'
+      s.ended = false
+      if (!s.turnStartedAt) s.turnStartedAt = at
+      break
+
+    case 'tool':
+      if (text(e.tool)) lane.tool = text(e.tool)
+      break
+
+    case 'task_complete': {
+      const message = text(e.message)
+      const error = text(e.error)
+      lane.durationMs = typeof e.durationMs === 'number' ? e.durationMs : null
+      s.lastMessage = message ? clip(message, 24000) : null
+      s.lastMessageAt = at
+      s.ended = true
+      s.endReason = error ? 'error' : 'complete'
+      s.need = error ? { kind: 'failure', since: at, headline: `Codex stopped on an error: ${firstLine(error, 160)}`, detail: [error, message].filter(Boolean).join('\n\n'), agent: null } : null
+      s.status = error ? 'waiting' : 'idle'
+      break
+    }
+  }
+  return s
 }
