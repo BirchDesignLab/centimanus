@@ -143,7 +143,7 @@ test('in a linked worktree a Codex build call is told not to commit, and the eng
   assert.deepEqual([logged[0]?.label, logged[0]?.ok, logged[0]?.files], ['implementer', true, ['built.txt']])
 })
 
-test('a task whose kit commit mode is none or controller is not committed for, and its prompt is the kit own: the kit decides who commits', async () => {
+test('a task whose kit commit mode is none or controller gets no commit note or commit from the engine', async () => {
   for (const commit of ['none', 'controller']) {
     const { wt } = worktree()
     const seat = leaver('codex', wt)
@@ -160,7 +160,7 @@ test('a task whose kit commit mode is none or controller is not committed for, a
   assert.equal(commitModeOf(null, false), 'implementer')
 })
 
-test('outside a linked worktree, or for a Claude seat, nothing is added to the prompt and nothing is committed for the seat', async () => {
+test('outside a linked worktree, or for a Claude seat, a kit task gets no commit note or commit from the engine', async () => {
   for (const [name, on] of [['codex', false], ['claude', true]] as const) {
     const { wt } = worktree()
     const seat = leaver(name, wt)
@@ -234,6 +234,7 @@ test('in engine mode the engine commits for a Claude or a Codex seat, in a plain
       assert.equal(sh(cwd, 'status', '--porcelain'), '', at)
       const prompt = seat.calls[0]?.prompt ?? ''
       assert.match(prompt, /Do the thing\./, at)
+      assert.match(prompt, /never encode, split or disguise a value to pass a check\./, at)
       assert.match(prompt, /do not run `git add` or `git commit`/, at)
       assert.match(prompt, /commit-message\.txt$/m, at)
       assert.doesNotMatch(prompt, /worktree/, `${at}: the note is not about worktrees`)
@@ -274,6 +275,7 @@ test('a read-only brief that leaves the tree dirty is reported, and the tree is 
     assert.equal(headOf(w.main), before, `${vendor}: not committed`)
     assert.equal(sh(w.main, 'status', '--porcelain'), '?? built.txt', `${vendor}: not cleaned`)
     assert.doesNotMatch(seat.calls[0]?.prompt ?? '', /Engine note/, vendor)
+    assert.match(seat.calls[0]?.prompt ?? '', /never encode, split or disguise a value to pass a check\./, vendor)
     const finish = finishOf(got.end)
     assert.deepEqual(finish?.commits, [], vendor)
     assert.equal(finish?.left.length, 1, vendor)

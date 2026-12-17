@@ -1,7 +1,7 @@
 // Runs a workflow script outside any vendor's app. The script is handed the functions Claude
 // Code's Workflow tool gives it (agent, parallel, pipeline, phase, log, workflow) and `args`, and
 // each agent() call is one headless run of a seat. Everything that happens goes into the run's
-// journal; nothing is added to a script's prompts.
+// journal. Call keys use the script's prompt before the engine adds its instructions.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -220,7 +220,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
       if (at) o.say(`the refused launch is recorded for the inbox in ${at}`)
       return { how: 'precondition', reasons }
     }
-    const where = runFolder(o.cwd, o.runDir, g.data)
+    const where = runFolder(o.cwd, o.runDir, g.data, o)
     if (where.reasons.length) return refuse(where.reasons, where.top)
     const got = claimFolder(o.runDir, o.runId)
     if ('refused' in got) return refuse([got.refused], where.top)
@@ -269,7 +269,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   let checked: Checked | null = null
   let holding: Holding | null = null
   if (g) {
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) }, g)
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) }, g)
     if (checked.reasons.length) return stop(checked.reasons)
     const lock: Lock = { runId: o.runId, repo: checked.top as string, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
@@ -736,6 +736,9 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const engineMode = commitsFor && commitModeOf(args, brief) === 'engine'
       const readOnly = readOnlyBrief(args, brief)
       const messageFile = path.join(outDir, MESSAGE_FILE)
+      const instructions = 'If a check refuses something, leave it out and report it; never encode, split or disguise a value to pass a check.'
+      const sent = [String(prompt), instructions]
+      if (commitsFor) sent.push((engineMode ? engineNote : worktreeNote)(messageFile))
       // A read-only seat's HEAD is taken too: it must not have moved.
       const headBefore = commitsFor || readOnly ? headOf(o.cwd) : null
       if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
@@ -746,7 +749,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         try {
           res = await seat.run({
             label,
-            prompt: commitsFor ? `${String(prompt)}\n${(engineMode ? engineNote : worktreeNote)(messageFile)}` : String(prompt),
+            prompt: sent.join('\n'),
             schema: opts.schema,
             cwd: o.cwd,
             model,

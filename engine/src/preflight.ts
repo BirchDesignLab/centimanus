@@ -30,7 +30,7 @@ export type Guard = {
 // `continues`: the run goes on from one that ended. The tree is taken as that run left it (a
 // stopped build seat leaves its work uncommitted, and the kit's own checks rule on it), and HEAD
 // is not held to the args' base, which the earlier run's commits have moved past. Both are said.
-export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; seatNames: string[]; continues?: boolean }
+export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; extraDirs?: string[]; seatNames: string[]; continues?: boolean }
 
 export type Checked = {
   reasons: string[]
@@ -148,28 +148,63 @@ function unresolved(p: string): string | null {
 const FIX_INSIDE = "the work folder is the args' workDir (sdd-args.mjs build --work-dir <a folder inside the repo>), the run folder is --run-dir, and any other is --add-dir; all must be inside the worked repo and git-ignored (sandbox/ is the usual place)"
 const FIX_IGNORED = 'git-ignore it, for example /sandbox/ in .gitignore or .git/info/exclude; that one rule covers the run folders (sandbox/engine/<run id>) and a work folder under sandbox/ (sandbox/sdd/...)'
 
-// What is wrong with a folder the run writes to: it must be inside the worked repo where it lands,
-// ignored by git, and makeable. Nothing is made here.
-function folderReasons(top: string, d: string): string[] {
+// Only the run folder gets a local rule. Git shares info/exclude across linked worktrees.
+function excludeRun(top: string, relative: string): string | null {
+  const common = git(top, ['rev-parse', '--git-common-dir'])
+  if (!common.ok || !common.out) throw new Error(common.out || 'git did not name its common folder')
+  const info = path.resolve(top, common.out, 'info')
+  const file = path.join(info, 'exclude')
+  fs.mkdirSync(info, { recursive: true })
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+  if (fs.lstatSync(info).isSymbolicLink() || (stat && (!stat.isFile() || stat.nlink !== 1))) throw new Error(`refusing to write through a link at ${file}`)
+  // A folder name is literal, even when it contains git pattern characters.
+  const entry = `/${relative.replace(/[\\*?\[]/g, '\\$&')}/`
+  const before = stat ? fs.readFileSync(file, 'utf8') : ''
+  if (before.split(/\r?\n/).includes(entry)) return null
+  const eol = before.includes('\r\n') ? '\r\n' : '\n'
+  const separator = before && !before.endsWith('\n') ? eol : ''
+  fs.appendFileSync(file, separator + entry + eol)
+  return entry
+}
+
+// Only the check before claiming the run folder may add an exclusion. Preflight checks it again.
+function folderReasons(top: string, d: string, exclude?: (relative: string) => void): string[] {
   const lost = unresolved(d)
   if (lost) return [`a folder the run writes to cannot be resolved to where it lands, so it is refused: ${d} (${lost})`]
   if (!landsWithin(top, d)) {
     return [namedWithin(top, d) ? `a folder the run writes to leads outside the worked repo through a link or junction: ${d} lands at ${landing(d)}` : `a folder the run writes to is outside the worked repo: ${d}; ${FIX_INSIDE}`]
   }
-  if (!git(top, ['check-ignore', '-q', '--', landsAt(top, d) || '.']).ok) return [`a folder the run writes to is not ignored by git: ${d}; ${FIX_IGNORED}`]
   if (!creatable(d)) return [`a folder the run writes to cannot be made: ${d}`]
-  return []
+  const relative = landsAt(top, d).split(path.sep).join('/')
+  const refused = [`a folder the run writes to is not ignored by git: ${d}; ${FIX_IGNORED}`]
+  if (!relative || /[\r\n]/.test(relative) || /^\.git(\/|$)/i.test(relative)) return refused
+  // The slash lets git match a directory-only rule before the folder exists.
+  const ignored = () => git(top, ['check-ignore', '-q', '--', relative + '/']).ok
+  if (ignored()) return []
+  if (!exclude) return refused
+  try {
+    exclude(relative)
+  } catch (e) {
+    return [`the run folder could not be added to git's info/exclude: ${d} (${message(e)})`]
+  }
+  return ignored() ? [] : refused
 }
 
 // Where the run folder is, checked before anything is made or written there: inside the worked
 // repo where it lands, ignored by git, makeable, and named by no lock or marker. A folder a record
 // names is that run's, live or dead: what it left is `clear`'s to show, so no launch writes there.
 // `top`: the worked repo's top folder, when the worked folder is a checkout.
-export function runFolder(cwd: string, runDir: string, data: string | null = null): { reasons: string[]; top: string | null } {
+export function runFolder(cwd: string, runDir: string, data: string | null = null, launch?: { runId: string; say: (line: string) => void }): { reasons: string[]; top: string | null } {
   const found = git(cwd, ['rev-parse', '--show-toplevel'])
   if (!found.ok || !found.out) return { reasons: [`the worked folder is not a git checkout: ${cwd}`], top: null }
   const top = path.resolve(found.out)
-  const reasons = folderReasons(top, runDir)
+  const exclude = launch && ((relative: string) => {
+    // Share one rule only for the default location, even when cwd is below the repo top.
+    const usual = path.join(realOf(cwd), 'sandbox', 'engine', launch.runId)
+    const entry = excludeRun(top, landing(runDir) === usual ? path.posix.dirname(relative) : relative)
+    if (entry) launch.say(`added ${entry} to git's info/exclude`)
+  })
+  const reasons = folderReasons(top, runDir, exclude)
   if (reasons.length || data === null) return { reasons, top }
   for (const n of namedRunDirs(data, top)) {
     if (within(landing(n.runDir), landing(runDir))) {
@@ -389,8 +424,11 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     else if (top && !landsWithin(top, at)) reasons.push(`an output the run writes in the worked repo lands outside it: ${at}`)
     else if (!creatable(path.dirname(at))) reasons.push(`an output's folder cannot be made: ${path.dirname(at)}`)
   }
-  const inside = [...p.makes, o.runDir]
-  if (top) for (const d of inside) reasons.push(...folderReasons(top, d))
+  if (top) {
+    // Seats also get external inputs and a linked worktree's git folder. Only check extras in the checkout.
+    const extras = (o.extraDirs ?? []).filter((d) => namedWithin(top, d))
+    for (const d of new Set([...p.makes, o.runDir, ...extras])) reasons.push(...folderReasons(top, d))
+  }
   if (!reasons.length) for (const d of p.makes) fs.mkdirSync(d, { recursive: true })
 
   const marks = top ? [...new Set([...p.makes, o.runDir].filter((d) => landsWithin(top, d)).map((d) => landsAt(top, d).replace(/\\/g, '/')))] : []

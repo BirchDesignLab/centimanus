@@ -134,7 +134,7 @@ sequenceDiagram
 4. **Own the checkout.** The run listens on a pipe named from the checkout's top folder. Only one process can, so only one run works a checkout at a time. A lock file in the data folder is touched every ten seconds, and a marker lives in the checkout's git folder. A run that died leaves both, and they are not taken over until `clear --release`.
 5. **Room check.** Before every paid call the engine reads the vendor's windows and the calls out on that vendor across all runs. A call that may not start waits for calls to come back or for the window to reset. If the reset is past `--hold-max-min`, Codex's seats go to the named fallback, or the run is ended so it can be continued after the reset.
 6. **Reserve, then call.** `agent_reserved` is written to the journal before the seat starts, and a call that cannot be written is not started. The cap counts reservations. At the cap the run ends as capped and the script is told nothing.
-7. **Seat call.** One headless process per call, started without a shell, with its raw output kept in the run folder.
+7. **Seat call.** One headless process per call, started without a shell, with its raw output kept in the run folder. Every seat is told to leave out and report anything a check refuses. Replay matches the script's original prompt before the engine adds instructions.
 8. **Commit.** For a brief, or for a Codex build seat in a linked worktree (where Codex's sandbox cannot commit), the engine stages and commits what the seat left, and journals `seat_commit`.
 9. **End.** The result is kept whole in `result.json`, the checkout is given back, and `run_end` is the last line.
 10. **Post.** Each journal line asks the inbox to look. A burst is one post, and the end is posted at once. The post carries the run id and nothing else, and the engine never reads the answer. The inbox reads the run's own journal.
@@ -187,6 +187,8 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 ## Files a run leaves
 
 The run folder is `sandbox/engine/<run id>` in the worked repo, unless `--run-dir` names another inside it.
+
+If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or the specific `--run-dir` to the repo's local `info/exclude` and reports the entry. Linked worktrees share that file. The engine checks again before writing to the folder. You still need to ignore work folders and any `--add-dir` folders inside the checkout.
 
 ```
 <run folder>/
