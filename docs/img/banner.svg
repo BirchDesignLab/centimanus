@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-labelledby="t d">
+  <title id="t">One screen for what needs you</title>
+  <desc id="d">Six agent lanes run left to right on hairlines. Most are at work; one has stopped on a question and is drawn in the warm highlight, and its thread is pulled to the one line that matters: now.</desc>
+  <style>
+    .label { font: 500 13px 'Marcellus', 'Spectral', Georgia, serif; letter-spacing: 3.2px; fill: #a89f8f; }
+    .head { font: 400 46px 'Spectral', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif; fill: #f4f0e6; }
+    .sub { font: 400 18px 'Spectral', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif; fill: #d9d3c5; }
+    .lane { font: 400 11px 'Cascadia Mono', Consolas, ui-monospace, monospace; fill: #a89f8f; }
+    .now { font: 500 11px 'Marcellus', Georgia, serif; letter-spacing: 2.4px; fill: #c9a675; }
+    .hair { stroke: rgba(244, 240, 230, 0.10); stroke-width: 1; }
+    .line { stroke: rgba(244, 240, 230, 0.22); stroke-width: 1; }
+    .work { stroke: #a3bd8f; stroke-width: 2; stroke-linecap: round; }
+    .done { stroke: rgba(244, 240, 230, 0.35); stroke-width: 2; stroke-linecap: round; }
+    .warm { stroke: #c9a675; stroke-width: 2; stroke-linecap: round; }
+  </style>
+
+  <rect width="1200" height="380" fill="#1c1a17"/>
+  <rect x="16.5" y="16.5" width="1167" height="347" fill="none" class="line"/>
+
+  <!-- Left: the words -->
+  <text x="64" y="104" class="label">A DESK FOR AGENT WORK</text>
+  <text x="62" y="168" class="head">One screen for</text>
+  <text x="62" y="222" class="head">what needs you.</text>
+  <line x1="64" y1="252" x2="420" y2="252" class="hair"/>
+  <text x="64" y="284" class="sub">Claude Code and Codex. Every session, every run.</text>
+  <text x="64" y="310" class="sub">Watched from their own events. Paid for on purpose.</text>
+
+  <!-- Right: six lanes on true time, the right edge is now -->
+  <g transform="translate(560 72)">
+    <line x1="0" y1="0" x2="560" y2="0" class="hair"/>
+    <line x1="0" y1="236" x2="560" y2="236" class="hair"/>
+
+    <text x="0" y="30" class="lane">claude  build</text>
+    <line x1="120" y1="26" x2="300" y2="26" class="done"/>
+    <line x1="312" y1="26" x2="500" y2="26" class="work"/>
+
+    <text x="0" y="66" class="lane">codex   review</text>
+    <line x1="120" y1="62" x2="210" y2="62" class="done"/>
+    <line x1="236" y1="62" x2="500" y2="62" class="work"/>
+
+    <text x="0" y="102" class="lane">claude  plan</text>
+    <line x1="120" y1="98" x2="372" y2="98" class="warm"/>
+    <circle cx="372" cy="98" r="5" fill="#1c1a17" class="warm"/>
+    <path d="M 377 98 C 430 98, 450 118, 500 118" fill="none" class="warm" stroke-dasharray="2 5"/>
+
+    <text x="0" y="138" class="lane">codex   fix</text>
+    <line x1="120" y1="134" x2="160" y2="134" class="done"/>
+    <line x1="176" y1="134" x2="268" y2="134" class="done"/>
+    <line x1="284" y1="134" x2="500" y2="134" class="work"/>
+
+    <text x="0" y="174" class="lane">claude  check</text>
+    <line x1="120" y1="170" x2="420" y2="170" class="done"/>
+    <circle cx="420" cy="170" r="3" fill="rgba(244, 240, 230, 0.35)"/>
+
+    <text x="0" y="210" class="lane">codex   lane</text>
+    <line x1="260" y1="206" x2="500" y2="206" class="work"/>
+
+    <!-- now -->
+    <line x1="500" y1="-8" x2="500" y2="244" stroke="#c9a675" stroke-width="1"/>
+    <circle cx="500" cy="118" r="7" fill="#c9a675"/>
+    <text x="512" y="123" class="now">YOU</text>
+    <text x="482" y="262" class="now">NOW</text>
+  </g>
+</svg>
