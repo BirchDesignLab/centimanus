@@ -214,27 +214,61 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
 // How long the helper that ends a tree on Windows is given before it is ended itself.
 const KILL_HELPER_MS = 10_000
 
-// Kills one process and its children by process id. Never by name: a name kills every process of
-// that name on the machine. On Windows a helper does it; the helper failing to start, or hanging,
-// neither throws nor keeps the engine up.
-export function killTree(pid?: number, onFailure?: () => void): void {
-  if (!pid) return
-  if (process.platform === 'win32') {
-    let helper: ReturnType<typeof spawn>
+type KillHelper = {
+  on(event: 'error', listener: () => void): void
+  on(event: 'close', listener: (code: number | null) => void): void
+  kill(): void
+  unref(): void
+}
+
+function endHelper(helper: KillHelper): void {
+  try {
+    helper.kill()
+  } catch {
+    // A helper may already be gone. Still try the others.
+  }
+}
+
+export function makeTaskkill(start: (pid: number) => KillHelper, onExit: (end: () => void) => void) {
+  // The timers die with the engine. One synchronous exit hook ends any helpers still open
+  // through their own child handles, even if the engine exits right after starting one.
+  const open = new Set<KillHelper>()
+  onExit(() => {
+    for (const helper of open) endHelper(helper)
+  })
+  return (pid: number, onFailure?: () => void): void => {
+    let helper: KillHelper
     try {
-      helper = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+      helper = start(pid)
     } catch {
       onFailure?.()
       return
     }
     helper.on('error', () => {})
-    const bound = setTimeout(() => helper.kill(), KILL_HELPER_MS)
+    open.add(helper)
+    const bound = setTimeout(() => endHelper(helper), KILL_HELPER_MS)
     bound.unref()
     helper.on('close', code => {
+      open.delete(helper)
       clearTimeout(bound)
       if (code !== 0) onFailure?.()
     })
     helper.unref()
+  }
+}
+
+const taskkill = process.platform === 'win32' ? makeTaskkill(
+  pid => spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }),
+  end => process.on('exit', end),
+) : undefined
+
+// Kills one process and its children by process id. Never by name: a name kills every process of
+// that name on the machine. On Windows a helper does it. A helper that fails to start or hangs
+// neither throws nor keeps the engine up.
+export function killTree(pid?: number, onFailure?: () => void): void {
+  if (!pid) return
+  if (taskkill) {
+    taskkill(pid, onFailure)
   } else {
     try {
       process.kill(pid, 'SIGKILL')
