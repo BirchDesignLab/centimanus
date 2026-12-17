@@ -15,7 +15,7 @@ import type { Line } from './journal.ts'
 import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveChildArgs, waveTaskScript } from './kit.ts'
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
-import { ROOM_DEFAULTS, codexRoom } from './seats/room.ts'
+import { ROOM_DEFAULTS, codexRoom, inForce, limitsFile, readLimits } from './seats/room.ts'
 import type { Limits, Room } from './seats/room.ts'
 
 export type Guard = {
@@ -289,13 +289,15 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (ownFallback) reasons.push("the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another")
   if (rulesOf(seatMap).some(([, r]) => r.seat === 'codex')) {
     const s = seatMap.codex ?? {}
-    codex = codexRoom(g.codexLimits(), now, { fiveHourMax: s.fiveHourMax ?? ROOM_DEFAULTS.fiveHourMax, weeklyMax: s.weeklyMax ?? ROOM_DEFAULTS.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours })
+    // The same limits the run's budget takes: the default, then limits.json, then this seat map.
+    const f = inForce(readLimits(limitsFile(g.data)).codex, s)
+    codex = codexRoom(g.codexLimits(), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, { vendor: 'codex', from: f.from })
     if (!codex.ok && !ownFallback) {
       const to = s.fallback
       if (to) {
         fallback = true
         seatMap = swapCodex(seatMap, to)
-      } else reasons.push(`${codex.why}, and the seat map names no fallback for Codex's seats`)
+      } else reasons.push(`${codex.plain ?? codex.why}, and the seat map names no fallback for Codex's seats${codex.fix ? ` ${codex.fix}` : ''}`)
     }
   }
   const rules = rulesOf(seatMap)

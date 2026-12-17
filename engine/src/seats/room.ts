@@ -16,7 +16,10 @@ export type RoomSettings = { fiveHourMax: number; weeklyMax: number; maxAgeHours
 // suggestion, asked of the developer. A seat map may set its own.
 export const ROOM_DEFAULTS: RoomSettings = { fiveHourMax: 90, weeklyMax: 90, maxAgeHours: 6 }
 
-export type Room = { ok: boolean; why: string; fiveHour: number | null; weekly: number | null; ageMinutes: number | null }
+// `plain` and `fix`: for a window over its limit, when the caller says where the limit came from,
+// `why` is the plain words and then the fix; the two are kept apart so a message can put its own
+// words between them.
+export type Room = { ok: boolean; why: string; plain?: string; fix?: string; fiveHour: number | null; weekly: number | null; ageMinutes: number | null }
 
 function windowOf(v: unknown): Window | null {
   if (v === null || typeof v !== 'object') return null
@@ -47,7 +50,7 @@ export function limitsIn(text: string): Limits | null {
 
 // Room, no room, or not known. A window whose reset time has passed is read as reset. Figures
 // older than the limit are too old, unless every window they name has reset since. Pure.
-export function codexRoom(limits: Limits | null, now: number, s: RoomSettings = ROOM_DEFAULTS): Room {
+export function codexRoom(limits: Limits | null, now: number, s: RoomSettings = ROOM_DEFAULTS, origin?: Origin): Room {
   if (!limits) return { ok: false, why: 'Codex has written no figures for its limits on this machine', fiveHour: null, weekly: null, ageMinutes: null }
   const ageMinutes = Math.round((now - limits.at) / 60_000)
   const used = (w: Window | undefined) => (w ? (w.resetsAt <= now ? 0 : w.usedPercent) : null)
@@ -62,8 +65,14 @@ export function codexRoom(limits: Limits | null, now: number, s: RoomSettings = 
   if (now - limits.at > s.maxAgeHours * 3_600_000 && !allReset) {
     return { ok: false, why: `Codex's figures are ${Math.round(ageMinutes / 60)} hours old, past the ${s.maxAgeHours} allowed, and not every window has reset since`, ...base }
   }
-  if (fiveHour > s.fiveHourMax) return { ok: false, why: `Codex's five-hour window is at ${fiveHour} percent, over ${s.fiveHourMax}`, ...base }
-  if (weekly > s.weeklyMax) return { ok: false, why: `Codex's weekly window is at ${weekly} percent, over ${s.weeklyMax}`, ...base }
+  const over = (name: string, key: LimitKey, used: number, max: number): Room => {
+    const plain = `Codex's ${name} window is at ${used} percent, over ${max}`
+    if (!origin) return { ok: false, why: plain, ...base }
+    const fix = fixFor(origin, key, max, used)
+    return { ok: false, why: `${plain} ${fix}`, plain, fix, ...base }
+  }
+  if (fiveHour > s.fiveHourMax) return over('five-hour', 'fiveHourMax', fiveHour, s.fiveHourMax)
+  if (weekly > s.weeklyMax) return over('weekly', 'weeklyMax', weekly, s.weeklyMax)
   return { ok: true, why: 'room', ...base }
 }
 
@@ -157,12 +166,14 @@ export type Admit =
   | { ok: true; fiveHour: number | null; weekly: number | null }
   // `until`: when the window that is in the way resets. Null when only the calls already out are
   // in the way: it is looked at again as they come back.
-  | { ok: false; why: string; until: number | null; fiveHour: number | null; weekly: number | null }
+  // `plain`: the refusal's own words; `fix`: how to change the limit, when the limit is what refused
+  // (else empty); `why` is the two together.
+  | { ok: false; why: string; plain: string; fix: string; until: number | null; fiveHour: number | null; weekly: number | null }
 
 // Whether one more call may start on a vendor. `out`: paid calls already out on it, across every
 // run. Figures that are not known let the call start: they are known once a call has run. A window
 // whose reset time has passed is read as reset. Pure.
-export function admit(who: string, limits: Limits | null, out: number, now: number, b: Budget): Admit {
+export function admit(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin): Admit {
   const byLength = [...(limits?.windows ?? [])].sort((x, y) => x.windowMinutes - y.windowMinutes)
   const short = byLength.find((w) => w.windowMinutes <= 24 * 60)
   const long = byLength.find((w) => w.windowMinutes > 24 * 60)
@@ -170,23 +181,176 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
   const fiveHour = used(short)
   const weekly = used(long)
   const base = { fiveHour, weekly }
-  const check = (name: string, u: number | null, w: Window | undefined, max: number, reserve: number): Admit | null => {
+  const no = (plain: string, until: number | null, fix = ''): Admit => ({ ok: false, why: fix ? `${plain} ${fix}` : plain, plain, fix, until, ...base })
+  const check = (name: string, key: LimitKey, u: number | null, w: Window | undefined, max: number, reserve: number): Admit | null => {
     if (u === null) return null
     const until = w && w.resetsAt > now ? w.resetsAt : null
-    if (u > max) return { ok: false, why: `${who}'s ${name} window is at ${u} percent, over ${max}`, until, ...base }
-    if (u + reserve > 100) return { ok: false, why: `${who}'s ${name} window is at ${u} percent, and a call is allowed ${reserve} points`, until, ...base }
-    if (u + (out + 1) * reserve > 100) return { ok: false, why: `${who}'s ${name} window is at ${u} percent with ${out} call(s) out, each allowed ${reserve} points`, until: null, ...base }
+    // Only a refusal the limit itself causes is given the way to change it: the other two are about
+    // what a call is allowed, and a higher limit would not let it past.
+    if (u > max) return no(`${who}'s ${name} window is at ${u} percent, over ${max}`, until, origin ? fixFor(origin, key, max, u) : '')
+    if (u + reserve > 100) return no(`${who}'s ${name} window is at ${u} percent, and a call is allowed ${reserve} points`, until)
+    if (u + (out + 1) * reserve > 100) return no(`${who}'s ${name} window is at ${u} percent with ${out} call(s) out, each allowed ${reserve} points`, null)
     return null
   }
-  return check('weekly', weekly, long, b.weeklyMax, b.weeklyReserve) ?? check('five-hour', fiveHour, short, b.fiveHourMax, b.reserve) ?? { ok: true, ...base }
+  return check('weekly', 'weeklyMax', weekly, long, b.weeklyMax, b.weeklyReserve) ?? check('five-hour', 'fiveHourMax', fiveHour, short, b.fiveHourMax, b.reserve) ?? { ok: true, ...base }
 }
 
 // One vendor's windows as a line: where each stands, how old the figures are, the calls out, and
 // whether one more call may start. Pure.
-export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget): string {
-  const a = admit(who, limits, out, now, b)
-  const may = a.ok ? 'one more call may start' : `not now: ${a.why}${a.until === null ? '' : `, until ${new Date(a.until).toISOString()}`}`
+export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin): string {
+  const a = admit(who, limits, out, now, b, origin)
+  const may = a.ok ? 'one more call may start' : `not now: ${refusal(a)}`
   if (!limits) return `${who}: nothing known of its windows yet; ${out} call(s) out; ${may}`
   const show = (v: number | null): string => (v === null ? 'not known' : `${v} percent`)
   return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${Math.max(0, Math.round((now - limits.at) / 60_000))} min old; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
+}
+
+// ---------- the limits the developer sets ----------
+// `limits.json` in the inbox's data folder: { "claude": { "fiveHourMax": n, "weeklyMax": n }, "codex": { ... } }.
+// Every key is optional, each a whole number from 1 to 100. The order of precedence is the default
+// (BUDGETS), then this file, then a run's own seat map (`claude` and `codex` in it), which is for
+// a one-off run. Codex's room check at the start of a run and its budget during it both take
+// their limits from here, so they cannot disagree.
+export type Vendor = 'claude' | 'codex'
+export type LimitKey = 'fiveHourMax' | 'weeklyMax'
+export type Source = 'default' | 'limits.json' | 'seat map'
+export type Origin = { vendor: Vendor; from: Record<LimitKey, Source> }
+export type Figures = { budget: Budget; from: Record<LimitKey, Source> }
+export type LimitsRead = { claude: Figures; codex: Figures; file: string; exists: boolean; problems: string[] }
+
+export const LIMITS_FILE = 'limits.json'
+export const limitsFile = (data: string): string => path.join(data, LIMITS_FILE)
+
+const WINDOWS: Record<LimitKey, string> = { fiveHourMax: 'five-hour', weeklyMax: 'weekly' }
+const KEYS = Object.keys(WINDOWS) as LimitKey[]
+const VENDORS: Vendor[] = ['claude', 'codex']
+const SET_FORM = '--set <claude|codex>.<five-hour|weekly>=<n>'
+const isLimit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 100
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+// The way to change a limit that stopped a call, with the next whole number above the window's
+// figure (at most 100), which is the least that lets it past. A seat map's limit is the run's own.
+export function fixFor(o: Origin, key: LimitKey, max: number, used: number): string {
+  const src = o.from[key]
+  if (src === 'seat map') return `(limit ${max}, from the run's seat map; change it there)`
+  const next = Math.min(100, Math.floor(used) + 1)
+  return `(limit ${max}, from ${src === 'default' ? 'the default' : LIMITS_FILE}; to change it: npm run engine -- room --set ${o.vendor}.${WINDOWS[key]}=${next})`
+}
+
+// A refusal as one sentence: its words, when the window resets, and the fix.
+export function refusal(a: Extract<Admit, { ok: false }>): string {
+  return `${a.plain}${a.until === null ? '' : `, until ${new Date(a.until).toISOString()}`}${a.fix ? ` ${a.fix}` : ''}`
+}
+
+// No file: the defaults, for a caller that has none to read.
+export const noLimits = (file = ''): LimitsRead => ({ claude: defaults('claude'), codex: defaults('codex'), file, exists: false, problems: [] })
+const defaults = (v: Vendor): Figures => ({ budget: { ...BUDGETS[v] }, from: { fiveHourMax: 'default', weeklyMax: 'default' } })
+
+// The limits in force from the file: the defaults, with each figure the file gives over them. A
+// missing file is the defaults. A file that cannot be read, or a figure that is not a whole number
+// from 1 to 100, leaves the default in its place and is named in `problems`; it is never an error.
+export function readLimits(file: string): LimitsRead {
+  const out = noLimits(file)
+  const damaged = (why: string): LimitsRead => ({ ...noLimits(file), exists: true, problems: [`${LIMITS_FILE} cannot be read, so the defaults are in force (${file}: ${why})`] })
+  let text: string
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ENOENT') return out
+    return damaged((e as Error).message)
+  }
+  out.exists = true
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch (e) {
+    return damaged((e as Error).message)
+  }
+  if (!isObject(json)) return damaged('it is not an object')
+  for (const [name, body] of Object.entries(json)) {
+    if (!VENDORS.includes(name as Vendor)) {
+      out.problems.push(`${LIMITS_FILE}: ${name} is not a vendor (claude or codex); ignored`)
+      continue
+    }
+    const v = name as Vendor
+    if (!isObject(body)) {
+      out.problems.push(`${LIMITS_FILE}: ${v} is not an object like { "weeklyMax": 95 }; ignored`)
+      continue
+    }
+    for (const [key, n] of Object.entries(body)) {
+      if (!KEYS.includes(key as LimitKey)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is not a limit (fiveHourMax or weeklyMax); ignored`)
+      else if (!isLimit(n)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is ${JSON.stringify(n)}: a limit is a whole number from 1 to 100; the default stays`)
+      else {
+        out[v].budget[key as LimitKey] = n
+        out[v].from[key as LimitKey] = 'limits.json'
+      }
+    }
+  }
+  return out
+}
+
+// A run's own seat map over what the file and the defaults gave: each of the four budget figures it
+// sets as a number. Anything else in it (a fallback, an age) is not a limit and is left alone.
+export function inForce(f: Figures, seat: unknown): Figures {
+  if (!isObject(seat)) return f
+  const budget = { ...f.budget }
+  const from = { ...f.from }
+  for (const k of ['fiveHourMax', 'weeklyMax', 'reserve', 'weeklyReserve'] as const) {
+    const n = seat[k]
+    if (typeof n !== 'number' || !Number.isFinite(n)) continue
+    budget[k] = n
+    if (k === 'fiveHourMax' || k === 'weeklyMax') from[k] = 'seat map'
+  }
+  return { budget, from }
+}
+
+// One vendor's two limits and where each came from, as `room`, `--set` and the seat lines say it.
+export const figuresText = (f: Figures): string => `five-hour ${f.budget.fiveHourMax} (${f.from.fiveHourMax}), weekly ${f.budget.weeklyMax} (${f.from.weeklyMax})`
+
+// `--set <vendor>.<window>=<n | default>`: what it names, or why it cannot be.
+export function parseSet(spec: string): { vendor: Vendor; key: LimitKey; value: number | null } | { error: string } {
+  const eq = spec.indexOf('=')
+  const dot = spec.indexOf('.')
+  if (eq < 0 || dot < 1 || dot > eq) return { error: `usage: npm run engine -- room ${SET_FORM}   (=default puts the default back)` }
+  const [vendor, window, value] = [spec.slice(0, dot), spec.slice(dot + 1, eq), spec.slice(eq + 1)]
+  if (!VENDORS.includes(vendor as Vendor)) return { error: `"${vendor}" is not a vendor: claude or codex` }
+  const key = KEYS.find((k) => WINDOWS[k] === window)
+  if (!key) return { error: `"${window}" is not a window: five-hour or weekly` }
+  if (value === 'default') return { vendor: vendor as Vendor, key, value: null }
+  const n = /^[1-9]\d{0,2}$/.test(value) ? Number(value) : NaN
+  if (!isLimit(n)) return { error: `"${value}" is not a limit: a whole number from 1 to 100, or default` }
+  return { vendor: vendor as Vendor, key, value: n }
+}
+
+// Writes one limit into the file, keeping every other key (also those this version does not know),
+// or takes it away with `default`. A file that cannot be read is left as it is: what is in it may
+// be the developer's, and a write would lose it. Returns the vendor's limits as they stand after.
+export function setLimit(file: string, spec: string): { ok: true; line: string } | { ok: false; error: string } {
+  const set = parseSet(spec)
+  if ('error' in set) return { ok: false, error: set.error }
+  let body: Record<string, unknown> = {}
+  if (fs.existsSync(file)) {
+    const left = (why: string) => ({ ok: false as const, error: `${LIMITS_FILE} cannot be read (${why}); it is left as it is. Mend or delete ${file}, then set the limit again` })
+    let json: unknown
+    try {
+      json = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch (e) {
+      return left((e as Error).message)
+    }
+    if (!isObject(json)) return left('it is not an object')
+    body = json
+  }
+  const mine = isObject(body[set.vendor]) ? { ...(body[set.vendor] as Record<string, unknown>) } : {}
+  const had = set.key in mine
+  if (set.value === null) delete mine[set.key]
+  else mine[set.key] = set.value
+  if (Object.keys(mine).length) body[set.vendor] = mine
+  else delete body[set.vendor]
+  if (set.value !== null || had) {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`)
+    fs.renameSync(tmp, file)
+  }
+  return { ok: true, line: `${set.vendor === 'claude' ? 'Claude' : 'Codex'} limits: ${figuresText(readLimits(file)[set.vendor])}` }
 }

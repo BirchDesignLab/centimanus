@@ -17,7 +17,7 @@ import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyBrief, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
-import { BUDGETS, admit, isUsageWall, wallUntil } from './seats/room.ts'
+import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
 
@@ -689,7 +689,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         const at = (o.guard?.now ?? Date.now)()
         const vendor = seat.name
         const limits = vendor === 'codex' ? (o.guard?.codexLimits() ?? null) : readClaudeLimits(data)
-        const a = admit(vendor === 'codex' ? 'Codex' : 'Claude', limits, callsOut(data, vendor, at), at, { ...BUDGETS[vendor], ...(st.seatMap[vendor] ?? {}) })
+        // The limits are the default, then limits.json (read again before every call, so one the
+        // developer changes while a run waits is taken up), then this run's own seat map.
+        const f = inForce(readLimits(limitsFile(data))[vendor], st.seatMap[vendor])
+        const a = admit(vendor === 'codex' ? 'Codex' : 'Claude', limits, callsOut(data, vendor, at), at, f.budget, { vendor, from: f.from })
         if (a.ok) {
           release = markOut(data, vendor, o.runId, n, at)
           break
@@ -702,18 +705,18 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           seat = o.seats[rule.seat] as Seat
           model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
           effort = rule.effort ?? opts.effort
-          const m = `${a.why}: Codex's seats go to the fallback (${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+          const m = `${a.plain}: Codex's seats go to the fallback (${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
           write('log', { trail: here, message: m })
           o.say(`${pad}  ${m}`)
           said = false
           continue
         }
         if (far) {
-          st.interrupt(`${a.why}, until ${new Date(a.until as number).toISOString()}: nothing more is started. Go on from this run after that`)
+          st.interrupt(`${a.plain}, until ${new Date(a.until as number).toISOString()}: nothing more is started. Go on from this run after that${a.fix ? ` ${a.fix}` : ''}`)
           return hang()
         }
         if (!said) {
-          const m = `"${label}" waits: ${a.why}${a.until === null ? '' : `, until ${new Date(a.until).toISOString()}`}`
+          const m = `"${label}" waits: ${refusal(a)}`
           write('log', { trail: here, message: m })
           o.say(`${pad}  ${m}`)
           said = true

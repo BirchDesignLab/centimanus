@@ -9,6 +9,7 @@ import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { kitDispatch } from '../src/kit.ts'
 import { MAX_TIMER_MS, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from '../src/launch.ts'
 import { realOf } from '../src/paths.ts'
+import { readLimits } from '../src/seats/room.ts'
 import { ruleFor, run } from '../src/runtime.ts'
 import type { SeatRule } from '../src/runtime.ts'
 import { claudeArgs } from '../src/seats/claude.ts'
@@ -273,4 +274,20 @@ test('--builds claude-only puts every seat on Claude, each on the kit own model 
   assert.equal(parseRun(['s.js', '--cap', '3', '--builds', 'claude-only']).builds, 'claude-only')
   assert.deepEqual(seatsFor('sdd-wave', null, false, 'claude-only'), { map: { default: { seat: 'claude' } }, from: 'kit default' })
   assert.throws(() => seatsFor('labels', null, false, 'claude-only'), /--builds is for the kit's default/)
+})
+
+test('the seats shown before a run name the limits in force and where each came from; a seat map beats the file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-lim-'))
+  const file = path.join(dir, 'limits.json')
+  fs.writeFileSync(file, JSON.stringify({ claude: { weeklyMax: 95 }, codex: { fiveHourMax: 70, weeklyMax: 80 } }))
+  const read = readLimits(file)
+  const show = (map: Parameters<typeof describeSeats>[0], from: 'file' | 'none' = 'file') => describeSeats(map, { cap: 2, lean: true, from, limits: read }).join('\n')
+  const both = show({ default: { seat: 'claude' }, rules: { review: codex }, codex: { weeklyMax: 60 } })
+  assert.match(both, /^limits in force: Claude five-hour 90 \(default\), weekly 95 \(limits\.json\); Codex five-hour 70 \(limits\.json\), weekly 60 \(seat map\); change one: npm run engine -- room --set <claude\|codex>\.<five-hour\|weekly>=<n>$/m)
+  assert.match(both, /with Codex, when it has room \(five-hour window at or below 70 percent, weekly at or below 60 percent/)
+  const claudeOnly = show({}, 'none')
+  assert.match(claudeOnly, /^limits in force: Claude five-hour 90 \(default\), weekly 95 \(limits\.json\); change one: /m)
+  assert.doesNotMatch(claudeOnly, /Codex five-hour/)
+  // With no file read, the defaults are what is shown.
+  assert.match(describeSeats({}, { cap: 1, lean: true, from: 'none' }).join('\n'), /limits in force: Claude five-hour 90 \(default\), weekly 90 \(default\)/)
 })

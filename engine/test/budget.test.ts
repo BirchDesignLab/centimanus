@@ -207,3 +207,64 @@ test('what a failed call left in the tree is kept beside its output, and the tre
   const clean = await launch(repo(), ['a'], { claude: fakeSeat('claude', () => ({ fail: 'broke' })) })
   assert.equal(clean.logs.filter((m) => /kept in/.test(m)).length, 0)
 })
+
+// ---------- a refusal for a full window ends with the fix ----------
+const ORIGIN = (vendor: 'claude' | 'codex', from: Partial<Record<'fiveHourMax' | 'weeklyMax', 'default' | 'limits.json' | 'seat map'>> = {}) => ({ vendor, from: { fiveHourMax: 'default' as const, weeklyMax: 'default' as const, ...from } })
+const whyOf = (a: ReturnType<typeof admit>): string => ('why' in a ? a.why : 'ADMITTED')
+
+test('a refusal for a full window names the window, the limit, where it came from, and the command that changes it', () => {
+  const week = admit('Claude', at(50, 95), 0, NOW, BUDGETS.claude, ORIGIN('claude'))
+  assert.equal(whyOf(week), "Claude's weekly window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=96)")
+  const five = admit('Codex', at(91.5, 10), 0, NOW, BUDGETS.codex, ORIGIN('codex'))
+  assert.equal(whyOf(five), "Codex's five-hour window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=92)")
+  // The next whole number above the figure, and never above 100.
+  assert.match(whyOf(admit('Claude', at(100, 10), 0, NOW, { ...BUDGETS.claude, fiveHourMax: 99 }, ORIGIN('claude'))), /\(limit 99, from the default; to change it: npm run engine -- room --set claude\.five-hour=100\)$/)
+  // From the file, and from the run's seat map (where the command would not help).
+  assert.match(whyOf(admit('Claude', at(50, 96), 0, NOW, { ...BUDGETS.claude, weeklyMax: 95 }, ORIGIN('claude', { weeklyMax: 'limits.json' }))), /\(limit 95, from limits\.json; to change it: npm run engine -- room --set claude\.weekly=97\)$/)
+  assert.match(whyOf(admit('Claude', at(40, 50), 0, NOW, { ...BUDGETS.claude, fiveHourMax: 30 }, ORIGIN('claude', { fiveHourMax: 'seat map' }))), /over 30 \(limit 30, from the run's seat map; change it there\)$/)
+  // The plain words and the fix are kept apart, so a message can put its own words between them.
+  assert.ok(!week.ok && week.plain === "Claude's weekly window is at 95 percent, over 90" && week.fix.startsWith('(limit 90'))
+  // A refusal the limit does not cause is not given a fix that would not help.
+  const crowded = admit('Codex', at(61, 10), 1, NOW, BUDGETS.codex, ORIGIN('codex'))
+  assert.equal(whyOf(crowded), "Codex's five-hour window is at 61 percent with 1 call(s) out, each allowed 20 points")
+  assert.equal(whyOf(admit('Codex', at(81, 10), 0, NOW, BUDGETS.codex, ORIGIN('codex'))), "Codex's five-hour window is at 81 percent, and a call is allowed 20 points")
+})
+
+test('room line: the refusal carries the fix, and the line is the same as before without one', () => {
+  assert.match(roomLine('Claude', at(95, 50), 0, NOW, BUDGETS.claude, ORIGIN('claude')), /; 0 call\(s\) out; not now: Claude's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00\.000Z \(limit 90, from the default; to change it: npm run engine -- room --set claude\.five-hour=96\)$/)
+  assert.doesNotMatch(roomLine('Claude', at(95, 50), 0, NOW, BUDGETS.claude), /room --set/)
+})
+
+test("a run is held to the limit in limits.json over the default, and to its seat map over the file; the stop says how to change it", async () => {
+  const full: Limits = { at: Date.now(), windows: [{ usedPercent: 12, windowMinutes: 300, resetsAt: Date.now() + 2 * HOUR }, { usedPercent: 95, windowMinutes: 10080, resetsAt: Date.now() + 48 * HOUR }] }
+  const seat = (): FakeSeat => fakeSeat('claude', () => ({ output: 'ok', limits: full }))
+
+  const stopped = repo()
+  const a = seat()
+  const refused = await launch(stopped, ['a', 'b'], { claude: a })
+  assert.equal(refused.end.how, 'interrupted')
+  assert.match(String((refused.end as { reason?: string }).reason), /Claude's weekly window is at 95 percent, over 90, until .*: nothing more is started\. Go on from this run after that \(limit 90, from the default; to change it: npm run engine -- room --set claude\.weekly=96\)$/)
+  assert.equal(a.calls.length, 1)
+
+  const filed = repo()
+  fs.writeFileSync(path.join(filed.data, 'limits.json'), JSON.stringify({ claude: { weeklyMax: 99 } }))
+  const b = seat()
+  const went = await launch(filed, ['a', 'b'], { claude: b })
+  assert.equal(went.end.how, 'returned', 'the file lets it past the default of 90')
+  assert.equal(b.calls.length, 3, 'every call the script makes')
+
+  const mapped = repo()
+  fs.writeFileSync(path.join(mapped.data, 'limits.json'), JSON.stringify({ claude: { weeklyMax: 99 } }))
+  const c = seat()
+  const held = await launch(mapped, ['a', 'b'], { claude: c }, { seatMap: { claude: { weeklyMax: 80 } } })
+  assert.equal(held.end.how, 'interrupted', "the run's seat map beats the file")
+  assert.match(String((held.end as { reason?: string }).reason), /over 80, until .*nothing more is started\. Go on from this run after that \(limit 80, from the run's seat map; change it there\)$/)
+  assert.equal(c.calls.length, 1)
+
+  // A damaged file is the defaults.
+  const damaged = repo()
+  fs.writeFileSync(path.join(damaged.data, 'limits.json'), '{')
+  const d = seat()
+  const defaults = await launch(damaged, ['a', 'b'], { claude: d })
+  assert.equal(defaults.end.how, 'interrupted', 'a damaged file is the defaults, not an error')
+})

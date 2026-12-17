@@ -457,3 +457,14 @@ test('an older kit and a script of no kit keep the `git status` check, said as i
   assert.deepEqual(c.reasons, [])
   assert.match(c.notes.join('\n'), /the tree is not clean: 1 path\(s\).*"stray\.txt".*taken as the run before left it/)
 })
+
+test("Codex's room is checked against limits.json over the default, and a seat map over the file; a refusal names the fix", async () => {
+  const r = repo()
+  const full = { codexLimits: () => limits(NOW, 92, 60) }
+  refused(await check(r, { seatMap: withCodex }, full), /five-hour window is at 92 percent, over 90, and the seat map names no fallback for Codex's seats \(limit 90, from the default; to change it: npm run engine -- room --set codex\.five-hour=93\)$/)
+  fs.writeFileSync(path.join(r.data, 'limits.json'), JSON.stringify({ codex: { fiveHourMax: 95 } }))
+  assert.deepEqual((await check(r, { seatMap: withCodex }, full)).reasons, [], 'the file lets it past the default of 90')
+  refused(await check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 91 } } }, full), /over 91, and the seat map names no fallback for Codex's seats \(limit 91, from the run's seat map; change it there\)$/)
+  fs.writeFileSync(path.join(r.data, 'limits.json'), '{damaged')
+  refused(await check(r, { seatMap: withCodex }, full), /over 90, and the seat map names no fallback/)
+})
