@@ -77,10 +77,10 @@ Goes on from a run that stopped, was capped, was ended, or whose script threw. I
 ### room
 
 ```
-npm run engine -- room [--set <claude|codex>.<five-hour|weekly>=<n | default>]
+npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 ```
 
-Free. Names the data folder it is using and why (`ONETOOL_DATA`, the main checkout's, or this checkout's own). Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and where that limit came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (a whole number from 1 to 100) to `limits.json` in the data folder. `=default` takes it away and keeps the other keys.
+Free. Names the data folder it is using and why (`ONETOOL_DATA`, the main checkout's, or this checkout's own). Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and the reserve (the points of a window one call is allowed) and where each came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (`five-hour` or `weekly`, a whole number from 1 to 100) or a reserve (`reserve` or `weekly-reserve`, a whole number from 0 to 100; 0 holds no points back for a call) to `limits.json` in the data folder, as the keys `fiveHourMax`, `weeklyMax`, `reserve` and `weeklyReserve`. `=default` takes it away and keeps the other keys.
 
 Before reserving a call, preflight checks each vendor in the settled seat map once. If the CLI reports signed out, run `claude auth login` or `codex login` as indicated. A failed or timed-out check also stops the launch and appears as “sign-in not known” in `room`. When the environment includes `CLAUDE_CODE_OAUTH_TOKEN`, Claude counts as signed in without a status check.
 
@@ -174,7 +174,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **A run never makes more paid attempts than its cap.** A cap met inside `parallel` starts nothing past it, and a call waiting for a slot is not reserved. Proved by `runtime.test.ts`, `guarded.test.ts` and `continue.test.ts` (a call answered from a journal does not count against the cap).
 - **A paid call is written down before it starts.** A call whose reservation cannot be written is not started. Proved by `runtime.test.ts` and `lifecycle.test.ts`.
 - **No call starts while a window is over its limit.** The default is 90 percent of either window, and it is a setting. Proved by `budget.test.ts`, `room.test.ts` and `guarded.test.ts`.
-- **A refusal names the knob that changes it.** It says the window, the limit, where the limit came from (default, `limits.json` or the run's seat map) and the command that changes it. Proved by `budget.test.ts` and `room.test.ts`.
+- **A refusal names the knob that changes it.** It says the window, the limit, where the limit came from (default, `limits.json` or the run's seat map) and the command that changes it. A refusal a per-call reserve causes does the same for the reserve, with the largest figure that lets the call past. Proved by `budget.test.ts` and `room.test.ts`.
 - **Nothing is paid for until the checks pass.** The tree must be clean, on the branch and HEAD the args name, with each seat's program found and Codex with room. A continued run takes the tree as the run before left it. Proved by `preflight.test.ts` and `continue.test.ts`.
 - **A run writes nothing outside the worked checkout.** The run folder and every output must land inside the worked repo and be ignored by git, through links and junctions, and a refused launch writes nothing in the folder. Proved by `runfolder.test.ts`, `shortpath.test.ts`, `preflight.test.ts` and `guarded.test.ts`.
 - **One checkout has one owner.** A second run on a checkout is refused while the first runs. A run that died leaves its record until `clear --release`, and a live run is never released. Proved by `guarded.test.ts`, `lifecycle.test.ts` and `checkout.test.ts`.
@@ -221,7 +221,7 @@ Under the data folder the engine keeps what the inbox and other runs share. The 
   engine-locks/<key>.json       one lock per checkout a run owns
   engine-refused/<run id>/      a launch refused for its run folder, with its journal
   engine-room/                  Claude's last-known windows, and one file per paid call out
-  limits.json                   the window limits set with `room --set`
+  limits.json                   the window limits and reserves set with `room --set`
 ```
 
 A checkout's marker, `onetool-checkout.json`, lives in the checkout's own git folder, outside the tree, so the tree stays clean.
@@ -233,7 +233,6 @@ These are plans. None has a date.
 - Local open-source model seats, so a run can use a model on this machine. <!-- TODO -->
 - Nested waves: a wave whose tasks are themselves waves. <!-- TODO -->
 - Messages between sessions, so a running session can be told something by another. <!-- TODO -->
-- The per-call reserve as a `room --set` setting, like the limits (#66). <!-- TODO -->
 - Holding queued work until a window resets, so a run waits across a reset instead of ending to be continued. <!-- TODO -->
 
 ## Code map

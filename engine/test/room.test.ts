@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { roomCommand, seams } from '../src/main.ts'
 import { dataFolder } from '../src/paths.ts'
-import { BUDGETS, ROOM_DEFAULTS, codexRoom, inForce, isUsageWall, limitsIn, readCodexLimits, readLimits, setLimit, wallUntil } from '../src/seats/room.ts'
+import { BUDGETS, ROOM_DEFAULTS, admit, codexRoom, inForce, isUsageWall, limitsIn, readCodexLimits, readLimits, setLimit, wallUntil } from '../src/seats/room.ts'
 import { limits, signedIn, tmp } from './helpers.ts'
 
 const NOW = Date.parse('2026-11-24T12:00:00Z')
@@ -132,7 +132,7 @@ test('when to try again, with neither: the short window\'s reset, or not known',
 
 // ---------- the limits the developer sets: limits.json in the inbox's data folder ----------
 const where = (): string => path.join(tmp('engine-limits-'), 'limits.json')
-const DEFAULT = { fiveHourMax: 'default', weeklyMax: 'default' }
+const DEFAULT = { fiveHourMax: 'default', weeklyMax: 'default', reserve: 'default', weeklyReserve: 'default' } as const
 
 test('limits.json: missing or damaged is the defaults, never an error; a damaged one is said', () => {
   const none = readLimits(where())
@@ -153,9 +153,9 @@ test('limits.json: a partial file changes only the figures it names, and says wh
   fs.writeFileSync(f, JSON.stringify({ claude: { weeklyMax: 95 }, codex: { fiveHourMax: 70 } }))
   const got = readLimits(f)
   assert.deepEqual(got.claude.budget, { ...BUDGETS.claude, weeklyMax: 95 })
-  assert.deepEqual(got.claude.from, { fiveHourMax: 'default', weeklyMax: 'limits.json' })
+  assert.deepEqual(got.claude.from, { ...DEFAULT, weeklyMax: 'limits.json' })
   assert.deepEqual(got.codex.budget, { ...BUDGETS.codex, fiveHourMax: 70 })
-  assert.deepEqual(got.codex.from, { fiveHourMax: 'limits.json', weeklyMax: 'default' })
+  assert.deepEqual(got.codex.from, { ...DEFAULT, fiveHourMax: 'limits.json' })
   assert.deepEqual(got.problems, [])
   assert.equal(got.file, f)
 })
@@ -221,15 +221,77 @@ test('--set: a bad vendor, window or number is refused by name, and nothing is w
   assert.equal(fs.readFileSync(f, 'utf8'), '{oops')
 })
 
+// ---------- the per-call reserves (#66) ----------
+test('--set: a reserve is written as reserve or weeklyReserve, 0 to 100, kept beside the limits, and =default takes it away', () => {
+  const f = where()
+  const a = setLimit(f, 'codex.reserve=10')
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { codex: { reserve: 10 } })
+  assert.equal(a.ok && a.line, 'Codex reserves: five-hour 10 (limits.json), weekly 3 (default)')
+  assert.ok(setLimit(f, 'codex.weekly-reserve=0').ok, '0 holds no points back and is allowed')
+  assert.ok(setLimit(f, 'codex.five-hour=80').ok)
+  assert.ok(setLimit(f, 'claude.reserve=100').ok)
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { codex: { reserve: 10, weeklyReserve: 0, fiveHourMax: 80 }, claude: { reserve: 100 } })
+  const got = readLimits(f)
+  assert.deepEqual(got.codex.budget, { ...BUDGETS.codex, reserve: 10, weeklyReserve: 0, fiveHourMax: 80 })
+  assert.deepEqual(got.codex.from, { fiveHourMax: 'limits.json', weeklyMax: 'default', reserve: 'limits.json', weeklyReserve: 'limits.json' })
+  assert.deepEqual(got.claude.from, { ...DEFAULT, reserve: 'limits.json' })
+  assert.deepEqual(got.problems, [])
+  const back = setLimit(f, 'codex.reserve=default')
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { codex: { weeklyReserve: 0, fiveHourMax: 80 }, claude: { reserve: 100 } })
+  assert.equal(back.ok && back.line, 'Codex reserves: five-hour 20 (default), weekly 0 (limits.json)')
+  assert.ok(setLimit(f, 'codex.weekly-reserve=default').ok)
+  assert.ok(setLimit(f, 'codex.five-hour=default').ok)
+  assert.ok(setLimit(f, 'claude.reserve=default').ok)
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), {})
+})
+
+test('--set: a bad reserve is refused by name and nothing is written; a limit still cannot be 0', () => {
+  const f = where()
+  const refused = (spec: string): string => {
+    const r = setLimit(f, spec)
+    assert.equal(r.ok, false, spec)
+    return r.ok ? '' : r.error
+  }
+  for (const bad of ['101', '-1', '9.5', 'lots', '', '00', '05']) assert.match(refused(`codex.reserve=${bad}`), /is not a reserve: a whole number from 0 to 100, or default/, bad)
+  assert.match(refused('codex.weekly-reserve=150'), /"150" is not a reserve/)
+  assert.match(refused('codex.reserves=5'), /"reserves" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve/)
+  assert.match(refused('codex.weekly=0'), /"0" is not a limit/)
+  assert.equal(fs.existsSync(f), false)
+})
+
+test('limits.json: a reserve that is not a whole number from 0 to 100 is left at its default and said; 0 is read', () => {
+  const f = where()
+  fs.writeFileSync(f, JSON.stringify({ claude: { reserve: 101, weeklyReserve: -1 }, codex: { reserve: 2.5, weeklyReserve: '3' } }))
+  const bad = readLimits(f)
+  assert.deepEqual([bad.claude.budget, bad.codex.budget], [BUDGETS.claude, BUDGETS.codex])
+  assert.deepEqual([bad.claude.from, bad.codex.from], [DEFAULT, DEFAULT])
+  assert.equal(bad.problems.length, 4)
+  assert.match(bad.problems.join('\n'), /claude\.reserve is 101: a reserve is a whole number from 0 to 100; the default stays/)
+  fs.writeFileSync(f, JSON.stringify({ codex: { reserve: 0, weeklyReserve: 100, bogus: 1 } }))
+  const ok = readLimits(f)
+  assert.deepEqual([ok.codex.budget.reserve, ok.codex.budget.weeklyReserve], [0, 100])
+  assert.equal(ok.problems.length, 1)
+  assert.match(ok.problems[0] as string, /codex\.bogus is not a limit or reserve/)
+})
+
+test("a run's seat map beats limits.json for a reserve, and says so", () => {
+  const f = where()
+  fs.writeFileSync(f, JSON.stringify({ codex: { reserve: 10, weeklyReserve: 2 } }))
+  const forced = inForce(readLimits(f).codex, { reserve: 5 })
+  assert.deepEqual([forced.budget.reserve, forced.budget.weeklyReserve], [5, 2])
+  assert.deepEqual(forced.from, { ...DEFAULT, reserve: 'seat map', weeklyReserve: 'limits.json' })
+  assert.deepEqual(inForce(readLimits(f).codex, { reserve: 0 }).budget.reserve, 0)
+})
+
 test("precedence: the default, then limits.json, then the run's seat map", () => {
   const f = where()
   fs.writeFileSync(f, JSON.stringify({ claude: { weeklyMax: 95, fiveHourMax: 80 } }))
   const file = readLimits(f).claude
   const forced = inForce(file, { weeklyMax: 60, reserve: 5, fallback: { seat: 'claude' }, maxAgeHours: 'x' })
   assert.deepEqual(forced.budget, { ...BUDGETS.claude, fiveHourMax: 80, weeklyMax: 60, reserve: 5 })
-  assert.deepEqual(forced.from, { fiveHourMax: 'limits.json', weeklyMax: 'seat map' })
+  assert.deepEqual(forced.from, { ...DEFAULT, fiveHourMax: 'limits.json', weeklyMax: 'seat map', reserve: 'seat map' })
   assert.deepEqual(inForce(file, undefined), file)
-  assert.deepEqual(inForce(readLimits(where()).codex, { fiveHourMax: 50 }).from, { fiveHourMax: 'seat map', weeklyMax: 'default' })
+  assert.deepEqual(inForce(readLimits(where()).codex, { fiveHourMax: 50 }).from, { ...DEFAULT, fiveHourMax: 'seat map' })
 })
 
 test("Codex's own room check takes the same figures as its budget, and a refusal names the fix", () => {
@@ -242,6 +304,47 @@ test("Codex's own room check takes the same figures as its budget, and a refusal
   assert.equal(refused.fix, '(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=92)')
   assert.equal(refused.why, `${refused.plain} ${refused.fix}`)
   assert.equal(codexRoom(limits(NOW, 91, 10), NOW).fix, undefined, 'no fix without the origin of the figures')
+})
+
+test('a refusal a reserve causes names the reserve, where it came from, and the largest figure that lets the call past', () => {
+  const why = (a: ReturnType<typeof admit>): string => ('why' in a ? a.why : 'ADMITTED')
+  const here = (from: Partial<Record<'reserve' | 'weeklyReserve', 'default' | 'limits.json' | 'seat map'>> = {}) => ({ vendor: 'codex' as const, from: { ...DEFAULT, ...from } })
+  // The 12-17 case: five-hour at 81, a call allowed 20. 100 - 81 = 19 is the most that lets it past.
+  const asked = admit('Codex', limits(NOW, 81, 10), 0, NOW, BUDGETS.codex, here())
+  assert.equal(why(asked), "Codex's five-hour window is at 81 percent, and a call is allowed 20 points (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=19)")
+  assert.match(why(admit('Codex', limits(NOW, 81, 10), 0, NOW, { ...BUDGETS.codex, reserve: 20 }, here({ reserve: 'limits.json' }))), /\(reserve 20, from limits\.json; to change it: npm run engine -- room --set codex\.reserve=19\)$/)
+  // The weekly one, and a fractional figure rounds down.
+  assert.match(why(admit('Codex', limits(NOW, 10, 98.5), 0, NOW, { ...BUDGETS.codex, weeklyMax: 100 }, here())), /^Codex's weekly window is at 98\.5 percent, and a call is allowed 3 points \(reserve 3, from the default; to change it: npm run engine -- room --set codex\.weekly-reserve=1\)$/)
+  // At the top of the window the answer is 0, not a negative figure.
+  assert.match(why(admit('Codex', limits(NOW, 100, 10), 0, NOW, { ...BUDGETS.codex, fiveHourMax: 100 }, here())), /room --set codex\.reserve=0\)$/)
+  // With calls out, the figure leaves room for each of them: 100 - 61 = 39, over 2 calls is 19.
+  const crowded = admit('Codex', limits(NOW, 61, 10), 1, NOW, BUDGETS.codex, here())
+  assert.equal(why(crowded), "Codex's five-hour window is at 61 percent with 1 call(s) out, each allowed 20 points (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=19)")
+  assert.equal(crowded.ok === false && crowded.until, null)
+  // A seat map's reserve is the run's own: no command.
+  assert.match(why(admit('Codex', limits(NOW, 81, 10), 0, NOW, BUDGETS.codex, here({ reserve: 'seat map' }))), /\(reserve 20, from the run's seat map; change it there\)$/)
+  // Without an origin there is no fix, and a limit refusal is as it was.
+  assert.equal(why(admit('Codex', limits(NOW, 81, 10), 0, NOW, BUDGETS.codex)), "Codex's five-hour window is at 81 percent, and a call is allowed 20 points")
+  assert.equal(why(admit('Codex', limits(NOW, 91, 10), 0, NOW, BUDGETS.codex, here())), "Codex's five-hour window is at 91 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=92)")
+})
+
+test('lowering the reserve to the figure the refusal named lets the call through, and one more does not', () => {
+  const f = where()
+  const at = limits(NOW, 81, 10)
+  const read = () => inForce(readLimits(f).codex, undefined)
+  const refused = admit('Codex', at, 0, NOW, read().budget, { vendor: 'codex', from: read().from })
+  assert.equal(refused.ok, false)
+  const fix = refused.ok === false ? /room --set (\S+)=(\d+)\)/.exec(refused.fix) : null
+  assert.deepEqual(fix?.slice(1), ['codex.reserve', '19'])
+  assert.ok(setLimit(f, `${fix?.[1]}=${fix?.[2]}`).ok)
+  assert.equal(admit('Codex', at, 0, NOW, read().budget, { vendor: 'codex', from: read().from }).ok, true)
+  assert.equal(admit('Codex', at, 1, NOW, read().budget).ok, false, 'a call already out takes its share too')
+  assert.ok(setLimit(f, 'codex.reserve=20').ok)
+  assert.equal(admit('Codex', at, 0, NOW, read().budget).ok, false)
+  assert.ok(setLimit(f, 'codex.reserve=0').ok)
+  assert.equal(admit('Codex', limits(NOW, 90, 10), 5, NOW, read().budget).ok, true, 'a reserve of 0 holds nothing back, whatever is out')
+  assert.ok(setLimit(f, 'codex.reserve=default').ok)
+  assert.equal(admit('Codex', at, 0, NOW, read().budget).ok, false, 'the default is back')
 })
 
 // ---------- the room command ----------
@@ -316,10 +419,12 @@ test("room: each vendor's limits with where they come from, the file, and how to
     return lines.join('\n')
   })
   assert.match(text, /^Claude: nothing known of its windows yet/m)
-  assert.match(text, /^  limits: five-hour 90 \(default\), weekly 90 \(default\)$/m)
+  assert.match(text, /^  limits: five-hour 90 \(default\), weekly 90 \(default\); reserves: five-hour 3 \(default\), weekly 1 \(default\)$/m)
+  assert.match(text, /^  limits: five-hour 90 \(default\), weekly 90 \(default\); reserves: five-hour 20 \(default\), weekly 3 \(default\)$/m)
   assert.match(text, /^Codex: /m)
   assert.match(text, /limits file: .*limits\.json \(not made yet: the defaults are in force\)/)
   assert.match(text, /to change one: npm run engine -- room --set <claude\|codex>\.<five-hour\|weekly>=<n>/)
+  assert.match(text, /to change a reserve .*: npm run engine -- room --set <claude\|codex>\.<reserve\|weekly-reserve>=<n>/)
 })
 
 test('room --set: writes limits.json in the data folder, prints the new line, and the next room shows the source', async () => {
@@ -335,14 +440,30 @@ test('room --set: writes limits.json in the data folder, prints the new line, an
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'limits.json'), 'utf8')), { claude: { weeklyMax: 95 } }, 'a refused set writes nothing')
     lines.length = 0
     assert.equal(await roomCommand([]), 0)
-    assert.match(lines.join('\n'), /^  limits: five-hour 90 \(default\), weekly 95 \(limits\.json\)$/m)
+    assert.match(lines.join('\n'), /^  limits: five-hour 90 \(default\), weekly 95 \(limits\.json\); reserves: /m)
     assert.match(lines.join('\n'), /limits file: .*limits\.json$/m)
     // A damaged file is said once, and the defaults stand.
     fs.writeFileSync(path.join(data, 'limits.json'), '{')
     lines.length = 0
     assert.equal(await roomCommand([]), 0)
     assert.equal(lines.filter((l) => /limits\.json cannot be read/.test(l)).length, 1)
-    assert.match(lines.join('\n'), /^  limits: five-hour 90 \(default\), weekly 90 \(default\)$/m)
+    assert.match(lines.join('\n'), /^  limits: five-hour 90 \(default\), weekly 90 \(default\); reserves: /m)
+  })
+})
+
+test('room --set: writes a reserve, and the next room shows its figure and source', async () => {
+  const data = tmp('engine-data-')
+  await inRoom(data, async (lines) => {
+    assert.equal(await roomCommand(['--set', 'codex.reserve=10']), 0)
+    assert.deepEqual(lines, ['Codex reserves: five-hour 10 (limits.json), weekly 3 (default)', `written to ${path.join(data, 'limits.json')}`])
+    assert.equal(await roomCommand(['--set=claude.weekly-reserve=0']), 0)
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'limits.json'), 'utf8')), { codex: { reserve: 10 }, claude: { weeklyReserve: 0 } })
+    await assert.rejects(roomCommand(['--set', 'codex.reserve=101']), /"101" is not a reserve/)
+    lines.length = 0
+    assert.equal(await roomCommand([]), 0)
+    const text = lines.join('\n')
+    assert.match(text, /^  limits: .*; reserves: five-hour 3 \(default\), weekly 0 \(limits\.json\)$/m)
+    assert.match(text, /^  limits: .*; reserves: five-hour 10 \(limits\.json\), weekly 3 \(default\)$/m)
   })
 })
 

@@ -223,8 +223,8 @@ export type Admit =
   | { ok: true; fiveHour: number | null; weekly: number | null }
   // `until`: when the window that is in the way resets. Null when only the calls already out are
   // in the way: it is looked at again as they come back.
-  // `plain`: the refusal's own words; `fix`: how to change the limit, when the limit is what refused
-  // (else empty); `why` is the two together.
+  // `plain`: the refusal's own words; `fix`: how to change the limit or the reserve that refused
+  // (empty when no origin was given); `why` is the two together.
   | { ok: false; why: string; plain: string; fix: string; until: number | null; fiveHour: number | null; weekly: number | null }
 
 // Whether one more call may start on a vendor. `out`: paid calls already out on it, across every
@@ -239,17 +239,17 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
   const weekly = used(long)
   const base = { fiveHour, weekly }
   const no = (plain: string, until: number | null, fix = ''): Admit => ({ ok: false, why: fix ? `${plain} ${fix}` : plain, plain, fix, until, ...base })
-  const check = (name: string, key: LimitKey, u: number | null, w: Window | undefined, max: number, reserve: number): Admit | null => {
+  const check = (name: string, key: LimitKey, rkey: ReserveKey, u: number | null, w: Window | undefined, max: number, reserve: number): Admit | null => {
     if (u === null) return null
     const until = w && w.resetsAt > now ? w.resetsAt : null
-    // Only a refusal the limit itself causes is given the way to change it: the other two are about
-    // what a call is allowed, and a higher limit would not let it past.
+    // A limit refusal is given the way to change the limit. A reserve refusal is given the way to
+    // change the reserve, not the limit: a higher limit would not let it past.
     if (u > max) return no(`${who}'s ${name} window is at ${u} percent, over ${max}`, until, origin ? fixFor(origin, key, max, u) : '')
-    if (u + reserve > 100) return no(`${who}'s ${name} window is at ${u} percent, and a call is allowed ${reserve} points`, until)
-    if (u + (out + 1) * reserve > 100) return no(`${who}'s ${name} window is at ${u} percent with ${out} call(s) out, each allowed ${reserve} points`, null)
+    if (u + reserve > 100) return no(`${who}'s ${name} window is at ${u} percent, and a call is allowed ${reserve} points`, until, origin ? reserveFixFor(origin, rkey, reserve, u, out) : '')
+    if (u + (out + 1) * reserve > 100) return no(`${who}'s ${name} window is at ${u} percent with ${out} call(s) out, each allowed ${reserve} points`, null, origin ? reserveFixFor(origin, rkey, reserve, u, out) : '')
     return null
   }
-  return check('weekly', 'weeklyMax', weekly, long, b.weeklyMax, b.weeklyReserve) ?? check('five-hour', 'fiveHourMax', fiveHour, short, b.fiveHourMax, b.reserve) ?? { ok: true, ...base }
+  return check('weekly', 'weeklyMax', 'weeklyReserve', weekly, long, b.weeklyMax, b.weeklyReserve) ?? check('five-hour', 'fiveHourMax', 'reserve', fiveHour, short, b.fiveHourMax, b.reserve) ?? { ok: true, ...base }
 }
 
 // One vendor's windows as a line: where each stands, how old the figures are, the calls out, and
@@ -270,25 +270,32 @@ export function roomLine(who: string, limits: Limits | null, out: number, now: n
 }
 
 // ---------- the limits the developer sets ----------
-// `limits.json` in the inbox's data folder: { "claude": { "fiveHourMax": n, "weeklyMax": n }, "codex": { ... } }.
-// Every key is optional, each a whole number from 1 to 100. The order of precedence is the default
+// `limits.json` in the inbox's data folder: { "claude": { "fiveHourMax": n, "weeklyMax": n, "reserve": n,
+// "weeklyReserve": n }, "codex": { ... } }. Every key is optional. A limit is a whole number from 1
+// to 100; a reserve (the points of a window one call is allowed) is a whole number from 0 to 100.
+// The order of precedence is the default
 // (BUDGETS), then this file, then a run's own seat map (`claude` and `codex` in it), which is for
 // a one-off run. Codex's room check at the start of a run and its budget during it both take
 // their limits from here, so they cannot disagree.
 export type LimitKey = 'fiveHourMax' | 'weeklyMax'
+export type ReserveKey = 'reserve' | 'weeklyReserve'
+export type BudgetKey = LimitKey | ReserveKey
 export type Source = 'default' | 'limits.json' | 'seat map'
-export type Origin = { vendor: Vendor; from: Record<LimitKey, Source> }
-export type Figures = { budget: Budget; from: Record<LimitKey, Source> }
+// A reserve whose source is not given is read as the default.
+export type Origin = { vendor: Vendor; from: Record<LimitKey, Source> & Partial<Record<ReserveKey, Source>> }
+export type Figures = { budget: Budget; from: Record<BudgetKey, Source> }
 export type LimitsRead = { claude: Figures; codex: Figures; file: string; exists: boolean; problems: string[] }
 
 export const LIMITS_FILE = 'limits.json'
 export const limitsFile = (data: string): string => path.join(data, LIMITS_FILE)
 
-const WINDOWS: Record<LimitKey, string> = { fiveHourMax: 'five-hour', weeklyMax: 'weekly' }
-const KEYS = Object.keys(WINDOWS) as LimitKey[]
+const WINDOWS: Record<BudgetKey, string> = { fiveHourMax: 'five-hour', weeklyMax: 'weekly', reserve: 'reserve', weeklyReserve: 'weekly-reserve' }
+const KEYS = Object.keys(WINDOWS) as BudgetKey[]
+const isReserveKey = (k: BudgetKey): k is ReserveKey => k === 'reserve' || k === 'weeklyReserve'
 const VENDORS: Vendor[] = ['claude', 'codex']
-const SET_FORM = '--set <claude|codex>.<five-hour|weekly>=<n>'
+const SET_FORM = '--set <claude|codex>.<five-hour|weekly>=<n>, or --set <claude|codex>.<reserve|weekly-reserve>=<n>'
 const isLimit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 100
+const isReserve = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 // The way to change a limit that stopped a call, with the next whole number above the window's
@@ -300,6 +307,18 @@ export function fixFor(o: Origin, key: LimitKey, max: number, used: number): str
   return `(limit ${max}, from ${src === 'default' ? 'the default' : LIMITS_FILE}; to change it: npm run engine -- room --set ${o.vendor}.${WINDOWS[key]}=${next})`
 }
 
+// The way to change a reserve that stopped a call, with the largest whole number that lets it past
+// (at least 0): the window's figure, with one more call and every call already out each allowed that
+// many points, stays within 100. A seat map's reserve is the run's own.
+export function reserveFixFor(o: Origin, key: ReserveKey, reserve: number, used: number, out: number): string {
+  const src = o.from[key] ?? 'default'
+  if (src === 'seat map') return `(reserve ${reserve}, from the run's seat map; change it there)`
+  const calls = out + 1
+  let next = Math.max(0, Math.floor((100 - used) / calls))
+  while (next > 0 && used + calls * next > 100) next--
+  return `(reserve ${reserve}, from ${src === 'default' ? 'the default' : LIMITS_FILE}; to change it: npm run engine -- room --set ${o.vendor}.${WINDOWS[key]}=${next})`
+}
+
 // A refusal as one sentence: its words, when the window resets, and the fix.
 export function refusal(a: Extract<Admit, { ok: false }>): string {
   return `${a.plain}${a.until === null ? '' : `, until ${new Date(a.until).toISOString()}`}${a.fix ? ` ${a.fix}` : ''}`
@@ -307,11 +326,11 @@ export function refusal(a: Extract<Admit, { ok: false }>): string {
 
 // No file: the defaults, for a caller that has none to read.
 export const noLimits = (file = ''): LimitsRead => ({ claude: defaults('claude'), codex: defaults('codex'), file, exists: false, problems: [] })
-const defaults = (v: Vendor): Figures => ({ budget: { ...BUDGETS[v] }, from: { fiveHourMax: 'default', weeklyMax: 'default' } })
+const defaults = (v: Vendor): Figures => ({ budget: { ...BUDGETS[v] }, from: { fiveHourMax: 'default', weeklyMax: 'default', reserve: 'default', weeklyReserve: 'default' } })
 
 // The limits in force from the file: the defaults, with each figure the file gives over them. A
 // missing file is the defaults. A file that cannot be read, or a figure that is not a whole number
-// from 1 to 100, leaves the default in its place and is named in `problems`; it is never an error.
+// from 1 to 100 (a reserve: 0 to 100), leaves the default in its place and is named in `problems`; it is never an error.
 export function readLimits(file: string): LimitsRead {
   const out = noLimits(file)
   const damaged = (why: string): LimitsRead => ({ ...noLimits(file), exists: true, problems: [`${LIMITS_FILE} cannot be read, so the defaults are in force (${file}: ${why})`] })
@@ -341,11 +360,13 @@ export function readLimits(file: string): LimitsRead {
       continue
     }
     for (const [key, n] of Object.entries(body)) {
-      if (!KEYS.includes(key as LimitKey)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is not a limit (fiveHourMax or weeklyMax); ignored`)
-      else if (!isLimit(n)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is ${JSON.stringify(n)}: a limit is a whole number from 1 to 100; the default stays`)
-      else {
-        out[v].budget[key as LimitKey] = n
-        out[v].from[key as LimitKey] = 'limits.json'
+      const k = key as BudgetKey
+      if (!KEYS.includes(k)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is not a limit or reserve (fiveHourMax, weeklyMax, reserve or weeklyReserve); ignored`)
+      else if (isReserveKey(k) ? !isReserve(n) : !isLimit(n)) {
+        out.problems.push(`${LIMITS_FILE}: ${v}.${key} is ${JSON.stringify(n)}: ${isReserveKey(k) ? 'a reserve is a whole number from 0 to 100' : 'a limit is a whole number from 1 to 100'}; the default stays`)
+      } else {
+        out[v].budget[k] = n as number
+        out[v].from[k] = 'limits.json'
       }
     }
   }
@@ -353,7 +374,7 @@ export function readLimits(file: string): LimitsRead {
 }
 
 // A run's own seat map over what the file and the defaults gave: each of the four budget figures it
-// sets as a number. Anything else in it (a fallback, an age) is not a limit and is left alone.
+// sets as a number, which then comes from the seat map. Anything else in it (a fallback, an age) is not a limit and is left alone.
 export function inForce(f: Figures, seat: unknown): Figures {
   if (!isObject(seat)) return f
   const budget = { ...f.budget }
@@ -362,7 +383,7 @@ export function inForce(f: Figures, seat: unknown): Figures {
     const n = seat[k]
     if (typeof n !== 'number' || !Number.isFinite(n)) continue
     budget[k] = n
-    if (k === 'fiveHourMax' || k === 'weeklyMax') from[k] = 'seat map'
+    from[k] = 'seat map'
   }
   return { budget, from }
 }
@@ -370,22 +391,30 @@ export function inForce(f: Figures, seat: unknown): Figures {
 // One vendor's two limits and where each came from, as `room`, `--set` and the seat lines say it.
 export const figuresText = (f: Figures): string => `five-hour ${f.budget.fiveHourMax} (${f.from.fiveHourMax}), weekly ${f.budget.weeklyMax} (${f.from.weeklyMax})`
 
+// One vendor's two reserves and where each came from, beside `figuresText`.
+export const reservesText = (f: Figures): string => `five-hour ${f.budget.reserve} (${f.from.reserve}), weekly ${f.budget.weeklyReserve} (${f.from.weeklyReserve})`
+
 // `--set <vendor>.<window>=<n | default>`: what it names, or why it cannot be.
-export function parseSet(spec: string): { vendor: Vendor; key: LimitKey; value: number | null } | { error: string } {
+export function parseSet(spec: string): { vendor: Vendor; key: BudgetKey; value: number | null } | { error: string } {
   const eq = spec.indexOf('=')
   const dot = spec.indexOf('.')
   if (eq < 0 || dot < 1 || dot > eq) return { error: `usage: npm run engine -- room ${SET_FORM}   (=default puts the default back)` }
   const [vendor, window, value] = [spec.slice(0, dot), spec.slice(dot + 1, eq), spec.slice(eq + 1)]
   if (!VENDORS.includes(vendor as Vendor)) return { error: `"${vendor}" is not a vendor: claude or codex` }
   const key = KEYS.find((k) => WINDOWS[k] === window)
-  if (!key) return { error: `"${window}" is not a window: five-hour or weekly` }
+  if (!key) return { error: `"${window}" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve` }
   if (value === 'default') return { vendor: vendor as Vendor, key, value: null }
+  if (isReserveKey(key)) {
+    const r = /^(0|[1-9]\d{0,2})$/.test(value) ? Number(value) : NaN
+    if (!isReserve(r)) return { error: `"${value}" is not a reserve: a whole number from 0 to 100, or default` }
+    return { vendor: vendor as Vendor, key, value: r }
+  }
   const n = /^[1-9]\d{0,2}$/.test(value) ? Number(value) : NaN
   if (!isLimit(n)) return { error: `"${value}" is not a limit: a whole number from 1 to 100, or default` }
   return { vendor: vendor as Vendor, key, value: n }
 }
 
-// Writes one limit into the file, keeping every other key (also those this version does not know),
+// Writes one limit or reserve into the file, keeping every other key (also those this version does not know),
 // or takes it away with `default`. A file that cannot be read is left as it is: what is in it may
 // be the developer's, and a write would lose it. Returns the vendor's limits as they stand after.
 export function setLimit(file: string, spec: string): { ok: true; line: string } | { ok: false; error: string } {
@@ -415,5 +444,7 @@ export function setLimit(file: string, spec: string): { ok: true; line: string }
     fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`)
     fs.renameSync(tmp, file)
   }
-  return { ok: true, line: `${set.vendor === 'claude' ? 'Claude' : 'Codex'} limits: ${figuresText(readLimits(file)[set.vendor])}` }
+  const now = readLimits(file)[set.vendor]
+  const who = set.vendor === 'claude' ? 'Claude' : 'Codex'
+  return { ok: true, line: isReserveKey(set.key) ? `${who} reserves: ${reservesText(now)}` : `${who} limits: ${figuresText(now)}` }
 }

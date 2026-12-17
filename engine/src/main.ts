@@ -11,7 +11,7 @@
 //   npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>]
 //                         [--name <text>] [--read-only] [--then push|pr] [--fallback] [run's options]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
-//   npm run engine -- room [--set <claude|codex>.<five-hour|weekly>=<n | default>]
+//   npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //
@@ -111,6 +111,12 @@
 //   run's own seat map, which is for a one-off run. `room` shows each limit and where it came from;
 //   every refusal for a full window and every pre-run seat line says which limit is in force and
 //   the command that changes it. A file that cannot be read is the defaults, and is said.
+//   Reserves: the points of a window one call is allowed, 20 and 3 for Codex and 3 and 1 for
+//   Claude by default. They are set the same way: `room --set codex.reserve=10` (five-hour) or
+//   `room --set codex.weekly-reserve=2` writes the keys reserve and weeklyReserve, each a whole
+//   number from 0 to 100 (0 holds no points back for a call). `room` shows each reserve and where
+//   it came from, and a wait or refusal a reserve causes names the largest figure that lets the
+//   call past.
 //
 // seats
 //   Prints those maps for a launch and exits: for a kit script, every role the kit will dispatch,
@@ -150,7 +156,7 @@ import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
-import { figuresText, inForce, limitsFile, readCodexLimits, readLimits, roomLine, setLimit, signIn } from './seats/room.ts'
+import { figuresText, inForce, limitsFile, readCodexLimits, readLimits, reservesText, roomLine, setLimit, signIn } from './seats/room.ts'
 import type { Limits, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
@@ -421,10 +427,10 @@ export async function roomCommand(argv: string[]): Promise<number> {
     const a = argv[i] as string
     if (a === '--set') {
       const v = argv[++i]
-      if (v === undefined) throw new Error('--set needs <claude|codex>.<five-hour|weekly>=<n>, or =default to take a limit away')
+      if (v === undefined) throw new Error('--set needs <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n>, or =default to take one away')
       set = v
     } else if (a.startsWith('--set=')) set = a.slice('--set='.length)
-    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--set <claude|codex>.<five-hour|weekly>=<n | default>]`)
+    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]`)
   }
   if (set !== null) {
     const done = setLimit(file, set)
@@ -441,7 +447,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
   const line = (who: string, vendor: Vendor, limits: Limits | null, status: SignIn): void => {
     const f = inForce(read[vendor], undefined)
     say(roomLine(who, limits, callsOut(data, vendor, now), now, f.budget, { vendor, from: f.from, signIn: status }))
-    say(`  limits: ${figuresText(f)}`)
+    say(`  limits: ${figuresText(f)}; reserves: ${reservesText(f)}`)
   }
   line('Claude', 'claude', readClaudeLimits(data), claude)
   line('Codex', 'codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex)
@@ -449,6 +455,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
   say(`data folder: ${folder.dir} (${folder.why === 'ONETOOL_DATA' ? 'set by ONETOOL_DATA' : folder.why === 'main checkout' ? "the main checkout's, shared by its worktrees" : "this checkout's own"})`)
   say(`limits file: ${file}${read.exists ? '' : ' (not made yet: the defaults are in force)'}`)
   say('to change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>   (=default puts the default back; a run\'s seat map still wins for that run)')
+  say('to change a reserve (the points of a window one call is allowed): npm run engine -- room --set <claude|codex>.<reserve|weekly-reserve>=<n>   (0 holds no points back; =default puts the default back)')
   return 0
 }
 
