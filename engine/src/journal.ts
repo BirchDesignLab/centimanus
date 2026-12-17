@@ -49,18 +49,19 @@ export class Journal {
 
   // Set once this journal has written its run's last line.
   closed = false
-  // Set when a write failed: what it left may be part of a line, so the next write starts on a
-  // line of its own. An empty line is skipped by every reader.
+  // A failed append may have left a whole line except for its newline.
   private torn = false
 
-  // Opens the journal in a run folder, making the folder if need be. A last line cut short by a
-  // write that died is closed with a newline, so the torn bytes are a line every reader skips and
-  // the next line is whole. The numbers go on from the last whole line. A journal that already has
-  // its run's last line stays closed.
   constructor(dir: string) {
     fs.mkdirSync(dir, { recursive: true })
     this.file = path.join(dir, JOURNAL_FILE)
     this.seq = 0
+    this.recover()
+  }
+
+  // Close a torn line before counting it. Complete JSON keeps its number, and every reader
+  // skips a partial object. A recovered run_end closes the journal too.
+  private recover(): void {
     if (!fs.existsSync(this.file)) return
     let text = fs.readFileSync(this.file, 'utf8')
     if (text.length > 0 && !text.endsWith('\n')) {
@@ -77,16 +78,19 @@ export class Journal {
   // still log or end after it: that is not written. A number is used only once its line is on
   // disk, so a write that fails leaves no gap for the inbox to stop at.
   write(type: string, data: Record<string, unknown> = {}): Line {
+    if (this.torn) {
+      this.recover()
+      this.torn = false
+    }
     if (this.closed) return { seq: this.seq, t: new Date().toISOString(), type, ...data }
     const line: Line = { seq: this.seq + 1, t: new Date().toISOString(), type, ...data }
-    const text = `${this.torn ? '\n' : ''}${JSON.stringify(line)}\n`
+    const text = `${JSON.stringify(line)}\n`
     try {
       this.append(text)
     } catch (e) {
       this.torn = true
       throw e
     }
-    this.torn = false
     this.seq = line.seq
     if (type === 'run_end') this.closed = true
     this.onWrite?.(line)

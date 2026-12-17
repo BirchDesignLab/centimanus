@@ -15,12 +15,13 @@ import type { Line } from './journal.ts'
 import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveChildArgs, waveTaskScript } from './kit.ts'
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
+import { NotStartable } from './seats/proc.ts'
 import { ROOM_DEFAULTS, codexRoom, inForce, limitsFile, login, readLimits, signIn } from './seats/room.ts'
 import type { Limits, Room, SignInOptions } from './seats/room.ts'
 
 export type Guard = {
   data: string // the inbox's data folder
-  cli: (seat: string) => string | null // the seat's program, or null when it is not found
+  cli: (seat: string) => string | null // the seat's program, null if absent, or a lookup error from which
   signIn?: SignInOptions
   codexLimits: () => Limits | null
   // Tells the inbox to look at the run now. Absent: the inbox finds the run by its own loop.
@@ -349,8 +350,15 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const seats = new Set(rules.map(([, r]) => r.seat))
   for (const seat of seats) {
     if (!o.seatNames.includes(seat)) continue
-    const bin = g.cli(seat)
-    if (!bin) reasons.push(`the "${seat}" command-line program was not found on PATH`)
+    const missing = `the "${seat}" command-line program was not found on PATH`
+    let bin: string | null
+    try {
+      bin = g.cli(seat)
+    } catch (e) {
+      reasons.push(e instanceof NotStartable ? `${missing}. ${e.message}` : missing)
+      continue
+    }
+    if (!bin) reasons.push(missing)
     else if (seat === 'claude' || seat === 'codex') {
       const status = await signIn(seat, bin, o.cwd, g.signIn)
       if (status === 'signed in') continue

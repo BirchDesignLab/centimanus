@@ -31,16 +31,24 @@ export function seatEnv(keep: string[] = [], from: NodeJS.ProcessEnv = process.e
   return out
 }
 
-// Full path of an executable on PATH. Seats are started without a shell, so nothing in a prompt or
-// a schema is ever read as shell syntax.
+export class NotStartable extends Error {}
+
+// Seats start without a shell. Remember the first Windows shim for the refusal, but keep
+// looking for an .exe even in later folders on PATH.
 export function which(name: string): string {
-  const exts = process.platform === 'win32' ? (process.env.PATHEXT ?? '.EXE;.CMD').split(';') : ['']
+  const windows = process.platform === 'win32'
+  const exts = windows ? [...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';'), ''] : ['']
+  let shim: string | undefined
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
-    for (const ext of ['', ...exts]) {
+    if (!dir) continue
+    for (const ext of exts) {
       const full = path.join(dir, name + ext)
-      if (dir && fs.existsSync(full) && fs.statSync(full).isFile()) return full
+      if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue
+      if (!windows || ext.toLowerCase() === '.exe') return full
+      shim ??= full
     }
   }
+  if (shim) throw new NotStartable(`Found "${shim}", which the engine cannot start without a shell. Put ${name}.exe on PATH.`)
   throw new Error(`"${name}" was not found on PATH`)
 }
 

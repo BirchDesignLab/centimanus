@@ -122,6 +122,24 @@ test('a write that fails halfway leaves no torn bytes in front of the next line'
   assert.deepEqual(readEngineJournal(text).map((l) => [l.seq, l.type]), [[1, 'run_start'], [2, 'run_end']])
 })
 
+test('a write cut after its closing brace keeps its number when the same journal writes again', () => {
+  const dir = tmp()
+  const j = new Journal(dir)
+  j.write('run_start')
+  const real = j.append.bind(j)
+  j.append = (text) => {
+    real(text.slice(0, -1))
+    throw new Error('cut before the newline')
+  }
+  assert.throws(() => j.write('log'), /cut before the newline/)
+  j.append = real
+  j.write('run_end')
+  const text = fs.readFileSync(j.file, 'utf8')
+  for (const lines of [readJournal(text), readEngineJournal(text)]) {
+    assert.deepEqual(lines.map((l) => [l.seq, l.type]), [[1, 'run_start'], [2, 'log'], [3, 'run_end']])
+  }
+})
+
 test("a journal opened again after its run's last line stays closed", () => {
   const dir = tmp()
   const j = new Journal(dir)
