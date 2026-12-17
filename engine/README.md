@@ -77,10 +77,12 @@ Goes on from a run that stopped, was capped, was ended, or whose script threw. I
 ### room
 
 ```
-npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
+npm run engine -- room [--json | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 ```
 
 Free. Names the data folder it is using and why (`ONETOOL_DATA`, the main checkout's, or this checkout's own). Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and the reserve (the points of a window one call is allowed) and where each came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (`five-hour` or `weekly`, a whole number from 1 to 100) or a reserve (`reserve` or `weekly-reserve`, a whole number from 0 to 100; 0 holds no points back for a call) to `limits.json` in the data folder, as the keys `fiveHourMax`, `weeklyMax`, `reserve` and `weeklyReserve`. `=default` takes it away and keeps the other keys.
+
+`--json` prints the same facts as one JSON object, for the inbox page, and the text form is unchanged. Per vendor (`vendors.claude`, `vendors.codex`): `signIn` (`state`: `signed in`, `signed out`, `signed out with user token`, `failed` or `timed out`; and `step`, the plain step it needs, or null), `windows` (`fiveHour` and `weekly`, each `usedPercent` and `resetsAt` in ms, null when not known), `figuresAt` and `ageMinutes`, `limits` and `reserves` (each `fiveHour` and `weekly` as `{ value, source }`, the source being `default`, `limits.json` or `seat map`), `callsOut`, and `mayStart` (`ok`, and `refusal`, the one sentence that says why not, or null). Beside them: `at`, `problems` (what was said of `limits.json`), `dataFolder` (`dir`, `why`) and `limitsFile` (`path`, `exists`). It holds no token and no text a CLI printed. It cannot be given with `--set`.
 
 Before reserving a call, preflight checks each vendor in the settled seat map once. If the CLI reports signed out, run `claude auth login` or `codex login` as indicated. A failed or timed-out check also stops the launch and appears as “sign-in not known” in `room`. When the environment includes `CLAUDE_CODE_OAUTH_TOKEN`, Claude counts as signed in without a status check.
 

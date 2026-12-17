@@ -111,6 +111,8 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 | GET | `/api/events/:id` | One journaled event, whole. What a row of the trail opens to. 404 if none. |
 | GET | `/api/since` | What happened since the page was last in front: failures, stops, turns ended, sessions started and ended, by project. Empty until the page has been looked at once. |
 | POST | `/api/looked` | Sets "last looked" to now. Only the page's own post moves it. Returns `{ ok, looked }`. |
+| GET | `/api/room` | The room as the engine says it (`room --json`): `{ known: true, room }` with each vendor's sign-in state and plain step, windows, limits and reserves with their sources, calls out and whether one more call may start; or `{ known: false, reason }` when the engine fails, times out or answers something unreadable, always with a 200. The answer is kept for 30 seconds (5 when not known), and a read already out is shared. The engine is run as a child process (`process.execPath` with `engine/src/main.ts`, `execFile`, no shell, a 30 second timeout, the server's own environment and no secret in the arguments). |
+| POST | `/api/room/set` | Changes one limit or reserve. JSON only (415 otherwise). Body `{ "vendor": "claude" or "codex", "key": "five-hour", "weekly", "reserve" or "weekly-reserve", "value": a whole number 0 to 100, or "default" }`, each checked against that list (400 otherwise, and no child is started); the server builds the spec `<vendor>.<key>=<value>` itself and runs `room --set <spec>`. Answers `{ ok: true, line }` with the engine's result line, or 422 `{ ok: false, error }` with its words (the engine decides the rest, such as a limit of 0). Drops the cached room. Changes go one at a time. |
 | GET | `/api/stream` | Server-sent events. Sends the `revision` on connect and on each change, and a keep-alive every 20 seconds. |
 | GET | `/api/health` | `{ ok, revision, dropped, staleToken, watching, desktopKnown, events, sessions }`. |
 | POST | `/hook/:token` | The hook address. See above. |
@@ -176,6 +178,7 @@ All in `server/src/`.
 | `main.ts` | Starts the server: reads the token, opens the journal, starts the engine and Codex loops, listens on `127.0.0.1`, closes on SIGINT and SIGTERM. |
 | `config.ts` | The port, the data folder (and why it is that one), the hook token and the hook address. |
 | `http.ts` | The hook address, the engine's address, the `/api/` routes, the event stream and the static page. |
+| `room.ts` | Runs the engine's `room --json` and `room --set` as a child process, keeps the answer 30 seconds, and checks a change against the fixed list. It copies none of the engine's rules. |
 | `store.ts` | The SQLite journal: appends events, keeps each session's state, replays on a reducer version change, prunes at 30 days. |
 | `reduce.ts` | The pure reducer, `REDUCER_VERSION`, and the rules for hook events, the developer's marks, engine runs and Codex lanes. |
 | `types.ts` | The shapes: a hook event, a need, a session's state, rows, details, trail items, runs. |

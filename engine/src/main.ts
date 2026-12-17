@@ -11,7 +11,7 @@
 //   npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>]
 //                         [--name <text>] [--read-only] [--then push|pr] [--fallback] [run's options]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
-//   npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
+//   npm run engine -- room [--json] [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //
@@ -111,6 +111,10 @@
 //   run's own seat map, which is for a one-off run. `room` shows each limit and where it came from;
 //   every refusal for a full window and every pre-run seat line says which limit is in force and
 //   the command that changes it. A file that cannot be read is the defaults, and is said.
+//   --json prints the same facts as one JSON object (per vendor: the sign-in state and its plain step,
+//   the windows and how old the figures are, the limits and reserves with their sources, the calls out,
+//   and whether one more call may start, with the refusal when not; the data folder and limits file)
+//   for the inbox page. The text form is unchanged. It holds no token and no text a CLI printed.
 //   Reserves: the points of a window one call is allowed, 20 and 3 for Codex and 3 and 1 for
 //   Claude by default. They are set the same way: `room --set codex.reserve=10` (five-hour) or
 //   `room --set codex.weekly-reserve=2` writes the keys reserve and weeklyReserve, each a whole
@@ -156,8 +160,8 @@ import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
-import { figuresText, inForce, limitsFile, readCodexLimits, readLimits, reservesText, roomLine, setLimit, signIn } from './seats/room.ts'
-import type { Limits, SignIn, SignInOptions, Vendor } from './seats/room.ts'
+import { figuresText, inForce, limitsFile, readCodexLimits, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
+import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
@@ -423,15 +427,18 @@ export async function roomCommand(argv: string[]): Promise<number> {
   const data = dataDir()
   const file = limitsFile(data)
   let set: string | null = null
+  let asJson = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
-    if (a === '--set') {
+    if (a === '--json') asJson = true
+    else if (a === '--set') {
       const v = argv[++i]
       if (v === undefined) throw new Error('--set needs <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n>, or =default to take one away')
       set = v
     } else if (a.startsWith('--set=')) set = a.slice('--set='.length)
-    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]`)
+    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--json | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]`)
   }
+  if (asJson && set !== null) throw new Error('--json and --set are not given together: --set changes a limit, --json reads the room')
   if (set !== null) {
     const done = setLimit(file, set)
     if (!done.ok) throw new Error(done.error)
@@ -443,8 +450,25 @@ export async function roomCommand(argv: string[]): Promise<number> {
   const [claude, codex] = await Promise.all([check('claude'), check('codex')])
   const now = Date.now()
   const read = readLimits(file)
+  if (asJson) {
+    // The same facts as the lines below, as fields, for the inbox page. One object, nothing else printed.
+    const folder = dataFolder()
+    const vendor = (v: Vendor, who: string, limits: Limits | null, status: SignIn) => vendorRoom(v, who, limits, callsOut(data, v, now), now, inForce(read[v], undefined), status)
+    const report: RoomReport = {
+      at: now,
+      vendors: {
+        claude: vendor('claude', 'Claude', readClaudeLimits(data), claude),
+        codex: vendor('codex', 'Codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex),
+      },
+      problems: read.problems,
+      dataFolder: folder,
+      limitsFile: { path: file, exists: read.exists },
+    }
+    say(JSON.stringify(report, null, 2))
+    return 0
+  }
   for (const problem of read.problems) say(problem)
-  const line = (who: string, vendor: Vendor, limits: Limits | null, status: SignIn): void => {
+  const line =(who: string, vendor: Vendor, limits: Limits | null, status: SignIn): void => {
     const f = inForce(read[vendor], undefined)
     say(roomLine(who, limits, callsOut(data, vendor, now), now, f.budget, { vendor, from: f.from, signIn: status }))
     say(`  limits: ${figuresText(f)}; reserves: ${reservesText(f)}`)

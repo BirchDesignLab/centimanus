@@ -448,3 +448,62 @@ export function setLimit(file: string, spec: string): { ok: true; line: string }
   const who = set.vendor === 'claude' ? 'Claude' : 'Codex'
   return { ok: true, line: isReserveKey(set.key) ? `${who} reserves: ${reservesText(now)}` : `${who} limits: ${figuresText(now)}` }
 }
+
+// ---------- the room as data ----------
+// What `room --json` prints, for the inbox page: the same facts `room` says in words, in fields. It
+// holds a sign-in's state and its plain step, never a token or any text a CLI printed.
+export type RoomWindow = { usedPercent: number | null; resetsAt: number | null }
+export type RoomFigure = { value: number; source: Source }
+export type VendorRoom = {
+  name: string
+  signIn: { state: SignIn; step: string | null }
+  // The windows as `admit` reads them: a window past its reset is 0. `resetsAt` is in ms.
+  windows: { fiveHour: RoomWindow; weekly: RoomWindow }
+  // When the figures were written (ms) and how old they are; null when nothing is known of the windows.
+  figuresAt: number | null
+  ageMinutes: number | null
+  limits: { fiveHour: RoomFigure; weekly: RoomFigure }
+  reserves: { fiveHour: RoomFigure; weekly: RoomFigure }
+  callsOut: number
+  // Whether one more call may start; `refusal` is the one sentence that says why not.
+  mayStart: { ok: boolean; refusal: string | null }
+}
+export type RoomReport = {
+  at: number
+  vendors: Record<Vendor, VendorRoom>
+  // What was said of limits.json before the lines (a file that cannot be read, a figure left at its default).
+  problems: string[]
+  dataFolder: { dir: string; why: string }
+  limitsFile: { path: string; exists: boolean }
+}
+
+// The plain step a sign-in state needs, or null when it needs none.
+export function signInStep(vendor: Vendor, state: SignIn): string | null {
+  if (state === 'signed in') return null
+  if (state === 'signed out') return `run ${login[vendor]} in a terminal`
+  if (state === 'signed out with user token') return userTokenMessage
+  return `the sign-in check did not answer; run ${vendor === 'claude' ? 'claude auth status' : 'codex login status'} in a terminal to see`
+}
+
+// One vendor's room as fields. Pure.
+export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, out: number, now: number, f: Figures, state: SignIn): VendorRoom {
+  const a = admit(who, limits, out, now, f.budget, { vendor, from: f.from })
+  const byLength = [...(limits?.windows ?? [])].sort((x, y) => x.windowMinutes - y.windowMinutes)
+  const short = byLength.find((w) => w.windowMinutes <= 24 * 60)
+  const long = byLength.find((w) => w.windowMinutes > 24 * 60)
+  const win = (used: number | null, w: Window | undefined): RoomWindow => ({ usedPercent: used, resetsAt: w ? w.resetsAt : null })
+  const step = signInStep(vendor, state)
+  const notSignedIn = state === 'signed out' ? `${who} is signed out: ${step}` : state === 'signed out with user token' ? `${step}` : `${who}'s sign-in is not known: ${step}`
+  const mayStart = !a.ok ? { ok: false, refusal: refusal(a) } : state !== 'signed in' ? { ok: false, refusal: notSignedIn } : { ok: true, refusal: null }
+  return {
+    name: who,
+    signIn: { state, step },
+    windows: { fiveHour: win(a.fiveHour, short), weekly: win(a.weekly, long) },
+    figuresAt: limits ? limits.at : null,
+    ageMinutes: limits ? Math.max(0, Math.round((now - limits.at) / 60_000)) : null,
+    limits: { fiveHour: { value: f.budget.fiveHourMax, source: f.from.fiveHourMax }, weekly: { value: f.budget.weeklyMax, source: f.from.weeklyMax } },
+    reserves: { fiveHour: { value: f.budget.reserve, source: f.from.reserve }, weekly: { value: f.budget.weeklyReserve, source: f.from.weeklyReserve } },
+    callsOut: out,
+    mayStart,
+  }
+}

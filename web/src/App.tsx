@@ -3,6 +3,7 @@ import type { Detail, Digest, Group, Inbox, Row } from '../../server/src/types.t
 import { act, getDetail, getInbox, getSince, postLooked } from './api.ts'
 import type { Action } from './api.ts'
 import { gather } from './gather.ts'
+import { Room } from './Room.tsx'
 import { Sheet } from './Sheet.tsx'
 import { Since } from './Since.tsx'
 import { ago } from './time.ts'
@@ -59,6 +60,8 @@ export function App() {
   const [face, setFace] = useState<Face>(() => recall('inbox.face', FACES, 'night'))
   const [alerts, setAlerts] = useState<Alerts>(() => recall('inbox.alerts', ALERTS, 'off'))
   // Every group folds to its heading and count, and the page remembers which. Background runs start folded.
+  // The room folds too, and starts folded: its heading says in a line where each vendor stands.
+  const [roomOpen, setRoomOpen] = useState(() => recall('inbox.fold.room', FOLDS, 'folded') === 'open')
   const [folded, setFolded] = useState<Record<string, boolean>>(() => {
     const out: Record<string, boolean> = {}
     for (const g of GROUPS) {
@@ -289,6 +292,11 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [shown, selected, current, select, doAct])
 
+  const foldRoom = (): void => {
+    keep('inbox.fold.room', roomOpen ? 'folded' : 'open')
+    setRoomOpen(!roomOpen)
+  }
+
   const fold = (key: Group): void => {
     setFolded((f) => {
       const next = { ...f, [key]: !f[key] }
@@ -316,6 +324,7 @@ export function App() {
       <main className="desk">
         <nav className="ledger" aria-label="Sessions">
           {digest && <Since digest={digest} now={now} onSelect={select} onClear={clearSince} />}
+          <Room now={now} open={roomOpen} onFold={foldRoom} />
           {inbox && rows.length === 0 && <p className="ledger__blank">No session has reported yet.</p>}
           {GROUPS.map((g) => {
             const list = rows.filter((r) => r.group === g.key)

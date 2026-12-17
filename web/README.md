@@ -2,7 +2,7 @@
 
 The page the inbox serves: one screen for what needs the developer across every running agent session, and a picture of each workflow run.
 
-It is a writing desk, not a dashboard. The page opens on what matters: who is stopped and waiting, then whose turn ended. Everything else is one click away and never dumped on the page. A group folds to its heading and count. A session opens to a sheet, and the sheet opens to its trail, and the trail opens to the event as it was kept. The page only watches. It does not answer a session on the developer's behalf.
+It is a writing desk, not a dashboard. The page opens on what matters: who is stopped and waiting, then whose turn ended. Everything else is one click away and never dumped on the page. A group folds to its heading and count. A session opens to a sheet, and the sheet opens to its trail, and the trail opens to the event as it was kept. The page watches. It does not answer a session on the developer's behalf, and the one thing it changes is a window limit or a reserve, in the room (below).
 
 It is React 19 and Vite, with no state library and no router. The server serves the built files from `web/dist` and the page calls the server's `/api` on the same origin.
 
@@ -103,6 +103,17 @@ An engine run has its own row. When tasks run in parallel, each task ends with i
 <!-- SCREENSHOT: run-cost.png (docs/img/) -->
 <!-- SCREENSHOT: run-books.png (docs/img/) -->
 
+### The room
+
+At the top of the list, under the "since you looked" strip, a part called Room. Folded (the start), it says in one line where each vendor stands: ready, held, signed out, sign-in needed, or sign-in not known, with a count when a sign-in needs the developer. Open, it has a block for each vendor:
+
+- Its sign-in and the exact step it needs, in the engine's words: "run claude auth login in a terminal", or the message `room` gives when a token is set for the user but not in this process. The page starts no login and runs no vendor command. It never receives or shows a token.
+- The five-hour and weekly windows with their figures and reset times, how old the figures are, and how many paid calls are out.
+- Whether one more call may start, and the refusal sentence when not.
+- The four settings, each with its figure and where it came from (the default, set here in `limits.json`, or a run's seat map): a number field with Set, and Default, which takes the setting away. A run's own seat map still wins for that run.
+
+The figures come from `GET /api/room`, which asks the engine (`room --json`) and keeps the answer about thirty seconds. The page asks when it opens, every half minute while it is in front, and when it comes back to the front. A first read takes a few seconds, because the sign-in checks do. When the engine does not answer, the part says the room is not known and why, with a Try again. A change is posted to `/api/room/set`, and the part reads the room again. At phone width the figures stack and the fields and buttons are 44 pixels high.
+
 ### Since you looked
 
 A strip at the top of the list: what happened while the page was not in front. Closed it is one line, "Since 09:40", then errors, stops and turns ended (or sessions started and ended, when none of those happened), and the count of projects when it is more than one. "show" opens a line to a project, and a project opens to its sessions, eight at first. A session in it opens its sheet. "Clear" says all of it was seen.
@@ -160,13 +171,15 @@ The rules:
 | `Sheet.tsx` | One session opened: head, actions, what it needs, its run, last message, runs, prompt, cost, trail. |
 | `Trail.tsx` | A session's events, filtered by kind, paged, each opening to the raw event. |
 | `Since.tsx` | The "since you looked" strip and its project and session lines. |
+| `Room.tsx` | The room: each vendor's sign-in and step, windows, calls out, whether a call may start, and the limits and reserves with a way to change each. |
 | `Run.tsx` | One run: fetch, the line, the replay, the switch of faces, and the list of a session's other runs. |
 | `RunSection.tsx` | The cost face's drawing, its keys, and the shared words set on a picture. |
 | `RunFold.tsx` | The animation that folds ridges into plots, and back. |
 | `Books.tsx` | An engine run's books: every attempt of every seat, as a table. |
 | `Prose.tsx` | Sets an agent's message as paragraphs, headings, lists, code and tables. Nothing is run or linked. |
-| `api.ts` | The calls to the server: inbox, session, trail, event, run, since, looked, and the actions. |
+| `api.ts` | The calls to the server: inbox, session, trail, event, run, since, looked, room, and the actions. |
 | `words.ts` | The groups and their blurbs, and the few words for a state, a count, a duration, a cost and a digest. |
+| `roomWords.ts` | The room in words: the four settings and their help, a window's figure and reset, how old figures are, the closed heading, and whether a typed number may be sent. |
 | `time.ts` | How long ago, a clock time, and a day-aware stamp. |
 | `gather.ts` | Joins calls that arrive close together into one. |
 | `styles.css` | Every token and every rule. |
@@ -197,10 +210,10 @@ Show who is working on what now, in one glance, for a workflow that has not ende
 <!-- TODO: read the conductor's state; a step per line, what waits on the developer -->
 Show a build's steps, where each stands, what waits on the developer, and the command that may start next.
 
-### Acting from the page
+### Acting on a sign-in from the page
 
-<!-- TODO: sign-ins and window limits -->
-Answer a sign-in and change a window limit from the page, so a phone is enough. Today the page only watches, and these are done from the command line.
+<!-- TODO: only if the developer rules it: the page shows the step a sign-in needs and starts none -->
+The developer ruled on 12-17 that the page shows the fix only: the sign-in step, never a login started from the page and never a token. Limits and reserves are changed from the room. Nothing else is changed from the page yet.
 
 ### Messages between sessions
 
