@@ -15,6 +15,7 @@ import { run } from '../src/runtime.ts'
 import type { RunEnd, RunSpec } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
+import { runProcess } from '../src/seats/proc.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import { fixture, guard, limits, repo, sh, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
@@ -157,6 +158,25 @@ test('a checked run: preflight comes before the first reservation, the checkout 
   assert.equal(findLock(r.data, 'en_g1'), null)
   assert.ok(fs.existsSync(path.join(runsDir(r.data), 'en_g1.json')))
   assert.deepEqual(got.of('files_added')[0]?.files, [])
+})
+
+// signin-status.mjs: claude.txt. A hung check runs Node in place of the CLI.
+test('sign-in: signed out, failed and timed out all stop before the first reservation', async () => {
+  for (const why of ['signed out', 'failed', 'timed out']) {
+    const r = repo()
+    const got = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: ['a'] } }, {
+      signIn: { env: {}, proc: async (_, __, o) => {
+        if (why === 'failed') throw new Error('private diagnostic')
+        if (why === 'timed out') return runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { ...o, env: process.env, timeoutMs: 100 })
+        return { started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: '' }
+      } },
+    })
+    assert.equal(got.end.how, 'precondition')
+    assert.deepEqual(got.lines.map(l => l.type), ['run_start', 'preflight_failed', 'run_end'])
+    assert.match(String(got.of('preflight_failed')[0]?.reasons), new RegExp(`Claude.*${why}.*claude auth login`))
+    assert.doesNotMatch(JSON.stringify(got.lines), /private diagnostic/)
+    assert.equal(got.seat.calls.length, 0)
+  }
 })
 
 test('a run that fails preflight starts no seat, reserves nothing, and takes no lock', async () => {

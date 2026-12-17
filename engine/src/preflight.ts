@@ -15,12 +15,13 @@ import type { Line } from './journal.ts'
 import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveChildArgs, waveTaskScript } from './kit.ts'
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
-import { ROOM_DEFAULTS, codexRoom, inForce, limitsFile, readLimits } from './seats/room.ts'
-import type { Limits, Room } from './seats/room.ts'
+import { ROOM_DEFAULTS, codexRoom, inForce, limitsFile, login, readLimits, signIn } from './seats/room.ts'
+import type { Limits, Room, SignInOptions } from './seats/room.ts'
 
 export type Guard = {
   data: string // the inbox's data folder
   cli: (seat: string) => string | null // the seat's program, or null when it is not found
+  signIn?: SignInOptions
   codexLimits: () => Limits | null
   // Tells the inbox to look at the run now. Absent: the inbox finds the run by its own loop.
   post?: (runId: string) => void
@@ -305,7 +306,6 @@ function dirtyPaths(top: string, byContent: boolean): { ok: true; paths: string[
   return { ok: true, paths: [...found] }
 }
 
-// Async only for the checkout: whether its owner lives is asked of the owner's pipe.
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
   const reasons: string[] = []
@@ -346,10 +346,20 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     // or the seat would run on whatever that vendor's own settings default to.
     if (r.seat !== 'claude' && (!str(r.model) || !str(r.effort))) reasons.push(`the seat map's rule "${name}" gives a seat to "${r.seat}" without naming both a model and an effort`)
   }
-  for (const seat of new Set(rules.map(([, r]) => r.seat))) {
-    if (o.seatNames.includes(seat) && g.cli(seat) === null) reasons.push(`the "${seat}" command-line program was not found on PATH`)
+  const seats = new Set(rules.map(([, r]) => r.seat))
+  for (const seat of seats) {
+    if (!o.seatNames.includes(seat)) continue
+    const bin = g.cli(seat)
+    if (!bin) reasons.push(`the "${seat}" command-line program was not found on PATH`)
+    else if (seat === 'claude' || seat === 'codex') {
+      const status = await signIn(seat, bin, o.cwd, g.signIn)
+      if (status === 'signed in') continue
+      const who = seat === 'claude' ? 'Claude' : 'Codex'
+      const why = status === 'signed out' ? 'is signed out' : `sign-in check ${status}`
+      reasons.push(`${who} ${why}. Run ${login[seat]}`)
+    }
   }
-  const sameVendor = new Set(rules.map(([, r]) => r.seat)).size === 1
+  const sameVendor = seats.size === 1
 
   // ---------- the checkout ----------
   const found = git(o.cwd, ['rev-parse', '--show-toplevel'])

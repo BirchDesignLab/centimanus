@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Guard } from '../src/preflight.ts'
-import type { Limits } from '../src/seats/room.ts'
+import type { Limits, SignInOptions } from '../src/seats/room.ts'
 
 export const FIXTURES = path.join(import.meta.dirname, 'fixtures')
 export const fixture = (name: string): string => path.join(FIXTURES, name)
@@ -56,7 +56,17 @@ export function repo(): Repo {
   return { dir, head, data: tmp('engine-data-'), runDir, args }
 }
 
-export const guard = (data: string, over: Partial<Guard> = {}): Guard => ({ data, cli: (seat) => `/bin/${seat}`, codexLimits: () => null, ...over })
+// scripts/probes/signin-status.mjs, 12-17-26: codex.txt and codex-empty.txt, claude.txt.
+// Claude's signed-in exit 0 is from the Claude Code CLI reference, under auth status.
+export const signedIn: SignInOptions = {
+  env: {},
+  proc: async (_, args) => ({
+    started: true, timedOut: false, ms: 1, code: 0,
+    stdout: args[0] === 'auth' ? '{"loggedIn":true}' : '',
+    stderr: args[0] === 'login' ? 'Logged in using ChatGPT\n' : '',
+  }),
+}
+export const guard = (data: string, over: Partial<Guard> = {}): Guard => ({ data, cli: (seat) => `/bin/${seat}`, signIn: signedIn, codexLimits: () => null, ...over })
 
 const HOUR = 3_600_000
 // Codex's figures as read at `now`: used percents, and how long ago they were written.

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { roomCommand, seams } from '../src/main.ts'
 import { BUDGETS, ROOM_DEFAULTS, codexRoom, inForce, isUsageWall, limitsIn, readCodexLimits, readLimits, setLimit, wallUntil } from '../src/seats/room.ts'
-import { limits, tmp } from './helpers.ts'
+import { limits, signedIn, tmp } from './helpers.ts'
 
 const NOW = Date.parse('2026-11-24T12:00:00Z')
 const HOUR = 3_600_000
@@ -245,26 +245,49 @@ test("Codex's own room check takes the same figures as its budget, and a refusal
 
 // ---------- the room command ----------
 // Runs `room` with the data folder and Codex's home pointed at throwaway folders.
-function inRoom<T>(data: string, fn: (lines: string[]) => T): T {
+async function inRoom<T>(data: string, fn: (lines: string[]) => Promise<T>): Promise<T> {
   const lines: string[] = []
   const was = [process.env.ONETOOL_DATA, process.env.CODEX_HOME]
   process.env.ONETOOL_DATA = data
   process.env.CODEX_HOME = tmp('engine-codexhome-')
-  Object.assign(seams, { say: (l: string) => lines.push(l) })
+  Object.assign(seams, { cli: (seat: string) => `/bin/${seat}`, signIn: signedIn, say: (l: string) => lines.push(l) })
   try {
-    return fn(lines)
+    return await fn(lines)
   } finally {
     for (const [i, k] of ['ONETOOL_DATA', 'CODEX_HOME'].entries()) {
       if (was[i] === undefined) delete process.env[k]
       else process.env[k] = was[i] as string
     }
     delete seams.say
+    delete seams.cli
+    delete seams.signIn
   }
 }
 
-test("room: each vendor's limits with where they come from, the file, and how to change one", () => {
-  const text = inRoom(tmp('engine-data-'), (lines) => {
-    assert.equal(roomCommand([]), 0)
+// signin-status.mjs: claude.txt, codex.txt and codex-empty.txt, plus a failed check.
+test('room sign-in: each vendor reports its own status without exposing diagnostics', async () => {
+  await inRoom(tmp('engine-data-'), async lines => {
+    seams.signIn = { env: {}, proc: async (bin, ...rest) => bin === '/bin/claude'
+      ? { started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: '' }
+      : signedIn.proc(bin, ...rest) }
+    assert.equal(await roomCommand([]), 0)
+    assert.match(lines[0]!, /^Claude: .*signed out.*claude auth login/)
+    assert.doesNotMatch(lines[0]!, /may start/)
+    assert.match(lines[2]!, /^Codex: .*signed in/)
+    lines.length = 0
+    seams.signIn = { env: {}, proc: async bin => ({
+      started: true, timedOut: false, ms: 1, code: 1, stdout: '', stderr: bin === '/bin/codex' ? 'Not logged in\n' : 'private diagnostic',
+    }) }
+    assert.equal(await roomCommand([]), 0)
+    assert.match(lines[0]!, /^Claude: .*sign-in not known/)
+    assert.doesNotMatch(lines.join('\n'), /private diagnostic|may start/)
+    assert.match(lines[2]!, /^Codex: .*signed out.*codex login/)
+  })
+})
+
+test("room: each vendor's limits with where they come from, the file, and how to change one", async () => {
+  const text = await inRoom(tmp('engine-data-'), async (lines) => {
+    assert.equal(await roomCommand([]), 0)
     return lines.join('\n')
   })
   assert.match(text, /^Claude: nothing known of its windows yet/m)
@@ -274,25 +297,25 @@ test("room: each vendor's limits with where they come from, the file, and how to
   assert.match(text, /to change one: npm run engine -- room --set <claude\|codex>\.<five-hour\|weekly>=<n>/)
 })
 
-test('room --set: writes limits.json in the data folder, prints the new line, and the next room shows the source', () => {
+test('room --set: writes limits.json in the data folder, prints the new line, and the next room shows the source', async () => {
   const data = tmp('engine-data-')
-  inRoom(data, (lines) => {
-    assert.equal(roomCommand(['--set', 'claude.weekly=95']), 0)
+  await inRoom(data, async (lines) => {
+    assert.equal(await roomCommand(['--set', 'claude.weekly=95']), 0)
     assert.deepEqual(lines, ['Claude limits: five-hour 90 (default), weekly 95 (limits.json)', `written to ${path.join(data, 'limits.json')}`])
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'limits.json'), 'utf8')), { claude: { weeklyMax: 95 } })
     lines.length = 0
-    assert.throws(() => roomCommand(['--set', 'claude.weekly=lots']), /"lots" is not a limit/)
-    assert.throws(() => roomCommand(['--set']), /--set needs/)
-    assert.throws(() => roomCommand(['--nope']), /unknown option --nope/)
+    await assert.rejects(roomCommand(['--set', 'claude.weekly=lots']), /"lots" is not a limit/)
+    await assert.rejects(roomCommand(['--set']), /--set needs/)
+    await assert.rejects(roomCommand(['--nope']), /unknown option --nope/)
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'limits.json'), 'utf8')), { claude: { weeklyMax: 95 } }, 'a refused set writes nothing')
     lines.length = 0
-    assert.equal(roomCommand([]), 0)
+    assert.equal(await roomCommand([]), 0)
     assert.match(lines.join('\n'), /^  limits: five-hour 90 \(default\), weekly 95 \(limits\.json\)$/m)
     assert.match(lines.join('\n'), /limits file: .*limits\.json$/m)
     // A damaged file is said once, and the defaults stand.
     fs.writeFileSync(path.join(data, 'limits.json'), '{')
     lines.length = 0
-    assert.equal(roomCommand([]), 0)
+    assert.equal(await roomCommand([]), 0)
     assert.equal(lines.filter((l) => /limits\.json cannot be read/.test(l)).length, 1)
     assert.match(lines.join('\n'), /^  limits: five-hour 90 \(default\), weekly 90 \(default\)$/m)
   })

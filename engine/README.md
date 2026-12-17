@@ -80,7 +80,9 @@ Goes on from a run that stopped, was capped, was ended, or whose script threw. I
 npm run engine -- room [--set <claude|codex>.<five-hour|weekly>=<n | default>]
 ```
 
-Free. Shows where each vendor's five-hour and weekly windows stand, the limit on each and where that limit came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (a whole number from 1 to 100) to `limits.json` in the data folder. `=default` takes it away and keeps the other keys.
+Free. Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and where that limit came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (a whole number from 1 to 100) to `limits.json` in the data folder. `=default` takes it away and keeps the other keys.
+
+Before reserving a call, preflight checks each vendor in the settled seat map once. If the CLI reports signed out, run `claude auth login` or `codex login` as indicated. A failed or timed-out check also stops the launch and appears as “sign-in not known” in `room`. When the environment includes `CLAUDE_CODE_OAUTH_TOKEN`, Claude counts as signed in without a status check.
 
 ### clear
 

@@ -8,7 +8,7 @@ import { addedFiles, folderHolds, pathsOf, preflight, runFolder } from '../src/p
 import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { fixture, guard, limits, repo, sh, tmp } from './helpers.ts'
+import { fixture, guard, limits, repo, sh, signedIn, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 
 const NOW = Date.parse('2026-11-24T12:00:00Z')
@@ -147,6 +147,46 @@ test('every reason is given, not only the first', async () => {
 
 // ---------- seats, settled at the start ----------
 const withCodex: SeatMap = { default: { seat: 'claude' }, rules: { review: { seat: 'codex', model: 'gpt-x', effort: 'high' } } }
+
+// signin-status.mjs: codex.txt and Claude Code's auth status docs (signedIn in helpers.ts).
+test('sign-in: check each settled vendor once, skipping the vendor replaced by fallback', async () => {
+  const r = repo()
+  const calls: string[] = []
+  const signIn = { env: {}, proc: async (...args: Parameters<typeof signedIn.proc>) => {
+    const [bin, flags, o] = args
+    calls.push([bin, ...flags].join(' '))
+    assert.equal(o.cwd, r.dir)
+    assert.ok(o.timeoutMs > 0 && o.timeoutMs <= 10_000)
+    return signedIn.proc(...args)
+  } }
+  const seatMap = { ...withCodex, codex: { fallback: { seat: 'claude' } } }
+  assert.deepEqual((await check(r, { seatMap }, { signIn, codexLimits: () => limits(NOW, 10, 10) })).reasons, [])
+  assert.deepEqual(calls, ['/bin/claude auth status', '/bin/codex login status'])
+  calls.length = 0
+  assert.deepEqual((await check(r, { seatMap }, { signIn })).reasons, [])
+  assert.deepEqual(calls, ['/bin/claude auth status'])
+})
+
+// signin-status.mjs: codex-empty.txt. Claude keeps CLAUDE_CODE_OAUTH_TOKEN (seats.test.ts).
+test('sign-in: a Claude token skips only Claude, without reading or reporting the value', async () => {
+  const calls: string[] = []
+  let reads = 0
+  const c = await check(repo(), { seatMap: withCodex }, {
+    codexLimits: () => limits(NOW, 10, 10),
+    signIn: {
+      env: { CODEX_HOME: '/c', get CLAUDE_CODE_OAUTH_TOKEN() { reads++; return 'never-show-this' } },
+      proc: async (bin, _, o) => {
+        calls.push(bin)
+        assert.deepEqual(o.env, { CODEX_HOME: '/c' })
+        return { started: true, timedOut: false, ms: 1, code: 1, stdout: '', stderr: 'Not logged in\n' }
+      },
+    },
+  })
+  refused(c, /Codex.*signed out.*codex login/)
+  assert.deepEqual(calls, ['/bin/codex'])
+  assert.equal(reads, 0)
+  assert.doesNotMatch(JSON.stringify(c), /never-show-this/)
+})
 
 test('Codex with room keeps its seats for the whole run', async () => {
   const r = repo()

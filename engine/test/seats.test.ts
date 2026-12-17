@@ -18,6 +18,11 @@ const req = (over: Partial<SeatRequest> = {}): SeatRequest => ({ label: 'review'
 const ran = (stdout: string, over: Partial<ProcResult> = {}): ProcResult => ({ code: 0, stdout, stderr: '', timedOut: false, started: true, ms: 1200, ...over })
 const jsonl = (...events: unknown[]) => events.map((e) => JSON.stringify(e)).join('\n') + '\n'
 
+test("dropping Claude's token from a Codex status check never reads its value", () => {
+  const from = { CODEX_HOME: '/c', get CLAUDE_CODE_OAUTH_TOKEN(): string { throw new Error('read the token') } }
+  assert.deepEqual(seatEnv(['CODEX_HOME'], from), { CODEX_HOME: '/c' })
+})
+
 test("a seat's environment has none of the launching session's agent variables", () => {
   const from = { PATH: '/bin', HOME: '/home/x', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'u', OPENAI_API_KEY: 'k', CODEX_HOME: '/c', claude_lower: 'x' }
   assert.deepEqual(seatEnv([], from), { PATH: '/bin', HOME: '/home/x' })
@@ -315,6 +320,20 @@ test('past its time and then ended as well: the process is ended once', async ()
     let t: NodeJS.Timeout | undefined
     await Promise.race([pipesClosed, new Promise<never>((_, no) => (t = setTimeout(() => no(new Error(`process ${pid}'s pipes did not close`)), 10_000)))])
     clearTimeout(t)
+  }
+})
+
+test('a timed-out check still ends its own child when taskkill cannot start', { skip: process.platform !== 'win32' }, async () => {
+  const dir = tmp()
+  const saved = process.env.PATH
+  try {
+    process.env.PATH = dir
+    const r = await runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { cwd: dir, env: process.env, input: '', timeoutMs: 100, endWaitMs: 2000 })
+    assert.deepEqual([r.started, r.timedOut, r.unended], [true, true, false])
+    assert.throws(() => process.kill(r.pid!, 0))
+  } finally {
+    if (saved === undefined) delete process.env.PATH
+    else process.env.PATH = saved
   }
 })
 
