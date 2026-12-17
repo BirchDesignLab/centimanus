@@ -191,7 +191,7 @@ export function createApp(o: AppOptions): App {
       e = null
     }
     // The inbox's own marks and an engine run's lines are journaled by the inbox alone, never from a post here.
-    if (!e || typeof e !== 'object' || typeof e.session_id !== 'string' || !e.session_id || typeof e.hook_event_name !== 'string' || e.hook_event_name.startsWith('Inbox.') || e.hook_event_name.startsWith('Engine.')) {
+    if (!e || typeof e !== 'object' || typeof e.session_id !== 'string' || !e.session_id || typeof e.hook_event_name !== 'string' || e.hook_event_name.startsWith('Inbox.') || e.hook_event_name.startsWith('Engine.') || e.hook_event_name.startsWith('Codex.')) {
       dropped += 1
       return
     }

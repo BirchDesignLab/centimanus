@@ -69,6 +69,8 @@ export function isWake(prompt: string): boolean {
 export function trailKind(event: string, agent: string | null, prompt = ''): TrailKind {
   if (agent || event === 'SubagentStart' || event === 'SubagentStop') return 'agent'
   if (event.startsWith('Inbox.')) return 'you'
+  // A Codex lane's brief came from whoever started it, not from the developer at this page.
+  if (event.startsWith('Codex.')) return event === 'Codex.tool' ? 'tool' : 'turn'
   if (event === 'UserPromptSubmit') return isWake(prompt) ? 'turn' : 'you'
   if (event === 'Stop' || event === 'StopFailure' || event === 'SessionStart' || event === 'SessionEnd') return 'turn'
   // The hooks send PreToolUse and PostToolUse only for the tools that stop and wait.
@@ -143,6 +145,18 @@ export function summarize(e: HookEvent): string {
       return text(e.source)
     case 'SessionEnd':
       return text(e.reason)
+    case 'Codex.start':
+      return ['Codex lane started', text(e.branch)].filter(Boolean).join(' on ')
+    case 'Codex.context':
+      return [text(e.model), text(e.effort)].filter(Boolean).join(' at ')
+    case 'Codex.prompt':
+      return `Brief: ${firstLine(text(e.prompt), 140)}`
+    case 'Codex.task_started':
+      return 'Codex at work'
+    case 'Codex.task_complete':
+      return text(e.error) ? `Stopped on an error: ${firstLine(text(e.error), 140)}` : firstLine(text(e.message), 140) || 'Finished'
+    case 'Codex.tool':
+      return text(e.tool)
     case 'Inbox.Snooze':
       return typeof e.until === 'number' ? `until ${new Date(e.until).toLocaleTimeString()}` : ''
     default:
