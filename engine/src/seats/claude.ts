@@ -140,7 +140,8 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
       req.onSession?.(session)
       const ran = await (o.proc ?? runProcess)(bin, args, {
         cwd: req.cwd,
-        env: seatEnv(),
+        // Claude's sign-in for unattended jobs (`claude setup-token`) is the one agent variable a seat keeps.
+        env: seatEnv(['CLAUDE_CODE_OAUTH_TOKEN']),
         input: req.prompt,
         timeoutMs: req.timeoutMs,
         outFile: path.join(req.outDir, 'events.jsonl'),

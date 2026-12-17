@@ -465,3 +465,22 @@ test("a Claude call's own output gives its usage windows and how full its contex
   const bare = claudeResult(ran(jsonl({ type: 'system' }, { type: 'result', is_error: false, result: 'done' })), req(), 's')
   assert.deepEqual([bare.limits, bare.context], [null, null], 'a stream that names neither: not known')
 })
+
+// Claude's documented sign-in for unattended jobs is CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`).
+// The seat keeps that one variable; everything else of the launching session is still left out.
+// Found on a real run, 12-16-26: with the token set, every Claude seat failed "Failed to authenticate".
+test('claude: the seat keeps CLAUDE_CODE_OAUTH_TOKEN and nothing else of the agent variables', async () => {
+  const saved = { ...process.env }
+  Object.assign(process.env, { CLAUDE_CODE_OAUTH_TOKEN: 'tok', CLAUDECODE: '1', ANTHROPIC_API_KEY: 'k' })
+  try {
+    let env: NodeJS.ProcessEnv = {}
+    const outDir = tmp()
+    const seat = claudeSeat({ bin: 'claude', proc: async (_b, _a, o) => { env = o.env; return ran(jsonl({ type: 'result', is_error: false, result: 'x' })) } })
+    await seat.run(req({ outDir, cwd: outDir }))
+    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, 'tok')
+    assert.equal(env.CLAUDECODE, undefined)
+    assert.equal(env.ANTHROPIC_API_KEY, undefined)
+  } finally {
+    for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDECODE', 'ANTHROPIC_API_KEY']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]
+  }
+})
