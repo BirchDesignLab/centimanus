@@ -4,7 +4,8 @@
 #   & .\scripts\probes\brief-spikes-claude.ps1 <spike 2 run id>
 param([Parameter(Mandatory = $true)][string]$Spike2Run)
 
-$ErrorActionPreference = 'Stop'
+# Not 'Stop': in Windows PowerShell 5.1 a native command's stderr under *> becomes a terminating
+# error, and the engine writes its own refusals (a full usage window) there.
 Set-Location (Join-Path $PSScriptRoot '..\..')
 
 $secure = Read-Host 'Paste your Claude token (hidden)' -AsSecureString
