@@ -51,7 +51,7 @@ Claude Code posts each hook event to the hook address. The server answers, then 
 
 Codex needs nothing installed. `codex-lanes.ts` reads the rollout files Codex writes for each `codex exec`, at start and every 15 seconds. It journals a few facts per line (start, context, prompt, task started, task complete, tool). Reasoning, tool output, token counts, the instructions and account ids are never journaled.
 
-The engine writes a small registration file for each run under `<data>/engine-runs/`, and a `journal.jsonl` in the run's own folder. `engine-runs.ts` reads the new lines of each registered run that has no end yet, on a post that says "look now" and every 15 seconds. It journals each line once, by run id and line number.
+The engine writes a small registration file for each run under `<data>/engine-runs/`, and a `journal.jsonl` in the run's own folder. `engine-runs.ts` reads the new lines of each registered run that has no end yet, on a post that says "look now" and every 15 seconds. It journals each line once, by run id and line number. One turn of the loop reads at most 4 MB and journals at most 500 lines, counted across all the runs it looks at, so the first look at many runs is not all their work at once; what is left is taken on the turns right after. A run's owner is found alive by its lock's touch, read only from the inbox's own `engine-locks` folder, which is compared by the folder the disk names (case, short names and junctions resolved), not by how either side spelled it.
 
 A transcript or run folder is never read inside a request. Requests are answered from what one background queue (`reads.ts`, `tail.ts`) has already folded.
 
@@ -61,16 +61,16 @@ The desktop app's own session records are read for a title, a link and when a se
 
 `POST http://127.0.0.1:<port>/hook/<token>`
 
-- **Loopback only.** The server listens on `127.0.0.1`. A request whose `Host` is not `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` is refused with 403, so a web page that points a name at `127.0.0.1` gets nothing.
+- **Loopback only.** The server listens on `127.0.0.1`. A request whose `Host` is not `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` is refused with 403 on every address but the two posting addresses (below), so a web page that points a name at `127.0.0.1` gets nothing.
 - **A token in the address.** The token is 24 random bytes, written once to `<data>/token`. A web page can reach `127.0.0.1` but cannot guess it. It is compared in constant time.
 - **A right-token POST gets an empty 200, whatever the body.** The 200 is sent before the body is parsed or journaled. Junk, an oversized body (over 8 MB), an unknown shape and a made-up internal name all get the same answer. The body is dropped and counted in `dropped` on `/api/health`.
 - **The answer carries no decision.** An empty 200 reads to Claude Code as "no opinion". The address cannot allow or refuse a tool call, answer a prompt, or hold a turn open.
-- **Other requests are not hook posts.** A wrong token is 403, and a method other than POST is 405. Claude Code only posts to the address `npm run hooks -- install` writes, so it never sees these.
+- **Other requests are not hook posts, and are answered the same way.** A wrong `Host`, a method other than POST or a wrong token gets an empty 200 at once, before the body is read, and nothing is journaled. A hook installed before the token changed is a wrong token: those are counted in `staleToken` on `/api/health`, apart from `dropped`, so a stale install can be told from a body that was thrown away. A wrong `Host` or method is not counted at all.
 - **Names that belong to the inbox are not accepted from a post.** An event name beginning `Inbox.`, `Engine.` or `Codex.` is dropped. Those are journaled by the inbox alone.
 
 Why: the hooks are installed at user scope, so a slow or hung inbox would delay every hook in every session on the machine. The installer (`scripts/hooks.mjs`) sets a 2 second timeout on each hook and registers only the events the reducer reads. It registers `PreToolUse`, `PostToolUse` and `PostToolUseFailure` only for `AskUserQuestion` and `ExitPlanMode`, so nothing fires per tool call.
 
-The engine's address, `POST /engine/<token>`, is stricter still. It answers an empty 200 for every request that passes the host check: a wrong token, a wrong method, an oversized body (over 1 KB), an unlisted id. Its body is a run id and nothing else. The server looks that id up among the runs the engine registered, and nothing from the address or body is joined to a path.
+The engine's address, `POST /engine/<token>`, is stricter still. It answers an empty 200 for every request: a wrong host, a wrong token (counted in `staleToken` too), a wrong method, an oversized body (over 1 KB), an unlisted id. The first three are answered before the body is read. Its body is a run id and nothing else. The server looks that id up among the runs the engine registered, and nothing from the address or body is joined to a path.
 
 ## The reducer
 
@@ -112,7 +112,7 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 | GET | `/api/since` | What happened since the page was last in front: failures, stops, turns ended, sessions started and ended, by project. Empty until the page has been looked at once. |
 | POST | `/api/looked` | Sets "last looked" to now. Only the page's own post moves it. Returns `{ ok, looked }`. |
 | GET | `/api/stream` | Server-sent events. Sends the `revision` on connect and on each change, and a keep-alive every 20 seconds. |
-| GET | `/api/health` | `{ ok, revision, dropped, watching, desktopKnown, events, sessions }`. |
+| GET | `/api/health` | `{ ok, revision, dropped, staleToken, watching, desktopKnown, events, sessions }`. |
 | POST | `/hook/:token` | The hook address. See above. |
 | POST | `/engine/:token` | The engine's "look now". See above. |
 | GET, HEAD | anything else | The built page from `web/dist`. A path with no file extension falls back to `index.html`, so the app routes itself. With no build, a one-line message says to run `npm run build`. |
@@ -139,21 +139,24 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 ## Guarantees
 
 - **A hook post is journaled and answered with an empty 200, and junk changes nothing.** `server/test/http.test.ts`.
-- **The hook address needs its token, and only answers this machine's own address.** `server/test/http.test.ts`.
+- **The hook address and the engine's answer a wrong token, method or host with an empty 200 at once, before the body is read, and journal nothing. A wrong token is counted apart from a dropped body.** `server/test/http.test.ts`.
+- **The rest of the server only answers this machine's own address.** `server/test/http.test.ts`.
 - **A page on another site cannot read or act.** `server/test/http.test.ts`.
 - **A hook post made while a 20 MB transcript read is queued is answered before that read finishes.** `server/test/http.test.ts`.
 - **A hook post, the inbox and a session open no transcript.** `server/test/http.test.ts`.
 - **A burst of notices reaches an open page as one message.** `server/test/http.test.ts`, and `server/test/gather.test.ts` for the page's own batching.
 - **The engine's address answers an empty 200 to a wrong id, a path, a wrong token, a wrong method and an oversized body, and changes nothing.** `server/test/http-engine.test.ts`.
 - **A post from outside cannot journal an engine run's line.** `server/test/http-engine.test.ts`.
-- **A run that stops touching its lock reads as not running.** `server/test/http-engine.test.ts`.
+- **A run that stops touching its lock reads as not running, and one that keeps touching it does not, however old its last line.** `server/test/http-engine.test.ts`.
+- **The lock is found whatever way the data folder is spelled** (another case, a short name, a junction), on either side. `server/test/engine.test.ts`.
+- **The first look at many runs, and every turn after, reads and journals a bounded amount across all of them.** `server/test/engine.test.ts`.
 - **The reducer is pure and held by its mutants.** `server/test/reduce.test.ts` and `npm run mutants`.
 - **A Codex lane journals each fact once and replays to the same state, and leaves out the instructions and account.** `server/test/codex.test.ts`.
 - **A followed file is read once, read again only from where it grew, and a half-written line is counted once it is finished.** `server/test/tail.test.ts`.
 - **A missing or unknown desktop record is "nothing known", not an error.** `server/test/desktop.test.ts`.
 - **A folder in a worktree is shown under its repository.** `server/test/repo.test.ts`.
 - **Cost is a figure only when every model in it has a price.** `server/test/cost.test.ts`.
-- **The digest counts what the inbox would have shown, and is empty until the page has been looked at.** `server/test/digest.test.ts` and `server/test/http.test.ts`.
+- **The digest counts what the inbox would have shown, leaves out a seat's hook session that an engine run claimed, and is empty until the page has been looked at.** `server/test/digest.test.ts` and `server/test/http.test.ts`.
 
 ## Not built yet
 

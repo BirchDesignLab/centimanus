@@ -12,13 +12,15 @@ import { ENGINE_RUN_ID, lockTouch, parseEngineLine, readRegistration, takeRun } 
 import type { EngineLine, Registration } from './engine.ts'
 import type { Store } from './store.ts'
 import { createTail } from './tail.ts'
+import { STEP_BYTES } from './tail.ts'
 import type { Fold } from './tail.ts'
 
 export const ENGINE_PERIOD_MS = 15_000
-// The most of one journal read in one turn of the event loop: this many steps of the tail, each
-// at most a megabyte. What is left is read on the next look.
+// The most that is read in one turn of the event loop, across every run: this many steps of the
+// tail, each at most a megabyte. What is left, of a run or of the runs not reached, is read on the
+// turns right after.
 export const ENGINE_STEPS = 4
-// The most lines journaled in one turn. A run with more waiting is looked at again right after.
+// The most lines journaled in one turn, across every run. A run with more waiting is looked at again right after.
 export const ENGINE_LINES = 500
 // How long a lock's text is trusted before it is read again.
 const TOUCH_FRESH_MS = 2000
@@ -71,6 +73,31 @@ const waiting: Fold<Waiting, Waiting> = {
   result: (s) => s,
 }
 
+// A folder as the disk names it: through links and junctions, with short (8.3) names given in
+// full and the case the disk keeps. One that cannot be resolved stays as it is spelled.
+function realFolder(p: string): string {
+  try {
+    return fs.realpathSync.native(p)
+  } catch {
+    return path.resolve(p)
+  }
+}
+
+// Two spellings of one folder. The engine spells its data folder as it was given, and the inbox
+// opens the same folder by its own spelling, so strings are not compared: both are resolved, and
+// on Windows, where a path has no case, the case is left out of it too.
+export function sameFolder(a: string, b: string): boolean {
+  const [x, y] = [realFolder(a), realFolder(b)]
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
+}
+
+// What one turn of the loop may still read and journal, shared by every run it looks at.
+interface Turn {
+  bytes: number
+  lines: number
+}
+const freshTurn = (): Turn => ({ bytes: ENGINE_STEPS * STEP_BYTES, lines: ENGINE_LINES })
+
 export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
   const now = o.now ?? (() => Date.now())
   const goneMs = o.goneMs ?? 60_000
@@ -84,7 +111,7 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
   const touches = new Map<string, { at: number; value: number | null }>()
   // The highest line number held for each run: asked of the store once, then kept here.
   const heldAt = new Map<string, number>()
-  // Runs with more read than one turn may journal.
+  // Runs with more to read or journal than one turn allowed.
   const more = new Set<string>()
   let again: NodeJS.Immediate | null = null
 
@@ -113,19 +140,31 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
     return ids
   }
 
-  const read = (id: string): boolean => {
+  const read = (id: string, turn: Turn): boolean => {
     const reg = known.get(id)
     if (!reg) return false
+    // The turn is spent by the runs before this one: it is taken up on the next.
+    if (turn.bytes <= 0 || turn.lines <= 0) {
+      more.add(id)
+      return false
+    }
     const file = path.join(reg.runDir, 'journal.jsonl')
     tail.follow(file, waiting)
-    for (let i = 0; i < ENGINE_STEPS; i++) if (!tail.step(file).more) break
+    let unread = false
+    for (let i = 0; i < ENGINE_STEPS && turn.bytes > 0; i++) {
+      const before = tail.bytes()
+      unread = tail.step(file).more
+      turn.bytes -= tail.bytes() - before
+      if (!unread) break
+    }
     const read = tail.answer(file, waiting).value
     if (!read) return false
     const held = heldAt.get(id) ?? o.store.engineSeq(id)
     const next = takeRun(read.lines, held)
     // What is already held is not kept waiting: the file was read again from its start.
     if (!next.length && read.lines.size) for (const seq of read.lines.keys()) if (seq <= held) read.lines.delete(seq)
-    const batch = next.slice(0, ENGINE_LINES)
+    const batch = next.slice(0, turn.lines)
+    turn.lines -= batch.length
     let changed = false
     let at = held
     if (batch.length) {
@@ -138,7 +177,7 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
       })
     }
     heldAt.set(id, at)
-    if (next.length > batch.length) more.add(id)
+    if (next.length > batch.length || unread) more.add(id)
     else more.delete(id)
     // Its end is in, or its last line is an end too old to keep: either way there is no more to read.
     if (o.store.get(id)?.engine?.how || (read.topType === 'run_end' && at === read.top)) done.add(id)
@@ -149,7 +188,7 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
     const reg = known.get(id)
     if (!reg?.lock) return null
     // Only a lock in the inbox's own folder is read.
-    if (path.dirname(path.resolve(reg.lock)) !== path.resolve(locksDir)) return null
+    if (!sameFolder(path.dirname(reg.lock), locksDir)) return null
     const cached = touches.get(id)
     if (cached && now() - cached.at < TOUCH_FRESH_MS) return cached.value
     let value: number | null = null
@@ -168,7 +207,8 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
     again = setImmediate(() => {
       again = null
       let changed = false
-      for (const id of [...more]) if (read(id)) changed = true
+      const turn = freshTurn()
+      for (const id of [...more]) if (read(id, turn)) changed = true
       if (changed) o.onChange?.()
       carryOn()
     })
@@ -178,7 +218,7 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
   const look = (runId: string): boolean => {
     if (typeof runId !== 'string' || !ENGINE_RUN_ID.test(runId)) return false
     if (!known.has(runId) && !list().includes(runId)) return false
-    const changed = read(runId)
+    const changed = read(runId, freshTurn())
     if (changed) o.onChange?.()
     carryOn()
     return changed
@@ -186,9 +226,11 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
 
   const tick = (): boolean => {
     let changed = false
+    // One turn for all the runs: the first look at many runs is not many turns' work in one.
+    const turn = freshTurn()
     for (const id of list()) {
       if (done.has(id)) continue
-      if (read(id)) changed = true
+      if (read(id, turn)) changed = true
       if (done.has(id)) continue
       // A run that has stopped touching its lock: the page hears once, when it goes quiet.
       const s = o.store.get(id)

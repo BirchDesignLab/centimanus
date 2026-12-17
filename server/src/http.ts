@@ -16,7 +16,7 @@ import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
 import type { HookEvent, TrailKind } from './types.ts'
-import { buildDetail, buildInbox, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
+import { buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 
 export interface AppOptions {
@@ -81,6 +81,9 @@ export function createApp(o: AppOptions): App {
   const runs = o.runs ?? createRuns({ store: o.store, reads, now, engine: o.engine })
   let revision = 0
   let dropped = 0
+  // Posts to a posting address with a token that is not the current one: a hook installed before
+  // the token changed, or a probe. Counted apart from a body that was dropped.
+  let staleToken = 0
   let notice: NodeJS.Timeout | null = null
 
   const notify = (): void => {
@@ -164,9 +167,19 @@ export function createApp(o: AppOptions): App {
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://local')
     const p = url.pathname
+    // The two posting addresses first, ahead of the host check below. A wrong Host, method or token
+    // gets the same empty 200 as a good post, at once, with the body unread and nothing journaled,
+    // so a sender learns nothing from the answer and no hook ever sees a refusal.
+    const posting = p.startsWith('/hook/') ? 'hook' : p.startsWith('/engine/') ? 'engine' : null
+    if (posting) {
+      if (!hostOk(req.headers.host) || req.method !== 'POST') return nothing(res)
+      if (!tokenOk(p.slice(posting.length + 2))) {
+        staleToken += 1
+        return nothing(res)
+      }
+      return posting === 'hook' ? hook(req, res) : look(req, res)
+    }
     if (!hostOk(req.headers.host)) return json(res, 403, { error: 'this address is not served' })
-    if (p.startsWith('/hook/')) return hook(req, res, p.slice('/hook/'.length))
-    if (p.startsWith('/engine/')) return look(req, res, p.slice('/engine/'.length))
     if (p.startsWith('/api/')) {
       if (!sameSite(req)) return json(res, 403, { error: 'cross-site requests are refused' })
       return api(req, res, p)
@@ -179,9 +192,8 @@ export function createApp(o: AppOptions): App {
   //
   // Whatever arrives, the answer is an empty 200. To Claude Code that reads as "no opinion", so
   // this endpoint can never allow or refuse a tool call, answer a prompt, or hold a turn open.
-  async function hook(req: http.IncomingMessage, res: http.ServerResponse, given: string): Promise<void> {
-    if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
-    if (!tokenOk(given)) return json(res, 403, { error: 'unknown address' })
+  // Reached only by a POST to this machine's own address with the right token.
+  async function hook(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const body = await readBody(req, MAX_HOOK_BYTES)
     res.writeHead(200, { 'content-length': '0' }).end()
     let e: HookEvent | null = null
@@ -208,11 +220,10 @@ export function createApp(o: AppOptions): App {
   // is an empty 200 whatever arrives: the engine never waits on it and learns nothing from it.
   // The id is looked up among the runs registered in the inbox's own folder, as listed; nothing
   // from the address or the body is joined to a path. A post that is lost costs one period.
-  async function look(req: http.IncomingMessage, res: http.ServerResponse, given: string): Promise<void> {
-    const ok = req.method === 'POST' && tokenOk(given)
+  async function look(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const body = await readBody(req, MAX_ENGINE_BYTES)
     res.writeHead(200, { 'content-length': '0' }).end()
-    if (!ok || body === null || !engine) return
+    if (body === null || !engine) return
     let id: unknown
     try {
       id = (JSON.parse(body) as { runId?: unknown }).runId
@@ -238,7 +249,8 @@ export function createApp(o: AppOptions): App {
       o.desktop.refresh(now())
       const at = now()
       const since = o.store.looked()
-      const c: ViewContext = { now: at, desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known }
+      // A seat's hook session belongs to its engine run: the inbox shows it under the run, so the digest does not count it twice.
+      const c: ViewContext = { now: at, desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, claimed: claimedBy(o.store.all()) }
       const sessionOf = (id: string): { project: string; title: string; firstEventAt: number } | null => {
         const s = o.store.get(id)
         const row = s ? toRow(s, c) : null
@@ -255,7 +267,7 @@ export function createApp(o: AppOptions): App {
       return json(res, 200, { ok: true, looked })
     }
     if (p === '/api/health' && req.method === 'GET') {
-      return json(res, 200, { ok: true, revision, dropped, watching: clients.size, desktopKnown: o.desktop.known, ...o.store.stats() })
+      return json(res, 200, { ok: true, revision, dropped, staleToken, watching: clients.size, desktopKnown: o.desktop.known, ...o.store.stats() })
     }
     if (p === '/api/stream' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' })
@@ -380,6 +392,11 @@ export function createApp(o: AppOptions): App {
         server.closeAllConnections()
       }),
   }
+}
+
+// The answer of a posting address: an empty 200, and nothing else.
+function nothing(res: http.ServerResponse): void {
+  res.writeHead(200, { 'content-length': '0' }).end()
 }
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {

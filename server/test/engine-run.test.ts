@@ -297,3 +297,57 @@ test("a run that names itself in its first line is that name's row, from the sta
   const early = buildEngineRun({ id: 'en_launch', journal: journalOf(lines.slice(0, 4)), outputs: {}, goneAt: null, now: T('11:20:10') })
   assert.deepEqual([early.name, early.nameAt], [null, null])
 })
+
+// The two things a book line takes from the journal that the tests above only ever met in their
+// plainest shape: whether usage is known, and which task an attempt belongs to.
+const bookOf = (lines: ReturnType<typeof waveRun>) => engineBooks(journalOf(lines))
+
+test('usage is known only where the seat end says so and gives a figure; a figure beside "not known" is not counted', () => {
+  const figure = { input: 11, output: 22, cacheRead: 33, cacheWrite: 44 }
+  const base = (end: Record<string, unknown>) => [
+    { at: s(0), type: 'run_start', runId: 'en_known', script: 'x.js', cap: 4, pid: 1 },
+    { at: s(1), type: 'workflow_start', trail: 'x' },
+    { at: s(2), type: 'agent_reserved', key: 'a', trail: 'x', label: 'seat', phase: 'P', seat: 'claude', model: 'haiku', attempt: 1, outDir: 'C:/run/agents/01-seat' },
+    { at: s(3), type: 'agent_start', key: 'a', attempt: 1, pid: 2 },
+    { at: s(9), type: 'agent_end', key: 'a', attempt: 1, ok: true, costUsd: null, ms: 6000, denials: 0, ...end },
+    { at: s(10), type: 'run_end', how: 'returned' },
+  ]
+  const known = bookOf(base({ usageKnown: true, usage: figure }))
+  assert.deepEqual([known.known, known.unknown, known.tokens, known.lines[0]?.usage], [1, 0, 11 + 22 + 44, figure])
+  for (const [what, end] of [
+    ['usageKnown false beside a figure', { usageKnown: false, usage: figure }],
+    ['no usageKnown beside a figure', { usage: figure }],
+    ['usageKnown true and no figure', { usageKnown: true, usage: null }],
+    ['usageKnown true and a figure that is not one', { usageKnown: true, usage: 'lots' }],
+  ] as const) {
+    const books = bookOf(base(end))
+    assert.deepEqual([books.known, books.unknown, books.tokens, books.lines[0]?.usage], [0, 1, 0, null], what)
+  }
+})
+
+test("an attempt's task is the nearest one at or above its trail, by whole steps of the trail", () => {
+  const seat = (key: string, trail: string, at: number) => [
+    { at: s(at), type: 'agent_reserved', key, trail, label: key, phase: 'P', seat: 'claude', model: 'haiku', attempt: 1, outDir: `C:/run/agents/${key}` },
+    { at: s(at + 1), type: 'agent_end', key, attempt: 1, ok: true, usageKnown: false, usage: null, costUsd: null, ms: 1, denials: 0 },
+  ]
+  const lines = [
+    { at: s(0), type: 'run_start', runId: 'en_walk', script: 'x.js', cap: 9, pid: 1 },
+    { at: s(1), type: 'workflow_start', trail: 'wave' },
+    { at: s(2), type: 'workflow_start', trail: 'wave/task#1', task: 3 },
+    { at: s(3), type: 'workflow_start', trail: 'wave/task#1/fix#1' },
+    { at: s(4), type: 'workflow_start', trail: 'wave/task#1/fix#1/deep#1', task: 8 },
+    { at: s(5), type: 'workflow_start', trail: 'wave/task#10' },
+    ...seat('own', 'wave/task#1', 10),
+    ...seat('below', 'wave/task#1/fix#1', 20),
+    ...seat('two', 'wave/task#1/fix#1/other#1', 30),
+    ...seat('nearer', 'wave/task#1/fix#1/deep#1/x#1', 40),
+    ...seat('outside', 'wave', 50),
+    ...seat('sibling', 'wave/task#10', 60),
+    { at: s(90), type: 'run_end', how: 'returned' },
+  ]
+  const want = [['own', '3'], ['below', '3'], ['two', '3'], ['nearer', '8'], ['outside', null], ['sibling', null]]
+  assert.deepEqual(bookOf(lines).lines.map((l) => [l.label, l.task]), want)
+  const run = buildEngineRun(asStoodAt(lines, s(200), null))
+  assert.deepEqual(run.agents.map((a) => [a.label, a.task]), want)
+  assert.equal(agentOf(run, 'below').group, 'wave/task#1', 'and the group is the trail that ran the task')
+})

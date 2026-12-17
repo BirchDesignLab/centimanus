@@ -141,3 +141,58 @@ test('a run that stops touching its lock reads as not running, from the lock the
   row = (await inbox()).rows.find((r) => r.id === id)
   assert.deepEqual([row?.group, row?.kind, row?.engine?.notRunning], ['needs', 'failure', true])
 })
+
+test("the digest leaves out a seat's hook session, which is the run's and not a row of its own", async () => {
+  const id = 'en_seat001'
+  const seatRun = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-run-'))
+  fs.writeFileSync(path.join(dir, 'engine-runs', `${id}.json`), JSON.stringify({ runId: id, runDir: seatRun }))
+  assert.equal((await request('POST', '/api/looked', '{}')).status, 200)
+  clock += 1000
+  const journal = [
+    { type: 'run_start', runId: id, script: 'C:\kit\pair-smoke.js', cwd: 'C:\src\lab', cap: 2 },
+    { type: 'agent_reserved', key: 'k1', label: 'builder', seat: 'claude', attempt: 1 },
+    { type: 'agent_session', key: 'k1', session: 'seat-9' },
+  ]
+  fs.writeFileSync(path.join(seatRun, 'journal.jsonl'), journal.map((l, i) => `${JSON.stringify({ seq: i + 1, t: iso(clock), ...l })}\n`).join(''))
+  await look({ runId: id })
+  for (const session_id of ['seat-9', 'solo-9']) await request('POST', `/hook/${TOKEN}`, JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id, cwd: 'C:\src\lab', prompt: 'Go' }))
+  clock += 1000
+  const digest = JSON.parse((await request('GET', '/api/since')).text) as { projects: { sessions: { id: string }[] }[] }
+  const seen = digest.projects.flatMap((p) => p.sessions.map((s) => s.id)).sort()
+  assert.deepEqual(seen, [id, 'solo-9'])
+  assert.ok((await inbox()).rows.every((r) => r.id !== 'seat-9'), 'the inbox hides it too')
+})
+
+test("a run whose last line is old but whose lock is fresh is running, on the row and on its run page, and goes quiet when the lock does", async () => {
+  const id = 'en_fresh01'
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-run-'))
+  const lock = path.join(dir, 'engine-locks', 'fresh.json')
+  const touch = (at: number) => fs.writeFileSync(lock, JSON.stringify({ runId: id, touchedAt: iso(at) }))
+  fs.mkdirSync(path.dirname(lock), { recursive: true })
+  touch(clock - 1000)
+  fs.writeFileSync(path.join(dir, 'engine-runs', `${id}.json`), JSON.stringify({ runId: id, runDir: fresh, lock }))
+  // Every line is five minutes old: only the lock says the owner is alive.
+  // In a checkout of its own: a later run in the same checkout would mean this one was gone on from.
+  const old = lines(3).replaceAll(RUN, id).replaceAll('C:\\\\src\\\\lab', 'C:\\\\src\\\\fresh').replace(/"t":"[^"]+"/g, `"t":"${iso(clock - 300_000)}"`)
+  fs.writeFileSync(path.join(fresh, 'journal.jsonl'), old)
+  await look({ runId: id })
+  const state = async (): Promise<[string | undefined, boolean | undefined, string | undefined, number | null | undefined]> => {
+    const row = (await inbox()).rows.find((r) => r.id === id)
+    await reads.drain()
+    const run = JSON.parse((await request('GET', `/api/sessions/${id}/runs/${id}`)).text) as { state?: string; sessionEndedAt?: number | null }
+    return [row?.group, row?.engine?.notRunning, run.state, run.sessionEndedAt]
+  }
+  await state()
+  assert.deepEqual(await state(), ['working', false, 'running', null])
+  // The owner stops touching it.
+  clock += 61_000
+  await state()
+  const gone = await state()
+  assert.deepEqual(gone.slice(0, 3), ['needs', true, 'unconfirmed'])
+  assert.equal(typeof gone[3], 'number')
+  // And touches it again: the lock's touch is what the page reads, not what was read once.
+  touch(clock - 500)
+  clock += 3000
+  await state()
+  assert.deepEqual(await state(), ['working', false, 'running', null])
+})
