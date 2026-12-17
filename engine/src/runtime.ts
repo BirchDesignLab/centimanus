@@ -79,6 +79,9 @@ export type RunSpec = {
   // What the launch was given beyond its args and seats, kept in the run's first line, so a run
   // that continues this one is started the same way.
   launch?: Record<string, unknown>
+  // The run's own name for the inbox's row, kept in the run's first line: a brief's, for one. Without
+  // it the row is named by the script.
+  name?: string
   // The longest a call waits for Codex's window to reset when Codex refuses it for usage and the
   // seat map names no fallback. Past it, or with no reset known, the call fails as any other.
   holdMaxMs?: number
@@ -248,7 +251,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
         fs.writeFileSync(path.join(o.runDir, KEPT_SEATS), JSON.stringify(o.seatMap, null, 2))
       }
       const j = new Journal(o.runDir)
-      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, ...(o.follows ? { follows: o.follows } : {}), ...(o.launch ? { launch: o.launch } : {}) })
+      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, ...(o.follows ? { follows: o.follows } : {}), ...(o.launch ? { launch: o.launch } : {}), ...(o.name ? { name: o.name } : {}) })
       return j
     } finally {
       claim?.drop()
@@ -741,7 +744,8 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             cwd: o.cwd,
             model,
             effort,
-            writable: true,
+            // Only a read-only brief takes the pen away; every other call, the kit's included, is writable.
+            writable: !readOnly,
             extraDirs: o.extraDirs,
             outDir,
             timeoutMs: o.timeoutMs,

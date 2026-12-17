@@ -185,6 +185,9 @@ export function buildEngineRun(input: EngineRunInput): Run {
   const closedAt = time(p.close)
   const how = p.close && typeof p.close.how === 'string' ? p.close.how : null
   const goneAt = closedAt === null ? num(src.goneAt) : null
+  // A run may name itself in its first line (a brief does): that is the row's name, from the start. Else
+  // the script's own name, known once the run has ended.
+  const own = word(p.open?.name)
   const wake: RunWake | null = closedAt === null ? null : { at: closedAt, status: STATUS[how ?? ''] ?? 'completed', name: p.root }
 
   // A run's slices count from its own start; with none read yet, from its first agent's.
@@ -236,8 +239,8 @@ export function buildEngineRun(input: EngineRunInput): Run {
     source: 'engine',
     openedAt,
     how: closedAt === null ? null : how,
-    name: wake?.name ?? null,
-    nameAt: wake?.at ?? null,
+    name: own ?? wake?.name ?? null,
+    nameAt: wake?.at ?? (own === null ? null : openedAt),
     ...run,
     startedAt,
     lastWordAt,

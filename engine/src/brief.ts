@@ -4,7 +4,8 @@
 
 import path from 'node:path'
 import type { SeatMap } from './runtime.ts'
-import { CLAUDE_BUILD, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
+import type { Finish } from './seatcommit.ts'
+import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
 import { FLAGS_ALONE } from './wave.ts'
 import type { Then } from './wave.ts'
 
@@ -24,7 +25,7 @@ export type BriefOptions = {
 // Where the brief comes from, injected so a test reads nothing of this machine.
 export type BriefIO = { readFile: (file: string) => string; readStdin: () => string }
 
-export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--then push|pr] [run\'s options]'
+export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--then push|pr] [--fallback] [run\'s options]'
 
 // The most characters of a brief's first heading or line taken as its name.
 const NAME_MAX = 80
@@ -87,10 +88,58 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   }
 }
 
-// One rule for every call the brief makes: its one seat, model and effort.
-export const briefSeatMap = (o: Pick<BriefOptions, 'on' | 'model' | 'effort'>): SeatMap => ({ default: { seat: o.on, model: o.model, effort: o.effort } })
+// The bundled workflow's own file: a brief runs it as run would run any script.
+export const BRIEF_SCRIPT = path.join(import.meta.dirname, '..', 'workflows', 'brief.js')
+
+// run's options as a brief passes them on, and whether --fallback was one: it is not run's here, it is
+// folded into the seat map (briefSeatMap) and never reaches run's parser, which would refuse it for a
+// seat map it was not given. It is Codex's fallback, so it is refused for a Claude brief.
+export function runOptions(o: Pick<BriefOptions, 'on' | 'rest'>): { rest: string[]; fallback: boolean } {
+  const fallback = o.rest.includes('--fallback')
+  if (fallback && o.on !== 'codex') throw new Error('--fallback is for --on codex: it names Claude Opus high as the seat Codex goes to when it has no room')
+  return { rest: o.rest.filter((a) => a !== '--fallback'), fallback }
+}
+
+// One rule for every call the brief makes: its one seat, model and effort. With `fallback`, the Codex
+// seat goes to Claude Opus high for the whole run when Codex has no room, in the shape the kit's default
+// seat map uses (seats/defaults.ts); without it such a run stops at precondition.
+export const briefSeatMap = (o: Pick<BriefOptions, 'on' | 'model' | 'effort'>, fallback = false): SeatMap => ({
+  default: { seat: o.on, model: o.model, effort: o.effort },
+  ...(fallback ? { codex: { fallback: CLAUDE_FALLBACK } } : {}),
+})
 
 // What the bundled workflow (engine/workflows/brief.js) is handed. `commit` is the engine's own mode
 // (seatcommit.ts): the engine commits a writable brief's work, whatever the vendor or the folder; a
 // read-only brief commits nothing, and a dirty tree after it is reported.
 export const briefArgs = (o: Pick<BriefOptions, 'readOnly' | 'name'>, text: string): { brief: string; writable: boolean; name: string; commit: 'engine' | 'none' } => ({ brief: text, writable: !o.readOnly, name: o.name, commit: o.readOnly ? 'none' : 'engine' })
+
+// ---------- the closing text ----------
+const FILES_SHOWN = 8
+const filesText = (files: string[]): string => (files.length <= FILES_SHOWN ? files.join(', ') : `${files.slice(0, FILES_SHOWN).join(', ')} and ${files.length - FILES_SHOWN} more`)
+
+// What a brief's calls came to in the tree, as the run's end says it (RunEnd.finish): each commit the
+// engine made, with its sha and files, or why none was made ("nothing was changed" as it stands), and any
+// diff a read-only call left beside its output. A read-only brief that left nothing says so. Pure.
+export function finishLines(f: Finish | undefined, readOnly = false): string[] {
+  const out: string[] = []
+  for (const c of f?.commits ?? []) {
+    if (c.ok) out.push(`committed ${c.head.slice(0, 12)} (${c.files.length} file${c.files.length === 1 ? '' : 's'}): ${filesText(c.files)}`)
+    else if (c.why === 'nothing was changed') out.push('nothing was changed')
+    else out.push(`no commit was made: ${c.why}`)
+  }
+  for (const l of f?.left ?? []) out.push(`read-only, yet it left ${l.paths} changed path(s) in the tree, not committed and not cleaned: the diff is in ${l.file}`)
+  if (readOnly && !f?.left.length) out.push('read-only: nothing was changed')
+  return out
+}
+
+// Whether the run can be said to have come to what was asked, and whether it left commits to push.
+// Complete: the script returned, no call failed, and no commit the engine tried to make failed (a seat
+// that committed itself, or a tree it left unchanged, is not a failure). Pushable: complete, and a
+// commit is there. Pure.
+export function briefOutcome(how: string, failed: number, finish: Finish | undefined): { complete: boolean; pushable: boolean } {
+  const commits = finish?.commits ?? []
+  const benign = (why: string): boolean => /^(nothing was changed|nothing was left to stage|HEAD moved)/.test(why)
+  const complete = how === 'returned' && failed === 0 && commits.every((c) => c.ok || benign(c.why))
+  const made = commits.some((c) => c.ok || c.why.startsWith('HEAD moved'))
+  return { complete, pushable: complete && made }
+}

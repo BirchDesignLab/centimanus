@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { test } from 'node:test'
-import { BRIEF_USAGE, briefArgs, briefSeatMap, parseBrief } from '../src/brief.ts'
+import { BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseBrief } from '../src/brief.ts'
 import type { BriefIO } from '../src/brief.ts'
 import { loadWorkflow } from '../src/load.ts'
 import { BUILD_LABEL } from '../src/seatcommit.ts'
@@ -138,4 +138,32 @@ test('the workflow labels a read-only brief reviewer, which is not a build label
 
 test('the workflow refuses args with no brief', async () => {
   await assert.rejects(runBrief({ writable: true }), /brief/)
+})
+
+// ---------- the closing text ----------
+test('what the tree came to is said: each commit with its sha and files, or why none, and what a read-only call left', () => {
+  const head = 'a'.repeat(40)
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: true, head, files: ['a.txt', 'b.txt'] }], left: [] }), [`committed ${'a'.repeat(12)} (2 files): a.txt, b.txt`])
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: true, head, files: ['a.txt'] }], left: [] }), [`committed ${'a'.repeat(12)} (1 file): a.txt`])
+  const many = Array.from({ length: 11 }, (_, i) => `f${i}.txt`)
+  assert.match(finishLines({ commits: [{ label: 'implementer', ok: true, head, files: many }], left: [] })[0] ?? '', /\(11 files\): f0\.txt, .*, f7\.txt and 3 more$/)
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: false, why: 'nothing was changed' }], left: [] }), ['nothing was changed'])
+  assert.deepEqual(finishLines({ commits: [{ label: 'implementer', ok: false, why: 'git commit failed: no' }], left: [] }), ['no commit was made: git commit failed: no'])
+  assert.deepEqual(finishLines({ commits: [], left: [{ label: 'reviewer', paths: 2, file: 'x/left.diff' }] }, true), ['read-only, yet it left 2 changed path(s) in the tree, not committed and not cleaned: the diff is in x/left.diff'])
+  assert.deepEqual(finishLines(undefined, true), ['read-only: nothing was changed'])
+  assert.deepEqual(finishLines(undefined, false), [], 'a run that is not a brief says nothing')
+})
+
+test('a brief is complete when nothing failed and no commit the engine tried to make failed; it is pushable when a commit is there', () => {
+  const ok = { commits: [{ label: 'implementer', ok: true as const, head: 'h', files: ['a'] }], left: [] }
+  const none = { commits: [{ label: 'implementer', ok: false as const, why: 'nothing was changed' }], left: [] }
+  const moved = { commits: [{ label: 'implementer', ok: false as const, why: 'HEAD moved: the seat committed itself' }], left: [] }
+  const broke = { commits: [{ label: 'implementer', ok: false as const, why: 'git commit failed: hook' }], left: [] }
+  assert.deepEqual(briefOutcome('returned', 0, ok), { complete: true, pushable: true })
+  assert.deepEqual(briefOutcome('returned', 0, none), { complete: true, pushable: false })
+  assert.deepEqual(briefOutcome('returned', 0, moved), { complete: true, pushable: true })
+  assert.deepEqual(briefOutcome('returned', 0, undefined), { complete: true, pushable: false }, 'a read-only brief')
+  assert.deepEqual(briefOutcome('returned', 0, broke), { complete: false, pushable: false })
+  assert.deepEqual(briefOutcome('returned', 1, ok), { complete: false, pushable: false })
+  assert.deepEqual(briefOutcome('capped', 0, undefined), { complete: false, pushable: false })
 })

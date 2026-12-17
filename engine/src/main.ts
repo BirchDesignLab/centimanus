@@ -8,6 +8,8 @@
 //   npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>]
 //                         [--budget <b>] [--carries <text|@file>] [--commit <mode>] [--kit <dir>]
 //                         [--retries <n>] [--then push|pr] [run's options]
+//   npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>]
+//                         [--name <text>] [--read-only] [--then push|pr] [--fallback] [run's options]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- room
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
@@ -76,6 +78,24 @@
 //     push: its branch is pushed. pr: and a pull request is opened from its commits. Never a merge.
 //   It exits 0 when the wave is complete, 3 when it ended needing an answer or a ruling.
 //
+// brief
+//   One free-form brief (a file, or - for stdin) run as one call on either vendor, through the same
+//   path as run: the checks before anything is paid for, the room guard, the journal, the post to the
+//   inbox, continue and clear all hold. Its args and seat map are built from the flags and kept in the
+//   run's own folder, so "continue <run id>" needs nothing more.
+//   --on: the vendor. claude is Sonnet high and codex is the Codex model and effort of seats/tiers.ts,
+//     unless --model and --effort name others.
+//   --name: the run's name in the inbox. By default the brief's first heading, else its first line.
+//   --read-only: the seat is not writable (Codex: sandbox read-only; Claude: no Edit or Write tool,
+//     though Bash stays, so a dirty tree after it is reported, not prevented). Nothing is committed.
+//   A writable brief's seat is told not to commit; the engine commits what it left when it returns, for
+//   either vendor and in any folder, and says each commit, or that nothing was changed.
+//   --fallback: with --on codex, Claude Opus high takes the call when Codex has no room. Without it
+//     such a run stops at precondition.
+//   --then: what to do with a brief that came out complete and left a commit, said now so nobody is
+//     asked later. push: its branch is pushed. pr: and a pull request is opened. Never a merge.
+//   It exits 0 when the brief is complete, 3 when a call failed or a commit could not be made.
+//
 // room
 //   Where each vendor's usage windows stand, how many paid calls are out on each across every run,
 //   and whether one more call may start. It reads what the engine and Codex have written, and pays
@@ -103,43 +123,59 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { BRIEF_SCRIPT, BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseBrief, runOptions } from './brief.ts'
+import type { BriefIO } from './brief.ts'
 import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
 import { planOf, readPrior } from './continue.ts'
 import { hashOf } from './journal.ts'
 import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts'
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
-import type { RunOptions } from './launch.ts'
+import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, git } from './paths.ts'
 import { pathsOf } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { run } from './runtime.ts'
 import type { RunEnd, SeatMap } from './runtime.ts'
+import { commitModeOf, readOnlyBrief } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
 import { BUDGETS, readCodexLimits, roomLine } from './seats/room.ts'
+import type { Limits } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
 
 // A run id sorts by when it was made.
 const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('hex')}`
-const say = (line: string) => console.log(line)
+
+// What a test puts in place of the machine: the seats (fakes), where a program is found, Codex's
+// windows, where a brief is read from, and where what is said goes. Empty when the engine is run.
+export const seams: { seats?: Record<string, Seat>; cli?: (seat: string) => string | null; codexLimits?: () => Limits | null; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
+const say = (line: string) => (seams.say ?? console.log)(line)
+const err = (line: string) => (seams.err ?? console.error)(line)
 
 // What a launch names: its script, args and seat map, as read, and which of the kit's workflows
 // the script is, known from where it is installed. The script is read as text, never run. A
 // relative repoDir is made absolute here, once. Nothing is written.
 // `kept`: the args and seat map of the run this one goes on from, used where the launch names none.
+// `built`: the args and seat map a command made itself (brief) and hands over as objects, in place of
+// the --args and --seats files; the run keeps them in its own folder as it keeps any launch's.
 type Kept = { args: unknown; seatMap: SeatMap | null }
-async function launchOf(o: RunOptions, kept?: Kept) {
+type Built = { args?: unknown; seatMap?: SeatMap }
+async function launchOf(o: RunOptions, kept?: Kept, built: Built = {}) {
   const script = path.resolve(o.script as string)
+  if (built.args !== undefined && o.args) throw new Error('the args are given twice: as an object and with --args')
+  if (built.seatMap && o.seats) throw new Error('the seat map is given twice: as an object and with --seats')
   const argsFile = o.args ? path.resolve(o.args) : null
-  const given: unknown = argsFile ? JSON.parse(fs.readFileSync(argsFile, 'utf8')) : kept ? kept.args : {}
+  const given: unknown = argsFile ? JSON.parse(fs.readFileSync(argsFile, 'utf8')) : built.args !== undefined ? built.args : kept ? kept.args : {}
   const { args, cwd } = launchArgs(given, o.cwd)
-  const file: SeatMap | null = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : kept?.seatMap ?? null
+  const file: SeatMap | null = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : built.seatMap ?? kept?.seatMap ?? null
   const name = kitName(script)
-  const seats = seatsFor(name, file, o.fallback, o.builds)
+  const got = seatsFor(name, file, o.fallback, o.builds)
+  // A brief's map is the brief's own, whether it was just built or kept by the run this one goes on from.
+  const seats = script === BRIEF_SCRIPT && file && !o.seats ? { ...got, from: 'brief' as SeatsFrom } : got
   // What the kit says of itself, when it does; else what is written here of the versions known.
   return { script, argsFile, args, cwd, ...seats, dispatched: (await declaredDispatch(name, script, args)) ?? kitDispatch(name, script, args) }
 }
@@ -179,6 +215,25 @@ async function waveCommand(argv: string[]): Promise<number> {
   const complete = !('refused' in p) && p.how === 'returned' && p.outcome?.what === 'complete'
   if (!complete) return got.code === 0 ? 3 : got.code
   if (w.then) afterWave(w.then, w.repo, say)
+  return 0
+}
+
+async function briefCommand(argv: string[]): Promise<number> {
+  if (!argv.length) throw new Error(BRIEF_USAGE)
+  const b = parseBrief(argv, seams.io ?? { readFile: (f) => fs.readFileSync(path.resolve(f), 'utf8'), readStdin: () => fs.readFileSync(0, 'utf8') })
+  const { rest, fallback } = runOptions(b)
+  // The same launch as run's: the script is the engine's own brief workflow, and its args and seat map
+  // are handed over as objects, which the run keeps in its own folder for continue to find.
+  const o = parseRun([BRIEF_SCRIPT, '--cwd', b.repo, '--cap', String(b.cap), ...rest])
+  const got = await launch(o, undefined, { args: briefArgs(b, b.text), seatMap: briefSeatMap(b, fallback) })
+  if (got.end.how !== 'returned') return got.code
+  const p = readPrior(dataDir(), got.runId)
+  const outcome = briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, got.end.finish)
+  if (!outcome.complete) return 3
+  if (b.then) {
+    if (outcome.pushable) afterWave(b.then, b.repo, say, undefined, 'the brief')
+    else say('nothing was committed, so nothing was pushed')
+  }
   return 0
 }
 
@@ -239,9 +294,12 @@ async function goOn(runId: string, answers: string[], rest: string[]): Promise<L
   return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says })
 }
 
-async function launch(o: RunOptions, follows?: Follows): Promise<Launched> {
-  const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = await launchOf(o, follows?.kept)
+async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<Launched> {
+  const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = await launchOf(o, follows?.kept, built)
   const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
+  const readOnly = readOnlyBrief(args)
+  // A brief names its row in the inbox.
+  const named = script === BRIEF_SCRIPT && typeof a.name === 'string' && a.name.trim() ? a.name.trim() : null
   const runId = newRunId()
   // Checked before anything is written to it or it is made, inside the run. The launch is kept
   // there once it passes.
@@ -256,7 +314,7 @@ async function launch(o: RunOptions, follows?: Follows): Promise<Launched> {
   if (gitDir && !extraDirs.includes(gitDir)) extraDirs.push(gitDir)
   const outside = readsOutside(cwd, pathsOf(args, stampedProfile(script), kitName(script)).inputs, extraDirs)
 
-  const seats: Record<string, Seat> = { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode }), codex: codexSeat() }
+  const seats: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode }), codex: codexSeat() }
   const found = (seat: string): string | null => {
     try {
       return which(seat)
@@ -277,20 +335,24 @@ async function launch(o: RunOptions, follows?: Follows): Promise<Launched> {
   for (const line of follows?.says ?? []) say(line)
   say(`run folder: ${runDir}`)
   say(`repo: ${cwd}`)
-  if (gitDir) say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; a Codex build seat cannot commit there, so the engine commits for it when it returns`)
+  if (named) say(`brief: ${named}${readOnly ? ' (read-only: nothing is committed)' : ''}`)
+  if (gitDir) {
+    const why = commitModeOf(args) === 'engine' ? "the engine commits a brief's work for the seat when it returns, as it does in any folder" : readOnly ? 'this brief is read-only, so nothing is committed' : 'a Codex build seat cannot commit there, so the engine commits for it when it returns'
+    say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)
+  }
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
-  for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched })) say(line)
+  for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly })) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({
-      runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say,
+      runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say, ...(named ? { name: named } : {}),
       maxAtOnce: o.atOnce,
       ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
       launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }) },
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
-      guard: { data: dataDir(), cli: found, codexLimits: () => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), post: lookNow(dataDir()) ?? undefined },
+      guard: { data: dataDir(), cli: seams.cli ?? found, codexLimits: seams.codexLimits ?? (() => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'))), post: lookNow(dataDir()) ?? undefined },
     })
   } finally {
     strays.done()
@@ -307,15 +369,17 @@ async function launch(o: RunOptions, follows?: Follows): Promise<Launched> {
     // Returned is not passed: the journal's last line says what a reader made of it, if one knew it.
     say(`the script returned: ${(JSON.stringify(end.result) ?? 'undefined').slice(0, 400)}`)
     say(`full result: ${path.join(runDir, 'result.json')}`)
+    // What a brief's calls came to in the tree: each commit, or that nothing was changed.
+    for (const line of finishLines(end.finish, readOnly)) say(line)
     for (const line of now()) say(line)
     return { code: 0, runId, end }
   }
-  if (end.how === 'threw') console.error(`the script threw:\n${end.error}`)
-  else if (end.how === 'unkept') console.error(`the script returned, but what it returned cannot be kept:\n${end.error}`)
-  else if (end.how === 'broke') console.error(`the engine itself failed; what the script did is in the journal:\n${end.error}`)
-  else if (end.how === 'capped') console.error(`the run ended at its cap of ${o.cap} paid attempt(s)`)
-  else if (end.how === 'interrupted') console.error(end.reason ? `the engine ended the run: ${end.reason}` : 'the run was ended')
-  else console.error(`stopped at precondition:\n${end.reasons.map((r) => `- ${r}`).join('\n')}`)
+  if (end.how === 'threw') err(`the script threw:\n${end.error}`)
+  else if (end.how === 'unkept') err(`the script returned, but what it returned cannot be kept:\n${end.error}`)
+  else if (end.how === 'broke') err(`the engine itself failed; what the script did is in the journal:\n${end.error}`)
+  else if (end.how === 'capped') err(`the run ended at its cap of ${o.cap} paid attempt(s)`)
+  else if (end.how === 'interrupted') err(end.reason ? `the engine ended the run: ${end.reason}` : 'the run was ended')
+  else err(`stopped at precondition:\n${end.reasons.map((r) => `- ${r}`).join('\n')}`)
   for (const line of now()) say(line)
   return { code: 1, runId, end }
 }
@@ -386,16 +450,23 @@ async function clearCommand(argv: string[]): Promise<number> {
   return 1
 }
 
-try {
-  const [command, ...rest] = process.argv.slice(2)
-  if (command === 'run') process.exitCode = await runCommand(rest)
-  else if (command === 'continue') process.exitCode = await continueCommand(rest)
-  else if (command === 'wave') process.exitCode = await waveCommand(rest)
-  else if (command === 'seats') process.exitCode = await seatsCommand(rest)
-  else if (command === 'clear') process.exitCode = await clearCommand(rest)
-  else if (command === 'room') process.exitCode = roomCommand()
-  else throw new Error(USAGE)
-} catch (e) {
-  console.error(e instanceof Error ? e.message : String(e))
-  process.exitCode = 2
+// Importing this file (a test does) starts nothing: the commands are run only when it is the program.
+export { briefCommand, continueCommand }
+async function main(): Promise<void> {
+  try {
+    const [command, ...rest] = process.argv.slice(2)
+    if (command === 'run') process.exitCode = await runCommand(rest)
+    else if (command === 'continue') process.exitCode = await continueCommand(rest)
+    else if (command === 'wave') process.exitCode = await waveCommand(rest)
+    else if (command === 'brief') process.exitCode = await briefCommand(rest)
+    else if (command === 'seats') process.exitCode = await seatsCommand(rest)
+    else if (command === 'clear') process.exitCode = await clearCommand(rest)
+    else if (command === 'room') process.exitCode = roomCommand()
+    else throw new Error(`${USAGE}
+       ${BRIEF_USAGE.replace('usage: ', '')}`)
+  } catch (e) {
+    err(e instanceof Error ? e.message : String(e))
+    process.exitCode = 2
+  }
 }
+if (import.meta.main) await main()
