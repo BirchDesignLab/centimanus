@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -9,7 +9,7 @@ import { test } from 'node:test'
 // this test does.
 import { dataDir as serverDataDir } from '../../server/src/config.ts'
 import { lockTouch } from '../../server/src/engine.ts'
-import { clearReport, findLock, heldReason, journalSays, liveness, lockFile, openCalls, pipeName, readLock, release, releaseIfGone, take, touch, whoHolds } from '../src/checkout.ts'
+import { clearReport, findLock, heldReason, journalSays, liveness, lockFile, openCalls, pipeName, pipeTiming, readLock, release, releaseIfGone, take, touch, whoHolds } from '../src/checkout.ts'
 import type { ClearReport, Holding, Lock } from '../src/checkout.ts'
 import { Journal } from '../src/journal.ts'
 import { dataDir, locksDir } from '../src/paths.ts'
@@ -113,6 +113,28 @@ test('the same folder, spelled another way, is the same checkout: one pipe, one 
   assert.match(pipeName(data, repo), /^\\\\\.\\pipe\\onetool-checkout-[0-9a-f]{20}$/)
   assert.equal(lockFile(data, lower), lockFile(data, upper))
   assert.notEqual(pipeName(data, repo), pipeName(data, tmp('engine-repo-')), 'another checkout is another pipe')
+})
+
+test('a junction to the checkout reaches the same pipe and lock file', () => {
+  const data = tmp('engine-data-')
+  const repo = checkout()
+  const alias = path.join(tmp('engine-link-'), 'alias')
+  fs.symlinkSync(repo, alias, 'junction')
+  assert.equal(pipeName(data, alias), pipeName(data, repo))
+  assert.equal(lockFile(data, alias), lockFile(data, repo))
+})
+
+test('distinct folders whose names lowercase alike have separate pipes and locks', (t) => {
+  const data = tmp('engine-data-')
+  const dir = tmp('engine-repo-')
+  // Windows can keep a Latin K and the Kelvin sign apart, though both lowercase to k.
+  const a = path.join(dir, process.platform === 'win32' ? 'K' : 'Foo')
+  const b = path.join(dir, process.platform === 'win32' ? 'K' : 'foo')
+  fs.mkdirSync(a)
+  if (fs.existsSync(b)) return t.skip('this disk treats the two names as one')
+  fs.mkdirSync(b)
+  assert.notEqual(pipeName(data, a), pipeName(data, b))
+  assert.notEqual(lockFile(data, a), lockFile(data, b))
 })
 
 test('two takes in one process: the second is refused and told who owns it', async () => {
@@ -245,6 +267,51 @@ test('a stalled live owner: clear --release refuses, and says it is alive and no
     assert.match(got.refused, /did not answer in time/)
   } finally {
     await kill(h)
+  }
+})
+
+test('a pipe that never answers counts as a live owner and leaves both records', { timeout: 5000 }, async () => {
+  const data = tmp('engine-data-')
+  const a = await own(data, lock(checkout()))
+  await a.letGo()
+  const silent = net.createServer((c) => c.on('error', () => {}).resume())
+  await new Promise<void>((done, fail) => silent.once('error', fail).listen(a.pipe, done))
+  const before = pipeTiming.answerMs
+  try {
+    pipeTiming.answerMs = 25
+    assert.equal((await report(data, 'en_one')).owner, 'silent')
+    assert.equal((await releaseIfGone(data, 'en_one')).how, 'alive')
+    assert.deepEqual(readLock(a.file), a.lock)
+    assert.ok(fs.existsSync(a.marker))
+  } finally {
+    pipeTiming.answerMs = before
+    silent.close()
+  }
+})
+
+test('clear exits promptly without releasing a stalled owner with every pipe instance busy', { skip: process.platform !== 'win32' }, async () => {
+  const data = tmp('engine-data-')
+  const a = await own(data, lock(checkout()))
+  const clients: number[] = []
+  try {
+    // Fill the listener without yielding. While spawnSync waits, this owner cannot answer
+    // or accept another connection. Check that clear itself exits, even after it prints.
+    assert.throws(() => {
+      while (clients.length < 64) clients.push(fs.openSync(a.pipe, 'r+'))
+    }, { code: 'EBUSY' })
+    const main = path.join(import.meta.dirname, '../src/main.ts')
+    const clear = spawnSync(process.execPath, [main, 'clear', 'en_one', '--release'], {
+      env: { ...process.env, ONETOOL_DATA: data }, encoding: 'utf8', windowsHide: true, timeout: 6000,
+    })
+    assert.ifError(clear.error)
+    assert.equal(clear.status, 1, clear.stderr)
+    assert.match(clear.stdout, /alive, not answering/)
+    assert.match(clear.stdout, /Not released/)
+    assert.deepEqual(readLock(a.file), a.lock)
+    assert.ok(fs.existsSync(a.marker))
+  } finally {
+    for (const fd of clients) fs.closeSync(fd)
+    await release(a)
   }
 })
 
