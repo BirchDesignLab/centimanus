@@ -1,0 +1,303 @@
+// The conductor's reducer: from a program and the facts read this tick, each step's state, what waits
+// on the developer, and what may start. Pure: no files, no process, no clock; the same inputs give the
+// same output. The facts come from facts.ts and runs.ts (any of them may be "not known", known.ts);
+// the plan's decisions D3 (state is derived every tick, never stored) and D6 (a fact that cannot be
+// read never counts as done and never as not done) are what this file is.
+//
+// THE STATES: done, waits, ready, running, stopped, in review, not known.
+//
+// What each step kind is judged by
+//   wave, session  its branch's pull requests (facts.prs) and the runs in its folder (facts.runs).
+//   you            facts.done only (what the developer said with `conduct done`). A you step has no
+//                  branch and no runs; a you step in facts.done is done whatever else is true.
+//                  `conduct done` on a wave or session step is ignored: those are done by their merge.
+//
+// PRECEDENCE for a wave or session step, first that applies wins:
+//   1. its PR list is not known                          -> not known
+//   2. a pull request on its branch merged into program.base (mergedInto) -> done, whatever the runs say
+//   3. the list is cut at its limit (truncated) and the branch has no pull request in it
+//                                                        -> not known (a merged one may be cut away)
+//   4. the newest run's end, owner or outcome is not known, or the run list is not known
+//                                                        -> not known
+//   5. the newest run is live (not ended, owner alive)   -> running
+//   6. an open pull request into program.base            -> in review (the newest such one). A PR open
+//      into another branch is not this program's and is ignored.
+//   7. the newest run ended without finishing            -> stopped. That is any `how` but "returned",
+//      and "returned" whose outcome is stopped or parked; asks are the run's questions. A run not ended
+//      whose owner is dead died: stopped too, with died true and no questions.
+//      A run that returned complete with no merged or open PR is not stopped: it is waits on the
+//      developer (on: 'pull-request'), so it is never started again over finished work.
+//      A run that returned with no outcome (a script with no reader), or with an outcome of a kind this
+//      reducer does not know, is not known: whether it finished cannot be told.
+//   8. otherwise the needs decide (below).
+// Running beats in review: a live run holds the checkout and a slot, so it must be seen first. In
+// review beats stopped: the open pull request is the fact on GitHub, a stopped run's questions may
+// be older than it.
+//
+// NEEDS (step 8, and for a you step after its own done check). Each need is evaluated on facts, never
+// through the state of the step it names (so a step's runs being unknown does not poison merged:<it>):
+//   merged:X, done:X (X wave/session)  holds when X's branch has a PR merged into the base
+//   done:X (X you)                     holds when X is in facts.done
+//   ruled:N                            holds when N is in facts.rulings
+// Every need holds -> ready. Any need's fact is not known -> not known, even if another need is known
+// not to hold (the plan's "never ready, never done", with the one rule that is simplest to say and to
+// check: any input leaned on that is unknown makes the step unknown). Otherwise waits, with a blocker
+// for each need that does not hold. A step not known only through its needs does not hold a slot; a
+// step not known through its own PRs or runs may be running, so mayStart counts it as holding one.
+// A ready you step is the developer's to do: it is not started, it is in the queue.
+//
+// Facts.runs has an entry per step id with the runs already attached to that step by the caller (Task
+// 4 knows which folder is a step's). A step with no entry has no runs: empty, not "not known".
+
+import { mergedInto } from './facts.ts'
+import type { PullRequest, PullRequests } from './facts.ts'
+import { known, notKnown } from './known.ts'
+import type { Known } from './known.ts'
+import { order } from './program.ts'
+import type { Need, Program, Step } from './program.ts'
+import type { Run } from './runs.ts'
+
+export type Facts = {
+  prs: Known<PullRequests>
+  // Names of the `ruling` records in the project.
+  rulings: Known<string[]>
+  // Ids of the program's steps the developer said done.
+  done: Known<string[]>
+  // Per step id, the runs in that step's folder, newest first. No entry: none.
+  runs: Map<string, Known<Run[]>>
+}
+
+export type PrRef = { number: number; url: string }
+
+// Who a need that does not hold waits on.
+//   merge         a pull request of another step is to be merged (or opened, then merged); step, and pr
+//                 when it is open
+//   ruling        the developer has not ruled; ruling is the name
+//   developer     a you step the developer has not said done; step
+//   pull-request  the step's own finished run has no pull request: the developer opens one
+export type Blocker = { on: 'merge' | 'ruling' | 'developer' | 'pull-request'; need: string; text: string; step?: string; ruling?: string; pr?: PrRef; runId?: string }
+
+type Base = { step: string; reason: string }
+export type StepState =
+  | (Base & { kind: 'done'; by: 'merge' | 'said'; pr?: PrRef })
+  | (Base & { kind: 'waits'; blockers: Blocker[] })
+  | (Base & { kind: 'ready'; owner: 'conductor' | 'developer' })
+  | (Base & { kind: 'running'; runId: string })
+  | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean })
+  | (Base & { kind: 'in review'; pr: PrRef })
+  | (Base & { kind: 'not known'; because: string[]; holdsSlot: boolean })
+
+export type StateKind = StepState['kind']
+
+export type QueueItem =
+  // A pull request to merge.
+  | { kind: 'merge'; step: string; pr: PrRef; text: string }
+  // A you step whose needs hold.
+  | { kind: 'you'; step: string; text: string }
+  // A ruling that steps are ready but for. One item per ruling, steps in the program's order.
+  | { kind: 'ruling'; ruling: string; steps: string[]; text: string }
+  // A stopped run: what it asks, and the run id for `continue <run id> --answer`.
+  | { kind: 'answer'; step: string; runId: string; asks: string[]; died: boolean; text: string }
+  // A finished run with no pull request: open one.
+  | { kind: 'pull-request'; step: string; runId: string; text: string }
+
+const ref = (p: PullRequest): PrRef => ({ number: p.number, url: p.url })
+const uniq = (xs: string[]): string[] => [...new Set(xs)]
+
+// ---------- facts about one step ----------
+
+// The pull request merged into the base, or undefined when none; not known when the list is not
+// known, or is cut and the branch is not in it.
+function mergeFact(step: Step | undefined, program: Program, facts: Facts): Known<PullRequest | undefined> {
+  if (step === undefined) return notKnown('there is no such step')
+  if (step.branch === undefined) return notKnown(`step ${step.id} has no branch to find a pull request by`)
+  if (!facts.prs.known) return notKnown(`the pull request list is not known: ${facts.prs.why}`)
+  const prs = facts.prs.value.byBranch.get(step.branch)
+  const merged = mergedInto(prs, program.base)
+  if (merged !== undefined) return known(merged)
+  if ((prs === undefined || prs.length === 0) && facts.prs.value.truncated) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} is not in it, so whether it has a pull request is not known`)
+  return known(undefined)
+}
+
+// The newest open pull request into the base, if the list has one. Only called with a known list.
+const openPr = (step: Step, program: Program, facts: Facts): PullRequest | undefined => {
+  if (!facts.prs.known || step.branch === undefined) return undefined
+  return facts.prs.value.byBranch.get(step.branch)?.find((p) => p.state === 'OPEN' && p.baseRefName === program.base)
+}
+
+// ---------- one need ----------
+
+type Hold = { status: 'holds' } | { status: 'fails'; blocker: Blocker } | { status: 'unknown'; why: string }
+
+function holdOf(n: Need, program: Program, facts: Facts, byId: Map<string, Step>): Hold {
+  const label = `${n.kind}:${n.name}`
+  if (n.kind === 'ruled') {
+    if (!facts.rulings.known) return { status: 'unknown', why: `${label}: the rulings are not known: ${facts.rulings.why}` }
+    if (facts.rulings.value.includes(n.name)) return { status: 'holds' }
+    return { status: 'fails', blocker: { on: 'ruling', need: label, ruling: n.name, text: `the ruling "${n.name}" has not been made` } }
+  }
+  const target = byId.get(n.name)
+  if (target === undefined) return { status: 'unknown', why: `${label}: there is no step "${n.name}"` }
+  if (target.kind === 'you') {
+    if (!facts.done.known) return { status: 'unknown', why: `${label}: what the developer said done is not known: ${facts.done.why}` }
+    if (facts.done.value.includes(target.id)) return { status: 'holds' }
+    return { status: 'fails', blocker: { on: 'developer', need: label, step: target.id, text: `${target.id} has not been said done by the developer` } }
+  }
+  const merged = mergeFact(target, program, facts)
+  if (!merged.known) return { status: 'unknown', why: `${label}: ${merged.why}` }
+  if (merged.value !== undefined) return { status: 'holds' }
+  const open = openPr(target, program, facts)
+  if (open !== undefined) return { status: 'fails', blocker: { on: 'merge', need: label, step: target.id, pr: ref(open), text: `${target.id} has pull request #${open.number} open, not yet merged into ${program.base}` } }
+  return { status: 'fails', blocker: { on: 'merge', need: label, step: target.id, text: `${target.id} has no pull request merged into ${program.base}` } }
+}
+
+// ---------- one step ----------
+
+type Verdict =
+  | { is: 'none' }
+  | { is: 'running'; runId: string }
+  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean }
+  | { is: 'finished'; runId: string }
+  | { is: 'unknown'; why: string }
+
+// What the newest run of the step says.
+function verdictOf(runs: Known<Run[]> | undefined): Verdict {
+  if (runs === undefined) return { is: 'none' }
+  if (!runs.known) return { is: 'unknown', why: `its runs are not known: ${runs.why}` }
+  const run = runs.value[0]
+  if (run === undefined) return { is: 'none' }
+  const id = run.runId
+  if (!run.ended.known) return { is: 'unknown', why: `run ${id}: whether it ended is not known: ${run.ended.why}` }
+  if (!run.ended.value) {
+    if (!run.ownerAlive.known) return { is: 'unknown', why: `run ${id}: whether its owner is alive is not known: ${run.ownerAlive.why}` }
+    if (run.ownerAlive.value) return { is: 'running', runId: id }
+    return { is: 'stopped', runId: id, how: 'died', asks: [], died: true }
+  }
+  if (!run.how.known) return { is: 'unknown', why: `run ${id}: how it ended is not known: ${run.how.why}` }
+  const how = run.how.value ?? 'ended'
+  if (how !== 'returned') return { is: 'stopped', runId: id, how, asks: run.asks.known ? run.asks.value : [], died: false }
+  if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}` }
+  const what = run.what.value
+  if (what === 'complete') return { is: 'finished', runId: id }
+  if (what === 'stopped' || what === 'parked') {
+    if (!run.asks.known) return { is: 'unknown', why: `run ${id}: what it asks is not known: ${run.asks.why}` }
+    return { is: 'stopped', runId: id, how: what, asks: run.asks.value, died: false }
+  }
+  return { is: 'unknown', why: what === null ? `run ${id} returned with no outcome, so whether it finished is not known` : `run ${id} came to "${what}", which this reader does not know` }
+}
+
+const NK = (step: string, because: string[], holdsSlot: boolean): StepState => {
+  const b = uniq(because)
+  return { kind: 'not known', step, reason: `not known: ${b.join('; ')}`, because: b, holdsSlot }
+}
+
+// The steps before the needs: done, in review, running, stopped, finished with no pull request, or
+// not known, from the step's own facts. undefined when the needs decide.
+function ownState(step: Step, program: Program, facts: Facts): StepState | undefined {
+  if (step.kind === 'you') {
+    if (!facts.done.known) return NK(step.id, [`what the developer said done is not known: ${facts.done.why}`], false)
+    if (facts.done.value.includes(step.id)) return { kind: 'done', step: step.id, by: 'said', reason: 'the developer said it is done' }
+    return undefined
+  }
+  const merged = mergeFact(step, program, facts)
+  if (merged.known && merged.value !== undefined) return { kind: 'done', step: step.id, by: 'merge', pr: ref(merged.value), reason: `pull request #${merged.value.number} is merged into ${program.base}` }
+  if (!merged.known) return NK(step.id, [merged.why], true)
+
+  const verdict = verdictOf(facts.runs.get(step.id))
+  if (verdict.is === 'unknown') return NK(step.id, [verdict.why], true)
+  if (verdict.is === 'running') return { kind: 'running', step: step.id, runId: verdict.runId, reason: `run ${verdict.runId} is running` }
+  const open = openPr(step, program, facts)
+  if (open !== undefined) return { kind: 'in review', step: step.id, pr: ref(open), reason: `pull request #${open.number} is open: ${open.url}` }
+  if (verdict.is === 'stopped') {
+    const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
+    return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, reason }
+  }
+  if (verdict.is === 'finished') {
+    const text = `run ${verdict.runId} finished and branch ${step.branch ?? ''} has no open or merged pull request into ${program.base}: one is to be opened`
+    return { kind: 'waits', step: step.id, reason: text, blockers: [{ on: 'pull-request', need: `pull-request:${step.id}`, step: step.id, runId: verdict.runId, text }] }
+  }
+  return undefined
+}
+
+function stateOfStep(step: Step, program: Program, facts: Facts, byId: Map<string, Step>): StepState {
+  const own = ownState(step, program, facts)
+  if (own !== undefined) return own
+
+  const blockers: Blocker[] = []
+  const unknown: string[] = []
+  for (const n of step.needs) {
+    const h = holdOf(n, program, facts, byId)
+    if (h.status === 'fails') blockers.push(h.blocker)
+    else if (h.status === 'unknown') unknown.push(h.why)
+  }
+  if (unknown.length > 0) return NK(step.id, unknown, false)
+  if (blockers.length > 0) return { kind: 'waits', step: step.id, blockers, reason: `waits: ${blockers.map((b) => b.text).join('; ')}` }
+  if (step.kind === 'you') return { kind: 'ready', step: step.id, owner: 'developer', reason: 'its needs hold; the developer is to do it' }
+  return { kind: 'ready', step: step.id, owner: 'conductor', reason: step.needs.length === 0 ? 'it needs nothing and has not been started' : 'its needs hold and it has not been started' }
+}
+
+/** Each step's state, in the program's order. */
+export function stateOf(program: Program, facts: Facts): StepState[] {
+  const byId = new Map<string, Step>()
+  for (const s of program.steps) if (!byId.has(s.id)) byId.set(s.id, s)
+  return program.steps.map((s) => stateOfStep(s, program, facts, byId))
+}
+
+// ---------- the queue ----------
+
+/**
+ * What waits on the developer, oldest first. There are no timestamps, so "oldest" is the step's place
+ * in the program's order that respects needs (order() of program.ts): a step earlier in a chain is
+ * older. Ties (a ruling several steps wait for sits at its first step; two items of one step) go by
+ * kind (merge, answer, pull-request, you, ruling) and then pull request number ascending. A pull
+ * request to merge is a step in review; a you step is a ready you step; a ruling is one that a waits
+ * step is held up by and nothing else (every other need holds); an answer is a stopped step.
+ */
+export function queue(states: StepState[], program: Program): QueueItem[] {
+  const place = new Map<string, number>(order(program).steps.map((s, i) => [s.id, i]))
+  const at = (id: string): number => place.get(id) ?? Number.MAX_SAFE_INTEGER
+  const whatOf = new Map<string, string | undefined>(program.steps.map((s) => [s.id, s.what]))
+  const items: QueueItem[] = []
+  const rulings = new Map<string, string[]>()
+
+  for (const s of states) {
+    const label = whatOf.get(s.step) === undefined ? s.step : `${s.step} (${whatOf.get(s.step)})`
+    if (s.kind === 'in review') items.push({ kind: 'merge', step: s.step, pr: s.pr, text: `merge pull request #${s.pr.number} for ${s.step}: ${s.pr.url}` })
+    else if (s.kind === 'ready' && s.owner === 'developer') items.push({ kind: 'you', step: s.step, text: `${label} is yours to do; then say it is done` })
+    else if (s.kind === 'stopped') {
+      const asks = s.asks.length > 0 ? `; it asks: ${s.asks.join(' | ')}` : ''
+      items.push({ kind: 'answer', step: s.step, runId: s.runId, asks: s.asks, died: s.died, text: `${s.step}: ${s.reason}${asks}` })
+    } else if (s.kind === 'waits') {
+      const pr = s.blockers.find((b) => b.on === 'pull-request')
+      if (pr !== undefined && s.blockers.length === 1) items.push({ kind: 'pull-request', step: s.step, runId: pr.runId ?? '', text: `${s.step}: ${pr.text}` })
+      else if (s.blockers.every((b) => b.on === 'ruling')) {
+        for (const b of s.blockers) rulings.set(b.ruling ?? '', [...(rulings.get(b.ruling ?? '') ?? []), s.step])
+      }
+    }
+  }
+  for (const [ruling, steps] of rulings) {
+    const sorted = [...steps].sort((a, b) => at(a) - at(b))
+    items.push({ kind: 'ruling', ruling, steps: sorted, text: `rule on "${ruling}"; ${sorted.join(', ')} ${sorted.length === 1 ? 'is' : 'are'} ready but for it` })
+  }
+
+  const rank = { merge: 0, answer: 1, 'pull-request': 2, you: 3, ruling: 4 } as const
+  const first = (i: QueueItem): number => (i.kind === 'ruling' ? at(i.steps[0] ?? '') : at(i.step))
+  const prNumber = (i: QueueItem): number => (i.kind === 'merge' ? i.pr.number : 0)
+  return items.sort((a, b) => first(a) - first(b) || rank[a.kind] - rank[b.kind] || prNumber(a) - prNumber(b) || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
+}
+
+// ---------- what may start ----------
+
+/**
+ * The ready wave and session steps that may be started now, in the program's order that respects
+ * needs, at most program.atOnce less the steps that are running. A step not known through its own
+ * pull requests or runs counts as running (it may be). you steps are never here: they are in the
+ * queue. A not-known PR list leaves every wave and session step not known, so nothing starts.
+ */
+export function mayStart(states: StepState[], program: Program): Step[] {
+  const byId = new Map<string, StepState>(states.map((s) => [s.step, s]))
+  const busy = states.filter((s) => s.kind === 'running' || (s.kind === 'not known' && s.holdsSlot)).length
+  const room = Math.max(0, program.atOnce - busy)
+  const ready = order(program).steps.filter((s) => s.kind !== 'you' && byId.get(s.id)?.kind === 'ready')
+  return ready.slice(0, room)
+}

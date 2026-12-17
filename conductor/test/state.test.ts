@@ -1,0 +1,493 @@
+// The conductor's reducer, on plain values: no files, no process, no clock. Pull request and run
+// fixtures have the shapes facts.test.ts and runs.test.ts use (a pull request as `gh pr list --json`
+// gives it; a run as runsFor reads it from a run folder, cut from what scripts/probes/run-ends.mjs
+// printed). Proofs for the conductor area of scripts/ci/sensitive.json once task 4 wires it.
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { PullRequest, PullRequests } from '../src/facts.ts'
+import { known, notKnown } from '../src/known.ts'
+import type { Known } from '../src/known.ts'
+import { parseProgram } from '../src/program.ts'
+import type { Program } from '../src/program.ts'
+import type { Run } from '../src/runs.ts'
+import { mayStart, queue, stateOf } from '../src/state.ts'
+import type { Facts, QueueItem, StateKind, StepState } from '../src/state.ts'
+
+const program = (doc: unknown): Program => {
+  const got = parseProgram(JSON.stringify(doc))
+  return got.ok ? got.program : assert.fail(JSON.stringify(got.problems))
+}
+
+const pr = (number: number, head: string, over: Partial<PullRequest> = {}): PullRequest => ({
+  number,
+  state: 'OPEN',
+  headRefName: head,
+  baseRefName: 'main',
+  mergedAt: null,
+  url: `https://github.com/BirchDesignLab/mardiGras/pull/${number}`,
+  ...over,
+})
+const merged = (number: number, head: string, over: Partial<PullRequest> = {}): PullRequest => pr(number, head, { state: 'MERGED', mergedAt: '2026-12-14T16:00:00Z', ...over })
+
+const prList = (list: PullRequest[], truncated = false): Known<PullRequests> => {
+  const byBranch = new Map<string, PullRequest[]>()
+  for (const p of [...list].sort((a, b) => b.number - a.number)) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p])
+  return known({ byBranch, truncated })
+}
+
+const run = (runId: string, over: Partial<Run> = {}): Run => ({ runId, ended: known(true), how: known('returned'), what: known('complete'), asks: known([]), ownerAlive: known(false), ...over })
+const live = (runId: string): Run => run(runId, { ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(true) })
+const died = (runId: string): Run => run(runId, { ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(false) })
+const asking = (runId: string, asks: string[]): Run => run(runId, { what: known('stopped'), asks: known(asks) })
+
+type Given = { prs?: Known<PullRequests> | PullRequest[]; rulings?: Known<string[]> | string[]; done?: Known<string[]> | string[]; runs?: Record<string, Known<Run[]> | Run[]> }
+const wrap = <T>(v: Known<T> | T): Known<T> => (typeof v === 'object' && v !== null && 'known' in v ? (v as Known<T>) : known(v as T))
+function facts(g: Given = {}): Facts {
+  const prs = g.prs === undefined ? prList([]) : Array.isArray(g.prs) ? prList(g.prs) : g.prs
+  const runs = new Map<string, Known<Run[]>>()
+  for (const [id, r] of Object.entries(g.runs ?? {})) runs.set(id, Array.isArray(r) ? known(r) : r)
+  return { prs, rulings: wrap(g.rulings ?? []), done: wrap(g.done ?? []), runs }
+}
+
+const who = (i: QueueItem): string => (i.kind === 'ruling' ? i.ruling : i.step)
+const at = (states: StepState[], id: string): StepState => states.find((s) => s.step === id) ?? assert.fail(`no state for ${id}`)
+const kinds = (states: StepState[]): Record<string, StateKind> => Object.fromEntries(states.map((s) => [s.step, s.kind]))
+
+// One of each kind, and a step to lean on.
+const small = program({
+  version: 1,
+  name: 'small',
+  repo: 'C:/git/r',
+  base: 'main',
+  atOnce: 2,
+  steps: [
+    { id: 'A', kind: 'wave', tasks: '1,2', branch: 'a', cap: 10, needs: [] },
+    { id: 'B', kind: 'session', branch: 'b', needs: ['merged:A'] },
+    { id: 'Y', kind: 'you', what: 'turn the key', needs: [] },
+  ],
+})
+
+// ---------- one test per state ----------
+
+test('done: a pull request merged into the base, whatever the runs say', () => {
+  const s = at(stateOf(small, facts({ prs: [merged(7, 'a')], runs: { A: [live('en_x')] } })), 'A')
+  assert.equal(s.kind, 'done')
+  assert.deepEqual(s.kind === 'done' && [s.by, s.pr], ['merge', { number: 7, url: 'https://github.com/BirchDesignLab/mardiGras/pull/7' }])
+})
+
+test('done: a pull request merged somewhere else, or closed, is not a merge into the base', () => {
+  assert.equal(at(stateOf(small, facts({ prs: [merged(7, 'a', { baseRefName: 'dev' })] })), 'A').kind, 'ready')
+  assert.equal(at(stateOf(small, facts({ prs: [pr(7, 'a', { state: 'CLOSED' })] })), 'A').kind, 'ready')
+})
+
+test('done: a you step is done when the developer said so, and a wave is not done by being said', () => {
+  const s = stateOf(small, facts({ done: ['Y', 'A'] }))
+  assert.equal(at(s, 'Y').kind, 'done')
+  assert.equal(at(s, 'Y').kind === 'done' && (at(s, 'Y') as { by: string }).by, 'said')
+  assert.equal(at(s, 'A').kind, 'ready')
+})
+
+test('ready: a step whose needs hold and that nothing has started; a you step is ready for the developer', () => {
+  const s = stateOf(small, facts())
+  assert.equal(at(s, 'A').kind, 'ready')
+  assert.equal((at(s, 'A') as { owner: string }).owner, 'conductor')
+  assert.equal((at(s, 'Y') as { owner: string }).owner, 'developer')
+})
+
+test('waits: names each need that does not hold and on whom', () => {
+  const p = program({
+    version: 1,
+    name: 'w',
+    repo: 'r',
+    base: 'main',
+    steps: [
+      { id: 'A', kind: 'wave', tasks: '1', branch: 'a', cap: 1, needs: [] },
+      { id: 'Y', kind: 'you', needs: [] },
+      { id: 'Z', kind: 'wave', tasks: '2', branch: 'z', cap: 1, needs: ['merged:A', 'done:Y', 'ruled:D-7'] },
+    ],
+  })
+  const z = at(stateOf(p, facts({ prs: [pr(4, 'a')] })), 'Z')
+  assert.equal(z.kind, 'waits')
+  if (z.kind !== 'waits') return
+  assert.deepEqual(
+    z.blockers.map((b) => [b.on, b.need, b.step ?? b.ruling]),
+    [
+      ['merge', 'merged:A', 'A'],
+      ['developer', 'done:Y', 'Y'],
+      ['ruling', 'ruled:D-7', 'D-7'],
+    ],
+  )
+  assert.deepEqual(z.blockers[0]?.pr, { number: 4, url: 'https://github.com/BirchDesignLab/mardiGras/pull/4' })
+  assert.equal(z.blockers[1]?.pr, undefined)
+  assert.match(z.reason, /A has pull request #4 open/)
+  assert.match(z.reason, /has no pull request merged into main|has not been said done|has not been made/)
+})
+
+test('running: the newest run is live', () => {
+  const s = at(stateOf(small, facts({ runs: { A: [live('en_new'), asking('en_old', ['q'])] } })), 'A')
+  assert.equal(s.kind, 'running')
+  assert.equal(s.kind === 'running' && s.runId, 'en_new')
+})
+
+test('running beats an open pull request', () => {
+  assert.equal(at(stateOf(small, facts({ prs: [pr(3, 'a')], runs: { A: [live('en_new')] } })), 'A').kind, 'running')
+})
+
+test('stopped: the newest run returned stopped, with what it asks and its id', () => {
+  const s = at(stateOf(small, facts({ runs: { A: [asking('en_q', ['which table?', 'drop it?'])] } })), 'A')
+  assert.equal(s.kind, 'stopped')
+  if (s.kind !== 'stopped') return
+  assert.deepEqual([s.runId, s.how, s.asks, s.died], ['en_q', 'stopped', ['which table?', 'drop it?'], false])
+  assert.match(s.reason, /en_q/)
+  assert.match(s.reason, /2 questions/)
+})
+
+test('stopped: a run capped, broken or interrupted ended without finishing', () => {
+  for (const how of ['capped', 'broke', 'interrupted', 'threw', 'precondition', 'unkept']) {
+    const s = at(stateOf(small, facts({ runs: { A: [run('en_c', { how: known(how), what: known(null) })] } })), 'A')
+    assert.equal(s.kind, 'stopped', how)
+    assert.equal(s.kind === 'stopped' && s.how, how)
+  }
+})
+
+test('stopped: a run not ended whose owner is dead died', () => {
+  const s = at(stateOf(small, facts({ runs: { A: [died('en_d')] } })), 'A')
+  assert.equal(s.kind, 'stopped')
+  assert.deepEqual(s.kind === 'stopped' && [s.died, s.asks], [true, []])
+})
+
+test('stopped: only the newest run counts', () => {
+  assert.equal(at(stateOf(small, facts({ runs: { A: [run('en_new'), asking('en_old', ['q'])] } })), 'A').kind, 'waits')
+})
+
+test('in review: an open pull request into the base, newest if several', () => {
+  const s = at(stateOf(small, facts({ prs: [pr(5, 'a', { state: 'CLOSED' }), pr(9, 'a'), pr(8, 'a')] })), 'A')
+  assert.equal(s.kind, 'in review')
+  assert.deepEqual(s.kind === 'in review' && s.pr, { number: 9, url: 'https://github.com/BirchDesignLab/mardiGras/pull/9' })
+})
+
+test('in review: a pull request open into another branch is not the program\'s', () => {
+  assert.equal(at(stateOf(small, facts({ prs: [pr(9, 'a', { baseRefName: 'dev' })] })), 'A').kind, 'ready')
+})
+
+test('in review beats a stopped run', () => {
+  assert.equal(at(stateOf(small, facts({ prs: [pr(9, 'a')], runs: { A: [asking('en_q', ['q'])] } })), 'A').kind, 'in review')
+})
+
+test('a run that finished with no pull request waits on the developer to open one, and is not ready again', () => {
+  const s = at(stateOf(small, facts({ runs: { A: [run('en_ok')] } })), 'A')
+  assert.equal(s.kind, 'waits')
+  assert.deepEqual(s.kind === 'waits' && s.blockers.map((b) => [b.on, b.runId]), [['pull-request', 'en_ok']])
+  const p = stateOf(small, facts({ runs: { A: [run('en_ok')] } }))
+  assert.deepEqual(mayStart(p, small).map((x) => x.id), [])
+})
+
+test('not known: the PR list is not known, for wave and session steps; a you step is unaffected', () => {
+  const s = stateOf(small, facts({ prs: notKnown('gh could not be run') }))
+  assert.deepEqual(kinds(s), { A: 'not known', B: 'not known', Y: 'ready' })
+  const a = at(s, 'A')
+  assert.match(a.reason, /gh could not be run/)
+})
+
+test('not known: the list is cut at its limit and the branch is not in it', () => {
+  const cut = stateOf(small, facts({ prs: prList([pr(1, 'other')], true) }))
+  assert.equal(at(cut, 'A').kind, 'not known')
+  assert.match(at(cut, 'A').reason, /cut at its limit/)
+  // The same list, whole: no pull request, so ready. And a cut list that does hold the branch is known.
+  assert.equal(at(stateOf(small, facts({ prs: prList([pr(1, 'other')], false) })), 'A').kind, 'ready')
+  assert.equal(at(stateOf(small, facts({ prs: prList([pr(1, 'a')], true) })), 'A').kind, 'in review')
+  assert.equal(at(stateOf(small, facts({ prs: prList([merged(1, 'a')], true) })), 'A').kind, 'done')
+})
+
+test('not known: the runs are not known, or a run\'s end, owner or outcome is not', () => {
+  const bad: Known<Run[]>[] = [
+    notKnown('the data folder is not there'),
+    known([run('e1', { ended: notKnown('journal gone') })]),
+    known([live('e2')].map((r) => ({ ...r, ownerAlive: notKnown('no pid') }))),
+    known([run('e3', { how: notKnown('no way') })]),
+    known([run('e4', { what: notKnown('no reader') })]),
+    known([run('e5', { what: known(null) })]),
+    known([run('e6', { what: known('mystery') })]),
+    known([asking('e7', ['q']), ].map((r) => ({ ...r, asks: notKnown('no result.json') }))),
+  ]
+  for (const runs of bad) {
+    const s = at(stateOf(small, facts({ runs: { A: runs } })), 'A')
+    assert.equal(s.kind, 'not known', JSON.stringify(runs))
+    assert.equal(s.kind === 'not known' && s.holdsSlot, true)
+  }
+})
+
+test('not known: a merged pull request is done even if the runs are not known', () => {
+  assert.equal(at(stateOf(small, facts({ prs: [merged(7, 'a')], runs: { A: notKnown('gone') } })), 'A').kind, 'done')
+})
+
+test('not known: rulings or the said-done list not known', () => {
+  const p = program({
+    version: 1,
+    name: 'k',
+    repo: 'r',
+    base: 'main',
+    steps: [
+      { id: 'Y', kind: 'you', needs: [] },
+      { id: 'R', kind: 'wave', tasks: '1', branch: 'r', cap: 1, needs: ['ruled:x'] },
+      { id: 'D', kind: 'wave', tasks: '2', branch: 'd', cap: 1, needs: ['done:Y'] },
+    ],
+  })
+  assert.deepEqual(kinds(stateOf(p, facts({ rulings: notKnown('no db') }))), { Y: 'ready', R: 'not known', D: 'waits' })
+  assert.deepEqual(kinds(stateOf(p, facts({ done: notKnown('no db') }))), { Y: 'not known', R: 'waits', D: 'not known' })
+})
+
+// ---------- poisoning ----------
+
+const chain = program({
+  version: 1,
+  name: 'chain',
+  repo: 'r',
+  base: 'main',
+  atOnce: 3,
+  steps: [
+    { id: 'A', kind: 'wave', tasks: '1', branch: 'a', cap: 1, needs: [] },
+    { id: 'B', kind: 'wave', tasks: '2', branch: 'b', cap: 1, needs: ['merged:A'] },
+    { id: 'C', kind: 'wave', tasks: '3', branch: 'c', cap: 1, needs: ['merged:B'] },
+    { id: 'D', kind: 'wave', tasks: '4', branch: 'd', cap: 1, needs: ['ruled:x', 'merged:C'] },
+  ],
+})
+
+test('poison: a need whose merge state is not known makes the step not known, not waits', () => {
+  // The list is cut and A is not in it: A's merge state is not known. B has a (closed) pull request in
+  // the list, so its own facts are known and only its need on A poisons it.
+  const s = stateOf(chain, facts({ prs: prList([pr(2, 'b', { state: 'CLOSED' })], true) }))
+  assert.deepEqual(kinds(s), { A: 'not known', B: 'not known', C: 'not known', D: 'not known' })
+  assert.match(at(s, 'B').reason, /merged:A/)
+  assert.equal(at(s, 'B').kind === 'not known' && (at(s, 'B') as { holdsSlot: boolean }).holdsSlot, false)
+})
+
+test('poison: a step needing a known-merged step is not poisoned by an unknown one further back', () => {
+  // The list is cut, A is merged (in the list), B is not in it (unknown), C leans on B, D on C.
+  const s = stateOf(chain, facts({ prs: prList([merged(1, 'a'), pr(9, 'c')], true) }))
+  assert.deepEqual(kinds(s), { A: 'done', B: 'not known', C: 'in review', D: 'not known' })
+})
+
+test('poison: not known wins over a need known not to hold', () => {
+  // D has its own (closed) pull request in the list; ruled:x fails (known), merged:C is not known
+  // (C is not in the cut list) -> not known, never waits.
+  const s = stateOf(chain, facts({ prs: prList([merged(1, 'a'), merged(2, 'b'), pr(9, 'd', { state: 'CLOSED' })], true), rulings: [] }))
+  assert.equal(at(s, 'C').kind, 'not known')
+  assert.equal(at(s, 'D').kind, 'not known')
+  assert.match(at(s, 'D').reason, /merged:C/)
+})
+
+test('poison: a step needing a merge is not known when its own runs are not, only if it leans on its facts', () => {
+  // B's runs are not known; C needs merged:B, which is a PR fact: C is waits, not poisoned by B's runs.
+  const s = stateOf(chain, facts({ prs: [merged(1, 'a')], runs: { B: notKnown('gone') } }))
+  assert.deepEqual(kinds(s), { A: 'done', B: 'not known', C: 'waits', D: 'waits' })
+})
+
+// ---------- the queue ----------
+
+const full = program({
+  version: 1,
+  name: 'full',
+  repo: 'r',
+  base: 'main',
+  atOnce: 5,
+  steps: [
+    { id: 'W1', kind: 'wave', tasks: '1', branch: 'w1', cap: 1, needs: [] },
+    { id: 'Y1', kind: 'you', what: 'run the drill', needs: [] },
+    { id: 'W2', kind: 'wave', tasks: '2', branch: 'w2', cap: 1, needs: [] },
+    { id: 'W3', kind: 'wave', tasks: '3', branch: 'w3', cap: 1, needs: ['ruled:D-7'] },
+    { id: 'W4', kind: 'wave', tasks: '4', branch: 'w4', cap: 1, needs: ['ruled:D-7', 'merged:W1'] },
+    { id: 'W5', kind: 'wave', tasks: '5', branch: 'w5', cap: 1, needs: ['ruled:D-8'] },
+    { id: 'W6', kind: 'wave', tasks: '6', branch: 'w6', cap: 1, needs: [] },
+  ],
+})
+
+test('queue: one item of each kind, in a deterministic order, each with what it needs', () => {
+  const f = facts({ prs: [pr(21, 'w1'), pr(20, 'w2')], runs: { W6: [asking('en_q', ['which?'])] } })
+  const s = stateOf(full, f)
+  assert.deepEqual(kinds(s), { W1: 'in review', Y1: 'ready', W2: 'in review', W3: 'waits', W4: 'waits', W5: 'waits', W6: 'stopped' })
+  const q = queue(s, full)
+  assert.deepEqual(
+    q.map((i) => [i.kind, who(i)]),
+    [
+      ['merge', 'W1'],
+      ['you', 'Y1'],
+      ['merge', 'W2'],
+      ['ruling', 'D-7'],
+      ['ruling', 'D-8'],
+      ['answer', 'W6'],
+    ],
+  )
+  const merge = q[0]
+  assert.deepEqual(merge?.kind === 'merge' && merge.pr, { number: 21, url: 'https://github.com/BirchDesignLab/mardiGras/pull/21' })
+  assert.match(q[0]?.text ?? '', /pull\/21/)
+  const rule = q[3]
+  // W4 also needs merged:W1, which is open: it is not "ready but for the ruling", so only W3 counts for D-7.
+  assert.deepEqual(rule?.kind === 'ruling' && rule.steps, ['W3'])
+  const answer = q[5]
+  assert.deepEqual(answer?.kind === 'answer' && [answer.runId, answer.asks], ['en_q', ['which?']])
+})
+
+test('queue: a ruling several steps are ready but for is one item with the steps in order', () => {
+  const f = facts({ prs: [merged(1, 'w1')] })
+  const q = queue(stateOf(full, f), full)
+  const rule = q.find((i) => i.kind === 'ruling' && i.ruling === 'D-7')
+  assert.deepEqual(rule?.kind === 'ruling' && rule.steps, ['W3', 'W4'])
+})
+
+test('queue: a finished run with no pull request is an item to open one', () => {
+  const q = queue(stateOf(small, facts({ runs: { A: [run('en_ok')] } })), small)
+  assert.deepEqual(q.map((i) => [i.kind, who(i)]), [['pull-request', 'A'], ['you', 'Y']])
+})
+
+test('queue: steps that are ready for the conductor, running, done or not known are not in it', () => {
+  const f = facts({ prs: [merged(1, 'a')], runs: { B: [live('en_b')] }, done: ['Y'] })
+  assert.deepEqual(queue(stateOf(small, f), small), [])
+  assert.deepEqual(queue(stateOf(small, facts()), small).map((i) => i.kind), ['you'])
+  assert.deepEqual(queue(stateOf(small, facts({ prs: notKnown('x') })), small).map((i) => i.kind), ['you'])
+})
+
+test('queue: oldest first is the program order that respects needs, then merge before you, then pull request number', () => {
+  const p = program({
+    version: 1,
+    name: 'o',
+    repo: 'r',
+    base: 'main',
+    steps: [
+      { id: 'late', kind: 'wave', tasks: '1', branch: 'late', cap: 1, needs: ['merged:early'] },
+      { id: 'early', kind: 'wave', tasks: '2', branch: 'early', cap: 1, needs: [] },
+      { id: 'Y', kind: 'you', needs: [] },
+    ],
+  })
+  // early (PR 30) is merged, late (PR 10) is open: late's PR number is lower, but early comes first in the chain.
+  const s = stateOf(p, facts({ prs: [pr(30, 'early'), pr(10, 'late')] }))
+  assert.deepEqual(queue(s, p).map(who), ['early', 'late', 'Y'])
+  const s2 = stateOf(p, facts({ prs: [merged(30, 'early'), pr(10, 'late')] }))
+  assert.deepEqual(queue(s2, p).map(who), ['late', 'Y'])
+  // Same and same order twice: deterministic.
+  assert.deepEqual(queue(s2, p), queue(stateOf(p, facts({ prs: [merged(30, 'early'), pr(10, 'late')] })), p))
+})
+
+// ---------- what may start ----------
+
+test('mayStart: the ready wave and session steps, never a you step', () => {
+  const s = stateOf(small, facts())
+  assert.deepEqual(mayStart(s, small).map((x) => x.id), ['A'])
+})
+
+test('mayStart: at most atOnce less the steps running, in order', () => {
+  const p = program({
+    version: 1,
+    name: 'n',
+    repo: 'r',
+    base: 'main',
+    atOnce: 2,
+    steps: ['A', 'B', 'C', 'D'].map((id) => ({ id, kind: 'wave', tasks: '1', branch: id.toLowerCase(), cap: 1, needs: [] })),
+  })
+  assert.deepEqual(mayStart(stateOf(p, facts()), p).map((x) => x.id), ['A', 'B'])
+  assert.deepEqual(mayStart(stateOf(p, facts({ runs: { A: [live('e1')] } })), p).map((x) => x.id), ['B'])
+  assert.deepEqual(mayStart(stateOf(p, facts({ runs: { A: [live('e1')], C: [live('e2')] } })), p).map((x) => x.id), [])
+  // Three running of an atOnce of two (somebody started one by hand): none, never a negative.
+  assert.deepEqual(mayStart(stateOf(p, facts({ runs: { A: [live('e1')], B: [live('e2')], C: [live('e3')] } })), p).map((x) => x.id), [])
+  // A step in review or stopped does not hold a slot.
+  assert.deepEqual(mayStart(stateOf(p, facts({ prs: [pr(1, 'a')], runs: { B: [asking('e', ['q'])] } })), p).map((x) => x.id), ['C', 'D'])
+})
+
+test('mayStart: follows the order that respects needs, not a need that is not met', () => {
+  const p = program({
+    version: 1,
+    name: 'n',
+    repo: 'r',
+    base: 'main',
+    atOnce: 3,
+    steps: [
+      { id: 'B', kind: 'wave', tasks: '2', branch: 'b', cap: 1, needs: ['merged:A'] },
+      { id: 'A', kind: 'wave', tasks: '1', branch: 'a', cap: 1, needs: [] },
+      { id: 'C', kind: 'wave', tasks: '3', branch: 'c', cap: 1, needs: [] },
+    ],
+  })
+  assert.deepEqual(mayStart(stateOf(p, facts()), p).map((x) => x.id), ['A', 'C'])
+  assert.deepEqual(mayStart(stateOf(p, facts({ prs: [merged(1, 'a')] })), p).map((x) => x.id), ['B', 'C'])
+})
+
+test('mayStart: a not-known PR list starts nothing at all', () => {
+  const p = program({
+    version: 1,
+    name: 'n',
+    repo: 'r',
+    base: 'main',
+    atOnce: 4,
+    steps: [
+      { id: 'A', kind: 'wave', tasks: '1', branch: 'a', cap: 1, needs: [] },
+      { id: 'S', kind: 'session', branch: 's', needs: [] },
+      { id: 'Y', kind: 'you', needs: [] },
+    ],
+  })
+  const s = stateOf(p, facts({ prs: notKnown('no network') }))
+  assert.deepEqual(kinds(s), { A: 'not known', S: 'not known', Y: 'ready' })
+  assert.deepEqual(mayStart(s, p), [])
+})
+
+test('mayStart: a step that may be running (its runs are not known) holds a slot', () => {
+  const p = program({
+    version: 1,
+    name: 'n',
+    repo: 'r',
+    base: 'main',
+    atOnce: 2,
+    steps: ['A', 'B', 'C'].map((id) => ({ id, kind: 'wave', tasks: '1', branch: id.toLowerCase(), cap: 1, needs: [] })),
+  })
+  const s = stateOf(p, facts({ runs: { A: notKnown('gone') } }))
+  assert.deepEqual(mayStart(s, p).map((x) => x.id), ['B'])
+})
+
+// ---------- a six-step program walked from nothing merged to everything merged ----------
+
+const six = program({
+  version: 1,
+  name: 'six',
+  repo: 'C:/git/r',
+  base: 'main',
+  atOnce: 2,
+  steps: [
+    { id: 'A', kind: 'wave', tasks: '1,2', branch: 'a', cap: 10, needs: [] },
+    { id: 'B', kind: 'wave', tasks: '3', branch: 'b', cap: 10, needs: ['merged:A', 'ruled:R'] },
+    { id: 'C', kind: 'you', what: 'run the drill', needs: ['merged:A'] },
+    { id: 'D', kind: 'wave', tasks: '4', branch: 'd', cap: 10, needs: ['merged:B', 'done:C'] },
+    { id: 'E', kind: 'session', what: 'by hand', branch: 'e', needs: [] },
+    { id: 'F', kind: 'wave', tasks: '5', branch: 'f', cap: 10, needs: ['merged:D', 'merged:E'] },
+  ],
+})
+
+type Stage = { name: string; given: Given; kinds: Record<string, StateKind>; start: string[]; queue: string[] }
+const stages: Stage[] = [
+  { name: 'nothing merged', given: {}, kinds: { A: 'ready', B: 'waits', C: 'waits', D: 'waits', E: 'ready', F: 'waits' }, start: ['A', 'E'], queue: [] },
+  { name: 'A running, E ready', given: { runs: { A: [live('e1')] } }, kinds: { A: 'running', B: 'waits', C: 'waits', D: 'waits', E: 'ready', F: 'waits' }, start: ['E'], queue: [] },
+  { name: 'A in review, E stopped', given: { prs: [pr(1, 'a')], runs: { E: [asking('e2', ['which key?'])] } }, kinds: { A: 'in review', B: 'waits', C: 'waits', D: 'waits', E: 'stopped', F: 'waits' }, start: [], queue: ['merge:A', 'answer:E'] },
+  { name: 'A merged, E in review', given: { prs: [merged(1, 'a'), pr(2, 'e')] }, kinds: { A: 'done', B: 'waits', C: 'ready', D: 'waits', E: 'in review', F: 'waits' }, start: [], queue: ['ruling:R', 'you:C', 'merge:E'] },
+  { name: 'ruled R, C said done, E merged', given: { prs: [merged(1, 'a'), merged(2, 'e')], rulings: ['R'], done: ['C'] }, kinds: { A: 'done', B: 'ready', C: 'done', D: 'waits', E: 'done', F: 'waits' }, start: ['B'], queue: [] },
+  { name: 'B in review', given: { prs: [merged(1, 'a'), merged(2, 'e'), pr(3, 'b')], rulings: ['R'], done: ['C'] }, kinds: { A: 'done', B: 'in review', C: 'done', D: 'waits', E: 'done', F: 'waits' }, start: [], queue: ['merge:B'] },
+  { name: 'B merged', given: { prs: [merged(1, 'a'), merged(2, 'e'), merged(3, 'b')], rulings: ['R'], done: ['C'] }, kinds: { A: 'done', B: 'done', C: 'done', D: 'ready', E: 'done', F: 'waits' }, start: ['D'], queue: [] },
+  { name: 'D merged', given: { prs: [merged(1, 'a'), merged(2, 'e'), merged(3, 'b'), merged(4, 'd')], rulings: ['R'], done: ['C'] }, kinds: { A: 'done', B: 'done', C: 'done', D: 'done', E: 'done', F: 'ready' }, start: ['F'], queue: [] },
+  { name: 'everything merged', given: { prs: [merged(1, 'a'), merged(2, 'e'), merged(3, 'b'), merged(4, 'd'), merged(5, 'f')], rulings: ['R'], done: ['C'] }, kinds: { A: 'done', B: 'done', C: 'done', D: 'done', E: 'done', F: 'done' }, start: [], queue: [] },
+]
+
+for (const stage of stages) {
+  test(`six steps: ${stage.name}`, () => {
+    const s = stateOf(six, facts(stage.given))
+    assert.deepEqual(kinds(s), stage.kinds)
+    assert.deepEqual(mayStart(s, six).map((x) => x.id), stage.start)
+    assert.deepEqual(queue(s, six).map((i) => `${i.kind}:${who(i)}`), stage.queue)
+  })
+}
+
+test('stateOf is pure: the same inputs give the same output and the inputs are not changed', () => {
+  const f = facts({ prs: [merged(1, 'a'), pr(2, 'e')], runs: { E: [asking('e', ['q'])] }, rulings: ['R'] })
+  const before = JSON.stringify({ six, runs: [...f.runs] })
+  const one = stateOf(six, f)
+  const two = stateOf(six, f)
+  assert.deepEqual(one, two)
+  assert.equal(JSON.stringify({ six, runs: [...f.runs] }), before)
+  assert.deepEqual(queue(one, six), queue(two, six))
+})
