@@ -90,5 +90,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
 // One rule for every call the brief makes: its one seat, model and effort.
 export const briefSeatMap = (o: Pick<BriefOptions, 'on' | 'model' | 'effort'>): SeatMap => ({ default: { seat: o.on, model: o.model, effort: o.effort } })
 
-// What the bundled workflow (engine/workflows/brief.js) is handed.
-export const briefArgs = (o: Pick<BriefOptions, 'readOnly' | 'name'>, text: string): { brief: string; writable: boolean; name: string } => ({ brief: text, writable: !o.readOnly, name: o.name })
+// What the bundled workflow (engine/workflows/brief.js) is handed. `commit` is the engine's own mode
+// (seatcommit.ts): the engine commits a writable brief's work, whatever the vendor or the folder; a
+// read-only brief commits nothing, and a dirty tree after it is reported.
+export const briefArgs = (o: Pick<BriefOptions, 'readOnly' | 'name'>, text: string): { brief: string; writable: boolean; name: string; commit: 'engine' | 'none' } => ({ brief: text, writable: !o.readOnly, name: o.name, commit: o.readOnly ? 'none' : 'engine' })

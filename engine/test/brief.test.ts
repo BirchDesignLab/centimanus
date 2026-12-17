@@ -96,9 +96,9 @@ test('a brief is refused for what it cannot be given, each with its own message'
 test('the seat map gives the one rule to every call, and the args carry the brief', () => {
   const o = parseBrief(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '3'], io())
   assert.deepEqual(briefSeatMap(o), { default: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT } })
-  assert.deepEqual(briefArgs(o, TEXT), { brief: TEXT, writable: true, name: 'Fix the parser' })
+  assert.deepEqual(briefArgs(o, TEXT), { brief: TEXT, writable: true, name: 'Fix the parser', commit: 'engine' })
   const ro = parseBrief([...base, '--read-only', '--name', 'Look'], io())
-  assert.deepEqual(briefArgs(ro, TEXT), { brief: TEXT, writable: false, name: 'Look' })
+  assert.deepEqual(briefArgs(ro, TEXT), { brief: TEXT, writable: false, name: 'Look', commit: 'none' })
   assert.deepEqual(briefSeatMap(ro), { default: { seat: 'claude', model: CLAUDE_BUILD.model, effort: CLAUDE_BUILD.effort } })
 })
 

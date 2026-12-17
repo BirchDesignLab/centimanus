@@ -15,14 +15,49 @@ export const BUILD_LABEL = /^(implementer|fixer)/
 // Who commits a task, as the kit's args name it (tare 1.7.0: sdd-task's `commit`): the implementer
 // (the default), nobody ("none": the task changes no tracked file), or a committer agent
 // ("controller": the implementer leaves its work in the tree and the kit's committer commits it).
-// The engine commits for a seat only in the first mode: in the other two the kit's own prompt
-// already tells the seat not to commit, and a second note, or a second commit, would fight it.
-export function commitModeOf(args: unknown): 'implementer' | 'none' | 'controller' {
+// The engine commits for a seat only in the first mode, and for a Codex seat in a linked worktree:
+// in the other two the kit's own prompt already tells the seat not to commit, and a second note,
+// or a second commit, would fight it.
+//
+// A fourth mode is the engine's own, for `brief` (a free-form brief, not the kit): "engine". The
+// seat is always told not to commit and the engine always commits when it returns, for any build
+// seat, whatever the vendor and whatever the folder (a plain checkout or a linked worktree). A
+// read-only brief is `none` with `writable: false`; it commits nothing, and a dirty tree after the
+// call is reported (readOnlyBrief).
+export type CommitMode = 'implementer' | 'none' | 'controller' | 'engine'
+
+export function commitModeOf(args: unknown): CommitMode {
   const c = args !== null && typeof args === 'object' ? (args as Record<string, unknown>).commit : undefined
-  return c === 'none' || c === 'controller' ? c : 'implementer'
+  return c === 'none' || c === 'controller' || c === 'engine' ? c : 'implementer'
+}
+
+// A brief run read-only: the kit's args never carry `writable`, so this names only `brief`'s.
+export function readOnlyBrief(args: unknown): boolean {
+  return commitModeOf(args) === 'none' && (args as Record<string, unknown>).writable === false
+}
+
+// Does the engine commit for this call? In `engine` mode for any build seat; in the kit's default
+// mode only for a Codex seat in a linked worktree (`seatCommits`, set by main.ts).
+export function engineCommits(o: { seatCommits: boolean; vendor: string; label: string; args: unknown }): boolean {
+  if (!BUILD_LABEL.test(o.label)) return false
+  const mode = commitModeOf(o.args)
+  return mode === 'engine' || (o.seatCommits && o.vendor === 'codex' && mode === 'implementer')
 }
 
 export const MESSAGE_FILE = 'commit-message.txt'
+
+// Said to a seat in `engine` mode: not about worktrees, since it holds in any folder. The brief has
+// no output schema, so there is nothing to report as if committed.
+export function engineNote(messageFile: string): string {
+  return [
+    '',
+    '---',
+    'Engine note, which overrides any step above that commits: do not run `git add` or `git commit`; the engine commits your work when you return.',
+    'Leave your changes in the working tree, uncommitted, and write the commit message you would have used (the subject, a blank line, the body, and the attribution trailer if the instructions ask for one) to this file:',
+    messageFile,
+    'The engine stages and commits your changes after you return; it does not run the tests again, so run them before you return.',
+  ].join('\n')
+}
 
 // Said to the seat after the script's own prompt.
 export function worktreeNote(messageFile: string): string {
@@ -47,7 +82,7 @@ export type Committed = { committed: true; head: string; files: string[]; messag
 // HEAD moved (it committed after all) or there is nothing to commit. Files git ignores are not
 // staged. The message is the seat's own file, else a plain line saying who made the commit; the
 // run's trailer, when the args name one and the message lacks it, ends it.
-export function commitForSeat(cwd: string, o: { before: string | null; label: string; messageFile: string; trailer?: string }): Committed {
+export function commitForSeat(cwd: string, o: { before: string | null; label: string; messageFile: string; trailer?: string; vendor?: string }): Committed {
   if (!o.before) return { committed: false, why: 'HEAD was not known before the call' }
   const now = headOf(cwd)
   if (now !== o.before) return { committed: false, why: now ? 'HEAD moved: the seat committed itself' : 'HEAD cannot be read' }
@@ -65,7 +100,7 @@ export function commitForSeat(cwd: string, o: { before: string | null; label: st
   } catch {
     // The seat left none.
   }
-  if (!message) message = `${o.label}: changes made by a Codex seat, committed by the engine`
+  if (!message) message = `${o.label}: changes made by a ${o.vendor === 'claude' ? 'Claude' : 'Codex'} seat, committed by the engine`
   if (o.trailer && !message.includes(o.trailer.trim())) message = `${message}\n\n${o.trailer.trim()}`
   const file = path.join(path.dirname(o.messageFile), 'commit-message.used.txt')
   fs.writeFileSync(file, `${message}\n`)
@@ -94,4 +129,12 @@ export function keepLeft(cwd: string, outDir: string): { paths: number; file: st
     return null
   }
   return { paths: status.out.split('\n').length, file }
+}
+
+// What a brief's calls came to in the tree, for the run's end and its journal: the engine's commits
+// (or why none was made) and the paths a read-only call left changed. Only `engine` mode and a
+// read-only brief record one; the kit's modes do not.
+export type Finish = {
+  commits: Array<{ label: string; ok: true; head: string; files: string[] } | { label: string; ok: false; why: string }>
+  left: Array<{ label: string; paths: number; file: string }>
 }

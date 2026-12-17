@@ -15,7 +15,8 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, keepLeft, worktreeNote } from './seatcommit.ts'
+import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, keepLeft, readOnlyBrief, worktreeNote } from './seatcommit.ts'
+import type { Finish } from './seatcommit.ts'
 import { BUDGETS, admit, isUsageWall, wallUntil } from './seats/room.ts'
 import type { Budget, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
@@ -45,7 +46,9 @@ export type RunSpec = {
   cwd: string
   extraDirs: string[]
   // The worked folder is a linked worktree, where a Codex seat cannot commit (seatcommit.ts): its
-  // build calls are told not to, and the engine commits for them when they return.
+  // build calls are told not to, and the engine commits for them when they return. Only for the
+  // kit's own commit modes: in a brief's `engine` mode the engine commits for any build seat, in
+  // any folder, whatever this says.
   seatCommits?: boolean
   timeoutMs: number
   say: (line: string) => void
@@ -115,7 +118,7 @@ export const MAX_AT_ONCE = 4
 // What the script did is in its own `workflow_end` either way. `interrupted` has a reason when the
 // engine ended the run on its own account, not the developer's.
 export type RunEnd =
-  | { how: 'returned'; result: unknown }
+  | { how: 'returned'; result: unknown; finish?: Finish } // `finish`: only a brief has one (seatcommit.ts)
   | { how: 'threw'; error: string }
   | { how: 'unkept'; error: string }
   | { how: 'broke'; error: string }
@@ -188,6 +191,7 @@ type State = {
   kept: number // slots held by those processes: they count against the limit while they may run
   replay: Map<string, unknown> | null // the run before's results, until the first call that is not among them
   interrupt: (reason: string) => void // the engine ends the run on its own account
+  finish: Finish // what a brief's calls came to in the tree; empty for every other run
 }
 
 // A call or a child workflow is over as far as the run's count goes.
@@ -284,7 +288,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {},
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] },
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -447,6 +451,9 @@ export async function run(o: RunSpec): Promise<RunEnd> {
     if (end.how === 'threw' || end.how === 'unkept') fs.writeFileSync(path.join(o.runDir, 'result.json'), JSON.stringify({ error: end.error }, null, 2))
     // Then it is read, if a reader knows it.
     const reading = end.how === 'returned' ? readResult(st.root, end.result) : null
+    // What a brief's calls came to in the tree, when it has anything to say.
+    const finish = st.finish.commits.length || st.finish.left.length ? st.finish : null
+    if (end.how === 'returned' && finish) end = { ...end, finish }
 
     // Every file the run's commits added. Reported, not ruled on.
     if (checked?.top && checked.head) {
@@ -461,6 +468,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
       ...('error' in end ? { error: end.error } : {}),
       ...(end.how === 'interrupted' && end.reason ? { reason: end.reason } : {}),
       ...(reading ? { outcome: reading.outcome, next: reading.next } : {}),
+      ...(finish ? { finish } : {}),
     })
     return end
   } catch (e) {
@@ -713,8 +721,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
 
-      // A Codex build seat in a linked worktree leaves its changes uncommitted, with its message in a file.
-      const commitsFor = Boolean(o.seatCommits) && seat.name === 'codex' && BUILD_LABEL.test(label) && commitModeOf(args) === 'implementer'
+      // A Codex build seat in a linked worktree leaves its changes uncommitted, with its message in a
+      // file; so does any build seat of a brief (`engine` mode), in any folder.
+      const commitsFor = engineCommits({ seatCommits: Boolean(o.seatCommits), vendor: seat.name, label, args })
+      const engineMode = commitsFor && commitModeOf(args) === 'engine'
+      const readOnly = readOnlyBrief(args)
       const messageFile = path.join(outDir, MESSAGE_FILE)
       const headBefore = commitsFor ? headOf(o.cwd) : null
       if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
@@ -725,7 +736,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         try {
           res = await seat.run({
             label,
-            prompt: commitsFor ? `${String(prompt)}\n${worktreeNote(messageFile)}` : String(prompt),
+            prompt: commitsFor ? `${String(prompt)}\n${(engineMode ? engineNote : worktreeNote)(messageFile)}` : String(prompt),
             schema: opts.schema,
             cwd: o.cwd,
             model,
@@ -795,18 +806,33 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         o.say(`${pad}  ${label} could not be started; trying once more`)
       }
       // A call that failed in a checked run: what it left in the tree is kept beside its output.
+      let failedLeft: ReturnType<typeof keepLeft> = null
       if (!res.ok && res.started && o.guard) {
-        const left = keepLeft(o.cwd, outDir)
-        if (left) {
-          const m = `"${label}" failed, and the tree has ${left.paths} changed path(s) after it: the diff as it stood is kept in ${left.file}`
+        failedLeft = keepLeft(o.cwd, outDir)
+        if (failedLeft) {
+          const m = `"${label}" failed, and the tree has ${failedLeft.paths} changed path(s) after it: the diff as it stood is kept in ${failedLeft.file}`
           write('log', { trail: here, message: m })
           o.say(`${pad}  ${m}`)
         }
       }
+      // A read-only brief commits nothing and cleans nothing; what it left changed is kept beside its
+      // output and reported in the run's result. (A failed call's leavings are said above, once.)
+      if (readOnly && res.started) {
+        const left = failedLeft ?? keepLeft(o.cwd, outDir)
+        if (left) {
+          st.finish.left.push({ label, paths: left.paths, file: left.file })
+          if (res.ok || !failedLeft) {
+            const m = `${label}: a read-only brief left ${left.paths} changed path(s) in the tree, uncommitted and not cleaned: the diff as it stood is kept in ${left.file}`
+            write('log', { trail: here, message: m })
+            o.say(`${pad}  ${m}`)
+          }
+        }
+      }
       if (commitsFor && res.ok) {
         const trailer = o.args !== null && typeof o.args === 'object' ? (o.args as Record<string, unknown>).trailer : undefined
-        const made = commitForSeat(o.cwd, { before: headBefore, label, messageFile, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
+        const made = commitForSeat(o.cwd, { before: headBefore, label, messageFile, vendor: seat.name, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
         write('seat_commit', { key, label, ...(made.committed ? { ok: true, head: made.head, files: made.files } : { ok: false, why: made.why }) })
+        if (engineMode) st.finish.commits.push(made.committed ? { label, ok: true, head: made.head, files: made.files } : { label, ok: false, why: made.why })
         o.say(`${pad}  ${label}: ${made.committed ? `committed ${made.head.slice(0, 7)} for the seat (${made.files.length} file${made.files.length === 1 ? '' : 's'})` : `no commit made for the seat: ${made.why}`}`)
       }
       const u = res.usage
