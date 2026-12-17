@@ -1,0 +1,253 @@
+// The engine's runs for one folder, read only: which runs are registered for it (newest first), and
+// for each whether it ended, how, what it came to, what it asks, and whether its owner process is
+// alive. Nothing is written, no process is started; whether a process is alive is asked of an
+// injected function (processAlive is the real one, a test passes its own).
+//
+// Whatever cannot be read is "not known" (known.ts), field by field: a run whose folder is gone is
+// still listed, with every field it needs the folder for not known. It is never guessed as ended or
+// as running.
+//
+// What the shapes are copied from, and how each was checked (probe scripts/probes/run-ends.mjs, see
+// scripts/probes/README.md):
+//   registration  data/engine-runs/<run id>.json = { runId, runDir, repo, lock? }: written by
+//                 register() in engine/src/runtime.ts. `repo` is the worked repo's top folder (git's
+//                 top level, else the launch's cwd), which for a worktree is the worktree's own folder.
+//   journal       <runDir>/journal.jsonl, readJournal / readJournalChecked of engine/src/journal.ts,
+//                 and the rule that a journal is a run's own only if its run_start names the run
+//                 (engine/src/checkout.ts, clearReport).
+//   run_end       { how, outcome?, next?, error?, reason? }: how is returned, capped, broke,
+//                 interrupted, unkept, threw or precondition; outcome is from engine/src/reader.ts.
+//   result.json   a stopped or parked wave keeps its questions in `stop.questions`, a task's in
+//                 `questions`: engine/src/continue.ts, whatNow.
+//   lock          engine-locks/<hash>.json = { runId, repo, runDir, pid, startedAt, touchedAt }:
+//                 engine/src/checkout.ts.
+//   run id        en_<Date.now() in base 36, 8 characters><8 hex>: newRunId in engine/src/main.ts.
+// The conductor never imports engine/: these are copied, and if the engine's change, change these.
+//
+// Which runs belong to a folder: the registration's `repo` and the folder are the same place, by the
+// engine's own comparison (checkout.ts `same` and paths.ts `landing`: resolved through links and
+// short names, compared without regard to case). A run in a worktree is registered under the
+// worktree, so a program's folder must be the folder the wave was run in.
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { known, message, notKnown } from './known.ts'
+import type { Known } from './known.ts'
+
+export type Run = {
+  runId: string
+  // The run's journal has its last line (run_end). False: it has not ended yet, or died.
+  ended: Known<boolean>
+  // run_end's `how` when it ended; null while it has not.
+  how: Known<string | null>
+  // What the run came to as the kit's reader worded it (outcome.what: complete, parked or stopped);
+  // null when it has not ended or its script has no reader.
+  what: Known<string | null>
+  // The questions a stopped or parked run asks of the developer; empty for any other.
+  asks: Known<string[]>
+  // Whether the process that owns the run is alive. A run that ended has no owner: false.
+  ownerAlive: Known<boolean>
+  // run_end's `next` (what the script's reader said to do next: answer, new-wave, rule, nothing,
+  // fresh-review); null when it has none or the run has not ended.
+  next: Known<string | null>
+  // run_end's outcome.stopPoint: where a stopped run stopped; null when it names none.
+  stopPoint: Known<string | null>
+}
+
+export type RunsFrom = {
+  // The inbox's data folder (the engine's `dataDir()`): its engine-runs folder holds the registrations.
+  data: string
+  // Whether a process with this pid is alive. Defaults to processAlive.
+  isAlive?: (pid: number) => boolean
+}
+
+// Copy of `alive` in engine/src/budget.ts. A pid can be reused by another process after the owner
+// died, so a run whose owner died long ago may read as alive; the answer is as good as a pid is.
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    // EPERM: it is there, and not ours to signal.
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+// ---------- the same folder ----------
+
+// Copies of realOf, nearest and landing in engine/src/paths.ts and `same` in engine/src/checkout.ts.
+const realOf = (p: string): string => {
+  try {
+    return fs.realpathSync.native(p)
+  } catch {
+    return path.resolve(p)
+  }
+}
+function nearest(p: string): string | null {
+  let at = path.resolve(p)
+  for (;;) {
+    if (fs.existsSync(at)) return at
+    const up = path.dirname(at)
+    if (up === at) return null
+    at = up
+  }
+}
+function landing(p: string): string {
+  const abs = path.resolve(p)
+  const n = nearest(abs)
+  return n ? path.join(realOf(n), path.relative(n, abs)) : abs
+}
+export const sameFolder = (p: string): string => landing(p).replace(/\\/g, '/').toLowerCase()
+
+// ---------- reading ----------
+
+type Obj = Record<string, unknown>
+const obj = (v: unknown): Obj | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null)
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+
+type Line = { seq: number; type: string; [k: string]: unknown }
+
+// Copy of readJournalChecked in engine/src/journal.ts: the whole lines (text after the last newline
+// is a write in progress), how many cannot be read, and how many line numbers are missing.
+function readJournal(text: string): { lines: Line[]; damaged: number; missing: number } {
+  const parts = text.split('\n')
+  const lines: Line[] = []
+  for (const line of parts.slice(0, -1)) {
+    if (!line.trim()) continue
+    try {
+      const v: unknown = JSON.parse(line)
+      if (v !== null && typeof v === 'object' && Number.isInteger((v as Line).seq)) lines.push(v as Line)
+    } catch {
+      // torn or damaged: not a line
+    }
+  }
+  const written = parts.slice(0, -1).filter((l) => l.trim()).length + (parts.at(-1)?.trim() ? 1 : 0)
+  const seqs = new Set(lines.map((l) => l.seq))
+  const top = lines.reduce((m, l) => Math.max(m, l.seq), 0)
+  let missing = 0
+  for (let n = 1; n <= top; n++) if (!seqs.has(n)) missing += 1
+  return { lines, damaged: written - lines.length, missing }
+}
+
+type Seen = { start: Line; end: Line | undefined }
+
+// The run's own journal, or why it tells nothing.
+function journalOf(runDir: string, runId: string): Known<Seen> {
+  let text: string
+  try {
+    text = fs.readFileSync(path.join(runDir, 'journal.jsonl'), 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return notKnown(fs.existsSync(runDir) ? `its journal is not in its run folder ${runDir}` : `its run folder is gone: ${runDir}`)
+    return notKnown(`its journal could not be read: ${message(e)}`)
+  }
+  const read = readJournal(text)
+  const start = read.lines.find((l) => l.type === 'run_start')
+  if (!start) return notKnown('its journal has no start line that can be read')
+  if (start.runId !== runId) return notKnown(`the journal in its folder is run ${String(start.runId)}'s, not run ${runId}'s: another launch wrote there`)
+  const end = read.lines.find((l) => l.type === 'run_end')
+  // Without its last line a damaged or gapped journal may have lost it: not known to have no end.
+  if (!end && (read.damaged > 0 || read.missing > 0)) return notKnown(`its journal is incomplete (${read.damaged} line(s) cannot be read, ${read.missing} line number(s) are missing), so it is not known whether it ended`)
+  return known({ start, end })
+}
+
+function pidFromLock(lock: unknown, runId: string): number | null {
+  if (typeof lock !== 'string') return null
+  try {
+    const v = obj(JSON.parse(fs.readFileSync(lock, 'utf8')))
+    return v && v.runId === runId && typeof v.pid === 'number' ? v.pid : null
+  } catch {
+    return null
+  }
+}
+
+function resultOf(runDir: string): Known<Obj> {
+  try {
+    const v = obj(JSON.parse(fs.readFileSync(path.join(runDir, 'result.json'), 'utf8')))
+    return v ? known(v) : notKnown('its result.json is not an object')
+  } catch (e) {
+    return notKnown(`its result.json could not be read: ${(e as NodeJS.ErrnoException).code === 'ENOENT' ? 'it is not there' : message(e)}`)
+  }
+}
+
+function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean): Run {
+  const runDir = reg.runDir
+  if (typeof runDir !== 'string') {
+    const why = 'its registration names no run folder'
+    return { runId, ended: notKnown(why), how: notKnown(why), what: notKnown(why), asks: notKnown(why), ownerAlive: notKnown(why), next: notKnown(why), stopPoint: notKnown(why) }
+  }
+  const seen = journalOf(runDir, runId)
+  const alive = (pid: number | null, none: string): Known<boolean> => (pid === null ? notKnown(none) : known(isAlive(pid)))
+  if (!seen.known) {
+    // Nothing is known of the end. Its owner may still be asked of by its lock, if that is there.
+    return { runId, ended: seen, how: seen, what: seen, asks: seen, ownerAlive: alive(pidFromLock(reg.lock, runId), seen.why), next: seen, stopPoint: seen }
+  }
+  const { start, end } = seen.value
+  if (!end) {
+    const pid = typeof start.pid === 'number' ? start.pid : pidFromLock(reg.lock, runId)
+    return { runId, ended: known(false), how: known(null), what: known(null), asks: known([]), next: known(null), stopPoint: known(null), ownerAlive: alive(pid, 'no pid is kept for it: its start names none and its lock is not there') }
+  }
+  const how: Known<string | null> = typeof end.how === 'string' ? known(end.how) : notKnown('its last line names no way it ended')
+  const outcome = obj(end.outcome)
+  const what: Known<string | null> = known(typeof outcome?.what === 'string' ? outcome.what : null)
+  let asks: Known<string[]> = known([])
+  if (what.known && (what.value === 'stopped' || what.value === 'parked')) {
+    const result = resultOf(runDir)
+    if (!result.known) asks = result
+    else {
+      const stop = obj(result.value.stop)
+      asks = known(strings((stop && Object.keys(stop).length ? stop : result.value).questions))
+    }
+  }
+  // Copy of the reading in readPrior of engine/src/continue.ts: next is end.next when a string, the
+  // stop point is outcome.stopPoint when a string.
+  const next: Known<string | null> = known(typeof end.next === 'string' ? end.next : null)
+  const stopPoint: Known<string | null> = known(typeof outcome?.stopPoint === 'string' ? outcome.stopPoint : null)
+  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint }
+}
+
+// `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any
+// other shape, which then sorts as oldest.
+// Copy of newRunId in engine/src/main.ts: `en_`, Date.now() in base 36 (8 characters), 4 random bytes
+// as hex. A .json file in engine-runs of any other name is not a registration.
+export const RUN_FILE = /^en_[0-9a-z]{8}[0-9a-f]{8}\.json$/
+
+const madeAt = (runId: string): number | null => {
+  const m = /^en_([0-9a-z]{8})/.exec(runId)
+  const t = m ? parseInt(m[1] as string, 36) : NaN
+  return Number.isFinite(t) ? t : null
+}
+
+// The runs registered for a folder, newest first (by the time in the run's id, then by id). Not
+// known as a whole when the registrations cannot be listed, or when any one cannot be read: it might
+// be this folder's, and a run that cannot be seen is never taken for no run. A data folder that has
+// no engine-runs folder yet is a machine on which no run was ever registered: none.
+//
+// Two kinds of file in engine-runs are not read. A name that is not a run id's (RUN_FILE) is not a
+// registration. A registration whose run folder is gone and whose lock file is gone too is a run that
+// cannot be running (the engine removes the lock when it gives the checkout back) and has nothing to
+// continue: it is skipped. A folder gone with the lock still there is kept, owner and end not known.
+export function runsFor(folder: string, o: RunsFrom): Known<Run[]> {
+  const dir = path.join(o.data, 'engine-runs')
+  let names: string[]
+  try {
+    names = fs.readdirSync(dir)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return fs.existsSync(o.data) ? known([]) : notKnown(`the data folder ${o.data} is not there`)
+    return notKnown(`the registered runs could not be listed in ${dir}: ${message(e)}`)
+  }
+  const want = sameFolder(folder)
+  const mine: { runId: string; reg: Obj }[] = []
+  for (const n of names.filter((x) => RUN_FILE.test(x)).sort()) {
+    let reg: Obj | null
+    try {
+      reg = obj(JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')))
+    } catch (e) {
+      return notKnown(`the registration ${n} could not be read: ${message(e)}`)
+    }
+    if (!reg || typeof reg.runId !== 'string' || typeof reg.repo !== 'string') return notKnown(`the registration ${n} is not { runId, repo, ... }`)
+    if (typeof reg.runDir === 'string' && !fs.existsSync(reg.runDir) && (typeof reg.lock !== 'string' || !fs.existsSync(reg.lock))) continue
+    if (sameFolder(reg.repo) === want) mine.push({ runId: reg.runId, reg })
+  }
+  mine.sort((a, b) => (madeAt(b.runId) ?? -1) - (madeAt(a.runId) ?? -1) || (a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0))
+  return known(mine.map((m) => readRun(m.reg, m.runId, o.isAlive ?? processAlive)))
+}

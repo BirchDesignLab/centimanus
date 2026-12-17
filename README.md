@@ -73,15 +73,26 @@ npm run records -- scratch               # a new scratch folder under data/, rec
 
 One SQLite file for the whole machine (`data/records.db`, or `ONETOOL_RECORDS`) holds what people and agents write while working, so it is not loose files inside checkouts where a worktree cannot see it. It is append only. A writer names the version it writes over; two writers on one version both land, and the record shows as split until a later write is over both.
 
+## The conductor
+
+```
+npm run conduct -- check|put <program.json>      # a build's steps and what each needs, checked, then kept in the records
+npm run conduct -- status <name>                 # where each step stands, what waits on you, the engine commands that may start; starts nothing
+npm run conduct -- dry <name>                    # what is left in calls, minutes, window points and your sittings, a rough figure with its source beside each; pays for nothing
+npm run conduct -- done <name> <step> | rule <name> <ruling> --text <words>   # your word, kept in the records
+```
+
+It reads GitHub (`gh`), the engine's run folders and the records, and prints the commands to run. It pays for nothing and starts nothing.
+
 ## Develop
 
 ```
-npm test           # server, engine and records
+npm test           # server, engine, records and conductor
 npm run typecheck
 npm run mutants    # after any change to server/src/reduce.ts
 ```
 
-The server, the engine and the records take no dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md); work is tracked in issues.
+The server, the engine, the records and the conductor take no dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md); work is tracked in issues.
 
 ## Safety
 
