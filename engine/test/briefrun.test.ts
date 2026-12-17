@@ -229,3 +229,43 @@ test('nothing is written into the worked repo but the run\'s own folder: the bri
   assert.equal(sh(r.dir, 'status', '--porcelain'), '')
   assert.deepEqual(fs.readdirSync(path.join(r.dir, 'sandbox', 'engine')).filter((d) => d !== 'run1'), [path.basename(runDirOf(s))])
 })
+
+// ---------- findings: the outcome rules on brief and on continue ----------
+test('continue of a brief whose call fails again exits 3, and says what the brief says', async () => {
+  const r = repo()
+  const seat = fakeSeat('claude', () => ({ fail: 'the seat fell over' }))
+  const s = setup(r, { claude: seat })
+  assert.equal(await briefCommand(flags(r, '--on', 'claude')), 3)
+  const id = runIdOf(s)
+  const after = setup(r, { claude: seat })
+  assert.equal(await continueCommand([id]), 3, `${text(after)}\n${after.errs.join('\n')}`)
+  assert.equal(seat.calls.length, 2, 'the failed call was made again, and failed again')
+})
+
+test('continue of a brief whose engine commit failed exits 3 and says it again; a read-only brief whose seat commits exits 3 and is not pushed', async () => {
+  const r = repo()
+  const hook = path.join(r.dir, '.git', 'hooks', 'pre-commit')
+  fs.mkdirSync(path.dirname(hook), { recursive: true })
+  fs.writeFileSync(hook, '#!/bin/sh\necho "lint says no" >&2\nexit 1\n', { mode: 0o755 })
+  const s = setup(r, { claude: fakeSeat('claude', builds()) })
+  assert.equal(await briefCommand(flags(r, '--on', 'claude')), 3)
+  assert.match(text(s), /the engine's commit failed: .*lint says no/)
+  assert.match(text(s), /continue will not commit it again/)
+  assert.ok(text(s).includes(`git commit -F ${path.join(runDirOf(s), 'agents')}`), text(s))
+  // A call that came back well is answered from the journal, never committed again, and the failure stands.
+  const after = setup(r, { claude: fakeSeat('claude', builds()) })
+  assert.equal(await continueCommand([runIdOf(s)]), 3, `${text(after)}\n${after.errs.join('\n')}`)
+  assert.match(text(after), /from run en_\w+: the engine's commit failed/)
+
+  const ro = repo()
+  const seat = fakeSeat('claude', () => {
+    fs.writeFileSync(path.join(ro.dir, 'sneak.txt'), 'x\n')
+    sh(ro.dir, 'add', 'sneak.txt')
+    sh(ro.dir, 'commit', '-q', '-m', 'sneaked')
+    return { output: 'looked' }
+  })
+  const sr = setup(ro, { claude: seat })
+  assert.equal(await briefCommand(flags(ro, '--on', 'claude', '--read-only')), 3, text(sr))
+  assert.match(text(sr), /read-only, yet the seat committed/)
+  assert.equal(text(sr).includes('nothing was changed'), false, text(sr))
+})

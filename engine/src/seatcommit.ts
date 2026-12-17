@@ -9,6 +9,17 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { git } from './paths.ts'
 
+// The bundled brief workflow: the one script whose args may name the engine's own commit mode or a
+// read-only seat. It lives here, not in brief.ts, so the runtime can tell it without importing the
+// command's parts.
+export const BRIEF_SCRIPT = path.join(import.meta.dirname, '..', 'workflows', 'brief.js')
+
+// Is this script the brief workflow? Paths compare resolved, and without case on Windows.
+export function isBriefScript(script: string): boolean {
+  const norm = (p: string): string => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
+  return norm(script) === norm(BRIEF_SCRIPT)
+}
+
 // The labels whose seats build: sdd-task's implementer and its fixers, and branch-review's fixer.
 export const BUILD_LABEL = /^(implementer|fixer)/
 
@@ -26,21 +37,25 @@ export const BUILD_LABEL = /^(implementer|fixer)/
 // call is reported (readOnlyBrief).
 export type CommitMode = 'implementer' | 'none' | 'controller' | 'engine'
 
-export function commitModeOf(args: unknown): CommitMode {
+// `brief`: the run's script is the bundled brief workflow. The `engine` mode is the brief's own, so
+// any other script that names it is read as the kit's default.
+export function commitModeOf(args: unknown, brief: boolean): CommitMode {
   const c = args !== null && typeof args === 'object' ? (args as Record<string, unknown>).commit : undefined
-  return c === 'none' || c === 'controller' || c === 'engine' ? c : 'implementer'
+  if (c === 'engine') return brief ? 'engine' : 'implementer'
+  return c === 'none' || c === 'controller' ? c : 'implementer'
 }
 
-// A brief run read-only: the kit's args never carry `writable`, so this names only `brief`'s.
-export function readOnlyBrief(args: unknown): boolean {
-  return commitModeOf(args) === 'none' && (args as Record<string, unknown>).writable === false
+// A brief run read-only: only the bundled brief script's args can say so. Any other script is
+// writable whatever its args hold.
+export function readOnlyBrief(args: unknown, brief: boolean): boolean {
+  return brief && commitModeOf(args, brief) === 'none' && (args as Record<string, unknown>).writable === false
 }
 
-// Does the engine commit for this call? In `engine` mode for any build seat; in the kit's default
-// mode only for a Codex seat in a linked worktree (`seatCommits`, set by main.ts).
-export function engineCommits(o: { seatCommits: boolean; vendor: string; label: string; args: unknown }): boolean {
+// Does the engine commit for this call? In `engine` mode (the brief script only) for any build seat;
+// in the kit's default mode only for a Codex seat in a linked worktree (`seatCommits`, set by main.ts).
+export function engineCommits(o: { seatCommits: boolean; vendor: string; label: string; args: unknown; brief: boolean }): boolean {
   if (!BUILD_LABEL.test(o.label)) return false
-  const mode = commitModeOf(o.args)
+  const mode = commitModeOf(o.args, o.brief)
   return mode === 'engine' || (o.seatCommits && o.vendor === 'codex' && mode === 'implementer')
 }
 
@@ -76,7 +91,9 @@ export const headOf = (cwd: string): string | null => {
   return r.ok && r.out ? r.out : null
 }
 
-export type Committed = { committed: true; head: string; files: string[]; message: string } | { committed: false; why: string }
+// A commit not made may carry: `left`, what a seat that committed itself left in the tree, and `file`,
+// the message file the engine's own failed commit used (the work is then staged).
+export type Committed = { committed: true; head: string; files: string[]; message: string } | { committed: false; why: string; left?: { paths: number; file: string }; file?: string }
 
 // After a seat that was told not to commit has returned: stage what it left and commit it, unless
 // HEAD moved (it committed after all) or there is nothing to commit. Files git ignores are not
@@ -85,7 +102,12 @@ export type Committed = { committed: true; head: string; files: string[]; messag
 export function commitForSeat(cwd: string, o: { before: string | null; label: string; messageFile: string; trailer?: string; vendor?: string }): Committed {
   if (!o.before) return { committed: false, why: 'HEAD was not known before the call' }
   const now = headOf(cwd)
-  if (now !== o.before) return { committed: false, why: now ? 'HEAD moved: the seat committed itself' : 'HEAD cannot be read' }
+  if (now !== o.before) {
+    if (!now) return { committed: false, why: 'HEAD cannot be read' }
+    // The seat committed, but may have left some of its work: kept as a diff beside its output.
+    const left = keepLeft(cwd, path.dirname(o.messageFile))
+    return { committed: false, why: 'HEAD moved: the seat committed itself', ...(left ? { left } : {}) }
+  }
   const status = git(cwd, ['status', '--porcelain'])
   if (!status.ok) return { committed: false, why: `git status failed: ${status.out}` }
   if (!status.out) return { committed: false, why: 'nothing was changed' }
@@ -107,7 +129,7 @@ export function commitForSeat(cwd: string, o: { before: string | null; label: st
   const made = git(cwd, ['commit', '-F', file])
   if (!made.ok) {
     // Left staged for the person to look at, and said.
-    return { committed: false, why: `git commit failed: ${made.out}` }
+    return { committed: false, why: `git commit failed: ${made.out}`, file }
   }
   const head = headOf(cwd)
   return head ? { committed: true, head, files, message } : { committed: false, why: 'the commit was made but HEAD cannot be read' }
@@ -135,6 +157,10 @@ export function keepLeft(cwd: string, outDir: string): { paths: number; file: st
 // (or why none was made) and the paths a read-only call left changed. Only `engine` mode and a
 // read-only brief record one; the kit's modes do not.
 export type Finish = {
-  commits: Array<{ label: string; ok: true; head: string; files: string[] } | { label: string; ok: false; why: string }>
-  left: Array<{ label: string; paths: number; file: string }>
+  // `file`, on a commit the engine tried and git refused: the message file it used. The work is staged.
+  commits: Array<{ label: string; ok: true; head: string; files: string[] } | { label: string; ok: false; why: string; file?: string }>
+  // `afterCommit`: a seat that committed its own work and left more in the tree (any brief mode).
+  left: Array<{ label: string; paths: number; file: string; afterCommit?: true }>
+  // A read-only brief's seat that moved HEAD all the same: it committed.
+  moved?: Array<{ label: string; from: string; to: string }>
 }

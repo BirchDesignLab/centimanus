@@ -4,6 +4,7 @@
 
 import path from 'node:path'
 import type { SeatMap } from './runtime.ts'
+import { BRIEF_SCRIPT } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
 import { FLAGS_ALONE } from './wave.ts'
@@ -89,7 +90,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
 }
 
 // The bundled workflow's own file: a brief runs it as run would run any script.
-export const BRIEF_SCRIPT = path.join(import.meta.dirname, '..', 'workflows', 'brief.js')
+export { BRIEF_SCRIPT }
 
 // run's options as a brief passes them on, and whether --fallback was one: it is not run's here, it is
 // folded into the seat map (briefSeatMap) and never reaches run's parser, which would refuse it for a
@@ -120,15 +121,22 @@ const filesText = (files: string[]): string => (files.length <= FILES_SHOWN ? fi
 // What a brief's calls came to in the tree, as the run's end says it (RunEnd.finish): each commit the
 // engine made, with its sha and files, or why none was made ("nothing was changed" as it stands), and any
 // diff a read-only call left beside its output. A read-only brief that left nothing says so. Pure.
-export function finishLines(f: Finish | undefined, readOnly = false): string[] {
+export function finishLines(f: Finish | undefined, readOnly = false, repo = 'the repo'): string[] {
   const out: string[] = []
   for (const c of f?.commits ?? []) {
     if (c.ok) out.push(`committed ${c.head.slice(0, 12)} (${c.files.length} file${c.files.length === 1 ? '' : 's'}): ${filesText(c.files)}`)
     else if (c.why === 'nothing was changed') out.push('nothing was changed')
-    else out.push(`no commit was made: ${c.why}`)
+    else if (c.why.startsWith('git commit failed')) {
+      out.push(`the engine's commit failed: ${c.why.replace(/^git commit failed:\s*/, '').trim()}`)
+      out.push(`the work is staged in ${repo}, not committed; continue will not commit it again (the call is answered from the journal). Commit it by hand, or fix the hook and run: git commit -F ${c.file ?? '<message file>'}`)
+    } else out.push(`no commit was made: ${c.why}`)
   }
-  for (const l of f?.left ?? []) out.push(`read-only, yet it left ${l.paths} changed path(s) in the tree, not committed and not cleaned: the diff is in ${l.file}`)
-  if (readOnly && !f?.left.length) out.push('read-only: nothing was changed')
+  for (const m of f?.moved ?? []) out.push(`read-only, yet the seat committed: HEAD moved from ${m.from.slice(0, 12)} to ${m.to.slice(0, 12)} (${m.from.slice(0, 12)}..${m.to.slice(0, 12)}); this outcome is not pushable`)
+  for (const l of f?.left ?? []) {
+    if (l.afterCommit) out.push(`the seat committed its own work and left ${l.paths} changed path(s) in the tree, not committed and not cleaned: the diff is in ${l.file}; this outcome is not pushable`)
+    else out.push(`read-only, yet it left ${l.paths} changed path(s) in the tree, not committed and not cleaned: the diff is in ${l.file}`)
+  }
+  if (readOnly && !f?.left.length && !f?.moved?.length) out.push('read-only: nothing was changed')
   return out
 }
 
@@ -139,7 +147,9 @@ export function finishLines(f: Finish | undefined, readOnly = false): string[] {
 export function briefOutcome(how: string, failed: number, finish: Finish | undefined): { complete: boolean; pushable: boolean } {
   const commits = finish?.commits ?? []
   const benign = (why: string): boolean => /^(nothing was changed|nothing was left to stage|HEAD moved)/.test(why)
-  const complete = how === 'returned' && failed === 0 && commits.every((c) => c.ok || benign(c.why))
+  // A read-only seat that committed, or a seat that committed and left work behind, is not a clean finish.
+  const untidy = Boolean(finish?.moved?.length) || (finish?.left ?? []).some((l) => l.afterCommit)
+  const complete = how === 'returned' && failed === 0 && !untidy && commits.every((c) => c.ok || benign(c.why))
   const made = commits.some((c) => c.ok || c.why.startsWith('HEAD moved'))
   return { complete, pushable: complete && made }
 }

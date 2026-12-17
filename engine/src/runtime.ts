@@ -15,7 +15,7 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, keepLeft, readOnlyBrief, worktreeNote } from './seatcommit.ts'
+import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyBrief, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { BUDGETS, admit, isUsageWall, wallUntil } from './seats/room.ts'
 import type { Budget, RoomSettings } from './seats/room.ts'
@@ -455,7 +455,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
     // Then it is read, if a reader knows it.
     const reading = end.how === 'returned' ? readResult(st.root, end.result) : null
     // What a brief's calls came to in the tree, when it has anything to say.
-    const finish = st.finish.commits.length || st.finish.left.length ? st.finish : null
+    const finish = st.finish.commits.length || st.finish.left.length || st.finish.moved?.length ? st.finish : null
     if (end.how === 'returned' && finish) end = { ...end, finish }
 
     // Every file the run's commits added. Reported, not ruled on.
@@ -726,11 +726,15 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
 
       // A Codex build seat in a linked worktree leaves its changes uncommitted, with its message in a
       // file; so does any build seat of a brief (`engine` mode), in any folder.
-      const commitsFor = engineCommits({ seatCommits: Boolean(o.seatCommits), vendor: seat.name, label, args })
-      const engineMode = commitsFor && commitModeOf(args) === 'engine'
-      const readOnly = readOnlyBrief(args)
+      // The engine's own modes (a commit by the engine, a read-only seat) are the brief script's alone:
+      // any other script that names them in its args is run as the kit's default.
+      const brief = isBriefScript(scriptPath)
+      const commitsFor = engineCommits({ seatCommits: Boolean(o.seatCommits), vendor: seat.name, label, args, brief })
+      const engineMode = commitsFor && commitModeOf(args, brief) === 'engine'
+      const readOnly = readOnlyBrief(args, brief)
       const messageFile = path.join(outDir, MESSAGE_FILE)
-      const headBefore = commitsFor ? headOf(o.cwd) : null
+      // A read-only seat's HEAD is taken too: it must not have moved.
+      const headBefore = commitsFor || readOnly ? headOf(o.cwd) : null
       if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
       let res: SeatResult
       for (let attempt = 1; ; attempt++) {
@@ -822,6 +826,14 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // A read-only brief commits nothing and cleans nothing; what it left changed is kept beside its
       // output and reported in the run's result. (A failed call's leavings are said above, once.)
       if (readOnly && res.started) {
+        const now = headOf(o.cwd)
+        if (headBefore && now && now !== headBefore) {
+          // It was told not to write, and committed.
+          ;(st.finish.moved ??= []).push({ label, from: headBefore, to: now })
+          const m = `${label}: a read-only brief's seat committed all the same: HEAD moved from ${headBefore.slice(0, 12)} to ${now.slice(0, 12)}`
+          write('log', { trail: here, message: m })
+          o.say(`${pad}  ${m}`)
+        }
         const left = failedLeft ?? keepLeft(o.cwd, outDir)
         if (left) {
           st.finish.left.push({ label, paths: left.paths, file: left.file })
@@ -836,7 +848,16 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         const trailer = o.args !== null && typeof o.args === 'object' ? (o.args as Record<string, unknown>).trailer : undefined
         const made = commitForSeat(o.cwd, { before: headBefore, label, messageFile, vendor: seat.name, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
         write('seat_commit', { key, label, ...(made.committed ? { ok: true, head: made.head, files: made.files } : { ok: false, why: made.why }) })
-        if (engineMode) st.finish.commits.push(made.committed ? { label, ok: true, head: made.head, files: made.files } : { label, ok: false, why: made.why })
+        if (engineMode) {
+          st.finish.commits.push(made.committed ? { label, ok: true, head: made.head, files: made.files } : { label, ok: false, why: made.why, ...(made.file ? { file: made.file } : {}) })
+          // The seat committed its own work and left some of it: kept as a diff, and said in the end.
+          if (!made.committed && made.left) {
+            st.finish.left.push({ label, paths: made.left.paths, file: made.left.file, afterCommit: true })
+            const m = `${label}: the seat committed its own work and left ${made.left.paths} changed path(s) in the tree, uncommitted: the diff as it stood is kept in ${made.left.file}`
+            write('log', { trail: here, message: m })
+            o.say(`${pad}  ${m}`)
+          }
+        }
         o.say(`${pad}  ${label}: ${made.committed ? `committed ${made.head.slice(0, 7)} for the seat (${made.files.length} file${made.files.length === 1 ? '' : 's'})` : `no commit made for the seat: ${made.why}`}`)
       }
       const u = res.usage

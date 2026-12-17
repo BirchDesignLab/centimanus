@@ -123,6 +123,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { BRIEF_SCRIPT, BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseBrief, runOptions } from './brief.ts'
 import type { BriefIO } from './brief.ts'
 import { callsOut, readClaudeLimits } from './budget.ts'
@@ -137,7 +138,8 @@ import { pathsOf } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { run } from './runtime.ts'
 import type { RunEnd, SeatMap } from './runtime.ts'
-import { commitModeOf, readOnlyBrief } from './seatcommit.ts'
+import { commitModeOf, isBriefScript, readOnlyBrief } from './seatcommit.ts'
+import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
@@ -255,7 +257,21 @@ async function continueCommand(argv: string[]): Promise<number> {
     else throw new Error(`unexpected argument ${a}`)
   }
   if (runId === null) throw new Error(USAGE)
-  return (await goOn(runId, answers, rest)).code
+  const got = await goOn(runId, answers, rest)
+  const before = readPrior(dataDir(), runId)
+  // A brief's run is judged by the brief's rules (briefOutcome), as briefCommand does: exit 3 when a
+  // call failed again, a commit the engine tried failed, a read-only seat committed, or a seat that
+  // committed left work behind. What the run before made is carried in: its calls are answered from
+  // the journal and not made again, so a commit it failed is not tried again, and still counts.
+  // `--then` is not carried over: it is a go-ahead given at launch, and a continue is a new launch.
+  if (got.code !== 0 || 'refused' in before || !isBriefScript(before.script) || got.end.how !== 'returned') return got.code
+  const p = readPrior(dataDir(), got.runId)
+  const carried = before.finish
+  const finish: Finish | undefined = carried || got.end.finish
+    ? { commits: [...(carried?.commits ?? []), ...(got.end.finish?.commits ?? [])], left: [...(carried?.left ?? []), ...(got.end.finish?.left ?? [])], ...(carried?.moved || got.end.finish?.moved ? { moved: [...(carried?.moved ?? []), ...(got.end.finish?.moved ?? [])] } : {}) }
+    : undefined
+  for (const line of finishLines(carried, false, before.cwd)) say(`from run ${runId}: ${line}`)
+  return briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, finish).complete ? 0 : 3
 }
 
 // Starts the run that goes on from another. `rest`: run's own options, named again.
@@ -297,7 +313,8 @@ async function goOn(runId: string, answers: string[], rest: string[]): Promise<L
 async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<Launched> {
   const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = await launchOf(o, follows?.kept, built)
   const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
-  const readOnly = readOnlyBrief(args)
+  const isBrief = isBriefScript(script)
+  const readOnly = readOnlyBrief(args, isBrief)
   // A brief names its row in the inbox.
   const named = script === BRIEF_SCRIPT && typeof a.name === 'string' && a.name.trim() ? a.name.trim() : null
   const runId = newRunId()
@@ -337,7 +354,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   say(`repo: ${cwd}`)
   if (named) say(`brief: ${named}${readOnly ? ' (read-only: nothing is committed)' : ''}`)
   if (gitDir) {
-    const why = commitModeOf(args) === 'engine' ? "the engine commits a brief's work for the seat when it returns, as it does in any folder" : readOnly ? 'this brief is read-only, so nothing is committed' : 'a Codex build seat cannot commit there, so the engine commits for it when it returns'
+    const why = commitModeOf(args, isBrief) === 'engine' ? "the engine commits a brief's work for the seat when it returns, as it does in any folder" : readOnly ? 'this brief is read-only, so nothing is committed' : 'a Codex build seat cannot commit there, so the engine commits for it when it returns'
     say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)
   }
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
@@ -370,7 +387,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
     say(`the script returned: ${(JSON.stringify(end.result) ?? 'undefined').slice(0, 400)}`)
     say(`full result: ${path.join(runDir, 'result.json')}`)
     // What a brief's calls came to in the tree: each commit, or that nothing was changed.
-    for (const line of finishLines(end.finish, readOnly)) say(line)
+    for (const line of finishLines(end.finish, readOnly, cwd)) say(line)
     for (const line of now()) say(line)
     return { code: 0, runId, end }
   }
@@ -469,4 +486,12 @@ async function main(): Promise<void> {
     process.exitCode = 2
   }
 }
-if (import.meta.main) await main()
+// Not `import.meta.main`: whether this file is the program is told by comparing argv[1] to this
+// file's own path (case-insensitive on Windows), so a test that imports it dispatches nothing.
+const isProgram = (): boolean => {
+  const entry = process.argv[1]
+  if (!entry) return false
+  const same = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
+  return same(path.resolve(entry), fileURLToPath(import.meta.url))
+}
+if (isProgram()) await main()
