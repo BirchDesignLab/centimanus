@@ -43,7 +43,7 @@
 //   --default-context: let the Claude seat load everything an interactive session would. The
 //     default is lean, which also means the seat sends the inbox nothing of its own.
 //   Before anything is paid for the run is checked: the checkout free and clean, on the branch and
-//   HEAD the args name, each seat's program found, Codex with room. Ctrl-C ends the seats it
+//   HEAD the args name, each seat's program found and signed in, Codex with room. Ctrl-C ends the seats it
 //   started and then the run. Both seat maps the run may settle on are printed first, with each
 //   seat's permissions and the cap.
 //
@@ -97,8 +97,8 @@
 //   It exits 0 when the brief is complete, 3 when a call failed or a commit could not be made.
 //
 // room
-//   Where each vendor's usage windows stand, how many paid calls are out on each across every run,
-//   and whether one more call may start. It reads what the engine and Codex have written, and pays
+//   Each vendor's sign-in, usage windows, paid calls out across every run and whether one more
+//   call may start. It checks the CLIs and reads what the engine and Codex have written, and pays
 //   for nothing. Every paid call of every run is held to the same check before it starts: a call
 //   that may not start waits for calls to come back, or for the window to reset; when the reset is
 //   past the longest wait (--hold-max-min), Codex's seats go to the fallback, or the run is ended
@@ -150,8 +150,8 @@ import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
-import { figuresText, inForce, limitsFile, readCodexLimits, readLimits, roomLine, setLimit } from './seats/room.ts'
-import type { Limits } from './seats/room.ts'
+import { figuresText, inForce, limitsFile, readCodexLimits, readLimits, roomLine, setLimit, signIn } from './seats/room.ts'
+import type { Limits, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
@@ -161,9 +161,17 @@ const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('
 
 // What a test puts in place of the machine: the seats (fakes), where a program is found, Codex's
 // windows, where a brief is read from, and where what is said goes. Empty when the engine is run.
-export const seams: { seats?: Record<string, Seat>; cli?: (seat: string) => string | null; codexLimits?: () => Limits | null; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
+export const seams: { seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
 const say = (line: string) => (seams.say ?? console.log)(line)
 const err = (line: string) => (seams.err ?? console.error)(line)
+
+function found(seat: string): string | null {
+  try {
+    return (seams.cli ?? which)(seat)
+  } catch {
+    return null
+  }
+}
 
 // What a launch names: its script, args and seat map, as read, and which of the kit's workflows
 // the script is, known from where it is installed. The script is read as text, never run. A
@@ -341,13 +349,6 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   const outside = readsOutside(cwd, pathsOf(args, stampedProfile(script), kitName(script)).inputs, extraDirs)
 
   const seats: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode }), codex: codexSeat() }
-  const found = (seat: string): string | null => {
-    try {
-      return which(seat)
-    } catch {
-      return null
-    }
-  }
   const stopper = new AbortController()
   const onInt = () => stopper.abort()
   process.on('SIGINT', onInt)
@@ -380,7 +381,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
-      guard: { data: dataDir(), cli: seams.cli ?? found, codexLimits: seams.codexLimits ?? (() => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'))), post: lookNow(dataDir()) ?? undefined },
+      guard: { data: dataDir(), cli: found, signIn: seams.signIn, codexLimits: seams.codexLimits ?? (() => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'))), post: lookNow(dataDir()) ?? undefined },
     })
   } finally {
     strays.done()
@@ -412,7 +413,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   return { code: 1, runId, end }
 }
 
-export function roomCommand(argv: string[]): number {
+export async function roomCommand(argv: string[]): Promise<number> {
   const data = dataDir()
   const file = limitsFile(data)
   let set: string | null = null
@@ -432,16 +433,18 @@ export function roomCommand(argv: string[]): number {
     say(`written to ${file}`)
     return 0
   }
+  const check = (vendor: Vendor) => signIn(vendor, found(vendor), process.cwd(), seams.signIn)
+  const [claude, codex] = await Promise.all([check('claude'), check('codex')])
   const now = Date.now()
   const read = readLimits(file)
   for (const problem of read.problems) say(problem)
-  const line = (who: string, vendor: 'claude' | 'codex', limits: Limits | null): void => {
+  const line = (who: string, vendor: Vendor, limits: Limits | null, status: SignIn): void => {
     const f = inForce(read[vendor], undefined)
-    say(roomLine(who, limits, callsOut(data, vendor, now), now, f.budget, { vendor, from: f.from }))
+    say(roomLine(who, limits, callsOut(data, vendor, now), now, f.budget, { vendor, from: f.from, signIn: status }))
     say(`  limits: ${figuresText(f)}`)
   }
-  line('Claude', 'claude', readClaudeLimits(data))
-  line('Codex', 'codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')))
+  line('Claude', 'claude', readClaudeLimits(data), claude)
+  line('Codex', 'codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex)
   say(`limits file: ${file}${read.exists ? '' : ' (not made yet: the defaults are in force)'}`)
   say('to change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>   (=default puts the default back; a run\'s seat map still wins for that run)')
   return 0
@@ -516,7 +519,7 @@ async function main(): Promise<void> {
     else if (command === 'brief') process.exitCode = await briefCommand(rest)
     else if (command === 'seats') process.exitCode = await seatsCommand(rest)
     else if (command === 'clear') process.exitCode = await clearCommand(rest)
-    else if (command === 'room') process.exitCode = roomCommand(rest)
+    else if (command === 'room') process.exitCode = await roomCommand(rest)
     else throw new Error(`${USAGE}
        ${BRIEF_USAGE.replace('usage: ', '')}`)
   } catch (e) {

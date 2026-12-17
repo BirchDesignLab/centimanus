@@ -6,6 +6,39 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { runProcess, seatEnv } from './proc.ts'
+
+export type Vendor = 'claude' | 'codex'
+export type SignInOptions = { env: NodeJS.ProcessEnv; proc: typeof runProcess }
+export type SignIn = 'signed in' | 'signed out' | 'failed' | 'timed out'
+export const login = { claude: 'claude auth login', codex: 'codex login' }
+
+// scripts/probes/signin-status.mjs, 12-17-26. Both CLIs document exit 0 for signed in.
+// Exit 1 can also be a broken check. Only the captured signed-out replies say signed out.
+// No CLI output or exception text goes into a reason, the journal or a room line.
+export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?: SignInOptions): Promise<SignIn> {
+  const from = o?.env ?? process.env
+  if (vendor === 'claude' && 'CLAUDE_CODE_OAUTH_TOKEN' in from) return 'signed in'
+  if (!bin) return 'failed'
+  try {
+    const args = vendor === 'claude' ? ['auth', 'status'] : ['login', 'status']
+    const env = seatEnv(vendor === 'codex' ? ['CODEX_HOME'] : [], from)
+    const r = await (o?.proc ?? runProcess)(bin, args, { cwd, env, input: '', timeoutMs: 10_000 })
+    if (r.timedOut) return 'timed out'
+    if (!r.started || r.aborted || r.unended) return 'failed'
+    if (vendor === 'claude') {
+      const status = JSON.parse(r.stdout)
+      if (r.code === 0 && status?.loggedIn === true) return 'signed in'
+      if (r.code === 1 && status?.loggedIn === false) return 'signed out'
+    } else {
+      if (r.code === 0) return 'signed in'
+      if (r.code === 1 && /^Not logged in\r?$/m.test(r.stderr)) return 'signed out'
+    }
+  } catch {
+    // The check could not run or its answer could not be read.
+  }
+  return 'failed'
+}
 
 export type Window = { usedPercent: number; windowMinutes: number; resetsAt: number } // resetsAt in ms
 export type Limits = { at: number; windows: Window[] } // at: the line's own time, ms
@@ -197,9 +230,15 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
 
 // One vendor's windows as a line: where each stands, how old the figures are, the calls out, and
 // whether one more call may start. Pure.
-export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin): string {
+export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
   const a = admit(who, limits, out, now, b, origin)
-  const may = a.ok ? 'one more call may start' : `not now: ${refusal(a)}`
+  const parts: string[] = []
+  if (origin?.signIn === 'signed out') parts.push(`signed out (run ${login[origin.vendor]})`)
+  else if (origin?.signIn === 'signed in') parts.push('signed in')
+  else if (origin?.signIn) parts.push('sign-in not known')
+  if (!a.ok) parts.push(`not now: ${refusal(a)}`)
+  else if (!origin?.signIn || origin.signIn === 'signed in') parts.push('one more call may start')
+  const may = parts.join('; ')
   if (!limits) return `${who}: nothing known of its windows yet; ${out} call(s) out; ${may}`
   const show = (v: number | null): string => (v === null ? 'not known' : `${v} percent`)
   return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${Math.max(0, Math.round((now - limits.at) / 60_000))} min old; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
@@ -211,7 +250,6 @@ export function roomLine(who: string, limits: Limits | null, out: number, now: n
 // (BUDGETS), then this file, then a run's own seat map (`claude` and `codex` in it), which is for
 // a one-off run. Codex's room check at the start of a run and its budget during it both take
 // their limits from here, so they cannot disagree.
-export type Vendor = 'claude' | 'codex'
 export type LimitKey = 'fiveHourMax' | 'weeklyMax'
 export type Source = 'default' | 'limits.json' | 'seat map'
 export type Origin = { vendor: Vendor; from: Record<LimitKey, Source> }

@@ -22,10 +22,11 @@ export const END_WAIT_MS = 5000
 // uses the CLI's own login.
 export function seatEnv(keep: string[] = [], from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {}
-  for (const [k, v] of Object.entries(from)) {
+  // Filter by name before reading a value, including Claude's token on a Codex check.
+  for (const k of Object.keys(from)) {
     const up = k.toUpperCase()
     if (/^(CLAUDE|ANTHROPIC|OPENAI|CODEX)/.test(up) && !keep.includes(up)) continue
-    out[k] = v
+    out[k] = from[k]
   }
   return out
 }
@@ -122,7 +123,14 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
     const end = (): void => {
       if (ending) return
       ending = true
-      if (!exited) (o.kill ?? killTree)(child.pid)
+      if (!exited) {
+        if (o.kill) o.kill(child.pid)
+        else killTree(child.pid, () => {
+          // Windows can deny taskkill even for our own child. Its handle still names
+          // only that child. Keep the same deadline for it and any pipes left open.
+          if (!exited && !finished) child.kill()
+        })
+      }
       giveUp = setTimeout(() => done(null, '', true), o.endWaitMs ?? END_WAIT_MS)
     }
     const overdue = (): void => {
@@ -201,19 +209,23 @@ const KILL_HELPER_MS = 10_000
 // Kills one process and its children by process id. Never by name: a name kills every process of
 // that name on the machine. On Windows a helper does it; the helper failing to start, or hanging,
 // neither throws nor keeps the engine up.
-export function killTree(pid?: number): void {
+export function killTree(pid?: number, onFailure?: () => void): void {
   if (!pid) return
   if (process.platform === 'win32') {
     let helper: ReturnType<typeof spawn>
     try {
       helper = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
     } catch {
+      onFailure?.()
       return
     }
     helper.on('error', () => {})
     const bound = setTimeout(() => helper.kill(), KILL_HELPER_MS)
     bound.unref()
-    helper.on('exit', () => clearTimeout(bound))
+    helper.on('close', code => {
+      clearTimeout(bound)
+      if (code !== 0) onFailure?.()
+    })
     helper.unref()
   } else {
     try {

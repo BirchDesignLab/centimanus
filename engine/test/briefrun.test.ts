@@ -17,7 +17,7 @@ import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply } from '../src/seats/fake.ts'
 import { CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from '../src/seats/tiers.ts'
 import type { Seat, SeatRequest } from '../src/seats/types.ts'
-import { fixture, guard, limits, repo, sh } from './helpers.ts'
+import { fixture, guard, limits, repo, sh, signedIn } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 
 const TEXT = '# Fix the parser\n\nIt drops the last token.\n'
@@ -41,7 +41,7 @@ function setup(r: Repo, seats: Record<string, Seat>, o: { limits?: typeof ROOM }
   const out: Said = { said: [], errs: [] }
   process.env.ONETOOL_DATA = r.data
   Object.assign(seams, {
-    seats, cli: (seat: string) => `/bin/${seat}`, codexLimits: o.limits ?? ROOM, say: (l: string) => out.said.push(l), err: (l: string) => out.errs.push(l),
+    seats, cli: (seat: string) => `/bin/${seat}`, signIn: signedIn, codexLimits: o.limits ?? ROOM, say: (l: string) => out.said.push(l), err: (l: string) => out.errs.push(l),
     io: { readFile: (f: string) => (f === 'b.md' ? TEXT : (() => { throw new Error(`ENOENT: ${f}`) })()), readStdin: () => TEXT },
   })
   return out
@@ -96,6 +96,26 @@ test('a writable brief on Claude or on Codex: one journaled run, a commit by the
     assert.equal(row.name, 'Fix the parser', `${at}: the inbox row is the brief's name`)
     assert.equal(row.agents[0]?.vendor, vendor, at)
   }
+})
+
+// signin-status.mjs: codex-empty.txt. A Codex-only brief never asks about Claude.
+test('a signed-out Codex brief stops before reserving a call', async () => {
+  const r = repo()
+  const codex = fakeSeat('codex', looks)
+  const s = setup(r, { claude: fakeSeat('claude', looks), codex })
+  const checked: string[] = []
+  seams.signIn = {
+    env: {},
+    proc: async (bin) => {
+      checked.push(bin)
+      return { started: true, timedOut: false, ms: 1, code: 1, stdout: '', stderr: 'Not logged in\n' }
+    },
+  }
+  assert.equal(await briefCommand(flags(r, '--on', 'codex')), 1)
+  assert.deepEqual(checked, ['/bin/codex'])
+  assert.equal(codex.calls.length, 0)
+  assert.match(s.errs.join('\n'), /stopped at precondition:[\s\S]*Codex.*signed out.*codex login/)
+  assert.deepEqual(journalOf(runDirOf(s)).map((l) => l.type), ['run_start', 'preflight_failed', 'run_end'])
 })
 
 test('a brief is held to the same checks as a run: a dirty checkout is refused before a seat is asked', async () => {
