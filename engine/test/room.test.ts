@@ -264,6 +264,30 @@ async function inRoom<T>(data: string, fn: (lines: string[]) => Promise<T>): Pro
   }
 }
 
+// signin-status.mjs: claude.txt and codex-empty.txt.
+test('room sign-in: a Windows user token explains a signed-out Claude without reading the value', async () => {
+  await inRoom(tmp('engine-data-'), async lines => {
+    let reads = 0
+    const queries: unknown[] = []
+    seams.signIn = {
+      platform: 'win32', env: { SystemRoot: 'C:\\Windows' },
+      query: (bin, args, options) => {
+        queries.push([bin, args, options.shell, options.stdio])
+        return { status: 0, get stdout() { reads++; return 'private-token-value' } }
+      },
+      proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: 'Not logged in\n' }),
+    }
+    assert.equal(await roomCommand([]), 0)
+    assert.ok(lines[0]!.includes('a token is set for your user but not in this process; open a new terminal (or restart the app that started this one)'))
+    assert.match(lines[0]!, /^Claude: .*signed out.*Run claude auth login/)
+    assert.match(lines[2]!, /^Codex: .*signed out.*codex login/)
+    assert.doesNotMatch(lines[2]!, /token|terminal/)
+    assert.doesNotMatch(lines.join('\n'), /private-token-value|may start/)
+    assert.equal(reads, 0)
+    assert.deepEqual(queries, [['C:\\Windows\\System32\\reg.exe', ['query', 'HKCU\\Environment', '/v', 'CLAUDE_CODE_OAUTH_TOKEN'], false, 'ignore']])
+  })
+})
+
 // signin-status.mjs: claude.txt, codex.txt and codex-empty.txt, plus a failed check.
 test('room sign-in: each vendor reports its own status without exposing diagnostics', async () => {
   await inRoom(tmp('engine-data-'), async lines => {
