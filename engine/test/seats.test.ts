@@ -103,9 +103,18 @@ test("the Claude seat's result: no result line is a failure with usage unknown",
   assert.deepEqual(refused.usage, { input: 3, output: 0, cacheRead: 0, cacheWrite: 0 })
 })
 
+test('the Codex seat never asks for approval, writable or read-only: the sandbox is the limit', () => {
+  for (const writable of [true, false]) {
+    const a = codexArgs(req({ writable }), 'C:/out/last.json', null)
+    const pairs = a.flatMap((v, i) => (v === '-c' ? [a[i + 1]] : []))
+    assert.ok(pairs.includes('approval_policy="never"'), `writable=${writable}: ${a.join(' ')}`)
+    assert.equal(a[a.indexOf('--sandbox') + 1], writable ? 'workspace-write' : 'read-only')
+  }
+})
+
 test('the Codex seat: its arguments, and input counted net of the cached part', () => {
   const a = codexArgs(req({ model: 'gpt-x', effort: 'max', writable: false, extraDirs: ['C:/w'] }), 'C:/out/last.json', 'C:/out/schema.json')
-  assert.deepEqual(a, ['exec', '-m', 'gpt-x', '-c', 'model_reasoning_effort="xhigh"', '--sandbox', 'read-only', '-C', 'C:/repo', '--color', 'never', '--skip-git-repo-check', '--add-dir', 'C:/w', '--json', '--output-schema', 'C:/out/schema.json', '-o', 'C:/out/last.json', '-'])
+  assert.deepEqual(a, ['exec', '-m', 'gpt-x', '-c', 'model_reasoning_effort="xhigh"', '-c', 'approval_policy="never"', '--sandbox', 'read-only', '-C', 'C:/repo', '--color', 'never', '--skip-git-repo-check', '--add-dir', 'C:/w', '--json', '--output-schema', 'C:/out/schema.json', '-o', 'C:/out/last.json', '-'])
   const out = jsonl({ type: 'thread.started', thread_id: 't-1' }, { type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 } })
   const r = codexResult(ran(out), '{"ok":true,"note":null}', req({ schema: { type: 'object', properties: { ok: {}, note: {} }, required: ['ok'] } }))
   assert.equal(r.ok, true)
