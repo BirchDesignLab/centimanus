@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { engineEvent, lockTouch, readEngineJournal, readRegistration } from '../src/engine.ts'
 import type { EngineLine } from '../src/engine.ts'
-import { createEngineRuns } from '../src/engine-runs.ts'
+import { createEngineRuns, ENGINE_LINES, sameFolder } from '../src/engine-runs.ts'
 import { REDUCER_VERSION } from '../src/reduce.ts'
 import { Store } from '../src/store.ts'
 
@@ -265,6 +266,89 @@ test("a run's last touch is read from its lock's own text, and only its own lock
   assert.equal(t.runs.touch('en_outside'), null)
 })
 
+// The same folder, spelled another way: another case, its short (8.3) name, or through a junction.
+// The engine writes the lock file under its own spelling of ONETOOL_DATA and the inbox opens the
+// folder by its own, so the two are compared as the disk names them, not as strings.
+function spellings(dir: string): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  if (process.platform === 'win32') {
+    out.push(['another case', dir.toUpperCase()])
+    try {
+      const short = (spawnSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${dir}") do @echo %~sI"`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true }).stdout ?? '').trim()
+      if (short && short.toLowerCase() !== dir.toLowerCase() && fs.existsSync(short)) out.push(['its short name', short])
+    } catch {
+      // No short names on this volume: that spelling is not tested here.
+    }
+  }
+  const link = path.join(tmp('inbox-link-'), 'data')
+  fs.symlinkSync(dir, link, 'junction')
+  out.push(['a junction', link])
+  return out
+}
+
+test("a lock is read when its folder is the inbox's own under another spelling, whichever side spells it", () => {
+  const long = tmp('inbox-data-with-a-long-name-')
+  for (const [how, other] of spellings(long)) {
+    for (const [side, inboxDir, lockDir] of [['the inbox', other, long], ['the engine', long, other]] as const) {
+      const t = setup()
+      const lock = path.join(lockDir, 'engine-locks', 'abc.json')
+      fs.mkdirSync(path.dirname(lock), { recursive: true })
+      fs.writeFileSync(lock, JSON.stringify({ runId: 'en_abc123', touchedAt: iso(T0 + 33_000) }))
+      fs.mkdirSync(path.join(inboxDir, 'engine-runs'), { recursive: true })
+      fs.writeFileSync(path.join(inboxDir, 'engine-runs', 'en_abc123.json'), JSON.stringify({ runId: 'en_abc123', runDir: t.runDir, lock }))
+      const runs = createEngineRuns({ store: t.store, dir: inboxDir, now: t.now })
+      runs.tick()
+      assert.equal(runs.touch('en_abc123'), T0 + 33_000, `${how}, spelled by ${side}`)
+      // A look-alike folder is still not the inbox's own.
+      const elsewhere = path.join(tmp('inbox-other-'), 'engine-locks', 'abc.json')
+      fs.mkdirSync(path.dirname(elsewhere), { recursive: true })
+      fs.writeFileSync(elsewhere, JSON.stringify({ runId: 'en_elsewh1', touchedAt: iso(T0 + 33_000) }))
+      fs.writeFileSync(path.join(inboxDir, 'engine-runs', 'en_elsewh1.json'), JSON.stringify({ runId: 'en_elsewh1', runDir: t.runDir, lock: elsewhere }))
+      assert.equal(runs.touch('en_elsewh1'), null)
+    }
+  }
+})
+
+// A run's journal of `n` lines, each padded to about `pad` bytes, as the engine writes one.
+const padded = (id: string, n: number, pad: number): EngineLine[] =>
+  Array.from({ length: n }, (_, i) => ({ seq: i + 1, t: iso(T0 + i * 1000), type: i === 0 ? 'run_start' : 'log', ...(i === 0 ? { runId: id, script: 'C:\kit\sdd-wave.js', cwd: 'C:\src\lab', cap: 4 } : { message: 'x'.repeat(pad) }) }))
+
+async function settle(ready: () => boolean): Promise<void> {
+  for (let i = 0; i < 400 && !ready(); i++) await new Promise((r) => setTimeout(r, 5))
+}
+
+test('the first look at many runs is bounded across all of them, and the rest is taken on the turns after', async () => {
+  const t = setup()
+  const ids = Array.from({ length: 6 }, (_, i) => `en_many00${i}`)
+  for (const id of ids) {
+    const runDir = tmp('inbox-run-')
+    fs.writeFileSync(path.join(t.dir, 'engine-runs', `${id}.json`), JSON.stringify({ runId: id, runDir }))
+    fs.writeFileSync(path.join(runDir, 'journal.jsonl'), text(padded(id, 50, 30_000)))
+  }
+  // About 1.5 MB each, 9 MB in all, and the first turn reads at most four steps of a megabyte.
+  assert.equal(t.runs.tick(), true)
+  const first = ids.filter((id) => t.store.get(id)).length
+  assert.ok(first >= 1 && first <= 3, `${first} of 6 runs were read in the first turn`)
+  await settle(() => ids.every((id) => t.store.engineSeq(id) === 50))
+  assert.deepEqual(ids.map((id) => t.store.engineSeq(id)), [50, 50, 50, 50, 50, 50], 'every run is read in the end')
+  assert.ok(t.changes() >= 2, 'the page hears of the later turns')
+})
+
+test('the lines journaled in one turn are bounded across all runs, not per run', async () => {
+  const t = setup()
+  const ids = Array.from({ length: 5 }, (_, i) => `en_lines00${i}`)
+  for (const id of ids) {
+    const runDir = tmp('inbox-run-')
+    fs.writeFileSync(path.join(t.dir, 'engine-runs', `${id}.json`), JSON.stringify({ runId: id, runDir }))
+    fs.writeFileSync(path.join(runDir, 'journal.jsonl'), text(padded(id, 300, 10)))
+  }
+  assert.equal(t.runs.tick(), true)
+  assert.equal(t.store.stats().events, ENGINE_LINES, 'the cap, and no more, in the first turn')
+  await settle(() => ids.every((id) => t.store.engineSeq(id) === 300))
+  assert.deepEqual(ids.map((id) => t.store.engineSeq(id)), [300, 300, 300, 300, 300])
+  assert.equal(t.store.stats().events, 1500)
+})
+
 test('the page hears once when a run goes quiet', () => {
   const t = setup()
   t.register()
@@ -278,6 +362,29 @@ test('the page hears once when a run goes quiet', () => {
   assert.equal(t.runs.tick(), true, 'a minute with no touch')
   assert.equal(t.runs.tick(), false, 'said once')
   assert.equal(t.changes(), heard + 1)
+})
+
+test('two spellings of a folder that is not there are the same folder on Windows, and only there', () => {
+  const here = path.join(os.tmpdir(), 'inbox-nowhere-0', 'Engine-Locks')
+  assert.equal(sameFolder(here, here.toUpperCase()), process.platform === 'win32')
+  assert.equal(sameFolder(here, path.join(here, '..', 'Other')), false)
+})
+
+test('a run that keeps touching its lock is not heard of as quiet, however old its last line', () => {
+  const t = setup()
+  t.register()
+  t.write(RUN.slice(0, 5))
+  t.touch(t.now())
+  t.runs.tick()
+  // Three minutes on, the journal has said nothing since T0 + 4 s, and the owner touched the lock a moment ago.
+  t.at(T0 + 180_000)
+  t.touch(T0 + 178_000)
+  assert.equal(t.runs.tick(), false, 'running: nothing for the page to hear')
+  // The owner stops: the lock's own touch is the clock the minute runs from.
+  t.at(T0 + 178_000 + 59_000)
+  assert.equal(t.runs.tick(), false)
+  t.at(T0 + 178_000 + 61_000)
+  assert.equal(t.runs.tick(), true)
 })
 
 // ---------- the engine's own journal ----------

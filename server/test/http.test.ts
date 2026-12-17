@@ -93,9 +93,75 @@ test('junk still gets an empty 200 and changes nothing', async () => {
   assert.equal(health.dropped, 5)
 })
 
-test('the hook address needs its token', async () => {
-  assert.equal((await post('/hook/wrong', { hook_event_name: 'Stop', session_id: 'zzz' })).status, 403)
-  assert.equal((await request('GET', `/hook/${TOKEN}`)).status, 405)
+const health = async (): Promise<{ dropped: number; staleToken: number; events: number }> => JSON.parse((await request('GET', '/api/health')).text) as { dropped: number; staleToken: number; events: number }
+const EMPTY = { status: 200, text: '' }
+const slim = (r: Reply): { status: number; text: string } => ({ status: r.status, text: r.text })
+
+test('the hook address answers a wrong token, a wrong method and a wrong host with an empty 200 and journals nothing', async () => {
+  const before = await health()
+  const stop = JSON.stringify({ hook_event_name: 'Stop', session_id: 'zzz' })
+  assert.deepEqual(slim(await post('/hook/wrong', stop)), EMPTY)
+  for (const method of ['GET', 'PUT', 'DELETE', 'PATCH', 'HEAD']) assert.deepEqual(slim(await request(method, `/hook/${TOKEN}`, { body: stop })), EMPTY, method)
+  assert.deepEqual(slim(await post(`/hook/${TOKEN}`, stop, { host: 'evil.example' })), EMPTY)
+  assert.deepEqual(slim(await post(`/hook/${TOKEN}`, stop, { host: `evil.example:${port}` })), EMPTY)
+  const after = await health()
+  assert.equal(after.events, before.events, 'nothing was journaled')
+  assert.equal(after.dropped, before.dropped, 'none of these is a dropped body')
+})
+
+test('a wrong token is counted apart from a dropped body, and shown in /api/health', async () => {
+  const before = await health()
+  await post('/hook/wrong', { hook_event_name: 'Stop', session_id: 'zzz' })
+  await post('/hook/', { hook_event_name: 'Stop', session_id: 'zzz' })
+  const mid = await health()
+  assert.equal(mid.staleToken, before.staleToken + 2)
+  assert.equal(mid.dropped, before.dropped)
+  // A wrong method or host with the right token is not a stale token, and a junk body is not one either.
+  await request('GET', `/hook/${TOKEN}`)
+  await post(`/hook/${TOKEN}`, '{}', { host: 'evil.example' })
+  await hook('not json')
+  const after = await health()
+  assert.equal(after.staleToken, mid.staleToken)
+  assert.equal(after.dropped, mid.dropped + 1)
+})
+
+// A request that says its body is large and then sends none of it: the answer must not wait for it.
+function unfinished(method: string, pathname: string, headers: Record<string, string>): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: pathname, headers: { 'content-length': '1000000', ...headers } }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (c: Buffer) => chunks.push(c))
+      res.on('end', () => {
+        req.destroy()
+        resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') })
+      })
+    })
+    req.on('error', reject)
+    req.write('{')
+  })
+}
+
+test('both posting addresses answer a wrong token, method or host at once, before the body is read', async () => {
+  const before = await health()
+  const json = { 'content-type': 'application/json' }
+  for (const root of ['hook', 'engine']) {
+    assert.deepEqual(await unfinished('POST', `/${root}/wrong`, json), EMPTY, `${root}: wrong token`)
+    assert.deepEqual(await unfinished('PUT', `/${root}/${TOKEN}`, json), EMPTY, `${root}: wrong method`)
+    assert.deepEqual(await unfinished('POST', `/${root}/${TOKEN}`, { ...json, host: 'evil.example' }), EMPTY, `${root}: wrong host`)
+  }
+  const after = await health()
+  assert.equal(after.events, before.events)
+  assert.equal(after.staleToken, before.staleToken + 2, 'the two wrong tokens, and nothing else')
+})
+
+test('the engine address counts a wrong token with the hook address, and nothing else', async () => {
+  const before = await health()
+  await request('POST', '/engine/wrong', { body: '{"runId":"en_abc123"}' })
+  await request('GET', `/engine/${TOKEN}`)
+  await request('POST', `/engine/${TOKEN}`, { body: '{"runId":"en_abc123"}', headers: { host: 'evil.example' } })
+  const after = await health()
+  assert.equal(after.staleToken, before.staleToken + 1)
+  assert.equal(after.dropped, before.dropped)
 })
 
 test('only this machine, by its own address', async () => {

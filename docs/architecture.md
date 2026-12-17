@@ -44,7 +44,7 @@ flowchart LR
 
 **The server and the engine never import each other.** They meet through files and one address. A run writes its own folder; the engine posts a run id to the server; the server reads the folder. Nothing from a post is journaled or joined to a path, so a bad post cannot point the server anywhere.
 
-**The hook address answers an empty 200, always.** (A post with the wrong token is refused outright; one with the right token gets an empty 200 whatever it carries.) Hooks are installed at user scope, so a slow inbox would slow every session on the machine. The address answers as soon as the body is read, before anything is parsed or journaled, and Claude Code carries on whether or not the inbox is running.
+**The hook address answers an empty 200, always.** (So does a post with the wrong token, a wrong method or a wrong Host, at once and before its body is read; those are counted in `/api/health`, not refused.) Hooks are installed at user scope, so a slow inbox would slow every session on the machine. The address answers as soon as the body is read, before anything is parsed or journaled, and Claude Code carries on whether or not the inbox is running.
 
 **State comes from the vendor's own events.** Who is waiting, who is working and whose turn ended is read from hook events and Codex's rollout records, never guessed from text. Text is used only to pick which line to show.
 
