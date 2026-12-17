@@ -1,0 +1,152 @@
+// The facts that come from outside the program: pull requests from GitHub, and the developer's
+// rulings and "done"s from the records file. Read only: nothing here writes, and no process is
+// started except `gh`, through a runner that is passed in (ghRunner is the real one, a test passes a
+// stand-in). Whatever cannot be read is "not known" (known.ts), never a throw and never an empty
+// answer.
+//
+// The record kinds read here, which `conduct rule` and `conduct done` (task 4) write:
+//
+//   ruling  kind `ruling`, name = the ruling's own name (what a program's `ruled:<name>` need names),
+//           body = the developer's words, meta { who }. A versioned record (`put`), so a ruling can
+//           be worded again over the first. The need holds when the name exists in the project.
+//   done    kind `done`, name = `<program name>/<step id>` (doneName below), body = a note or empty,
+//           meta { who }. A versioned record (`put`), so a `done` said by mistake can be dropped.
+//           `done:<step>` holds when the name exists in the project and is not dropped.
+//
+// Both are read with the records' own `list`, which lists a name whether it was written with put or
+// with add and leaves out a name whose current version is a drop. The project is the repository the
+// program drives (decision D2 of the plan).
+
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import type { DatabaseSync } from 'node:sqlite'
+import { open } from '../../records/src/db.ts'
+import { list } from '../../records/src/records.ts'
+import { known, message, notKnown } from './known.ts'
+import type { Known } from './known.ts'
+import type { Program } from './program.ts'
+
+export const RULING_KIND = 'ruling'
+export const DONE_KIND = 'done'
+
+// The record name of a step said done. Backslashes are slashes, as the records keep names.
+export const doneName = (program: Pick<Program, 'name'>, stepId: string): string => `${program.name}/${stepId}`.replace(/\\/g, '/')
+
+// ---------- the records ----------
+
+// Opens the records file for reading. A file that is not there is not made (opening a file with the
+// records' own `open` makes it); one that will not open, or was made by a newer tool, is not known.
+export function openRecords(file: string): Known<DatabaseSync> {
+  if (!fs.existsSync(file)) return notKnown(`there is no records file at ${file}`)
+  try {
+    return known(open(file))
+  } catch (e) {
+    return notKnown(`the records file ${file} could not be opened: ${message(e)}`)
+  }
+}
+
+function names(db: Known<DatabaseSync>, project: string, kind: string): Known<string[]> {
+  if (!db.known) return db
+  try {
+    return known(list(db.value, { project, kind }).map((l) => l.name))
+  } catch (e) {
+    return notKnown(`the ${kind} records of ${project} could not be read: ${message(e)}`)
+  }
+}
+
+/** The names of the `ruling` records in the project. */
+export const rulings = (db: Known<DatabaseSync>, project: string): Known<string[]> => names(db, project, RULING_KIND)
+
+/** The ids of the program's steps the developer said done, in the program's order. */
+export function saidDone(db: Known<DatabaseSync>, project: string, program: Program): Known<string[]> {
+  const got = names(db, project, DONE_KIND)
+  if (!got.known) return got
+  const said = new Set(got.value)
+  return known(program.steps.filter((s) => said.has(doneName(program, s.id))).map((s) => s.id))
+}
+
+// ---------- GitHub ----------
+
+// What `gh pr list --json` gives for the fields asked for. state is OPEN, CLOSED or MERGED.
+export type PullRequest = {
+  number: number
+  state: 'OPEN' | 'CLOSED' | 'MERGED'
+  headRefName: string
+  baseRefName: string
+  mergedAt: string | null
+  url: string
+}
+
+export type PullRequests = {
+  // Each branch's pull requests, newest first (highest number first). A branch that has had several
+  // (one closed, one opened again) keeps all of them: the caller picks, with mergedInto below.
+  byBranch: Map<string, PullRequest[]>
+  // The list came back at the limit, so there may be more than it holds: a branch with no pull
+  // request in it is then not known to have none.
+  truncated: boolean
+}
+
+// Runs `gh` with these arguments in this folder. The only process the conductor starts. Never
+// throws: a failure is ok false and why.
+export type Runner = (args: string[], cwd: string) => { ok: true; out: string } | { ok: false; why: string }
+
+export const PR_LIMIT = 300
+export const PR_FIELDS = 'number,state,headRefName,baseRefName,mergedAt,url'
+
+// The real runner: `gh` from the PATH, no shell, at most a minute.
+export const ghRunner: Runner = (args, cwd) => {
+  const got = spawnSync('gh', args, { cwd, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+  if (got.error) return { ok: false, why: `gh could not be run: ${got.error.message}` }
+  if (got.status !== 0) {
+    const said = String(got.stderr ?? '').trim().split('\n')[0] ?? ''
+    return { ok: false, why: `gh exited ${got.status === null ? `on ${String(got.signal)}` : got.status}: ${said}` }
+  }
+  return { ok: true, out: String(got.stdout ?? '') }
+}
+
+const STATES = ['OPEN', 'CLOSED', 'MERGED']
+
+function pullRequestOf(v: unknown): PullRequest | null {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  if (!Number.isInteger(o.number) || typeof o.state !== 'string' || !STATES.includes(o.state)) return null
+  if (typeof o.headRefName !== 'string' || o.headRefName === '' || typeof o.baseRefName !== 'string' || typeof o.url !== 'string') return null
+  if (o.mergedAt !== null && typeof o.mergedAt !== 'string') return null
+  return { number: o.number as number, state: o.state as PullRequest['state'], headRefName: o.headRefName, baseRefName: o.baseRefName, mergedAt: o.mergedAt, url: o.url }
+}
+
+/**
+ * The repository's pull requests by branch, from one `gh pr list` call in `repo`. Exactly one call.
+ * A runner that fails or throws, output that is empty, is not JSON, or is not a list of pull requests
+ * of the shape asked for (any one wrong: the list is not trusted by halves) is not known.
+ */
+export function pullRequests(repo: string, run: Runner): Known<PullRequests> {
+  let got: ReturnType<Runner>
+  try {
+    got = run(['pr', 'list', '--state', 'all', '--limit', String(PR_LIMIT), '--json', PR_FIELDS], repo)
+  } catch (e) {
+    return notKnown(`gh could not be run: ${message(e)}`)
+  }
+  if (!got.ok) return notKnown(got.why)
+  if (got.out.trim() === '') return notKnown('gh printed nothing')
+  let raw: unknown
+  try {
+    raw = JSON.parse(got.out)
+  } catch {
+    return notKnown('gh did not print JSON')
+  }
+  if (!Array.isArray(raw)) return notKnown('gh printed JSON that is not a list of pull requests')
+  const prs: PullRequest[] = []
+  for (const r of raw) {
+    const pr = pullRequestOf(r)
+    if (!pr) return notKnown('gh printed a pull request that is not of the shape asked for')
+    prs.push(pr)
+  }
+  prs.sort((a, b) => b.number - a.number)
+  const byBranch = new Map<string, PullRequest[]>()
+  for (const pr of prs) byBranch.set(pr.headRefName, [...(byBranch.get(pr.headRefName) ?? []), pr])
+  return known({ byBranch, truncated: raw.length >= PR_LIMIT })
+}
+
+/** The newest pull request in the list that is merged into `base`, or undefined. A closed pull request, or one merged elsewhere, is not it. */
+export const mergedInto = (prs: PullRequest[] | undefined, base: string): PullRequest | undefined => prs?.find((p) => p.state === 'MERGED' && p.mergedAt !== null && p.baseRefName === base)
