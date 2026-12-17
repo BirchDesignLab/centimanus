@@ -318,6 +318,25 @@ test('rule 7: a reply whose count grows across three lines is billed when each l
   assert.equal(first.usageKnown, false, 'nothing billed has been given yet')
 })
 
+test('an all-zero reply records usage once its slice closes', () => {
+  const run = buildRun(input({ journal: lines(started('a')), agents: { a: { model: null, facts: facts(reply(s(2), 'm', {})) } }, hooks: { a: { start: s(0) } }, now: s(20) }))
+  assert.equal(agentOf(run, 'a').usageKnown, true)
+  assert.equal(agentOf(cutRun(run, s(9)), 'a').usageKnown, false)
+  assert.equal(agentOf(cutRun(run, s(10)), 'a').usageKnown, true)
+})
+
+test('a workflow ending inside its last slice finishes replay with all its tokens', () => {
+  const run = buildRun(input({
+    journal: lines(started('a'), result('a', {})),
+    agents: { a: { model: null, facts: facts(reply(s(4), 'm', { o: 12 })) } },
+    hooks: { a: { start: s(0), stop: s(5) } },
+    wake: { at: s(6), status: 'completed', name: 'quick' },
+    now: s(20),
+  }))
+  assert.equal(agentOf(cutRun(run, s(3)), 'a').usageKnown, false)
+  assert.equal(agentOf(cutRun(run, s(6)), 'a').tokens.output, 12)
+})
+
 test('rule 7: empty slices are left out and replies add up', () => {
   const f = facts(reply(s(1), 'm1', { i: 1, o: 5 }), reply(s(1), 'm2', { i: 2, o: 7 }), reply(s(45), 'm3', { w: 9 }), reply(s(46), 'm3', { w: 9 }))
   const a = agentOf(buildRun(input({ journal: lines(started('a')), agents: { a: { model: null, facts: f } }, hooks: { a: { start: s(0) } }, now: s(60) })), 'a')
@@ -538,7 +557,7 @@ test('rule 11: the run given to a cut is not changed', () => {
 // Rule 12
 
 test('rule 12: nothing throws on any input', () => {
-  const junk: unknown[] = [undefined, null, 0, 'x', [], {}, { journal: 5, agents: 'x', hooks: [1], stops: 'no', wake: 7, now: 'soon' }]
+  const junk: unknown[] = [undefined, null, 0, 'x', [], {}, { books: { lines: [null] } }, { journal: 5, agents: 'x', hooks: [1], stops: 'no', wake: 7, now: 'soon' }]
   for (const j of junk) {
     assert.doesNotThrow(() => buildRun(j as RunInput))
     assert.doesNotThrow(() => cutRun(j as Run, s(1)))

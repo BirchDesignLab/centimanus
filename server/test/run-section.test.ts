@@ -269,9 +269,8 @@ test('it fills the width with what has been spent so far, the same whether the r
     for (const size of [DESK, PHONE]) {
       const marks = sectionMarks(m, size, null)
       assert.deepEqual(sectionMarks(cut, size, null), marks, `${s}s at ${size.width}`)
-      // Counted from the whole run's records with no cut: the slices closed by the moment, of the
-      // agents started by then.
-      const spent = w3.agents.reduce((n, a) => (a.start === null || a.start > t ? n : a.burn.reduce((k, b) => (w3First + (b[0] + 1) * RUN_SLICE_MS <= t ? k + b[1] + b[2] + b[4] : k), n)), 0)
+      // Count from the whole record. The wake closes the final slice before its ten seconds are up.
+      const spent = w3.agents.reduce((n, a) => (a.start === null || a.start > t ? n : a.burn.reduce((k, b) => (Math.min(w3End, w3First + (b[0] + 1) * RUN_SLICE_MS) <= t ? k + b[1] + b[2] + b[4] : k), n)), 0)
       assert.equal(m.agents.reduce((n, a) => n + tokensOf(a), 0), spent)
       if (spent <= 0) {
         assert.deepEqual(marks.columns, [])

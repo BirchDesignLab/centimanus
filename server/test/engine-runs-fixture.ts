@@ -41,9 +41,7 @@ export function launchRun(builderEnd = T('11:20:14.709')): Spec[] {
   ]
 }
 
-
-
-// A wave of two kit tasks with a seat between them, a retry, and Claude's stream for one seat.
+// A preflight seat retries before both kit tasks. The first task's implementer has a Claude stream.
 export const W0 = T('12:00:00.000')
 export const s = (n: number): number => W0 + n * 1000
 export const IMPL = 'C:/run/agents/02-implementer'

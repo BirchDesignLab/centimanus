@@ -12,7 +12,7 @@
 // figure spread over its time, a fix before review is building set apart, a pip is a ring only for
 // a task that is clean, and no text is rotated.
 
-import { endOf, ranOn, taskOf, tokensOf, type Agent, type Ending, type Kind, type Moment } from './model.ts'
+import { endOf, pictureEnd, ranOn, taskOf, tokensOf, type Agent, type Ending, type Kind, type Moment } from './model.ts'
 import { boxOf, NARROW_PX, OPEN_SHARE, widthOf, type Box, type Ink } from './line.ts'
 import { pct } from './say.ts'
 import { duration, tokenCount } from '../words.ts'
@@ -313,10 +313,7 @@ export function sectionMarks(m: Moment, box: { width: number; height: number }, 
 
   // The clock strip's time: the run's start to the moment, its end, or its last word.
   const origin = run.startedAt ?? m.t
-  const edgeT = Math.max(
-    origin,
-    run.state === 'ended' ? (run.endedAt ?? run.lastWordAt ?? m.t) : run.state === 'unconfirmed' ? (run.lastWordAt ?? m.t) : m.t,
-  )
+  const edgeT = Math.max(origin, pictureEnd(m))
   const span = Math.max(edgeT - origin, 1)
   const sx = (t: number): number => ((clamp(t, origin, edgeT) - origin) / span) * SW
 

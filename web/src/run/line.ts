@@ -11,7 +11,7 @@
 // drawn like any other, a slice's tokens are spread over the part of it the agent was alive for,
 // and the smoothing keeps every token inside the agent's own span, so area stays tokens.
 
-import { endOf, taskOf, tokensOf, type Agent, type Moment, type Side } from './model.ts'
+import { endOf, pictureEnd, taskOf, tokensOf, type Agent, type Moment, type Side } from './model.ts'
 import { usual } from './say.ts'
 import { duration, spell, tokenCount } from '../words.ts'
 
@@ -55,7 +55,7 @@ export interface Ridge {
   // of it has been billed.
   top: Point[]
   base: Point[]
-  // An agent at work: a hairline from its last billed slice to the pen. Otherwise empty.
+  // A hairline to the pen for an agent at work, or to the moment a seat was lost.
   tail: Point[]
 }
 
@@ -254,15 +254,12 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
 
   // The window: what has happened and a tenth more, never under the least; all of an ended run.
   const origin = run.startedAt ?? m.t
-  const edgeT = Math.max(
-    origin,
-    run.state === 'ended' ? (run.endedAt ?? run.lastWordAt ?? m.t) : run.state === 'unconfirmed' ? (run.lastWordAt ?? m.t) : m.t,
-  )
+  const edgeT = Math.max(origin, pictureEnd(m))
   const elapsed = edgeT - origin
   const to = origin + (run.state === 'ended' ? Math.max(elapsed, 1) : Math.max(MIN_WINDOW_MS, elapsed * 1.1))
 
   const c = open === null ? undefined : m.chapters[open]
-  const focus = c && c.start < edgeT ? { a: c.start, b: Math.min(c.next ?? Math.max(c.end, c.start + 1), edgeT) } : null
+  const focus = c && c.start < edgeT ? { a: c.start, b: Math.min(Math.max(c.next ?? c.end, c.end, c.start + 1), edgeT) } : null
   const pieces = scaleOf(origin, to, W, focus)
   const X = (t: number): number => mapX(pieces, t)
   const edgeX = Math.min(W, X(edgeT))
@@ -288,7 +285,7 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
     let burnEnd = a0
     const spans: Array<[number, number, number]> = []
     // Cache reads are left out, as in tokensOf.
-    for (const [k, i, o, , w] of a.burn) {
+    for (const [k, i, o, , w] of a.usageKnown ? a.burn : []) {
       const s0 = run.startedAt + k * run.slice
       const u0 = clamp(s0, a0, spanEnd)
       const u1 = clamp(s0 + run.slice, a0, spanEnd)
@@ -345,11 +342,12 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
     // Between its last billed slice and the pen it is a hairline: it adds nothing there, so the
     // hairline runs along what it stands on.
     const tail: Layer['tail'] = []
-    if (live) {
-      const from = Math.min(billed ? c1 + 1.5 : X(a0), edgeX)
+    if (live || (a.state === 'lost' && run.source === 'engine')) {
+      const until = live ? edgeX : X(spanEnd)
+      const from = Math.min(billed ? c1 + 1.5 : X(a0), until)
       tail.push([from, side[col(from, 0, W - 1)]!])
-      for (let j = Math.ceil(from - 0.5); j + 0.5 < edgeX; j++) if (j + 0.5 > from) tail.push([j + 0.5, side[j]!])
-      tail.push([edgeX, side[col(edgeX, 0, W - 1)]!])
+      for (let j = Math.ceil(from - 0.5); j + 0.5 < until; j++) if (j + 0.5 > from) tail.push([j + 0.5, side[j]!])
+      tail.push([until, side[col(until, 0, W - 1)]!])
     }
     layers.push({ a, down, lo, v, base, c0, c1, billed, tail, atPen: [under, side[penCol]!] })
   }
@@ -432,10 +430,10 @@ export function lineMarks(m: Moment, box: { width: number; height: number }, ope
     }
     const title = widthOf(ch.title, 11, true) <= room ? ch.title : numeral
     place({ kind: 'heading', text: title, x: x + 7, y: 20, size: 11, anchor: 'start', ink: 'heading', chapter: ch.k, ...capitals })
-    if (room >= 58) {
+    if (room >= 58 && ch.agents.some((a) => a.usageKnown)) {
       const sofar = figure(ch.agents.reduce((s, a) => s + tokensOf(a), 0))
       // No leading space in the time: a picture may drop it. The gap is in where it starts.
-      const spent = `· ${duration(Math.min(ch.next ?? ch.end, edgeT) - ch.start)}`
+      const spent = `· ${duration(Math.min(Math.max(ch.next ?? ch.end, ch.end), edgeT) - ch.start)}`
       const w1 = widthOf(sofar, 12.5, false) + 4
       place({ kind: 'heading-figure', text: sofar, x: x + 7, y: 37, size: 12.5, anchor: 'start', ink: 'ink', chapter: ch.k, ...body })
       if (w1 + widthOf(spent, 12.5, false) <= room) place({ kind: 'heading-time', text: spent, x: x + 7 + w1, y: 37, size: 12.5, anchor: 'start', ink: 'muted', chapter: ch.k, ...body })

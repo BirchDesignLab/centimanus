@@ -7,7 +7,7 @@
 //   inferred  which side a seat is on and what kind of work it did (from its label and phase), and
 //             that a fix round follows a no (from its label alone; nothing records which agent fed which)
 
-import { cutRun } from '../../../server/src/run.ts'
+import { cutRun, RUN_STALE_MS, type RunPicture } from '../../../server/src/run.ts'
 import type { Run, RunAgent, RunStop } from '../../../server/src/types.ts'
 
 export type Side = 'make' | 'check' | 'unknown'
@@ -48,7 +48,7 @@ export interface Shape {
 }
 
 export interface Prepared extends Shape {
-  run: Run
+  run: RunPicture
 }
 
 // What is known at t: the run as cut at t, shaped.
@@ -100,6 +100,37 @@ export const ranOn = (run: Run, a: RunAgent): string | null => (run.source === '
 // whole cache again, so adding them counts one context many times over (4 to 16 times a workflow's
 // own figure on seven real runs, scripts/probes/wake-usage.mjs). The readout gives them apart.
 export const tokensOf = (a: RunAgent): number => a.tokens.input + a.tokens.output + a.tokens.cacheWrite
+
+// The model that billed the most is the darkest. A fourth and later share the lightest.
+export function modelRank(m: Moment): Map<string, number> {
+  const totals = new Map<string, number>()
+  for (const a of m.agents) {
+    const key = ranOn(m.run, a) ?? ''
+    totals.set(key, (totals.get(key) ?? 0) + tokensOf(a))
+  }
+  return new Map([...totals].sort((a, b) => b[1] - a[1]).map(([model], i) => [model, Math.min(i, 3)]))
+}
+
+// Both the section and the fold use the same key as the legend.
+export function modelTones(m: Moment): Map<string, number> {
+  const rank = modelRank(m)
+  return new Map(m.agents.map((a) => [a.id, rank.get(ranOn(m.run, a) ?? '')!]))
+}
+
+// Stop where the final state became known. Cutting at the last word alone can leave a live pen.
+export function replayEnd(run: Run): number {
+  if (run.endedAt !== null) return run.endedAt
+  if (run.unconfirmedWhy === 'session ended' && run.sessionEndedAt !== null) return Math.max(run.sessionEndedAt, run.lastWordAt ?? run.sessionEndedAt)
+  if (run.unconfirmedWhy === 'no word' && run.lastWordAt !== null) return run.lastWordAt + RUN_STALE_MS
+  return run.lastWordAt ?? run.asOf
+}
+
+export function pictureEnd(m: Moment): number {
+  const r = m.run
+  if (r.state === 'running') return m.t
+  if (r.state === 'unconfirmed' && r.source === 'engine' && r.sessionEndedAt !== null) return r.sessionEndedAt
+  return r.endedAt ?? r.lastWordAt ?? m.t
+}
 
 // When an agent stopped, or the moment for one still running. Null for an agent with no time.
 export const endOf = (a: RunAgent, t: number): number | null => (a.start === null ? null : a.state === 'running' ? Math.max(a.start, t) : (a.end ?? a.start))
@@ -156,7 +187,7 @@ function shape(run: Run, t: number): Shape {
   return { agents, chapters, taskRun: chapters.length > 0 && chapters.every((c) => c.isTask), named: agents.some((a) => a.side !== 'unknown') }
 }
 
-export function prepare(run: Run): Prepared {
+export function prepare(run: RunPicture): Prepared {
   return { run, ...shape(run, run.asOf) }
 }
 
@@ -166,7 +197,7 @@ export function at(p: Prepared, t: number): Moment {
 }
 
 // How one task went, by the moment's records.
-//   ended:  the next chapter has begun, or the run ended. Until then it is under way.
+//   ended:  the task's workflow ended, or the run ended. For phases the next chapter marks the end.
 //   rounds: the distinct fix rounds seen in it, in order, not the largest number on a label.
 //   clean:  ended, no fix round, at least one check said yes, and nothing said no, stopped, failed or was lost.
 export type Ending = 'clean' | 'fixed' | 'no' | 'stopped' | 'no verdict' | 'under way'
@@ -182,7 +213,9 @@ export interface TaskAccount {
 export function taskOf(m: Moment, k: number): TaskAccount {
   const c = m.chapters[k]
   const agents = c?.agents ?? []
-  const ended = c !== undefined && (c.next !== null || m.run.state === 'ended')
+  const group = agents[0]?.group
+  const closed = group != null && m.run.taskEnds ? Object.hasOwn(m.run.taskEnds, group) : c?.next != null
+  const ended = c !== undefined && (m.run.state === 'ended' || (closed && !agents.some((a) => a.state === 'running')))
   const rounds = [...new Set(agents.map((a) => a.round).filter((r): r is number => typeof r === 'number' && r > 0))].sort((a, b) => a - b)
   const pre = agents.some((a) => a.round === 'pre')
   const no = agents.some((a) => a.outcome === 'fail')
