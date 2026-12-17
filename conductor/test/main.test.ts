@@ -170,13 +170,13 @@ test('status: a stopped run prints its continue command; a merged step is done; 
   assert.match(s.out, /npm run conduct -- done sweep drill/)
 })
 
-test('status: a session step may start and prints the provisional brief command, placeholders where the step names nothing', () => {
+test('status: a session step may start and prints the brief command, placeholders where the step names nothing', () => {
   const w = world()
   w.write(program(w.root))
   w.put()
   const folder = w.folder('key', 'live-key')
   const s = w.cli(['status', 'sweep'])
-  assert.ok(s.out.includes(`  key  (session; the command is provisional, see sessionCommand)\n      npm run engine -- brief <brief file> --on <claude|codex> --repo ${folder} --cap <n>\n`), s.out)
+  assert.ok(s.out.includes(`  key  (session)\n      npm run engine -- brief <brief file> --on <claude|codex> --repo ${folder} --cap <n>\n`), s.out)
   const steps = (program(w.root).steps as Record<string, unknown>[]).slice()
   steps[3] = { ...steps[3], brief: 'briefs/key.md', on: 'codex', cap: 12, then: 'push' }
   w.write(program(w.root, { steps }))

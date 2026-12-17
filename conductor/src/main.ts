@@ -102,10 +102,9 @@ export function waveCommand(step: Step, program: Program): string {
 }
 
 /**
- * PROVISIONAL. The command for a session step follows the vendor-neutral `engine brief` command
- * designed on the branch engine-brief, which is not merged: it is to be checked against the engine
- * when it lands (flags, order, and whether --repo is the step's folder). Until then the engine has
- * no `brief` command and this line is a plan for one, not a command that runs. The brief is
+ * The command for a session step: the vendor-neutral `engine brief` command (#44), whose usage is at
+ * the top of engine/src/main.ts. Kept in this one function so its shape can change with the engine's.
+ * The brief is
  * positional (a file, or `-`); there is no --branch, --repo is the step's folder. A value the step
  * does not name prints as a placeholder. --model, --effort, --name and --read-only are the developer's
  * to add; a step has no field for them.
@@ -326,7 +325,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   out.push('', 'May start now')
   if (start.length === 0) out.push('  nothing')
   for (const s of start) {
-    out.push(`  ${s.id}${s.kind === 'session' ? '  (session; the command is provisional, see sessionCommand)' : ''}`)
+    out.push(`  ${s.id}${s.kind === 'session' ? '  (session)' : ''}`)
     out.push(`      ${commandFor(s, program)}`)
     const folder = stepFolder(s, program)
     if (!env.exists(folder)) out.push(`      first: make the worktree ${folder} on branch ${s.branch ?? s.id}`)
