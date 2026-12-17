@@ -10,9 +10,10 @@ import type { SeatMap, SeatRule } from './runtime.ts'
 import { kitSeats } from './seats/defaults.ts'
 import type { Builds } from './seats/defaults.ts'
 import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
-import { ROOM_DEFAULTS } from './seats/room.ts'
+import { ROOM_DEFAULTS, figuresText, inForce, noLimits } from './seats/room.ts'
+import type { LimitsRead } from './seats/room.ts'
 
-export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex] [--permission-mode <mode>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
+export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex] [--permission-mode <mode>]\n       npm run engine -- room [--set <claude|codex>.<five-hour|weekly>=<n | default>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
 
 // The longest a Node timer waits: past it, a timer fires at once.
 export const MAX_TIMER_MS = 2 ** 31 - 1
@@ -182,15 +183,21 @@ function dispatchLines(map: SeatMap, dispatched: Dispatched, o: Shown): string[]
 // paid-run ask (decision 22), and again at launch before anything is paid for. For a kit script,
 // `dispatched` is every role the kit will call, with the model and effort it resolves from its
 // profile, budget, tier and the args: each is shown as each map seats it.
-export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: SeatsFrom; dispatched?: Dispatched | null }): string[] {
+export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: SeatsFrom; dispatched?: Dispatched | null; limits?: LimitsRead }): string[] {
   const whose = o.from === 'brief' ? "the brief's own seat map" : o.from === 'file' ? 'the seat map given with --seats' : o.from === 'kit default' ? "the kit's default seat map" : 'no seat map: every seat is Claude'
   const out = [`seats: ${whose}; cap: ${o.cap} paid attempts`]
-  const lines = (m: SeatMap): string[] => (o.dispatched ? dispatchLines(m, o.dispatched, o) : mapLines(m, o))
   const usesCodex = [map.default, ...Object.values(map.rules ?? {})].some((r) => r?.seat === 'codex')
+  // The limits in force: the default, then limits.json, then this seat map. Said before the run so a
+  // developer who wants other limits finds how to set them before a window is what refuses a call.
+  const read = o.limits ?? noLimits()
+  const claude = inForce(read.claude, map.claude)
+  const codex = inForce(read.codex, map.codex)
+  out.push(`limits in force: Claude ${figuresText(claude)}${usesCodex ? `; Codex ${figuresText(codex)}` : ''}; change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>`)
+  const lines = (m: SeatMap): string[] => (o.dispatched ? dispatchLines(m, o.dispatched, o) : mapLines(m, o))
   if (!usesCodex) return [...out, ...lines(map)]
   const s = map.codex ?? {}
-  const five = s.fiveHourMax ?? ROOM_DEFAULTS.fiveHourMax
-  const week = s.weeklyMax ?? ROOM_DEFAULTS.weeklyMax
+  const five = codex.budget.fiveHourMax
+  const week = codex.budget.weeklyMax
   const age = s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours
   out.push(`with Codex, when it has room (five-hour window at or below ${five} percent, weekly at or below ${week} percent, figures at most ${age} hours old):`, ...lines(map))
   if (s.fallback?.seat === 'codex') out.push("the seat map names Codex as Codex's own fallback: such a run stops at precondition")

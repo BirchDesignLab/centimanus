@@ -399,3 +399,15 @@ test('posts are spaced: the first at once, a burst as one more, the last when as
   t.mock.timers.tick(200)
   assert.equal(n, 4, 'a post made now leaves none waiting')
 })
+
+test('a run is held to the limits in limits.json: a figure the file raises lets a call past 90, and one the seat map lowers stops it', async () => {
+  const full = { at: Date.now(), windows: [{ usedPercent: 12, windowMinutes: 300, resetsAt: Date.now() + 3_600_000 }, { usedPercent: 95, windowMinutes: 10080, resetsAt: Date.now() + 48 * 3_600_000 }] }
+  const how = async (file: object | null, seatMap: RunSpec['seatMap'] = {}): Promise<string> => {
+    const r = repo()
+    if (file) fs.writeFileSync(path.join(r.data, 'limits.json'), JSON.stringify(file))
+    return (await guarded(r, 'labels.js', () => ({ output: 'ok', limits: full }), { args: { ...r.args, labels: ['a', 'b'] }, seatMap })).end.how
+  }
+  assert.equal(await how(null), 'interrupted', 'the default is 90 and the weekly window is at 95')
+  assert.equal(await how({ claude: { weeklyMax: 99 } }), 'returned', 'the file lets it past')
+  assert.equal(await how({ claude: { weeklyMax: 99 } }, { claude: { weeklyMax: 80 } }), 'interrupted', "the run's seat map beats the file")
+})

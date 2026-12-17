@@ -11,7 +11,7 @@
 //   npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>]
 //                         [--name <text>] [--read-only] [--then push|pr] [--fallback] [run's options]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
-//   npm run engine -- room
+//   npm run engine -- room [--set <claude|codex>.<five-hour|weekly>=<n | default>]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //
@@ -104,6 +104,13 @@
 //   past the longest wait (--hold-max-min), Codex's seats go to the fallback, or the run is ended
 //   to be gone on from. A seat map's `claude` and `codex` may set fiveHourMax, weeklyMax, reserve
 //   and weeklyReserve.
+//   Window limits: no call starts while a window is over its limit, 90 percent by default. The
+//   limits are a setting: `room --set claude.weekly=95` writes limits.json in the data folder
+//   (every key optional, each a whole number from 1 to 100; --set <vendor>.<window>=default takes
+//   one away, and the other keys are kept). The order is the default, then limits.json, then the
+//   run's own seat map, which is for a one-off run. `room` shows each limit and where it came from;
+//   every refusal for a full window and every pre-run seat line says which limit is in force and
+//   the command that changes it. A file that cannot be read is the defaults, and is said.
 //
 // seats
 //   Prints those maps for a launch and exits: for a kit script, every role the kit will dispatch,
@@ -143,7 +150,7 @@ import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
-import { BUDGETS, readCodexLimits, roomLine } from './seats/room.ts'
+import { figuresText, inForce, limitsFile, readCodexLimits, readLimits, roomLine, setLimit } from './seats/room.ts'
 import type { Limits } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
@@ -185,7 +192,9 @@ async function launchOf(o: RunOptions, kept?: Kept, built: Built = {}) {
 async function seatsCommand(argv: string[]): Promise<number> {
   const o = parseRun(argv)
   const l = await launchOf(o)
-  for (const line of describeSeats(l.map, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from: l.from, dispatched: l.dispatched })) say(line)
+  const limits = readLimits(limitsFile(dataDir()))
+  for (const problem of limits.problems) say(problem)
+  for (const line of describeSeats(l.map, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from: l.from, dispatched: l.dispatched, limits })) say(line)
   return 0
 }
 
@@ -358,7 +367,9 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
     say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)
   }
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
-  for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly })) say(line)
+  const limits = readLimits(limitsFile(dataDir()))
+  for (const problem of limits.problems) say(problem)
+  for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, limits })) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({
@@ -401,11 +412,38 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   return { code: 1, runId, end }
 }
 
-function roomCommand(): number {
+export function roomCommand(argv: string[]): number {
   const data = dataDir()
+  const file = limitsFile(data)
+  let set: string | null = null
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string
+    if (a === '--set') {
+      const v = argv[++i]
+      if (v === undefined) throw new Error('--set needs <claude|codex>.<five-hour|weekly>=<n>, or =default to take a limit away')
+      set = v
+    } else if (a.startsWith('--set=')) set = a.slice('--set='.length)
+    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--set <claude|codex>.<five-hour|weekly>=<n | default>]`)
+  }
+  if (set !== null) {
+    const done = setLimit(file, set)
+    if (!done.ok) throw new Error(done.error)
+    say(done.line)
+    say(`written to ${file}`)
+    return 0
+  }
   const now = Date.now()
-  say(roomLine('Claude', readClaudeLimits(data), callsOut(data, 'claude', now), now, BUDGETS.claude))
-  say(roomLine('Codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), callsOut(data, 'codex', now), now, BUDGETS.codex))
+  const read = readLimits(file)
+  for (const problem of read.problems) say(problem)
+  const line = (who: string, vendor: 'claude' | 'codex', limits: Limits | null): void => {
+    const f = inForce(read[vendor], undefined)
+    say(roomLine(who, limits, callsOut(data, vendor, now), now, f.budget, { vendor, from: f.from }))
+    say(`  limits: ${figuresText(f)}`)
+  }
+  line('Claude', 'claude', readClaudeLimits(data))
+  line('Codex', 'codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')))
+  say(`limits file: ${file}${read.exists ? '' : ' (not made yet: the defaults are in force)'}`)
+  say('to change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>   (=default puts the default back; a run\'s seat map still wins for that run)')
   return 0
 }
 
@@ -478,7 +516,7 @@ async function main(): Promise<void> {
     else if (command === 'brief') process.exitCode = await briefCommand(rest)
     else if (command === 'seats') process.exitCode = await seatsCommand(rest)
     else if (command === 'clear') process.exitCode = await clearCommand(rest)
-    else if (command === 'room') process.exitCode = roomCommand()
+    else if (command === 'room') process.exitCode = roomCommand(rest)
     else throw new Error(`${USAGE}
        ${BRIEF_USAGE.replace('usage: ', '')}`)
   } catch (e) {

@@ -36,11 +36,16 @@ npm run engine -- run <script> --cap <n> [--args <file>] [--seats <file>] [--fal
 npm run engine -- wave --plan <plan.md> --task <n,m> --repo <dir> --cap <n> [--then push|pr]   # one command: kit installed, args built, wave run, failed calls tried again
 npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n>   # one free-form brief on either vendor
 npm run engine -- continue <run id> [--answer "<text>"]   # go on from a run that stopped; what it already did is not paid for again
-npm run engine -- room   # where each vendor's usage windows stand, and whether one more call may start
+npm run engine -- room   # where each vendor's usage windows stand, their limits, and whether one more call may start
+npm run engine -- room --set claude.weekly=95   # change a window limit (claude|codex, five-hour|weekly, 1 to 100, or default)
 npm run engine -- clear <run id> [--release]   # what a dead run left
 ```
 
 A run is paid: every seat starts a vendor's CLI on this machine's login. It wants a clean tree, holds the checkout until it ends, and stops before its first paid call if anything is wrong.
+
+### Window limits
+
+No paid call starts while a vendor's five-hour or weekly window is over its limit, 90 percent by default, so the rest is left for your own sessions. The limits are a setting, not a rule: `npm run engine -- room --set claude.weekly=95` writes `limits.json` in the inbox's data folder (every key optional, each a whole number from 1 to 100; `--set claude.weekly=default` takes one away). The order is the default, then `limits.json`, then a run's own seat map (`claude` or `codex` in the `--seats` file), which is for a one-off run. `room` shows each limit and where it came from, the seat lines printed before a run show the limits in force, and every refusal for a full window ends with the command that raises that limit. A `limits.json` that cannot be read is the defaults, and is said.
 
 ### Run one brief
 
