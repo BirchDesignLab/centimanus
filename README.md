@@ -26,6 +26,8 @@ npm run hooks -- uninstall
 
 The hooks post to `127.0.0.1` only and get an empty 200 back, so they can never allow, refuse or hold anything. If the inbox is not running, Claude Code carries on.
 
+Codex needs nothing installed. A `codex exec` started by hand (a lane outside the engine) is read from the rollout Codex writes under `~/.codex/sessions` (or `CODEX_HOME`): read only, the last two days, every 15 seconds. It shows under its repository, marked Codex, at work until its task is complete. `ONETOOL_CODEX_DIR=` (empty) turns this off. Interactive Codex sessions and a lane's subagents are not shown.
+
 ## The engine
 
 ```

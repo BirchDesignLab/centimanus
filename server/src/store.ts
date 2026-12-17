@@ -3,6 +3,8 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { StatementSync } from 'node:sqlite'
 import { summarize, trailKind } from './describe.ts'
+import { codexEvent, codexTime } from './codex.ts'
+import type { CodexFact } from './codex.ts'
 import { engineEvent, engineTime } from './engine.ts'
 import type { EngineLine } from './engine.ts'
 import { REDUCER_VERSION, reduce } from './reduce.ts'
@@ -22,6 +24,8 @@ const KEEP_DAYS = 30
 //
 // The engine's runs are journaled here too, under the source `engine`: each line of a run's own
 // journal once, by the run's id and the line's number (the outside id), at the line's own time.
+// A Codex lane's facts likewise, under the source `codex`, by its thread id and the rollout
+// line's ordinal.
 export class Store {
   private db: DatabaseSync
   private states = new Map<string, SessionState>()
@@ -91,6 +95,26 @@ export class Store {
     this.states.set(next.id, next)
     this.upsertSession.run(next.id, JSON.stringify(next), next.lastEventAt)
     return next
+  }
+
+  // Journals one fact of a Codex lane's rollout, once, at the line's own time, and returns the
+  // lane's new state. Null when the fact was already held, or is older than what is kept.
+  ingestCodex(threadId: string, fact: CodexFact, now: number = Date.now()): SessionState | null {
+    const at = codexTime(fact) ?? now
+    if (at < now - KEEP_DAYS * 86400_000) return null
+    const kept = slim(codexEvent(threadId, fact))
+    const done = this.insertOutside.run(at, 'codex', threadId, kept.hook_event_name, JSON.stringify(kept), String(fact.ordinal))
+    if (Number(done.changes) === 0) return null
+    const next = reduce(this.states.get(threadId), kept, at)
+    this.states.set(next.id, next)
+    this.upsertSession.run(next.id, JSON.stringify(next), next.lastEventAt)
+    return next
+  }
+
+  // The highest rollout ordinal held for a Codex lane, or -1.
+  codexOrdinal(threadId: string): number {
+    const row = this.db.prepare("SELECT MAX(CAST(outside_id AS INTEGER)) AS n FROM events WHERE source = 'codex' AND session_id = ?").get(threadId) as { n: number | null }
+    return row.n ?? -1
   }
 
   // Several writes as one: they reach the disk together, which is what makes a burst of lines cheap.
