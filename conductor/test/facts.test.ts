@@ -13,7 +13,7 @@ import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { add, drop, put } from '../../records/src/records.ts'
 import { fresh, tmp } from '../../records/test/helpers.ts'
-import { DONE_KIND, PR_FIELDS, PR_LIMIT, RULING_KIND, doneName, mergedInto, openRecords, pullRequests, rulings, saidDone } from '../src/facts.ts'
+import { DONE_KIND, PR_FIELDS, PR_LIMIT, RULING_KIND, completeBranches, doneName, mergedInto, openRecords, pullRequests, rulings, saidDone } from '../src/facts.ts'
 import type { PullRequest, Runner } from '../src/facts.ts'
 import { known, notKnown } from '../src/known.ts'
 import type { Known } from '../src/known.ts'
@@ -241,4 +241,52 @@ test('openRecords: a records file made by the records package opens and reads', 
   } finally {
     if (opened.known) opened.value.close()
   }
+})
+
+// ---------- a list cut at its limit ----------
+
+const cutList = Array.from({ length: PR_LIMIT }, (_, i) => pr(i + 1000, `old${i}`))
+
+// A runner: the main call gives the cut list; a call with --head gives what `heads` says for that branch.
+function cutRunner(heads: Record<string, PullRequest[] | 'fails'>): { run: Runner; calls: string[][] } {
+  const calls: string[][] = []
+  return {
+    calls,
+    run: (args) => {
+      calls.push(args)
+      const at = args.indexOf('--head')
+      if (at < 0) return { ok: true, out: JSON.stringify(cutList) }
+      const got = heads[args[at + 1] as string]
+      return got === 'fails' || got === undefined ? { ok: false, why: 'gh exited 1: boom' } : { ok: true, out: JSON.stringify(got) }
+    },
+  }
+}
+
+test('a cut list: each branch it has nothing for gets one targeted call, merged in and marked complete', () => {
+  const r = cutRunner({ new1: [pr(2000, 'new1', { state: 'MERGED', mergedAt: '2026-12-14T16:00:00Z' })], new2: [] })
+  const first = pullRequests('repo', r.run)
+  const got = ok(completeBranches('repo', first, ['new1', 'new2', 'old3'], r.run))
+  assert.deepEqual(r.calls.slice(1), [
+    ['pr', 'list', '--state', 'all', '--head', 'new1', '--json', PR_FIELDS],
+    ['pr', 'list', '--state', 'all', '--head', 'new2', '--json', PR_FIELDS],
+  ], 'old3 is in the list: no call')
+  assert.deepEqual([...got.complete].sort(), ['new1', 'new2'])
+  assert.equal(got.byBranch.get('new1')?.[0]?.number, 2000)
+  assert.equal(got.byBranch.has('new2'), false)
+  assert.equal(got.truncated, true)
+})
+
+test('a cut list: a targeted call that fails leaves only that branch not complete', () => {
+  const r = cutRunner({ new1: 'fails', new2: [] })
+  const got = ok(completeBranches('repo', pullRequests('repo', r.run), ['new1', 'new2'], r.run))
+  assert.deepEqual([...got.complete], ['new2'])
+})
+
+test('a list that is not cut, or not known, makes no targeted call', () => {
+  const r = answering([pr(1, 'a')])
+  const full = pullRequests('repo', r.run)
+  assert.equal(completeBranches('repo', full, ['b'], r.run), full)
+  assert.equal(r.calls.length, 1)
+  const bad = pullRequests('repo', () => ({ ok: false, why: 'x' }))
+  assert.equal(completeBranches('repo', bad, ['b'], r.run), bad)
 })

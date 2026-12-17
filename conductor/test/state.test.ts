@@ -30,13 +30,13 @@ const pr = (number: number, head: string, over: Partial<PullRequest> = {}): Pull
 })
 const merged = (number: number, head: string, over: Partial<PullRequest> = {}): PullRequest => pr(number, head, { state: 'MERGED', mergedAt: '2026-12-14T16:00:00Z', ...over })
 
-const prList = (list: PullRequest[], truncated = false): Known<PullRequests> => {
+const prList = (list: PullRequest[], truncated = false, complete: string[] = []): Known<PullRequests> => {
   const byBranch = new Map<string, PullRequest[]>()
   for (const p of [...list].sort((a, b) => b.number - a.number)) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p])
-  return known({ byBranch, truncated })
+  return known({ byBranch, truncated, complete: new Set(complete) })
 }
 
-const run = (runId: string, over: Partial<Run> = {}): Run => ({ runId, ended: known(true), how: known('returned'), what: known('complete'), asks: known([]), ownerAlive: known(false), ...over })
+const run = (runId: string, over: Partial<Run> = {}): Run => ({ runId, ended: known(true), how: known('returned'), what: known('complete'), asks: known([]), ownerAlive: known(false), next: known(null), stopPoint: known(null), ...over })
 const live = (runId: string): Run => run(runId, { ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(true) })
 const died = (runId: string): Run => run(runId, { ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(false) })
 const asking = (runId: string, asks: string[]): Run => run(runId, { what: known('stopped'), asks: known(asks) })
@@ -144,7 +144,7 @@ test('stopped: the newest run returned stopped, with what it asks and its id', (
 })
 
 test('stopped: a run capped, broken or interrupted ended without finishing', () => {
-  for (const how of ['capped', 'broke', 'interrupted', 'threw', 'precondition', 'unkept']) {
+  for (const how of ['capped', 'broke', 'interrupted', 'threw', 'unkept']) {
     const s = at(stateOf(small, facts({ runs: { A: [run('en_c', { how: known(how), what: known(null) })] } })), 'A')
     assert.equal(s.kind, 'stopped', how)
     assert.equal(s.kind === 'stopped' && s.how, how)
@@ -490,4 +490,30 @@ test('stateOf is pure: the same inputs give the same output and the inputs are n
   assert.deepEqual(one, two)
   assert.equal(JSON.stringify({ six, runs: [...f.runs] }), before)
   assert.deepEqual(queue(one, six), queue(two, six))
+})
+
+test('a run that ended at precondition never began: the step falls to the run before it, or to its needs', () => {
+  const refused = run('en_new', { how: known('precondition'), what: known(null) })
+  assert.equal(at(stateOf(small, facts({ runs: { A: [refused] } })), 'A').kind, 'ready', 'no other run: ready again')
+  const before = at(stateOf(small, facts({ runs: { A: [refused, run('en_old', { how: known('capped'), what: known(null) })] } })), 'A')
+  assert.equal(before.kind, 'stopped')
+  assert.equal(before.kind === 'stopped' && before.runId, 'en_old')
+  assert.equal(at(stateOf(small, facts({ runs: { A: [refused, live('en_old')] } })), 'A').kind, 'running')
+  // A precondition run that is not the newest changes nothing.
+  assert.equal(at(stateOf(small, facts({ runs: { A: [run('en_new2', { how: known('capped'), what: known(null) }), refused] } })), 'A').kind, 'stopped')
+})
+
+test('a truncated list: a branch asked for by name (complete) is known, one that was not stays not known', () => {
+  const cut = (complete: string[]): Facts => facts({ prs: prList([pr(1, 'other')], true, complete) })
+  assert.equal(at(stateOf(small, cut([])), 'A').kind, 'not known')
+  assert.equal(at(stateOf(small, cut(['a'])), 'A').kind, 'ready')
+})
+
+test('a stopped state carries the run\'s next and stop point, and the queue item too', () => {
+  const r = run('en_s', { what: known('stopped'), asks: known(['q']), next: known('answer'), stopPoint: known('reviewer') })
+  const states = stateOf(small, facts({ runs: { A: [r] } }))
+  const s = at(states, 'A')
+  assert.deepEqual(s.kind === 'stopped' && [s.returned, s.how, s.next, s.stopPoint], [true, 'stopped', 'answer', 'reviewer'])
+  const item = queue(states, small).find((i) => i.kind === 'answer')
+  assert.deepEqual(item?.kind === 'answer' && [item.returned, item.how, item.next, item.stopPoint], [true, 'stopped', 'answer', 'reviewer'])
 })

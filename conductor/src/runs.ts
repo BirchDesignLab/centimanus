@@ -47,6 +47,11 @@ export type Run = {
   asks: Known<string[]>
   // Whether the process that owns the run is alive. A run that ended has no owner: false.
   ownerAlive: Known<boolean>
+  // run_end's `next` (what the script's reader said to do next: answer, new-wave, rule, nothing,
+  // fresh-review); null when it has none or the run has not ended.
+  next: Known<string | null>
+  // run_end's outcome.stopPoint: where a stopped run stopped; null when it names none.
+  stopPoint: Known<string | null>
 }
 
 export type RunsFrom = {
@@ -168,18 +173,18 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean): Ru
   const runDir = reg.runDir
   if (typeof runDir !== 'string') {
     const why = 'its registration names no run folder'
-    return { runId, ended: notKnown(why), how: notKnown(why), what: notKnown(why), asks: notKnown(why), ownerAlive: notKnown(why) }
+    return { runId, ended: notKnown(why), how: notKnown(why), what: notKnown(why), asks: notKnown(why), ownerAlive: notKnown(why), next: notKnown(why), stopPoint: notKnown(why) }
   }
   const seen = journalOf(runDir, runId)
   const alive = (pid: number | null, none: string): Known<boolean> => (pid === null ? notKnown(none) : known(isAlive(pid)))
   if (!seen.known) {
     // Nothing is known of the end. Its owner may still be asked of by its lock, if that is there.
-    return { runId, ended: seen, how: seen, what: seen, asks: seen, ownerAlive: alive(pidFromLock(reg.lock, runId), seen.why) }
+    return { runId, ended: seen, how: seen, what: seen, asks: seen, ownerAlive: alive(pidFromLock(reg.lock, runId), seen.why), next: seen, stopPoint: seen }
   }
   const { start, end } = seen.value
   if (!end) {
     const pid = typeof start.pid === 'number' ? start.pid : pidFromLock(reg.lock, runId)
-    return { runId, ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: alive(pid, 'no pid is kept for it: its start names none and its lock is not there') }
+    return { runId, ended: known(false), how: known(null), what: known(null), asks: known([]), next: known(null), stopPoint: known(null), ownerAlive: alive(pid, 'no pid is kept for it: its start names none and its lock is not there') }
   }
   const how: Known<string | null> = typeof end.how === 'string' ? known(end.how) : notKnown('its last line names no way it ended')
   const outcome = obj(end.outcome)
@@ -193,11 +198,19 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean): Ru
       asks = known(strings((stop && Object.keys(stop).length ? stop : result.value).questions))
     }
   }
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false) }
+  // Copy of the reading in readPrior of engine/src/continue.ts: next is end.next when a string, the
+  // stop point is outcome.stopPoint when a string.
+  const next: Known<string | null> = known(typeof end.next === 'string' ? end.next : null)
+  const stopPoint: Known<string | null> = known(typeof outcome?.stopPoint === 'string' ? outcome.stopPoint : null)
+  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any
 // other shape, which then sorts as oldest.
+// Copy of newRunId in engine/src/main.ts: `en_`, Date.now() in base 36 (8 characters), 4 random bytes
+// as hex. A .json file in engine-runs of any other name is not a registration.
+export const RUN_FILE = /^en_[0-9a-z]{8}[0-9a-f]{8}\.json$/
+
 const madeAt = (runId: string): number | null => {
   const m = /^en_([0-9a-z]{8})/.exec(runId)
   const t = m ? parseInt(m[1] as string, 36) : NaN
@@ -208,6 +221,11 @@ const madeAt = (runId: string): number | null => {
 // known as a whole when the registrations cannot be listed, or when any one cannot be read: it might
 // be this folder's, and a run that cannot be seen is never taken for no run. A data folder that has
 // no engine-runs folder yet is a machine on which no run was ever registered: none.
+//
+// Two kinds of file in engine-runs are not read. A name that is not a run id's (RUN_FILE) is not a
+// registration. A registration whose run folder is gone and whose lock file is gone too is a run that
+// cannot be running (the engine removes the lock when it gives the checkout back) and has nothing to
+// continue: it is skipped. A folder gone with the lock still there is kept, owner and end not known.
 export function runsFor(folder: string, o: RunsFrom): Known<Run[]> {
   const dir = path.join(o.data, 'engine-runs')
   let names: string[]
@@ -219,7 +237,7 @@ export function runsFor(folder: string, o: RunsFrom): Known<Run[]> {
   }
   const want = sameFolder(folder)
   const mine: { runId: string; reg: Obj }[] = []
-  for (const n of names.filter((x) => x.endsWith('.json')).sort()) {
+  for (const n of names.filter((x) => RUN_FILE.test(x)).sort()) {
     let reg: Obj | null
     try {
       reg = obj(JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')))
@@ -227,6 +245,7 @@ export function runsFor(folder: string, o: RunsFrom): Known<Run[]> {
       return notKnown(`the registration ${n} could not be read: ${message(e)}`)
     }
     if (!reg || typeof reg.runId !== 'string' || typeof reg.repo !== 'string') return notKnown(`the registration ${n} is not { runId, repo, ... }`)
+    if (typeof reg.runDir === 'string' && !fs.existsSync(reg.runDir) && (typeof reg.lock !== 'string' || !fs.existsSync(reg.lock))) continue
     if (sameFolder(reg.repo) === want) mine.push({ runId: reg.runId, reg })
   }
   mine.sort((a, b) => (madeAt(b.runId) ?? -1) - (madeAt(a.runId) ?? -1) || (a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0))

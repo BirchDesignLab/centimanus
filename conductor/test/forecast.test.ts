@@ -95,7 +95,7 @@ test('a session has no figure unless the table gives one, and is named', () => {
 })
 
 test('sittings: merges, your steps, rulings still needed and stopped answers', () => {
-  const stopped: StepState = { kind: 'stopped', step: 'key', reason: 'stopped', runId: 'r', how: 'capped', asks: [], died: false }
+  const stopped: StepState = { kind: 'stopped', step: 'key', reason: 'stopped', runId: 'r', how: 'capped', asks: [], died: false, returned: false, next: null, stopPoint: null }
   const f = live(forecast(program(steps), [ready('A'), waits('drill'), waits('B', ['D-7', 'D-8']), stopped], costs))
   assert.deepEqual(f.sittings.merges, ['A', 'B', 'key'])
   assert.deepEqual(f.sittings.you, ['drill'])

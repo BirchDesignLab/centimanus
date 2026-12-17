@@ -95,7 +95,7 @@ test('a run that came out complete: ended, how, what, no asks, no owner (livenes
   const id = w.id(1)
   w.journal(w.register(id), [start(id), complete])
   assert.deepEqual(runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })), [
-    { runId: id, ended: { known: true, value: true }, how: { known: true, value: 'returned' }, what: { known: true, value: 'complete' }, asks: { known: true, value: [] }, ownerAlive: { known: true, value: false } },
+    { runId: id, ended: { known: true, value: true }, how: { known: true, value: 'returned' }, what: { known: true, value: 'complete' }, asks: { known: true, value: [] }, ownerAlive: { known: true, value: false }, next: { known: true, value: 'nothing' }, stopPoint: { known: true, value: null } },
   ])
 })
 
@@ -176,13 +176,35 @@ test('a last line that names no way it ended leaves how not known and the rest k
   assert.equal(ok(r.ended), true)
 })
 
-test('a run folder that is gone is listed, with everything that needs it not known', () => {
+test('a run folder that is gone with its lock still there is listed, everything that needs the folder not known', () => {
   const w = world()
   const id = w.id(1)
+  const lock = path.join(w.data, 'engine-locks', 'x.json')
+  fs.mkdirSync(path.dirname(lock), { recursive: true })
+  fs.writeFileSync(lock, JSON.stringify({ runId: id, pid: 1 }))
   w.register(id)
-  const r = first(runsFor(w.repo, { data: w.data, isAlive: NEVER }))
+  const r = first(runsFor(w.repo, { data: w.data, isAlive: () => true }))
   assert.equal(r.runId, id)
-  for (const f of [r.ended, r.how, r.what, r.asks, r.ownerAlive]) assert.match(why(f), /run folder is gone/)
+  for (const f of [r.ended, r.how, r.what, r.asks, r.next, r.stopPoint]) assert.match(why(f), /run folder is gone/)
+})
+
+test('a run folder that is gone with its lock gone too cannot be running: it is not listed', () => {
+  const w = world()
+  const [gone, kept, noLock] = [w.id(1), w.id(2), w.id(3)] as [string, string, string]
+  w.register(gone)
+  w.journal(w.register(kept), [start(kept), complete])
+  w.register(noLock, { lock: undefined })
+  assert.deepEqual(runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })).map((r) => r.runId), [kept])
+})
+
+test('the next and the stop point of a run are read from its last line', () => {
+  const w = world()
+  const [a, b] = [w.id(1), w.id(2)] as [string, string]
+  w.journal(w.register(a), [start(a), stopped])
+  w.journal(w.register(b), [start(b), end('capped')])
+  const [rb, ra] = runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })) as [Run, Run]
+  assert.deepEqual([ok(ra.next), ok(ra.stopPoint)], ['answer', 'reviewer'])
+  assert.deepEqual([ok(rb.next), ok(rb.stopPoint)], [null, null])
 })
 
 test('a folder without its journal is not known to have ended, and says the journal is what is missing', () => {
@@ -249,9 +271,9 @@ test('a registration that cannot be read makes the whole list not known, whichev
   const w = world()
   const id = w.id(1)
   w.journal(w.register(id), [start(id), complete])
-  fs.writeFileSync(path.join(w.data, 'engine-runs', 'en_broken.json'), '{"runId": ')
-  assert.match(why(runsFor(w.repo, { data: w.data, isAlive: NEVER })), /en_broken\.json could not be read/)
-  fs.writeFileSync(path.join(w.data, 'engine-runs', 'en_broken.json'), '["not", "a", "registration"]')
+  fs.writeFileSync(path.join(w.data, 'engine-runs', 'en_zzzzzzzz00000000.json'), '{"runId": ')
+  assert.match(why(runsFor(w.repo, { data: w.data, isAlive: NEVER })), /en_zzzzzzzz00000000\.json could not be read/)
+  fs.writeFileSync(path.join(w.data, 'engine-runs', 'en_zzzzzzzz00000000.json'), '["not", "a", "registration"]')
   assert.match(why(runsFor(w.repo, { data: w.data, isAlive: NEVER })), /not \{ runId, repo/)
 })
 
@@ -269,4 +291,14 @@ test('reading writes nothing: the data and run folders are the same after as bef
   const before = snapshot()
   runsFor(w.repo, { data: w.data, isAlive: NEVER })
   assert.deepEqual(snapshot(), before)
+})
+
+test('a .json file that is not named like a run id is not a registration, even when it cannot be read; a run-id-named one that cannot be read still makes the list not known', () => {
+  const w = world()
+  const id = w.id(1)
+  w.journal(w.register(id), [start(id), complete])
+  for (const n of ['notes.json', 'en_x.json', 'en_zzzzzzzz0000000g.json']) fs.writeFileSync(path.join(w.data, 'engine-runs', n), '{"broken": ')
+  assert.deepEqual(runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })).map((r) => r.runId), [id])
+  fs.writeFileSync(path.join(w.data, 'engine-runs', 'en_zzzzzzzz00000000.json'), '{"broken": ')
+  assert.match(why(runsFor(w.repo, { data: w.data, isAlive: NEVER })), /could not be read/)
 })

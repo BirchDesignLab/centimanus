@@ -12,9 +12,10 @@ import { open } from '../../records/src/db.ts'
 import { get } from '../../records/src/records.ts'
 import { tmp } from '../../records/test/helpers.ts'
 import type { Runner } from '../src/facts.ts'
-import { commandFor, projectFor, run, sessionCommand, stepFolder, waveCommand } from '../src/main.ts'
+import { commandFor, continueLines, projectFor, run, sessionCommand, stepFolder, waveCommand } from '../src/main.ts'
 import type { Io } from '../src/main.ts'
 import { parseProgram } from '../src/program.ts'
+import type { QueueItem } from '../src/state.ts'
 import type { Program } from '../src/program.ts'
 
 type Seen = { code: number; out: string; err: string }
@@ -126,7 +127,7 @@ test('status: a ready wave prints its exact engine command and the worktree to m
   assert.equal(folder, `${slash(w.root)}/mardiGras-sweep-a`)
   const s = w.cli(['status', 'sweep'])
   assert.equal(s.code, 0)
-  const cmd = `npm run engine -- wave --plan private/docs/plans/sweep.md --task SW1,SW2 --repo ${folder} --cap 40 --builds codex --commit controller --then pr`
+  const cmd = `npm run engine -- wave --plan ${slash(w.root)}/mardiGras/private/docs/plans/sweep.md --task SW1,SW2 --repo ${folder} --cap 40 --builds codex --commit controller --then pr`
   assert.ok(s.out.includes(`      ${cmd}\n      first: make the worktree ${folder} on branch sweep-a\n`), s.out)
   assert.match(s.out, /SW-B\s+waits/)
   assert.match(s.out, /drill\s+waits/)
@@ -134,9 +135,16 @@ test('status: a ready wave prints its exact engine command and the worktree to m
   assert.ok(!w.cli(['status', 'sweep']).out.includes(`first: make the worktree ${folder}`), 'the worktree is there')
 })
 
+test('waveCommand: a relative plan is printed resolved against the program\'s repo, with forward slashes; an absolute one as it is', () => {
+  const rel = asProgram(program('C:/git', { steps: [{ id: 'A', kind: 'wave', tasks: '1', branch: 'a', cap: 3, needs: [] }] }))
+  assert.match(waveCommand(rel.steps[0] as Program['steps'][number], rel), /--plan C:\/git\/mardiGras\/private\/docs\/plans\/sweep\.md --task 1 /)
+  const abs = asProgram(program('C:/git', { plan: 'C:/plans/sweep.md', steps: [{ id: 'A', kind: 'wave', tasks: '1', branch: 'a', cap: 3, needs: [] }] }))
+  assert.match(waveCommand(abs.steps[0] as Program['steps'][number], abs), /--plan C:\/plans\/sweep\.md /)
+})
+
 test('waveCommand: only the flags the step names, and a value with a space is quoted', () => {
   const prog = asProgram(program('C:/my repos', { plan: 'docs/my plan.md', steps: [{ id: 'A', kind: 'wave', tasks: '1', branch: 'a', cap: 3, needs: [] }] }))
-  assert.equal(waveCommand(prog.steps[0] as Program['steps'][number], prog), 'npm run engine -- wave --plan "docs/my plan.md" --task 1 --repo "C:/my repos/mardiGras-a" --cap 3')
+  assert.equal(waveCommand(prog.steps[0] as Program['steps'][number], prog), 'npm run engine -- wave --plan "C:/my repos/mardiGras/docs/my plan.md" --task 1 --repo "C:/my repos/mardiGras-a" --cap 3')
 })
 
 test('status: a stopped run prints its continue command; a merged step is done; an open pull request is to be merged', () => {
@@ -156,7 +164,7 @@ test('status: a stopped run prints its continue command; a merged step is done; 
   assert.equal(s.code, 0)
   assert.match(s.out, /SW-A\s+done/)
   assert.match(s.out, /key\s+stopped/)
-  assert.ok(s.out.includes(`- key: run ${runId} ended without finishing (capped)\n      npm run engine -- continue ${runId} --answer <text>\n`), s.out)
+  assert.ok(s.out.includes(`- key: run ${runId} ended without finishing (capped)\n      npm run engine -- continue ${runId} --cap <n>\n`), s.out)
   assert.match(s.out, /SW-B\s+in review/)
   assert.match(s.out, /merge pull request #7 for SW-B: https:\/\/github.com\/x\/y\/pull\/7/)
   assert.match(s.out, /npm run conduct -- done sweep drill/)
@@ -174,6 +182,31 @@ test('status: a session step may start and prints the provisional brief command,
   w.write(program(w.root, { steps }))
   w.put()
   assert.ok(w.cli(['status', 'sweep']).out.includes(`npm run engine -- brief briefs/key.md --on codex --repo ${folder} --cap 12 --then push\n`))
+})
+
+test('status: a pull request list cut at its limit still lets a new step start; a failed targeted call keeps only that step not known', () => {
+  const cut = Array.from({ length: 300 }, (_, i) => pr(1000 + i, `old${i}`))
+  const heads: string[] = []
+  const runner = (failing: string): Runner => (args) => {
+    const at = args.indexOf('--head')
+    if (at < 0) return { ok: true, out: JSON.stringify(cut) }
+    heads.push(args[at + 1] as string)
+    return args[at + 1] === failing ? { ok: false, why: 'gh exited 1: boom' } : { ok: true, out: '[]' }
+  }
+  const steps = [{ id: 'SW-A', kind: 'wave', tasks: 'SW1', branch: 'sweep-a', cap: 5, needs: [] }, { id: 'key', kind: 'session', branch: 'live-key', needs: [] }]
+  let w = world(runner('none'))
+  w.write(program(w.root, { steps }))
+  w.put()
+  let s = w.cli(['status', 'sweep'])
+  assert.match(s.out, /SW-A\s+ready/)
+  assert.match(s.out, /key\s+ready/)
+  assert.deepEqual(heads, ['sweep-a', 'live-key'])
+  w = world(runner('sweep-a'))
+  w.write(program(w.root, { steps }))
+  w.put()
+  s = w.cli(['status', 'sweep'])
+  assert.match(s.out, /SW-A\s+not known/)
+  assert.match(s.out, /key\s+ready/)
 })
 
 test('commandFor: a wave gets the wave command and a session the brief command; the project is the repository\'s folder name', () => {
@@ -298,4 +331,44 @@ test('the conductor imports records/ and never engine/ or server/', () => {
       assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../../records/src/'), `${s.file} imports ${spec}`)
     }
   }
+})
+
+// ---------- the command printed for a stopped run ----------
+
+const answer = (over: Partial<Extract<QueueItem, { kind: 'answer' }>>): Extract<QueueItem, { kind: 'answer' }> => ({ kind: 'answer', step: 'A', runId: 'en_x', asks: [], died: false, returned: false, how: 'capped', next: null, stopPoint: null, text: '', ...over })
+const WAVE = 'npm run engine -- wave ...'
+const C = 'npm run engine -- continue en_x'
+
+test('continueLines: a died run is cleared on the developer\'s word, then the wave command; never continued', () => {
+  const l = continueLines(answer({ died: true, how: 'died' }), WAVE)
+  assert.equal(l.length, 2)
+  assert.match(l[0] as string, /^npm run engine -- clear en_x --release .*developer's word/)
+  assert.equal(l[1], `then start it again: ${WAVE}`)
+  assert.ok(!l.join('\n').includes('continue'))
+})
+
+test('continueLines: capped gets --cap; the other ends that are not returned continue bare', () => {
+  assert.deepEqual(continueLines(answer({ how: 'capped' }), WAVE), [`${C} --cap <n>`])
+  for (const how of ['broke', 'interrupted', 'threw', 'unkept']) assert.deepEqual(continueLines(answer({ how }), WAVE), [C], how)
+})
+
+test('continueLines: returned stopped at a point an answer goes to takes --answer', () => {
+  assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'answer', stopPoint: 'reviewer' }), WAVE), [`${C} --answer <text>`])
+})
+
+test('continueLines: stopped at a fixer round, or at no point, takes its answer in --args, never --answer', () => {
+  for (const stopPoint of ['fixer-r2', null]) {
+    const l = continueLines(answer({ returned: true, how: 'stopped', next: 'answer', stopPoint }), WAVE)
+    assert.equal(l.length, 1)
+    assert.match(l[0] as string, new RegExp(`^${C} --args <file>`))
+    assert.ok(!l[0]?.includes('--answer'))
+  }
+})
+
+test('continueLines: next new-wave continues without --answer; next nothing is refused by continue, so the wave command again; rule and fresh-review continue bare', () => {
+  assert.deepEqual(continueLines(answer({ returned: true, how: 'parked', next: 'new-wave' }), WAVE), [C])
+  assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'new-wave', stopPoint: 'reviewer' }), WAVE), [C])
+  assert.deepEqual(continueLines(answer({ returned: true, how: 'parked', next: 'nothing' }), WAVE), [WAVE])
+  assert.deepEqual(continueLines(answer({ returned: true, how: 'parked', next: 'rule' }), WAVE), [C])
+  assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'fresh-review', stopPoint: 'minorsOnly' }), WAVE), [C])
 })

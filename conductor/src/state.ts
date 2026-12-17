@@ -15,13 +15,18 @@
 // PRECEDENCE for a wave or session step, first that applies wins:
 //   1. its PR list is not known                          -> not known
 //   2. a pull request on its branch merged into program.base (mergedInto) -> done, whatever the runs say
-//   3. the list is cut at its limit (truncated) and the branch has no pull request in it
+//   3. the list is cut at its limit (truncated) and the branch has no pull request in it, and the
+//      branch was not asked for by name (facts.ts completeBranches puts it in `complete`)
 //                                                        -> not known (a merged one may be cut away)
 //   4. the newest run's end, owner or outcome is not known, or the run list is not known
 //                                                        -> not known
 //   5. the newest run is live (not ended, owner alive)   -> running
 //   6. an open pull request into program.base            -> in review (the newest such one). A PR open
 //      into another branch is not this program's and is ignored.
+//      Runs that do not count, left out before "the newest" is taken: a run that ended at
+//      `precondition` never began (the engine refused its launch), so the step falls to the run before
+//      it, or to its needs. (A registered run whose folder and lock are both gone is left out by
+//      runs.ts.)
 //   7. the newest run ended without finishing            -> stopped. That is any `how` but "returned",
 //      and "returned" whose outcome is stopped or parked; asks are the run's questions. A run not ended
 //      whose owner is dead died: stopped too, with died true and no questions.
@@ -83,7 +88,10 @@ export type StepState =
   | (Base & { kind: 'waits'; blockers: Blocker[] })
   | (Base & { kind: 'ready'; owner: 'conductor' | 'developer' })
   | (Base & { kind: 'running'; runId: string })
-  | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean })
+  // how is the way it ended, or what it came to when it returned stopped or parked; returned is
+  // whether run_end's how was `returned`; next and stopPoint are the run's own (runs.ts): what a
+  // `continue` accepts depends on them.
+  | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null })
   | (Base & { kind: 'in review'; pr: PrRef })
   | (Base & { kind: 'not known'; because: string[]; holdsSlot: boolean })
 
@@ -97,7 +105,7 @@ export type QueueItem =
   // A ruling that steps are ready but for. One item per ruling, steps in the program's order.
   | { kind: 'ruling'; ruling: string; steps: string[]; text: string }
   // A stopped run: what it asks, and the run id for `continue <run id> --answer`.
-  | { kind: 'answer'; step: string; runId: string; asks: string[]; died: boolean; text: string }
+  | { kind: 'answer'; step: string; runId: string; asks: string[]; died: boolean; returned: boolean; how: string; next: string | null; stopPoint: string | null; text: string }
   // A finished run with no pull request: open one.
   | { kind: 'pull-request'; step: string; runId: string; text: string }
 
@@ -115,7 +123,7 @@ function mergeFact(step: Step | undefined, program: Program, facts: Facts): Know
   const prs = facts.prs.value.byBranch.get(step.branch)
   const merged = mergedInto(prs, program.base)
   if (merged !== undefined) return known(merged)
-  if ((prs === undefined || prs.length === 0) && facts.prs.value.truncated) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} is not in it, so whether it has a pull request is not known`)
+  if ((prs === undefined || prs.length === 0) && facts.prs.value.truncated && !facts.prs.value.complete.has(step.branch)) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} is not in it, so whether it has a pull request is not known`)
   return known(undefined)
 }
 
@@ -156,7 +164,7 @@ function holdOf(n: Need, program: Program, facts: Facts, byId: Map<string, Step>
 type Verdict =
   | { is: 'none' }
   | { is: 'running'; runId: string }
-  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean }
+  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null }
   | { is: 'finished'; runId: string }
   | { is: 'unknown'; why: string }
 
@@ -164,24 +172,29 @@ type Verdict =
 function verdictOf(runs: Known<Run[]> | undefined): Verdict {
   if (runs === undefined) return { is: 'none' }
   if (!runs.known) return { is: 'unknown', why: `its runs are not known: ${runs.why}` }
-  const run = runs.value[0]
+  // A run that ended at precondition never began: it does not count.
+  const run = runs.value.find((r) => !(r.ended.known && r.ended.value && r.how.known && r.how.value === 'precondition'))
   if (run === undefined) return { is: 'none' }
   const id = run.runId
   if (!run.ended.known) return { is: 'unknown', why: `run ${id}: whether it ended is not known: ${run.ended.why}` }
   if (!run.ended.value) {
     if (!run.ownerAlive.known) return { is: 'unknown', why: `run ${id}: whether its owner is alive is not known: ${run.ownerAlive.why}` }
     if (run.ownerAlive.value) return { is: 'running', runId: id }
-    return { is: 'stopped', runId: id, how: 'died', asks: [], died: true }
+    return { is: 'stopped', runId: id, how: 'died', asks: [], died: true, returned: false, next: null, stopPoint: null }
   }
   if (!run.how.known) return { is: 'unknown', why: `run ${id}: how it ended is not known: ${run.how.why}` }
   const how = run.how.value ?? 'ended'
-  if (how !== 'returned') return { is: 'stopped', runId: id, how, asks: run.asks.known ? run.asks.value : [], died: false }
+  if (!run.next.known) return { is: 'unknown', why: `run ${id}: what it said to do next is not known: ${run.next.why}` }
+  if (!run.stopPoint.known) return { is: 'unknown', why: `run ${id}: where it stopped is not known: ${run.stopPoint.why}` }
+  const next = run.next.value
+  const stopPoint = run.stopPoint.value
+  if (how !== 'returned') return { is: 'stopped', runId: id, how, asks: run.asks.known ? run.asks.value : [], died: false, returned: false, next, stopPoint }
   if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}` }
   const what = run.what.value
   if (what === 'complete') return { is: 'finished', runId: id }
   if (what === 'stopped' || what === 'parked') {
     if (!run.asks.known) return { is: 'unknown', why: `run ${id}: what it asks is not known: ${run.asks.why}` }
-    return { is: 'stopped', runId: id, how: what, asks: run.asks.value, died: false }
+    return { is: 'stopped', runId: id, how: what, asks: run.asks.value, died: false, returned: true, next, stopPoint }
   }
   return { is: 'unknown', why: what === null ? `run ${id} returned with no outcome, so whether it finished is not known` : `run ${id} came to "${what}", which this reader does not know` }
 }
@@ -210,7 +223,7 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
   if (open !== undefined) return { kind: 'in review', step: step.id, pr: ref(open), reason: `pull request #${open.number} is open: ${open.url}` }
   if (verdict.is === 'stopped') {
     const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
-    return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, reason }
+    return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, reason }
   }
   if (verdict.is === 'finished') {
     const text = `run ${verdict.runId} finished and branch ${step.branch ?? ''} has no open or merged pull request into ${program.base}: one is to be opened`
@@ -266,7 +279,7 @@ export function queue(states: StepState[], program: Program): QueueItem[] {
     else if (s.kind === 'ready' && s.owner === 'developer') items.push({ kind: 'you', step: s.step, text: `${label} is yours to do; then say it is done` })
     else if (s.kind === 'stopped') {
       const asks = s.asks.length > 0 ? `; it asks: ${s.asks.join(' | ')}` : ''
-      items.push({ kind: 'answer', step: s.step, runId: s.runId, asks: s.asks, died: s.died, text: `${s.step}: ${s.reason}${asks}` })
+      items.push({ kind: 'answer', step: s.step, runId: s.runId, asks: s.asks, died: s.died, returned: s.returned, how: s.how, next: s.next, stopPoint: s.stopPoint, text: `${s.step}: ${s.reason}${asks}` })
     } else if (s.kind === 'waits') {
       const pr = s.blockers.find((b) => b.on === 'pull-request')
       if (pr !== undefined && s.blockers.length === 1) items.push({ kind: 'pull-request', step: s.step, runId: pr.runId ?? '', text: `${s.step}: ${pr.text}` })

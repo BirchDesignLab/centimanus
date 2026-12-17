@@ -84,6 +84,9 @@ export type PullRequests = {
   // The list came back at the limit, so there may be more than it holds: a branch with no pull
   // request in it is then not known to have none.
   truncated: boolean
+  // Branches whose pull requests were asked for by name (completeBranches below): what the list
+  // holds for them is all there is, so a truncated list does not make them not known.
+  complete: Set<string>
 }
 
 // Runs `gh` with these arguments in this folder. The only process the conductor starts. Never
@@ -115,18 +118,8 @@ function pullRequestOf(v: unknown): PullRequest | null {
   return { number: o.number as number, state: o.state as PullRequest['state'], headRefName: o.headRefName, baseRefName: o.baseRefName, mergedAt: o.mergedAt, url: o.url }
 }
 
-/**
- * The repository's pull requests by branch, from one `gh pr list` call in `repo`. Exactly one call.
- * A runner that fails or throws, output that is empty, is not JSON, or is not a list of pull requests
- * of the shape asked for (any one wrong: the list is not trusted by halves) is not known.
- */
-export function pullRequests(repo: string, run: Runner): Known<PullRequests> {
-  let got: ReturnType<Runner>
-  try {
-    got = run(['pr', 'list', '--state', 'all', '--limit', String(PR_LIMIT), '--json', PR_FIELDS], repo)
-  } catch (e) {
-    return notKnown(`gh could not be run: ${message(e)}`)
-  }
+// What one `gh pr list` call printed, read as a list of pull requests of the shape asked for.
+function parseList(got: ReturnType<Runner>): Known<PullRequest[]> {
   if (!got.ok) return notKnown(got.why)
   if (got.out.trim() === '') return notKnown('gh printed nothing')
   let raw: unknown
@@ -142,10 +135,53 @@ export function pullRequests(repo: string, run: Runner): Known<PullRequests> {
     if (!pr) return notKnown('gh printed a pull request that is not of the shape asked for')
     prs.push(pr)
   }
-  prs.sort((a, b) => b.number - a.number)
+  return known(prs)
+}
+
+function call(run: Runner, args: string[], repo: string): ReturnType<Runner> {
+  try {
+    return run(args, repo)
+  } catch (e) {
+    return { ok: false, why: `gh could not be run: ${message(e)}` }
+  }
+}
+
+const byBranchOf = (prs: PullRequest[]): Map<string, PullRequest[]> => {
   const byBranch = new Map<string, PullRequest[]>()
-  for (const pr of prs) byBranch.set(pr.headRefName, [...(byBranch.get(pr.headRefName) ?? []), pr])
-  return known({ byBranch, truncated: raw.length >= PR_LIMIT })
+  for (const pr of [...prs].sort((a, b) => b.number - a.number)) byBranch.set(pr.headRefName, [...(byBranch.get(pr.headRefName) ?? []), pr])
+  return byBranch
+}
+
+/**
+ * The repository's pull requests by branch, from one `gh pr list` call in `repo`. Exactly one call.
+ * A runner that fails or throws, output that is empty, is not JSON, or is not a list of pull requests
+ * of the shape asked for (any one wrong: the list is not trusted by halves) is not known.
+ */
+export function pullRequests(repo: string, run: Runner): Known<PullRequests> {
+  const got = parseList(call(run, ['pr', 'list', '--state', 'all', '--limit', String(PR_LIMIT), '--json', PR_FIELDS], repo))
+  if (!got.known) return got
+  return known({ byBranch: byBranchOf(got.value), truncated: got.value.length >= PR_LIMIT, complete: new Set() })
+}
+
+/**
+ * For a list cut at its limit: one `gh pr list --state all --head <branch>` call for each of these
+ * branches that has no pull request in the list, merged in and marked complete. A branch whose call
+ * fails stays as it was (not known to have none). A list that is not cut, or not known, is returned
+ * as it is, and no call is made.
+ */
+export function completeBranches(repo: string, prs: Known<PullRequests>, branches: string[], run: Runner): Known<PullRequests> {
+  if (!prs.known || !prs.value.truncated) return prs
+  const byBranch = new Map(prs.value.byBranch)
+  const complete = new Set(prs.value.complete)
+  for (const branch of new Set(branches)) {
+    if ((byBranch.get(branch)?.length ?? 0) > 0 || complete.has(branch)) continue
+    const got = parseList(call(run, ['pr', 'list', '--state', 'all', '--head', branch, '--json', PR_FIELDS], repo))
+    if (!got.known) continue
+    const mine = got.value.filter((p) => p.headRefName === branch)
+    if (mine.length > 0) byBranch.set(branch, byBranchOf(mine).get(branch) ?? [])
+    complete.add(branch)
+  }
+  return known({ byBranch, truncated: true, complete })
 }
 
 /** The newest pull request in the list that is merged into `base`, or undefined. A closed pull request, or one merged elsewhere, is not it. */

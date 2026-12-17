@@ -32,7 +32,7 @@ import { COSTS } from './costs.ts'
 import type { Costs } from './costs.ts'
 import { forecast } from './forecast.ts'
 import type { Forecast, Ranged } from './forecast.ts'
-import { DONE_KIND, RULING_KIND, doneName, ghRunner, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
+import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
 import type { Runner } from './facts.ts'
 import { known } from './known.ts'
 import { order, parseProgram } from './program.ts'
@@ -40,7 +40,7 @@ import type { Problem, Program, Step } from './program.ts'
 import { processAlive, runsFor } from './runs.ts'
 import type { Run } from './runs.ts'
 import { mayStart, queue, stateOf } from './state.ts'
-import type { Facts, StepState } from './state.ts'
+import type { Facts, QueueItem, StepState } from './state.ts'
 import type { Known } from './known.ts'
 
 export const PROGRAM_KIND = 'program'
@@ -80,13 +80,21 @@ const quote = (s: string): string => (/^<[^<>]*>$/.test(s) ? s : s === '' || /[\
 
 const line = (args: string[]): string => args.map(quote).join(' ')
 
+// The plan as the engine's wave command will find it: it resolves --plan against the folder it is run
+// in (path.resolve in engine/src/wave.ts), which is not the repository's, so a relative plan is
+// printed resolved against the program's repo. Slashes forward, as stepFolder.
+const planPath = (program: Pick<Program, 'repo' | 'plan'>): string => {
+  if (program.plan === undefined) return '<plan.md>'
+  return path.isAbsolute(program.plan) ? program.plan : path.resolve(program.repo, program.plan).replace(/\\/g, '/')
+}
+
 /**
  * The exact `engine wave` command for a wave step: only flags the engine's wave command takes
  * (--plan --task --repo --cap, --commit, --then; --builds goes through to the run, which takes it).
  * --kit, --retries, --name, --budget and --carries are not named by a step and are not printed.
  */
 export function waveCommand(step: Step, program: Program): string {
-  const a = ['npm', 'run', 'engine', '--', 'wave', '--plan', program.plan ?? '<plan.md>', '--task', step.tasks ?? '<tasks>', '--repo', stepFolder(step, program), '--cap', String(step.cap ?? '<n>')]
+  const a = ['npm', 'run', 'engine', '--', 'wave', '--plan', planPath(program), '--task', step.tasks ?? '<tasks>', '--repo', stepFolder(step, program), '--cap', String(step.cap ?? '<n>')]
   if (step.builds !== undefined) a.push('--builds', step.builds)
   if (step.commit !== undefined) a.push('--commit', step.commit)
   if (step.then !== undefined) a.push('--then', step.then)
@@ -111,6 +119,36 @@ export function sessionCommand(step: Step, program: Program): string {
 // The command for a step that may start, whichever its kind.
 export const commandFor = (step: Step, program: Program): string => (step.kind === 'session' ? sessionCommand(step, program) : waveCommand(step, program))
 
+/**
+ * What to run for a stopped run, mirroring what the engine accepts (planOf and readPrior in
+ * engine/src/continue.ts, read 12-16-26), with no --args and no --answer given:
+ *   no run_end (died): readPrior refuses it ("it is running, or it died"); `clear` then gives the
+ *     checkout back, which is the developer's word only, and the wave command starts the work again.
+ *   returned, next nothing (planOf: "is complete"): refused; the wave command again.
+ *   next new-wave: accepted without --answer (planOf: a new wave of the tasks not done); with
+ *     --answer it is refused ("that is ruled on, not answered").
+ *   returned, next answer: bare continue is refused ("waits for an answer") unless a call failed,
+ *     which is not known here; --answer is accepted when the outcome is stopped with a stop point
+ *     that is not a fixer round (/^fixer-r/); otherwise the answer goes in the args: --args <file>.
+ *   any other end (capped, broke, interrupted, unkept, threw, returned with next rule or
+ *     fresh-review): accepted bare, replaying the calls it made; a capped run gets --cap <n>.
+ * A run that ended at precondition never gets here (state.ts leaves it out).
+ */
+export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave: string): string[] {
+  const id = item.runId
+  const cont = `npm run engine -- continue ${id}`
+  if (item.died) return [`npm run engine -- clear ${id} --release   (gives the checkout back: on the developer's word only)`, `then start it again: ${wave}`]
+  if (item.returned && item.next === 'nothing') return [wave]
+  if (item.next === 'new-wave') return [cont]
+  if (item.returned && item.next === 'answer') {
+    const at = item.how === 'stopped' ? item.stopPoint : null
+    if (at !== null && !/^fixer-r/.test(at)) return [`${cont} --answer <text>`]
+    return [`${cont} --args <file>   (the answer goes in that file${at === null ? '' : `: stopped at ${at}`})`]
+  }
+  if (item.how === 'capped') return [`${cont} --cap <n>`]
+  return [cont]
+}
+
 // ---------- the facts ----------
 
 // What the commands are given from outside: nothing here reads the machine by itself.
@@ -124,11 +162,17 @@ export type Env = {
   exists: (folder: string) => boolean
 }
 
-/** Gathers the facts of one program: one `gh` call, the rulings and dones, the runs in each step's folder. */
+/**
+ * Gathers the facts of one program: one `gh` call (and, when its list is cut at the limit, one more for
+ * each wave or session branch the list has no pull request for), the rulings and dones, the runs in
+ * each step's folder.
+ */
 export function gather(program: Program, project: string, db: Known<DatabaseSync>, env: Pick<Env, 'data' | 'gh' | 'alive'>): Facts {
   const runs = new Map<string, Known<Run[]>>()
   for (const s of program.steps) if (s.kind !== 'you') runs.set(s.id, runsFor(stepFolder(s, program), { data: env.data, isAlive: env.alive }))
-  return { prs: pullRequests(program.repo, env.gh), rulings: rulings(db, project), done: saidDone(db, project, program), runs }
+  const branches = program.steps.flatMap((s) => (s.kind !== 'you' && s.branch !== undefined ? [s.branch] : []))
+  const prs = completeBranches(program.repo, pullRequests(program.repo, env.gh), branches, env.gh)
+  return { prs, rulings: rulings(db, project), done: saidDone(db, project, program), runs }
 }
 
 // ---------- the records ----------
@@ -271,8 +315,8 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   for (const item of waiting) {
     out.push(`  - ${item.text}`)
     if (item.kind === 'answer') {
-      if (item.died) out.push(`      npm run engine -- clear ${item.runId}`)
-      out.push(`      npm run engine -- continue ${item.runId}${item.died ? '' : ' --answer <text>'}`)
+      const step = program.steps.find((x) => x.id === item.step)
+      for (const l of continueLines(item, step === undefined ? '<the wave command>' : commandFor(step, program))) out.push(`      ${l}`)
     }
     if (item.kind === 'you') out.push(`      npm run conduct -- done ${program.name} ${item.step}`)
     if (item.kind === 'ruling') out.push(`      npm run conduct -- rule ${program.name} ${quote(item.ruling)} --text <words>`)
