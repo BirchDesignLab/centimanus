@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { run } from '../src/runtime.ts'
 import { claudeArgs, claudeResult, claudeSeat } from '../src/seats/claude.ts'
 import { codexArgs, codexResult, codexSeat, dropNulls, strictify } from '../src/seats/codex.ts'
-import { runProcess, seatEnv, which } from '../src/seats/proc.ts'
+import { makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
 import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 
@@ -360,6 +361,55 @@ test('past its time and then ended as well: the process is ended once', async ()
     await Promise.race([pipesClosed, new Promise<never>((_, no) => (t = setTimeout(() => no(new Error(`process ${pid}'s pipes did not close`)), 10_000)))])
     clearTimeout(t)
   }
+})
+
+function fakeHelper() {
+  return Object.assign(new EventEmitter(), { kill: mock.fn(() => true), unref: mock.fn() })
+}
+
+test('engine exit ends every open taskkill helper even if one kill throws', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const engine = new EventEmitter()
+  const first = fakeHelper()
+  const closed = fakeHelper()
+  const last = fakeHelper()
+  const helpers = [first, closed, last]
+  const taskkill = makeTaskkill(() => helpers.shift()!, end => engine.on('exit', end))
+  taskkill(101)
+  taskkill(102)
+  taskkill(103)
+  assert.equal(engine.listenerCount('exit'), 1)
+  closed.emit('close', 0)
+  first.kill.mock.mockImplementation(() => { throw new Error('already gone') })
+  assert.equal(last.unref.mock.callCount(), 1)
+  assert.equal(last.kill.mock.callCount(), 0)
+  engine.emit('exit')
+  assert.equal(first.kill.mock.callCount(), 1)
+  assert.equal(closed.kill.mock.callCount(), 0)
+  assert.equal(last.kill.mock.callCount(), 1)
+})
+
+test('engine exit with no taskkill helpers does nothing', () => {
+  const engine = new EventEmitter()
+  const start = mock.fn(fakeHelper)
+  makeTaskkill(start, end => engine.on('exit', end))
+  engine.emit('exit')
+  assert.equal(start.mock.callCount(), 0)
+})
+
+test('a taskkill helper still has ten seconds while the engine lives', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const helper = fakeHelper()
+  const closed = fakeHelper()
+  const taskkill = makeTaskkill(pid => pid === 101 ? helper : closed, () => {})
+  taskkill(101)
+  taskkill(102)
+  closed.emit('close', 1)
+  t.mock.timers.tick(9_999)
+  assert.equal(helper.kill.mock.callCount(), 0)
+  t.mock.timers.tick(1)
+  assert.equal(helper.kill.mock.callCount(), 1)
+  assert.equal(closed.kill.mock.callCount(), 0)
 })
 
 test('a timed-out check still ends its own child when taskkill cannot start', { skip: process.platform !== 'win32' }, async () => {
