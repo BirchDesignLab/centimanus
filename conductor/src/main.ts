@@ -4,6 +4,7 @@
 //   check <file>                         every problem (exit 2), or the order and the longest chain
 //   put <file>                           check, then write the program to records over its current version
 //   status <name> [--project <p>]        each step's state, what waits on the developer, what may start
+//   dry <name> [--project <p>]           what is left, rough: calls, minutes, window points, sittings, earliest finish
 //   done <name> <step> [--text <note>]   the developer says a you step is done
 //   rule <name> <ruling> --text <words>  the developer makes a ruling
 //
@@ -27,6 +28,10 @@ import type { Parsed } from '../../records/src/main.ts'
 import { get, list, put } from '../../records/src/records.ts'
 import type { Meta, Row } from '../../records/src/records.ts'
 import { branchOf, dataDir, projectOf, recordsFile } from '../../records/src/where.ts'
+import { COSTS } from './costs.ts'
+import type { Costs } from './costs.ts'
+import { forecast } from './forecast.ts'
+import type { Forecast, Ranged } from './forecast.ts'
 import { DONE_KIND, RULING_KIND, doneName, ghRunner, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
 import type { Runner } from './facts.ts'
 import { known } from './known.ts'
@@ -45,10 +50,12 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
   check <file>
   put <file>
   status <name> [--project <p>]
+  dry <name> [--project <p>]
   done <name> <step> [--text <note>]
   rule <name> <ruling> --text <words>
 
-put, status, done and rule keep and read the program in the records file (--db <file>, or the
+dry is a rough figure from few runs, every figure with its source; it pays for nothing.
+put, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
 machine's). A program is found by its name; --project <p> says which when two projects have one.
 done and rule take --who <text>, kept with the record as the records' own writes keep it.`
 
@@ -283,17 +290,66 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   return `${out.join('\n')}\n`
 }
 
-function status(io: Io, p: Parsed, name: string): number {
+// A program found by name and its steps' states, gathered once: what status and dry both print from.
+function statesOf(io: Io, p: Parsed, name: string): { program: Program; states: StepState[] } {
   const db = openRecords(io.env.records)
   const dbv = ok(db)
   try {
     const { project, program } = findProgram(dbv, name, p.value.project)
-    const states = stateOf(program, gather(program, project, db, io.env))
-    io.out(statusText(program, states, io.env))
-    return 0
+    return { program, states: stateOf(program, gather(program, project, db, io.env)) }
   } finally {
     dbv.close()
   }
+}
+
+function status(io: Io, p: Parsed, name: string): number {
+  const { program, states } = statesOf(io, p, name)
+  io.out(statusText(program, states, io.env))
+  return 0
+}
+
+const mins = (n: number): string => (n < 90 ? `${Math.round(n)} min` : `${(n / 60).toFixed(1)} h`)
+const span = (r: Ranged, unit: (n: number) => string = String): string => (r.lo === r.hi ? unit(r.lo) : `${unit(r.lo)} to ${unit(r.hi)}`)
+const paren = (xs: string[]): string => (xs.length === 0 ? '' : ` (${xs.join(', ')})`)
+
+/** The forecast as text: every figure on a line with its source; nothing is printed without one. */
+export function dryText(program: Program, f: Forecast): string {
+  const out: string[] = [`${program.name}  ${program.repo}  base ${program.base}`, '']
+  if (f.empty) {
+    out.push('Nothing is left: every step is done, so there is nothing to forecast.')
+    return `${out.join('\n')}\n`
+  }
+  out.push(`Left: ${f.remaining.join(', ')}`, '')
+  out.push('Work')
+  out.push(`  calls    ${f.calls === null ? 'no figure' : span(f.calls)}${f.calls === null ? '' : `\n      source: ${f.calls.source}`}`)
+  out.push(`  minutes  ${f.minutes === null ? 'no figure' : span(f.minutes, mins)}${f.minutes === null ? '' : `\n      source: ${f.minutes.source}`}`)
+  if (f.noFigure.length > 0) out.push(`  no figure for: ${f.noFigure.join(', ')} (a session step has no figure yet, so it adds nothing above)`)
+  out.push('', 'Five-hour window points, by vendor')
+  if (f.windows.length === 0) out.push('  none: no wave or session step has work left')
+  for (const w of f.windows) {
+    if (w.points === null) out.push(`  ${w.vendor}: no figure${w.vendor === 'not said' ? ' (the step names no vendor in builds or on)' : ''}${paren(w.steps)}`)
+    else out.push(`  ${w.vendor}: ${span(w.points)} points${paren(w.steps)}\n      source: ${w.points.source}`)
+    if (w.perCallHigh !== null) out.push(`      one call has moved it ${w.perCallHigh.points} points; that is not in the range`)
+  }
+  const s = f.sittings
+  out.push('', `Sittings for you: ${s.total}`)
+  out.push(`  merges ${s.merges.length}${paren(s.merges)}; your steps ${s.you.length}${paren(s.you)}; rulings ${s.rulings.length}${paren(s.rulings)}; answers ${s.answers.length}${paren(s.answers)}`)
+  out.push(`      source: ${s.source}`)
+  out.push('', 'Earliest finish')
+  if (f.finish === null) out.push('  no figure')
+  else {
+    out.push(`  ${span(f.finish, mins)}${f.finish.atLeast ? ' at least (a step in the chain has no figure)' : ''}, if each merge takes ${mins(f.finish.mergeWait)}`)
+    out.push(`      chain: ${f.finish.chain.join(' -> ')}`)
+    out.push(`      source: ${f.finish.source}`)
+  }
+  out.push('', 'This is a rough figure from few runs: no real wave run folder was left to measure, and every figure above is as good as its source.')
+  return `${out.join('\n')}\n`
+}
+
+function dry(io: Io, p: Parsed, name: string, costs: Costs = COSTS): number {
+  const { program, states } = statesOf(io, p, name)
+  io.out(dryText(program, forecast(program, states, costs)))
+  return 0
 }
 
 function done(io: Io, p: Parsed, name: string, stepId: string): number {
@@ -362,6 +418,9 @@ export function run(argv: string[], io: Io): number {
       case 'status':
         arity(1, '<name> [--project <p>]')
         return status(here, p, a)
+      case 'dry':
+        arity(1, '<name> [--project <p>]')
+        return dry(here, p, a)
       case 'done':
         arity(2, '<name> <step> [--text <note>]')
         return done(here, p, a, b)
@@ -369,7 +428,7 @@ export function run(argv: string[], io: Io): number {
         arity(2, '<name> <ruling> --text <words>')
         return rule(here, p, a, b)
     }
-    return refuse(`unknown command ${p.command}. Commands: check, put, status, done, rule`)
+    return refuse(`unknown command ${p.command}. Commands: check, put, status, dry, done, rule`)
   } catch (e) {
     if (e instanceof Usage) {
       io.err(`${e.message}\n`)

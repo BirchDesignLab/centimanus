@@ -57,6 +57,7 @@ One SQLite file for the whole machine (`data/records.db`, or `ONETOOL_RECORDS`) 
 ```
 npm run conduct -- check|put <program.json>      # a build's steps and what each needs, checked, then kept in the records
 npm run conduct -- status <name>                 # where each step stands, what waits on you, the engine commands that may start; starts nothing
+npm run conduct -- dry <name>                    # what is left in calls, minutes, window points and your sittings, a rough figure with its source beside each; pays for nothing
 npm run conduct -- done <name> <step> | rule <name> <ruling> --text <words>   # your word, kept in the records
 ```
 

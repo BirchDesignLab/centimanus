@@ -234,6 +234,37 @@ test('rule: writes a ruling that unlocks a step needing it; a second rule on the
   db.close()
 })
 
+test('dry: prints calls, minutes, window points, sittings and earliest finish, each with its source, and says it is rough', () => {
+  const w = world(gh([merged(3, 'sweep-a')]))
+  w.write(program(w.root))
+  w.put()
+  const d = w.cli(['dry', 'sweep'])
+  assert.equal(d.code, 0, d.err)
+  assert.match(d.out, /Left: drill, SW-B, key/)
+  // SW-B is one task and names no vendor; the session has no figure.
+  assert.match(d.out, /calls\s+5 to 10\n\s+source: queryModule recorded waves/)
+  assert.match(d.out, /not said: no figure \(the step names no vendor in builds or on\) \(SW-B, key\)/)
+  assert.match(d.out, /Sittings for you: 4\n.*merges 2 \(SW-B, key\); your steps 1 \(drill\); rulings 1 \(D-7\); answers 0/)
+  assert.match(d.out, /chain: drill -> SW-B/)
+  assert.match(d.out, /source: .*merge-waits probe 12-14-26/)
+  assert.match(d.out, /rough figure from few runs/)
+  // Every figure line is followed by its source.
+  for (const head of ['calls', 'minutes']) assert.match(d.out, new RegExp(`  ${head} .*\\n\\s+source: \\S`))
+})
+
+test('dry: a program with every step done says nothing is left; an unknown program is refused', () => {
+  const w = world(gh([merged(3, 'sweep-a'), merged(4, 'sweep-b'), merged(5, 'live-key')]))
+  w.write(program(w.root, { steps: [{ id: 'SW-A', kind: 'wave', tasks: 'SW1', branch: 'sweep-a', cap: 5, needs: [] }] }))
+  w.put()
+  const d = w.cli(['dry', 'sweep'])
+  assert.equal(d.code, 0)
+  assert.match(d.out, /Nothing is left/)
+  assert.doesNotMatch(d.out, /source:/)
+  const none = w.cli(['dry', 'nope'])
+  assert.equal(none.code, 2)
+  assert.match(none.err, /no program nope/)
+})
+
 test('usage: no command, an unknown command and a wrong option are exit 2; --help is not; a read makes no file', () => {
   const w = world()
   assert.equal(w.cli([]).code, 2)
@@ -261,7 +292,7 @@ test('only facts.ts starts a process, and it starts gh alone', () => {
 test('the conductor imports records/ and never engine/ or server/', () => {
   for (const s of sources()) {
     const imports = [...code(s.text).matchAll(/^\s*(?:import|export)\b[^'"\n]*from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1] as string)
-    assert.ok(imports.length > 0 || s.file === 'known.ts' || s.file === 'program.ts', `${s.file} has imports`)
+    assert.ok(imports.length > 0 || s.file === 'known.ts' || s.file === 'costs.ts' || s.file === 'program.ts', `${s.file} has imports`)
     for (const spec of imports) {
       assert.ok(!/(^|\/)(engine|server)(\/|$)/.test(spec), `${s.file} imports ${spec}`)
       assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../../records/src/'), `${s.file} imports ${spec}`)
