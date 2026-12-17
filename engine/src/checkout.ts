@@ -33,15 +33,24 @@ export type Marker = { runId: string; pid: number; startedAt: string; repo: stri
 export const TOUCH_MS = 10_000
 export const MARKER_FILE = 'onetool-checkout.json'
 
-// How long one asking the owner who it is waits for its answer. A test may shorten it.
+// One deadline for connecting and reading the answer. A test may shorten it.
 export const pipeTiming = { answerMs: 1000 }
 
-// A path as one string however it is spelled: where it lands on disk (through links, and on
-// Windows with short (8.3) names given in full, as git gives them), without regard to case.
-const same = (p: string) => landing(p).replace(/\\/g, '/').toLowerCase()
-// The checkout's name in the lock file's name and in the pipe's: one hash of its folder, so a
-// short and a long spelling of one checkout name one pipe and one lock file.
-const keyOf = (repo: string): string => createHash('sha256').update(same(repo)).digest('hex').slice(0, 20)
+// A mapped drive and a network path can name the same folder. Use the disk's identity for it,
+// keeping all the bits of the file ID. Where there is no ID, keep the exact case and separators
+// of the resolved path. On Unix even a backslash can be part of a folder name.
+function worktreeId(repo: string): string {
+  const resolved = landing(repo)
+  try {
+    const { dev, ino } = fs.statSync(resolved, { bigint: true })
+    if (ino !== 0n) return `${dev}:${ino}`
+  } catch {
+    // The disk could not give an ID. Use the same fallback as other landings.
+  }
+  return resolved
+}
+
+const keyOf = (repo: string): string => createHash('sha256').update(worktreeId(repo)).digest('hex').slice(0, 20)
 
 export const lockFile = (data: string, repo: string): string => path.join(locksDir(data), `${keyOf(repo)}.json`)
 
@@ -135,19 +144,38 @@ function ask(pipe: string): Promise<Answer | null> {
   return new Promise((done) => {
     let text = ''
     let over = false
-    const c = net.connect(pipe)
+    let c: net.Socket | undefined
     const finish = (v: Answer | null): void => {
       if (over) return
       over = true
       clearTimeout(t)
-      c.destroy()
+      c?.destroy()
       done(v)
     }
     const t = setTimeout(() => finish('silent'), pipeTiming.answerMs)
+    const failed = (e: NodeJS.ErrnoException) => finish(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? null : 'silent')
+    if (process.platform === 'win32') {
+      // On a busy Windows pipe net.connect can keep the process alive for 30 seconds even
+      // after destroy(). Try the local pipe once without waiting for a free instance.
+      let fd: number
+      try {
+        fd = fs.openSync(pipe, 'r+')
+      } catch (e) {
+        return failed(e as NodeJS.ErrnoException)
+      }
+      try {
+        c = new net.Socket({ fd, readable: true, writable: true })
+      } catch {
+        fs.closeSync(fd)
+        return finish('silent')
+      }
+    } else {
+      c = net.connect(pipe)
+    }
     c.setEncoding('utf8')
     c.on('data', (d: string) => (text += d))
     c.once('end', () => finish(text ? parseLock(text) : 'silent'))
-    c.once('error', (e: NodeJS.ErrnoException) => finish(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? null : 'silent'))
+    c.once('error', failed)
   })
 }
 
@@ -208,7 +236,7 @@ function recordsAt(data: string, repo: string, marker: string): Records {
   const file = lockFile(data, repo)
   const m: Rec<Marker> = { file: marker, seen: look(marker, parseMarker) }
   const named = m.seen.is === 'found' ? m.seen.v.lockFile : null
-  const away = named && same(named) !== same(file) ? { file: named, seen: look(named, parseLock) } : null
+  const away = named && landing(named) !== landing(file) ? { file: named, seen: look(named, parseLock) } : null
   return { repo, key: keyOf(repo), lock: { file, seen: look(file, parseLock) }, marker: m, away }
 }
 
