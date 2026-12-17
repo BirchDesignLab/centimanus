@@ -233,7 +233,8 @@ These are plans. None has a date.
 - Local open-source model seats, so a run can use a model on this machine. <!-- TODO -->
 - Nested waves: a wave whose tasks are themselves waves. <!-- TODO -->
 - Messages between sessions, so a running session can be told something by another. <!-- TODO -->
-- A sign-in check before paid calls, so a seat that is signed out is found before it is reserved. <!-- TODO -->
+- One data folder for every engine on the machine, so a run in a worktree sees the limits set in the main checkout and the calls other runs have out (#64). <!-- TODO -->
+- The per-call reserve as a `room --set` setting, like the limits (#66). <!-- TODO -->
 - Holding queued work until a window resets, so a run waits across a reset instead of ending to be continued. <!-- TODO -->
 
 ## Code map
