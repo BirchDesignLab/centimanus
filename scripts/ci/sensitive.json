@@ -19,7 +19,7 @@
       "id": "S3",
       "title": "The hook address and the server's loop",
       "why": "Hooks are installed at user scope: a slow or hung inbox delays every hook in every session on the machine, and a bad settings write breaks every session.",
-      "files": ["server/src/http.ts", "server/src/store.ts", "server/src/engine-runs.ts", "server/src/tail.ts", "server/src/desktop.ts", "server/src/codex-lanes.ts", "server/src/codex.ts", "server/src/main.ts", "scripts/hooks.mjs"],
+      "files": ["server/src/http.ts", "server/src/store.ts", "server/src/engine-runs.ts", "server/src/tail.ts", "server/src/desktop.ts", "server/src/codex-lanes.ts", "server/src/codex.ts", "server/src/room.ts", "server/src/main.ts", "scripts/hooks.mjs"],
       "proofs": ["server/test/http.test.ts", "server/test/http-engine.test.ts", "server/test/tail.test.ts", "server/test/desktop.test.ts", "server/test/codex.test.ts", "server/test/gather.test.ts"]
     },
     {

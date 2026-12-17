@@ -9,6 +9,8 @@ import { DesktopIndex } from '../src/desktop.ts'
 import { READ_NOTICE_MS, createApp } from '../src/http.ts'
 import type { App } from '../src/http.ts'
 import { createReads } from '../src/reads.ts'
+import { createRoom, engineRoom, ROOM_CACHE_MS, ROOM_UNKNOWN_MS } from '../src/room.ts'
+import type { RoomRun, RoomRunner } from '../src/room.ts'
 import type { Reads } from '../src/reads.ts'
 import { Store } from '../src/store.ts'
 import type { Detail, Digest, Inbox, RunSummary, ServedRun } from '../src/types.ts'
@@ -583,4 +585,185 @@ test('/api/health names the data folder in use and why, and null when it is not 
     await own.close()
     q.close()
   }
+})
+
+// ---------- the room ----------
+// The engine is never run here: a stub stands where the child process would be, and records what it was given.
+const ROOM_JSON = JSON.stringify({ at: 1, vendors: { claude: { name: 'Claude' }, codex: { name: 'Codex' } }, problems: [], dataFolder: { dir: 'd', why: 'ONETOOL_DATA' }, limitsFile: { path: 'f', exists: false } })
+
+async function inRoomApp(run: RoomRunner, fn: (c: { get: (p: string) => Promise<Reply>; post: (p: string, body: unknown, headers?: Record<string, string>) => Promise<Reply>; request: typeof request; tick: (ms: number) => void; port: number }) => Promise<void>): Promise<void> {
+  let at = 5_000_000
+  const roomApp = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => at, reads, room: createRoom({ run, now: () => at }) })
+  await new Promise<void>((resolve) => roomApp.server.listen(0, '127.0.0.1', resolve))
+  const p = (roomApp.server.address() as AddressInfo).port
+  try {
+    await fn({
+      port: p,
+      tick: (ms) => { at += ms },
+      request: (m, u, o = {}) => request(m, u, { ...o, port: p }),
+      get: (u) => request('GET', u, { port: p }),
+      post: (u, body, headers = {}) => request('POST', u, { port: p, body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } }),
+    })
+  } finally {
+    await roomApp.close()
+  }
+}
+
+test('GET /api/room: the engine is asked for --json, and the answer is kept for a short while', async () => {
+  const given: string[][] = []
+  await inRoomApp(async (args) => { given.push(args); return { ok: true, stdout: ROOM_JSON } }, async (c) => {
+    const first = await c.get('/api/room')
+    assert.equal(first.status, 200)
+    assert.equal(JSON.parse(first.text).known, true)
+    assert.equal(JSON.parse(first.text).room.vendors.codex.name, 'Codex')
+    await c.get('/api/room')
+    await Promise.all([c.get('/api/room'), c.get('/api/room')])
+    assert.deepEqual(given, [['--json']], 'one child however often the page asks')
+    c.tick(ROOM_CACHE_MS - 1)
+    await c.get('/api/room')
+    assert.equal(given.length, 1)
+    c.tick(2)
+    await c.get('/api/room')
+    assert.equal(given.length, 2, 'asked again once the answer is old')
+  })
+})
+
+test('GET /api/room: at the same moment, one child is started and every asker gets its answer', async () => {
+  let started = 0
+  let release: () => void = () => {}
+  const gate = new Promise<void>((r) => { release = r })
+  await inRoomApp(async () => { started += 1; await gate; return { ok: true, stdout: ROOM_JSON } }, async (c) => {
+    const asks = [c.get('/api/room'), c.get('/api/room'), c.get('/api/room')]
+    await new Promise((r) => setTimeout(r, 50))
+    release()
+    const replies = await Promise.all(asks)
+    assert.deepEqual(replies.map((r) => JSON.parse(r.text).known), [true, true, true])
+    assert.equal(started, 1)
+  })
+})
+
+test('GET /api/room: an engine that times out, fails or answers nonsense is "not known", a 200 the page can read, kept only briefly', async () => {
+  const answers: RoomRun[] = [
+    { ok: false, error: 'private stderr text', timedOut: true },
+    { ok: false, error: 'private stderr text', timedOut: false },
+    { ok: true, stdout: 'not json' },
+    { ok: true, stdout: '{"vendors":{}}' },
+    { ok: true, stdout: ROOM_JSON },
+  ]
+  let n = 0
+  await inRoomApp(async () => answers[n++] as RoomRun, async (c) => {
+    const seen: unknown[] = []
+    for (let i = 0; i < 4; i++) {
+      const r = await c.get('/api/room')
+      assert.equal(r.status, 200)
+      assert.doesNotMatch(r.text, /private stderr text/, 'what the engine wrote to stderr is not passed on')
+      seen.push(JSON.parse(r.text))
+      c.tick(ROOM_UNKNOWN_MS + 1)
+    }
+    assert.deepEqual(seen, [
+      { known: false, reason: 'the engine did not answer in time' },
+      { known: false, reason: 'the engine could not say' },
+      { known: false, reason: "the engine's answer could not be read" },
+      { known: false, reason: "the engine's answer could not be read" },
+    ])
+    assert.equal(JSON.parse((await c.get('/api/room')).text).known, true, 'it is asked again, and a good answer shows')
+  })
+})
+
+test('GET /api/room: a runner that throws is "not known", not a 500', async () => {
+  await inRoomApp(async () => { throw new Error('spawn failed') }, async (c) => {
+    const r = await c.get('/api/room')
+    assert.equal(r.status, 200)
+    assert.equal(JSON.parse(r.text).known, false)
+  })
+})
+
+test('POST /api/room/set: the spec the child is given is built from the checked parts, and the cache is dropped', async () => {
+  const given: string[][] = []
+  await inRoomApp(async (args) => { given.push(args); return args[0] === '--set' ? { ok: true, stdout: 'Claude limits: five-hour 90 (default), weekly 95 (limits.json)\nwritten to f\n' } : { ok: true, stdout: ROOM_JSON } }, async (c) => {
+    await c.get('/api/room')
+    const done = await c.post('/api/room/set', { vendor: 'claude', key: 'weekly', value: 95 })
+    assert.equal(done.status, 200)
+    assert.deepEqual(JSON.parse(done.text), { ok: true, line: 'Claude limits: five-hour 90 (default), weekly 95 (limits.json)' })
+    assert.deepEqual(given[1], ['--set', 'claude.weekly=95'])
+    await c.get('/api/room')
+    assert.deepEqual(given.map((g) => g[0]), ['--json', '--set', '--json'], 'the next read starts a new child')
+    assert.equal(JSON.parse((await c.post('/api/room/set', { vendor: 'codex', key: 'weekly-reserve', value: 'default' })).text).ok, true)
+    assert.deepEqual(given[3], ['--set', 'codex.weekly-reserve=default'])
+    await c.post('/api/room/set', { vendor: 'codex', key: 'reserve', value: 0 })
+    assert.deepEqual(given[4], ['--set', 'codex.reserve=0'])
+    await c.post('/api/room/set', { vendor: 'codex', key: 'five-hour', value: 100 })
+    assert.deepEqual(given[5], ['--set', 'codex.five-hour=100'])
+  })
+})
+
+test('POST /api/room/set: a read that was out when a change came does not put its old answer in the cache', async () => {
+  const given: string[][] = []
+  let release: () => void = () => {}
+  const gate = new Promise<void>((r) => { release = r })
+  await inRoomApp(async (args) => {
+    given.push(args)
+    if (args[0] === '--json' && given.length === 1) await gate
+    return args[0] === '--set' ? { ok: true, stdout: 'set\n' } : { ok: true, stdout: ROOM_JSON }
+  }, async (c) => {
+    const old = c.get('/api/room')
+    await new Promise((r) => setTimeout(r, 50))
+    await c.post('/api/room/set', { vendor: 'claude', key: 'reserve', value: 1 })
+    release()
+    await old
+    await c.get('/api/room')
+    assert.deepEqual(given.map((g) => g[0]), ['--json', '--set', '--json'])
+  })
+})
+
+test("POST /api/room/set: the engine's refusal is the answer, and the cache is dropped all the same", async () => {
+  await inRoomApp(async (args) => args[0] === '--set' ? { ok: false, error: '"0" is not a limit: a whole number from 1 to 100, or default', timedOut: false } : { ok: true, stdout: ROOM_JSON }, async (c) => {
+    const r = await c.post('/api/room/set', { vendor: 'claude', key: 'weekly', value: 0 })
+    assert.equal(r.status, 422)
+    assert.deepEqual(JSON.parse(r.text), { ok: false, error: '"0" is not a limit: a whole number from 1 to 100, or default' })
+  })
+})
+
+test('POST /api/room/set: another content type, a bad body, vendor, key or value is refused and no child is started', async () => {
+  const given: string[][] = []
+  await inRoomApp(async (args) => { given.push(args); return { ok: true, stdout: ROOM_JSON } }, async (c) => {
+    const good = { vendor: 'claude', key: 'weekly', value: 90 }
+    assert.equal((await c.request('POST', '/api/room/set', { body: JSON.stringify(good), headers: { 'content-type': 'text/plain' } })).status, 415)
+    assert.equal((await c.request('POST', '/api/room/set', { body: JSON.stringify(good), headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status, 415)
+    assert.equal((await c.request('POST', '/api/room/set', { body: JSON.stringify(good) })).status, 415, 'no content type')
+    assert.equal((await c.post('/api/room/set', '{nope')).status, 400)
+    assert.equal((await c.post('/api/room/set', 'null')).status, 400)
+    assert.equal((await c.post('/api/room/set', '[]')).status, 400)
+    const bad: unknown[] = [
+      { ...good, vendor: 'gemini' }, { ...good, vendor: 'claude --x' }, { ...good, vendor: undefined },
+      { ...good, key: 'five-hour=1 --set x' }, { ...good, key: 'reserves' }, { ...good, key: '' },
+      { ...good, value: -1 }, { ...good, value: 101 }, { ...good, value: 1.5 }, { ...good, value: '90' }, { ...good, value: 'Default' },
+      { ...good, value: null }, { ...good, value: Number.MAX_SAFE_INTEGER }, { ...good, value: ['default'] },
+    ]
+    for (const b of bad) assert.equal((await c.post('/api/room/set', b)).status, 400, JSON.stringify(b))
+    assert.equal((await c.post('/api/room/set', { ...good, extra: '--json' })).status, 200, 'unknown extra fields are ignored and never reach the child')
+    assert.deepEqual(given, [['--set', 'claude.weekly=90']], 'only the one good post started a child, with only the built spec')
+  })
+})
+
+test('the room routes take the method they name, and answer to the same Host and site rules as the rest of /api/', async () => {
+  const given: string[][] = []
+  await inRoomApp(async (args) => { given.push(args); return { ok: true, stdout: ROOM_JSON } }, async (c) => {
+    assert.equal((await c.request('POST', '/api/room', { body: '{}', headers: { 'content-type': 'application/json' } })).status, 405)
+    assert.equal((await c.request('GET', '/api/room/set')).status, 405)
+    assert.equal((await c.request('GET', '/api/room', { headers: { host: 'evil.example' } })).status, 403)
+    assert.equal((await c.request('GET', '/api/room', { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+    const body = JSON.stringify({ vendor: 'claude', key: 'weekly', value: 90 })
+    assert.equal((await c.request('POST', '/api/room/set', { body, headers: { 'content-type': 'application/json', host: 'evil.example' } })).status, 403)
+    assert.equal((await c.request('POST', '/api/room/set', { body, headers: { 'content-type': 'application/json', origin: 'https://evil.example' } })).status, 403)
+    assert.equal((await c.request('POST', '/api/room/set', { body, headers: { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' } })).status, 403)
+    assert.deepEqual(given, [], 'none of them started a child')
+  })
+})
+
+test('the real runner: one engine child, started without a shell, that answers "not known" when it cannot finish', async () => {
+  // The engine's own entry is used with a timeout so short that it cannot finish: the answer is a refusal, not a hang.
+  const run = await engineRoom(1)(['--json'])
+  assert.equal(run.ok, false)
+  assert.equal(run.ok === false && run.timedOut, true)
 })

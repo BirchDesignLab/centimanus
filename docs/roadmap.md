@@ -17,7 +17,8 @@ Status: **Built** is on `main` and tested. **Building** has a plan and work in f
 | | The trail: every event, filtered and paged | Built |
 | | "Since you looked": what changed while the developer was away | Building |
 | | A live picture of a workflow's agents | Planned |
-| | Act from the page: sign-ins, window limits, answers to stops, from a phone | Planned |
+| | The room on the page: each vendor's sign-in and the step it needs, its windows, and its limits and reserves, changed from a phone (#49; the page shows the fix and starts no login) | Built |
+| | Act from the page: answers to stops, from a phone | Planned |
 | | Alerts | Open |
 | | Interactive Codex sessions | Open |
 

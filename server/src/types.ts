@@ -439,3 +439,40 @@ export interface Digest {
   totals: DigestCounts & { projects: number; sessions: number }
   projects: DigestProject[]
 }
+
+// ---------- the room ----------
+// What `npm run engine -- room --json` prints, as the page reads it. The engine computes every figure;
+// these types only say what is there. A sign-in is a state and a plain step: never a token.
+export type RoomSignInState = 'signed in' | 'signed out' | 'signed out with user token' | 'failed' | 'timed out'
+export type RoomSource = 'default' | 'limits.json' | 'seat map'
+export interface RoomFigure {
+  value: number
+  source: RoomSource
+}
+export interface RoomWindow {
+  usedPercent: number | null
+  // ms since the epoch
+  resetsAt: number | null
+}
+export interface VendorRoom {
+  name: string
+  signIn: { state: RoomSignInState; step: string | null }
+  windows: { fiveHour: RoomWindow; weekly: RoomWindow }
+  figuresAt: number | null
+  ageMinutes: number | null
+  limits: { fiveHour: RoomFigure; weekly: RoomFigure }
+  reserves: { fiveHour: RoomFigure; weekly: RoomFigure }
+  callsOut: number
+  mayStart: { ok: boolean; refusal: string | null }
+}
+export interface RoomReport {
+  at: number
+  vendors: { claude: VendorRoom; codex: VendorRoom }
+  problems: string[]
+  dataFolder: { dir: string; why: string }
+  limitsFile: { path: string; exists: boolean }
+}
+// `GET /api/room`: the engine's answer, or that the room is not known and why.
+export type RoomAnswer = { known: true; room: RoomReport } | { known: false; reason: string }
+// `POST /api/room/set`: the engine's result line, or why not.
+export type RoomSetAnswer = { ok: true; line: string } | { ok: false; error: string }

@@ -481,3 +481,96 @@ test('room: says which data folder it is using and why, on one line', async () =
     assert.deepEqual(lines.filter((l) => l.startsWith('data folder:')), [`data folder: ${found.dir} (${why})`])
   })
 })
+
+// ---------- room --json ----------
+test('room --json: one object with both vendors, their sign-in, windows, limits, reserves, calls out, and the folder and file', async () => {
+  const data = tmp('engine-data-')
+  const now = Date.now()
+  const stamp = (ms: number) => new Date(ms).toISOString()
+  const out = await inRoom(data, async (lines) => {
+    const day = path.join(process.env.CODEX_HOME as string, 'sessions', '2026', '12', '17')
+    fs.mkdirSync(day, { recursive: true })
+    fs.writeFileSync(path.join(day, 'rollout-a.jsonl'), `${line(stamp(now - 5 * 60_000), 40, 60, secs(now + 2 * HOUR), secs(now + 48 * HOUR))}\n`)
+    assert.equal(await roomCommand(['--set', 'codex.weekly=70']), 0)
+    lines.length = 0
+    seams.signIn = { env: {}, proc: async (bin, ...rest) => bin === '/bin/claude' ? { started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: '' } : signedIn.proc(bin, ...rest) }
+    assert.equal(await roomCommand(['--json']), 0)
+    assert.equal(lines.length, 1, 'one object, nothing else')
+    return JSON.parse(lines[0] as string)
+  })
+  assert.deepEqual(Object.keys(out.vendors), ['claude', 'codex'])
+  const { claude, codex } = out.vendors
+  assert.deepEqual(claude.signIn, { state: 'signed out', step: 'run claude auth login in a terminal' })
+  assert.deepEqual(claude.windows, { fiveHour: { usedPercent: null, resetsAt: null }, weekly: { usedPercent: null, resetsAt: null } })
+  assert.equal(claude.ageMinutes, null)
+  assert.deepEqual(claude.mayStart, { ok: false, refusal: 'Claude is signed out: run claude auth login in a terminal' })
+  assert.deepEqual(codex.signIn, { state: 'signed in', step: null })
+  assert.deepEqual(codex.windows, { fiveHour: { usedPercent: 40, resetsAt: secs(now + 2 * HOUR) * 1000 }, weekly: { usedPercent: 60, resetsAt: secs(now + 48 * HOUR) * 1000 } })
+  assert.ok(codex.ageMinutes >= 5 && codex.ageMinutes <= 6)
+  assert.deepEqual(codex.limits, { fiveHour: { value: 90, source: 'default' }, weekly: { value: 70, source: 'limits.json' } })
+  assert.deepEqual(codex.reserves, { fiveHour: { value: 20, source: 'default' }, weekly: { value: 3, source: 'default' } })
+  assert.equal(codex.callsOut, 0)
+  assert.deepEqual(codex.mayStart, { ok: true, refusal: null })
+  assert.deepEqual(out.dataFolder, { dir: data, why: 'ONETOOL_DATA' })
+  assert.deepEqual(out.limitsFile, { path: path.join(data, 'limits.json'), exists: true })
+  assert.deepEqual(out.problems, [])
+})
+
+test('room --json: a refusal is the sentence room gives, and a damaged limits file is a problem, not an error', async () => {
+  const data = tmp('engine-data-')
+  const now = Date.now()
+  const out = await inRoom(data, async (lines) => {
+    const day = path.join(process.env.CODEX_HOME as string, 'sessions', '2026', '12', '17')
+    fs.mkdirSync(day, { recursive: true })
+    fs.writeFileSync(path.join(day, 'rollout-a.jsonl'), `${line(new Date(now - 60_000).toISOString(), 95, 10, secs(now + 2 * HOUR), secs(now + 48 * HOUR))}\n`)
+    fs.writeFileSync(path.join(data, 'limits.json'), '{')
+    assert.equal(await roomCommand(['--json']), 0)
+    const json = JSON.parse(lines[0] as string)
+    lines.length = 0
+    assert.equal(await roomCommand([]), 0)
+    return { json, text: lines.join('\n') }
+  })
+  const { codex } = out.json.vendors
+  assert.equal(codex.mayStart.ok, false)
+  assert.match(codex.mayStart.refusal, /^Codex's five-hour window is at 95 percent, over 90, until .*to change it: npm run engine -- room --set codex\.five-hour=96\)$/)
+  assert.ok(out.text.includes(codex.mayStart.refusal), 'the same sentence the text form says')
+  assert.equal(out.json.problems.length, 1)
+  assert.match(out.json.problems[0], /limits\.json cannot be read/)
+  assert.equal(out.json.limitsFile.exists, true)
+})
+
+test('room --json: a user token and a sign-in that could not be checked each give their plain step, and no CLI text or token leaks', async () => {
+  await inRoom(tmp('engine-data-'), async (lines) => {
+    seams.signIn = {
+      platform: 'win32', env: { SystemRoot: 'C:\Windows' },
+      query: () => ({ status: 0, stdout: 'private-token-value' } as { status: number | null }),
+      proc: async (bin) => bin === '/bin/claude'
+        ? { started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: 'private diagnostic' }
+        : { started: true, timedOut: false, ms: 1, code: 7, stdout: 'private diagnostic', stderr: 'private diagnostic' },
+    }
+    assert.equal(await roomCommand(['--json']), 0)
+    const text = lines.join('\n')
+    assert.doesNotMatch(text, /private-token-value|private diagnostic/)
+    const { claude, codex } = JSON.parse(text).vendors
+    assert.equal(claude.signIn.state, 'signed out with user token')
+    assert.match(claude.signIn.step, /a token is set for your user but not in this process/)
+    assert.equal(claude.mayStart.ok, false)
+    assert.equal(codex.signIn.state, 'failed')
+    assert.equal(codex.signIn.step, 'the sign-in check did not answer; run codex login status in a terminal to see')
+    assert.equal(codex.mayStart.ok, false)
+    assert.match(codex.mayStart.refusal, /^Codex's sign-in is not known: /)
+  })
+})
+
+test('room --json: is read only and does not mix with --set; the text form is not changed by it', async () => {
+  const data = tmp('engine-data-')
+  await inRoom(data, async (lines) => {
+    await assert.rejects(roomCommand(['--json', '--set', 'claude.weekly=95']), /--json and --set are not given together/)
+    assert.equal(fs.existsSync(path.join(data, 'limits.json')), false)
+    assert.equal(await roomCommand(['--json']), 0)
+    assert.equal(fs.existsSync(path.join(data, 'limits.json')), false, 'reading the room writes nothing')
+    lines.length = 0
+    assert.equal(await roomCommand([]), 0)
+    assert.match(lines[0] as string, /^Claude: nothing known of its windows yet; 0 call\(s\) out; signed in; one more call may start$/)
+  })
+})

@@ -11,6 +11,8 @@ import type { EngineRuns } from './engine-runs.ts'
 import { PRICES } from './prices.ts'
 import { transcripts } from './reads.ts'
 import { repoLookup } from './repo.ts'
+import { createRoom, engineRoom, setSpec } from './room.ts'
+import type { Room } from './room.ts'
 import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
@@ -34,6 +36,8 @@ export interface AppOptions {
   engine?: EngineRuns
   // The data folder in use and why, shown in /api/health. Absent: not shown.
   data?: { dir: string; why: string }
+  // The room on the page: read and changed through the engine as a child process. A test puts a stub here.
+  room?: Room
 }
 
 export interface App {
@@ -115,6 +119,7 @@ export function createApp(o: AppOptions): App {
 
   const cost = createCost(PRICES, reads)
   const engine = o.engine
+  const room = o.room ?? createRoom({ run: engineRoom(), now })
   const repo = repoLookup(now)
   const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id), engineTouch: engine ? (id) => engine.touch(id) : undefined, repo })
 
@@ -267,6 +272,31 @@ export function createApp(o: AppOptions): App {
       const looked = now()
       o.store.setLooked(looked)
       return json(res, 200, { ok: true, looked })
+    }
+    // The room: each vendor's sign-in, windows, limits and reserves, as the engine says them. The page
+    // shows what is needed and starts no login. A room that is not known is an answer, never an error.
+    if (p === '/api/room') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      return json(res, 200, await room.read())
+    }
+    // One limit or reserve changed, through the engine's own `room --set`. The body is checked against a
+    // fixed list and the spec is built here from the checked parts. Json only: another site cannot post it
+    // without a preflight, and nothing here answers one.
+    if (p === '/api/room/set') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
+      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
+      const raw = await readBody(req, MAX_API_BYTES)
+      if (raw === null) return json(res, 413, { error: 'too large' })
+      let body: unknown
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        return json(res, 400, { error: 'unreadable json' })
+      }
+      const spec = setSpec(body)
+      if ('error' in spec) return json(res, 400, { error: spec.error })
+      const done = await room.set(spec.spec)
+      return json(res, done.ok ? 200 : 422, done)
     }
     if (p === '/api/health' && req.method === 'GET') {
       return json(res, 200, { ok: true, revision, dropped, staleToken, watching: clients.size, desktopKnown: o.desktop.known, data: o.data ?? null, ...o.store.stats() })
