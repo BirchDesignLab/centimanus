@@ -129,7 +129,7 @@ test('a call waits while calls out on its vendor leave it no room, and starts wh
   const got = await launch(r, ['r1'], { claude: fakeSeat('claude', ok), codex }, { seatMap: toCodex(false) }, { codexLimits: figures })
   assert.deepEqual(got.end, { how: 'returned', result: ['ok', 'ok'] })
   assert.equal(codex.calls.length, 1)
-  assert.ok(got.logs.some((m) => /"r1" waits: Codex's five-hour window is at 70 percent with 1 call\(s\) out, each allowed 20 points$/.test(m)), got.logs.join('\n'))
+  assert.ok(got.logs.some((m) => /"r1" waits: Codex's five-hour window is at 70 percent with 1 call\(s\) out, each allowed 20 points \(reserve 20, from the default; to change it: npm run engine -- room --set codex\.reserve=15\)$/.test(m)), got.logs.join('\n'))
   assert.equal(callsOut(r.data, 'codex', Date.now()), 0, 'its own mark is taken away when the call is back')
 })
 
@@ -224,10 +224,10 @@ test('a refusal for a full window names the window, the limit, where it came fro
   assert.match(whyOf(admit('Claude', at(40, 50), 0, NOW, { ...BUDGETS.claude, fiveHourMax: 30 }, ORIGIN('claude', { fiveHourMax: 'seat map' }))), /over 30 \(limit 30, from the run's seat map; change it there\)$/)
   // The plain words and the fix are kept apart, so a message can put its own words between them.
   assert.ok(!week.ok && week.plain === "Claude's weekly window is at 95 percent, over 90" && week.fix.startsWith('(limit 90'))
-  // A refusal the limit does not cause is not given a fix that would not help.
+  // A refusal the reserve causes is given the way to change the reserve, not a limit that would not help.
   const crowded = admit('Codex', at(61, 10), 1, NOW, BUDGETS.codex, ORIGIN('codex'))
-  assert.equal(whyOf(crowded), "Codex's five-hour window is at 61 percent with 1 call(s) out, each allowed 20 points")
-  assert.equal(whyOf(admit('Codex', at(81, 10), 0, NOW, BUDGETS.codex, ORIGIN('codex'))), "Codex's five-hour window is at 81 percent, and a call is allowed 20 points")
+  assert.equal(whyOf(crowded), "Codex's five-hour window is at 61 percent with 1 call(s) out, each allowed 20 points (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=19)")
+  assert.equal(whyOf(admit('Codex', at(81, 10), 0, NOW, BUDGETS.codex, ORIGIN('codex'))), "Codex's five-hour window is at 81 percent, and a call is allowed 20 points (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=19)")
 })
 
 test('room line: the refusal carries the fix, and the line is the same as before without one', () => {
