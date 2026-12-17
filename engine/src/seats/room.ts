@@ -4,21 +4,45 @@
 // `window_minutes` (300 and 10080) and `resets_at` in seconds. They are written during a turn, so
 // they are as old as the last Codex turn on the machine. Age is the line's own time, not the file's.
 
+import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { runProcess, seatEnv } from './proc.ts'
 
 export type Vendor = 'claude' | 'codex'
-export type SignInOptions = { env: NodeJS.ProcessEnv; proc: typeof runProcess }
-export type SignIn = 'signed in' | 'signed out' | 'failed' | 'timed out'
+export type SignInOptions = {
+  env: NodeJS.ProcessEnv
+  proc: typeof runProcess
+  platform?: NodeJS.Platform
+  query?: (bin: string, args: string[], options: SpawnSyncOptions) => { status: number | null }
+}
+export type SignIn = 'signed in' | 'signed out' | 'signed out with user token' | 'failed' | 'timed out'
 export const login = { claude: 'claude auth login', codex: 'codex login' }
+export const userTokenMessage = `signed out: a token is set for your user but not in this process; open a new terminal (or restart the app that started this one). Run ${login.claude}`
+const CLAUDE_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN'
+
+// Only the exit status answers whether the name exists. Never pipe the value into the engine.
+function userHasToken(o?: SignInOptions): boolean {
+  if ((o?.platform ?? process.platform) !== 'win32') return false
+  const query = o ? o.query : spawnSync
+  const root = (o?.env ?? process.env).SystemRoot
+  if (!query || !root) return false
+  try {
+    const reg = path.win32.join(root, 'System32', 'reg.exe')
+    return query(reg, ['query', 'HKCU\\Environment', '/v', CLAUDE_TOKEN], {
+      shell: false, stdio: 'ignore', windowsHide: true, timeout: 2000, env: { SystemRoot: root },
+    }).status === 0
+  } catch {
+    return false
+  }
+}
 
 // scripts/probes/signin-status.mjs, 12-17-26. Both CLIs document exit 0 for signed in.
 // Exit 1 can also be a broken check. Only the captured signed-out replies say signed out.
 // No CLI output or exception text goes into a reason, the journal or a room line.
 export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?: SignInOptions): Promise<SignIn> {
   const from = o?.env ?? process.env
-  if (vendor === 'claude' && 'CLAUDE_CODE_OAUTH_TOKEN' in from) return 'signed in'
+  if (vendor === 'claude' && CLAUDE_TOKEN in from) return 'signed in'
   if (!bin) return 'failed'
   try {
     const args = vendor === 'claude' ? ['auth', 'status'] : ['login', 'status']
@@ -29,7 +53,7 @@ export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?
     if (vendor === 'claude') {
       const status = JSON.parse(r.stdout)
       if (r.code === 0 && status?.loggedIn === true) return 'signed in'
-      if (r.code === 1 && status?.loggedIn === false) return 'signed out'
+      if (r.code === 1 && status?.loggedIn === false) return userHasToken(o) ? 'signed out with user token' : 'signed out'
     } else {
       if (r.code === 0) return 'signed in'
       if (r.code === 1 && /^Not logged in\r?$/m.test(r.stderr)) return 'signed out'
@@ -233,7 +257,8 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
 export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
   const a = admit(who, limits, out, now, b, origin)
   const parts: string[] = []
-  if (origin?.signIn === 'signed out') parts.push(`signed out (run ${login[origin.vendor]})`)
+  if (origin?.signIn === 'signed out with user token') parts.push(userTokenMessage)
+  else if (origin?.signIn === 'signed out') parts.push(`signed out (run ${login[origin.vendor]})`)
   else if (origin?.signIn === 'signed in') parts.push('signed in')
   else if (origin?.signIn) parts.push('sign-in not known')
   if (!a.ok) parts.push(`not now: ${refusal(a)}`)

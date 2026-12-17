@@ -184,6 +184,32 @@ test('sign-in: check each settled vendor once, skipping the vendor replaced by f
   assert.deepEqual(calls, ['/bin/claude auth status'])
 })
 
+// signin-status.mjs: claude.txt. A user setting cannot sign in this process.
+test('sign-in: preflight explains a Windows user token only after a confirmed sign-out', async () => {
+  const r = repo()
+  const secret = 'private-token-value'
+  const signIn = {
+    platform: 'win32' as const, env: { SystemRoot: 'C:\\Windows' },
+    proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: secret }),
+    query: () => ({ status: 0, stdout: secret }),
+  }
+  const c = await check(r, {}, { signIn })
+  refused(c, /Claude is signed out.*Run claude auth login/)
+  assert.ok(c.reasons[0]!.includes('a token is set for your user but not in this process; open a new terminal (or restart the app that started this one)'))
+  assert.ok(!JSON.stringify(c).includes(secret))
+
+  for (const query of [() => ({ status: 1 }), () => { throw new Error(secret) }]) {
+    const plain = await check(r, {}, { signIn: { ...signIn, query } })
+    assert.deepEqual(plain.reasons, ['Claude is signed out. Run claude auth login'])
+    assert.ok(!JSON.stringify(plain).includes(secret))
+  }
+  const query = mock.fn(signIn.query)
+  const other = await check(r, {}, { signIn: { ...signIn, platform: 'linux', query } })
+  assert.deepEqual(other.reasons, ['Claude is signed out. Run claude auth login'])
+  assert.deepEqual((await check(r, {}, { signIn: { ...signIn, proc: signedIn.proc, query } })).reasons, [])
+  assert.equal(query.mock.callCount(), 0)
+})
+
 // signin-status.mjs: codex-empty.txt. Claude keeps CLAUDE_CODE_OAUTH_TOKEN (seats.test.ts).
 test('sign-in: a Claude token skips only Claude, without reading or reporting the value', async () => {
   const calls: string[] = []

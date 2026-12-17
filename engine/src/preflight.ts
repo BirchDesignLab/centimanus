@@ -16,7 +16,7 @@ import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveC
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
-import { ROOM_DEFAULTS, codexRoom, inForce, limitsFile, login, readLimits, signIn } from './seats/room.ts'
+import { ROOM_DEFAULTS, codexRoom, inForce, limitsFile, login, readLimits, signIn, userTokenMessage } from './seats/room.ts'
 import type { Limits, Room, SignInOptions } from './seats/room.ts'
 
 export type Guard = {
@@ -363,6 +363,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
       const status = await signIn(seat, bin, o.cwd, g.signIn)
       if (status === 'signed in') continue
       const who = seat === 'claude' ? 'Claude' : 'Codex'
+      if (status === 'signed out with user token') {
+        reasons.push(`${who} is ${userTokenMessage}`)
+        continue
+      }
       const why = status === 'signed out' ? 'is signed out' : `sign-in check ${status}`
       reasons.push(`${who} ${why}. Run ${login[seat]}`)
     }
