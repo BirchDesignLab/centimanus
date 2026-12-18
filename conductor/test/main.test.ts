@@ -218,6 +218,22 @@ test('commandFor: a wave gets the wave command and a session the brief command; 
   assert.equal(projectFor(prog), 'mardiGras')
 })
 
+test('a session prints every option it names as the engine takes it; a flag set false prints nothing; claude and codex differ only in --on', () => {
+  const opts = { model: 'sonnet', effort: 'medium', readOnly: true, web: true, name: 'Notices', fallback: false, wait: true, timeoutMin: 90 }
+  const make = (on: string) => asProgram(program('C:/git', { steps: [{ id: 'S', kind: 'session', branch: 'data-6', brief: 'b.md', on, cap: 4, ...opts }] }))
+  const claude = make('claude')
+  const cmd = sessionCommand(claude.steps[0] as Program['steps'][number], claude)
+  assert.match(cmd, /^npm run engine -- brief b\.md --on claude --repo \S+ --cap 4 --model sonnet --effort medium --read-only --web --name Notices --wait --timeout-min 90$/)
+  assert.doesNotMatch(cmd, /--fallback/)
+  const codex = make('codex')
+  assert.equal(sessionCommand(codex.steps[0] as Program['steps'][number], codex), cmd.replace('--on claude', '--on codex'))
+})
+
+test('a wave prints the run options it names after its own, in the table\'s order', () => {
+  const prog = asProgram(program('C:/git', { steps: [{ id: 'A', kind: 'wave', tasks: '1', branch: 'a', cap: 3, builds: 'codex', commit: 'controller', fallback: true, timeoutMin: 45, then: 'pr', needs: [] }] }))
+  assert.match(waveCommand(prog.steps[0] as Program['steps'][number], prog), / --cap 3 --builds codex --commit controller --fallback --timeout-min 45 --then pr$/)
+})
+
 test("done: writes the developer's word with who and when; saying it again says already and exits 0; a wave is refused", () => {
   const w = world()
   w.write(program(w.root))

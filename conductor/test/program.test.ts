@@ -3,8 +3,8 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { order, parseProgram } from '../src/program.ts'
-import type { Problem, Program } from '../src/program.ts'
+import { ENGINE_OPTIONS, order, parseProgram } from '../src/program.ts'
+import type { Problem, Program, StepKind } from '../src/program.ts'
 
 type Obj = Record<string, unknown>
 
@@ -194,6 +194,45 @@ test('brief and on belong to a session: a wave and a you step are refused them',
   for (const [i, field, value] of [[0, 'brief', 'b.md'], [0, 'on', 'claude'], [1, 'brief', 'b.md'], [1, 'on', 'codex']] as [number, string, unknown][]) {
     assert.deepEqual(codes(withStep(i, { [field]: value })), ['field-for-kind'], `${i} ${field}`)
   }
+})
+
+// ---------- the engine's own options ----------
+// Every option a step may name, with a good value and a bad one. Kept in step with ENGINE_OPTIONS:
+// the first test fails when a row is added there without one here.
+const OPTION_CASES: Record<string, { good: unknown; bad: unknown; kinds: StepKind[] }> = {
+  builds: { good: 'codex', bad: '', kinds: ['wave'] },
+  commit: { good: 'controller', bad: '', kinds: ['wave'] },
+  model: { good: 'sonnet', bad: '', kinds: ['session'] },
+  effort: { good: 'medium', bad: '', kinds: ['session'] },
+  readOnly: { good: true, bad: 'yes', kinds: ['session'] },
+  web: { good: true, bad: 1, kinds: ['session'] },
+  name: { good: 'Notices, Louisiana', bad: ' ', kinds: ['wave', 'session'] },
+  fallback: { good: true, bad: 'true', kinds: ['wave', 'session'] },
+  wait: { good: false, bad: null, kinds: ['wave', 'session'] },
+  timeoutMin: { good: 90, bad: 0, kinds: ['wave', 'session'] },
+  then: { good: 'pr', bad: 'merge', kinds: ['wave', 'session'] },
+}
+const AT: Record<StepKind, number> = { wave: 0, you: 1, session: 3 }
+
+test('every engine option a step may name has a case here, and each is read for its kinds, kept, and shape-checked', () => {
+  assert.deepEqual(ENGINE_OPTIONS.map((o) => o.key).sort(), Object.keys(OPTION_CASES).sort())
+  for (const [key, c] of Object.entries(OPTION_CASES)) {
+    for (const kind of ['wave', 'session', 'you'] as StepKind[]) {
+      const o = withStep(AT[kind], { [key]: c.good })
+      if (c.kinds.includes(kind)) assert.deepEqual((program(o).steps[AT[kind]] as Record<string, unknown>)[key], c.good, `${key} on a ${kind}`)
+      else assert.deepEqual(codes(o), ['field-for-kind'], `${key} on a ${kind}`)
+    }
+    assert.deepEqual(codes(withStep(AT[c.kinds[0] as StepKind], { [key]: c.bad })), ['type'], `${key}: ${JSON.stringify(c.bad)}`)
+  }
+  assert.deepEqual(codes(withStep(3, { timeoutMin: -5 })), ['type'])
+  assert.deepEqual(codes(withStep(3, { timeoutMin: 'ninety' })), ['type'])
+  assert.equal(program(withStep(3, { timeoutMin: 7.5 })).steps[3]?.timeoutMin, 7.5, 'minutes need not be whole: the engine takes 7.5')
+})
+
+test('the options are the same for either vendor: a session on claude and on codex take the same fields', () => {
+  const all = { model: 'm', effort: 'high', readOnly: true, web: true, name: 'n', fallback: true, wait: true, timeoutMin: 90 }
+  const on = (vendor: string) => { const { on: _, ...rest } = program(withStep(3, { on: vendor, ...all })).steps[3] as Record<string, unknown>; return rest }
+  assert.deepEqual(on('claude'), on('codex'))
 })
 
 test('task names follow the kit\'s rule: whole numbers or names that start and end with a letter or digit', () => {
