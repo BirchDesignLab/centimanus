@@ -103,6 +103,17 @@ test('a stop says where, what it asks, and the command that answers it', () => {
   assert.match(whatNow({ ...fixer, failed: 1 }).at(-1) ?? '', /^1 call\(s\) failed in it; going on makes only those again: npm run engine -- continue en_p$/)
 })
 
+// #110: a brief whose seat said what it left is said so, with both ways on.
+test('a brief that left part of its brief says what it left, how to go on with it, and that its work can be taken as it is', () => {
+  const p: Prior = { ...prior, script: 'brief.js', outcome: { what: 'stopped', stopPoint: 'LEFT', problem: 'the small towns', questions: 0, escalated: 0, parked: 0 }, result: 'Did some.\nLEFT: the small towns' }
+  assert.deepEqual(whatNow(p), [
+    'returned with part of the brief not done',
+    '  left: the small towns',
+    'to go on with what is left: npm run engine -- continue en_p --answer "go on with what is left"',
+    'or take what is done as it is: its work is committed, so open its pull request',
+  ])
+})
+
 test('a parked task, a cap, an ending that was not a return, and a complete run each say their own', () => {
   const parked: Prior = { ...prior, next: 'new-wave', outcome: { what: 'parked', task: 13, parked: 3 } }
   assert.deepEqual(whatNow(parked), [`task 13 is parked with 3 item(s) to rule on: ${path.join('runs', 'en_p', 'result.json')}`, 'to run the tasks not done, leaving it parked: npm run engine -- continue en_p'])

@@ -55,6 +55,8 @@ Add `--web` to a brief only when external research is intended. A reader seat re
 
 A brief can end its reply with `STOP: <question>`. The engine records the question, may already have committed work and exits 3. Read the actual reason first. Other failures also use 3.
 
+A brief also ends its reply with `LEFT: <what>` or `LEFT: nothing`. When something was left, the run ends stopped at `LEFT` and exits 3, with its work committed and nothing pushed: continue it with an answer, or open the pull request for what is done.
+
 Copy the printed continuation command. For example, replace `RUN_ID` with the run that asked the question.
 
 ```sh

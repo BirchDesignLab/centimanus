@@ -79,6 +79,14 @@ test('a brief that stopped to ask is a question under "Needs you", and its quest
   assert.match(s.need?.detail ?? '', /^Recut the map\?/)
 })
 
+// #110: the engine's brief reader writes this end when a seat says LEFT: <what>.
+test('a brief that left part of its brief is under "Needs you", headed so, with what it left and how to go on', () => {
+  const s = run(start, ['run_end', { how: 'returned', outcome: { what: 'stopped', stopPoint: 'LEFT', problem: 'the small towns', questions: 0, escalated: 0, parked: 0 }, next: 'answer' }])
+  const row = toRow(s, ctx(s.lastEventAt + 5000))
+  assert.deepEqual([row?.group, row?.kind, row?.headline], ['needs', 'question', 'Returned with part of the brief not done'])
+  assert.match(s.need?.detail ?? '', /^Left: the small towns\n\nGo on with it \(continue, with an answer\), or take what is done: its work is committed\.$/)
+})
+
 test('a stop that wants an answer stays under "Needs you", a day on and seen or not', () => {
   const s = run(start, ['run_end', { how: 'returned', outcome: { what: 'stopped', task: 4, stopPoint: 'ruler-review', questions: 0, escalated: 2, parked: 0 }, next: 'answer' }])
   for (const later of [5000, HOUR, 24 * HOUR]) {

@@ -162,7 +162,10 @@ function pidFromLock(lock: unknown, runId: string): number | null {
 
 function resultOf(runDir: string): Known<Obj> {
   try {
-    const v = obj(JSON.parse(fs.readFileSync(path.join(runDir, 'result.json'), 'utf8')))
+    const raw: unknown = JSON.parse(fs.readFileSync(path.join(runDir, 'result.json'), 'utf8'))
+    // A brief's result is its seat's text: it has no questions list, and what it asks is the outcome's.
+    if (typeof raw === 'string') return known({})
+    const v = obj(raw)
     return v ? known(v) : notKnown('its result.json is not an object')
   } catch (e) {
     return notKnown(`its result.json could not be read: ${(e as NodeJS.ErrnoException).code === 'ENOENT' ? 'it is not there' : message(e)}`)
@@ -195,7 +198,9 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean): Ru
     if (!result.known) asks = result
     else {
       const stop = obj(result.value.stop)
-      asks = known(strings((stop && Object.keys(stop).length ? stop : result.value).questions))
+      const questions = strings((stop && Object.keys(stop).length ? stop : result.value).questions)
+      // A brief has no questions list: what it asks, or what it left (#110), is the outcome's problem.
+      asks = known(questions.length || typeof outcome?.problem !== 'string' ? questions : [outcome.problem])
     }
   }
   // Copy of the reading in readPrior of engine/src/continue.ts: next is end.next when a string, the
