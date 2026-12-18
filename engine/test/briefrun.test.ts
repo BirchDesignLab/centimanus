@@ -69,7 +69,7 @@ test('a writable brief on Claude or on Codex: one journaled run, a commit by the
     assert.match(said, /^seats: the brief's own seat map; cap: 3 paid attempts$/m, at)
     if (vendor === 'claude') assert.match(said, /^ {2}every label: claude sonnet\/high, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context$/m)
     else {
-      assert.match(said, new RegExp(`^ {2}every label: codex ${CODEX_MODEL.replace(/\./g, '\\.')}/${CODEX_EFFORT}, sandbox workspace-write, no web search$`, 'm'))
+      assert.match(said, new RegExp(`^ {2}every label: codex ${CODEX_MODEL.replace(/\./g, '\\.')}/${CODEX_EFFORT}, sandbox workspace-write, no web search, lean context$`, 'm'))
       assert.match(said, /no fallback is named: a run where Codex has no room.*\(--fallback names Claude Opus high\)/)
     }
     // The seat was asked to write, told not to commit, and the engine committed.
