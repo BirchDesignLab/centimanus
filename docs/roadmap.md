@@ -32,7 +32,7 @@ Both vendors support free-form briefs, opt-in web research for a brief, structur
 | A brief can pause for an answer | [#80](https://github.com/BirchDesignLab/centimanus/pull/80) · [Continue](runs.md#answer-a-stop) |
 | Run replay with attempt-level accounting | [#68](https://github.com/BirchDesignLab/centimanus/pull/68) · [Guided tour](tour.md) |
 
-The inbox also has a return digest, desktop alerts, day and night themes and two views of a run. The conductor prints eligible commands. It does not launch them. The public repository has a name. A license is still undecided.
+The inbox also has a return digest, desktop alerts, day and night themes and two views of a run. The conductor prints eligible commands. It does not launch them. The public repository has a name. It is MIT licensed.
 
 ## Open directions
 

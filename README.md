@@ -79,4 +79,4 @@ With the demo running, open [the waiting push](http://127.0.0.1:7718/#/checkout)
 
 [Contribute](CONTRIBUTING.md) · [Issues](https://github.com/BirchDesignLab/centimanus/issues) · [Project board](https://github.com/users/BirchDesignLab/projects/9) · [Research proposals](docs/research.md)
 
-**License** · No license has been selected.
+**License** · [MIT](LICENSE).
