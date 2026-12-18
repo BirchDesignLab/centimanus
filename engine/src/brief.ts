@@ -6,7 +6,7 @@ import path from 'node:path'
 import type { SeatMap } from './runtime.ts'
 import { BRIEF_SCRIPT } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
-import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
+import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
 import { FLAGS_ALONE } from './wave.ts'
 import type { Then } from './wave.ts'
 
@@ -81,7 +81,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   if (o.name !== undefined && o.name.trim() === '') throw new Error('--name is empty')
   const text = o.file === '-' ? io.readStdin() : io.readFile(o.file)
   if (text.trim() === '') throw new Error(`the brief is empty: ${o.file === '-' ? 'nothing came on stdin' : o.file}`)
-  const dflt = o.on === 'claude' ? { model: CLAUDE_BUILD.model, effort: CLAUDE_BUILD.effort } : { model: CODEX_MODEL, effort: CODEX_EFFORT }
+  const dflt = o.on === 'claude' ? { model: CLAUDE_BUILD.model, effort: CLAUDE_BRIEF_EFFORT } : { model: CODEX_MODEL, effort: CODEX_EFFORT }
   return {
     text, on: o.on, repo: path.resolve(o.repo), cap,
     model: o.model ?? (dflt.model as string), effort: o.effort ?? (dflt.effort as string),

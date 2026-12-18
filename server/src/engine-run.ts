@@ -28,8 +28,8 @@ import {
   totalBooks,
   RUN_SLICE_MS,
 } from './run.ts'
-import type { AgentFacts, ReplyLine, RunPicture, RunWake } from './run.ts'
-import type { BookLine, Books, Run, RunAgent } from './types.ts'
+import type { AgentFacts, ReplyLine, RunPicture, RunUsed, RunWake } from './run.ts'
+import type { BookLine, BookPoints, Books, Run, RunAgent, VendorBooks } from './types.ts'
 
 export interface EngineRunInput {
   id: string
@@ -61,6 +61,27 @@ function usageOf(v: unknown): Usage | null {
   if (!isObject(v)) return null
   const n = (k: string): number => num(v[k]) ?? 0
   return { input: n('input'), output: n('output'), cacheRead: n('cacheRead'), cacheWrite: n('cacheWrite') }
+}
+
+// A call's points as its end gave them (#91). Null for anything else: a journal from before has none.
+function pointsOf(v: unknown): BookPoints | null {
+  if (!isObject(v)) return null
+  const overlapped = num(v.overlapped)
+  if (overlapped === null) return null
+  return { fiveHour: num(v.fiveHour), weekly: num(v.weekly), overlapped }
+}
+
+// What the run's end said each vendor's windows moved, from its first reading to its last.
+function usedOf(close: EngineLine | null): RunUsed | null {
+  const at = close ? stamp(close.t) : null
+  if (!close || at === null || !isObject(close.used)) return null
+  const vendors: Record<string, VendorBooks['run']> = {}
+  for (const [vendor, u] of Object.entries(close.used)) {
+    if (!isObject(u)) continue
+    const reset = isObject(u.reset) && (u.reset.fiveHour === true || u.reset.weekly === true)
+    vendors[vendor] = { fiveHour: num(u.fiveHour), weekly: num(u.weekly), readings: num(u.readings) ?? 0, reset }
+  }
+  return { at, vendors }
 }
 
 interface Attempt {
@@ -290,9 +311,10 @@ export function engineBooks(journal: string | EngineRecord, goneAt: number | nul
       usage,
       costUsd: e ? num(e.costUsd) : null,
       denials: e ? num(e.denials) : null,
+      points: e ? pointsOf(e.points) : null,
     }
   })
-  return totalBooks(lines)
+  return totalBooks(lines, usedOf(p.close))
 }
 
 // The outDirs of the run's Claude seats, as their reservations named them, for the reader to fetch.

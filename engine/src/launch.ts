@@ -13,7 +13,7 @@ import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
 import { ROOM_DEFAULTS, figuresText, inForce, noLimits } from './seats/room.ts'
 import type { LimitsRead } from './seats/room.ts'
 
-export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex] [--permission-mode <mode>]\n       npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
+export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|claude-only|codex|codex-only] [--permission-mode <mode>]\n       npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
 
 // The longest a Node timer waits: past it, a timer fires at once.
 export const MAX_TIMER_MS = 2 ** 31 - 1
@@ -124,7 +124,7 @@ const CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 // What a read-only seat is given (seats/claude.ts): Edit and Write are left out, Bash is not.
 const CLAUDE_TOOLS_READ = 'Bash,Read,Glob,Grep'
 // `readOnly`: the run is a read-only brief, whose seat is not writable.
-type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean }
+type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean; from?: SeatsFrom }
 
 // One seat as it would run: who, on what, and with which permissions. `kit`: the model and effort
 // the kit hands the call, when known; unknown, the script's choice is all that can be said.
@@ -143,7 +143,15 @@ function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
   // Another vendor's seat ignores the script's Claude model; the effort is the rule's, else the call's.
   const named = r.effort ?? kit?.effort
   const effort = r.seat === 'codex' ? codexEffort(named) : named
-  if (r.seat === 'codex') return `codex ${r.model ?? '(no model)'}/${effort ?? '(no effort)'}, sandbox ${o.readOnly ? 'read-only' : 'workspace-write'}`
+  if (r.seat === 'codex') {
+    const sandbox = `sandbox ${o.readOnly ? 'read-only' : 'workspace-write'}`
+    const model = r.model ?? '(no model)'
+    // A rule that names an effort pins it; one that names none leaves it to the call: the kit's for
+    // its role, when the role is known, else said as what it is.
+    if (r.effort) return `codex ${model}/${effort}, ${sandbox}`
+    if (effort) return `codex ${model}/${effort} (the kit's effort for the role), ${sandbox}`
+    return `codex ${model}, ${o.from === 'kit default' ? "the kit's effort per role" : 'the effort the script asks for'}, ${sandbox}`
+  }
   return `${r.seat}${r.model ? ` ${r.model}` : ''}${effort ? `/${effort}` : ''}`
 }
 

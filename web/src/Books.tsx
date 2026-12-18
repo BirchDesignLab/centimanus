@@ -28,6 +28,7 @@ export function Books({ books }: { books: BooksData }) {
               <th scope="col">Cache read</th>
               <th scope="col">Price</th>
               <th scope="col">Refused</th>
+              <th scope="col">Window points</th>
             </tr>
           </thead>
           <tbody>
@@ -42,11 +43,46 @@ export function Books({ books }: { books: BooksData }) {
                 <td>{r.cacheRead}</td>
                 <td>{r.price}</td>
                 <td>{r.refused}</td>
+                <td>{r.points}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {said.vendors.length > 0 && (
+        <div className="run__scroll">
+          <table className="run__table run__table--books">
+            <caption>By vendor</caption>
+            <thead>
+              <tr>
+                <th scope="col">Vendor</th>
+                <th scope="col">Attempts</th>
+                <th scope="col">Fresh input</th>
+                <th scope="col">Cache write</th>
+                <th scope="col">Cache read</th>
+                <th scope="col">Output</th>
+                <th scope="col">Five-hour points</th>
+                <th scope="col">Weekly points</th>
+              </tr>
+            </thead>
+            <tbody>
+              {said.vendors.map((v) => (
+                <tr key={v.key}>
+                  <th scope="row">{v.vendor}</th>
+                  <td>{v.attempts}</td>
+                  <td>{v.fresh}</td>
+                  <td>{v.cacheWrite}</td>
+                  <td>{v.cacheRead}</td>
+                  <td>{v.output}</td>
+                  <td>{v.fiveHour}</td>
+                  <td>{v.weekly}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {said.pointsNote && <p className="run__detail">{said.pointsNote}</p>}
     </details>
   )
 }

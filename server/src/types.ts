@@ -364,6 +364,38 @@ export interface BookLine {
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number } | null
   costUsd: number | null
   denials: number | null
+  // What the call moved its vendor's windows, in points, from the reading before it to the one at its
+  // end (#91). `overlapped`: other calls of the vendor out at the same time, so the split is
+  // approximate. A window null where it reset between the readings. Null when the journal has none:
+  // a journal from before, a call with no reading at its end, or one still running.
+  points: BookPoints | null
+}
+
+export interface BookPoints {
+  fiveHour: number | null
+  weekly: number | null
+  overlapped: number
+}
+
+// One vendor's attempts in the books, added up.
+export interface VendorBooks {
+  vendor: string
+  attempts: number
+  // Attempts whose usage was reported, and the four counts over them.
+  known: number
+  input: number
+  cacheWrite: number
+  cacheRead: number
+  output: number
+  // The calls' own points added up; null when none of its calls has any.
+  fiveHour: number | null
+  weekly: number | null
+  // Some call's points were shared with calls out at the same time, some window reset between
+  // readings, or some call ended with none: the sum is approximate.
+  approximate: boolean
+  // What the run's end said the vendor's windows moved, from its first reading to its last; null
+  // until the run's end says it, and in a journal from before.
+  run: { fiveHour: number | null; weekly: number | null; readings: number; reset: boolean } | null
 }
 
 export interface Books {
@@ -380,6 +412,10 @@ export interface Books {
   costUsd: number | null
   unpriced: number
   denials: number
+  // Each vendor's attempts, in the order the vendors first appear.
+  vendors: VendorBooks[]
+  // When the run's end that says each vendor's windows was written, so a cut before it leaves them out.
+  usedAt: number | null
 }
 
 // A run as the server answers it: reading is null once every file of it has been read. Books are an

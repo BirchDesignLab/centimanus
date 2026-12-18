@@ -57,8 +57,16 @@ export function writeEngineRun(dataDir, now) {
     } else {
       usage = { input: o.input, cacheWrite: 0, cacheRead: o.cached, output: o.output }
     }
-    put(o.to, 'agent_end', { key, attempt, ok: true, usageKnown: true, usage, costUsd: o.seat === 'claude' ? o.cost : null, ms: o.to - o.from, denials: o.denials ?? 0, output: o.output_ })
+    // What the call moved its vendor's windows (#91), the way the engine records it.
+    const points = o.seat === 'codex' ? { fiveHour: o.input > 30_000 ? 6 : 2, weekly: 1, overlapped: 0 } : o.model === 'haiku' ? null : { fiveHour: o.output > 1000 ? 1.2 : 0.3, weekly: 0.1, overlapped: 0 }
+    if (points) {
+      const v = (spent[o.seat] ??= { fiveHour: 0, weekly: 0 })
+      v.fiveHour = Math.round((v.fiveHour + points.fiveHour) * 10) / 10
+      v.weekly = Math.round((v.weekly + points.weekly) * 10) / 10
+    }
+    put(o.to, 'agent_end', { key, attempt, ok: true, usageKnown: true, usage, costUsd: o.seat === 'claude' ? o.cost : null, ms: o.to - o.from, denials: o.denials ?? 0, output: o.output_, ...(points ? { points } : {}) })
   }
+  const spent = {}
 
   put(at(0), 'run_start', { runId, script: 'sdd-wave.js', scriptHash: 'demo', cwd: 'C:\\work\\field-notes', argsFile: null, seatMap: {}, cap: 30, pid: 100000 })
   put(at(0), 'preflight_ok', { repo: 'C:\\work\\field-notes', head: 'a1b2c3d', branch: 'main', seatMap: {}, codex: null, fallback: null, sameVendor: false })
@@ -86,7 +94,8 @@ export function writeEngineRun(dataDir, now) {
   const e1 = task(1, 4, 1, false)
   const e2 = task(2, 6, e1 + 0.2, true)
   put(at(e2 + 0.1), 'workflow_end', { trail: 'sdd-wave', script: 'sdd-wave.js', scriptHash: 'demo', how: 'returned' })
-  put(at(e2 + 0.1), 'run_end', { how: 'returned' })
+  const used = Object.fromEntries(Object.entries(spent).map(([v, p]) => [v, { readings: 6, ...p, reset: { fiveHour: false, weekly: false } }]))
+  put(at(e2 + 0.1), 'run_end', { how: 'returned', used })
 
   fs.writeFileSync(path.join(runDir, 'journal.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
   for (const [dir, s] of Object.entries(streams)) {

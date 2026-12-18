@@ -4,7 +4,7 @@
 // Nothing here throws; anything unexpected is "nothing known".
 
 import type { Fold } from './tail.ts'
-import type { BookLine, Books, Run, RunAgent, RunList, RunOutcome, RunStop } from './types.ts'
+import type { BookLine, Books, Run, RunAgent, RunList, RunOutcome, RunStop, VendorBooks } from './types.ts'
 
 // Engine records carried through replay. A task ends when its own workflow returns or throws.
 export type RunPicture = Run & { taskEnds?: Record<string, number>; books?: Books | null }
@@ -409,8 +409,38 @@ export function buildRun(input: RunInput): Run {
   }
 }
 
+// What a run's end said each vendor's windows moved (#91), and when it was written.
+export type RunUsed = { at: number; vendors: Record<string, VendorBooks['run']> }
+
+const tenth = (n: number): number => Math.round(n * 10) / 10
+
+// Each vendor's lines added up, with what the run's end said of its windows when there is one.
+function vendorBooks(lines: BookLine[], used: RunUsed | null): VendorBooks[] {
+  const by = new Map<string, VendorBooks & { measured: number; started: number }>()
+  for (const l of lines) {
+    const v = by.get(l.vendor) ?? { vendor: l.vendor, attempts: 0, known: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, fiveHour: null, weekly: null, approximate: false, run: used?.vendors[l.vendor] ?? null, measured: 0, started: 0 }
+    by.set(l.vendor, v)
+    v.attempts += 1
+    if (l.state === 'finished' || l.state === 'failed') v.started += 1
+    if (l.usage) {
+      v.known += 1
+      v.input += l.usage.input
+      v.cacheWrite += l.usage.cacheWrite
+      v.cacheRead += l.usage.cacheRead
+      v.output += l.usage.output
+    }
+    const p = l.points
+    if (!p) continue
+    v.measured += 1
+    if (p.overlapped > 0 || p.fiveHour === null || p.weekly === null) v.approximate = true
+    if (p.fiveHour !== null) v.fiveHour = tenth((v.fiveHour ?? 0) + p.fiveHour)
+    if (p.weekly !== null) v.weekly = tenth((v.weekly ?? 0) + p.weekly)
+  }
+  return [...by.values()].map(({ measured, started, ...v }) => ({ ...v, approximate: v.approximate || (measured > 0 && measured < started) }))
+}
+
 // Sum the same rows on a full read and in replay. A price can arrive without token counts.
-export function totalBooks(lines: BookLine[]): Books {
+export function totalBooks(lines: BookLine[], used: RunUsed | null = null): Books {
   let tokens = 0
   let cacheRead = 0
   let cost: number | null = null
@@ -426,19 +456,29 @@ export function totalBooks(lines: BookLine[]): Books {
     cacheRead += l.usage.cacheRead
     if (l.costUsd === null) unpriced += 1
   }
-  return { lines, attempts: lines.length, known, unknown: lines.length - known, tokens, cacheRead, costUsd: cost, unpriced, denials }
+  return { lines, attempts: lines.length, known, unknown: lines.length - known, tokens, cacheRead, costUsd: cost, unpriced, denials, vendors: vendorBooks(lines, used), usedAt: used?.at ?? null }
 }
 
-function cutBooks(books: Books, agents: RunAgent[]): Books {
+// What the books held of a run's end, read back from them.
+function usedOf(books: Books): RunUsed | null {
+  const at = num(books.usedAt)
+  if (at === null) return null
+  const vendors: RunUsed['vendors'] = {}
+  for (const v of Array.isArray(books.vendors) ? books.vendors : []) if (isObject(v) && typeof v.vendor === 'string') vendors[v.vendor] = v.run ?? null
+  return { at, vendors }
+}
+
+function cutBooks(books: Books, agents: RunAgent[], t: number): Books {
   const visible = new Map(agents.map((a) => [a.id, a]))
   const lines: BookLine[] = []
   for (const l of Array.isArray(books.lines) ? books.lines : []) {
     if (!isObject(l)) continue
     const a = visible.get(l.agentId)
     if (!a) continue
-    lines.push(a.state === 'running' ? { ...l, state: 'running', end: null, ms: null, usage: null, costUsd: null, denials: null } : l)
+    lines.push(a.state === 'running' ? { ...l, state: 'running', end: null, ms: null, usage: null, costUsd: null, denials: null, points: null } : l)
   }
-  return totalBooks(lines)
+  const used = usedOf(books)
+  return totalBooks(lines, used !== null && used.at <= t ? used : null)
 }
 
 // The run as it would have been read at that moment: what buildRun returns from the inputs as they
@@ -476,7 +516,7 @@ export function cutRun(run: RunPicture, at: number): RunPicture {
   const lastWordAt = lastWordOf(agents, startedAt, src.source === 'engine')
   return {
     id: text(src.id),
-    ...(src.books ? { books: cutBooks(src.books, agents) } : {}),
+    ...(src.books ? { books: cutBooks(src.books, agents, t) } : {}),
     ...(src.taskEnds ? { taskEnds: Object.fromEntries(Object.entries(src.taskEnds).filter(([, end]) => end <= t)) } : {}),
     source: src.source === 'engine' ? 'engine' : 'workflow',
     openedAt,

@@ -94,6 +94,22 @@ export function readCodexLive(bin: string, timeoutMs = LIVE_TIMEOUT_MS): Limits 
   }
 }
 
+// The longest the read after a Codex call may take (#91): the call's end waits for it, so it is kept
+// short. A read takes about 0.6 to 2 s.
+export const AFTER_CALL_TIMEOUT_MS = 8_000
+
+// Codex's windows now, read in this process without blocking it: for the read after each Codex call,
+// while other calls may be running. Null when Codex cannot be started, or no answer comes in time.
+// `args`: as askCodex's.
+export async function readCodexLiveAsync(bin: string, timeoutMs = AFTER_CALL_TIMEOUT_MS, args?: string[]): Promise<Limits | null> {
+  try {
+    const got = await askCodex(bin, timeoutMs, args)
+    return got === null ? null : codexLiveLimits(got, Date.now())
+  } catch {
+    return null
+  }
+}
+
 // What the room checks read: the account's figures now, else the newest a Codex session wrote under
 // its home, marked as from the last call. `live` and `find` are replaced in tests.
 export function codexLimitsNow(home: string, live: (bin: string) => Limits | null = readCodexLive, find: () => string = () => which('codex')): Limits | null {

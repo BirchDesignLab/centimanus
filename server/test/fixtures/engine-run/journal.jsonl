@@ -41,4 +41,4 @@
 {"seq":41,"t":"2026-11-24T14:06:13.407Z","type":"log","trail":"sdd-task","message":"gate: gate-r1 green at 6b1f533"}
 {"seq":42,"t":"2026-11-24T14:06:13.407Z","type":"log","trail":"sdd-task","message":"ledger: 2 lines returned as ledgerLines"}
 {"seq":43,"t":"2026-11-24T14:06:13.407Z","type":"workflow_end","trail":"sdd-task","script":"C:/work/onetool\\engine\\test\\fixtures\\sdd-task.js","scriptHash":"08948e285bab7021","task":7,"how":"returned"}
-{"seq":44,"t":"2026-11-24T14:06:13.408Z","type":"run_end","how":"returned","outcome":{"what":"complete","questions":0,"escalated":0,"parked":0,"head":"6b1f53303a732ccc8c6aae6640399827c15250e3"},"next":"nothing"}
+{"seq":44,"t":"2026-11-24T14:06:13.408Z","type":"run_end","how":"returned","outcome":{"what":"complete","questions":0,"escalated":0,"parked":0,"head":"6b1f53303a732ccc8c6aae6640399827c15250e3"},"next":"nothing","used":{"claude":{"calls":8,"usageUnknown":0,"input":80,"cacheWrite":0,"cacheRead":0,"output":40,"readings":0,"fiveHour":null,"weekly":null,"reset":{"fiveHour":false,"weekly":false}}}}

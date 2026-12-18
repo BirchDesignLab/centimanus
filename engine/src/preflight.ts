@@ -27,6 +27,10 @@ export type Guard = {
   cli: (seat: string) => string | null // the seat's program, null if absent, or a lookup error from which
   signIn?: SignInOptions
   codexLimits: () => Limits | null
+  // Codex's windows read live from its account after one of its calls, for the call's points (#91):
+  // null when they cannot be read in time. Absent: no read after a call, as in every test that does
+  // not name it.
+  codexLive?: () => Promise<Limits | null>
   // Brings Claude's figures up to date with one small paid call when they are older than the setting
   // (claudeping.ts). Absent: never, as in every test that does not name it.
   ping?: () => Promise<Ping>

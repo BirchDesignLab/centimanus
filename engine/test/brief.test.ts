@@ -9,7 +9,7 @@ import { BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseB
 import type { BriefIO } from '../src/brief.ts'
 import { loadWorkflow } from '../src/load.ts'
 import { BUILD_LABEL } from '../src/seatcommit.ts'
-import { CLAUDE_BUILD, CODEX_EFFORT, CODEX_MODEL } from '../src/seats/tiers.ts'
+import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CODEX_EFFORT, CODEX_MODEL } from '../src/seats/tiers.ts'
 
 const TEXT = '# Fix the parser\n\nIt drops the last token.\n'
 const files: Record<string, string> = { 'b.md': TEXT, 'plain.md': '\n\nJust do the thing now\nand then more\n', 'empty.md': '  \n\n' }
@@ -31,7 +31,7 @@ test('a Claude brief takes its model and effort from the tiers file, and the res
   assert.equal(o.on, 'claude')
   assert.equal(o.repo, path.resolve('r'))
   assert.equal(o.cap, 5)
-  assert.deepEqual([o.model, o.effort], [CLAUDE_BUILD.model, CLAUDE_BUILD.effort])
+  assert.deepEqual([o.model, o.effort], [CLAUDE_BUILD.model, CLAUDE_BRIEF_EFFORT])
   assert.deepEqual([o.readOnly, o.then, o.rest], [false, null, []])
 })
 
@@ -99,7 +99,7 @@ test('the seat map gives the one rule to every call, and the args carry the brie
   assert.deepEqual(briefArgs(o, TEXT), { brief: TEXT, writable: true, name: 'Fix the parser', commit: 'engine' })
   const ro = parseBrief([...base, '--read-only', '--name', 'Look'], io())
   assert.deepEqual(briefArgs(ro, TEXT), { brief: TEXT, writable: false, name: 'Look', commit: 'none' })
-  assert.deepEqual(briefSeatMap(ro), { default: { seat: 'claude', model: CLAUDE_BUILD.model, effort: CLAUDE_BUILD.effort } })
+  assert.deepEqual(briefSeatMap(ro), { default: { seat: 'claude', model: CLAUDE_BUILD.model, effort: CLAUDE_BRIEF_EFFORT } })
 })
 
 // ---------- the bundled workflow ----------
@@ -185,4 +185,9 @@ test('a brief is complete when nothing failed and no commit the engine tried to 
   assert.deepEqual(briefOutcome('returned', 0, broke), { complete: false, pushable: false })
   assert.deepEqual(briefOutcome('returned', 1, ok), { complete: false, pushable: false })
   assert.deepEqual(briefOutcome('capped', 0, undefined), { complete: false, pushable: false })
+})
+
+test('a brief keeps its own defaults, whatever the kit seat maps pin: Codex high, Claude Sonnet high', () => {
+  assert.deepEqual([CODEX_MODEL, CODEX_EFFORT], ['gpt-6.3-astra', 'high'])
+  assert.deepEqual([CLAUDE_BUILD.model, CLAUDE_BRIEF_EFFORT], ['sonnet', 'high'])
 })

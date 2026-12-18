@@ -16,7 +16,7 @@ import { claudeArgs } from '../src/seats/claude.ts'
 import { codexArgs } from '../src/seats/codex.ts'
 import { CODEX_MODEL, KIT_FALLBACK, KIT_SEATS, kitSeats } from '../src/seats/defaults.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
-import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_SEAT } from '../src/seats/tiers.ts'
+import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_HEAD_SEAT, CODEX_REVIEW_SEAT, CODEX_SEAT } from '../src/seats/tiers.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 
 // ---------- --timeout-min ----------
@@ -52,18 +52,23 @@ test('a relative repoDir is made absolute once: the same path is the worked fold
 
 // ---------- the kit's default seat map ----------
 const claude = (model?: string, effort?: string) => ({ seat: 'claude', ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
-const codex = { seat: 'codex', model: CODEX_MODEL, effort: 'high' }
+// A Codex seat as the kit's default names it: the model, and no effort (the kit's, per role).
+const codex = { seat: 'codex', model: CODEX_MODEL }
+// The review labels stay high on Codex; the head checks, on Codex, go low.
+const codexReview = { seat: 'codex', model: CODEX_MODEL, effort: 'high' }
+const codexHead = { seat: 'codex', model: CODEX_MODEL, effort: 'low' }
 
-test("the kit's default: build and fix seats are Claude Sonnet high, review seats Codex high, and every other seat keeps the kit's own choice", () => {
+test("the kit's default: build and fix seats are Claude Sonnet at the kit's effort, review seats Codex high, and every other seat keeps the kit's own choice", () => {
   const want: Record<string, unknown> = {
     // sdd-task: build and fix
-    implementer: claude('sonnet', 'high'), 'implementer-retry': claude('sonnet', 'high'), 'implementer-continue': claude('sonnet', 'high'),
-    'fixer-pre': claude('sonnet', 'high'), 'fixer-r1': claude('sonnet', 'high'), 'fixer-r2': claude('sonnet', 'high'),
+    // (the model only: the effort is the kit's for the role, not pinned)
+    implementer: claude('sonnet'), 'implementer-retry': claude('sonnet'), 'implementer-continue': claude('sonnet'),
+    'fixer-pre': claude('sonnet'), 'fixer-r1': claude('sonnet'), 'fixer-r2': claude('sonnet'),
     // sdd-task: review
-    review: codex, 're-review-r1': codex, 're-review-r2': codex, 're-review-r7': codex,
+    review: codexReview, 're-review-r1': codex, 're-review-r2': codex, 're-review-r7': codex,
     // branch-review: review, and its one fix pass
-    reviewer: codex, 'reviewer-retry': codex, 'reviewer-gate': codex, 'reviewer-critical-retry': codex, 're-reviewer': codex,
-    fixer: claude('sonnet', 'high'), 'fixer-retry': claude('sonnet', 'high'),
+    reviewer: codexReview, 'reviewer-retry': codexReview, 'reviewer-gate': codexReview, 'reviewer-critical-retry': codexReview, 're-reviewer': codex,
+    fixer: claude('sonnet'), 'fixer-retry': claude('sonnet'),
     // The kit's own: the head checks (Haiku), the gate, the ruler, the checker, the progress checks,
     // and a fix round from the third on, where the kit may escalate the fixer under the same label.
     'verify-head-impl': claude(), 'verify-head-r1': claude(), 'verify-head-review': claude(), 'verify-head-t3': claude(),
@@ -76,7 +81,10 @@ test("the kit's default: build and fix seats are Claude Sonnet high, review seat
 test('--builds codex puts the build and fix seats on Codex too, in the kit default only; the others stay as they were', () => {
   const map = kitSeats('sdd-task', { builds: 'codex' }) as NonNullable<ReturnType<typeof kitSeats>>
   for (const label of ['implementer', 'implementer-retry', 'implementer-continue', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']) assert.deepEqual(ruleFor(map, label), codex, label)
-  for (const label of ['review', 're-review-r1', 'reviewer', 're-reviewer']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['review', 'reviewer', 'reviewer-retry']) assert.deepEqual(ruleFor(map, label), codexReview, label)
+  for (const label of ['re-review-r1', 're-reviewer']) assert.deepEqual(ruleFor(map, label), codex, label)
+  // The head checks are not Codex's under --builds codex: they stay the kit's Haiku.
+  assert.deepEqual(ruleFor(map, 'verify-head-impl'), claude())
   for (const label of ['gate-0', 'ruler-review', 'checker', 'verify-head-impl', 'fixer-r3']) assert.deepEqual(ruleFor(map, label), claude(), label)
   assert.deepEqual(kitSeats('sdd-task', { builds: 'claude' }), KIT_SEATS)
   assert.deepEqual(kitSeats('sdd-task', { builds: 'codex', fallback: true })?.codex?.fallback, KIT_FALLBACK)
@@ -91,7 +99,9 @@ test('--builds codex puts the build and fix seats on Codex too, in the kit defau
 
 test('--builds codex-only puts every seat on Codex, the kit own gate, ruler and head checks included', () => {
   const map = kitSeats('sdd-wave', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>
-  for (const label of ['implementer', 'fixer-r1', 'fixer-r3', 'review', 'reviewer', 'gate-0', 'ruler-review', 'checker', 'progress-pre', 'verify-head-t1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['implementer', 'fixer-r1', 'fixer-r3', 'gate-0', 'ruler-review', 'checker', 'progress-pre', 're-review-r1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['review', 'reviewer', 'reviewer-gate']) assert.deepEqual(ruleFor(map, label), codexReview, label)
+  for (const label of ['verify-head-t1', 'verify-head-impl', 'verify-head-r2']) assert.deepEqual(ruleFor(map, label), codexHead, label)
   // Except the committer (kit 1.7.0): Codex cannot commit in a linked worktree, so it stays Claude, on the kit's model.
   for (const label of ['committer', 'committer-pre', 'committer-r1', 'committer-r2']) assert.deepEqual(ruleFor(map, label), claude(), label)
   assert.deepEqual(ruleFor(KIT_SEATS, 'committer'), claude())
@@ -101,6 +111,8 @@ test('--builds codex-only puts every seat on Codex, the kit own gate, ruler and 
 
 test("the models the default names are the ones in tiers.ts, and nowhere else in the engine's source", () => {
   assert.deepEqual(codex, CODEX_SEAT)
+  assert.deepEqual(codexReview, CODEX_REVIEW_SEAT)
+  assert.deepEqual(codexHead, CODEX_HEAD_SEAT)
   assert.deepEqual(ruleFor(KIT_SEATS, 'implementer'), CLAUDE_BUILD)
   assert.deepEqual(KIT_FALLBACK, CLAUDE_FALLBACK)
   const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
@@ -146,7 +158,7 @@ test('both maps a run may settle on are shown with each seat, its model and effo
   assert.match(text, /cap: 12 paid attempts/)
   assert.match(text, /the kit's default seat map/)
   assert.match(text, /with Codex.*90 percent/)
-  assert.match(text, /implementer \(implementer, implementer-retry, implementer-continue\): claude sonnet\/high, permission mode auto/)
+  assert.match(text, /implementer \(implementer, implementer-retry, implementer-continue\): claude sonnet\/medium, permission mode auto/)
   assert.ok(text.includes(`reviewer (review): codex ${CODEX_MODEL}/high, sandbox workspace-write`), text)
   // The kit's own seats are shown with what they cost, not left to "what the script asks for".
   assert.match(text, /gate \(gate-0, gate-0-retry, gate-r1, gate-r1-retry\): claude sonnet\/low, permission mode auto/)
@@ -173,7 +185,7 @@ test('both maps a run may settle on are shown with each seat, its model and effo
 
 // The labels the default names are the ones the kit's task script uses: its fixture run with the
 // default over seats that start nothing, a review that says no once.
-test("the kit's task script under the default: Codex reviews, Claude Sonnet high builds and fixes, the kit's other seats as it chose", async () => {
+test("the kit's task script under the default: Codex reviews, Claude Sonnet builds and fixes at the kit's effort, the kit's other seats as it chose", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-kit-'))
   let head = 'a'.repeat(40)
   let n = 0
@@ -199,15 +211,71 @@ test("the kit's task script under the default: Codex reviews, Claude Sonnet high
   const lines = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
   const seen = Object.fromEntries(lines.filter((l) => l.type === 'agent_reserved').map((l) => [String(l.label), [l.seat, l.model, l.effort]]))
   assert.deepEqual(seen, {
-    implementer: ['claude', 'sonnet', 'high'],
+    implementer: ['claude', 'sonnet', 'medium'],
     'verify-head-impl': ['claude', 'haiku', undefined],
     review: ['codex', CODEX_MODEL, 'high'],
     'gate-0': ['claude', 'sonnet', 'low'],
-    'fixer-r1': ['claude', 'sonnet', 'high'],
+    'fixer-r1': ['claude', 'sonnet', 'medium'],
     'verify-head-r1': ['claude', 'haiku', undefined],
-    're-review-r1': ['codex', CODEX_MODEL, 'high'],
+    're-review-r1': ['codex', CODEX_MODEL, 'medium'],
     'gate-r1': ['claude', 'sonnet', 'low'],
   })
+})
+
+test('--builds codex-only on the kit task script: no Codex call is pinned but the review (high) and the head checks (low); the rest take the kit effort', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-kit-'))
+  let head = 'a'.repeat(40)
+  let n = 0
+  const ids = (prompt: string) => [...prompt.matchAll(/^- \[([^\]]+)\]/gm)].map((m) => m[1])
+  const finding = { id: 'Q1', severity: 'important', file: 'src/a.ts', line: '3', summary: 'problem Q1', fix: 'fix it', planMandated: false, contestsRuling: '', kind: 'quality' }
+  const reply = (req: SeatRequest) => {
+    const label = req.label
+    if (/^verify-head/.test(label)) return { output: { revParse: `${head}\n`, catFile: `EXISTS ${head}\n` } }
+    if (/^(implementer|fixer)/.test(label)) {
+      head = String(++n).repeat(40)
+      return { output: { status: 'DONE', commits: [{ sha: head, subject: `commit ${n}` }], head, testSummary: '3/3 passing', concerns: [], questions: [], declined: [] } }
+    }
+    if (label === 'review') return { output: { verdict: 'fail', findings: [finding], cannotVerify: [] } }
+    const guarded = !!(req.schema as { properties?: Record<string, unknown> })?.properties?.guardHits
+    if (/^gate/.test(label)) return { output: { ok: true, head, problems: [], ...(guarded ? { guardHits: [] } : {}) } }
+    if (/^re-review/.test(label)) return { output: { verdicts: ids(req.prompt).map((id) => ({ id, verdict: 'ADDRESSED', evidence: 'a.ts:1' })), newFindings: [], outOfScope: [] } }
+    throw new Error(`no answer made up for ${label}`)
+  }
+  const seats = { claude: fakeSeat('claude', reply), codex: fakeSeat('codex', reply) }
+  const args = { task: 7, title: 'Add the widget', repoDir: 'C:\\repo', branch: 'main', base: head, briefPath: 'C:/w/task-7-brief.md', reportPath: 'C:/w/task-7-report.md', workDir: 'C:/w', scratchRoot: 'C:/w/scratch', runLabel: 'p-t7' }
+  const end = await run({ runId: 'en_kit_co', script: path.join(import.meta.dirname, 'fixtures', 'sdd-task.js'), args, argsFile: null, seats, seatMap: kitSeats('sdd-task', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>, cap: 50, runDir: dir, cwd: dir, extraDirs: [], timeoutMs: 5000, say: () => {} })
+  assert.equal(end.how, 'returned')
+  const lines = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
+  const seen = Object.fromEntries(lines.filter((l) => l.type === 'agent_reserved').map((l) => [String(l.label), [l.seat, l.model, l.effort]]))
+  assert.deepEqual(seen, {
+    // The implementer and fixer: Codex, at what the kit asks (lean: medium), not a pinned high.
+    implementer: ['codex', CODEX_MODEL, 'medium'],
+    'verify-head-impl': ['codex', CODEX_MODEL, 'low'],
+    review: ['codex', CODEX_MODEL, 'high'],
+    'gate-0': ['codex', CODEX_MODEL, 'low'],
+    'fixer-r1': ['codex', CODEX_MODEL, 'medium'],
+    'verify-head-r1': ['codex', CODEX_MODEL, 'low'],
+    're-review-r1': ['codex', CODEX_MODEL, 'medium'],
+    'gate-r1': ['codex', CODEX_MODEL, 'low'],
+  })
+})
+
+test("a Codex rule that names no effort is shown as the kit's: its effort per role, and the effort the kit hands the call when known", () => {
+  const map = kitSeats('sdd-task', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>
+  // Without the kit's roles known (a map by label): said as what it is, not as "(no effort)".
+  const by = describeSeats(map, { cap: 1, lean: true, from: 'kit default' }).join('\n')
+  assert.ok(by.includes(`every other label: codex ${CODEX_MODEL}, the kit's effort per role, sandbox workspace-write`), by)
+  assert.ok(by.includes(`review: codex ${CODEX_MODEL}/high, sandbox workspace-write`), by)
+  assert.ok(by.includes(`verify-head*: codex ${CODEX_MODEL}/low, sandbox workspace-write`), by)
+  assert.doesNotMatch(by, /no effort\)/)
+  // A seat map file is not the kit's: the script's own.
+  assert.match(describeSeats({ default: { seat: 'codex', model: 'gpt-x' } }, { cap: 1, lean: true, from: 'file' }).join('\n'), /every label: codex gpt-x, the effort the script asks for, sandbox/)
+  // With the kit's roles known: the effort the kit hands each, marked as the kit's.
+  const dispatched = kitDispatch('sdd-task', path.join(import.meta.dirname, 'fixtures', 'sdd-task.js'), { task: 1 })
+  const text = describeSeats(map, { cap: 1, lean: true, from: 'kit default', dispatched }).join('\n')
+  assert.ok(text.includes(`implementer (implementer, implementer-retry, implementer-continue): codex ${CODEX_MODEL}/medium (the kit's effort for the role), sandbox`), text)
+  assert.ok(text.includes(`reviewer (review): codex ${CODEX_MODEL}/high, sandbox`), text)
+  assert.ok(text.includes(`${CODEX_MODEL}/low, sandbox workspace-write`) && /verifyHead \(.*\): codex gpt-6\.3-astra\/low, sandbox/.test(text), text)
 })
 
 // ---------- the effort shown is the effort sent ----------
