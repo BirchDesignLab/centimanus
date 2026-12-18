@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import fs from 'node:fs'
+import path from 'node:path'
 import { briefStop, readResult } from '../src/reader.ts'
 
 // The shapes are the kit's scripts' own returns.
@@ -70,4 +72,13 @@ test('a brief whose last line is STOP: <question> is stopped at STOP, its questi
   assert.equal(briefStop('stop: lower case is prose'), null)
   assert.equal(readResult('brief', null), null)
   assert.equal(readResult('brief', { status: 'stopped' }), null)
+})
+
+// A real brief's answer: run en_mxselyma1900f8e6, 12-18-26, Claude Haiku, a brief told to stop and ask.
+test('a real brief that stopped to ask reads as stopped at STOP, with its question', () => {
+  const said = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'brief', 'stop-result.json'), 'utf8'))
+  const got = readResult('brief', said)
+  assert.equal(got?.outcome.stopPoint, 'STOP')
+  assert.equal(got?.outcome.problem, 'Should I also create `bye.txt`, and if so, what should it contain?')
+  assert.equal(got?.next, 'answer')
 })
