@@ -51,10 +51,26 @@ export function readOnlyBrief(args: unknown, brief: boolean): boolean {
   return brief && commitModeOf(args, brief) === 'none' && (args as Record<string, unknown>).writable === false
 }
 
-// The brief script's seat may read the web (`--web`): WebFetch and WebSearch are added to a Claude
-// seat's tools, and a Codex seat's web search is live. Any other script that names it is run as the kit's default, without.
+// The brief script asks for the web (`--web`). Any other script that names it is run as the kit's
+// default, without.
 export function webBrief(args: unknown, brief: boolean): boolean {
   return brief && args !== null && typeof args === 'object' && (args as Record<string, unknown>).web === true
+}
+
+// The label of a web brief's reader: the one call given the web, and never the pen (#113). The
+// brief workflow sends the brief to a reader first, then the reader's findings to a writer.
+export const READER_LABEL = 'reader'
+
+// Does this call read the web? Only a web brief's reader. Every other call, a web brief's writer
+// included, has no web.
+export function webCall(args: unknown, brief: boolean, label: string): boolean {
+  return webBrief(args, brief) && label === READER_LABEL
+}
+
+// Is this call read-only? Every call of a read-only brief, and a web brief's reader: a seat that reads
+// the web never writes. Its tree is checked after it as a read-only brief's is.
+export function readOnlyCall(args: unknown, brief: boolean, label: string): boolean {
+  return readOnlyBrief(args, brief) || webCall(args, brief, label)
 }
 
 // Does the engine commit for this call? In `engine` mode (the brief script only) for any build seat;

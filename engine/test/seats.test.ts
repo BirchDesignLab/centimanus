@@ -178,12 +178,14 @@ test('the Codex seat never asks for approval, writable or read-only: the sandbox
   }
 })
 
-test('the Codex seat searches the web live only when the call may read the web, and never by the developer\'s own config otherwise', () => {
+test('the Codex seat searches the web live only for a read-only call that may read the web; one that may also write is refused; otherwise never, whatever the developer\'s config says', () => {
   const search = (a: string[]): string[] => a.flatMap((v, i) => (v === '-c' && String(a[i + 1]).startsWith('web_search=') ? [a[i + 1] as string] : []))
   assert.deepEqual(search(codexArgs(req({ writable: true }), 'C:/out/last.json', null)), ['web_search="disabled"'])
   assert.deepEqual(search(codexArgs(req({ writable: true, web: false }), 'C:/out/last.json', null)), ['web_search="disabled"'])
-  assert.deepEqual(search(codexArgs(req({ writable: true, web: true }), 'C:/out/last.json', null)), ['web_search="live"'])
-  assert.deepEqual(search(codexArgs(req({ writable: false, web: true }), 'C:/out/last.json', null)), ['web_search="live"'], 'a read-only seat may read the web')
+  assert.throws(() => codexArgs(req({ writable: true, web: true }), 'C:/out/last.json', null), /may not also write \(#113\)/)
+  const reader = codexArgs(req({ writable: false, web: true }), 'C:/out/last.json', null)
+  assert.deepEqual(search(reader), ['web_search="live"'], 'a read-only seat may read the web')
+  assert.equal(reader[reader.indexOf('--sandbox') + 1], 'read-only')
 })
 
 test('the Codex seat: its arguments, and input counted net of the cached part', () => {

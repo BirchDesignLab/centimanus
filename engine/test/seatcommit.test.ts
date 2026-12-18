@@ -7,7 +7,8 @@ import { briefArgs, briefOutcome, finishLines } from '../src/brief.ts'
 import { ROOT } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, readOnlyBrief, webBrief } from '../src/seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, READER_LABEL, commitForSeat, commitModeOf, headOf, readOnlyBrief, readOnlyCall, webBrief, webCall } from '../src/seatcommit.ts'
+import { readerRefusal } from '../src/seats/types.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Seat, SeatRequest, SeatResult } from '../src/seats/types.ts'
 import { fixture, tmp } from './helpers.ts'
@@ -460,4 +461,27 @@ test('web is the brief script\'s alone, and only when its args say true', () => 
   assert.equal(webBrief({ web: true }, false), false, 'a kit script that names it is not given the web')
   assert.equal(webBrief(null, true), false)
   assert.equal(webBrief('web', true), false)
+})
+
+// #113: reading the web and writing never share a call.
+test('only a web brief\'s reader reads the web, and it is always read-only; no call reads the web and writes', () => {
+  const web = { brief: 'x', writable: true, commit: 'engine', web: true }
+  assert.equal(READER_LABEL, 'reader')
+  assert.equal(BUILD_LABEL.test(READER_LABEL), false, 'the engine commits nothing for a reader')
+  assert.equal(webCall(web, true, 'reader'), true)
+  assert.equal(webCall(web, true, 'implementer'), false, 'the writer has no web')
+  assert.equal(webCall({ ...web, web: undefined }, true, 'reader'), false, 'no web brief, no web')
+  assert.equal(webCall(web, false, 'reader'), false, 'a kit script is never given the web')
+  assert.equal(readOnlyCall(web, true, 'reader'), true)
+  assert.equal(readOnlyCall(web, true, 'implementer'), false)
+  assert.equal(readOnlyCall({ brief: 'x', writable: false, commit: 'none' }, true, 'reviewer'), true)
+  for (const label of ['reader', 'implementer', 'reviewer', 'fixer']) {
+    for (const args of [web, { ...web, writable: false, commit: 'none' }, { brief: 'x', writable: true, commit: 'engine' }]) {
+      const req = { web: webCall(args, true, label), writable: !readOnlyCall(args, true, label) }
+      assert.equal(readerRefusal(req), null, `${label}: the runtime never asks a seat for the web and the pen`)
+    }
+  }
+  assert.match(String(readerRefusal({ web: true, writable: true })), /may not also write/)
+  assert.equal(readerRefusal({ web: true, writable: false }), null)
+  assert.equal(readerRefusal({ writable: true }), null)
 })

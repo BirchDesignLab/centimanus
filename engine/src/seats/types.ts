@@ -17,8 +17,10 @@ export type SeatRequest = {
   model?: string
   effort?: string
   writable: boolean
-  // The seat may read the web: a Claude seat is given WebFetch and WebSearch, a Codex seat live web
-  // search (otherwise disabled, whatever ~/.codex/config.toml says). A brief's `--web` only.
+  // The seat may read the web, and is then a reader: a Claude seat is given the web tools and Read,
+  // Glob and Grep, and no Bash, Edit or Write; a Codex seat live web search in a read-only sandbox.
+  // Otherwise Codex's web search is disabled, whatever ~/.codex/config.toml says. A brief's `--web`
+  // only, and never with `writable` (readerRefusal).
   web?: boolean
   extraDirs: string[] // folders outside cwd the agent may write to
   outDir: string // where the raw output of this call is kept, written as it arrives
@@ -59,3 +61,10 @@ export interface Seat {
 }
 
 export const noUsage = (): Usage => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 })
+
+// A seat that reads the web never writes (#113): a page can carry text aimed at the agent, so the
+// seat that reads untrusted pages holds no pen and no shell. Both adapters refuse such a request
+// before a process is started; the brief workflow splits a web brief into a reader and a writer.
+export function readerRefusal(req: Pick<SeatRequest, 'web' | 'writable'>): string | null {
+  return req.web === true && req.writable ? 'a seat that may read the web may not also write (#113): a web brief runs a reader, then a writer without the web' : null
+}

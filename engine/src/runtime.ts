@@ -17,7 +17,7 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyBrief, reportCommit, webBrief, worktreeNote } from './seatcommit.ts'
+import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
@@ -790,8 +790,8 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const brief = isBriefScript(scriptPath)
       const commitsFor = engineCommits({ seatCommits: Boolean(o.seatCommits), vendor: seat.name, label, args, brief })
       const engineMode = commitsFor && commitModeOf(args, brief) === 'engine'
-      const readOnly = readOnlyBrief(args, brief)
-      const web = webBrief(args, brief)
+      const readOnly = readOnlyCall(args, brief, label)
+      const web = webCall(args, brief, label)
       const messageFile = path.join(outDir, MESSAGE_FILE)
       const instructions = 'If a check refuses something, leave it out and report it; never encode, split or disguise a value to pass a check.'
       const sent = [String(prompt), instructions]
@@ -812,7 +812,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             cwd: o.cwd,
             model,
             effort,
-            // Only a read-only brief takes the pen away; every other call, the kit's included, is writable.
+            // Only a read-only brief, and a web brief's reader, take the pen away; every other call, the kit's included, is writable.
             writable: !readOnly,
             ...(web ? { web: true } : {}),
             extraDirs: o.extraDirs,
