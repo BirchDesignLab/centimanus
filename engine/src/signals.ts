@@ -224,13 +224,20 @@ export const feedbackOps = { append: (file: string, text: string): void => fs.ap
 
 export type Writer = { line(l: Line): void; held(h: Held): void }
 
-// One run's writer. `version` and `project` are worked out at the first record when not given.
+// One run's writer. `version` and `project` are worked out when the writer is made (the run's start),
+// not at its first record: that record is often a failed call, and git's time there would delay what
+// the runtime does next (a usage wall's hold reads the clock against the reset).
 export function feedbackWriter(o: { data: string; runId: string; cwd: string; say: (line: string) => void; version?: string; project?: string | null; now?: () => Date }): Writer {
   const mapper = signalMapper(o.runId)
   let file: string | null = null
   let n = 0
   let said = false
   let who: { version: string; project: string | null } | null = null
+  try {
+    who = { version: o.version ?? versionOf(), project: o.project !== undefined ? o.project : projectOf(o.cwd) }
+  } catch {
+    // Worked out again at the first record.
+  }
   const write = (drafts: Draft[]): void => {
     if (!drafts.length || !RUN_ID.test(o.runId)) return
     try {
