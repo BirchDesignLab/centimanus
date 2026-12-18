@@ -4,22 +4,32 @@
 //   npm run mutants                 every mutant
 //   npm run mutants -- --list       name them
 //   npm run mutants -- --only <id>  one of them (a prefix will do)
+//   npm run mutants -- --jobs <n>   n copies at once (default: the cores, at most 4)
+//   npm run mutants -- --full       every server test file for every mutant, not only those that reach the reducer
 //
 // Each mutant is one find-and-replace in server/src/reduce.ts. The server is copied to
-// sandbox/mutants/work and changed there, so the real file is never touched. A mutant is killed
-// when the tests fail. One that survives is a rule no test holds, unless it carries an `accept`
-// saying why the change makes no difference. The gate is "no unexplained survivor", not a score.
+// sandbox/mutants/work-<i>, one copy per worker, and changed there, so the real file is never
+// touched. A mutant is killed when the tests fail. One that survives is a rule no test holds,
+// unless it carries an `accept` saying why the change makes no difference. The gate is "no
+// unexplained survivor", not a score.
+//
+// Speed, without checking less. The workers take mutants from one queue and the lines are printed
+// in list order. A mutant runs only the server test files that reach the reducer, found from the
+// imports at startup; the baseline runs them all, and `--full` keeps every file for every mutant
+// (it is the check on the import graph). A mutant's files run one at a time and stop at the first
+// failure (node's runner has no bail option); the file that killed the last mutant goes first.
 //
 // No dependency, in the manner of sdd-kit's mutants.mjs. A `find` must match exactly once; a
 // mutant that no longer matches is stale and fails the run, so the list keeps up with the code.
 
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const work = path.join(root, 'sandbox', 'mutants', 'work')
+const mutantsDir = path.join(root, 'sandbox', 'mutants')
 const TARGET = 'server/src/reduce.ts'
 
 // id, the rule it breaks, find, replace. `accept` marks a survivor that is understood.
@@ -171,67 +181,153 @@ const MUTANTS = [
 
 const args = process.argv.slice(2)
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null
+const full = args.includes('--full')
+const jobsArg = args.includes('--jobs') ? Number(args[args.indexOf('--jobs') + 1]) : Math.min(os.availableParallelism(), 4)
+if (!Number.isInteger(jobsArg) || jobsArg < 1) {
+  console.error('--jobs wants a whole number of at least 1')
+  process.exit(2)
+}
 
 if (args.includes('--list')) {
   for (const m of MUTANTS) console.log(`${m.id.padEnd(26)} ${m.rule}${m.accept ? `  (accepted: ${m.accept})` : ''}`)
   process.exit(0)
 }
 
-// The engine never imports the reducer, so a mutant is run against the server's tests only. The
-// baseline runs the engine's too: the copy has to be a tree where the whole gate passes.
-const SERVER_TESTS = ['server/test/**/*.test.ts']
-const ALL_TESTS = [...SERVER_TESTS, 'engine/test/**/*.test.ts']
-function tests(globs = SERVER_TESTS) {
-  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--test', ...globs], { cwd: work, encoding: 'utf8' })
-  return r.status === 0
+const NODE = process.execPath
+const NODE_FLAGS = ['--disable-warning=ExperimentalWarning']
+// A test file that hangs counts as a failure, so the mutant is killed, after this long.
+const FILE_TIMEOUT_MS = 120_000
+
+const chosen = only ? MUTANTS.filter((m) => m.id.startsWith(only)) : MUTANTS
+const started = Date.now()
+
+// The source is read from the real tree, line endings made plain, and each find checked before
+// anything runs.
+const source = fs.readFileSync(path.join(root, TARGET), 'utf8').replaceAll('\r\n', '\n')
+const stale = new Map()
+const runnable = []
+for (const m of chosen) {
+  const count = source.split(m.find).length - 1
+  if (count === 1) runnable.push(m)
+  else stale.set(m, count)
 }
 
-fs.rmSync(work, { recursive: true, force: true })
-fs.mkdirSync(work, { recursive: true })
-fs.cpSync(path.join(root, 'server'), path.join(work, 'server'), { recursive: true })
-// The page's wording helpers are tested from server/test and are plain modules.
-fs.cpSync(path.join(root, 'web', 'src'), path.join(work, 'web', 'src'), { recursive: true })
-fs.cpSync(path.join(root, 'engine'), path.join(work, 'engine'), { recursive: true })
-// The copy has no package.json of its own; without this Node would not treat .ts as modules.
-fs.writeFileSync(path.join(work, 'package.json'), '{ "type": "module" }\n')
+// One copy per worker of what the tests need: the server, the page's wording helpers (tested from
+// server/test, plain modules) and the engine (a test may import it).
+const jobs = Math.max(1, Math.min(jobsArg, runnable.length))
+fs.mkdirSync(mutantsDir, { recursive: true })
+for (const d of fs.readdirSync(mutantsDir)) if (/^work(-\d+)?$/.test(d)) fs.rmSync(path.join(mutantsDir, d), { recursive: true, force: true })
+const copies = Array.from({ length: jobs }, (_, i) => path.join(mutantsDir, `work-${i}`))
+for (const dir of copies) {
+  fs.mkdirSync(dir, { recursive: true })
+  for (const sub of ['server', 'web/src', 'engine']) fs.cpSync(path.join(root, sub), path.join(dir, sub), { recursive: true })
+  // The copy has no package.json of its own; without this Node would not treat .ts as modules.
+  fs.writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }\n')
+  fs.writeFileSync(path.join(dir, TARGET), source)
+}
 
-const file = path.join(work, TARGET)
-const source = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
-fs.writeFileSync(file, source)
+/** The files under the given folders of dir (relative, forward slashes) that pass `keep`. */
+function listFiles(dir, folders, keep) {
+  const found = []
+  const walk = (d) => {
+    for (const e of fs.readdirSync(path.join(dir, d), { withFileTypes: true })) {
+      const rel = `${d}/${e.name}`
+      if (e.isDirectory()) walk(rel)
+      else if (keep(e.name)) found.push(rel)
+    }
+  }
+  for (const f of folders) walk(f)
+  return found.sort()
+}
 
-if (!tests(ALL_TESTS)) {
+/**
+ * The test files that reach the reducer: those that import it, or import a module that does, by
+ * any chain of relative imports (static, dynamic or re-export). Read from the unmutated copy.
+ * The files that import it directly come first, the likeliest to fail first.
+ */
+function reaching(dir, tests) {
+  const importers = new Map() // a module -> the files that import it
+  for (const f of listFiles(dir, ['server', 'web/src', 'engine'], (n) => /\.(ts|mjs|js)$/.test(n))) {
+    const text = fs.readFileSync(path.join(dir, f), 'utf8')
+    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1]))
+      if (!importers.has(target)) importers.set(target, new Set())
+      importers.get(target).add(f)
+    }
+  }
+  const seen = new Set([TARGET])
+  const queue = [TARGET]
+  while (queue.length) for (const f of importers.get(queue.shift()) ?? []) if (!seen.has(f)) (seen.add(f), queue.push(f))
+  const hit = tests.filter((t) => seen.has(t))
+  const direct = importers.get(TARGET) ?? new Set()
+  return [...hit.filter((t) => direct.has(t)), ...hit.filter((t) => !direct.has(t))]
+}
+
+const allTests = listFiles(copies[0], ['server/test'], (n) => n.endsWith('.test.ts'))
+const narrow = reaching(copies[0], allTests)
+const chosenTests = full || narrow.length === 0 ? allTests : narrow
+console.log(`${jobs} worker${jobs === 1 ? '' : 's'}, ${chosenTests.length} of ${allTests.length} server test files per mutant${full ? ' (--full)' : ': ' + chosenTests.map((t) => t.replace('server/test/', '')).join(' ')}`)
+
+// The baseline: every server test file, in the first copy. The engine's tests do not touch the
+// reducer and the Tests job runs them, so they are not run here.
+const base = spawnSync(NODE, [...NODE_FLAGS, '--test', ...allTests], { cwd: copies[0], encoding: 'utf8' })
+if (base.status !== 0) {
   console.error('The tests fail before any mutant is applied. Fix that first.')
   process.exit(1)
 }
 
-const chosen = only ? MUTANTS.filter((m) => m.id.startsWith(only)) : MUTANTS
-const survived = []
-const accepted = []
-const stale = []
-let killed = 0
+/** Runs one test file; resolves true when it passes. */
+function runFile(cwd, file) {
+  return new Promise((resolve) => {
+    const child = spawn(NODE, [...NODE_FLAGS, file], { cwd, stdio: 'ignore', windowsHide: true })
+    const timer = setTimeout(() => child.kill('SIGKILL'), FILE_TIMEOUT_MS)
+    child.on('error', () => (clearTimeout(timer), resolve(false)))
+    child.on('exit', (code) => (clearTimeout(timer), resolve(code === 0)))
+  })
+}
 
-for (const m of chosen) {
-  const count = source.split(m.find).length - 1
-  if (count !== 1) {
-    stale.push(m)
-    console.log(`stale     ${m.id}  (find matches ${count} times)`)
-    continue
-  }
-  fs.writeFileSync(file, source.replace(m.find, () => m.replace))
-  const pass = tests()
-  if (!pass) {
-    killed += 1
-    console.log(`killed    ${m.id}`)
-  } else if (m.accept) {
-    accepted.push(m)
-    console.log(`accepted  ${m.id}  (${m.accept})`)
-  } else {
-    survived.push(m)
-    console.log(`SURVIVED  ${m.id}  ${m.rule}`)
+// What came of each mutant, true when a test failed. Lines are printed in list order as the ones
+// before them are known.
+const outcome = new Map()
+let next = 0
+let printed = 0
+function flush() {
+  while (printed < chosen.length) {
+    const m = chosen[printed]
+    if (stale.has(m)) console.log(`stale     ${m.id}  (find matches ${stale.get(m)} times)`)
+    else if (!outcome.has(m)) return
+    else if (outcome.get(m)) console.log(`killed    ${m.id}`)
+    else if (m.accept) console.log(`accepted  ${m.id}  (${m.accept})`)
+    else console.log(`SURVIVED  ${m.id}  ${m.rule}`)
+    printed += 1
   }
 }
-fs.writeFileSync(file, source)
+flush()
 
-console.log(`\n${chosen.length} mutants: ${killed} killed, ${accepted.length} accepted, ${survived.length} survived, ${stale.length} stale`)
+async function worker(dir) {
+  const target = path.join(dir, TARGET)
+  let order = [...chosenTests]
+  while (next < runnable.length) {
+    const m = runnable[next++]
+    fs.writeFileSync(target, source.replace(m.find, () => m.replace))
+    let killed = false
+    for (const [i, f] of order.entries()) {
+      if (await runFile(dir, f)) continue
+      killed = true
+      order = [f, ...order.slice(0, i), ...order.slice(i + 1)]
+      break
+    }
+    outcome.set(m, killed)
+    flush()
+  }
+  fs.writeFileSync(target, source)
+}
+await Promise.all(copies.map(worker))
+
+const survived = runnable.filter((m) => !outcome.get(m) && !m.accept)
+const accepted = runnable.filter((m) => !outcome.get(m) && m.accept)
+const killed = runnable.filter((m) => outcome.get(m)).length
+console.log(`\n${chosen.length} mutants: ${killed} killed, ${accepted.length} accepted, ${survived.length} survived, ${stale.size} stale`)
 if (survived.length) console.log(`No test holds: ${survived.map((m) => m.id).join(', ')}`)
-process.exit(survived.length || stale.length ? 1 : 0)
+console.log(`${Math.round((Date.now() - started) / 1000)} s`)
+process.exit(survived.length || stale.size ? 1 : 0)

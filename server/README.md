@@ -89,7 +89,7 @@ The shapes it relies on come from real captures (`scripts/probes/`) or the docs,
 
 ### The mutants gate
 
-`npm run mutants` copies the server to `sandbox/mutants/work` and breaks `reduce.ts` one rule at a time, with one find-and-replace each. There are more than 120 mutants (124 at the time of writing). Every one must fail a test. A mutant that survives is a rule no test holds, unless it carries an `accept` saying why the change makes no difference. A mutant whose `find` no longer matches exactly once is stale and fails the run. Run it after any change to `reduce.ts`. A new rule gets a mutant. A survivor gets a test, or an `accept`.
+`npm run mutants` copies the server to `sandbox/mutants/work-<i>` (one copy per worker, up to 4, `--jobs <n>`) and breaks `reduce.ts` one rule at a time, with one find-and-replace each. There are more than 120 mutants (124 at the time of writing). Every one must fail a test. A mutant runs only the server test files that reach the reducer by import (`--full` runs them all), and the baseline runs them all. A mutant that survives is a rule no test holds, unless it carries an `accept` saying why the change makes no difference. A mutant whose `find` no longer matches exactly once is stale and fails the run. Run it after any change to `reduce.ts`. A new rule gets a mutant. A survivor gets a test, or an `accept`.
 
 Tests of the reducer: `server/test/reduce.test.ts` (Claude Code hooks, against real captures in `server/test/fixtures/`), `server/test/reduce-engine.test.ts` (engine runs), `server/test/codex.test.ts` (Codex lanes), `server/test/digest.test.ts` (the digest replays events through the reducer).
 
