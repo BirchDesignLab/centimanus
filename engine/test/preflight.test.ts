@@ -9,6 +9,7 @@ import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
 import type { SeatMap } from '../src/runtime.ts'
 import { which } from '../src/seats/proc.ts'
+import { KIT_SEATS_CODEX_ONLY } from '../src/seats/defaults.ts'
 import { fixture, guard, limits, repo, sh, signedIn, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 
@@ -122,14 +123,17 @@ test('refused: a Windows seat with only a .cmd names the file and the fix', asyn
   refused(await check(repo(), {}, { cli }), /"claude" command-line program was not found on PATH.*claude\.cmd.*claude\.exe on PATH/)
 })
 
-test('refused: a rule names a seat that does not exist, or gives another vendor a seat without a model and an effort', async () => {
+test('refused: a rule names a seat that does not exist, or gives another vendor a seat without a model', async () => {
   const r = repo()
   refused(await check(r, { seatMap: { default: { seat: 'gemini' } } }), /rule "default" names a seat that does not exist: "gemini"/)
   const room = { codexLimits: () => limits(NOW, 10, 10) }
-  refused(await check(r, { seatMap: { rules: { review: { seat: 'codex', model: 'm' } } } }, room), /rule "review" gives a seat to "codex" without naming both a model and an effort/)
-  refused(await check(r, { seatMap: { rules: { review: { seat: 'codex', effort: 'high' } } } }, room), /without naming both/)
+  refused(await check(r, { seatMap: { rules: { review: { seat: 'codex', effort: 'high' } } } }, room), /rule "review" gives a seat to "codex" without naming a model/)
   // A Claude rule may leave the model and effort to the script, which names them per call.
   assert.deepEqual((await check(r, { seatMap: { default: { seat: 'claude' }, rules: { gate: { seat: 'claude', model: 'haiku' } } } })).reasons, [])
+  // A Codex rule may leave the effort to the script, which asks one per role (#90). Wave w5 of
+  // mardiGrasMambo stopped here on the engine's own --builds codex-only map before this.
+  assert.deepEqual((await check(r, { seatMap: { rules: { review: { seat: 'codex', model: 'm' } } } }, room)).reasons, [])
+  assert.deepEqual((await check(r, { seatMap: KIT_SEATS_CODEX_ONLY }, room)).reasons, [])
 })
 
 test('refused: an input does not exist', async () => {
