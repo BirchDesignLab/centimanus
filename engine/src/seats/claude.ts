@@ -65,6 +65,23 @@ function limitsOf(events: Array<Record<string, unknown>>, now: number): Limits |
   return null
 }
 
+// A usage refusal (#101): the call's last `rate_limit_event` says "rejected". Documented, not captured:
+// the Agent SDK TypeScript reference (SDKRateLimitEvent, read 12-18-26) gives `rate_limit_info.status`
+// as "allowed", "allowed_warning" or "rejected", with `resetsAt`; the captured allowed events give it in
+// seconds (scripts/probes/window-costs.mjs). A rejection with `errorCode: "credits_required"` "cannot
+// continue until the user buys usage credits", which no wait clears, so it is no wall. `until`: the
+// reset it names, ms, or null.
+function wallOf(events: Array<Record<string, unknown>>): { until: number | null } | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]?.type !== 'rate_limit_event') continue
+    const info = (events[i] as { rate_limit_info?: { status?: unknown; resetsAt?: unknown; errorCode?: unknown } }).rate_limit_info
+    if (info?.status !== 'rejected' || info.errorCode === 'credits_required') return null
+    const at = info.resetsAt
+    return { until: typeof at === 'number' && Number.isFinite(at) ? (at < 1e12 ? at * 1000 : at) : null }
+  }
+  return null
+}
+
 // The largest input any one reply was given (fresh, read from cache and written to it), and the
 // window of the model that did the most, as the result line names it. Null when no reply said.
 function contextOf(events: Array<Record<string, unknown>>, result?: Record<string, any>): { peak: number; window: number | null } | null {
@@ -113,8 +130,11 @@ function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutM
   if (!ran.started) return fail(`claude could not be started: ${ran.stderr.slice(-300)}`)
   if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine')
   if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s${ran.unended ? `; the engine could not end it: process ${ran.pid} may still be running` : ''}`)
-  if (!result || !main) return fail(`claude exited ${ran.code} with no result: ${(ran.stderr || ran.stdout).slice(-300)}`)
-  if (main.is_error) return fail(typeof main.result === 'string' && main.result ? main.result : 'claude reported an error')
+  // What the vendor said failed, and its usage limit refused: the call is a wall, held as Codex's is.
+  const wall = wallOf(events)
+  const said = (error: string) => ({ ...fail(error), ...(wall ? { wall } : {}) })
+  if (!result || !main) return said(`claude exited ${ran.code} with no result: ${(ran.stderr || ran.stdout).slice(-300)}`)
+  if (main.is_error) return said(typeof main.result === 'string' && main.result ? main.result : 'claude reported an error')
   if (!req.schema) return { ok: true, output: results.map((e) => (typeof e.result === 'string' ? e.result : '')).filter((t) => t !== '').join('\n\n'), ...base }
   let output = main.structured_output
   if (!output || typeof output !== 'object') {

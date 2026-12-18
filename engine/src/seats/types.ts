@@ -49,6 +49,9 @@ export type SeatResult = {
   // The engine tried to end it and gave up: it, or a command it started, may still be running.
   unended?: boolean
   error?: string
+  // Claude only: the vendor's usage limit refused the call, so nothing ran (#101). `until`: the reset
+  // the refusal named, ms, or null. Codex's refusal is known by its words (seats/room.ts isUsageWall).
+  wall?: { until: number | null }
   // The vendor's usage windows as this call's own output gave them last, when it gives them.
   limits?: Limits | null
   // How full the call's context got: the largest input of any one reply, and the model's window

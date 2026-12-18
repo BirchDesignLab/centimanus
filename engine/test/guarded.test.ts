@@ -4,6 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { keepClaudeLimits } from '../src/budget.ts'
 import { findLock, lockFile, readLock } from '../src/checkout.ts'
 import type { Lock } from '../src/checkout.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
@@ -17,6 +18,7 @@ import type { RunEnd, RunSpec } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
 import { runProcess } from '../src/seats/proc.ts'
+import type { Limits } from '../src/seats/room.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import { fixture, guard, limits, repo, sh, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
@@ -331,6 +333,29 @@ test('--wait: Codex with no room and its reset near: the run starts, keeps Codex
   const logs = got.of('log').map((l) => String(l.message))
   assert.ok(logs.some((m) => /"review" waits: Codex's five-hour window is at 95 percent/.test(m)), JSON.stringify(logs))
   assert.equal(codex.calls.length, 1)
+})
+
+test("--wait: Claude with no room and its reset near: the run starts and its first Claude call waits for the reset; without it, refused at precondition (#101)", async () => {
+  // Claude's five-hour window at 95 percent, resetting within the longest wait. The first call's
+  // room check waits; once it has said so, the figures are brought up to date as a reset would.
+  const full = (at: number): Limits => ({ at, windows: [{ usedPercent: 95, windowMinutes: 300, resetsAt: at + 3_600_000 }, { usedPercent: 10, windowMinutes: 10080, resetsAt: at + 48 * 3_600_000 }] })
+  const r = repo()
+  keepClaudeLimits(r.data, full(Date.now()))
+  const refusedRun = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: ['a'] } })
+  assert.equal(refusedRun.end.how, 'precondition')
+  assert.match(String((refusedRun.of('preflight_failed')[0]?.reasons as string[])[0]), /^Claude's five-hour window is at 95 percent, over 90, and Claude's seats have no fallback .*add --wait to start now and let the first Claude call wait for it$/)
+  assert.equal(refusedRun.seat.calls.length, 0)
+
+  const w = repo()
+  keepClaudeLimits(w.data, full(Date.now()))
+  const reset = (line: string): void => {
+    if (/"a" waits: /.test(line)) keepClaudeLimits(w.data, limits(Date.now() + 1, 0, 10, 0))
+  }
+  const got = await guarded(w, 'labels.js', () => ({ output: 'ok' }), { args: { ...w.args, labels: ['a'] }, lookMs: 20, wait: true, say: reset })
+  assert.equal(got.end.how, 'returned')
+  assert.ok(got.logs.some((m) => /^Claude's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Claude call waits for the reset at /.test(m)), JSON.stringify(got.logs))
+  assert.ok(got.logs.some((m) => /"a" waits: Claude's five-hour window is at 95 percent/.test(m)), JSON.stringify(got.logs))
+  assert.equal(got.seat.calls.length, 2)
 })
 
 test("at the run's end the files its commits added are listed, with marks", async () => {

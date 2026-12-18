@@ -16,7 +16,7 @@ import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveC
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
-import { ROOM_DEFAULTS, codexRoom, inForce, limitsFile, login, readLimits, signIn, userTokenMessage } from './seats/room.ts'
+import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, login, readLimits, signIn, userTokenMessage } from './seats/room.ts'
 import type { Limits, Room, SignInOptions } from './seats/room.ts'
 import { readClaudeLimits } from './budget.ts'
 import { pingLine, wantsPing } from './seats/claudeping.ts'
@@ -43,8 +43,9 @@ export type Guard = {
 // stopped build seat leaves its work uncommitted, and the kit's own checks rule on it), and HEAD
 // is not held to the args' base, which the earlier run's commits have moved past. Both are said.
 export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; extraDirs?: string[]; seatNames: string[]; continues?: boolean
-  // --wait: the longest a launch with no Codex room may wait for its reset, ms. The run starts, and its
-  // first Codex call waits at the room check as any call does (#55). Absent: such a launch is refused.
+  // --wait: the longest a launch with no Codex or Claude room may wait for its reset, ms. The run starts,
+  // and its first call on that vendor waits at the room check as any call does (#55, #101). Absent:
+  // such a launch is refused.
   waitMs?: number }
 
 export type Checked = {
@@ -56,6 +57,7 @@ export type Checked = {
   branch: string | null
   seatMap: SeatMap // as settled for the whole run
   codex: Room | null // null when no rule gives Codex a seat
+  claude: Room | null // null when, once settled, no rule gives Claude a seat
   fallback: boolean // Codex's seats went to the named fallback
   sameVendor: boolean // after settling, every seat is one vendor's
   marks: string[] // folders whose added files are marked at the run's end, relative to the top
@@ -320,6 +322,19 @@ function dirtyPaths(top: string, byContent: boolean): { ok: true; paths: string[
   return { ok: true, paths: [...found] }
 }
 
+// A vendor with no room at launch, as one line in one shape for both (#101): with --wait and its reset
+// within the longest wait, the note that the run starts and its first call waits (`waits`); else the
+// reason it is refused, naming the knob, the longest wait when it was past it, and --wait when the
+// window resets. `fallback`: what is said of the vendor's fallback, for a refusal.
+function noRoom(who: 'Codex' | 'Claude', room: Room, waitMs: number | undefined, now: number, fallback: string): { waits: boolean; line: string } {
+  const until = room.until
+  const at = until === undefined ? '' : new Date(until).toISOString()
+  if (waitMs !== undefined && until !== undefined && until - now <= waitMs) return { waits: true, line: `${room.plain ?? room.why}: --wait, so the run starts and its first ${who} call waits for the reset at ${at}` }
+  const past = waitMs !== undefined && until !== undefined ? `, and the reset at ${at} is past the longest wait (${Math.round(waitMs / 60_000)} min; --hold-max-min sets it)` : ''
+  const hint = waitMs === undefined && until !== undefined ? `. It resets at ${at}: add --wait to start now and let the first ${who} call wait for it` : ''
+  return { waits: false, line: `${room.plain ?? room.why}${past}, and ${fallback}${room.fix ? ` ${room.fix}` : ''}${hint}` }
+}
+
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
   const reasons: string[] = []
@@ -343,20 +358,13 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     codex = codexRoom(g.codexLimits(), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, { vendor: 'codex', from: f.from })
     if (!codex.ok && !ownFallback) {
       const to = s.fallback
-      const until = codex.until
-      const at = until === undefined ? '' : new Date(until).toISOString()
-      const waits = o.waitMs !== undefined && until !== undefined && until - now <= o.waitMs
-      if (waits) {
-        // The developer chose to wait for Codex: its seats stay, a fallback named or not.
-        notes.push(`${codex.plain ?? codex.why}: --wait, so the run starts and its first Codex call waits for the reset at ${at}`)
-      } else if (to) {
+      const said = noRoom('Codex', codex, o.waitMs, now, "the seat map names no fallback for Codex's seats")
+      // The developer chose to wait for Codex: its seats stay, a fallback named or not.
+      if (said.waits) notes.push(said.line)
+      else if (to) {
         fallback = true
         seatMap = swapCodex(seatMap, to)
-      } else {
-        const past = o.waitMs !== undefined && until !== undefined ? `, and the reset at ${at} is past the longest wait (${Math.round(o.waitMs / 60_000)} min; --hold-max-min sets it)` : ''
-        const hint = o.waitMs === undefined && until !== undefined ? `. It resets at ${at}: add --wait to start now and let the first Codex call wait for it` : ''
-        reasons.push(`${codex.plain ?? codex.why}${past}, and the seat map names no fallback for Codex's seats${codex.fix ? ` ${codex.fix}` : ''}${hint}`)
-      }
+      } else reasons.push(said.line)
     }
   }
   const rules = rulesOf(seatMap)
@@ -489,7 +497,19 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     const after = readLimits(limitsFile(g.data)).claude.budget.pingAfterMin
     if (wantsPing(had, now, after)) notes.push(pingLine(await g.ping(), had ? Math.max(0, Math.round((now - had.at) / 60_000)) : null))
   }
-  return { reasons, notes, top, head, branch, seatMap, codex, fallback, sameVendor, marks }
+  // Claude's room, as Codex's is, on the figures as the ping left them (#101): refused, or with --wait
+  // started so its first Claude call waits for the reset. Claude's seats have no fallback yet (#102),
+  // so there is no fallback branch here. It counts Codex's seats the fallback gave to Claude.
+  let claude: Room | null = null
+  if (seats.has('claude')) {
+    const f = inForce(readLimits(limitsFile(g.data)).claude, seatMap.claude)
+    claude = claudeRoom(readClaudeLimits(g.data), now, f.budget, { vendor: 'claude', from: f.from })
+    if (!claude.ok) {
+      const said = noRoom('Claude', claude, o.waitMs, now, "Claude's seats have no fallback")
+      ;(said.waits ? notes : reasons).push(said.line)
+    }
+  }
+  return { reasons, notes, top, head, branch, seatMap, codex, claude, fallback, sameVendor, marks }
 }
 
 export type Added = { path: string; mark: 'work' | 'scripts' | null }

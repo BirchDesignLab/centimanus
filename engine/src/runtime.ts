@@ -86,10 +86,12 @@ export type RunSpec = {
   // The run's own name for the inbox's row, kept in the run's first line: a brief's, for one. Without
   // it the row is named by the script.
   name?: string
-  // The longest a call waits for Codex's window to reset when Codex refuses it for usage and the
-  // seat map names no fallback. Past it, or with no reset known, the call fails as any other.
+  // The longest a call waits for a window to reset when the vendor refuses it for usage: Codex when
+  // the seat map names no fallback, Claude always (#101). Past it, or with no reset known, the call
+  // fails as any other.
   holdMaxMs?: number
-  // --wait: a launch with no Codex room starts when the reset is within holdMaxMs, and waits for it (#55).
+  // --wait: a launch with no Codex or Claude room starts when the reset is within holdMaxMs, and its
+  // first call on that vendor waits for it (#55, #101).
   wait?: boolean
   // How long past the reset a held call waits. A minute unless a test says otherwise.
   holdSpareMs?: number
@@ -430,7 +432,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
       }, o.touchMs ?? TOUCH_MS)
       journal.write('preflight_ok', {
         repo: held.lock.repo, head: checked.head, branch: checked.branch, seatMap: checked.seatMap,
-        codex: checked.codex, fallback: checked.fallback, sameVendor: checked.sameVendor,
+        codex: checked.codex, claude: checked.claude, fallback: checked.fallback, sameVendor: checked.sameVendor,
       })
       for (const n of checked.notes) {
         journal.write('log', { trail: '', message: n })
@@ -871,11 +873,14 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           // Given up on: the call is over for the script, but its process may still be running.
           ...(res.unended ? { unended: true } : {}),
         })
-        // Codex refused the call for usage, so nothing ran. Its seats go to the fallback the seat
-        // map names, for the rest of the run; with none, the call waits for the window to reset.
-        // Either way the call is made again, as one more paid attempt. Twice at most for one call.
-        if (!res.ok && seat.name === 'codex' && isUsageWall(res.error) && !st.ending && st.reserved < o.cap && holds < 2) {
-          const to = st.seatMap.codex?.fallback
+        // The vendor refused the call for usage, so nothing ran. Codex's seats go to the fallback the
+        // seat map names, for the rest of the run; with none, the call waits for the window to reset.
+        // Claude has no fallback yet (#102): its call only waits. Either way the call is made again,
+        // as one more paid attempt. Twice at most for one call.
+        const walled = isVendor(seat.name) ? seat.name : null
+        if (!res.ok && walled && isUsageWall(walled, res) && !st.ending && st.reserved < o.cap && holds < 2) {
+          const who = walled === 'codex' ? 'Codex' : 'Claude'
+          const to = walled === 'codex' ? st.seatMap.codex?.fallback : undefined
           let m: string
           if (to && to.seat !== 'codex' && o.seats[to.seat]) {
             st.seatMap = swapCodex(st.seatMap, to)
@@ -888,9 +893,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             o.say(`${pad}  ${m}`)
           } else {
             const at = (o.guard?.now ?? Date.now)()
-            const until = wallUntil(res.error, seeCodex(), at, o.holdSpareMs)
+            // Claude's windows as its refusal's own stream gave them, else as last kept.
+            const figures = walled === 'codex' ? seeCodex() : (limits ?? (data ? readClaudeLimits(data) : null))
+            const until = wallUntil(walled, res, figures, at, o.holdSpareMs)
             if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) break
-            m = `Codex refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
+            m = `${who} refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
             await sleep(until - at, st.stop.signal)

@@ -105,29 +105,48 @@ test("read from Codex's home: the newest figures across its session files, and n
 const REFUSED = 'codex failed: {"message":"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 2:20 PM."}'
 
 test('a usage refusal is known by Codex\'s own words, and nothing else is', () => {
-  assert.equal(isUsageWall(REFUSED), true)
-  assert.equal(isUsageWall('codex failed: the model refused'), false)
-  assert.equal(isUsageWall(undefined), false)
+  assert.equal(isUsageWall('codex', { error: REFUSED }), true)
+  assert.equal(isUsageWall('codex', { error: 'codex failed: the model refused' }), false)
+  assert.equal(isUsageWall('codex', {}), false)
 })
 
 test('when to try again: the last reset among the windows the figures show used up, a minute on', () => {
   const short = { usedPercent: 100, windowMinutes: 300, resetsAt: NOW + HOUR }
   const long = { usedPercent: 40, windowMinutes: 10080, resetsAt: NOW + 48 * HOUR }
-  assert.equal(wallUntil(REFUSED, { at: NOW, windows: [short, long] }, NOW), NOW + HOUR + 60_000)
-  assert.equal(wallUntil(REFUSED, { at: NOW, windows: [short, { ...long, usedPercent: 100 }] }, NOW), NOW + 48 * HOUR + 60_000, 'both used up: the later reset')
+  assert.equal(wallUntil('codex', { error: REFUSED }, { at: NOW, windows: [short, long] }, NOW), NOW + HOUR + 60_000)
+  assert.equal(wallUntil('codex', { error: REFUSED }, { at: NOW, windows: [short, { ...long, usedPercent: 100 }] }, NOW), NOW + 48 * HOUR + 60_000, 'both used up: the later reset')
 })
 
 test('when to try again, with no window shown used up: the time of day the message names, the next such time', () => {
   const noon = new Date(2026, 11, 14, 12, 0, 0).getTime()
-  assert.equal(wallUntil(REFUSED, limits(noon, 50, 50), noon), new Date(2026, 11, 14, 14, 20, 0).getTime() + 60_000)
+  assert.equal(wallUntil('codex', { error: REFUSED }, limits(noon, 50, 50), noon), new Date(2026, 11, 14, 14, 20, 0).getTime() + 60_000)
   const evening = new Date(2026, 11, 14, 18, 0, 0).getTime()
-  assert.equal(wallUntil(REFUSED, null, evening), new Date(2026, 11, 15, 14, 20, 0).getTime() + 60_000, 'already past today')
-  assert.equal(wallUntil('try again at 12:05 AM', null, noon), new Date(2026, 11, 15, 0, 5, 0).getTime() + 60_000)
+  assert.equal(wallUntil('codex', { error: REFUSED }, null, evening), new Date(2026, 11, 15, 14, 20, 0).getTime() + 60_000, 'already past today')
+  assert.equal(wallUntil('codex', { error: 'try again at 12:05 AM' }, null, noon), new Date(2026, 11, 15, 0, 5, 0).getTime() + 60_000)
 })
 
 test('when to try again, with neither: the short window\'s reset, or not known', () => {
-  assert.equal(wallUntil('usage limit', limits(NOW, 50, 50, 0, HOUR), NOW), NOW + HOUR + 60_000)
-  assert.equal(wallUntil('usage limit', null, NOW), null)
+  assert.equal(wallUntil('codex', { error: 'usage limit' }, limits(NOW, 50, 50, 0, HOUR), NOW), NOW + HOUR + 60_000)
+  assert.equal(wallUntil('codex', { error: 'usage limit' }, null, NOW), null)
+})
+
+// Claude's usage refusal is its seat's `wall`: a `rate_limit_event` whose `rate_limit_info.status` is
+// "rejected", read by seats/claude.ts. The shape is from Claude Code's documentation (the Agent SDK
+// TypeScript reference, SDKRateLimitEvent, read 12-18-26); no capture of one exists, as making one
+// would spend a window. Its words are never read: Codex's are not Claude's.
+test("a Claude usage refusal is known by its seat's wall, not by words; it is tried again at the reset it named", () => {
+  assert.equal(isUsageWall('claude', { error: 'x', wall: { until: NOW + HOUR } }), true)
+  assert.equal(isUsageWall('claude', { error: 'x', wall: { until: null } }), true)
+  assert.equal(isUsageWall('claude', { error: REFUSED }), false, "Codex's words are not Claude's")
+  assert.equal(isUsageWall('codex', { error: 'x', wall: { until: NOW + HOUR } }), false, "a wall is Claude's")
+  assert.equal(wallUntil('claude', { wall: { until: NOW + HOUR } }, null, NOW), NOW + HOUR + 60_000)
+  // A window the figures show used up and resetting later wins: the later of the two.
+  const week = { at: NOW, windows: [{ usedPercent: 40, windowMinutes: 300, resetsAt: NOW + 2 * HOUR }, { usedPercent: 100, windowMinutes: 10080, resetsAt: NOW + 30 * HOUR }] }
+  assert.equal(wallUntil('claude', { wall: { until: NOW + HOUR } }, week, NOW), NOW + 30 * HOUR + 60_000)
+  // No reset named: the figures, as Codex's; a time of day in the words is not read for Claude.
+  assert.equal(wallUntil('claude', { error: 'try again at 2:20 PM', wall: { until: null } }, limits(NOW, 50, 50, 0, HOUR), NOW), NOW + HOUR + 60_000)
+  assert.equal(wallUntil('claude', { error: 'try again at 2:20 PM', wall: { until: null } }, null, NOW), null)
+  assert.equal(wallUntil('claude', { wall: { until: NOW - HOUR } }, null, NOW), null, 'a reset already past says nothing')
 })
 
 // ---------- the limits the developer sets: limits.json in the inbox's data folder ----------
