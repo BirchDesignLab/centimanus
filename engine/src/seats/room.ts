@@ -67,8 +67,9 @@ export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?
 export type Window = { usedPercent: number; windowMinutes: number; resetsAt: number } // resetsAt in ms
 // at: the line's own time, ms. source: where the figures came from, when the reader knows: `live`, the
 // vendor's account asked just now (codexlive.ts); `last call`, what the last call left behind, which
-// does not see a reset or the developer's own use since.
-export type Limits = { at: number; windows: Window[]; source?: 'live' | 'last call' }
+// does not see a reset or the developer's own use since; `call`, a call's own output as it ended (a
+// Codex seat's rollout, seats/codex.ts readRollout), as current as a live read made then.
+export type Limits = { at: number; windows: Window[]; source?: 'live' | 'last call' | 'call' }
 
 export type RoomSettings = { fiveHourMax: number; weeklyMax: number; maxAgeHours: number }
 // Room was ruled by the developer, 11-24-26: Codex takes its seats while each window is at or
@@ -299,7 +300,7 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
 // One vendor's windows as a line: where each stands, how old the figures are, the calls out, and
 // whether one more call may start. Pure.
 // Where the figures came from, as a room line says it after their age. Empty when not known.
-export const sourceText = (l: Limits): string => (l.source === 'live' ? ', live from the account' : l.source === 'last call' ? ', from the last call: a reset or other use since then is not seen' : '')
+export const sourceText = (l: Limits): string => (l.source === 'live' ? ', live from the account' : l.source === 'last call' ? ', from the last call: a reset or other use since then is not seen' : l.source === 'call' ? ", from the last call's own output" : '')
 
 export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
   const a = admit(who, limits, out, now, b, origin)
@@ -575,7 +576,8 @@ export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, o
     windows: { fiveHour: win(a.fiveHour, short), weekly: win(a.weekly, long) },
     figuresAt: limits ? limits.at : null,
     ageMinutes: limits ? Math.max(0, Math.round((now - limits.at) / 60_000)) : null,
-    source: limits?.source ?? null,
+    // A call's own figures are what the last call left, as the page says them.
+    source: limits?.source === 'call' ? 'last call' : (limits?.source ?? null),
     limits: { fiveHour: { value: f.budget.fiveHourMax, source: f.from.fiveHourMax }, weekly: { value: f.budget.weeklyMax, source: f.from.weeklyMax } },
     reserves: { fiveHour: { value: f.budget.reserve, source: f.from.reserve }, weekly: { value: f.budget.weeklyReserve, source: f.from.weeklyReserve } },
     pingAfterMin: vendor === 'claude' ? { value: f.budget.pingAfterMin ?? 0, source: f.from.pingAfterMin ?? 'default' } : null,

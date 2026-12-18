@@ -123,6 +123,66 @@ test("a Claude seat's input and cache are drawn as its replies came, and its out
   assert.deepEqual(agentOf(bare, 'builder').burn, [[3, 4, 708, 8_644, 9_273]])
 })
 
+// What a Codex seat keeps beside its output (#100): one line per reply, its time and its own usage, as
+// the seat takes them from its rollout's token_count lines (shape from scripts/probes/codex-token-count.mjs,
+// CLI 0.177.4). Codex's input_tokens holds the cached part. These two add up to the checker's total.
+const CODEX_REPLIES = [
+  { timestamp: '2026-11-24T11:20:08.000Z', last_token_usage: { input_tokens: 17_000, cached_input_tokens: 8_000, cache_write_input_tokens: 0, output_tokens: 60, reasoning_output_tokens: 0, total_tokens: 17_060 } },
+  { timestamp: '2026-11-24T11:20:27.000Z', last_token_usage: { input_tokens: 17_266, cached_input_tokens: 8_896, cache_write_input_tokens: 0, output_tokens: 84, reasoning_output_tokens: 0, total_tokens: 17_350 } },
+].map((l) => JSON.stringify(l)).join('\n') + '\n'
+const checkerEndsAt = (at: number) => launchRun().map((l) => (l.type === 'agent_end' && l.key === 'c' ? { ...l, at } : l.type === 'workflow_end' || l.type === 'run_end' ? { ...l, at: at + 1 } : l))
+
+test("a Codex seat's replies are drawn as they came, from the lines it kept of its rollout, and its total is still its end's (#100)", () => {
+  const journal = journalOf(checkerEndsAt(T('11:20:45.000')))
+  const run = buildEngineRun({ id: 'en_launch', journal, outputs: {}, codexOutputs: { [CHECKER]: CODEX_REPLIES }, goneAt: null, now: T('11:21:00') })
+  const c = agentOf(run, 'checker')
+  // Fresh input net of the cached part, as the seat's own total counts it.
+  assert.deepEqual(c.burn, [
+    [0, 9_000, 60, 8_000, 0],
+    [2, 8_370, 84, 8_896, 0],
+  ])
+  assert.deepEqual(c.tokens, CODEX_USAGE)
+  // Cut at 20 s: only the first reply was in.
+  assert.deepEqual(agentOf(cutRun(run, T('11:20:20')), 'checker').burn, [[0, 9_000, 60, 8_000, 0]])
+  // Without them, as before: the whole total at its end.
+  assert.deepEqual(agentOf(buildEngineRun({ id: 'en_launch', journal, outputs: {}, goneAt: null, now: T('11:21:00') }), 'checker').burn, [[3, 17_370, 144, 16_896, 0]])
+  // A Claude seat's kept replies are never read as Codex's, nor Codex's as Claude's.
+  const crossed = buildEngineRun({ id: 'en_launch', journal, outputs: { [CHECKER]: CLAUDE }, codexOutputs: { [BUILDER]: CODEX_REPLIES }, goneAt: null, now: T('11:21:00') })
+  assert.deepEqual(agentOf(crossed, 'checker').burn, [[3, 17_370, 144, 16_896, 0]])
+  assert.deepEqual(agentOf(crossed, 'builder').burn, [[0, 4, 708, 8_644, 9_273]])
+})
+
+test("the runs source reads a Codex seat's kept replies from inside the run's folder (#100)", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-engine-run-'))
+  const runDir = path.join(root, 'run')
+  const checker = path.join(runDir, 'agents', '02-checker')
+  fs.mkdirSync(checker, { recursive: true })
+  fs.writeFileSync(path.join(checker, 'token-count.jsonl'), CODEX_REPLIES)
+  const lines = checkerEndsAt(T('11:20:45.000')).map((l) => (l.key === 'c' && l.type === 'agent_reserved' ? { ...l, outDir: checker } : l))
+  fs.writeFileSync(path.join(runDir, 'journal.jsonl'), journalOf(lines))
+  const clock = T('11:21:00')
+  const q = createReads({ now: () => clock, recheckMs: 0 })
+  const store = new Store(':memory:')
+  const runs = createRuns({ store, reads: q, now: () => clock, engine: { registration: (id) => (id === 'en_launch' ? { runId: id, runDir, lock: null } : null), touch: () => null } })
+  try {
+    let got = runs.get('en_launch', 'en_launch')
+    for (let i = 0; i < 12; i++) {
+      await q.drain()
+      got = runs.get('en_launch', 'en_launch')
+    }
+    assert.ok(got)
+    assert.equal(got.reading, null)
+    assert.deepEqual(agentOf(got, 'checker').burn, [
+      [0, 9_000, 60, 8_000, 0],
+      [2, 8_370, 84, 8_896, 0],
+    ])
+  } finally {
+    q.close()
+    store.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a cut of the whole engine run equals a build from what had been written by then', () => {
   for (const [end, gone] of [
     [true, null],

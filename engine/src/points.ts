@@ -75,11 +75,12 @@ export class Meter {
     this.now = now
   }
 
-  // A reading a vendor's windows counts: Codex's only as read live from the account; Claude's from a
-  // call's own stream, or the kept figures while fresh. Newer than the last, or it is the same one.
+  // A reading a vendor's windows counts: Codex's as read live from the account, or from a call's own
+  // rollout (#100); Claude's from a call's own stream, or the kept figures while fresh. Newer than the
+  // last, or it is the same one.
   private counts(vendor: Vendor, l: Limits | null): l is Limits {
     if (!l || !Array.isArray(l.windows) || !l.windows.length) return false
-    if (vendor === 'codex' ? l.source !== 'live' : l.source === 'last call' && this.now() - l.at > KEPT_FRESH_MS) return false
+    if (vendor === 'codex' ? l.source !== 'live' && l.source !== 'call' : l.source === 'last call' && this.now() - l.at > KEPT_FRESH_MS) return false
     const last = this.v[vendor].last
     return !last || l.at > last.at
   }

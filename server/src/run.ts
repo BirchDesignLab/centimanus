@@ -165,6 +165,45 @@ export function readReplies(source: string): AgentFacts {
   return repliesFold.result(s)
 }
 
+// A Codex seat's replies as it kept them beside its output (#100): one line each, its time and its own
+// `last_token_usage` from the call's rollout (shape from scripts/probes/codex-token-count.mjs, CLI
+// 0.177.4). Codex's input_tokens holds the cached part, so a line's input is net of it, as the seat's
+// own total counts it. Each line is a reply of its own.
+export const codexRepliesFold: Fold<Replies, AgentFacts> = {
+  start: repliesFold.start,
+  line(s, raw) {
+    if (!raw.trim()) return
+    let line: unknown
+    try {
+      line = JSON.parse(raw)
+    } catch {
+      return
+    }
+    if (!isObject(line) || !isObject(line.last_token_usage)) return
+    const at = stamp(line.timestamp)
+    if (at === null) return
+    s.first = earliest([s.first, at])
+    s.last = latest([s.last, at])
+    const u = line.last_token_usage
+    const cached = count(u.cached_input_tokens)
+    s.lines.push({
+      at,
+      id: `codex reply ${s.lines.length}`,
+      input: Math.max(0, count(u.input_tokens) - cached),
+      output: count(u.output_tokens),
+      cacheRead: cached,
+      cacheWrite: count(u.cache_write_input_tokens),
+    })
+  },
+  result: repliesFold.result,
+}
+
+export function readCodexReplies(source: string): AgentFacts {
+  const s = codexRepliesFold.start()
+  if (typeof source === 'string') for (const raw of source.split('\n')) codexRepliesFold.line(s, raw)
+  return codexRepliesFold.result(s)
+}
+
 const ASK_LISTS = ['questions', 'founder_questions', 'open_for_founder', 'openQuestions']
 const NO_VERDICTS = new Set(['fail', 'block', 'fixes', 'issues-found'])
 const YES_VERDICTS = new Set(['pass', 'approve', 'clean'])

@@ -4,8 +4,9 @@
 // Billing over time. A Claude seat's stream gives each reply's input, cache read and cache write with
 // a time, and they add up to what its result line reports; its output count is only as it stood when
 // each block began (scripts/probes/stream-usage.mjs). So input and cache are drawn as the replies
-// came, and everything else the seat's end reported lands at that end. Codex reports once, at the
-// end, with no time on the line: its total is drawn from the end and nothing before it.
+// came, and everything else the seat's end reported lands at that end. A Codex seat keeps each reply's
+// usage, with its time, from its rollout (#100), and those are drawn as they came, output included;
+// with none kept, its total is drawn from the end and nothing before it.
 
 import { parseEngineLine, takeRun, type EngineLine } from './engine.ts'
 import type { Fold } from './tail.ts'
@@ -17,6 +18,7 @@ import {
   NOTHING_BACK,
   num,
   outcomeOf,
+  readCodexReplies,
   readReplies,
   saidSinceOf,
   short,
@@ -38,6 +40,9 @@ export interface EngineRunInput {
   // Each Claude seat's raw output by the outDir its reservation named: its text, or what the reply
   // fold made of it. Absent: nothing drawn before its end.
   outputs: Record<string, string | AgentFacts>
+  // Each Codex seat's kept replies (token-count.jsonl) by its outDir, as `outputs`. Kept apart: a seat
+  // that falls back to the other vendor keeps the same folder.
+  codexOutputs?: Record<string, string | AgentFacts>
   // When the run was found not running: its owner's last touch and the grace after it, once that
   // has passed. Null while it runs, and once its end is in.
   goneAt: number | null
@@ -165,20 +170,23 @@ function taskOf(trail: unknown, tasks: Map<string, string>): { task: string | nu
 const time = (l: EngineLine | null): number | null => (l ? stamp(l.t) : null)
 
 // The reply lines to draw for one attempt: a Claude seat's input and cache as they came, with output
-// left out, then one line at its end for whatever the end reported beyond them.
-function linesOf(a: Attempt, outputs: EngineRunInput['outputs'], reported: Usage | null): ReplyLine[] {
+// left out, or a Codex seat's replies whole; then one line at its end for whatever the end reported
+// beyond them.
+function linesOf(a: Attempt, outputs: EngineRunInput['outputs'], codex: NonNullable<EngineRunInput['codexOutputs']>, reported: Usage | null): ReplyLine[] {
   const out: ReplyLine[] = []
   const start = time(a.reserved)
   const end = time(a.end)
-  const raw = typeof a.reserved.outDir === 'string' && Object.hasOwn(outputs, a.reserved.outDir) ? outputs[a.reserved.outDir] : undefined
-  const facts: unknown = typeof raw === 'string' ? readReplies(raw) : raw
+  const seat = a.reserved.seat
+  const kept = seat === 'claude' ? outputs : seat === 'codex' ? codex : {}
+  const raw = typeof a.reserved.outDir === 'string' && Object.hasOwn(kept, a.reserved.outDir) ? kept[a.reserved.outDir] : undefined
+  const facts: unknown = typeof raw === 'string' ? (seat === 'codex' ? readCodexReplies(raw) : readReplies(raw)) : raw
   // A retry appends to the same file. A failed launch owns none of it.
-  if (a.reserved.seat === 'claude' && a.start && isObject(facts)) {
+  if (a.start && isObject(facts)) {
     for (const l of Array.isArray(facts.lines) ? facts.lines : []) {
       if (!isObject(l) || typeof l.id !== 'string') continue
       const at = num(l.at)
       if (at === null || (start !== null && at < start) || (end !== null && at > end)) continue
-      out.push({ at, id: l.id, input: num(l.input) ?? 0, output: 0, cacheRead: num(l.cacheRead) ?? 0, cacheWrite: num(l.cacheWrite) ?? 0 })
+      out.push({ at, id: l.id, input: num(l.input) ?? 0, output: seat === 'codex' ? (num(l.output) ?? 0) : 0, cacheRead: num(l.cacheRead) ?? 0, cacheWrite: num(l.cacheWrite) ?? 0 })
     }
   }
   if (end !== null && reported) {
@@ -188,12 +196,13 @@ function linesOf(a: Attempt, outputs: EngineRunInput['outputs'], reported: Usage
     const drawn: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
     for (const l of reached.values()) {
       drawn.input += l.input
+      drawn.output += l.output
       drawn.cacheRead += l.cacheRead
       drawn.cacheWrite += l.cacheWrite
     }
     const rest = {
       input: Math.max(0, reported.input - drawn.input),
-      output: reported.output,
+      output: Math.max(0, reported.output - drawn.output),
       cacheRead: Math.max(0, reported.cacheRead - drawn.cacheRead),
       cacheWrite: Math.max(0, reported.cacheWrite - drawn.cacheWrite),
     }
@@ -207,6 +216,7 @@ export function buildEngineRun(input: EngineRunInput): RunPicture {
   const src: Record<string, unknown> = isObject(input) ? input : {}
   const now = num(src.now) ?? 0
   const outputs = isObject(src.outputs) ? (src.outputs as EngineRunInput['outputs']) : {}
+  const codexOutputs = isObject(src.codexOutputs) ? (src.codexOutputs as NonNullable<EngineRunInput['codexOutputs']>) : {}
   const p = recordFrom(src.journal)
   const openedAt = time(p.open)
   const closedAt = time(p.close)
@@ -230,7 +240,7 @@ export function buildEngineRun(input: EngineRunInput): RunPicture {
     const reported = a.end?.usageKnown === true ? usageOf(a.end.usage) : null
     // A seat may keep writing after its owner disappears. Replay stops with the owner.
     const until = end === null && lostAt !== null ? Math.min(now, lostAt) : now
-    const burn = startedAt !== null ? burnOf(linesOf(a, outputs, reported), startedAt, until, end) : []
+    const burn = startedAt !== null ? burnOf(linesOf(a, outputs, codexOutputs, reported), startedAt, until, end) : []
     // Keep partial slices for replay before the loss or failure. Only the vendor can give a final total.
     const usageKnown = end !== null ? reported !== null : lostAt === null && burn.length > 0
     const { task, group } = taskOf(r.trail, p.tasks)
@@ -318,10 +328,10 @@ export function engineBooks(journal: string | EngineRecord, goneAt: number | nul
   return totalBooks(lines, usedOf(p.close))
 }
 
-// The outDirs of the run's Claude seats, as their reservations named them, for the reader to fetch.
-export function claudeOutDirs(journal: string | EngineRecord): string[] {
+// The outDirs of the run's seats of one vendor, as their reservations named them, for the reader to fetch.
+export function outDirsOf(journal: string | EngineRecord, seat: 'claude' | 'codex'): string[] {
   const out = new Set<string>()
-  for (const a of recordFrom(journal).attempts) if (a.reserved.seat === 'claude' && typeof a.reserved.outDir === 'string') out.add(a.reserved.outDir)
+  for (const a of recordFrom(journal).attempts) if (a.reserved.seat === seat && typeof a.reserved.outDir === 'string') out.add(a.reserved.outDir)
   return [...out]
 }
 

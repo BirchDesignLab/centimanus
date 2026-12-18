@@ -7,12 +7,12 @@
 import path from 'node:path'
 import { ENGINE_RUN_ID } from './engine.ts'
 import type { Registration } from './engine.ts'
-import { buildEngineRun, claudeOutDirs, engineBooks, engineRecordFold, lastLineAt } from './engine-run.ts'
+import { buildEngineRun, engineBooks, engineRecordFold, lastLineAt, outDirsOf } from './engine-run.ts'
 import type { EngineRunInput } from './engine-run.ts'
 import { reduce } from './reduce.ts'
 import { transcripts } from './reads.ts'
 import type { Fold, Reads } from './reads.ts'
-import { buildRun, readJournal, repliesFold } from './run.ts'
+import { buildRun, codexRepliesFold, readJournal, repliesFold } from './run.ts'
 import type { RunInput } from './run.ts'
 import type { Store } from './store.ts'
 import type { HookEvent, NeedKind, Run, RunReading, RunStop, RunSummary, ServedRun, SessionState } from './types.ts'
@@ -182,8 +182,8 @@ export function createRuns(o: RunsOptions): RunsSource {
     return { ...run, reading, books: null }
   }
 
-  // An engine run by its id, as the engine registered it. Each Claude seat's raw output is read only
-  // from inside the run's folder, and only a file its folder listed.
+  // An engine run by its id, as the engine registered it. Each Claude seat's raw output, and each Codex
+  // seat's kept replies, are read only from inside the run's folder, and only a file its folder listed.
   function buildEngine(runId: string): ServedRun | null {
     const reg = o.engine?.registration(runId)
     if (!reg) return null
@@ -192,19 +192,27 @@ export function createRuns(o: RunsOptions): RunsSource {
     if (!journal.value) return null
     const record = journal.value
     const outputs: EngineRunInput['outputs'] = Object.create(null)
-    const dirs = claudeOutDirs(record)
+    const codexOutputs: NonNullable<EngineRunInput['codexOutputs']> = Object.create(null)
+    const kinds = [
+      { dirs: outDirsOf(record, 'claude'), file: 'events.jsonl', fold: repliesFold, into: outputs },
+      { dirs: outDirsOf(record, 'codex'), file: 'token-count.jsonl', fold: codexRepliesFold, into: codexOutputs },
+    ]
     let done = 0
-    for (const outDir of dirs) {
-      const dir = path.resolve(runDir, outDir)
-      const rel = path.relative(runDir, dir)
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-        done += 1
-        continue
+    let of = 0
+    for (const k of kinds) {
+      of += k.dirs.length
+      for (const outDir of k.dirs) {
+        const dir = path.resolve(runDir, outDir)
+        const rel = path.relative(runDir, dir)
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+          done += 1
+          continue
+        }
+        const listed = from.folder(dir)
+        const replies = listed.value?.includes(k.file) ? from.file(path.join(dir, k.file), k.fold) : null
+        if (replies?.value) k.into[outDir] = replies.value
+        if (listed.settled && (replies?.settled ?? true)) done += 1
       }
-      const listed = from.folder(dir)
-      const replies = listed.value?.includes('events.jsonl') ? from.file(path.join(dir, 'events.jsonl'), repliesFold) : null
-      if (replies?.value) outputs[outDir] = replies.value
-      if (listed.settled && (replies?.settled ?? true)) done += 1
     }
     const at = now()
     let goneAt: number | null = null
@@ -212,8 +220,8 @@ export function createRuns(o: RunsOptions): RunsSource {
       const last = o.engine?.touch(runId) ?? lastLineAt(record)
       if (last !== null && at - last >= ENGINE_GONE_MS) goneAt = last + ENGINE_GONE_MS
     }
-    const run = buildEngineRun({ id: runId, journal: record, outputs, goneAt, now: at })
-    const reading: RunReading | null = journal.settled && done === dirs.length ? null : { done, of: dirs.length }
+    const run = buildEngineRun({ id: runId, journal: record, outputs, codexOutputs, goneAt, now: at })
+    const reading: RunReading | null = journal.settled && done === of ? null : { done, of }
     return { ...run, reading, books: engineBooks(record, goneAt) }
   }
 
