@@ -170,7 +170,8 @@ import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
-import { figuresText, inForce, limitsFile, readCodexLimits, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
+import { codexLimitsNow } from './seats/codexlive.ts'
+import { figuresText, inForce, limitsFile, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
@@ -415,7 +416,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
-      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, codexLimits: seams.codexLimits ?? (() => readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'))), post: lookNow(dataDir()) ?? undefined },
+      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, codexLimits: seams.codexLimits ?? (() => codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'))), post: lookNow(dataDir()) ?? undefined },
     })
   } finally {
     strays.done()
@@ -482,7 +483,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
       at: now,
       vendors: {
         claude: vendor('claude', 'Claude', readClaudeLimits(data), claude),
-        codex: vendor('codex', 'Codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex),
+        codex: vendor('codex', 'Codex', codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex),
       },
       problems: read.problems,
       dataFolder: folder,
@@ -498,7 +499,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
     say(`  limits: ${figuresText(f)}; reserves: ${reservesText(f)}`)
   }
   line('Claude', 'claude', readClaudeLimits(data), claude)
-  line('Codex', 'codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex)
+  line('Codex', 'codex', codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex)
   const folder = dataFolder()
   say(`data folder: ${folder.dir} (${folder.why === 'CENTIMANUS_DATA' ? 'set by CENTIMANUS_DATA' : folder.why === 'main checkout' ? "the main checkout's, shared by its worktrees" : "this checkout's own"})`)
   say(`limits file: ${file}${read.exists ? '' : ' (not made yet: the defaults are in force)'}`)

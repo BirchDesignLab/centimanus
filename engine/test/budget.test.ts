@@ -176,7 +176,7 @@ test("Claude's windows are kept from each call's own stream, and the next call i
   assert.equal(claude.calls.length, 1, 'the first call ran on figures nobody had yet; the second is not started')
   assert.equal(got.end.how, 'interrupted')
   assert.match(String((got.end as { reason?: string }).reason), /Claude's weekly window is at 95 percent, over 90/)
-  assert.deepEqual(readClaudeLimits(r.data), full)
+  assert.deepEqual(readClaudeLimits(r.data), { ...full, source: 'last call' }, 'read back as from the last call (#73)')
   const ended = got.of('agent_end')[0] as Line
   assert.deepEqual([ended.limits, ended.context], [full, { peak: 170_000, window: 200_000 }])
   assert.ok(got.logs.some((m) => /"a" filled 85 percent of its context window \(170000 of 200000 tokens\): the task is near too big for one seat/.test(m)))

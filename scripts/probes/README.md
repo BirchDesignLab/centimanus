@@ -350,3 +350,10 @@ One `claude -p` call on Haiku, made as the engine's Claude seat makes it, asked 
 - **Two `result` events came for one call.** The first answers the prompt (`result_index` 0, no `origin`). When the background command ended, Claude Code woke the seat for one more turn and it wrote a second (`result_index` 1, `origin: { kind: "task-notification" }`). Same session.
 - **Each result's `modelUsage` and `total_cost_usd` are the call's so far; its `usage` is that turn's.** So the last result's `modelUsage` is the whole call's.
 - The engine now keeps every result's text, in order, as the call's answer; a schema call takes the last result that is not a follow-up; the call's journal line says how many answers came. The stream, scrubbed, is `engine/test/fixtures/claude/two-results.jsonl`.
+
+## live-windows.mjs (#73)
+
+Can each CLI say where its windows stand without a paid call? Run 12-18-26, Codex CLI 0.177.4, Claude Code 2.1.331. Nothing was paid for.
+
+- **Codex: yes.** `codex app-server` speaks JSON-RPC on stdio. After `initialize`, `account/rateLimits/read` answered in 0.6 s with `rateLimits.primary` and `.secondary` (`usedPercent`, `windowDurationMins`, `resetsAt` in seconds), the same figures `room` showed. `account/usage/read` gives daily token totals and a lifetime total. The server exits when its input closes, before it answers, so the read needs the conversation held open. Not seen yet: whether it reflects a limit reset at once.
+- **Claude: `claude auth status` names no window.** The account read Claude Code's `/usage` makes (`GET api.anthropic.com/api/oauth/usage`, the user's token as bearer) answered 429 twice, with `retry-after: 3518`. Its shape is not known yet.

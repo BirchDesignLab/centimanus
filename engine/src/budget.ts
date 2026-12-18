@@ -38,7 +38,8 @@ export function keepClaudeLimits(data: string, limits: Limits): void {
 export function readClaudeLimits(data: string): Limits | null {
   try {
     const v = JSON.parse(fs.readFileSync(limitsFile(data), 'utf8')) as Limits
-    return typeof v?.at === 'number' && Array.isArray(v.windows) ? v : null
+    // Kept from the last engine Claude call: Claude used anywhere else since is not seen (#73).
+    return typeof v?.at === 'number' && Array.isArray(v.windows) ? { at: v.at, windows: v.windows, source: 'last call' } : null
   } catch {
     return null
   }

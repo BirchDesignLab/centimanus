@@ -65,7 +65,10 @@ export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?
 }
 
 export type Window = { usedPercent: number; windowMinutes: number; resetsAt: number } // resetsAt in ms
-export type Limits = { at: number; windows: Window[] } // at: the line's own time, ms
+// at: the line's own time, ms. source: where the figures came from, when the reader knows: `live`, the
+// vendor's account asked just now (codexlive.ts); `last call`, what the last call left behind, which
+// does not see a reset or the developer's own use since.
+export type Limits = { at: number; windows: Window[]; source?: 'live' | 'last call' }
 
 export type RoomSettings = { fiveHourMax: number; weeklyMax: number; maxAgeHours: number }
 // Room was ruled by the developer, 11-24-26: Codex takes its seats while each window is at or
@@ -254,6 +257,9 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
 
 // One vendor's windows as a line: where each stands, how old the figures are, the calls out, and
 // whether one more call may start. Pure.
+// Where the figures came from, as a room line says it after their age. Empty when not known.
+export const sourceText = (l: Limits): string => (l.source === 'live' ? ', live from the account' : l.source === 'last call' ? ', from the last call: a reset or other use since then is not seen' : '')
+
 export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
   const a = admit(who, limits, out, now, b, origin)
   const parts: string[] = []
@@ -266,7 +272,7 @@ export function roomLine(who: string, limits: Limits | null, out: number, now: n
   const may = parts.join('; ')
   if (!limits) return `${who}: nothing known of its windows yet; ${out} call(s) out; ${may}`
   const show = (v: number | null): string => (v === null ? 'not known' : `${v} percent`)
-  return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${Math.max(0, Math.round((now - limits.at) / 60_000))} min old; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
+  return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${Math.max(0, Math.round((now - limits.at) / 60_000))} min old${sourceText(limits)}; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
 }
 
 // ---------- the limits the developer sets ----------
@@ -462,6 +468,8 @@ export type VendorRoom = {
   // When the figures were written (ms) and how old they are; null when nothing is known of the windows.
   figuresAt: number | null
   ageMinutes: number | null
+  // Where they came from: `live` (the account, just now), `last call` (what the last call left), or null.
+  source: 'live' | 'last call' | null
   limits: { fiveHour: RoomFigure; weekly: RoomFigure }
   reserves: { fiveHour: RoomFigure; weekly: RoomFigure }
   callsOut: number
@@ -501,6 +509,7 @@ export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, o
     windows: { fiveHour: win(a.fiveHour, short), weekly: win(a.weekly, long) },
     figuresAt: limits ? limits.at : null,
     ageMinutes: limits ? Math.max(0, Math.round((now - limits.at) / 60_000)) : null,
+    source: limits?.source ?? null,
     limits: { fiveHour: { value: f.budget.fiveHourMax, source: f.from.fiveHourMax }, weekly: { value: f.budget.weeklyMax, source: f.from.weeklyMax } },
     reserves: { fiveHour: { value: f.budget.reserve, source: f.from.reserve }, weekly: { value: f.budget.weeklyReserve, source: f.from.weeklyReserve } },
     callsOut: out,
