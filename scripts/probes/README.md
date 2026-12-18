@@ -366,6 +366,22 @@ Can each CLI say where its windows stand without a paid call? Run 12-18-26, Code
 
 ## codex-lean.mjs (#99)
 
-What a lean Codex seat saves: two `codex exec --json` calls on a one-word prompt, made with the engine's own arguments (`codexArgs`), one with the lean flags (`--ignore-user-config`, `--disable` for `plugins`, `apps`, `multi_agent`, `computer_use`, `browser_use`) and one without, each read-only on this repo. It records the first `turn.completed`'s `input_tokens` of each. Without `--yes` it prints the two command lines and starts nothing; with it, it is paid. Raw output and `summary.json` go to `sandbox/codex-lean/`.
+What a lean Codex seat saves: two `codex exec --json` calls on one short prompt, made with the engine's own arguments (`codexArgs`), one with the lean flags (`--ignore-user-config`, `--disable` for `plugins`, `apps`, `multi_agent`, `computer_use`, `browser_use`) and one without, each read-only on this repo or on `--repo`. The prompt asks the seat to quote its AGENTS.md's first line without reading a file, so the reply says whether a lean seat still has the project's instructions. It records each call's first `turn.completed` `input_tokens` and its reply. Without `--yes` it prints the two command lines and starts nothing; with it, it is paid. Raw output and `summary.json` go to `sandbox/codex-lean/`.
 
-Not run yet. Its figures go in the comment above `LEAN` in `engine/src/seats/codex.ts`, as Claude's do.
+**Run 12-18-26** (Codex 0.177.4, `gpt-6.3-astra` low, `--repo C:/git/mardiGras`, about 5 s each, no command run by either):
+
+- Lean: 9,979 input tokens (8,320 cached), and the AGENTS.md first line quoted.
+- Default: 12,890 input tokens (0 cached), the same line quoted.
+- So lean saves about 23 percent on the first turn, and `--ignore-user-config` keeps the project's AGENTS.md.
+
+The figures are in the comment above `LEAN` in `engine/src/seats/codex.ts`.
+
+## codex-refusal.mjs (#106, #99)
+
+What Codex says when its sandbox refuses a command: one lean `codex exec --json` call, read-only, in a fresh git repo under `sandbox/codex-refusal/`, asked to write a file with one shell command. `--read` asks for `git status` instead; `--default` runs without the lean flags. Records the stream's tool items and, from the session's rollout under `$CODEX_HOME/sessions`, the line kinds and any line naming a denial. Paid: one call. `gpt-6-luna` unless `--model`.
+
+**Run 12-18-26** (Codex 0.177.4, `gpt-6.3-astra` low; the default model was changed to luna afterwards):
+
+- **Lean, before the fix:** both the write and `git status` were rejected before they started ("blocked by policy"), and the `--json` stream had no tool item at all. `--ignore-user-config` had dropped the config's `[windows] sandbox = "elevated"`, and without it Codex on Windows runs no command. Output kept in `sandbox/codex-refusal/lean-nosandbox/` and `lean-read-nosandbox/`.
+- **Default, and lean after carrying `windows.sandbox` over:** `git status` ran (`command_execution`, completed, exit 0). The write ran and Windows denied it: `command_execution`, `failed`, exit 1, "Access to the path ... is denied".
+- **For #106:** neither the stream nor the rollout marks a sandbox refusal apart from any command that exits non-zero. The rollout gives only the error text. So Codex's refused count stays null, and the books say "not reported".
