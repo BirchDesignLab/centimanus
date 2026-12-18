@@ -18,12 +18,18 @@ import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
 import { ROOM_DEFAULTS, codexRoom, inForce, limitsFile, login, readLimits, signIn, userTokenMessage } from './seats/room.ts'
 import type { Limits, Room, SignInOptions } from './seats/room.ts'
+import { readClaudeLimits } from './budget.ts'
+import { pingLine, wantsPing } from './seats/claudeping.ts'
+import type { Ping } from './seats/claudeping.ts'
 
 export type Guard = {
   data: string // the inbox's data folder
   cli: (seat: string) => string | null // the seat's program, null if absent, or a lookup error from which
   signIn?: SignInOptions
   codexLimits: () => Limits | null
+  // Brings Claude's figures up to date with one small paid call when they are older than the setting
+  // (claudeping.ts). Absent: never, as in every test that does not name it.
+  ping?: () => Promise<Ping>
   // Tells the inbox to look at the run now. Absent: the inbox finds the run by its own loop.
   post?: (runId: string) => void
   now?: () => number
@@ -348,6 +354,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (r.seat !== 'claude' && (!str(r.model) || !str(r.effort))) reasons.push(`the seat map's rule "${name}" gives a seat to "${r.seat}" without naming both a model and an effort`)
   }
   const seats = new Set(rules.map(([, r]) => r.seat))
+  let claudeIn = false // Claude has a seat in this run and is signed in
   for (const seat of seats) {
     if (!o.seatNames.includes(seat)) continue
     const missing = `the "${seat}" command-line program was not found on PATH`
@@ -361,7 +368,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (!bin) reasons.push(missing)
     else if (seat === 'claude' || seat === 'codex') {
       const status = await signIn(seat, bin, o.cwd, g.signIn)
-      if (status === 'signed in') continue
+      if (status === 'signed in') {
+        if (seat === 'claude') claudeIn = true
+        continue
+      }
       const who = seat === 'claude' ? 'Claude' : 'Codex'
       if (status === 'signed out with user token') {
         reasons.push(`${who} is ${userTokenMessage}`)
@@ -454,6 +464,13 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (!reasons.length) for (const d of p.makes) fs.mkdirSync(d, { recursive: true })
 
   const marks = top ? [...new Set([...p.makes, o.runDir].filter((d) => landsWithin(top, d)).map((d) => landsAt(top, d).replace(/\\/g, '/')))] : []
+  // Claude's figures, brought up to date when they are old: only for a launch nothing else refused, so
+  // a refused one pays for nothing. A failed ping is said; the old figures stand and the run goes on.
+  if (!reasons.length && claudeIn && g.ping) {
+    const had = readClaudeLimits(g.data)
+    const after = readLimits(limitsFile(g.data)).claude.budget.pingAfterMin
+    if (wantsPing(had, now, after)) notes.push(pingLine(await g.ping(), had ? Math.max(0, Math.round((now - had.at) / 60_000)) : null))
+  }
   return { reasons, notes, top, head, branch, seatMap, codex, fallback, sameVendor, marks }
 }
 

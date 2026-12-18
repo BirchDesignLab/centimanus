@@ -171,7 +171,9 @@ import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
 import { codexLimitsNow } from './seats/codexlive.ts'
-import { figuresText, inForce, limitsFile, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
+import { pingClaude, pingLine } from './seats/claudeping.ts'
+import type { Ping } from './seats/claudeping.ts'
+import { figuresText, inForce, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
@@ -182,7 +184,7 @@ const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('
 
 // What a test puts in place of the machine: the seats (fakes), where a program is found, Codex's
 // windows, where a brief is read from, and where what is said goes. Empty when the engine is run.
-export const seams: { seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
+export const seams: { ping?: () => Promise<Ping>; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
 const say = (line: string) => (seams.say ?? console.log)(line)
 const err = (line: string) => (seams.err ?? console.error)(line)
 
@@ -416,7 +418,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
-      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, codexLimits: seams.codexLimits ?? (() => codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'))), post: lookNow(dataDir()) ?? undefined },
+      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, ...(pingNow() ? { ping: pingNow() as () => Promise<Ping> } : {}), codexLimits: codexNow, post: lookNow(dataDir()) ?? undefined },
     })
   } finally {
     strays.done()
@@ -448,22 +450,42 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   return { code: 1, runId, end }
 }
 
+// Codex's figures as every check reads them: live first (codexlive.ts), unless a test put its own in place.
+const codexNow = (): Limits | null => (seams.codexLimits ? seams.codexLimits() : codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')))
+
+// The ping a launch and `room --refresh` make: the real one, unless a test put seats or a ping of
+// its own in place; a test's seats never make a paid call.
+const pingNow = (): (() => Promise<Ping>) | undefined => seams.ping ?? (seams.seats ? undefined : () => pingClaude(dataDir()))
+
 export async function roomCommand(argv: string[]): Promise<number> {
   const data = dataDir()
   const file = limitsFile(data)
   let set: string | null = null
   let asJson = false
+  let refresh = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     if (a === '--json') asJson = true
+    else if (a === '--refresh') refresh = true
     else if (a === '--set') {
       const v = argv[++i]
       if (v === undefined) throw new Error('--set needs <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n>, or =default to take one away')
       set = v
     } else if (a.startsWith('--set=')) set = a.slice('--set='.length)
-    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--json | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]`)
+    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default>`)
   }
   if (asJson && set !== null) throw new Error('--json and --set are not given together: --set changes a limit, --json reads the room')
+  if (refresh && set !== null) throw new Error('--refresh and --set are not given together: --set changes a limit, --refresh reads the room')
+  // --refresh: one Haiku ping for Claude's figures, whatever their age. Paid, and said. Codex is read live anyway.
+  if (refresh) {
+    const ping = pingNow()
+    if (ping) {
+      const had = readClaudeLimits(data)
+      const line = pingLine(await ping(), had ? Math.max(0, Math.round((Date.now() - had.at) / 60_000)) : null)
+      if (!asJson) say(line)
+      else err(line)
+    }
+  }
   if (set !== null) {
     const done = setLimit(file, set)
     if (!done.ok) throw new Error(done.error)
@@ -483,7 +505,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
       at: now,
       vendors: {
         claude: vendor('claude', 'Claude', readClaudeLimits(data), claude),
-        codex: vendor('codex', 'Codex', codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex),
+        codex: vendor('codex', 'Codex', codexNow(), codex),
       },
       problems: read.problems,
       dataFolder: folder,
@@ -499,7 +521,8 @@ export async function roomCommand(argv: string[]): Promise<number> {
     say(`  limits: ${figuresText(f)}; reserves: ${reservesText(f)}`)
   }
   line('Claude', 'claude', readClaudeLimits(data), claude)
-  line('Codex', 'codex', codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex)
+  line('Codex', 'codex', codexNow(), codex)
+  say(`Claude ping: ${pingText(inForce(read.claude, undefined))}`)
   const folder = dataFolder()
   say(`data folder: ${folder.dir} (${folder.why === 'CENTIMANUS_DATA' ? 'set by CENTIMANUS_DATA' : folder.why === 'main checkout' ? "the main checkout's, shared by its worktrees" : "this checkout's own"})`)
   say(`limits file: ${file}${read.exists ? '' : ' (not made yet: the defaults are in force)'}`)
