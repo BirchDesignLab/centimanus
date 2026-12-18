@@ -342,3 +342,11 @@ What that settled:
 
 - `claude auth status` exited 1 both times. Stdout was JSON with `"loggedIn": false`, stderr empty. No signed-in Claude session was available. The [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference) documents JSON and exit 0 when signed in, 1 when signed out.
 - `codex login status` exited 0 with `Logged in using ChatGPT` on stderr after two redacted lines. With the empty home it exited 1 with `Not logged in` on stderr. Stdout was empty both times. The [Codex CLI reference](https://developers.openai.com/codex/cli/reference/#codex-login) documents exit 0 for an active login. Without a resolvable home we also saw exit 1 with diagnostics, so that code alone cannot identify a signed-out account.
+
+## two-results.mjs (#74)
+
+One `claude -p` call on Haiku, made as the engine's Claude seat makes it, asked to start a command in the background and answer at once. Run 12-18-26 with Claude Code 2.1.331, about $0.002.
+
+- **Two `result` events came for one call.** The first answers the prompt (`result_index` 0, no `origin`). When the background command ended, Claude Code woke the seat for one more turn and it wrote a second (`result_index` 1, `origin: { kind: "task-notification" }`). Same session.
+- **Each result's `modelUsage` and `total_cost_usd` are the call's so far; its `usage` is that turn's.** So the last result's `modelUsage` is the whole call's.
+- The engine now keeps every result's text, in order, as the call's answer; a schema call takes the last result that is not a follow-up; the call's journal line says how many answers came. The stream, scrubbed, is `engine/test/fixtures/claude/two-results.jsonl`.

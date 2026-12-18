@@ -19,6 +19,7 @@ export type FakeReply = {
   session?: string
   limits?: Limits // the windows the call's own output named
   context?: { peak: number; window: number | null }
+  results?: number // the vendor wrote this many answers for the call
 }
 
 export type FakeSeat = Seat & { calls: SeatRequest[] }
@@ -59,7 +60,7 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       const ms = Date.now() - t0
       if (r.fail) return { ok: false, output: null, ...base, usage, ms, started: true, error: r.fail }
       fs.appendFileSync(path.join(req.outDir, 'events.jsonl'), `${JSON.stringify({ type: 'result', output: r.output ?? null })}\n`)
-      return { ok: true, output: r.output ?? null, ...base, usage, ms, started: true, ...(r.limits ? { limits: r.limits } : {}), ...(r.context ? { context: r.context } : {}) }
+      return { ok: true, output: r.output ?? null, ...base, usage, ms, started: true, ...(r.limits ? { limits: r.limits } : {}), ...(r.context ? { context: r.context } : {}), ...(r.results ? { results: r.results } : {}) }
     },
   }
 }

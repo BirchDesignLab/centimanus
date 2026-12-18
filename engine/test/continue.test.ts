@@ -143,6 +143,16 @@ test('a run that is not registered, never began, or has no end is not gone on fr
   assert.match((readPrior(r.data, first.id) as { refused: string }).refused, /has no end/)
 })
 
+test('a call the vendor answered more than once says so in its journal line and in what is printed (#74)', async () => {
+  const r = repo()
+  const said: string[] = []
+  const got = await launch(r, ['a'], (req) => (req.label === 'a' ? { output: 'x\n\ny', results: 2 } : { output: 'ok' }), { say: (l: string) => said.push(l) })
+  const ends = got.of('agent_end')
+  assert.equal(ends.find((l) => String(l.key).includes('a'))?.results, 2)
+  assert.equal(ends.filter((l) => l.results !== undefined).length, 1)
+  assert.equal(said.filter((l) => /2 answers, kept in order/.test(l)).length, 1, said.join('\n'))
+})
+
 // ---------- the args the next run is given ----------
 const base: Prior = {
   runId: 'en_p', runDir: '/runs/en_p', script: '/kit/sdd-wave.js', scriptHash: null, cwd: '/repo', cap: 20, paid: 4, how: 'returned', next: 'answer', outcome: null,
