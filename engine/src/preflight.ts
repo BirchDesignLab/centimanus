@@ -353,9 +353,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
       continue
     }
     // A script written for Claude names a Claude model and effort for each call, and a Claude rule
-    // may leave them to it. Any other seat ignores the script's model, so its rule must say both,
-    // or the seat would run on whatever that vendor's own settings default to.
-    if (r.seat !== 'claude' && (!str(r.model) || !str(r.effort))) reasons.push(`the seat map's rule "${name}" gives a seat to "${r.seat}" without naming both a model and an effort`)
+    // may leave them to it. Any other seat ignores the script's model, so its rule must name one, or
+    // the seat would run on whatever that vendor's own settings default to. The effort may be left to
+    // the script: the kit asks one for each role (#90), and the runtime takes it when a rule names none.
+    if (r.seat !== 'claude' && !str(r.model)) reasons.push(`the seat map's rule "${name}" gives a seat to "${r.seat}" without naming a model`)
   }
   const seats = new Set(rules.map(([, r]) => r.seat))
   let claudeIn = false // Claude has a seat in this run and is signed in
