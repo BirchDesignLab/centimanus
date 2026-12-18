@@ -5,7 +5,6 @@
 // the working tree and write its commit message to a file. The engine stages and commits when
 // the seat returns. No broader sandbox is asked for.
 
-import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs'
 import path from 'node:path'
 import { git } from './paths.ts'
@@ -101,23 +100,10 @@ export function engineNote(messageFile: string): string {
   ].join('\n')
 }
 
-// The runtime asks for a note by message file alone and calls reportCommit only on success.
-// Keep the committer role and any failure local to its agent() call, even in a parallel wave.
-type CommitterCall = { failure?: Extract<Committed, { committed: false }> }
-const committerCall = new AsyncLocalStorage<CommitterCall>()
-
-export function withCommitter(label: string | undefined, call: () => Promise<unknown>): Promise<unknown> {
-  if (!label || !COMMITTER_LABEL.test(label)) return call()
-  const state: CommitterCall = {}
-  return committerCall.run(state, async () => {
-    const output = await call()
-    return state.failure ? reportCommit(output, state.failure) : output
-  })
-}
-
-// Said to the seat after the script's own prompt.
-export function worktreeNote(messageFile: string): string {
-  if (committerCall.getStore()) {
+// Said to the seat after the script's own prompt. A committer (COMMITTER_LABEL) is told to reconcile
+// and report in the kit's COMMITTED shape; a build seat, to report as an implementer.
+export function worktreeNote(messageFile: string, label = ''): string {
+  if (COMMITTER_LABEL.test(label)) {
     return [
       '',
       '---',
@@ -169,18 +155,11 @@ export function reportCommit(output: unknown, made: Committed): unknown {
 
 type CommitOptions = { before: string | null; label: string; messageFile: string; trailer?: string; vendor?: string }
 
-export function commitForSeat(cwd: string, o: CommitOptions): Committed {
-  const made = commitTree(cwd, o)
-  const call = committerCall.getStore()
-  if (call && !made.committed) call.failure = made
-  return made
-}
-
 // After a seat that was told not to commit has returned: stage what it left and commit it, unless
 // HEAD moved (it committed after all) or there is nothing to commit. Files git ignores are not
 // staged. The message is the seat's own file, else a plain line saying who made the commit; the
 // run's trailer, when the args name one and the message lacks it, ends it.
-function commitTree(cwd: string, o: CommitOptions): Committed {
+export function commitForSeat(cwd: string, o: CommitOptions): Committed {
   if (!o.before) return { committed: false, why: 'HEAD was not known before the call' }
   const now = headOf(cwd)
   if (now !== o.before) {

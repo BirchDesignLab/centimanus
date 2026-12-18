@@ -18,7 +18,6 @@ import { runFolderNow } from './keep.ts'
 import { runsDir } from './paths.ts'
 import { KEPT_ARGS, KEPT_SEATS } from './preflight.ts'
 import type { SeatMap } from './runtime.ts'
-import { COMMITTER_LABEL, reportCommit } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 
 export type Prior = {
@@ -50,8 +49,10 @@ const json = (file: string): unknown => {
   }
 }
 
-// Replay the reply the script got. A successful seat_commit carries that reply. A failed one
-// carries only the reason, so apply it to the committer's original reply again.
+// What each call of a run returned, by key, and the keys whose last call failed. A seat_commit that
+// carries an output (the engine committed for a kit seat, or failed to commit for a committer, and
+// the reply says so, seatcommit.ts reportCommit) replaces the agent_end's output it follows, so a
+// continue replays what the script was given.
 export function resultsOf(lines: Record<string, unknown>[]): { results: Map<string, unknown>; bad: Set<string> } {
   const results = new Map<string, unknown>()
   const bad = new Set<string>()
@@ -61,12 +62,7 @@ export function resultsOf(lines: Record<string, unknown>[]): { results: Map<stri
       results.set(l.key, l.output)
       bad.delete(l.key)
     } else if (l.type === 'agent_end') bad.add(l.key)
-    else if (l.type === 'seat_commit' && results.has(l.key)) {
-      if (l.ok === true && 'output' in l) results.set(l.key, l.output)
-      else if (l.ok === false && typeof l.why === 'string' && typeof l.label === 'string' && COMMITTER_LABEL.test(l.label)) {
-        results.set(l.key, reportCommit(results.get(l.key), { committed: false, why: l.why }))
-      }
-    }
+    else if (l.type === 'seat_commit' && 'output' in l && results.has(l.key)) results.set(l.key, l.output)
   }
   return { results, bad }
 }
