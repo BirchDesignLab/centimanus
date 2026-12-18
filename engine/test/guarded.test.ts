@@ -313,6 +313,26 @@ test("Codex with no room and a fallback: its seats go to the fallback, and the j
   assert.deepEqual((got.lines[0]?.seatMap as typeof seatMap).rules.review.seat, 'codex')
 })
 
+test('--wait: Codex with no room and its reset near: the run starts, keeps Codex, and its first call waits for the reset (#55)', async () => {
+  // Codex's five-hour window reads 95 percent, resetting in a minute, until the run has looked twice
+  // (the launch check, then the first call's room check); then it has reset. No clock in the test.
+  let reads = 0
+  const room = () => (++reads <= 2 ? limits(Date.now(), 95, 50, 0, 60_000) : limits(Date.now(), 10, 50))
+  const seatMap = { rules: { review: { seat: 'codex', model: 'gpt-x', effort: 'high' } }, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
+  const r = repo()
+  const codex = fakeSeat('codex', () => ({ output: 'x' }))
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const end = await run(spec('labels.js', r.runDir, claude, { runId: 'en_w1', args: { ...r.args, labels: ['review'] }, cwd: r.dir, seats: { claude, codex }, seatMap, lookMs: 20, wait: true, guard: guard(r.data, { codexLimits: room }) }))
+  const got = ran(end, r.runDir)
+  assert.equal(got.end.how, 'returned')
+  const ok = got.of('preflight_ok')[0] as Line
+  assert.equal(ok.fallback, false, 'Codex keeps its seats, a fallback named or not')
+  assert.equal(got.of('agent_reserved')[0]?.seat, 'codex')
+  const logs = got.of('log').map((l) => String(l.message))
+  assert.ok(logs.some((m) => /"review" waits: Codex's five-hour window is at 95 percent/.test(m)), JSON.stringify(logs))
+  assert.equal(codex.calls.length, 1)
+})
+
 test("at the run's end the files its commits added are listed, with marks", async () => {
   const r = repo()
   const got = await guarded(r, 'labels.js', () => {
