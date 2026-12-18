@@ -5,6 +5,8 @@ import { codexEffort } from './effort.ts'
 import { beatReader, codexTools } from './heartbeat.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
+import { limitsIn } from './room.ts'
+import type { Limits } from './room.ts'
 import { readerRefusal } from './types.ts'
 import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
@@ -50,7 +52,102 @@ export function readWindowsSandbox(home = process.env.CODEX_HOME ?? path.join(os
 // `lean`: on unless false, from the launch option that sets Claude's (`--default-context` turns both off).
 // `windowsSandbox`: what a lean seat sends as `windows.sandbox`; read from config.toml when not given.
 // `proc`: how the process is run. runProcess unless a test says otherwise.
-export type CodexOptions = { bin?: string; lean?: boolean; windowsSandbox?: string | null; proc?: typeof runProcess }
+// `home`: Codex's home, where its rollouts are; $CODEX_HOME or ~/.codex, as the seat's own process has it.
+// `now`: the clock the call's start and end are read on, to find its rollout's day folder.
+export type CodexOptions = { bin?: string; lean?: boolean; windowsSandbox?: string | null; proc?: typeof runProcess; home?: string; now?: () => number }
+
+const codexHome = (): string => process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')
+
+// ---------- the call's own rollout (#100) ----------
+// Codex writes a rollout for every `codex exec`, at `<home>/sessions/YYYY/MM/DD/rollout-<local time>-<thread
+// id>.jsonl`, the folder the local day the session started (a rollout begun 20:51 on 12-16 local has lines
+// stamped 02:51Z on 12-17: scripts/probes/codex-rollouts.mjs). Its `event_msg` lines of type `token_count`
+// come one per reply, each with a time, that reply's usage, the model's window and the account's windows;
+// the first may come before any reply with `info: null`. Shape from scripts/probes/codex-token-count.mjs,
+// CLI 0.177.4, 12-18-26.
+
+// One reply as the seat keeps it: its time and its own usage, as Codex wrote them. Nothing else.
+export type CodexReply = { timestamp: string; last_token_usage: Record<string, number> }
+export type RolloutReading = { context: { peak: number; window: number | null } | null; limits: Limits | null; replies: CodexReply[] }
+
+const counts = (v: unknown): Record<string, number> | null => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const out: Record<string, number> = {}
+  for (const [k, n] of Object.entries(v)) if (typeof n === 'number' && Number.isFinite(n)) out[k] = n
+  return out
+}
+
+// What a rollout's token_count lines say of the call: the largest input of any one reply and the model's
+// window (Codex's input_tokens already holds the cached part, as Claude's peak counts its cache), the
+// account's windows as the last line gave them, and each reply. Anything unreadable is left out. Pure.
+export function readRollout(text: string): RolloutReading {
+  const replies: CodexReply[] = []
+  const lines: string[] = []
+  let peak = 0
+  let window: number | null = null
+  for (const raw of text.split('\n')) {
+    if (!raw.includes('token_count')) continue
+    let j: any
+    try {
+      j = JSON.parse(raw)
+    } catch {
+      continue
+    }
+    if (j?.type !== 'event_msg' || j.payload?.type !== 'token_count') continue
+    lines.push(raw)
+    const info = j.payload.info
+    const last = counts(info?.last_token_usage)
+    if (last && typeof j.timestamp === 'string') {
+      replies.push({ timestamp: j.timestamp, last_token_usage: last })
+      if ((last.input_tokens ?? 0) > peak) peak = last.input_tokens ?? 0
+    }
+    const w = info?.model_context_window
+    if (typeof w === 'number' && w > 0) window = Math.max(window ?? 0, w)
+  }
+  const limits = limitsIn(lines.join('\n'))
+  return { context: peak ? { peak, window } : null, limits: limits ? { ...limits, source: 'call' } : null, replies }
+}
+
+const DAY_MS = 86_400_000
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+// The rollout of one thread, looked for in the day folders from the day before the call started to the
+// day after it ended, local and UTC both: a call may cross midnight, and the folder is the local day.
+// Null when there is none.
+export function findRollout(home: string, thread: string, from: number, to: number): string | null {
+  const days = new Set<string>()
+  for (let t = from - DAY_MS; t <= to + DAY_MS; t += DAY_MS / 2) {
+    const d = new Date(t)
+    days.add(path.join(String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate())))
+    days.add(path.join(String(d.getUTCFullYear()), pad(d.getUTCMonth() + 1), pad(d.getUTCDate())))
+  }
+  const end = `-${thread}.jsonl`
+  for (const day of days) {
+    const dir = path.join(home, 'sessions', day)
+    let names: string[]
+    try {
+      names = fs.readdirSync(dir)
+    } catch {
+      continue
+    }
+    const name = names.find((n) => n.startsWith('rollout-') && n.endsWith(end))
+    if (name) return path.join(dir, name)
+  }
+  return null
+}
+
+// The call's own rollout, read. Null when it is not found or cannot be read: nothing known.
+export function rolloutOf(home: string, thread: string, from: number, to: number): RolloutReading | null {
+  try {
+    const file = findRollout(home, thread, from, to)
+    return file ? readRollout(fs.readFileSync(file, 'utf8')) : null
+  } catch {
+    return null
+  }
+}
+
+// Where a Codex seat keeps its replies, beside its stream: the server draws them over time.
+export const REPLIES_FILE = 'token-count.jsonl'
 
 export function codexArgs(req: SeatRequest, last: string, schemaFile: string | null, o: Pick<CodexOptions, 'lean' | 'windowsSandbox'> = {}): string[] {
   const refused = readerRefusal(req)
@@ -150,6 +247,8 @@ export function codexSeat(o: CodexOptions = {}): Seat {
       // The session id arrives on the first line of the stream; say so as soon as it does.
       let head = ''
       let told = false
+      const clock = o.now ?? Date.now
+      const from = clock()
       const beats = req.onBeat ? beatReader(codexTools, req.onBeat) : null
       const ran = await (o.proc ?? runProcess)(bin, args, {
         cwd: req.cwd,
@@ -183,9 +282,25 @@ export function codexSeat(o: CodexOptions = {}): Seat {
       } catch (e) {
         unread = e instanceof Error ? e.message : String(e)
       }
-      return codexResult(ran, lastText, req, unread)
+      const res = codexResult(ran, lastText, req, unread)
+      return res.session ? withRollout(res, rolloutOf(o.home ?? codexHome(), res.session, from, clock()), req.outDir) : res
     },
   }
+}
+
+// What the call's rollout adds to its result: its context, its windows (so no live read is needed after
+// it) and its replies, kept beside its output. A retry in the same folder adds to the file. Nothing found
+// leaves the result as it was, and a file that cannot be written loses only itself.
+function withRollout(res: SeatResult, got: RolloutReading | null, outDir: string): SeatResult {
+  if (!got) return res
+  if (got.replies.length) {
+    try {
+      fs.appendFileSync(path.join(outDir, REPLIES_FILE), got.replies.map((r) => `${JSON.stringify(r)}\n`).join(''))
+    } catch {
+      // Only the drawing over time is missing.
+    }
+  }
+  return { ...res, ...(got.context ? { context: got.context } : {}), ...(got.limits ? { limits: got.limits } : {}) }
 }
 
 // Codex's structured output wants every property required and no extra properties. A schema written

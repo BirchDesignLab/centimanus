@@ -96,7 +96,7 @@ Plain `room` makes **no model call**. It reports sign-in state, data folder, win
 
 | Option or source | Behavior |
 | --- | --- |
-| Codex | Queries `codex app-server` for account limits. Falls back to local session files if the live read fails. |
+| Codex | Queries `codex app-server` for account limits. Falls back to local session files if the live read fails. During a run, a Codex call's own rollout gives its windows, and the live read is made after a call only when it gave none. |
 | Claude | Uses the last engine reading. When missing or old, an otherwise eligible Claude launch can make a paid Haiku ping. `claude.ping-after` defaults to 60 minutes. Set it to 0 to disable automatic pings. |
 | `--refresh` | Requests a **paid** Claude ping now, regardless of age. |
 | `--set` | Writes one override to `limits.json`. Limits range from 1 to 100. Reserves range from 0 to 100. `=default` removes one key. |
@@ -163,6 +163,7 @@ A seat is one vendor's command-line agent, run headless for one call. The seat f
 - `--sandbox workspace-write` for a writable call, `--sandbox read-only` otherwise, with `-C <cwd>`, `--skip-git-repo-check` and `--add-dir` for extra folders.
 - `--json` for events, `--output-schema` when the call has a schema (made strict: optional properties become nullable, and the nulls are dropped from the answer), and `-o last.json` for the last message. The prompt comes on stdin.
 - The environment keeps `CODEX_HOME` and drops the other agent variables, as above.
+- After the call the seat reads its own rollout (#100): `<CODEX_HOME or ~/.codex>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`, found by the thread id in the day folders from the day before the call started to the day after it ended, local and UTC both. From its `token_count` lines it reports what a Claude seat's stream gives: the context peak (the largest `last_token_usage.input_tokens` of any reply, which already holds the cached part, and `model_context_window`), so the runtime's "near too big for one seat" warning works for both vendors; the account's windows from the last line, so the call's points need no live read after it; and each reply's time and usage, appended to `token-count.jsonl` beside its output, which the inbox draws over time. A rollout that is missing or cannot be read is nothing known: no context, and the windows are read live as before. Shape from `scripts/probes/codex-token-count.mjs`, CLI 0.177.4.
 
 **Tiers** (`engine/src/seats/tiers.ts`) are the one place a default model is spelled: the kit's Codex seats run `gpt-6.3-astra`, the build seat is Claude Sonnet, and the fallback is Claude Opus high. The kit's default names no effort for a seat except the reviewers (Codex high) and, on Codex, the head checks (low): every other call takes the effort the kit asks for its role (implementer, fixer and re-review medium and ruler and gate low on the lean preset, raised by the kit's risk tiers), and the run banner says so. A free-form `brief` has no kit role, so it keeps its own defaults: Codex high, Claude Sonnet high. A `--seats` file names its own. `--builds` picks who takes the kit's seats (`engine/src/seats/defaults.ts`): `claude` (the default) has Claude build and Codex review, `claude-only` puts every seat on Claude, `codex` also gives Codex the build and fix seats, and `codex-only` gives Codex every seat except the kit's committer.
 
@@ -207,6 +208,7 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
       stderr.txt
       last.json           Codex's last message
       schema.json         Codex's strict output schema
+      token-count.jsonl   Codex's replies from its rollout: each one's time and usage, nothing else
       permission-denials.json   Claude's refused commands, when there were any
       commit-message.txt        the message a seat left for the engine's commit
       left.diff           what a failed or read-only call left changed in the tree

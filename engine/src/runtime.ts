@@ -854,9 +854,9 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           st.kept += 1
         }
         if (data && res.limits && seat.name === 'claude') keepClaudeLimits(data, res.limits)
-        // A Codex call names no windows of its own: they are read live from the account once it is
-        // back, if it started, as a Claude call's stream gives them. Its points are what its windows
-        // moved since the reading before it.
+        // A Codex call's windows come from its own rollout, as a Claude call's stream gives them (#100);
+        // when it gave none, they are read live from the account once it is back, if it started. Its
+        // points are what its windows moved since the reading before it.
         const limits = res.limits ?? (seat.name === 'codex' && res.started && st.ending !== 'broke' ? await codexAfter() : null)
         let points: Points | null = null
         if (flight) {

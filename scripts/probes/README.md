@@ -65,6 +65,18 @@ First run, 11-21-26, against a real desktop session with hooks at project scope:
 
 `--json <from> <to>` writes events as a test fixture, with the home folder as `~` and long strings clipped.
 
+## codex-token-count.mjs
+
+Read only; no vendor call. `node scripts/probes/codex-token-count.mjs [<rollout.jsonl>] [--out <file>]` keeps only the `event_msg` lines of type `token_count` from one rollout (the newest under `$CODEX_HOME` or `~/.codex` when none is named) and blanks `rate_limits.credits`. Instructions, prompts, replies and tool calls are left out. It made `engine/test/fixtures/codex/rollout-token-count.jsonl` (#100), to which one made-up `response_item` line was added by hand to prove the filter.
+
+**Read 12-18-26, cli 0.177.4:**
+
+- One `token_count` line after each reply, with `timestamp`. `payload.info` has `last_token_usage` and `total_token_usage` (each `input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`), `last_usage_includes_reasoning` and `model_context_window` (258,400 on every line seen).
+- `input_tokens` holds the cached part: 9,441 of which 8,320 cached. The `total_token_usage` of the last line is the sum of the replies' `last_token_usage`.
+- `payload.rate_limits` has `primary` and `secondary`, each `used_percent`, `window_minutes` (300 and 10080) and `resets_at` in seconds, with `limit_id`, `plan_type`, `credits` and `rate_limit_reached_type`. `resets_at` moves by a second between lines of one call.
+- The first `token_count` of a session may come before any reply with `info: null` and `rate_limits` filled.
+- The day folder is the local day the session started: a rollout in `2026/12/16` has lines stamped `2026-12-17T02:51Z`.
+
 ## codex-rollouts.mjs
 
 Read only. Summarizes the rollouts under `~/.codex/sessions` touched in the last 45 days: line kinds, the payload keys of the lifecycle lines, and per file the originator, source, cli, model, effort and which `event_msg` kinds came. Key names and short values only; no instructions, prompt, reply or account id. Output in `sandbox/codex-rollouts/summary.json`. The inbox's reading of Codex lanes (`server/src/codex.ts`) is built on this run.

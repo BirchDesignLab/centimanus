@@ -152,6 +152,22 @@ test('a read after a call that fails, throws or is not back in time records noth
   assert.equal(live, 0)
 })
 
+test("a Codex call whose own rollout gave its windows needs no live read after it: its points and its context are from the call (#100)", async () => {
+  const r = repo()
+  const a = account([[10, 5]])
+  let n = 0
+  // As the Codex seat hands them back from the call's rollout (seats/codex.ts readRollout).
+  const codex = fakeSeat('codex', () => ({ output: 'ok', usage: { input: 100, cacheWrite: 0, cacheRead: 2000, output: 50 }, limits: { ...reading(++n, 10 + 3 * n, 5 + n, 'call'), at: Date.now() + 1000 * n }, context: { peak: 220_000, window: 258_400 } }))
+  const got = await launch(r, 'labels.js', ['one'], { claude: fakeSeat('claude', ok()), codex }, {}, a)
+  assert.deepEqual(got.end, { how: 'returned', result: ['ok', 'ok'] })
+  assert.deepEqual(a.asked, { checks: 1, live: 0 }, 'the read at the start only: none after a call')
+  const ends = got.of('agent_end')
+  assert.deepEqual(ends.map((e) => (e.limits as Limits).source), ['call', 'call'])
+  assert.deepEqual(ends.map((e) => e.points), [{ fiveHour: 3, weekly: 1, overlapped: 0 }, { fiveHour: 3, weekly: 1, overlapped: 0 }])
+  assert.deepEqual(ends.map((e) => e.context), [{ peak: 220_000, window: 258_400 }, { peak: 220_000, window: 258_400 }])
+  assert.ok(got.said.some((l) => /"one" filled 85 percent of its context window \(220000 of 258400 tokens\): the task is near too big for one seat/.test(l)), got.said.join('\n'))
+})
+
 test("a Claude call's points are from its own stream's windows, after a fresh reading kept before it; a run with both vendors says each", async () => {
   const r = repo()
   keepClaudeLimits(r.data, { ...reading(0, 30, 70, undefined), at: Date.now() - 1000 })

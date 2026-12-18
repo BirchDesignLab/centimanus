@@ -7,7 +7,7 @@ import { mock, test } from 'node:test'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { run } from '../src/runtime.ts'
 import { claudeArgs, claudeResult, claudeSeat } from '../src/seats/claude.ts'
-import { codexArgs, codexResult, codexSeat, dropNulls, readWindowsSandbox, strictify, windowsSandboxOf } from '../src/seats/codex.ts'
+import { codexArgs, codexResult, codexSeat, dropNulls, readRollout, readWindowsSandbox, strictify, windowsSandboxOf } from '../src/seats/codex.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Beat } from '../src/seats/heartbeat.ts'
 import { makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
@@ -750,4 +750,79 @@ test('a running call prints its heartbeat on the interval, and stops when the ca
   const count = said.length
   await new Promise((done) => setTimeout(done, 100))
   assert.equal(said.length, count, 'nothing more is printed once the run has ended')
+})
+
+// ---------- a Codex call's own rollout (#100) ----------
+// Shape from scripts/probes/codex-token-count.mjs, CLI 0.177.4: the token_count lines of a real rollout
+// (12-16-26), the first with `info: null` as Codex writes it before any reply, and one made-up
+// response_item line between them that must be left out.
+const ROLLOUT = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'codex', 'rollout-token-count.jsonl'), 'utf8')
+const THREAD = '01a281e9-105c-7c11-a555-27b6bed5d653'
+// A Codex home with the rollout where Codex put it: the folder of the local day the call started.
+const codexHome = (text = ROLLOUT): string => {
+  const home = tmp()
+  const day = path.join(home, 'sessions', '2026', '12', '16')
+  fs.mkdirSync(day, { recursive: true })
+  fs.writeFileSync(path.join(day, `rollout-2026-12-16T20-51-05-${THREAD}.jsonl`), text)
+  return home
+}
+const codexRan = (): ProcResult => ran(jsonl({ type: 'thread.started', thread_id: THREAD }, { type: 'turn.completed', usage: { input_tokens: 52987, cached_input_tokens: 52077, output_tokens: 782 } }))
+const writeLast = (args: string[]): void => fs.writeFileSync(args[args.indexOf('-o') + 1] as string, 'done')
+
+test("a Codex rollout's token_count lines give the call's context peak, its replies and its windows (#100)", () => {
+  const got = readRollout(ROLLOUT)
+  // Codex's input_tokens already holds the cached part (17,861 of 18,012): it is not added again.
+  assert.deepEqual(got.context, { peak: 18012, window: 258400 }, 'the largest single reply, as Claude counts its peak')
+  assert.deepEqual(got.limits, {
+    at: Date.parse('2026-12-17T02:58:07.866Z'), source: 'call',
+    windows: [{ usedPercent: 48, windowMinutes: 300, resetsAt: 1797490872000 }, { usedPercent: 73, windowMinutes: 10080, resetsAt: 1797846640000 }],
+  }, "the last line's, as of its own time")
+  assert.deepEqual(got.replies.map((r) => [r.timestamp, r.last_token_usage.input_tokens, r.last_token_usage.cached_input_tokens]), [
+    ['2026-12-17T02:57:42.313Z', 17111, 17108],
+    ['2026-12-17T02:57:53.374Z', 17864, 17108],
+    ['2026-12-17T02:58:07.866Z', 18012, 17861],
+  ], 'one per reply; the line with no info is no reply')
+  for (const r of got.replies) assert.deepEqual(Object.keys(r).sort(), ['last_token_usage', 'timestamp'], 'a time and a usage, nothing else')
+  assert.ok(!JSON.stringify(got).includes('made-up reply'))
+  assert.deepEqual(readRollout(''), { context: null, limits: null, replies: [] })
+  assert.deepEqual(readRollout('not json\n{"type":"event_msg","payload":{"type":"token_count","info":null}}\n'), { context: null, limits: null, replies: [] })
+})
+
+test("the Codex seat reads its own rollout by thread id, across midnight, and keeps the replies beside its output (#100)", async () => {
+  const outDir = tmp()
+  const home = codexHome()
+  // Read a day after the folder's (UTC, or the local day after): the call crossed midnight.
+  const seat = codexSeat({ bin: 'codex', windowsSandbox: null, home, now: () => Date.parse('2026-12-17T23:30:00Z'), proc: async (_c, args) => (writeLast(args), codexRan()) })
+  const r = await seat.run(req({ outDir, cwd: outDir }))
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.context, { peak: 18012, window: 258400 })
+  assert.equal(r.limits?.source, 'call')
+  assert.deepEqual(r.limits?.windows.map((w) => w.usedPercent), [48, 73])
+  const kept = fs.readFileSync(path.join(outDir, 'token-count.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+  assert.deepEqual(kept, readRollout(ROLLOUT).replies)
+  // A second attempt in the same folder adds its lines after the first's, as a retry's stream does.
+  await seat.run(req({ outDir, cwd: outDir }))
+  assert.equal(fs.readFileSync(path.join(outDir, 'token-count.jsonl'), 'utf8').trim().split('\n').length, 6)
+})
+
+test('a Codex call whose rollout is missing, elsewhere or unreadable knows none of it: nulls, and no reply lines (#100)', async () => {
+  const cases: Array<[string, string, () => number]> = [
+    ['no home', path.join(tmp(), 'missing'), () => Date.parse('2026-12-17T03:00:00Z')],
+    ['a week later', codexHome(), () => Date.parse('2026-12-24T03:00:00Z')],
+    ['no token_count lines', codexHome('{"type":"session_meta","payload":{}}\n'), () => Date.parse('2026-12-17T03:00:00Z')],
+  ]
+  for (const [why, home, now] of cases) {
+    const outDir = tmp()
+    const r = await codexSeat({ bin: 'codex', windowsSandbox: null, home, now, proc: async (_c, args) => (writeLast(args), codexRan()) }).run(req({ outDir, cwd: outDir }))
+    assert.equal(r.ok, true, why)
+    assert.equal(r.context ?? null, null, why)
+    assert.equal(r.limits ?? null, null, `${why}: the runtime reads the account live, as before`)
+    assert.equal(fs.existsSync(path.join(outDir, 'token-count.jsonl')), false, why)
+  }
+  // A rollout in place of which there is a folder cannot be read: the same.
+  const home = tmp()
+  fs.mkdirSync(path.join(home, 'sessions', '2026', '12', '16', `rollout-2026-12-16T20-51-05-${THREAD}.jsonl`), { recursive: true })
+  const outDir = tmp()
+  const r = await codexSeat({ bin: 'codex', windowsSandbox: null, home, now: () => Date.parse('2026-12-17T03:00:00Z'), proc: async (_c, args) => (writeLast(args), codexRan()) }).run(req({ outDir, cwd: outDir }))
+  assert.deepEqual([r.ok, r.context ?? null, r.limits ?? null], [true, null, null])
 })
