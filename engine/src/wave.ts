@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { BRIEF_LEFT } from './reader.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
@@ -192,6 +193,15 @@ export function whatNow(p: Prior): string[] {
   const result = path.join(p.runDir, 'result.json')
   if (p.next === 'new-wave' || out.what === 'parked') {
     return [`${where || 'it'} is parked with ${String(out.parked ?? 0)} item(s) to rule on: ${result}`, `to run the tasks not done, leaving it parked: ${go}`]
+  }
+  if (out.stopPoint === BRIEF_LEFT) {
+    return [
+      'returned with part of the brief not done',
+      ...(typeof out.problem === 'string' ? [`  left: ${out.problem}`] : []),
+      ...failed,
+      `to go on with what is left: ${go} --answer "go on with what is left"`,
+      'or take what is done as it is: its work is committed, so open its pull request',
+    ]
   }
   const r = obj(p.result)
   const stop = Object.keys(obj(r.stop)).length ? obj(r.stop) : r

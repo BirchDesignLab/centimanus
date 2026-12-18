@@ -76,6 +76,8 @@ Runs one free-form brief (a file, or `-` for stdin) as one call on either vendor
 
 The seat may stop to ask. The brief workflow tells it to make the last line of its answer `STOP: <question>`. The run then ends stopped at `STOP`, its work committed as above, and the question is printed, kept in the run's end and shown in the inbox. `continue <run id> --answer "<text>"` goes on in the same checkout: the first call is answered from the journal, unpaid, and one new call is made with the brief, what the seat said and the answer. Exit 0 means complete, 3 means the seat stopped to ask, a call failed, or a commit could not be made.
 
+The seat also ends its answer with `LEFT: <what it did not do, and why>`, or `LEFT: nothing` (#110). A run whose seat says it left part of the brief ends stopped at `LEFT`, not finished: its work is committed, nothing is pushed, it exits 3, and it says what was left and both ways on: `continue <run id> --answer "go on with what is left"`, or open the pull request for what is done. The inbox heads it "Returned with part of the brief not done", and the conductor shows the step stopped with what was left. `LEFT: nothing` reads as complete; a seat that says neither is only "returned", as before. The engine takes the seat's word; nothing judges the work.
+
 ### continue (paid)
 
 ```

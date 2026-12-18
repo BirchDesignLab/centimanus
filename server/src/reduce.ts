@@ -4,7 +4,8 @@ import type { CodexLane, EngineRun, HookEvent, Need, NeedKind, SessionState } fr
 
 // Bump when the rules below change: the store then replays its journal through them.
 // 7: a run the engine ended with a reason (a window, a taken checkout) is a failure, not the developer's end.
-export const REDUCER_VERSION = 7
+// 8: a brief stopped at LEFT (#110) is headed as one that left part of its brief, with what it left as the detail.
+export const REDUCER_VERSION = 8
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -392,6 +393,11 @@ function ended(run: EngineRun, e: HookEvent, at: number, reasons: string): { nee
   const n = (k: string): number => (typeof outcome[k] === 'number' ? (outcome[k] as number) : 0)
   const parts = [n('questions') ? count(n('questions'), 'question', 'questions') : '', n('escalated') ? count(n('escalated'), 'escalation', 'escalations') : '', n('parked') ? `${n('parked')} parked` : ''].filter(Boolean)
   const tail = parts.length ? `: ${parts.join(', ')}` : ''
+  // A brief whose seat said it left part of the brief (engine/src/reader.ts BRIEF_LEFT): not a question it asks.
+  if (run.what === 'stopped' && run.stopPoint === 'LEFT') {
+    const left = 'Returned with part of the brief not done'
+    return { need: { kind: 'question', since: at, headline: left, detail: [text(outcome.problem) && `Left: ${text(outcome.problem)}`, 'Go on with it (continue, with an answer), or take what is done: its work is committed.'].filter(Boolean).join('\n\n'), agent: null, tool: 'engine' }, said: left }
+  }
   const headline = run.what === 'parked' ? `${where}parked${tail}` : `${where}stopped${run.stopPoint ? ` at ${run.stopPoint}` : ''}${tail}`
   const sentence = headline.charAt(0).toUpperCase() + headline.slice(1)
   return { need: { kind: 'question', since: at, headline: sentence, detail: [text(outcome.problem), NEXT[run.next] ?? ''].filter(Boolean).join('\n\n'), agent: null, tool: 'engine' }, said: sentence }

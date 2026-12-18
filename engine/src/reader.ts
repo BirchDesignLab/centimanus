@@ -87,10 +87,36 @@ export function briefStop(result: unknown): string | null {
   return m[1] || 'no question was given'
 }
 
+// The stop point of a brief whose seat returned with part of the brief not done (#110).
+export const BRIEF_LEFT = 'LEFT'
+
+// What a brief's seat says it left undone: its line `LEFT: <what>` (engine/workflows/brief.js asks for
+// it), the last such line when there are several, with markdown around the word let through as for
+// STOP. '' when it says it left nothing ("nothing", "none", "n/a", a dash), null when it has no such
+// line, so what it left is not said. Only the seat's own word: nothing here judges the work.
+export function briefLeft(result: unknown): string | null {
+  if (typeof result !== 'string') return null
+  const lines = result.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim())
+  let found: string | null = null
+  for (const l of lines) {
+    const m = /^[>*_`\s-]*LEFT[*_`]*:[*_`]*\s*(.*?)[*_`\s]*$/.exec(l)
+    if (m) found = m[1] ?? ''
+  }
+  if (found === null) return null
+  return /^(nothing|none|n\/?a|-+|\u2014)?[.!]?$/i.test(found.trim()) ? '' : found.trim()
+}
+
+// A brief comes to: stopped at STOP when its last line asks; stopped at LEFT when it says it left part
+// of the brief undone, so the run is not taken for finished and `continue --answer` goes on with it;
+// complete when it says it left nothing; and only returned (null) when it says neither.
 function brief(result: unknown): Reading | null {
+  const none = { questions: 0, escalated: 0, parked: 0 }
   const question = briefStop(result)
-  if (question === null) return null
-  return { outcome: { what: 'stopped', stopPoint: BRIEF_STOP, problem: question, questions: 0, escalated: 0, parked: 0 }, next: 'answer' }
+  if (question !== null) return { outcome: { what: 'stopped', stopPoint: BRIEF_STOP, problem: question, ...none }, next: 'answer' }
+  const left = briefLeft(result)
+  if (left === null) return null
+  if (left === '') return { outcome: { what: 'complete', ...none }, next: 'nothing' }
+  return { outcome: { what: 'stopped', stopPoint: BRIEF_LEFT, problem: left, ...none }, next: 'answer' }
 }
 
 // `script` is the name in the script's own meta. Null when no reader knows the script, or the

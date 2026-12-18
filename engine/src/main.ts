@@ -185,6 +185,7 @@ import { figuresText, inForce, limitsFile, pingText, readLimits, reservesText, r
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
+import { BRIEF_LEFT } from './reader.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
 
 // A run id sorts by when it was made.
@@ -291,7 +292,7 @@ async function briefCommand(argv: string[]): Promise<number> {
   const stopped = !('refused' in p) && p.outcome?.what === 'stopped'
   const outcome = briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, got.end.finish, stopped)
   if (!outcome.complete) {
-    if (b.then && stopped) say(`the seat stopped to ask, so nothing was pushed; --then is not carried to continue`)
+    if (b.then && stopped) say(`${!('refused' in p) && p.outcome?.stopPoint === BRIEF_LEFT ? 'the seat left part of the brief not done' : 'the seat stopped to ask'}, so nothing was pushed; --then is not carried to continue`)
     return 3
   }
   if (b.then) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { briefStop, readResult } from '../src/reader.ts'
+import { briefLeft, briefStop, readResult } from '../src/reader.ts'
 
 // The shapes are the kit's scripts' own returns.
 
@@ -81,4 +81,21 @@ test('a real brief that stopped to ask reads as stopped at STOP, with its questi
   assert.equal(got?.outcome.stopPoint, 'STOP')
   assert.equal(got?.outcome.problem, 'Should I also create `bye.txt`, and if so, what should it contain?')
   assert.equal(got?.next, 'answer')
+})
+
+// #110: a brief that left part of its brief is not taken for finished.
+test('a brief that says LEFT: <what> is stopped at LEFT with what it left; LEFT: nothing is complete; neither is only returned', () => {
+  const none = { questions: 0, escalated: 0, parked: 0 }
+  const partial = 'Entered 11 notices.\n\nLEFT: the small towns in la-bayou and la-north, not searched: time ran short\n'
+  assert.deepEqual(readResult('brief', partial), { outcome: { what: 'stopped', stopPoint: 'LEFT', problem: 'the small towns in la-bayou and la-north, not searched: time ran short', ...none }, next: 'answer' })
+  assert.deepEqual(readResult('brief', 'All done.\nLEFT: nothing'), { outcome: { what: 'complete', ...none }, next: 'nothing' })
+  for (const said of ['LEFT: none', 'LEFT: Nothing.', '**LEFT:** n/a', '- LEFT: -', 'LEFT:']) assert.equal(briefLeft(said), '', said)
+  assert.equal(briefLeft('> **LEFT:** two towns  '), 'two towns', 'markdown around the word is let through')
+  assert.equal(briefLeft('LEFT: a\nmore\nLEFT: b'), 'b', 'the last LEFT line counts')
+  assert.equal(briefLeft('LEFTOVER: x'), null)
+  assert.equal(briefLeft('left: lower case is prose'), null)
+  assert.equal(briefLeft(null), null)
+  assert.equal(readResult('brief', 'Did it.'), null, 'a brief that says neither is only returned')
+  // A STOP wins: it is the last line, and what was left rides with the question in the answer.
+  assert.equal(readResult('brief', 'LEFT: two towns\nSTOP: search them in January?')?.outcome.stopPoint, 'STOP')
 })

@@ -177,6 +177,8 @@ const MUTANTS = [
   ["engine-stop-task", "A stop says which task", "const where = run.stoppedTask !== null ? `Task ${run.stoppedTask} ` : ''", "const where = ''"],
   ["engine-stop-point", "A stop says where", "${run.stopPoint ? ` at ${run.stopPoint}` : ''}${tail}", "${tail}"],
   ["engine-stop-next", "A stop says what to do next", "detail: [text(outcome.problem), NEXT[run.next] ?? '']", "detail: [text(outcome.problem), '']"],
+  ["engine-left-heads", "A brief that left part of its brief is headed so, not as a question", "if (run.what === 'stopped' && run.stopPoint === 'LEFT') {", "if (false) {"],
+  ["engine-left-says", "It says what was left", "text(outcome.problem) && `Left: ${text(outcome.problem)}`", "''"],
 ].map(([id, rule, find, replace, accept]) => ({ id, rule, find, replace, accept }))
 
 const args = process.argv.slice(2)

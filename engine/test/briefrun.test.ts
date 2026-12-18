@@ -297,6 +297,29 @@ test('a --web brief says at launch that a reader reads and a writer writes, and 
   assert.match(seat.calls[2]?.prompt ?? '', /<findings>\nhttps:\/\/example\.org\/page says "x"\n<\/findings>/, 'the writer made again is given the findings from the journal')
 })
 
+test('a brief whose seat says LEFT: <what> commits its work, says what it left and how to go on, pushes nothing and exits 3; LEFT: nothing exits 0', async () => {
+  const r = repo()
+  const seat = fakeSeat('claude', (req) => ({ ...builds()(req), output: 'Entered 11 notices.\n\nLEFT: the small towns, not searched: time ran short' }))
+  const s = setup(r, { claude: seat })
+  assert.equal(await briefCommand(flags(r, '--on', 'claude', '--then', 'push')), 3, `${text(s)}\n${s.errs.join('\n')}`)
+  const id = runIdOf(s)
+  assert.match(text(s), /^committed \w{12} \(1 file\): built\.txt$/m)
+  assert.match(text(s), /^returned with part of the brief not done$/m)
+  assert.match(text(s), /^ {2}left: the small towns, not searched: time ran short$/m)
+  assert.ok(text(s).includes(`to go on with what is left: npm run engine -- continue ${id} --answer "go on with what is left"`), text(s))
+  assert.match(text(s), /the seat left part of the brief not done, so nothing was pushed/)
+  const end = journalOf(runDirOf(s)).find((l) => l.type === 'run_end')
+  assert.deepEqual(end?.outcome, { what: 'stopped', stopPoint: 'LEFT', problem: 'the small towns, not searched: time ran short', questions: 0, escalated: 0, parked: 0 })
+  const row = buildEngineRun({ id, journal: fs.readFileSync(path.join(runDirOf(s), JOURNAL_FILE), 'utf8'), outputs: {}, goneAt: null, now: Date.now() })
+  assert.equal(row.name, 'Fix the parser')
+
+  const r2 = repo()
+  const done = fakeSeat('claude', (req) => ({ ...builds()(req), output: 'Did all of it.\nLEFT: nothing' }))
+  const s2 = setup(r2, { claude: done })
+  assert.equal(await briefCommand(flags(r2, '--on', 'claude')), 0, `${text(s2)}\n${s2.errs.join('\n')}`)
+  assert.deepEqual(journalOf(runDirOf(s2)).find((l) => l.type === 'run_end')?.outcome, { what: 'complete', questions: 0, escalated: 0, parked: 0 })
+})
+
 test('a brief whose seat ends on STOP: stops, commits its work, says the question and exits 3; continue --answer replays the first call and pays for one more', async () => {
   const r = repo()
   const asks = 'Drew it, and one part needs your word.\n\nSTOP: Recut the map?'

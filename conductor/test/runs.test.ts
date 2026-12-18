@@ -302,3 +302,20 @@ test('a .json file that is not named like a run id is not a registration, even w
   fs.writeFileSync(path.join(w.data, 'engine-runs', 'en_zzzzzzzz00000000.json'), '{"broken": ')
   assert.match(why(runsFor(w.repo, { data: w.data, isAlive: NEVER })), /could not be read/)
 })
+
+// A brief's result.json is its seat's text, a JSON string (engine/src/runtime.ts keeps the script's
+// return as JSON): what a stopped brief asks, or what it left (#110), is its outcome's problem.
+test('a stopped brief asks what its outcome says: the question it stopped on, or what it left', () => {
+  const w = world()
+  const [a, b] = [w.id(1), w.id(2)] as [string, string]
+  const cases: Array<[string, string, string]> = [[a, 'STOP', 'Recut the map?'], [b, 'LEFT', 'the small towns']]
+  for (const [id, at, problem] of cases) {
+    const f = w.register(id)
+    w.journal(f, [start(id, { script: 'brief.js' }), end('returned', { outcome: { what: 'stopped', stopPoint: at, problem, questions: 0, escalated: 0, parked: 0 }, next: 'answer' })])
+    w.result(f, `Did some of it.\n\n${at}: ${problem}`)
+  }
+  const [rb, ra] = runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })) as [Run, Run]
+  assert.deepEqual(ok(ra.asks), ['Recut the map?'])
+  assert.deepEqual(ok(rb.asks), ['the small towns'])
+  assert.equal(ok(rb.stopPoint), 'LEFT')
+})

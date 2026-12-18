@@ -12,6 +12,8 @@ export const meta = {
 // back what the pages say. A writable brief's writer then gets the brief and those findings, without
 // the web; a read-only brief's answer is the reader's own. A seat never holds the web and the pen at once.
 //
+// Every answer that is the brief's ends with `LEFT: <what was not done>` or `LEFT: nothing` (#110): a run
+// that left part of the brief is read as stopped at LEFT, not finished (engine/src/reader.ts briefLeft).
 // A seat that needs the developer ends its answer with a line `STOP: <question>`; the engine's reader
 // (engine/src/reader.ts, `brief`) reads the returned text and ends the run stopped. `continue <run> --answer`
 // adds the answer to `answers`: the first calls are then answered from the run before, unpaid, and one call
@@ -22,9 +24,11 @@ const writable = args.writable === true
 const label = web && !writable ? 'reader' : writable ? 'implementer' : 'reviewer'
 const STOP_NOTE = [
   '---',
+  'End your answer with a line `LEFT: ` followed by what the brief asked that you did not do, and why (time ran short, a page could not be reached, a check refused it), or `LEFT: nothing` when you did all of it.',
+  'The engine reads that line: a run that left something is not taken for finished.',
   'If you reach a point where you need the developer to decide something before you can go on, stop there:',
   'leave the work as it stands and make the last line of your answer `STOP: ` followed by the question.',
-  'The engine reads only that last line; a question anywhere else in your answer does not stop the run.',
+  'The engine reads only that last line; a question anywhere else in your answer does not stop the run. When you stop, the STOP line comes after the LEFT line.',
 ].join('\n')
 const READER_NOTE = [
   '---',
