@@ -24,7 +24,9 @@ function checkout(): string {
   sh(dir, 'init', '-q', '.')
   return dir
 }
-const markerOf = (repo: string): string => path.join(sh(repo, 'rev-parse', '--absolute-git-dir'), 'onetool-checkout.json')
+const markerOf = (repo: string): string => path.join(sh(repo, 'rev-parse', '--absolute-git-dir'), 'centimanus-checkout.json')
+// The name the marker had before the rename (#121): a run that died before it may have left one.
+const oldMarkerOf = (repo: string): string => path.join(sh(repo, 'rev-parse', '--absolute-git-dir'), 'onetool-checkout.json')
 
 // Takes the checkout, or fails the test saying why it could not.
 async function own(data: string, l: Lock): Promise<Holding> {
@@ -223,6 +225,58 @@ test("a run killed under one data folder holds its checkout under any other: a m
   assert.equal(readLock(lockFile(dataA, repo)), null, 'and the lock file it names, under the first data folder')
   await release(await own(dataB, lock(repo, { runId: 'en_next' })))
   assert.equal(fs.existsSync(marker), false, 'a normal end removes the marker')
+})
+
+test('a take writes the marker under the new name, centimanus-checkout.json, and not the old one', async () => {
+  const data = tmp('engine-data-')
+  const repo = checkout()
+  const h = await own(data, lock(repo))
+  try {
+    assert.ok(fs.existsSync(markerOf(repo)), 'the marker has the new name')
+    assert.equal(fs.existsSync(oldMarkerOf(repo)), false, 'nothing is written under the old name')
+  } finally {
+    await release(h)
+  }
+  assert.equal(fs.existsSync(markerOf(repo)), false, 'a normal end removes it')
+})
+
+test('a marker under the old name, left by a run that died, still refuses a take until clear --release removes it', async () => {
+  const data = tmp('engine-data-')
+  const repo = checkout()
+  const old = oldMarkerOf(repo)
+  // What an engine from before the rename left: a marker, and the lock file it names.
+  const dead = lock(repo, { runId: 'en_old', pid: 999_999_999 })
+  leave(data, dead)
+  fs.writeFileSync(old, JSON.stringify({ runId: 'en_old', pid: dead.pid, startedAt: dead.startedAt, repo, runDir: dead.runDir, lockFile: lockFile(data, repo) }, null, 2))
+  fs.rmSync(lockFile(data, repo))
+  const refused = await take(data, lock(repo))
+  assert.ok('refused' in refused, 'an old-name marker holds the checkout')
+  assert.match(refused.refused, /left by run en_old, which is not running/)
+  assert.equal(await heldReason(data, repo), refused.refused, 'preflight says it the same way')
+  assert.equal(fs.existsSync(markerOf(repo)), false, 'a refused take writes no marker')
+  const r = await report(data, 'en_old', repo)
+  assert.equal(r.runId, 'en_old')
+  assert.equal(r.runDir, dead.runDir, 'clear reads the run folder from the old-name marker')
+  assert.deepEqual(await releaseIfGone(data, 'en_old', repo), { how: 'released' })
+  assert.equal(fs.existsSync(old), false, 'clear --release removes the old-name marker')
+  await release(await own(data, lock(repo, { runId: 'en_next' })))
+})
+
+test('markers under both names: both hold the checkout, and clear --release removes both', async () => {
+  const data = tmp('engine-data-')
+  const repo = checkout()
+  const m = { runId: 'en_old', pid: 999_999_999, startedAt: new Date(NOW).toISOString(), repo, runDir: path.join(repo, 'sandbox', 'engine', 'en_old'), lockFile: lockFile(data, repo) }
+  fs.writeFileSync(oldMarkerOf(repo), JSON.stringify(m))
+  fs.writeFileSync(markerOf(repo), JSON.stringify(m))
+  assert.match(String(await heldReason(data, repo)), /left by run en_old/)
+  assert.deepEqual(await releaseIfGone(data, null, repo), { how: 'released' })
+  assert.equal(fs.existsSync(oldMarkerOf(repo)) || fs.existsSync(markerOf(repo)), false, 'both are removed')
+  // Only the old one, damaged: it still holds, and release removes it.
+  fs.writeFileSync(oldMarkerOf(repo), 'not a marker')
+  assert.match(String(await heldReason(data, repo)), /cannot be read/)
+  assert.deepEqual(await releaseIfGone(data, null, repo), { how: 'released' })
+  assert.equal(fs.existsSync(oldMarkerOf(repo)), false)
+  await release(await own(data, lock(repo)))
 })
 
 test('each worktree of a repo is a checkout of its own, with a marker in its own git folder', async () => {

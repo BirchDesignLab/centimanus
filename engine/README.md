@@ -227,7 +227,7 @@ Under the data folder the engine keeps what the inbox and other runs share. The 
   limits.json                   the window limits and reserves set with `room --set`
 ```
 
-A checkout's marker, `onetool-checkout.json`, lives in the checkout's own git folder, outside the tree, so the tree stays clean.
+A checkout's marker, `centimanus-checkout.json`, lives in the checkout's own git folder, outside the tree, so the tree stays clean. A run that died before the rename left it as `onetool-checkout.json`: both names are read, the new one first, a launch is refused while either is there, and `clear --release` removes whichever it finds.
 
 ## Current boundaries
 
