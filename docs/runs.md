@@ -23,7 +23,7 @@ This can query accounts and read local usage records. It makes no model call. Ch
 
 **Example.** Codex is at 65% with one call out. A 20-point reserve for each of two calls would bring the total to 105%. The next call waits even though 65 is below 90. Raising the limit won't solve that hold.
 
-`--wait` lets a launch keep its Codex seats if a full window resets within the maximum hold. The first Codex call waits. `--fallback` can instead move Codex work to Claude and change the model, permissions and account used. Check the [current differences](roadmap.md#vendor-coverage).
+`--wait` lets a launch start when a full Codex or Claude window resets within the maximum hold. Codex keeps its seats, and the first call on that vendor waits. `--fallback` can instead move Codex work to Claude and change the model, permissions and account used. Check the [current differences](roadmap.md#vendor-coverage).
 
 ## Choose what you allow
 

@@ -126,16 +126,41 @@ export function codexRoom(limits: Limits | null, now: number, s: RoomSettings = 
   if (now - limits.at > s.maxAgeHours * 3_600_000 && !allReset) {
     return { ok: false, why: `Codex's figures are ${Math.round(ageMinutes / 60)} hours old, past the ${s.maxAgeHours} allowed, and not every window has reset since`, ...base }
   }
+  return overLimit('Codex', { fiveHour, weekly, short, long }, now, s, origin, base)
+}
+
+type Read = { fiveHour: number; weekly: number; short: Window | undefined; long: Window | undefined }
+
+// A window over its limit, as a launch check says it: the plain words, when it resets, and the fix
+// when the caller says where the limit came from. Codex's and Claude's alike (#101). Pure.
+function overLimit(who: string, r: Read, now: number, s: Pick<RoomSettings, 'fiveHourMax' | 'weeklyMax'>, origin: Origin | undefined, base: Pick<Room, 'fiveHour' | 'weekly' | 'ageMinutes'>): Room {
   const over = (name: string, key: LimitKey, used: number, max: number, w: Window | undefined): Room => {
-    const plain = `Codex's ${name} window is at ${used} percent, over ${max}`
+    const plain = `${who}'s ${name} window is at ${used} percent, over ${max}`
     const until = w && w.resetsAt > now ? { until: w.resetsAt } : {}
     if (!origin) return { ok: false, why: plain, ...until, ...base }
     const fix = fixFor(origin, key, max, used)
     return { ok: false, why: `${plain} ${fix}`, plain, fix, ...until, ...base }
   }
-  if (fiveHour > s.fiveHourMax) return over('five-hour', 'fiveHourMax', fiveHour, s.fiveHourMax, short)
-  if (weekly > s.weeklyMax) return over('weekly', 'weeklyMax', weekly, s.weeklyMax, long)
+  if (r.fiveHour > s.fiveHourMax) return over('five-hour', 'fiveHourMax', r.fiveHour, s.fiveHourMax, r.short)
+  if (r.weekly > s.weeklyMax) return over('weekly', 'weeklyMax', r.weekly, s.weeklyMax, r.long)
   return { ok: true, why: 'room', ...base }
+}
+
+// Claude's room at launch (#101), from its last call's figures as the ping left them. Read as Codex's
+// is, with two differences. Nothing known lets the run start, as it lets any Claude call start
+// (`admit`): Claude has no free read of its windows, so its first call is what tells them. Figures of
+// any age are taken as they stand: a window's use only grows until it resets, and a window whose reset
+// has passed is read as reset, so old figures can only understate a window, never refuse wrongly. Pure.
+export function claudeRoom(limits: Limits | null, now: number, s: Pick<RoomSettings, 'fiveHourMax' | 'weeklyMax'>, origin?: Origin): Room {
+  if (!limits) return { ok: true, why: "nothing known of Claude's windows: its first call tells them", fiveHour: null, weekly: null, ageMinutes: null }
+  const ageMinutes = Math.round((now - limits.at) / 60_000)
+  const used = (w: Window | undefined) => (w ? (w.resetsAt <= now ? 0 : w.usedPercent) : null)
+  const byLength = [...limits.windows].sort((a, b) => a.windowMinutes - b.windowMinutes)
+  const short = byLength.find((w) => w.windowMinutes <= 24 * 60)
+  const long = byLength.find((w) => w.windowMinutes > 24 * 60)
+  const fiveHour = used(short)
+  const weekly = used(long)
+  return overLimit('Claude', { fiveHour: fiveHour ?? 0, weekly: weekly ?? 0, short, long }, now, s, origin, { fiveHour, weekly, ageMinutes })
 }
 
 // The newest figures under Codex's home. Read only and optional: anything wrong is "not known".
@@ -173,19 +198,31 @@ export function readCodexLimits(home: string, files = 5): Limits | null {
   return best
 }
 
-// Codex's own words when the account's window is used up, from a real run's journal (12-14-26):
+// What a failed call's result says of a usage refusal: its error, and Claude's `wall` (seats/types.ts).
+export type Refusal = { error?: string; wall?: { until: number | null } }
+
+// A call the vendor refused for usage, so nothing ran.
+// Codex: by its own words when the account's window is used up, from a real run's journal (12-14-26):
 // "You've hit your usage limit. Upgrade to Pro (...), visit ... to purchase more credits or try
 // again at 2:20 PM."
-export const isUsageWall = (error: string | undefined): boolean => typeof error === 'string' && /usage limit/i.test(error)
+// Claude: by the seat's `wall`, which seats/claude.ts sets from a `rate_limit_event` whose status is
+// "rejected" (documented: the Agent SDK TypeScript reference, SDKRateLimitEvent; not captured). Its
+// words are not read: none are documented.
+export function isUsageWall(vendor: Vendor, r: Refusal): boolean {
+  if (vendor === 'claude') return r.wall !== undefined
+  return typeof r.error === 'string' && /usage limit/i.test(r.error)
+}
 
-// When a call Codex refused for usage can be made again, with a minute to spare (`spare`): the last reset
-// among the windows its own figures show used up; else the time of day its message names, the
-// next such time; else the short window's reset. Null when nothing says. Pure.
-export function wallUntil(error: string | undefined, limits: Limits | null, now: number, spare = 60_000): number | null {
+// When a call the vendor refused for usage can be made again, with a minute to spare (`spare`): the
+// last reset among Claude's refusal's own and the windows its figures show used up; else, for Codex,
+// the time of day its message names, the next such time; else the short window's reset. Null when
+// nothing says. Pure.
+export function wallUntil(vendor: Vendor, r: Refusal, limits: Limits | null, now: number, spare = 60_000): number | null {
   const ahead = (limits?.windows ?? []).filter((w) => w.resetsAt > now)
-  const full = ahead.filter((w) => w.usedPercent >= 99)
-  if (full.length) return Math.max(...full.map((w) => w.resetsAt)) + spare
-  const m = /try again at (\d{1,2}):(\d{2})\s*([AP]M)/i.exec(error ?? '')
+  const named = vendor === 'claude' && typeof r.wall?.until === 'number' && r.wall.until > now ? [r.wall.until] : []
+  const full = [...named, ...ahead.filter((w) => w.usedPercent >= 99).map((w) => w.resetsAt)]
+  if (full.length) return Math.max(...full) + spare
+  const m = vendor === 'codex' ? /try again at (\d{1,2}):(\d{2})\s*([AP]M)/i.exec(r.error ?? '') : null
   if (m) {
     const hour = (Number(m[1]) % 12) + (/p/i.test(m[3] as string) ? 12 : 0)
     const at = new Date(now)

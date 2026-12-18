@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { mock, test } from 'node:test'
+import { keepClaudeLimits } from '../src/budget.ts'
 import { lockFile, take } from '../src/checkout.ts'
 import { Journal } from '../src/journal.ts'
 import { addedFiles, folderHolds, pathsOf, preflight, runFolder } from '../src/preflight.ts'
 import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
 import type { SeatMap } from '../src/runtime.ts'
+import type { Ping } from '../src/seats/claudeping.ts'
 import { which } from '../src/seats/proc.ts'
 import { KIT_SEATS_CODEX_ONLY } from '../src/seats/defaults.ts'
 import { fixture, guard, limits, repo, sh, signedIn, tmp } from './helpers.ts'
@@ -277,6 +279,56 @@ test('--wait: a reset past the longest wait, or one not known, is refused as bef
 test('a launch refused for a Codex window that resets names --wait', async () => {
   const r = repo()
   refused(await check(r, { seatMap: withCodex }, { codexLimits: () => limits(NOW, 95, 60) }), /resets at 2026-11-24T13:59:00\.000Z: add --wait to start now and let the first Codex call wait for it/)
+})
+
+// ---------- Claude's room at launch (#101) ----------
+// Claude's figures are the last Claude call's (engine-room/claude-limits.json), as the ping leaves them.
+const claudeOnly: SeatMap = { default: { seat: 'claude' } }
+
+test("Claude's room is checked at launch as Codex's is: a refusal names the knob and --wait; nothing known lets it start", async () => {
+  const r = repo()
+  assert.deepEqual((await check(r, { seatMap: claudeOnly })).reasons, [], 'nothing known of the windows: the first call tells them')
+  keepClaudeLimits(r.data, limits(NOW, 92, 60))
+  refused(await check(r, { seatMap: claudeOnly }), /^Claude's five-hour window is at 92 percent, over 90, and Claude's seats have no fallback \(limit 90, from the default; to change it: npm run engine -- room --set claude\.five-hour=93\)\. It resets at 2026-11-24T13:59:00\.000Z: add --wait to start now and let the first Claude call wait for it$/)
+  fs.writeFileSync(path.join(r.data, 'limits.json'), JSON.stringify({ claude: { fiveHourMax: 95 } }))
+  assert.deepEqual((await check(r, { seatMap: claudeOnly })).reasons, [], 'the file lets it past the default of 90')
+  refused(await check(r, { seatMap: { ...claudeOnly, claude: { fiveHourMax: 91 } } }), /over 91, and Claude's seats have no fallback \(limit 91, from the run's seat map; change it there\)\. It resets at [^ ]+: add --wait/)
+  const week = repo()
+  keepClaudeLimits(week.data, limits(NOW, 10, 97))
+  refused(await check(week, { seatMap: claudeOnly }), /^Claude's weekly window is at 97 percent, over 90, and Claude's seats have no fallback \(limit 90, from the default; to change it: npm run engine -- room --set claude\.weekly=98\)/)
+  // A window whose reset has passed is read as reset.
+  const past = repo()
+  keepClaudeLimits(past.data, limits(NOW, 99, 10, 3 * 3_600_000))
+  assert.deepEqual((await check(past, { seatMap: claudeOnly })).reasons, [])
+})
+
+test("--wait: a launch with no Claude room starts when the reset is within the longest wait, and says when; past it, refused", async () => {
+  const r = repo()
+  keepClaudeLimits(r.data, limits(NOW, 95, 60))
+  const c = await check(r, { seatMap: claudeOnly, waitMs: 3 * 3_600_000 })
+  assert.deepEqual(c.reasons, [])
+  assert.equal(c.claude?.ok, false)
+  assert.ok(c.notes.some((n) => /^Claude's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Claude call waits for the reset at 2026-11-24T13:59:00\.000Z$/.test(n)), c.notes.join('\n'))
+  refused(await check(r, { seatMap: claudeOnly, waitMs: 3_600_000 }), /over 90, and the reset at 2026-11-24T13:59:00\.000Z is past the longest wait \(60 min; --hold-max-min sets it\), and Claude's seats have no fallback/)
+})
+
+test("Claude's room is checked after the ping, on the figures it brought; a run with no Claude seat is not held to it", async () => {
+  const r = repo()
+  keepClaudeLimits(r.data, limits(NOW, 10, 10, 90 * 60_000))
+  const ping = async (): Promise<Ping> => {
+    const fresh = limits(NOW, 96, 10, 0)
+    keepClaudeLimits(r.data, fresh)
+    return { ok: true, limits: fresh, ms: 1000, costUsd: 0.0002 }
+  }
+  refused(await check(r, { seatMap: claudeOnly }, { ping }), /^Claude's five-hour window is at 96 percent, over 90/)
+  const codexOnly = repo()
+  keepClaudeLimits(codexOnly.data, limits(NOW, 99, 99))
+  assert.deepEqual((await check(codexOnly, { seatMap: { default: { seat: 'codex', model: 'm', effort: 'high' } } }, { codexLimits: () => limits(NOW, 10, 10) })).reasons, [])
+  // Codex's seats sent to Claude by the fallback are held to Claude's room.
+  const fb = repo()
+  keepClaudeLimits(fb.data, limits(NOW, 99, 10))
+  const map: SeatMap = { default: { seat: 'codex', model: 'm', effort: 'high' }, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
+  refused(await check(fb, { seatMap: map }, { codexLimits: () => limits(NOW, 95, 10) }), /^Claude's five-hour window is at 99 percent/)
 })
 
 test("with no room and a named fallback, Codex's seats go to it for the whole run and the checks are same-vendor", async () => {

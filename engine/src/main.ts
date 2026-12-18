@@ -51,12 +51,12 @@
 //   It exits 0 when the script returned, but 3 when a reader knew the script (the kit's task, wave
 //   and review, or a brief) and it came out stopped or parked.
 //
-//   --hold-max-min: when Codex refuses a call for usage and the seat map names no fallback, the
-//     longest the call waits for Codex's window to reset before it is made again. 330 by default;
+//   --hold-max-min: when a vendor refuses a call for usage (Codex with no fallback named, or Claude),
+//     the longest the call waits for the window to reset before it is made again. 330 by default;
 //     0 never waits. With a fallback named, Codex's seats go to it for the rest of the run instead.
-//   --wait: a launch Codex's window has no room for, whose reset is within --hold-max-min, starts
-//     anyway: Codex keeps its seats, a fallback named or not, and the first Codex call waits for the
-//     reset. Without it such a launch is refused, and the refusal names --wait and the reset.
+//   --wait: a launch Codex's or Claude's window has no room for, whose reset is within --hold-max-min,
+//     starts anyway: Codex keeps its seats, a fallback named or not, and the first call on that vendor
+//     waits for the reset. Without it such a launch is refused, and the refusal names --wait and the reset.
 //
 // continue
 //   Goes on from a run that ended without finishing: one that stopped, was capped or ended, or

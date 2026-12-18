@@ -11,6 +11,7 @@ export type FakeReply = {
   output?: unknown
   afterMs?: number
   fail?: string // the call fails with this error
+  wall?: { until: number | null } // with fail: Claude's usage limit refused it
   unstarted?: boolean // the process could not be started
   denials?: number
   write?: { file: string; text: string } // a file the "agent" writes before it answers
@@ -61,7 +62,7 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       }
       const usage = r.usage === undefined ? { input: 10, cacheWrite: 0, cacheRead: 0, output: 5 } : r.usage
       const ms = Date.now() - t0
-      if (r.fail) return { ok: false, output: null, ...base, usage, ms, started: true, error: r.fail }
+      if (r.fail) return { ok: false, output: null, ...base, usage, ms, started: true, error: r.fail, ...(r.wall ? { wall: r.wall } : {}) }
       fs.appendFileSync(path.join(req.outDir, 'events.jsonl'), `${JSON.stringify({ type: 'result', output: r.output ?? null })}\n`)
       return { ok: true, output: r.output ?? null, ...base, usage, ms, started: true, ...(r.limits ? { limits: r.limits } : {}), ...(r.context ? { context: r.context } : {}), ...(r.results ? { results: r.results } : {}) }
     },

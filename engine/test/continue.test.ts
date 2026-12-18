@@ -280,6 +280,30 @@ test('any other failure of a Codex seat is a failed call, as before', async () =
   assert.equal(got.of('agent_reserved').filter((l) => l.label === 'r1').length, 1)
 })
 
+// ---------- Claude refuses a call for usage (#101) ----------
+// The seat's `wall` is read from a documented rejected `rate_limit_event` (seats.test.ts says which).
+test('Claude refused for usage: the call is held until the reset its refusal named, then made again; Claude has no fallback yet (#102)', async () => {
+  const r = repo()
+  let until = 0
+  const claude = fakeSeat('claude', (_req, nth) => (nth === 1 ? { fail: 'refused', wall: { until: (until = Date.now() + 40) } } : { output: 'late' }))
+  const got = await launch(r, ['a'], ok, { seats: { claude }, holdSpareMs: 10 })
+  assert.deepEqual(got.end, { how: 'returned', result: ['late', 'late'] })
+  assert.equal(claude.calls.length, 3)
+  assert.deepEqual(got.of('agent_reserved').filter((l) => l.label === 'a').map((l) => [l.seat, l.attempt]), [['claude', 1], ['claude', 2]], 'the second try is one more paid attempt')
+  assert.ok(got.logs.some((m) => m === `Claude refused "a" for usage: the call is held until ${new Date(until + 10).toISOString()}, then made again`), JSON.stringify(got.logs))
+})
+
+test('a Claude refusal whose reset is past the longest wait, or any other Claude failure, is a failed call', async () => {
+  const r = repo()
+  const far = fakeSeat('claude', (_req, nth) => (nth === 1 ? { fail: 'refused', wall: { until: Date.now() + 3_600_000 } } : { output: 'ok' }))
+  const a = await launch(r, ['a'], ok, { seats: { claude: far }, holdMaxMs: 60_000 })
+  assert.deepEqual(a.end, { how: 'returned', result: [null, 'ok'] })
+  assert.equal(a.logs.filter((m) => /held until/.test(m)).length, 0)
+  const plain = fakeSeat('claude', (_req, nth) => (nth === 1 ? { fail: "You've hit your usage limit" } : { output: 'ok' }))
+  const b = await launch(r, ['a'], ok, { seats: { claude: plain } })
+  assert.deepEqual(b.end, { how: 'returned', result: [null, 'ok'] }, "Codex's words are not Claude's wall")
+})
+
 // ---------- the command ----------
 // The kept seat map names a seat the engine does not have, so the run it starts stops at
 // precondition: nothing is paid for, whatever is installed on the machine.

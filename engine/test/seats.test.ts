@@ -137,6 +137,34 @@ test("the Claude seat's result: the answer, usage across models, and refused com
   assert.equal(r.session, 'sess-1')
 })
 
+// A Claude usage refusal (#101). The event's shape is Claude Code's documented SDKRateLimitEvent (the
+// Agent SDK TypeScript reference, read 12-18-26): `rate_limit_info.status` is "allowed",
+// "allowed_warning" or "rejected", with `resetsAt`; `errorCode: "credits_required"` is a rejection
+// that "cannot continue until the user buys usage credits", which no wait clears. The fields beside
+// `status` are as captured on allowed events (scripts/probes/window-costs.mjs, 12-14-26, seconds).
+// No rejected event has been captured: making one would spend a window. The result's own text is
+// not read, as its words are not documented.
+test("the Claude seat's result: a call its usage limit refused carries the wall and the reset it named, and nothing else does", () => {
+  const info = { resetsAt: 1797278400, rateLimitType: 'five_hour', overageStatus: 'rejected', isUsingOverage: false, unifiedWindows: { five_hour: { utilization: 1, resetsAt: 1797278400, status: 'rejected' }, seven_day: { utilization: 0.71, resetsAt: 1797534000, status: 'allowed' } } }
+  const event = (status: string, more: object = {}) => ({ type: 'rate_limit_event', rate_limit_info: { status, ...info, ...more }, uuid: 'u', session_id: 's' })
+  const failed = { type: 'result', subtype: 'success', is_error: true, result: 'whatever the words are' }
+  const wall = claudeResult(ran(jsonl({ type: 'system' }, event('rejected'), failed)), req(), 's')
+  assert.equal(wall.ok, false)
+  assert.deepEqual(wall.wall, { until: 1797278400 * 1000 })
+  assert.equal(wall.limits?.windows[0]?.usedPercent, 100, "the windows are read from the event as from any other")
+  // A rejection with no reset named is a wall all the same; when to try again is the figures'.
+  assert.deepEqual(claudeResult(ran(jsonl(event('rejected', { resetsAt: undefined }), failed)), req(), 's').wall, { until: null })
+  // A call that failed with no rejection, one asked to buy credits, and one that went on: no wall.
+  assert.equal(claudeResult(ran(jsonl(event('allowed'), failed)), req(), 's').wall, undefined)
+  assert.equal(claudeResult(ran(jsonl(event('allowed_warning'), failed)), req(), 's').wall, undefined)
+  assert.equal(claudeResult(ran(jsonl(event('rejected', { errorCode: 'credits_required' }), failed)), req(), 's').wall, undefined)
+  const went = claudeResult(ran(jsonl(event('rejected'), { type: 'result', subtype: 'success', is_error: false, result: 'done' })), req(), 's')
+  assert.equal(went.ok, true)
+  assert.equal(went.wall, undefined)
+  // The last event is the one that counts: allowed again after a rejection is no wall.
+  assert.equal(claudeResult(ran(jsonl(event('rejected'), event('allowed'), failed)), req(), 's').wall, undefined)
+})
+
 // scripts/probes/two-results.mjs, 12-18-26, Claude Code 2.1.331 on Haiku: the seat started a command in
 // the background and answered; when the command ended Claude Code woke it and it answered again.
 test("the Claude seat's result: a call that wrote two results keeps both answers in order, and the call's usage from the last (#74)", () => {
