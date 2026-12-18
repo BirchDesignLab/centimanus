@@ -242,6 +242,55 @@ test('continue on a brief run finds its args and seats beside the journal, with 
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDirOf(after), 'seats.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(dir, 'seats.json'), 'utf8')))
 })
 
+test('a brief whose seat ends on STOP: stops, commits its work, says the question and exits 3; continue --answer replays the first call and pays for one more', async () => {
+  const r = repo()
+  const asks = 'Drew it, and one part needs your word.\n\nSTOP: Recut the map?'
+  let n = 0
+  const seat = fakeSeat('claude', (req) => {
+    n += 1
+    const got = builds()(req)
+    if (n === 1) return { ...got, output: asks }
+    return { ...got, output: 'Recut it, as you said.', write: { file: path.join(req.cwd, 'recut.txt'), text: 'recut\n' } }
+  })
+  const s = setup(r, { claude: seat })
+  assert.equal(await briefCommand(flags(r, '--on', 'claude', '--then', 'push')), 3, `${text(s)}\n${s.errs.join('\n')}`)
+  const id = runIdOf(s)
+  // The seat was told how to stop, and its work was committed as any brief's.
+  assert.match(seat.calls[0]?.prompt ?? '', /make the last line of your answer `STOP: ` followed by the question/)
+  assert.match(text(s), /^committed \w{12} \(1 file\): built\.txt$/m)
+  assert.equal(sh(r.dir, 'status', '--porcelain'), '')
+  // It is said stopped, with its question and the command that answers it, and not pushed.
+  assert.match(text(s), /^stopped, at STOP$/m)
+  assert.match(text(s), /^ {2}it says: Recut the map\?$/m)
+  assert.ok(text(s).includes(`to go on: npm run engine -- continue ${id} --answer "<your answer>"`), text(s))
+  assert.match(text(s), /the seat stopped to ask, so nothing was pushed/)
+  const end = journalOf(runDirOf(s)).find((l) => l.type === 'run_end')
+  assert.deepEqual(end?.outcome, { what: 'stopped', stopPoint: 'STOP', problem: 'Recut the map?', questions: 0, escalated: 0, parked: 0 })
+  assert.equal(end?.next, 'answer')
+  // The inbox asks the question.
+  const row = buildEngineRun({ id, journal: fs.readFileSync(path.join(runDirOf(s), JOURNAL_FILE), 'utf8'), outputs: {}, goneAt: null, now: Date.now() })
+  assert.equal(row.name, 'Fix the parser')
+
+  // Continue with no answer is refused: it would stop there again.
+  setup(r, { claude: seat })
+  await assert.rejects(continueCommand([id]), /stopped at STOP and waits for an answer/)
+
+  const after = setup(r, { claude: seat })
+  const head = headOf(r.dir)
+  assert.equal(await continueCommand([id, '--answer', 'yes, recut it']), 0, `${text(after)}\n${after.errs.join('\n')}`)
+  assert.equal(seat.calls.length, 2, 'one new call: the first was answered from the journal')
+  const second = seat.calls[1]?.prompt ?? ''
+  assert.match(second, /## The brief\n\n# Fix the parser/)
+  assert.ok(second.includes(asks), 'the seat is given what it said when it stopped')
+  assert.match(second, /## The developer's answer\n\nyes, recut it/)
+  assert.equal(seat.calls[1]?.cwd, r.dir, 'in the same checkout')
+  const lines = journalOf(runDirOf(after))
+  assert.equal(lines.filter((l) => l.type === 'agent_replayed').length, 1)
+  assert.equal(lines.filter((l) => l.type === 'agent_reserved').length, 1, 'only the new call is paid for')
+  assert.equal(sh(r.dir, 'rev-list', '--count', `${head}..HEAD`), '1', 'its work is committed on top of the first')
+  assert.equal(lines.find((l) => l.type === 'run_end')?.outcome, undefined, 'the brief came to an end with no stop')
+})
+
 test('nothing is written into the worked repo but the run\'s own folder: the brief is not left there', async () => {
   const r = repo()
   const s = setup(r, { claude: fakeSeat('claude', looks) })

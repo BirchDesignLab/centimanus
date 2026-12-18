@@ -141,15 +141,16 @@ export function finishLines(f: Finish | undefined, readOnly = false, repo = 'the
 }
 
 // Whether the run can be said to have come to what was asked, and whether it left commits to push.
-// Complete: the script returned, no call failed, and no commit the engine tried to make failed (a seat
-// that committed itself, or a tree it left unchanged, is not a failure). Pushable: complete, and a
-// commit is there. Pure.
-export function briefOutcome(how: string, failed: number, finish: Finish | undefined): { complete: boolean; pushable: boolean } {
+// Complete: the script returned, no call failed, the seat did not stop to ask (`stopped`, its last
+// line was `STOP: <question>`: reader.ts), and no commit the engine tried to make failed (a seat that
+// committed itself, or a tree it left unchanged, is not a failure). Pushable: complete, and a commit
+// is there. Pure.
+export function briefOutcome(how: string, failed: number, finish: Finish | undefined, stopped = false): { complete: boolean; pushable: boolean } {
   const commits = finish?.commits ?? []
   const benign = (why: string): boolean => /^(nothing was changed|nothing was left to stage|HEAD moved)/.test(why)
   // A read-only seat that committed, or a seat that committed and left work behind, is not a clean finish.
   const untidy = Boolean(finish?.moved?.length) || (finish?.left ?? []).some((l) => l.afterCommit)
-  const complete = how === 'returned' && failed === 0 && !untidy && commits.every((c) => c.ok || benign(c.why))
+  const complete = how === 'returned' && failed === 0 && !stopped && !untidy && commits.every((c) => c.ok || benign(c.why))
   const made = commits.some((c) => c.ok || c.why.startsWith('HEAD moved'))
   return { complete, pushable: complete && made }
 }

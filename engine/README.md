@@ -64,7 +64,9 @@ npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n>
                         [--then push|pr] [--fallback] [run's options]
 ```
 
-Runs one free-form brief (a file, or `-` for stdin) as one call on either vendor, through the same path as `run`. A writable brief's seat is told not to commit, and the engine commits what it left, for either vendor and in any folder. `--read-only` commits nothing: it is hard on Codex (read-only sandbox), but on Claude only the Edit and Write tools are dropped, so a dirty tree afterward is reported, not prevented. `--fallback` applies to Codex briefs only. Exit 0 means complete, 3 means a call failed or a commit could not be made.
+Runs one free-form brief (a file, or `-` for stdin) as one call on either vendor, through the same path as `run`. A writable brief's seat is told not to commit, and the engine commits what it left, for either vendor and in any folder. `--read-only` commits nothing: it is hard on Codex (read-only sandbox), but on Claude only the Edit and Write tools are dropped, so a dirty tree afterward is reported, not prevented. `--fallback` applies to Codex briefs only.
+
+The seat may stop to ask: the brief workflow tells it to make the last line of its answer `STOP: <question>`. The run then ends stopped at `STOP`, its work committed as above, and the question is printed, kept in the run's end and shown in the inbox. `continue <run id> --answer "<text>"` goes on in the same checkout: the first call is answered from the journal, unpaid, and one new call is made with the brief, what the seat said and the answer. Exit 0 means complete, 3 means the seat stopped to ask, a call failed, or a commit could not be made.
 
 ### continue (paid)
 
@@ -72,7 +74,7 @@ Runs one free-form brief (a file, or `-` for stdin) as one call on either vendor
 npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
 ```
 
-Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch.
+Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. `--answer` goes to a kit task's or wave's stop, or to a brief whose seat stopped on `STOP:`. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch.
 
 ### room
 

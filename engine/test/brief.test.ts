@@ -119,15 +119,33 @@ async function runBrief(args: Record<string, unknown>): Promise<{ calls: Array<[
   return { calls, got }
 }
 
-test('the workflow makes one call with the brief as its prompt, labeled implementer when writable', async () => {
+test('the workflow makes one call with the brief as its prompt, and how to stop to ask, labeled implementer when writable', async () => {
   const wf = await loadWorkflow(SCRIPT)
   assert.equal(wf.meta?.name, 'brief')
   const { calls, got } = await runBrief({ brief: TEXT, writable: true, name: 'n' })
   assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.[0], TEXT)
+  assert.ok((calls[0]?.[0] ?? '').startsWith(`${TEXT}\n\n---\n`), 'the brief, then how to stop')
+  assert.match(calls[0]?.[0] ?? '', /make the last line of your answer `STOP: ` followed by the question/)
   assert.equal(calls[0]?.[1].label, 'implementer')
   assert.ok(BUILD_LABEL.test('implementer'), 'the label is one the commit path knows')
   assert.equal(got, 'the agent said this')
+})
+
+test('the workflow makes one more call per answer, each given the brief, what the seat said before and the answer; a failed call ends it', async () => {
+  const { calls, got } = await runBrief({ brief: TEXT, writable: true, name: 'n', answers: [{ at: 'STOP', text: 'yes' }, { at: 'STOP', text: 'no' }] })
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls.map((c) => c[1].label), ['implementer', 'implementer', 'implementer'])
+  assert.match(calls[1]?.[0] ?? '', /## The brief\n\n# Fix[\s\S]*## Your answer when you stopped\n\nthe agent said this\n\n## The developer's answer\n\nyes\n/)
+  assert.match(calls[2]?.[0] ?? '', /## The developer's answer\n\nno\n/)
+  assert.equal(got, 'the agent said this')
+  const wf = await loadWorkflow(SCRIPT)
+  const prompts: string[] = []
+  const none = (): never => {
+    throw new Error('not used')
+  }
+  const failed = await wf.run(async (p: string) => (prompts.push(p), null), none, () => {}, () => {}, { brief: TEXT, writable: true, answers: [{ text: 'yes' }] }, none)
+  assert.equal(failed, null)
+  assert.equal(prompts.length, 1, 'no answer goes to a call that failed')
 })
 
 test('the workflow labels a read-only brief reviewer, which is not a build label', async () => {

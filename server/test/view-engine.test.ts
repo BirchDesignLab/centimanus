@@ -71,6 +71,14 @@ test('a precondition stop needs the developer, though the run has ended', () => 
   assert.equal(row?.engine?.how, 'precondition')
 })
 
+// The engine's brief reader (engine/src/reader.ts) writes this end when a seat's last line is STOP: <question>.
+test('a brief that stopped to ask is a question under "Needs you", and its question is the detail', () => {
+  const s = run(start, ['run_end', { how: 'returned', outcome: { what: 'stopped', stopPoint: 'STOP', problem: 'Recut the map?', questions: 0, escalated: 0, parked: 0 }, next: 'answer' }])
+  const row = toRow(s, ctx(s.lastEventAt + 5000))
+  assert.deepEqual([row?.group, row?.kind, row?.headline], ['needs', 'question', 'Stopped at STOP'])
+  assert.match(s.need?.detail ?? '', /^Recut the map\?/)
+})
+
 test('a stop that wants an answer stays under "Needs you", a day on and seen or not', () => {
   const s = run(start, ['run_end', { how: 'returned', outcome: { what: 'stopped', task: 4, stopPoint: 'ruler-review', questions: 0, escalated: 2, parked: 0 }, next: 'answer' }])
   for (const later of [5000, HOUR, 24 * HOUR]) {

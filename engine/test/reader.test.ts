@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readResult } from '../src/reader.ts'
+import { briefStop, readResult } from '../src/reader.ts'
 
 // The shapes are the kit's scripts' own returns.
 
@@ -56,4 +56,18 @@ test('a script with no reader, or a result its reader does not know, is not read
   assert.equal(readResult('sdd-task', 'complete'), null)
   assert.equal(readResult('sdd-wave', { status: 'stopped' }), null)
   assert.equal(readResult('branch-review', { verdict: 'fixes' }), null)
+})
+
+test('a brief whose last line is STOP: <question> is stopped at STOP, its question kept; any other brief is only returned', () => {
+  const said = 'Drew the routes for 12 parades.\n\nFour need a map recut, which is a download and a release.\n\nSTOP: Recut the maps and publish a release?\n'
+  assert.deepEqual(readResult('brief', said), { outcome: { what: 'stopped', stopPoint: 'STOP', problem: 'Recut the maps and publish a release?', questions: 0, escalated: 0, parked: 0 }, next: 'answer' })
+  assert.equal(briefStop('done\r\n**STOP:** go on?  \r\n'), 'go on?')
+  assert.equal(briefStop('> STOP: which one?'), 'which one?')
+  assert.equal(briefStop('STOP:'), 'no question was given')
+  // Not a stop: a STOP that is not the last line, a word that only begins with it, text that is not a string.
+  assert.equal(readResult('brief', 'STOP: should I?\nNo, I went on and did it.'), null)
+  assert.equal(briefStop('STOPPED: nothing'), null)
+  assert.equal(briefStop('stop: lower case is prose'), null)
+  assert.equal(readResult('brief', null), null)
+  assert.equal(readResult('brief', { status: 'stopped' }), null)
 })

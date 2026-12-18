@@ -94,7 +94,13 @@
 //     such a run stops at precondition.
 //   --then: what to do with a brief that came out complete and left a commit, said now so nobody is
 //     asked later. push: its branch is pushed. pr: and a pull request is opened. Never a merge.
-//   It exits 0 when the brief is complete, 3 when a call failed or a commit could not be made.
+//   The seat may stop to ask: the last line of its answer is `STOP: <question>` (the brief workflow
+//     tells it how). The run ends stopped at STOP, its work committed as above, and the question is
+//     said, kept in the run's end and shown in the inbox. continue <run id> --answer "<text>" goes on
+//     in the same checkout: the first call is answered from the journal, and one new call is made with
+//     the brief, what the seat said and the answer.
+//   It exits 0 when the brief is complete, 3 when the seat stopped to ask, a call failed, or a commit
+//   could not be made.
 //
 // room
 //   Each vendor's sign-in, usage windows, paid calls out across every run and whether one more
@@ -257,8 +263,12 @@ async function briefCommand(argv: string[]): Promise<number> {
   const got = await launch(o, undefined, { args: briefArgs(b, b.text), seatMap: briefSeatMap(b, fallback) })
   if (got.end.how !== 'returned') return got.code
   const p = readPrior(dataDir(), got.runId)
-  const outcome = briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, got.end.finish)
-  if (!outcome.complete) return 3
+  const stopped = !('refused' in p) && p.outcome?.what === 'stopped'
+  const outcome = briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, got.end.finish, stopped)
+  if (!outcome.complete) {
+    if (b.then && stopped) say(`the seat stopped to ask, so nothing was pushed; --then is not carried to continue`)
+    return 3
+  }
   if (b.then) {
     if (outcome.pushable) afterWave(b.then, b.repo, say, undefined, 'the brief')
     else say('nothing was committed, so nothing was pushed')
@@ -298,7 +308,7 @@ async function continueCommand(argv: string[]): Promise<number> {
     ? { commits: [...(carried?.commits ?? []), ...(got.end.finish?.commits ?? [])], left: [...(carried?.left ?? []), ...(got.end.finish?.left ?? [])], ...(carried?.moved || got.end.finish?.moved ? { moved: [...(carried?.moved ?? []), ...(got.end.finish?.moved ?? [])] } : {}) }
     : undefined
   for (const line of finishLines(carried, false, before.cwd)) say(`from run ${runId}: ${line}`)
-  return briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, finish).complete ? 0 : 3
+  return briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, finish, !('refused' in p) && p.outcome?.what === 'stopped').complete ? 0 : 3
 }
 
 // Starts the run that goes on from another. `rest`: run's own options, named again.
@@ -324,7 +334,7 @@ async function goOn(runId: string, answers: string[], rest: string[]): Promise<L
 
   const head = git(p.cwd, ['rev-parse', 'HEAD'])
   const given = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
-  const plan = planOf(kitName(path.resolve(p.script)), p, { answers, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
+  const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
   if ('refused' in plan) throw new Error(plan.refused)
   delete o.args
 
