@@ -136,7 +136,7 @@ jobs:
   mutants:
     name: Mutants
     runs-on: windows-latest
-    timeout-minutes: 34
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v7
         with:
