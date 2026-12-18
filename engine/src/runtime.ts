@@ -781,6 +781,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           error: res.error, output: res.ok ? res.output : null,
           ...(res.limits ? { limits: res.limits } : {}),
           ...(res.context ? { context: res.context } : {}),
+          ...(res.results ? { results: res.results } : {}),
           // Given up on: the call is over for the script, but its process may still be running.
           ...(res.unended ? { unended: true } : {}),
         })
@@ -868,7 +869,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       }
       const u = res.usage
       const used = u ? `in ${u.input} / cache write ${u.cacheWrite} / out ${u.output} (cache read ${u.cacheRead})` : 'usage not reported'
-      o.say(`${pad}< ${label}  ${res.ok ? 'ok' : `FAILED: ${res.error}`}  ${Math.round(res.ms / 1000)}s  ${used}${res.denials ? `  ${res.denials} refused` : ''}`)
+      o.say(`${pad}< ${label}  ${res.ok ? 'ok' : `FAILED: ${res.error}`}  ${Math.round(res.ms / 1000)}s  ${used}${res.denials ? `  ${res.denials} refused` : ''}${res.results ? `  ${res.results} answers, kept in order` : ''}`)
       if (res.context?.window && res.context.peak / res.context.window >= CONTEXT_SAID) {
         const m = `"${label}" filled ${Math.round((100 * res.context.peak) / res.context.window)} percent of its context window (${res.context.peak} of ${res.context.window} tokens): the task is near too big for one seat`
         write('log', { trail: here, message: m })

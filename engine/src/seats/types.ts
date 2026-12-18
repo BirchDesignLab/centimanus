@@ -45,6 +45,9 @@ export type SeatResult = {
   // How full the call's context got: the largest input of any one reply, and the model's window
   // when the vendor names it.
   context?: { peak: number; window: number | null } | null
+  // How many answers the vendor wrote for this one call, when more than one: a Claude seat that left
+  // a background command is woken when it ends and answers again (#74).
+  results?: number
 }
 
 export interface Seat {

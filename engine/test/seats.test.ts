@@ -135,6 +135,27 @@ test("the Claude seat's result: the answer, usage across models, and refused com
   assert.equal(r.session, 'sess-1')
 })
 
+// scripts/probes/two-results.mjs, 12-18-26, Claude Code 2.1.331 on Haiku: the seat started a command in
+// the background and answered; when the command ended Claude Code woke it and it answered again.
+test("the Claude seat's result: a call that wrote two results keeps both answers in order, and the call's usage from the last (#74)", () => {
+  const stdout = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'claude', 'two-results.jsonl'), 'utf8')
+  const r = claudeResult(ran(stdout), req(), 's')
+  assert.equal(r.ok, true)
+  assert.equal(r.output, 'FIRST ANSWER: started.\n\nSECOND ANSWER: noted.')
+  assert.equal(r.results, 2)
+  // Each result's modelUsage is the call's so far: the last one's is the whole call's.
+  assert.deepEqual(r.usage, { input: 8, output: 155, cacheRead: 15111, cacheWrite: 8088 })
+  assert.equal(r.costUsd, 0.00184701)
+  // With a schema, the answer is the prompt's, not the follow-up's.
+  const lines = stdout.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+  const shaped = lines.map((e) => (e.type !== 'result' ? e : e.origin ? { ...e, result: 'a note' } : { ...e, result: '{"n":1}', structured_output: { n: 1 } }))
+  assert.deepEqual(claudeResult(ran(jsonl(...shaped)), req({ schema: {} }), 's').output, { n: 1 })
+  // One result: no count, the answer as it was.
+  const one = claudeResult(ran(jsonl(...lines.filter((e) => !(e.type === 'result' && e.origin)))), req(), 's')
+  assert.equal(one.output, 'FIRST ANSWER: started.')
+  assert.equal(one.results, undefined)
+})
+
 test("the Claude seat's result: no result line is a failure with usage unknown", () => {
   const died = claudeResult(ran(jsonl({ type: 'system' }), { code: 1, stderr: 'boom' }), req(), 's')
   assert.equal(died.ok, false)

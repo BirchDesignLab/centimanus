@@ -70,9 +70,20 @@ function contextOf(events: Array<Record<string, unknown>>, result?: Record<strin
   return { peak, window: windows.length ? Math.max(...windows) : null }
 }
 
+// A follow-up: the answer Claude Code wakes the seat for when a background command it left has ended.
+// Captured 12-18-26 (scripts/probes/two-results.mjs, Claude Code 2.1.331): only such a result carries
+// `origin: { kind: "task-notification" }`; the one that answers the prompt has no `origin`.
+const followUp = (e: Record<string, any>): boolean => e.origin?.kind === 'task-notification'
+
 function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutMs'>, session: string, now = Date.now()): SeatResult & { denied: unknown[] } {
   const events = jsonLines(ran.stdout)
-  const result = [...events].reverse().find((e) => e.type === 'result') as Record<string, any> | undefined
+  // One call may write more than one result (#74). The last carries the whole call's modelUsage and
+  // cost (the same capture: each result's modelUsage is the call's so far, its usage that turn's), so
+  // usage, cost and denials are the last one's. The answer is the prompt's: the last result that is
+  // not a follow-up, with every result's text kept, in order, when there is no schema.
+  const results = events.filter((e) => e.type === 'result') as Array<Record<string, any>>
+  const result = results.at(-1)
+  const main = results.filter((e) => !followUp(e)).at(-1) ?? result
   const denied: unknown[] = Array.isArray(result?.permission_denials) ? result.permission_denials : []
   const base = {
     session,
@@ -84,6 +95,7 @@ function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutM
     denials: denied.length,
     started: ran.started,
     ...(ran.unended ? { unended: true } : {}),
+    ...(results.length > 1 ? { results: results.length } : {}),
     denied,
   }
   const fail = (error: string) => ({ ok: false, output: null, ...base, error })
@@ -91,13 +103,13 @@ function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutM
   if (!ran.started) return fail(`claude could not be started: ${ran.stderr.slice(-300)}`)
   if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine')
   if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s${ran.unended ? `; the engine could not end it: process ${ran.pid} may still be running` : ''}`)
-  if (!result) return fail(`claude exited ${ran.code} with no result: ${(ran.stderr || ran.stdout).slice(-300)}`)
-  if (result.is_error) return fail(typeof result.result === 'string' && result.result ? result.result : 'claude reported an error')
-  if (!req.schema) return { ok: true, output: typeof result.result === 'string' ? result.result : '', ...base }
-  let output = result.structured_output
+  if (!result || !main) return fail(`claude exited ${ran.code} with no result: ${(ran.stderr || ran.stdout).slice(-300)}`)
+  if (main.is_error) return fail(typeof main.result === 'string' && main.result ? main.result : 'claude reported an error')
+  if (!req.schema) return { ok: true, output: results.map((e) => (typeof e.result === 'string' ? e.result : '')).filter((t) => t !== '').join('\n\n'), ...base }
+  let output = main.structured_output
   if (!output || typeof output !== 'object') {
     try {
-      output = JSON.parse(String(result.result))
+      output = JSON.parse(String(main.result))
     } catch {
       return fail('the result has no structured output')
     }
