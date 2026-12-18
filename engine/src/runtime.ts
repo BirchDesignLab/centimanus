@@ -15,7 +15,7 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyBrief, worktreeNote } from './seatcommit.ts'
+import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyBrief, reportCommit, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, RoomSettings } from './seats/room.ts'
@@ -854,7 +854,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       if (commitsFor && res.ok) {
         const trailer = o.args !== null && typeof o.args === 'object' ? (o.args as Record<string, unknown>).trailer : undefined
         const made = commitForSeat(o.cwd, { before: headBefore, label, messageFile, vendor: seat.name, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
-        write('seat_commit', { key, label, ...(made.committed ? { ok: true, head: made.head, files: made.files } : { ok: false, why: made.why }) })
+        // A kit task's reply names the commit the engine made for it; the journal keeps that reply,
+        // and a continue replays it (continue.ts resultsOf).
+        const told = made.committed && !engineMode ? reportCommit(res.output, made) : res.output
+        if (told !== res.output) res = { ...res, output: told }
+        write('seat_commit', { key, label, ...(made.committed ? { ok: true, head: made.head, files: made.files } : { ok: false, why: made.why }), ...(told !== undefined && made.committed && !engineMode ? { output: told } : {}) })
         if (engineMode) {
           st.finish.commits.push(made.committed ? { label, ok: true, head: made.head, files: made.files } : { label, ok: false, why: made.why, ...(made.file ? { file: made.file } : {}) })
           // The seat committed its own work and left some of it: kept as a diff, and said in the end.
