@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { codexEffort } from './effort.ts'
 import { beatReader, codexTools } from './heartbeat.ts'
@@ -16,13 +17,42 @@ import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 // 12-18-26 (scripts/probes/codex-lean.mjs, 0.177.4, gpt-6.3-astra low, in mardiGras): a short prompt's
 // first turn took 9,979 input tokens lean and 12,890 without, about 23 percent less. Both seats quoted
 // the repo's AGENTS.md without reading a file, so a lean seat keeps the project's instructions.
+// It keeps the config's Windows sandbox too (windowsSandboxOf).
 const LEAN = ['--ignore-user-config', ...['plugins', 'apps', 'multi_agent', 'computer_use', 'browser_use'].flatMap((f) => ['--disable', f])]
 
-// `lean`: on unless false, from the launch option that sets Claude's (`--default-context` turns both off).
-// `proc`: how the process is run. runProcess unless a test says otherwise.
-export type CodexOptions = { bin?: string; lean?: boolean; proc?: typeof runProcess }
+// The one setting a lean seat takes from config.toml: `[windows] sandbox`. Without it Codex on Windows
+// has no sandbox it can run a command in, and rejects every one, `git status` included ("blocked by
+// policy"; scripts/probes/codex-refusal.mjs, 12-18-26, 0.177.4). The value is the developer's own
+// (`elevated` here), carried over as it is; none, and none is sent. Pure.
+export function windowsSandboxOf(toml: string): string | null {
+  let section = false
+  for (const raw of toml.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (line.startsWith('[')) {
+      section = line === '[windows]'
+      continue
+    }
+    const m = section ? /^sandbox\s*=\s*["']([A-Za-z_-]+)["']\s*(#.*)?$/.exec(line) : null
+    if (m) return m[1] as string
+  }
+  return null
+}
 
-export function codexArgs(req: SeatRequest, last: string, schemaFile: string | null, o: Pick<CodexOptions, 'lean'> = {}): string[] {
+// `[windows] sandbox` from $CODEX_HOME/config.toml, or null when there is none or it cannot be read.
+export function readWindowsSandbox(home = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')): string | null {
+  try {
+    return windowsSandboxOf(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+// `lean`: on unless false, from the launch option that sets Claude's (`--default-context` turns both off).
+// `windowsSandbox`: what a lean seat sends as `windows.sandbox`; read from config.toml when not given.
+// `proc`: how the process is run. runProcess unless a test says otherwise.
+export type CodexOptions = { bin?: string; lean?: boolean; windowsSandbox?: string | null; proc?: typeof runProcess }
+
+export function codexArgs(req: SeatRequest, last: string, schemaFile: string | null, o: Pick<CodexOptions, 'lean' | 'windowsSandbox'> = {}): string[] {
   const refused = readerRefusal(req)
   if (refused) throw new Error(refused)
   const args = ['exec']
@@ -37,7 +67,10 @@ export function codexArgs(req: SeatRequest, last: string, schemaFile: string | n
   // (`web_search = "live"`), so a call that may not read the web says so. Live only for a brief's `--web`.
   // Sent lean or not: a lean seat reads no config, so Codex's own default would decide without it.
   args.push('-c', `web_search="${req.web ? 'live' : 'disabled'}"`)
-  if (o.lean !== false) args.push(...LEAN)
+  if (o.lean !== false) {
+    args.push(...LEAN)
+    if (o.windowsSandbox) args.push('-c', `windows.sandbox="${o.windowsSandbox}"`)
+  }
   args.push('--sandbox', req.writable ? 'workspace-write' : 'read-only', '-C', req.cwd, '--color', 'never', '--skip-git-repo-check')
   for (const d of req.extraDirs) args.push('--add-dir', d)
   args.push('--json')
@@ -111,7 +144,7 @@ export function codexSeat(o: CodexOptions = {}): Seat {
         schemaFile = path.join(req.outDir, 'schema.json')
         fs.writeFileSync(schemaFile, JSON.stringify(strictify(req.schema), null, 2))
       }
-      const args = codexArgs(req, last, schemaFile, o)
+      const args = codexArgs(req, last, schemaFile, { lean: o.lean, windowsSandbox: o.windowsSandbox !== undefined ? o.windowsSandbox : readWindowsSandbox() })
       fs.writeFileSync(path.join(req.outDir, 'argv.json'), JSON.stringify([bin, ...args], null, 2))
 
       // The session id arrives on the first line of the stream; say so as soon as it does.

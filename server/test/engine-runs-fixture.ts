@@ -60,7 +60,7 @@ export function waveRun(end: boolean, tasks: [number, number] = [3, 5]): Spec[] 
     { at: s(44), type: 'agent_end', key: 'i', attempt: 1, ok: true, usageKnown: true, usage: CLAUDE_USAGE, costUsd: 0.0023, ms: 37000, denials: 2, output: { status: 'DONE' } },
     { at: s(45), type: 'agent_reserved', key: 'r', trail: 'sdd-wave/sdd-task#1', label: 'review', phase: 'Review', seat: 'codex', model: 'gpt-6.2-astra', effort: 'high', attempt: 1, outDir: 'C:/run/agents/03-review' },
     { at: s(45), type: 'agent_start', key: 'r', attempt: 1, pid: 4 },
-    { at: s(71), type: 'agent_end', key: 'r', attempt: 1, ok: true, usageKnown: true, usage: CODEX_USAGE, costUsd: null, ms: 26000, denials: 0, output: { verdict: 'pass' } },
+    { at: s(71), type: 'agent_end', key: 'r', attempt: 1, ok: true, usageKnown: true, usage: CODEX_USAGE, costUsd: null, ms: 26000, denials: null, output: { verdict: 'pass' } },
     { at: s(72), type: 'workflow_end', trail: 'sdd-wave/sdd-task#1', task: tasks[0], how: 'returned' },
     { at: s(73), type: 'workflow_start', trail: 'sdd-wave/sdd-task#2', task: tasks[1] },
     { at: s(73), type: 'agent_reserved', key: 'i2', trail: 'sdd-wave/sdd-task#2', label: 'implementer', phase: 'Implement', seat: 'claude', model: 'sonnet', effort: 'medium', attempt: 1, outDir: 'C:/run/agents/04-implementer' },

@@ -5,8 +5,8 @@
 //   node --disable-warning=ExperimentalWarning scripts/probes/codex-lean.mjs
 //       prints the two command lines and starts nothing
 //   node --disable-warning=ExperimentalWarning scripts/probes/codex-lean.mjs --yes [--model <m>] [--effort <e>] [--repo <dir>]
-//       makes the two calls. Paid: two short Codex calls, so ask first. The model is the kit's
-//       Codex model (engine/src/seats/tiers.ts) unless --model names another; the effort is low.
+//       makes the two calls. Paid: two short Codex calls, so ask first. The model is gpt-6-luna,
+//       Codex's cheapest, unless --model names another; the effort is low.
 //
 // The arguments are the engine's own (codexArgs in engine/src/seats/codex.ts), read only, in a
 // read-only sandbox on this repo (or --repo, a repo with an AGENTS.md), with the environment a seat gets.
@@ -25,9 +25,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const load = (rel) => import(pathToFileURL(path.join(root, 'engine', 'src', ...rel.split('/'))).href)
-const { codexArgs } = await load('seats/codex.ts')
+const { codexArgs, readWindowsSandbox } = await load('seats/codex.ts')
 const { seatEnv, which } = await load('seats/proc.ts')
-const { CODEX_MODEL } = await load('seats/tiers.ts')
 
 const argv = process.argv.slice(2)
 const flag = (name, fallback) => {
@@ -35,7 +34,9 @@ const flag = (name, fallback) => {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback
 }
 const go = argv.includes('--yes')
-const model = flag('--model', CODEX_MODEL)
+// The cheapest model Codex lists (gpt-6-luna, "fast and affordable", models_cache.json 12-18-26), so a
+// probe spends little of the window; --model names the kit's (CODEX_MODEL) when the model is the point.
+const model = flag('--model', 'gpt-6-luna')
 const effort = flag('--effort', 'low')
 const repo = path.resolve(flag('--repo', root))
 const prompt = 'Do not run any command or read any file. If your instructions include an AGENTS.md, reply with its first line exactly. Otherwise reply with the one word: NONE'
@@ -43,7 +44,7 @@ const prompt = 'Do not run any command or read any file. If your instructions in
 const out = path.join(root, 'sandbox', 'codex-lean')
 const req = { label: 'probe', prompt, cwd: repo, writable: false, extraDirs: [], outDir: out, timeoutMs: 300_000, model, effort }
 const calls = [
-  { name: 'lean', args: codexArgs(req, path.join(out, 'lean-last.txt'), null, { lean: true }) },
+  { name: 'lean', args: codexArgs(req, path.join(out, 'lean-last.txt'), null, { lean: true, windowsSandbox: readWindowsSandbox() }) },
   { name: 'default', args: codexArgs(req, path.join(out, 'default-last.txt'), null, { lean: false }) },
 ]
 

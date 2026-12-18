@@ -95,6 +95,12 @@ export function sayVendors(vendors: VendorBooks[]): { rows: VendorRow[]; note: s
   return { rows, note }
 }
 
+// Codex does not say which commands its sandbox refused (#106): a refused command is a failed
+// `command_execution`, as any command that exits non-zero is (scripts/probes/codex-refusal.mjs,
+// 12-18-26, 0.177.4; the rollout gives only the error text). So a Codex attempt that ended says
+// "not reported", never a count of none.
+const refusedUnknown = (l: BookLine): boolean => l.denials === null && l.vendor === 'codex' && (l.state === 'finished' || l.state === 'failed')
+
 export function sayBooks(b: Books): BooksSaid {
   const rows = b.lines.map((l): BookRow => {
     const u = l.usage
@@ -108,7 +114,7 @@ export function sayBooks(b: Books): BooksSaid {
       tokens: u ? tokenCount(u.input + u.output + u.cacheWrite) : 'not reported',
       cacheRead: u ? tokenCount(u.cacheRead) : '',
       price: l.costUsd !== null ? usd(l.costUsd) : u ? 'not reported' : '',
-      refused: l.denials !== null && l.denials > 0 ? spell(l.denials) : '',
+      refused: l.denials !== null && l.denials > 0 ? spell(l.denials) : refusedUnknown(l) ? 'not reported' : '',
       points: sayPoints(l.points ?? null),
     }
   })
@@ -116,7 +122,7 @@ export function sayBooks(b: Books): BooksSaid {
   const head = `${cap(spell(n))} ${plural(n, 'attempt', 'attempts')}${b.unknown ? `, ${spell(b.unknown)} with usage not reported` : ''}.`
   const price = b.costUsd !== null ? `${usd(b.costUsd)} as the vendors priced it` : 'no price reported'
   const left = b.unpriced ? `, leaving out ${spell(b.unpriced)} ${plural(b.unpriced, 'attempt', 'attempts')} whose vendor reports none` : ''
-  const refused = b.denials ? ` ${cap(spell(b.denials))} ${plural(b.denials, 'tool use was', 'tool uses were')} refused.` : ''
+  const refused = (b.denials ? ` ${cap(spell(b.denials))} ${plural(b.denials, 'tool use was', 'tool uses were')} refused.` : '') + (b.lines.some(refusedUnknown) ? ' Codex does not report refused tool uses.' : '')
   const usage = b.known ? `${tokenCount(b.tokens)}, and ${tokenCount(b.cacheRead)} of cache reads apart.` : 'No usage reported.'
   const totals = usage + (b.known || b.costUsd !== null ? ` ${cap(price)}${left}.` : '') + refused
   const vendors = sayVendors(Array.isArray(b.vendors) ? b.vendors : [])

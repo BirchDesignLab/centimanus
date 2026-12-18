@@ -74,14 +74,15 @@ test('the books in words: usage not reported is never zero, and a price is the v
   const said = sayBooks(engineBooks(journalOf(waveRun(true))))
   assert.equal(said.head, 'Six attempts, three with usage not reported.')
   assert.match(said.totals, /^28k tokens, and 26k tokens of cache reads apart\. /)
-  assert.match(said.totals, /\$0\.0033 as the vendors priced it, leaving out one attempt whose vendor reports none\. Two tool uses were refused\.$/)
+  assert.match(said.totals, /\$0\.0033 as the vendors priced it, leaving out one attempt whose vendor reports none\. Two tool uses were refused\. Codex does not report refused tool uses\.$/)
   assert.deepEqual(
     said.rows.map((r) => [r.seat, r.ran, r.task, r.state, r.tokens, r.price, r.refused]),
     [
       ['preflight', 'claude haiku', '', 'never started', 'not reported', '', ''],
       ['preflight, try two', 'claude haiku', '', 'finished', '114 tokens', '$0.0010', ''],
       ['implementer', 'claude sonnet medium', 'Task 3', 'finished', said.rows[2]!.tokens, '$0.0023', 'two'],
-      ['review', 'codex gpt-6.2-astra high', 'Task 3', 'finished', said.rows[3]!.tokens, 'not reported', ''],
+      // #106: Codex marks no refusal, so an ended Codex attempt's are not reported, not none.
+      ['review', 'codex gpt-6.2-astra high', 'Task 3', 'finished', said.rows[3]!.tokens, 'not reported', 'not reported'],
       ['implementer', 'claude sonnet medium', 'Task 5', 'failed', 'not reported', '', ''],
       ['review', 'codex gpt-6.2-astra high', 'Task 5', 'may have run', 'not reported', '', ''],
     ],

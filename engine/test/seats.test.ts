@@ -7,7 +7,7 @@ import { mock, test } from 'node:test'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { run } from '../src/runtime.ts'
 import { claudeArgs, claudeResult, claudeSeat } from '../src/seats/claude.ts'
-import { codexArgs, codexResult, codexSeat, dropNulls, strictify } from '../src/seats/codex.ts'
+import { codexArgs, codexResult, codexSeat, dropNulls, readWindowsSandbox, strictify, windowsSandboxOf } from '../src/seats/codex.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Beat } from '../src/seats/heartbeat.ts'
 import { makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
@@ -240,12 +240,30 @@ test("the Codex seat is lean by default, as Claude's is: the user's config and i
   assert.equal(lean[lean.indexOf('--add-dir') + 1], 'C:/w')
 })
 
+test("a lean Codex seat keeps the config's Windows sandbox, the one setting without which it can run no command (#99)", () => {
+  // scripts/probes/codex-refusal.mjs, 12-18-26: lean without it, `git status` was "blocked by policy".
+  const toml = 'model = "x"\n[desktop]\nsandbox = "nope"\n[windows]\n# the one that counts\nsandbox = "elevated" # set up once\n[tui]\n'
+  assert.equal(windowsSandboxOf(toml), 'elevated')
+  assert.equal(windowsSandboxOf('[windows]\n'), null)
+  assert.equal(windowsSandboxOf('sandbox = "elevated"\n'), null, 'outside [windows] it is not this setting')
+  assert.equal(windowsSandboxOf('[windows]\nsandbox = "a b"\n'), null, 'a value that is not a plain word is not sent')
+  const sandbox = (a: string[]): string[] => a.flatMap((v, i) => (v === '-c' && String(a[i + 1]).startsWith('windows.sandbox=') ? [a[i + 1] as string] : []))
+  assert.deepEqual(sandbox(codexArgs(req(), 'C:/out/last.json', null, { windowsSandbox: 'elevated' })), ['windows.sandbox="elevated"'])
+  assert.deepEqual(sandbox(codexArgs(req(), 'C:/out/last.json', null, { windowsSandbox: null })), [])
+  assert.deepEqual(sandbox(codexArgs(req(), 'C:/out/last.json', null, { lean: false, windowsSandbox: 'elevated' })), [], 'default context reads the config itself')
+  const home = tmp()
+  fs.writeFileSync(path.join(home, 'config.toml'), toml)
+  assert.equal(readWindowsSandbox(home), 'elevated')
+  assert.equal(readWindowsSandbox(path.join(home, 'missing')), null)
+})
+
 test('the Codex seat runs lean unless told otherwise, and says so in the argv it keeps (#99)', async () => {
   for (const [o, flags] of [[{}, true], [{ lean: true }, true], [{ lean: false }, false]] as const) {
     const outDir = tmp()
     let got: string[] = []
-    await codexSeat({ ...o, bin: 'codex', proc: async (_cmd, args) => { got = args; return ran('') } }).run(req({ outDir, cwd: outDir }))
+    await codexSeat({ ...o, windowsSandbox: 'elevated', bin: 'codex', proc: async (_cmd, args) => { got = args; return ran('') } }).run(req({ outDir, cwd: outDir }))
     assert.equal(got.includes('--ignore-user-config'), flags, JSON.stringify(o))
+    assert.equal(got.includes('windows.sandbox="elevated"'), flags, JSON.stringify(o))
     const kept = JSON.parse(fs.readFileSync(path.join(outDir, 'argv.json'), 'utf8')) as string[]
     assert.equal(kept.includes('--ignore-user-config'), flags, JSON.stringify(o))
   }
