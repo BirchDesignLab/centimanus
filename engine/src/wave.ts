@@ -50,7 +50,7 @@ export function seatMinutes(rest: string[]): number | undefined {
   return n < 1 ? undefined : Math.min(1440, Math.floor(n))
 }
 
-export const FLAGS_ALONE = new Set(['--default-context', '--fallback'])
+export const FLAGS_ALONE = new Set(['--default-context', '--fallback', '--wait'])
 
 export function parseWave(argv: string[], env: Record<string, string | undefined> = process.env, now = Date.now()): WaveOptions {
   const o: Partial<WaveOptions> & { rest: string[] } = { rest: [] }

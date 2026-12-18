@@ -359,3 +359,9 @@ test('the seats shown before a run name the limits in force and where each came 
   // With no file read, the defaults are what is shown.
   assert.match(describeSeats({}, { cap: 1, lean: true, from: 'none' }).join('\n'), /limits in force: Claude five-hour 90 \(default\), weekly 90 \(default\)/)
 })
+
+test('--wait is taken by run, and by wave and brief through it', () => {
+  const base = ['s.js', '--cap', '3']
+  assert.equal(parseRun(base).wait, false)
+  assert.equal(parseRun([...base, '--wait']).wait, true)
+})

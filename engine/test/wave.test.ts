@@ -281,3 +281,10 @@ test('a script with no reader whose call failed says the continue command; --the
   assert.deepEqual(whatNow({ ...prior, next: null, failed: 1 }), ['1 call(s) failed in it; going on makes only those again: npm run engine -- continue en_p'])
   assert.throws(() => afterWave('push', 'repo', () => {}, () => ({ status: 1, out: '' }), 'the brief'), /^Error: the brief is complete, and its branch cannot be read, so nothing was pushed$/)
 })
+
+test('--wait goes through a wave to its run on its own, without taking the next option as its value (#55)', () => {
+  const o = parseWave(['--wait', '--plan', 'p.md', '--task', '1', '--repo', 'r', '--cap', '9'], { CENTIMANUS_KIT: 'k' }, 1_000_000)
+  assert.equal(o.plan.split(/[\\/]/).pop(), 'p.md')
+  assert.ok(o.rest.includes('--wait'))
+})
+

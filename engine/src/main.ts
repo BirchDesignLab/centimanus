@@ -3,7 +3,7 @@
 //   npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only]
 //                         [--cwd <dir>] [--run-dir <dir>] [--add-dir <dir>]... [--timeout-min <n>] [--at-once <n>]
 //                         [--permission-mode <mode>] [--default-context]
-//                         [--hold-max-min <n>]
+//                         [--hold-max-min <n>] [--wait]
 //   npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
 //   npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>]
 //                         [--budget <b>] [--carries <text|@file>] [--commit <mode>] [--kit <dir>]
@@ -52,6 +52,9 @@
 //   --hold-max-min: when Codex refuses a call for usage and the seat map names no fallback, the
 //     longest the call waits for Codex's window to reset before it is made again. 330 by default;
 //     0 never waits. With a fallback named, Codex's seats go to it for the rest of the run instead.
+//   --wait: a launch Codex's window has no room for, whose reset is within --hold-max-min, starts
+//     anyway: Codex keeps its seats, a fallback named or not, and the first Codex call waits for the
+//     reset. Without it such a launch is refused, and the refusal names --wait and the reset.
 //
 // continue
 //   Goes on from a run that ended without finishing: one that stopped, was capped or ended, or
@@ -306,7 +309,7 @@ async function continueCommand(argv: string[]): Promise<number> {
     } else if (a.startsWith('--')) {
       rest.push(a)
       // Every other option but these two takes a value, which may itself begin with dashes.
-      if (a !== '--default-context' && a !== '--fallback' && i + 1 < argv.length) rest.push(argv[++i] as string)
+      if (a !== '--default-context' && a !== '--fallback' && a !== '--wait' && i + 1 < argv.length) rest.push(argv[++i] as string)
     } else if (runId === null) runId = a
     else throw new Error(`unexpected argument ${a}`)
   }
@@ -414,6 +417,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
       runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say, ...(named ? { name: named } : {}),
       maxAtOnce: o.atOnce,
       ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
+      ...(o.wait ? { wait: true } : {}),
       launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }) },
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,

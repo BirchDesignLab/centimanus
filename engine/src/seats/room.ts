@@ -79,7 +79,8 @@ export const ROOM_DEFAULTS: RoomSettings = { fiveHourMax: 90, weeklyMax: 90, max
 // `plain` and `fix`: for a window over its limit, when the caller says where the limit came from,
 // `why` is the plain words and then the fix; the two are kept apart so a message can put its own
 // words between them.
-export type Room = { ok: boolean; why: string; plain?: string; fix?: string; fiveHour: number | null; weekly: number | null; ageMinutes: number | null }
+// until: when the window over its limit resets, ms; absent when no window is over (figures missing or old).
+export type Room = { ok: boolean; why: string; plain?: string; fix?: string; until?: number; fiveHour: number | null; weekly: number | null; ageMinutes: number | null }
 
 function windowOf(v: unknown): Window | null {
   if (v === null || typeof v !== 'object') return null
@@ -125,14 +126,15 @@ export function codexRoom(limits: Limits | null, now: number, s: RoomSettings = 
   if (now - limits.at > s.maxAgeHours * 3_600_000 && !allReset) {
     return { ok: false, why: `Codex's figures are ${Math.round(ageMinutes / 60)} hours old, past the ${s.maxAgeHours} allowed, and not every window has reset since`, ...base }
   }
-  const over = (name: string, key: LimitKey, used: number, max: number): Room => {
+  const over = (name: string, key: LimitKey, used: number, max: number, w: Window | undefined): Room => {
     const plain = `Codex's ${name} window is at ${used} percent, over ${max}`
-    if (!origin) return { ok: false, why: plain, ...base }
+    const until = w && w.resetsAt > now ? { until: w.resetsAt } : {}
+    if (!origin) return { ok: false, why: plain, ...until, ...base }
     const fix = fixFor(origin, key, max, used)
-    return { ok: false, why: `${plain} ${fix}`, plain, fix, ...base }
+    return { ok: false, why: `${plain} ${fix}`, plain, fix, ...until, ...base }
   }
-  if (fiveHour > s.fiveHourMax) return over('five-hour', 'fiveHourMax', fiveHour, s.fiveHourMax)
-  if (weekly > s.weeklyMax) return over('weekly', 'weeklyMax', weekly, s.weeklyMax)
+  if (fiveHour > s.fiveHourMax) return over('five-hour', 'fiveHourMax', fiveHour, s.fiveHourMax, short)
+  if (weekly > s.weeklyMax) return over('weekly', 'weeklyMax', weekly, s.weeklyMax, long)
   return { ok: true, why: 'room', ...base }
 }
 

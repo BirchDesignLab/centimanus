@@ -41,10 +41,10 @@ npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--
                       [--builds claude|claude-only|codex|codex-only]
                       [--cwd <dir>] [--run-dir <dir>] [--add-dir <dir>]...
                       [--timeout-min <n>] [--at-once <n>] [--permission-mode <mode>]
-                      [--default-context] [--hold-max-min <n>]
+                      [--default-context] [--hold-max-min <n>] [--wait]
 ```
 
-Runs a workflow script. `--cap` is the most paid attempts the run may make, and there is no default. `--seats` is a JSON seat map. Without it, a kit script (`sdd-task`, `sdd-wave`, `branch-review`) runs on the kit's default seat map and any other script runs on Claude alone. `--fallback` sends Codex's seats to Claude Opus high for the whole run when Codex has no room. Without it such a run stops at precondition. `--builds` picks who takes the kit's build seats. `--timeout-min` is thirty by default, and `--at-once` is four. `--hold-max-min` is how long a call waits for Codex's window to reset (330 by default, 0 never waits).
+Runs a workflow script. `--cap` is the most paid attempts the run may make, and there is no default. `--seats` is a JSON seat map. Without it, a kit script (`sdd-task`, `sdd-wave`, `branch-review`) runs on the kit's default seat map and any other script runs on Claude alone. `--fallback` sends Codex's seats to Claude Opus high for the whole run when Codex has no room. Without it such a run stops at precondition. `--builds` picks who takes the kit's build seats. `--timeout-min` is thirty by default, and `--at-once` is four. `--hold-max-min` is how long a call waits for Codex's window to reset (330 by default, 0 never waits). `--wait` starts a run that Codex's window has no room for when the reset is within `--hold-max-min`: Codex keeps its seats and the first Codex call waits for the reset. Without it, such a launch is refused, and the refusal names `--wait` and the reset time.
 
 ### wave (paid)
 
