@@ -278,6 +278,21 @@ test("a Codex rule that names no effort is shown as the kit's: its effort per ro
   assert.ok(text.includes(`${CODEX_MODEL}/low, sandbox workspace-write`) && /verifyHead \(.*\): codex gpt-6\.3-astra\/low, sandbox/.test(text), text)
 })
 
+// ---------- --web ----------
+test('a seat that may read the web is sent WebFetch and WebSearch on top of its tools, and the seats line says so', () => {
+  const req = (writable: boolean, web?: boolean): SeatRequest => ({ label: 'l', prompt: 'p', cwd: '.', writable, ...(web === undefined ? {} : { web }), extraDirs: [], outDir: '.', timeoutMs: 1 })
+  const tools = (a: string[]): string | undefined => a[a.indexOf('--tools') + 1]
+  assert.equal(tools(claudeArgs(req(true), {}, 's')), 'Bash,Read,Edit,Write,Glob,Grep')
+  assert.equal(tools(claudeArgs(req(false), {}, 's')), 'Bash,Read,Glob,Grep')
+  assert.equal(tools(claudeArgs(req(true, false), {}, 's')), 'Bash,Read,Edit,Write,Glob,Grep')
+  assert.equal(tools(claudeArgs(req(true, true), {}, 's')), 'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch')
+  assert.equal(tools(claudeArgs(req(false, true), {}, 's')), 'Bash,Read,Glob,Grep,WebFetch,WebSearch')
+  const map = { default: { seat: 'claude' as const, model: 'sonnet', effort: 'medium' } }
+  assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true }).join('\n'), /tools Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,/)
+  assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true, readOnly: true }).join('\n'), /tools Bash,Read,Glob,Grep,WebFetch,WebSearch,/)
+  assert.doesNotMatch(describeSeats(map, { cap: 1, lean: true, from: 'brief' }).join('\n'), /WebFetch/)
+})
+
 // ---------- the effort shown is the effort sent ----------
 test("the effort shown is the effort the adapters send: Haiku none, Codex max as xhigh", () => {
   const req = (model: string | undefined, effort: string | undefined): SeatRequest => ({ label: 'l', prompt: 'p', cwd: '.', model, effort, writable: false, extraDirs: [], outDir: '.', timeoutMs: 1 })

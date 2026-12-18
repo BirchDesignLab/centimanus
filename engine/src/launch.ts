@@ -7,6 +7,7 @@ import { git, realOf, within } from './paths.ts'
 import { swapCodex } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
+import { WEB_TOOLS } from './seats/claude.ts'
 import { kitSeats } from './seats/defaults.ts'
 import type { Builds } from './seats/defaults.ts'
 import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
@@ -126,7 +127,8 @@ const CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 // What a read-only seat is given (seats/claude.ts): Edit and Write are left out, Bash is not.
 const CLAUDE_TOOLS_READ = 'Bash,Read,Glob,Grep'
 // `readOnly`: the run is a read-only brief, whose seat is not writable.
-type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean; from?: SeatsFrom }
+// `web`: the run is a brief whose seat may read the web (WebFetch and WebSearch on top).
+type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean; web?: boolean; from?: SeatsFrom }
 
 // One seat as it would run: who, on what, and with which permissions. `kit`: the model and effort
 // the kit hands the call, when known; unknown, the script's choice is all that can be said.
@@ -140,7 +142,7 @@ function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
       : model
         ? `claude ${model}${effort ? `/${effort}` : takesEffort(model) ? ', the effort the script asks for' : ', no effort'}`
         : effort ? `claude, the model the script asks for, effort ${effort}` : 'claude, the model and effort the script asks for'
-    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.readOnly ? CLAUDE_TOOLS_READ : CLAUDE_TOOLS}, ${o.lean ? 'lean context' : 'default context'}`
+    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.readOnly ? CLAUDE_TOOLS_READ : CLAUDE_TOOLS}${o.web ? `,${WEB_TOOLS}` : ''}, ${o.lean ? 'lean context' : 'default context'}`
   }
   // Another vendor's seat ignores the script's Claude model; the effort is the rule's, else the call's.
   const named = r.effort ?? kit?.effort

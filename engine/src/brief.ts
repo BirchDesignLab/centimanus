@@ -19,6 +19,7 @@ export type BriefOptions = {
   effort: string
   name: string
   readOnly: boolean
+  web: boolean // the seat may read the web: WebFetch and WebSearch (Claude only)
   then: Then | null
   rest: string[] // run's own options, passed on as they are
 }
@@ -26,7 +27,7 @@ export type BriefOptions = {
 // Where the brief comes from, injected so a test reads nothing of this machine.
 export type BriefIO = { readFile: (file: string) => string; readStdin: () => string }
 
-export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--then push|pr] [--fallback] [run\'s options]'
+export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [run\'s options]'
 
 // The most characters of a brief's first heading or line taken as its name.
 const NAME_MAX = 80
@@ -42,7 +43,7 @@ export function nameOf(text: string): string {
 const NOT_TAKEN = ['--cwd', '--args', '--seats']
 
 export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
-  const o: { file?: string; on?: string; repo?: string; cap?: string; model?: string; effort?: string; name?: string; readOnly: boolean; then: Then | null; rest: string[] } = { readOnly: false, then: null, rest: [] }
+  const o: { file?: string; on?: string; repo?: string; cap?: string; model?: string; effort?: string; name?: string; readOnly: boolean; web: boolean; then: Then | null; rest: string[] } = { readOnly: false, web: false, then: null, rest: [] }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     const next = (): string => {
@@ -57,6 +58,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
     else if (a === '--effort') o.effort = next()
     else if (a === '--name') o.name = next()
     else if (a === '--read-only') o.readOnly = true
+    else if (a === '--web') o.web = true
     else if (a === '--then') {
       const v = next()
       if (v !== 'push' && v !== 'pr') throw new Error(`--then must be push or pr, not "${v}"`)
@@ -78,6 +80,8 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   const cap = o.cap.trim() === '' ? Number.NaN : Number(o.cap)
   if (!Number.isInteger(cap) || cap < 1) throw new Error(`--cap must be a whole number of 1 or more, not "${o.cap}"`)
   if (o.then && o.readOnly) throw new Error('--then cannot go with --read-only: a read-only brief commits nothing, so there is nothing to push')
+  // Codex's own web search is not turned on by the engine: `codex exec` is started without it.
+  if (o.web && o.on !== 'claude') throw new Error('--web is for --on claude: a Codex seat is started without its web search, and the engine does not turn it on')
   if (o.name !== undefined && o.name.trim() === '') throw new Error('--name is empty')
   const text = o.file === '-' ? io.readStdin() : io.readFile(o.file)
   if (text.trim() === '') throw new Error(`the brief is empty: ${o.file === '-' ? 'nothing came on stdin' : o.file}`)
@@ -85,7 +89,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   return {
     text, on: o.on, repo: path.resolve(o.repo), cap,
     model: o.model ?? (dflt.model as string), effort: o.effort ?? (dflt.effort as string),
-    name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, then: o.then, rest: o.rest,
+    name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, rest: o.rest,
   }
 }
 
@@ -111,8 +115,9 @@ export const briefSeatMap = (o: Pick<BriefOptions, 'on' | 'model' | 'effort'>, f
 
 // What the bundled workflow (engine/workflows/brief.js) is handed. `commit` is the engine's own mode
 // (seatcommit.ts): the engine commits a writable brief's work, whatever the vendor or the folder; a
-// read-only brief commits nothing, and a dirty tree after it is reported.
-export const briefArgs = (o: Pick<BriefOptions, 'readOnly' | 'name'>, text: string): { brief: string; writable: boolean; name: string; commit: 'engine' | 'none' } => ({ brief: text, writable: !o.readOnly, name: o.name, commit: o.readOnly ? 'none' : 'engine' })
+// read-only brief commits nothing, and a dirty tree after it is reported. `web` is there only when
+// asked for, so a brief without it keeps the args it always had; continue carries it with the rest.
+export const briefArgs = (o: Pick<BriefOptions, 'readOnly' | 'name'> & { web?: boolean }, text: string): { brief: string; writable: boolean; name: string; commit: 'engine' | 'none'; web?: true } => ({ brief: text, writable: !o.readOnly, name: o.name, commit: o.readOnly ? 'none' : 'engine', ...(o.web ? { web: true as const } : {}) })
 
 // ---------- the closing text ----------
 const FILES_SHOWN = 8

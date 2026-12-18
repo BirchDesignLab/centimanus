@@ -17,7 +17,7 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyBrief, reportCommit, worktreeNote } from './seatcommit.ts'
+import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyBrief, reportCommit, webBrief, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
@@ -791,6 +791,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const commitsFor = engineCommits({ seatCommits: Boolean(o.seatCommits), vendor: seat.name, label, args, brief })
       const engineMode = commitsFor && commitModeOf(args, brief) === 'engine'
       const readOnly = readOnlyBrief(args, brief)
+      const web = webBrief(args, brief)
       const messageFile = path.join(outDir, MESSAGE_FILE)
       const instructions = 'If a check refuses something, leave it out and report it; never encode, split or disguise a value to pass a check.'
       const sent = [String(prompt), instructions]
@@ -801,7 +802,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       let res: SeatResult
       for (let attempt = 1; ; attempt++) {
         // A paid call is written down before it is started; one that cannot be is not started.
-        if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir })) return hang()
+        if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir, ...(web ? { web: true } : {}) })) return hang()
         flight = isVendor(seat.name) ? st.meter.begin(seat.name) : null
         try {
           res = await seat.run({
@@ -813,6 +814,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             effort,
             // Only a read-only brief takes the pen away; every other call, the kit's included, is writable.
             writable: !readOnly,
+            ...(web ? { web: true } : {}),
             extraDirs: o.extraDirs,
             outDir,
             timeoutMs: o.timeoutMs,

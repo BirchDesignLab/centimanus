@@ -14,6 +14,9 @@ import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 // inbox no hook events, so it is known only through the engine's journal.
 const LEAN = ['--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--exclude-dynamic-system-prompt-sections']
 
+// What a seat is given on top when it may read the web (a brief's `--web`).
+export const WEB_TOOLS = 'WebFetch,WebSearch'
+
 // `proc`: how the process is run. runProcess unless a test says otherwise.
 export type ClaudeOptions = { bin?: string; lean?: boolean; permissionMode?: string; proc?: typeof runProcess }
 
@@ -25,7 +28,7 @@ export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string):
   args.push('--output-format', 'stream-json', '--verbose')
   if (req.schema) args.push('--json-schema', JSON.stringify(req.schema))
   if (o.lean !== false) args.push(...LEAN)
-  args.push('--tools', req.writable ? 'Bash,Read,Edit,Write,Glob,Grep' : 'Bash,Read,Glob,Grep')
+  args.push('--tools', `${req.writable ? 'Bash,Read,Edit,Write,Glob,Grep' : 'Bash,Read,Glob,Grep'}${req.web ? `,${WEB_TOOLS}` : ''}`)
   // auto: a classifier allows ordinary commands and blocks risky ones, with nobody to ask.
   args.push('--permission-mode', o.permissionMode ?? 'auto')
   for (const d of req.extraDirs) args.push('--add-dir', d)

@@ -9,7 +9,7 @@
 //                         [--budget <b>] [--carries <text|@file>] [--commit <mode>] [--kit <dir>]
 //                         [--retries <n>] [--then push|pr] [run's options]
 //   npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>]
-//                         [--name <text>] [--read-only] [--then push|pr] [--fallback] [run's options]
+//                         [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [run's options]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- room [--json] [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
@@ -95,6 +95,9 @@
 //   --name: the run's name in the inbox. By default the brief's first heading, else its first line.
 //   --read-only: the seat is not writable (Codex: sandbox read-only; Claude: no Edit or Write tool,
 //     though Bash stays, so a dirty tree after it is reported, not prevented). Nothing is committed.
+//   --web: the seat may read the web: a Claude seat is given WebFetch and WebSearch on top of its tools.
+//     Refused with --on codex: the engine starts Codex without its web search. Kept in the args, so
+//     continue carries it.
 //   A writable brief's seat is told not to commit; the engine commits what it left when it returns, for
 //   either vendor and in any folder, and says each commit, or that nothing was changed.
 //   --fallback: with --on codex, Claude Opus high takes the call when Codex has no room. Without it
@@ -168,7 +171,7 @@ import { pathsOf } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { run } from './runtime.ts'
 import type { RunEnd, SeatMap } from './runtime.ts'
-import { commitModeOf, isBriefScript, readOnlyBrief } from './seatcommit.ts'
+import { commitModeOf, isBriefScript, readOnlyBrief, webBrief } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
@@ -372,6 +375,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
   const isBrief = isBriefScript(script)
   const readOnly = readOnlyBrief(args, isBrief)
+  const web = webBrief(args, isBrief)
   // A brief names its row in the inbox.
   const named = script === BRIEF_SCRIPT && typeof a.name === 'string' && a.name.trim() ? a.name.trim() : null
   const runId = newRunId()
@@ -403,6 +407,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   say(`run folder: ${runDir}`)
   say(`repo: ${cwd}`)
   if (named) say(`brief: ${named}${readOnly ? ' (read-only: nothing is committed)' : ''}`)
+  if (web) say('web: the seat may fetch pages and search the web (WebFetch, WebSearch)')
   if (gitDir) {
     const why = commitModeOf(args, isBrief) === 'engine' ? "the engine commits a brief's work for the seat when it returns, as it does in any folder" : readOnly ? 'this brief is read-only, so nothing is committed' : 'a Codex build seat cannot commit there, so the engine commits for it when it returns'
     say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)
@@ -410,7 +415,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
   const limits = readLimits(limitsFile(dataDir()))
   for (const problem of limits.problems) say(problem)
-  for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, limits })) say(line)
+  for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits })) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({

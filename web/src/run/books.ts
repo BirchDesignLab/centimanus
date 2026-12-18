@@ -101,7 +101,7 @@ export function sayBooks(b: Books): BooksSaid {
     return {
       key: l.agentId,
       seat: (l.label || 'unnamed').replace(/-/g, ' ') + (l.attempt > 1 ? `, try ${spell(l.attempt)}` : ''),
-      ran: [l.vendor, l.model, l.effort].filter((x): x is string => Boolean(x)).join(' '),
+      ran: [l.vendor, l.model, l.effort].filter((x): x is string => Boolean(x)).join(' ') + (l.web ? ', with the web' : ''),
       task: l.task === null ? '' : `Task ${l.task}`,
       state: STATE[l.state],
       time: l.ms !== null ? duration(l.ms) : '',

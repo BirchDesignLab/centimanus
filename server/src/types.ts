@@ -352,6 +352,8 @@ export interface BookLine {
   vendor: string
   model: string | null
   effort: string | null
+  // The seat could read the web (a brief's `--web`: WebFetch and WebSearch). Absent when it could not.
+  web?: true
   attempt: number
   task: string | null
   // finished: it ended and said it succeeded. failed: it ended and did not. not started: its process

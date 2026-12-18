@@ -178,6 +178,25 @@ test('a kit call stays writable, a writable brief is writable, and only a read-o
   }
 })
 
+test('only a brief that names web gives its seat the web, and the journal says it; a kit script that names it does not', async () => {
+  const dir = repo()
+  const cases: Array<[string, string, unknown, boolean]> = [
+    ['brief web', BRIEF_SCRIPT, { brief: 'x', writable: true, name: 'n', commit: 'engine', web: true }, true],
+    ['brief read-only web', BRIEF_SCRIPT, { brief: 'x', writable: false, name: 'n', commit: 'none', web: true }, true],
+    ['brief', BRIEF_SCRIPT, { brief: 'x', writable: true, name: 'n', commit: 'engine' }, false],
+    ['kit', fixture('build-then-review.js'), { web: true }, false],
+  ]
+  for (const [name, script, args, want] of cases) {
+    const seat = fakeSeat('claude', script === BRIEF_SCRIPT ? looks : () => ({ output: { status: 'DONE', commits: [] } }))
+    const runDir = path.join(dir.dir, 'sandbox', 'engine', `web-${name.replace(/ /g, '-')}`)
+    await run({ runId: 'en_web', script, args, argsFile: null, seats: { claude: seat }, seatMap: {}, cap: 5, runDir, cwd: dir.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, guard: guard(dir.data) })
+    assert.ok(seat.calls.length > 0, name)
+    assert.deepEqual([...new Set(seat.calls.map((c) => c.web === true))], [want], name)
+    const reserved = journalOf(runDir).filter((l) => l.type === 'agent_reserved')
+    assert.deepEqual([...new Set(reserved.map((l) => (l as Line).web === true))], [want], `${name}: the journal`)
+  }
+})
+
 // ---------- --fallback ----------
 test('--fallback is folded into the seat map as Codex\'s fallback, in the kit default\'s shape, and is not run\'s own flag for a brief', () => {
   const io = { readFile: () => TEXT, readStdin: () => TEXT }
@@ -240,6 +259,23 @@ test('continue on a brief run finds its args and seats beside the journal, with 
   assert.equal(start.name, 'Fix the parser')
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDirOf(after), 'args.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')))
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDirOf(after), 'seats.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(dir, 'seats.json'), 'utf8')))
+})
+
+test('a --web brief says so at launch, and continue carries it: the seat is given the web again', async () => {
+  const r = repo()
+  let n = 0
+  const seat = fakeSeat('claude', (req) => (++n === 1 ? { fail: 'the seat fell over' } : builds()(req)))
+  const s = setup(r, { claude: seat })
+  assert.equal(await briefCommand(flags(r, '--on', 'claude', '--web')), 3)
+  assert.match(text(s), /^web: the seat may fetch pages and search the web \(WebFetch, WebSearch\)$/m)
+  assert.match(text(s), /tools Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,/)
+  const id = runIdOf(s)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(runDirOf(s), 'args.json'), 'utf8')).web, true)
+
+  const after = setup(r, { claude: seat })
+  assert.equal(await continueCommand([id]), 0, `${text(after)}\n${after.errs.join('\n')}`)
+  assert.match(text(after), /^web: the seat may fetch pages and search the web/m)
+  assert.deepEqual(seat.calls.map((c) => c.web), [true, true], 'both calls, the first run\'s and the one continue made')
 })
 
 test('a brief whose seat ends on STOP: stops, commits its work, says the question and exits 3; continue --answer replays the first call and pays for one more', async () => {
