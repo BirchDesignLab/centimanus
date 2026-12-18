@@ -8,6 +8,8 @@ import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { run } from '../src/runtime.ts'
 import { claudeArgs, claudeResult, claudeSeat } from '../src/seats/claude.ts'
 import { codexArgs, codexResult, codexSeat, dropNulls, strictify } from '../src/seats/codex.ts'
+import { fakeSeat } from '../src/seats/fake.ts'
+import type { Beat } from '../src/seats/heartbeat.ts'
 import { makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
 import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
@@ -624,4 +626,49 @@ test('claude: the seat keeps CLAUDE_CODE_OAUTH_TOKEN and nothing else of the age
   } finally {
     for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDECODE', 'ANTHROPIC_API_KEY']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]
   }
+})
+
+// Heartbeats (#112): the streams heartbeat.test.ts reads, through each seat and the runtime.
+const BEAT_CLAUDE = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'claude', 'two-results.jsonl'), 'utf8')
+const BEAT_CODEX = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'codex', 'tools.jsonl'), 'utf8')
+
+// A process that writes the given stream and exits 0, as runProcess would report it.
+function beatProc(stream: string) {
+  return async (_cmd: string, _args: string[], o: ProcOptions): Promise<ProcResult> => {
+    for (let i = 0; i < stream.length; i += 50) o.onStdout?.(stream.slice(i, i + 50))
+    return { code: 0, stdout: stream, stderr: '', timedOut: false, started: true, ms: 10 }
+  }
+}
+
+function beatRequest(onBeat: (b: Beat) => void): SeatRequest {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-beat-'))
+  return { label: 'implementer', prompt: 'p', cwd: dir, writable: false, extraDirs: [], outDir: path.join(dir, 'out'), timeoutMs: 5000, onBeat }
+}
+
+test('both seats hand the runtime their heartbeats from their own streams', async () => {
+  const claude: Beat[] = []
+  await claudeSeat({ bin: 'claude', proc: beatProc(BEAT_CLAUDE) }).run(beatRequest((b) => claude.push(b)))
+  assert.deepEqual(claude, [{ tools: 1, last: 'Bash' }])
+  const codex: Beat[] = []
+  let session = ''
+  await codexSeat({ bin: 'codex', proc: beatProc(BEAT_CODEX) }).run({ ...beatRequest((b) => codex.push(b)), onSession: (s) => (session = s) })
+  assert.deepEqual(codex.at(-1), { tools: 3, last: 'web search' })
+  assert.equal(session, '01a28489-0000-7fc0-8354-d5a893de43c5', 'the session id is still read from the same stream')
+})
+
+test('a running call prints its heartbeat on the interval, and stops when the call returns', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-'))
+  const said: string[] = []
+  const seat = fakeSeat('claude', () => ({ output: 'ok', beats: [{ tools: 2, last: 'Read' }], afterMs: 120 }))
+  await run({
+    runId: 'en_beat', script: path.join(import.meta.dirname, 'fixtures', 'labels.js'), args: { labels: ['a'] }, argsFile: null, seats: { claude: seat }, seatMap: {}, cap: 50,
+    runDir: dir, cwd: dir, extraDirs: [], timeoutMs: 5000, say: (l) => said.push(l), beatMs: 30,
+  })
+  const beats = said.filter((l) => /^ *a {2}\d+s {2}2 tools {2}last: Read$/.test(l))
+  assert.ok(beats.length >= 1, said.join('\n'))
+  const back = said.findIndex((l) => l.startsWith('< a '))
+  assert.ok(said.findIndex((l) => /^ *a {2}\d+s/.test(l)) < back, 'the heartbeat comes while the call runs')
+  const count = said.length
+  await new Promise((done) => setTimeout(done, 100))
+  assert.equal(said.length, count, 'nothing more is printed once the run has ended')
 })

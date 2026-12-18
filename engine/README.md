@@ -135,7 +135,7 @@ Free. Returns when a run ends, and says what it came to as the command that laun
 4. **Own the checkout.** The run listens on a pipe named from the checkout's top folder. Only one process can, so only one run works a checkout at a time. A lock file in the data folder is touched every ten seconds, and a marker lives in the checkout's git folder. A run that died leaves both, and they are not taken over until `clear --release`.
 5. **Room check.** Before every paid call the engine reads the vendor's windows and the calls out on that vendor across all runs. A call that may not start waits for calls to come back or for the window to reset. If the reset is past `--hold-max-min`, Codex's seats go to the named fallback, or the run is ended so it can be continued after the reset.
 6. **Reserve, then call.** `agent_reserved` is written to the journal before the seat starts, and a call that cannot be written is not started. The cap counts reservations. At the cap the run ends as capped and the script is told nothing.
-7. **Seat call.** One headless process per call, started without a shell, with its raw output kept in the run folder. Every seat is told to leave out and report anything a check refuses. Replay matches the script's original prompt before the engine adds instructions.
+7. **Seat call.** One headless process per call, started without a shell, with its raw output kept in the run folder. Every seat is told to leave out and report anything a check refuses. Replay matches the script's original prompt before the engine adds instructions. While it runs, the terminal gets a heartbeat every minute: the label, elapsed time, tools used so far and the last one's name (`implementer  6m  31 tools  last: WebFetch`). It is counted from the vendor's own events (Claude's `tool_use` blocks, Codex's tool items), never a tool's input or output, and the journal never sees it.
 8. **Commit.** For a brief, or for a Codex build seat in a linked worktree (where Codex's sandbox cannot commit), the engine stages and commits what the seat left, and journals `seat_commit`.
 9. **End.** The result is kept whole in `result.json`, the checkout is given back, and `run_end` is the last line.
 10. **Post.** Each journal line asks the inbox to look. A burst is one post, and the end is posted at once. The post carries the run id and nothing else, and the engine never reads the answer. The inbox reads the run's own journal.
@@ -255,6 +255,7 @@ Automatic fallback is directional, from Codex to Claude. The Codex reset wait ha
 | `strays.ts` | One catch for a promise a script left failing, for the run's length. |
 | `seats/claude.ts` | The Claude seat. |
 | `seats/codex.ts` | The Codex seat. |
+| `seats/heartbeat.ts` | A running seat's tool count and last tool, read from its stream, for the heartbeat line. |
 | `seats/proc.ts` | Starts a seat's process, ends its tree, builds its environment, finds a program on PATH. |
 | `seats/room.ts` | Codex's windows from its own files, the limits and where they come from, and the room check. |
 | `seats/codexlive.ts` | The account query for Codex limits. |

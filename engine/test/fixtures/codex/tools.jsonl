@@ -1,0 +1,10 @@
+{"type":"thread.started","thread_id":"01a28489-0000-7fc0-8354-d5a893de43c5"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"SECRET-MESSAGE I will read the repo first."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"powershell -Command 'Get-Content SECRET-COMMAND'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"powershell -Command 'Get-Content SECRET-COMMAND'","aggregated_output":"SECRET-OUTPUT","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"reasoning","text":"SECRET-REASONING"}}
+{"type":"item.completed","item":{"id":"item_3","type":"file_change","changes":[{"path":"C:\\SECRET-PATH\\a.ts","kind":"update"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_4","type":"web_search","id":"exec-13298742-287b-49b9-a9aa-2115d91aee5a","query":"","action":{"type":"other"}}}
+{"type":"item.completed","item":{"id":"item_4","type":"web_search","id":"exec-13298742-287b-49b9-a9aa-2115d91aee5a","query":"SECRET-QUERY https://example.com/page","action":{"type":"open_page","url":"https://example.com/SECRET-PAGE"}}}
+{"type":"turn.completed","usage":{"input_tokens":2931,"cached_input_tokens":2840,"cache_write_input_tokens":0,"output_tokens":112,"reasoning_output_tokens":24}}

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { claudeEffort } from './effort.ts'
+import { beatReader, claudeTools } from './heartbeat.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
 import { claudeLimits } from './room.ts'
@@ -169,6 +170,7 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
         errFile: path.join(req.outDir, 'stderr.txt'),
         onStart: req.onStart,
         signal: req.signal,
+        ...(req.onBeat ? { onStdout: beatReader(claudeTools, req.onBeat) } : {}),
       })
       // What the process came to is settled first, a give-up included, so nothing that goes wrong
       // with what is kept of it can lose that.
