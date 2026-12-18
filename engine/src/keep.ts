@@ -9,8 +9,8 @@
 // or junction: a run folder that is one is not copied, and one inside it is left out and named. A
 // file is opened and then checked to be the file that was looked at, so one swapped for a link in
 // between is left out too. A copy that fails loses only itself: what it made is removed, and the
-// caller says so and goes on. A per-run file of signals (a later change) is written beside it, under
-// `<data>/feedback/`, from the same place a run's end is seen: runtime.ts, keepAtEnd.
+// caller says so and goes on. A run's feedback signals are not here: they are written as the run goes,
+// under `<data>/feedback/` (signals.ts).
 
 import fs from 'node:fs'
 import path from 'node:path'

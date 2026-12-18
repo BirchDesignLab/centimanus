@@ -14,6 +14,8 @@ import { runsDir } from '../src/paths.ts'
 import { lookNow, spaced } from '../src/post.ts'
 import type { Guard } from '../src/preflight.ts'
 import { run } from '../src/runtime.ts'
+import { feedbackOps } from '../src/signals.ts'
+import type { FeedbackRecord } from '../src/signals.ts'
 import type { RunEnd, RunSpec } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
@@ -481,4 +483,110 @@ test('a run is held to the limits in limits.json: a figure the file raises lets 
   assert.equal(await how(null), 'interrupted', 'the default is 90 and the weekly window is at 95')
   assert.equal(await how({ claude: { weeklyMax: 99 } }), 'returned', 'the file lets it past')
   assert.equal(await how({ claude: { weeklyMax: 99 } }, { claude: { weeklyMax: 80 } }), 'interrupted', "the run's seat map beats the file")
+})
+
+// ---------- feedback signals (signals.ts; the shared format v1) ----------
+
+// Every record a run wrote under the data folder's feedback/, in order, with the file it is in.
+function signalsIn(data: string, runId: string): Array<FeedbackRecord & { file: string }> {
+  const top = path.join(data, 'feedback')
+  if (!fs.existsSync(top)) return []
+  const out: Array<FeedbackRecord & { file: string }> = []
+  for (const month of fs.readdirSync(top).sort()) {
+    const file = path.join(top, month, `centimanus-engine-${runId}.jsonl`)
+    if (!fs.existsSync(file)) continue
+    for (const l of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) out.push({ ...(JSON.parse(l) as FeedbackRecord), file })
+  }
+  return out
+}
+
+test('a checked run writes its signals as they happen: a run that is still going, or dies, has its earlier ones on disk', async () => {
+  const r = repo()
+  const stop = new AbortController()
+  let during: string[] = []
+  let hanging!: () => void
+  const hung = new Promise<void>((done) => (hanging = done))
+  const going = guarded(r, 'labels.js', (_req, nth) => {
+    if (nth === 1) return { fail: 'timed out after 60s', failure: 'timeout' }
+    hanging()
+    return { never: true }
+  }, { runId: 'en_sig1', args: { ...r.args, labels: ['a', 'b'] }, signal: stop.signal })
+  await hung
+  during = signalsIn(r.data, 'en_sig1').map((s) => `${s.signature} ${String(s.detail?.code)}`)
+  stop.abort()
+  const got = await going
+  assert.deepEqual(during, ['seat:failed timeout'], 'on disk while the run still has a call out')
+  assert.equal(got.of('agent_end')[0]?.failure, 'timeout', 'the journal keeps the kind as well')
+  const all = signalsIn(r.data, 'en_sig1')
+  assert.deepEqual(all.map((s) => s.signature), ['seat:failed'], 'ended by the developer: no run:stopped')
+  const s = all[0] as FeedbackRecord & { file: string }
+  assert.equal(path.dirname(path.dirname(s.file)), path.join(r.data, 'feedback'))
+  assert.equal(s.run, 'en_sig1')
+  assert.equal(s.project, path.basename(r.dir), 'no origin remote: the repo folder name')
+  assert.match(s.ref ?? '', /^en_sig1:\d+$/)
+})
+
+test('a usage wall, refused tools and a full context are signalled, and a run that stopped says why', async () => {
+  const r = repo()
+  const got = await guarded(r, 'labels.js', (_req, nth) => (nth === 1 ? { fail: 'limit reached', wall: { until: null }, failure: 'exit' } : { output: 'ok', denials: 2, context: { peak: 180, window: 200 } }), { runId: 'en_sig2', args: { ...r.args, labels: ['a'] }, cap: 2 })
+  assert.equal(got.of('agent_end')[0]?.wall, true)
+  const all = signalsIn(r.data, 'en_sig2')
+  assert.deepEqual(all.map((s) => [s.signature, s.vendor ?? null, s.count ?? null, s.detail?.pct ?? null]), [['usage:wall', 'claude', null, null], ['seat:refused-tool', 'claude', 2, null], ['context:peak', 'claude', null, 90]])
+  // At its cap: a stop for the developer.
+  const c = repo()
+  const capped = await guarded(c, 'labels.js', () => ({ output: 'ok' }), { runId: 'en_sig3', args: { ...c.args, labels: ['a', 'b'] }, cap: 1 })
+  assert.equal(capped.end.how, 'capped')
+  assert.deepEqual(signalsIn(c.data, 'en_sig3').map((s) => [s.signature, s.detail?.why]), [['run:stopped', 'capped']])
+})
+
+test("a launch Claude's window refuses is room:held, refused, and run:stopped at precondition; with --wait the call's wait is room:held in minutes", async () => {
+  const full = (at: number): Limits => ({ at, windows: [{ usedPercent: 95, windowMinutes: 300, resetsAt: at + 3_600_000 }, { usedPercent: 10, windowMinutes: 10080, resetsAt: at + 48 * 3_600_000 }] })
+  const r = repo()
+  keepClaudeLimits(r.data, full(Date.now()))
+  const refused = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { runId: 'en_sig4', args: { ...r.args, labels: ['a'] } })
+  assert.equal(refused.end.how, 'precondition')
+  assert.deepEqual(signalsIn(r.data, 'en_sig4').map((s) => [s.signature, s.vendor ?? null, s.detail?.refused ?? null, s.detail?.why ?? null]), [['room:held', 'claude', true, null], ['run:stopped', null, null, 'precondition']])
+  assert.equal(signalsIn(r.data, 'en_sig4')[0]?.detail?.minutes, 60)
+
+  const w = repo()
+  keepClaudeLimits(w.data, full(Date.now()))
+  const reset = (line: string): void => {
+    if (/"a" waits: /.test(line)) keepClaudeLimits(w.data, limits(Date.now() + 1, 0, 10, 0))
+  }
+  const waited = await guarded(w, 'labels.js', () => ({ output: 'ok' }), { runId: 'en_sig5', args: { ...w.args, labels: ['a'] }, lookMs: 20, wait: true, say: reset })
+  assert.equal(waited.end.how, 'returned')
+  assert.deepEqual(signalsIn(w.data, 'en_sig5').map((s) => [s.signature, s.vendor, s.detail?.refused, s.detail?.minutes]), [['room:held', 'claude', false, 0]])
+})
+
+test('a signal that cannot be written fails nothing: the run ends as it would have, and it is said once', async () => {
+  const r = repo()
+  const said: string[] = []
+  const was = feedbackOps.append
+  feedbackOps.append = () => {
+    throw new Error('the disk said no')
+  }
+  let got: Awaited<ReturnType<typeof guarded>>
+  try {
+    got = await guarded(r, 'labels.js', () => ({ fail: 'boom', failure: 'exit' }), { runId: 'en_sig6', args: { ...r.args, labels: ['a', 'b'] }, say: (l) => said.push(l) })
+  } finally {
+    feedbackOps.append = was
+  }
+  assert.equal(got.end.how, 'returned')
+  assert.equal(got.lines.at(-1)?.type, 'run_end')
+  assert.equal(said.filter((l) => /feedback signals could not be written/.test(l)).length, 1, said.join('\n'))
+  assert.deepEqual(signalsIn(r.data, 'en_sig6'), [])
+})
+
+test('a run with no guard writes no signals, wherever CENTIMANUS_DATA points', async () => {
+  const data = tmp('engine-data-')
+  const was = process.env.CENTIMANUS_DATA
+  process.env.CENTIMANUS_DATA = data
+  try {
+    const got = await go('labels.js', () => ({ fail: 'boom', failure: 'exit' }), { args: { labels: ['a'] } })
+    assert.equal(got.end.how, 'returned')
+  } finally {
+    if (was === undefined) delete process.env.CENTIMANUS_DATA
+    else process.env.CENTIMANUS_DATA = was
+  }
+  assert.ok(!fs.existsSync(path.join(data, 'feedback')))
 })

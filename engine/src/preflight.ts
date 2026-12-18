@@ -58,6 +58,8 @@ export type Checked = {
   seatMap: SeatMap // as settled for the whole run
   codex: Room | null // null when no rule gives Codex a seat
   claude: Room | null // null when, once settled, no rule gives Claude a seat
+  // The vendors whose window refused the launch, with the reset when it is known: one of `reasons` each.
+  roomRefused?: Array<{ vendor: 'codex' | 'claude'; until: number | null }>
   fallback: boolean // Codex's seats went to the named fallback
   sameVendor: boolean // after settling, every seat is one vendor's
   marks: string[] // folders whose added files are marked at the run's end, relative to the top
@@ -347,6 +349,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   // ---------- seats, settled once for the whole run ----------
   let seatMap = o.seatMap
   let codex: Room | null = null
+  const roomRefused: NonNullable<Checked['roomRefused']> = []
   let fallback = false
   // Codex named as its own fallback would leave Codex in its seats with no room.
   const ownFallback = seatMap.codex?.fallback?.seat === 'codex'
@@ -364,7 +367,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
       else if (to) {
         fallback = true
         seatMap = swapCodex(seatMap, to)
-      } else reasons.push(said.line)
+      } else {
+        reasons.push(said.line)
+        roomRefused.push({ vendor: 'codex', until: codex.until ?? null })
+      }
     }
   }
   const rules = rulesOf(seatMap)
@@ -507,9 +513,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (!claude.ok) {
       const said = noRoom('Claude', claude, o.waitMs, now, "Claude's seats have no fallback")
       ;(said.waits ? notes : reasons).push(said.line)
+      if (!said.waits) roomRefused.push({ vendor: 'claude', until: claude.until ?? null })
     }
   }
-  return { reasons, notes, top, head, branch, seatMap, codex, claude, fallback, sameVendor, marks }
+  return { reasons, notes, top, head, branch, seatMap, codex, claude, fallback, sameVendor, marks, roomRefused }
 }
 
 export type Added = { path: string; mark: 'work' | 'scripts' | null }

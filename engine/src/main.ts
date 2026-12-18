@@ -194,6 +194,7 @@ import type { Ping } from './seats/claudeping.ts'
 import { figuresText, inForce, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
+import { writeDied } from './signals.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT } from './reader.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
@@ -251,7 +252,8 @@ async function seatsCommand(argv: string[]): Promise<number> {
 }
 
 // What a run that goes on from another is given beyond a launch's own.
-type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null; says: string[] }
+// `retry`: the wave went on from the run before by itself, this many times so far (its --retries).
+type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null; says: string[]; retry?: number }
 
 // A run as it was launched and as it ended. `runId` is null when nothing was started.
 type Launched = { code: number; runId: string; end: RunEnd }
@@ -282,7 +284,7 @@ async function waveCommand(argv: string[]): Promise<number> {
     if ('refused' in p || p.failed === 0 || p.how === 'capped' || p.how === 'interrupted' || (p.how === 'returned' && p.next === 'nothing')) break
     say('')
     say(`${p.failed} call(s) failed in run ${got.runId}: going on from it, try ${tries + 1} of ${w.retries}`)
-    got = await goOn(got.runId, [], [])
+    got = await goOn(got.runId, [], [], tries + 1)
   }
   const p = readPrior(dataDir(), got.runId)
   const complete = !('refused' in p) && p.how === 'returned' && p.outcome?.what === 'complete'
@@ -350,7 +352,7 @@ async function continueCommand(argv: string[]): Promise<number> {
 }
 
 // Starts the run that goes on from another. `rest`: run's own options, named again.
-async function goOn(runId: string, answers: string[], rest: string[]): Promise<Launched> {
+async function goOn(runId: string, answers: string[], rest: string[], retry?: number): Promise<Launched> {
   if (rest.includes('--cwd')) throw new Error('continue works in the checkout of the run it follows: --cwd is not taken')
   const p = readPrior(dataDir(), runId)
   if ('refused' in p) throw new Error(p.refused)
@@ -382,7 +384,7 @@ async function goOn(runId: string, answers: string[], rest: string[]): Promise<L
   if (!rest.includes('--cap')) says.push(`cap: ${left} paid attempt(s), what is left of that run's ${p.cap}`)
   const now = fs.existsSync(p.script) ? hashOf(fs.readFileSync(p.script)) : null
   if (p.scriptHash && now && now !== p.scriptHash) says.push('the script has changed since that run: a call it now words differently is made again, and every call after it')
-  return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says })
+  return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says, ...(retry ? { retry } : {}) })
 }
 
 async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<Launched> {
@@ -438,7 +440,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
       maxAtOnce: o.atOnce,
       ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
       ...(o.wait ? { wait: true } : {}),
-      launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }) },
+      launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}) },
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
@@ -614,6 +616,12 @@ async function clearCommand(argv: string[]): Promise<number> {
     const k = keepRun(data, r.runId, r.runDir)
     if ('kept' in k) say(`its folder is kept in ${k.kept}${k.skipped.length ? ` (${k.skipped.length} file(s) left out, named in its ${KEPT_FILE})` : ''}`)
     else if ('failed' in k) say(`its folder could not be kept in the data folder: ${k.failed}`)
+  }
+  // A run that died with no end in its journal: run:died goes into its feedback file, once (signals.ts).
+  if (r.owner === null && r.runId !== null && r.journal === null && !r.ended) {
+    const d = writeDied(data, r.runId, r.repo)
+    if (d === 'written') say('its feedback signals now say it died (run:died)')
+    else if (d === 'failed') say('its feedback signals could not be told it died')
   }
   const again = [runId, ...(cwd ? ['--cwd', `"${cwd}"`] : [])].filter((x) => x !== null).join(' ')
   if (!doRelease) {

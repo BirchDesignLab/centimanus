@@ -25,6 +25,8 @@ import type { Beat } from './seats/heartbeat.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
+import { CONTEXT_SAID, feedbackWriter } from './signals.ts'
+import type { Writer } from './signals.ts'
 
 // Which seat runs an agent, chosen by the label the script gives it: an exact label first, then
 // the longest `prefix*` that fits, then the default. A rule may also replace the model or effort
@@ -110,8 +112,6 @@ const LOOK_MS = 20_000
 // A room check takes the vendor's last reading instead of reading again while it is this fresh: the
 // read at a Codex call's end is the one the next call's check would make (#91).
 export const REUSE_MS = 30_000
-// A call that filled this much of its context is said: the task is near too big for one seat.
-const CONTEXT_SAID = 0.8
 
 // Five and a half hours: Codex's short window, and a little.
 export const HOLD_MAX_MS = 5.5 * 3_600_000
@@ -213,6 +213,7 @@ type State = {
   interrupt: (reason: string) => void // the engine ends the run on its own account
   finish: Finish // what a brief's calls came to in the tree; empty for every other run
   meter: Meter // each vendor's readings of its windows and its calls, for each call's points and the run's totals (#91)
+  signals: Writer | null // the run's feedback signals (signals.ts): a checked run's only
 }
 
 // A call or a child workflow is over as far as the run's count goes.
@@ -283,6 +284,9 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   // The launch is kept (decision 16): what the run was given, as it was given. The claim is held
   // until the journal has its first line.
   const argsFile = o.keep ? KEPT_ARGS : o.argsFile
+  // A checked run writes its feedback signals as its journal takes each line, from the first, so a
+  // run that dies leaves what it had (signals.ts). A run with no guard has no data folder, and writes none.
+  const signals = g ? feedbackWriter({ data: g.data, runId: o.runId, cwd: o.cwd, say: o.say }) : null
   const journal = ((): Journal => {
     try {
       if (o.keep) {
@@ -291,6 +295,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
         fs.writeFileSync(path.join(o.runDir, KEPT_SEATS), JSON.stringify(o.seatMap, null, 2))
       }
       const j = new Journal(o.runDir)
+      if (signals) j.onWrite = (line) => signals.line(line)
       j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, ...(o.follows ? { follows: o.follows } : {}), ...(o.launch ? { launch: o.launch } : {}), ...(o.name ? { name: o.name } : {}) })
       return j
     } finally {
@@ -328,7 +333,12 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       return l
     } }
     checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
-    if (checked.reasons.length) return stop(checked.reasons, checked.top)
+    if (checked.reasons.length) {
+      // A vendor's window that refused the launch is signalled before the refusal's own lines.
+      const at = now()
+      for (const h of checked.roomRefused ?? []) signals?.held({ at: new Date(at).toISOString(), vendor: h.vendor, minutes: h.until === null ? null : (h.until - at) / 60_000, refused: true })
+      return stop(checked.reasons, checked.top)
+    }
     const lock: Lock = { runId: o.runId, repo: checked.top as string, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
     const got = await take(g.data, lock)
@@ -349,7 +359,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] }, meter,
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -435,7 +445,11 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       const post = g.post
       if (post) {
         const say = spaced(() => post(o.runId))
-        journal.onWrite = (line) => (line.type === 'run_end' ? say.now() : say.soon())
+        journal.onWrite = (line) => {
+          signals?.line(line)
+          if (line.type === 'run_end') say.now()
+          else say.soon()
+        }
       }
       // A touch that finds the lock is no longer this run's ends the run. While this run lives no
       // other can take its checkout, so only a hand can have deleted or replaced the lock: the run
@@ -766,6 +780,12 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       let model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
       let effort = rule.effort ?? opts.effort
       let holds = 0
+      // When this call began to wait on a vendor's window, and which: said as room:held when the wait ends.
+      let heldFrom: { at: number; vendor: 'claude' | 'codex' } | null = null
+      const heldEnds = (at: number): void => {
+        if (heldFrom) st.signals?.held({ at: new Date(at).toISOString(), vendor: heldFrom.vendor, minutes: (at - heldFrom.at) / 60_000, refused: false })
+        heldFrom = null
+      }
       // The vendor's windows are looked at before every paid call, with every call out on that
       // vendor across all runs. A call that may not start waits: for calls to come back, or for the
       // window to reset when that is within the longest wait. Past it, Codex's seats go to the
@@ -782,10 +802,15 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         const f = inForce(readLimits(limitsFile(data))[vendor], st.seatMap[vendor])
         const a = admit(vendor === 'codex' ? 'Codex' : 'Claude', limits, callsOut(data, vendor, at), at, f.budget, { vendor, from: f.from })
         if (a.ok) {
+          heldEnds(at)
           release = markOut(data, vendor, o.runId, n, at)
           break
         }
         const far = a.until !== null && a.until - at > (o.holdMaxMs ?? HOLD_MAX_MS)
+        if (far) {
+          heldEnds(at)
+          st.signals?.held({ at: new Date(at).toISOString(), vendor, minutes: ((a.until as number) - at) / 60_000, refused: true })
+        }
         const to = st.seatMap.codex?.fallback
         if (far && vendor === 'codex' && to && to.seat !== 'codex' && o.seats[to.seat]) {
           st.seatMap = swapCodex(st.seatMap, to)
@@ -803,6 +828,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           st.interrupt(`${a.plain}, until ${new Date(a.until as number).toISOString()}: nothing more is started. Go on from this run after that${a.fix ? ` ${a.fix}` : ''}`)
           return hang()
         }
+        heldFrom ??= { at, vendor }
         if (!said) {
           const m = `"${label}" waits: ${refusal(a)}`
           write('log', { trail: here, message: m })
@@ -810,7 +836,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           said = true
         }
         await sleep(o.lookMs ?? LOOK_MS, st.stop.signal)
-        if (st.ending) return hang()
+        if (st.ending) {
+          heldEnds((o.guard?.now ?? Date.now)())
+          return hang()
+        }
       }
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
@@ -886,6 +915,8 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           points = st.meter.finish(flight, res, limits)
           flight = null
         }
+        // The vendor refused the call for usage: known before its end is written, so the end says so.
+        const wall = !res.ok && isVendor(seat.name) && isUsageWall(seat.name, res)
         write('agent_end', {
           key, attempt, ok: res.ok, usageKnown: res.usage !== null, usage: res.usage, costUsd: res.costUsd, ms: res.ms, denials: res.denials,
           error: res.error, output: res.ok ? res.output : null,
@@ -895,13 +926,16 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           ...(res.results ? { results: res.results } : {}),
           // Given up on: the call is over for the script, but its process may still be running.
           ...(res.unended ? { unended: true } : {}),
+          // The kind of failure, from the seat (seats/types.ts, Failure), and a usage wall: for the feedback signals.
+          ...(!res.ok && res.failure ? { failure: res.failure } : {}),
+          ...(wall ? { wall: true } : {}),
         })
         // The vendor refused the call for usage, so nothing ran. Codex's seats go to the fallback the
         // seat map names, for the rest of the run; with none, the call waits for the window to reset.
         // Claude has no fallback yet (#102): its call only waits. Either way the call is made again,
         // as one more paid attempt. Twice at most for one call.
         const walled = isVendor(seat.name) ? seat.name : null
-        if (!res.ok && walled && isUsageWall(walled, res) && !st.ending && st.reserved < o.cap && holds < 2) {
+        if (wall && walled && !st.ending && st.reserved < o.cap && holds < 2) {
           const who = walled === 'codex' ? 'Codex' : 'Claude'
           const to = walled === 'codex' ? st.seatMap.codex?.fallback : undefined
           let m: string

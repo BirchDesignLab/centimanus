@@ -8,7 +8,7 @@ import type { ProcResult } from './proc.ts'
 import { limitsIn } from './room.ts'
 import type { Limits } from './room.ts'
 import { readerRefusal } from './types.ts'
-import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
+import type { Failure, Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
 // What a lean seat leaves out, as Claude's LEAN does. `--ignore-user-config` skips
 // $CODEX_HOME/config.toml: its plugins, MCP servers, marketplaces, `notify` program, model and
@@ -188,7 +188,7 @@ export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<
     return readCodex(ran, lastText, req, unread)
   } catch (e) {
     const why = `what codex said could not be read: ${e instanceof Error ? e.message : 'unknown'}`
-    return { ok: false, output: null, session: null, usage: null, costUsd: null, ms: ran.ms, denials: null, started: ran.started, ...(ran.unended ? { unended: true } : {}), error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
+    return { ok: false, output: null, session: null, usage: null, costUsd: null, ms: ran.ms, denials: null, started: ran.started, ...(ran.unended ? { unended: true } : {}), failure: 'unread', error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
   }
 }
 
@@ -211,20 +211,20 @@ function readCodex(ran: ProcResult, lastText: string | null, req: Pick<SeatReque
   }
   // Codex reports tokens, not dollars, and no count of refused commands.
   const base = { session, usage, costUsd: null, ms: ran.ms, denials: null, started: ran.started, ...(ran.unended ? { unended: true } : {}) }
-  const fail = (error: string): SeatResult => ({ ok: false, output: null, ...base, error })
+  const fail = (error: string, kind: Failure): SeatResult => ({ ok: false, output: null, ...base, error, failure: kind })
 
-  if (!ran.started) return fail(`codex could not be started: ${ran.stderr.slice(-300)}`)
-  if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine')
-  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s${ran.unended ? `; the engine could not end it: process ${ran.pid} may still be running` : ''}`)
-  if (failure) return fail(`codex failed: ${failure}`)
-  if (ran.code !== 0) return fail(`codex exited ${ran.code}: ${(ran.stderr || ran.stdout).slice(-300)}`)
-  if (unread) return fail(`the last message could not be read: ${unread}`)
-  if (lastText === null) return fail('codex wrote no last message')
+  if (!ran.started) return fail(`codex could not be started: ${ran.stderr.slice(-300)}`, 'refused-start')
+  if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine', 'ended')
+  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s${ran.unended ? `; the engine could not end it: process ${ran.pid} may still be running` : ''}`, 'timeout')
+  if (failure) return fail(`codex failed: ${failure}`, 'exit')
+  if (ran.code !== 0) return fail(`codex exited ${ran.code}: ${(ran.stderr || ran.stdout).slice(-300)}`, 'exit')
+  if (unread) return fail(`the last message could not be read: ${unread}`, 'unread')
+  if (lastText === null) return fail('codex wrote no last message', 'unread')
   if (!req.schema) return { ok: true, output: lastText, ...base }
   try {
     return { ok: true, output: dropNulls(JSON.parse(lastText), req.schema), ...base }
   } catch {
-    return fail('the last message is not valid JSON')
+    return fail('the last message is not valid JSON', 'unread')
   }
 }
 

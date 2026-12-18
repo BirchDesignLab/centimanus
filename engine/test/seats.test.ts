@@ -826,3 +826,25 @@ test('a Codex call whose rollout is missing, elsewhere or unreadable knows none 
   const r = await codexSeat({ bin: 'codex', windowsSandbox: null, home, now: () => Date.parse('2026-12-17T03:00:00Z'), proc: async (_c, args) => (writeLast(args), codexRan()) }).run(req({ outDir, cwd: outDir }))
   assert.deepEqual([r.ok, r.context ?? null, r.limits ?? null], [true, null, null])
 })
+
+// A failed call says what kind of failure it was, from what the process did, never from its words:
+// the feedback signal seat:failed takes its code from here (signals.ts).
+test("a failed call's kind: refused-start, ended, timeout, exit and unread, on both seats", () => {
+  const kinds = (f: (r: ProcResult, last?: string | null, unread?: string) => { failure?: string }) => [
+    f(ran('', { started: false, code: null, stderr: 'ENOENT' })).failure,
+    f(ran('', { aborted: true, code: null })).failure,
+    f(ran('', { timedOut: true, code: null })).failure,
+    f(ran('', { code: 1, stderr: 'boom' })).failure,
+  ]
+  const claude = (r: ProcResult) => claudeResult(r, req(), 's')
+  const codex = (r: ProcResult, last: string | null = null, unread = '') => codexResult(r, last, req(), unread)
+  assert.deepEqual(kinds(claude), ['refused-start', 'ended', 'timeout', 'exit'])
+  assert.deepEqual(kinds(codex), ['refused-start', 'ended', 'timeout', 'exit'])
+  assert.equal(claudeResult(ran(jsonl({ type: 'result', is_error: false, result: 'not json' })), req({ schema: {} }), 's').failure, 'unread')
+  assert.equal(codexResult(ran(''), null, req()).failure, 'unread', 'no last message')
+  assert.equal(codexResult(ran(''), 'x', req(), 'EACCES').failure, 'unread')
+  assert.equal(codexResult(ran(''), 'not json', req({ schema: {} })).failure, 'unread')
+  assert.equal(codexResult(ran(jsonl({ type: 'turn.failed', error: { message: 'x' } })), 'x', req()).failure, 'exit')
+  assert.equal(claudeResult(ran(jsonl({ type: 'result', is_error: true, result: 'limit reached' })), req(), 's').failure, 'exit')
+  assert.equal(claudeResult(ran(jsonl({ type: 'result', is_error: false, result: 'done' })), req(), 's').failure, undefined, 'a call that went has none')
+})
