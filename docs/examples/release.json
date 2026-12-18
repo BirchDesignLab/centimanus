@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "release",
+  "repo": ".",
+  "base": "main",
+  "atOnce": 1,
+  "steps": [
+    { "id": "scope", "kind": "you", "what": "Choose the changes for the release" },
+    {
+      "id": "notes",
+      "kind": "session",
+      "what": "Draft release notes",
+      "branch": "docs/release-notes",
+      "brief": "docs/examples/notes.md",
+      "on": "codex",
+      "cap": 2,
+      "needs": ["done:scope", "ruled:audience"]
+    },
+    { "id": "publish", "kind": "you", "what": "Publish the approved notes", "needs": ["merged:notes"] }
+  ]
+}

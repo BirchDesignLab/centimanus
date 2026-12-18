@@ -1,8 +1,12 @@
-# The records
+[Centimanus](../README.md) / [Reference](../docs/README.md)
 
-One append-only SQLite file for what people and agents write: plans, rulings, handoffs, ledger lines, briefs, findings and notes.
+# Records
 
-Notes kept in loose files in a checkout get lost, overwritten by a second session that never saw them, or left behind in a worktree that is deleted. Here every write is a new row, a writer must name the version it replaces, and two writers who collide both land and the record says so. Nothing is updated or deleted, so what one session wrote cannot be taken away by another. Several sessions write at once, so concurrency is the main case, not the edge.
+Two agents read version 1 of a handoff. One updates the migration steps. The other adds a rollback plan. Both writes survive. Records marks the split and asks the next writer to reconcile both heads.
+
+[Reproduce that split](../docs/programs.md#let-two-writers-disagree) · [Commands](#commands) · [Storage model](#the-model) · [Proofs](#guarantees)
+
+Every write appends to SQLite. A drop retires a name while its earlier bodies remain readable. Keep credentials and raw client logs out of this store.
 
 ## At a glance
 
@@ -120,12 +124,9 @@ A write that names a stale version does not win silently: it lands beside the ne
 
 `records/src/db.ts` and `records/src/records.ts` are a sensitive area (S6 in `scripts/ci/sensitive.json`): a change to either changes one of `records/test/records.test.ts` or `records/test/writers.test.ts`.
 
-## Not built yet
+## Reading across projects
 
-<!-- TODO: fill in when each piece starts. -->
-
-- Search across projects in the interface. The command line has `--all-projects`; the inbox does not search records. <!-- TODO -->
-- Records shown in the inbox, so a split record or a new ruling is a row there. <!-- TODO -->
+Use `--all-projects` with search or list when your current checkout isn't the whole scope. Records are available through the CLI and conductor. There is no records search in the inbox yet.
 
 ## Code map
 

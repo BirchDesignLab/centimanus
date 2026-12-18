@@ -1,63 +1,45 @@
-# Where it is going
+[Centimanus](../README.md) / [Docs](README.md)
 
-The aim: one tool that sits over every agent CLI the developer uses (Claude Code, Codex, local open models, APIs), runs work on whichever has room, has one vendor check another's work, and shows the whole of it on one page that opens on what needs a person and has every detail one click away.
+# What ships and what comes next
 
-The hard part is not running big builds. It is keeping track of them. Everything below is judged by whether it takes load off the person, not by size.
+[Project 9](https://github.com/users/BirchDesignLab/projects/9) tracks work across **Board**, **Plan**, **Roadmap**, **Needs you** and **Later**. Use [open issues](https://github.com/BirchDesignLab/centimanus/issues) for live status. This page describes the public implementation as of **18 December 2026**. A proposal here carries no release date.
 
-Status: **Built** is on `main` and tested. **Building** has a plan and work in flight. **Planned** is agreed, not started. **Open** is not decided.
+## Vendor coverage
 
-## The inbox
+The same command can have different consequences depending on the vendor. [Issue #98](https://github.com/BirchDesignLab/centimanus/issues/98) tracks those differences end to end.
 
-| | Piece | Status |
-|---|---|---|
-| | Claude Code sessions from their own hooks | Built |
-| | Codex lanes from Codex's own rollout files | Built |
-| | Engine runs as rows, with their stops and the command that answers each | Built |
-| | Cost and tokens per session | Built |
-| | The trail: every event, filtered and paged | Built |
-| | "Since you looked": what changed while the developer was away | Building |
-| | A live picture of a workflow's agents | Planned |
-| | The room on the page: each vendor's sign-in and the step it needs, its windows, and its limits and reserves, changed from a phone (#49; the page shows the fix and starts no login) | Built |
-| | Act from the page: answers to stops, from a phone | Planned |
-| | Alerts | Open |
-| | Interactive Codex sessions | Open |
+| Capability | Claude Code today | Codex today | Tracked work |
+| --- | --- | --- | --- |
+| Sessions outside the engine | Hooks, optional desktop links, transcript usage | Recent `codex exec` rollouts. No interactive conversations or per-lane usage in this view | [#104](https://github.com/BirchDesignLab/centimanus/issues/104) |
+| Context and tools | Lean defaults, explicit tool list | Different CLI defaults and configuration | [#99](https://github.com/BirchDesignLab/centimanus/issues/99) |
+| Run evidence | Streamed replies, usage, reported price and refusals when available | Usage and window readings, gaps in the timeline and refusal reporting | [#100](https://github.com/BirchDesignLab/centimanus/issues/100), [#106](https://github.com/BirchDesignLab/centimanus/issues/106) |
+| Room | Per-call checks, last reading, optional paid freshness ping | Live account read, launch checks and bounded waits for a reset | [#101](https://github.com/BirchDesignLab/centimanus/issues/101) |
+| Fallback | No automatic route to Codex | Can route to Claude when explicitly enabled | [#102](https://github.com/BirchDesignLab/centimanus/issues/102) |
+| Read-only brief | Edit and Write removed. Bash remains available. | Read-only sandbox, approvals set to never | [#103](https://github.com/BirchDesignLab/centimanus/issues/103) |
+| Kit commit | Claude can take the committer role | `codex-only` still has a Claude committer exception | [#105](https://github.com/BirchDesignLab/centimanus/issues/105) |
 
-## The engine
+Both vendors support free-form briefs, opt-in web research for a brief, structured output and journal-based continuation. A continuation starts a new engine run, separate from the vendor's interactive session.
 
-| | Piece | Status |
-|---|---|---|
-| | Workflow scripts over Claude Code and Codex | Built |
-| | A free-form brief on either vendor | Built |
-| | A cap, reserve-before-start, and window limits as a setting | Built |
-| | `continue`: go on from a stop without paying twice | Built |
-| | A wave of a plan's tasks in one command | Built |
-| | Check every sign-in before the first paid call | Built |
-| | Run folders kept out of git by the engine itself | Built |
-| | One data folder for every engine on the machine, worktrees included | Built |
-| | The per-call reserve as a setting, like the limits | Built |
-| | Hold queued work until a window resets, then wake it | Planned |
-| | Nested waves | Planned |
-| | One vendor builds, the other checks, blind | Planned |
-| | Messages between any two sessions, whatever the vendor | Planned |
-| | Local open models as seats | Open |
+## Already on main
 
-## The records and the conductor
+| Change | Where to see it |
+| --- | --- |
+| Program steps can name engine options | [#107](https://github.com/BirchDesignLab/centimanus/pull/107) · [Conductor options](../conductor/README.md#the-model) |
+| `brief --web` for either vendor | [#97](https://github.com/BirchDesignLab/centimanus/pull/97) · [Launch guide](runs.md) |
+| `--wait` for a Codex reset at launch | [#95](https://github.com/BirchDesignLab/centimanus/pull/95) · [Engine](../engine/README.md) |
+| Source and age of Room readings | [#94](https://github.com/BirchDesignLab/centimanus/pull/94) · [Room panel](../web/README.md#the-room) |
+| Effort per role and window points by call | [#92](https://github.com/BirchDesignLab/centimanus/pull/92) · [Seats](../engine/README.md#seats) |
+| A brief can pause for an answer | [#80](https://github.com/BirchDesignLab/centimanus/pull/80) · [Continue](runs.md#answer-a-stop) |
+| Run replay with attempt-level accounting | [#68](https://github.com/BirchDesignLab/centimanus/pull/68) · [Guided tour](tour.md) |
 
-| | Piece | Status |
-|---|---|---|
-| | One append-only store for plans, rulings, handoffs, findings | Built |
-| | A build's program read against GitHub, runs and rulings | Built |
-| | A forecast of what is left, every figure with its source | Built |
-| | The conductor starts the steps that may start (slice 1b) | Planned |
-| | The program as a view on the page | Planned |
-| | A board, as one small view among others | Open |
+The inbox also has a return digest, desktop alerts, day and night themes and two views of a run. The conductor prints eligible commands. It does not launch them. The public repository has a name. A license is still undecided.
 
-## The rest
+## Open directions
 
-| | Piece | Status |
-|---|---|---|
-| | A name | Open |
-| | Public, for others to run | Open |
-| | A license | Open |
+- **Finish a run from the page.** [#12](https://github.com/BirchDesignLab/centimanus/issues/12) tracks answering stops. Today's hook endpoint carries no decisions.
+- **Independent review.** [#13](https://github.com/BirchDesignLab/centimanus/issues/13) tracks blind pairing. Today's second brief can see the working tree.
+- **Coordinate longer jobs.** [#14](https://github.com/BirchDesignLab/centimanus/issues/14) covers holds and messages. A Codex window wait is one specific shipped case.
+- **Carry context across worktrees.** [#52](https://github.com/BirchDesignLab/centimanus/issues/52) and [#53](https://github.com/BirchDesignLab/centimanus/issues/53) cover ignored context and linked directories.
+- **Research across a batch.** [#56](https://github.com/BirchDesignLab/centimanus/issues/56) goes beyond a single web-enabled brief with a repo.
 
-<!-- TODO: one line per landed piece with its pull request, newest first, once the list is long enough to need it. -->
+Additional sketches include a program view, nested waves, local model seats and more telemetry sources. They remain exploratory. [Read the proposed experiments](research.md) for separate ideas and ways to test them.

@@ -1,6 +1,12 @@
-# Probes
+[Centimanus](../../README.md) / [Engineering](../../docs/engineering.md)
 
-Checks made against the real thing before and after building the inbox. Each is a script that can be run again. Raw output lands under `sandbox/` (not committed: it holds local paths). The three hook captures the tests replay are copied to `server/test/fixtures/`.
+# Vendor probes
+
+Use these observations to check the assumptions behind a reducer rule. Each capture describes one client version and environment. Recheck the relevant shape before expanding support.
+
+**Before running anything**, inspect the script for paid CLI calls and access to local files or account data. Keep raw output under ignored `sandbox/`. Publish only reviewed, minimized fixtures. To replay existing evidence without a new vendor call, start with the [fixture tests](../../server/test/reduce.test.ts).
+
+## Claude Code capture
 
 Run 11-21-26 on Windows 11 with Claude Code 2.1.311 (terminal) and 2.1.328 (inside the desktop app, 6.28899.2).
 
@@ -17,7 +23,7 @@ Run 11-21-26 on Windows 11 with Claude Code 2.1.311 (terminal) and 2.1.328 (insi
 
 What that settled:
 
-- **HTTP hooks work and cost nothing to notice.** Each post is the event's JSON, 300 to 1,700 bytes here, answered in about a millisecond.
+- **HTTP hook timing in this sample.** Each post is the event's JSON, 300 to 1,700 bytes here, answered in about a millisecond.
 - **Every event carries** `session_id`, `transcript_path`, `cwd`, `prompt_id` and, on most, `permission_mode` and `effort`.
 - **A permission request with no answer** is followed at once by `PostToolBatch`, whose `tool_calls[].tool_response` holds the refusal. No `PermissionDenied` and no `PostToolUseFailure` arrived. `PermissionRequest` has `tool_name`, `tool_input` and `permission_suggestions`, and no `tool_use_id`.
 - **`Stop` says what is still running.** `background_tasks` is a list of `{ id, type, status: "running", description }`, with `type: "shell"` (plus `command`) for a background command and `type: "subagent"` (plus `agent_type`) for an agent. It also has `last_assistant_message`, `stop_hook_active` and `session_crons`.

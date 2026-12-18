@@ -1,8 +1,10 @@
-# The conductor
+[Centimanus](../README.md) / [Reference](../docs/README.md)
 
-A program, the steps of one build and what each needs, read against GitHub, the engine's run folders and the developer's rulings, to say where every step stands and what may start.
+# Conductor
 
-A build of several waves has an order, merges to wait for, and questions only the developer can answer. Tracking that by hand means a stale list. The conductor derives the state again each time it is asked, from facts it reads, and never stores it. A fact it cannot read is "not known", never "done" and never "not done". Today it starts nothing and pays for nothing: it prints the exact engine command for the developer or a session to run.
+A green run, a merged PR and a human decision mean different things. The conductor reads the evidence for each step of a build and prints the commands that can start next. A fact it cannot read stays unknown. It never starts an engine run.
+
+[Rehearse a release](../docs/programs.md) · [Commands](#commands) · [Program format](#the-model) · [Proofs](#guarantees)
 
 ## At a glance
 
@@ -62,9 +64,9 @@ A program is a JSON object. Unknown keys are refused. Every problem is reported 
 {
   "version": 1,
   "name": "docs-site",
-  "repo": "C:/git/app",
+  "repo": ".",
   "base": "main",
-  "plan": "docs/plans/docs-site.md",
+  "plan": "example-plan.md",
   "atOnce": 2,
   "steps": [
     { "id": "A", "kind": "wave", "tasks": "1,2", "branch": "docs-a", "cap": 6, "then": "pr" },
@@ -159,13 +161,9 @@ A step that is not known only through a need does not hold a slot. A step not kn
 - Every forecast figure carries its source, and a costs table with a figure that has none is refused. Proved in `conductor/test/forecast.test.ts`.
 - `done` and `rule` write through the records' own `put`, so who, when and where are kept; saying done twice writes once. Proved in `conductor/test/main.test.ts`.
 
-## Not built yet
+## Execution boundary
 
-<!-- TODO: fill in when each slice starts. -->
-
-- Starting engine steps itself (slice 1b): today `status` prints the command and a person runs it. <!-- TODO -->
-- Waking held work when a five-hour window resets. <!-- TODO -->
-- A board view of the program in the inbox. <!-- TODO -->
+The conductor records programs, completions and rulings through records. It reads GitHub and the run folders to calculate status. A person or authorized session chooses whether to execute a printed command. Forecasts are estimates, and automatic launch and a program view in the inbox remain [future work](../docs/roadmap.md).
 
 ## Code map
 

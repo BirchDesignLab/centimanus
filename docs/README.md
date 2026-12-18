@@ -1,28 +1,33 @@
-# The docs
+# Centimanus field guide
 
-| Read | For |
-|---|---|
-| [The README](../README.md) | What this is, and how to run it in two minutes |
-| [Architecture](architecture.md) | The parts, the lines between them, and how a moment flows through |
-| [How it is built](engineering.md) | The gate, mutation testing, sensitive paths, and why paid work is always asked for |
-| [Where it is going](roadmap.md) | What is built, what is building, what is planned, what is open |
-| [Words used here](glossary.md) | Session, seat, run, stop, room: one sense each |
-| [Contributing](../CONTRIBUTING.md) | How a change lands |
+[Centimanus](../README.md) watches agent sessions, runs work across two vendors and keeps the evidence behind each decision. You can explore the whole demo without a vendor account.
 
-## Each part
+**[Start with a waiting release](tour.md)** · [Connect your sessions](start.md) · [Look up a term](glossary.md)
 
-| Part | README |
-|---|---|
-| The server: hooks, journal, reducer, API | [server/README.md](../server/README.md) |
-| The interface | [web/README.md](../web/README.md) |
-| The engine: runs over the vendors' CLIs | [engine/README.md](../engine/README.md) |
-| The records: one append-only store | [records/README.md](../records/README.md) |
-| The conductor: what may start next | [conductor/README.md](../conductor/README.md) |
-| The probes: captures behind every shape | [scripts/probes/README.md](../scripts/probes/README.md) |
+## What are you trying to do?
 
-<!-- TODO: guides once the pieces are in real use:
-  - A first day: install the hooks, watch four sessions, answer a stop.
-  - Run a brief on Codex, then check it with Claude.
-  - Write a program for a build and let the conductor read it.
-  - Raise a window limit for one run, and why you might.
--->
+| Goal | Guide | What changes |
+| --- | --- | --- |
+| Inspect a permission request or replay a run | [Guided demo](tour.md) | Throwaway demo journal |
+| See which review a smaller cap would cut | [Offline experiment](research.md) | Temporary sample files only |
+| Bring Claude Code or Codex into the inbox | [First session](start.md) | Local journal, optional Claude settings |
+| Investigate a missing session or a stale token | [Troubleshooting](start.md#when-a-row-is-missing) | Read-only checks first |
+| Understand a hold, set a limit or continue a stop | [Runbook](runs.md) | Shared settings or paid work, marked separately |
+| Write a program and resolve competing edits | [Local lab](programs.md) | Disposable records database |
+| Evaluate fit for client work | [Data flow](architecture.md#where-the-data-goes) and [vendor differences](roadmap.md#vendor-coverage) | No setup |
+
+## Find a reference
+
+| Component | Start with | Follow it into the code |
+| --- | --- | --- |
+| [Inbox server](../server/README.md) | [HTTP API](../server/README.md#the-api), events and retention | [Reducer](../server/src/reduce.ts) |
+| [Web interface](../web/README.md) | Keyboard shortcuts, trails, charts and Room | [Session sheet](../web/src/Sheet.tsx) |
+| [Engine](../engine/README.md) | [Commands](../engine/README.md#commands), seats and [run files](../engine/README.md#files-a-run-leaves) | [Runtime](../engine/src/runtime.ts) |
+| [Records](../records/README.md) | Versions, splits, search and import | [Writer](../records/src/records.ts) |
+| [Conductor](../conductor/README.md) | Program format, dependencies and forecasts | [Step states](../conductor/src/state.ts) |
+
+## Change the project
+
+Read [architecture](architecture.md) for the boundaries, [engineering](engineering.md) for the proofs and [contributing](../CONTRIBUTING.md) for the pull request workflow. [Probes](../scripts/probes/README.md) document what the vendors actually sent.
+
+The [roadmap](roadmap.md) separates shipped behavior from tracked work. The [research notebook](research.md) proposes experiments that still have to earn a place on it.

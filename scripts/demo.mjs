@@ -184,7 +184,33 @@ at(1.5, 'replay', 'C:\\work\\field-notes', 'PostToolBatch', { tool_calls: [{ too
 at(1.1, 'minute', 'C:\\work\\field-notes', 'UserPromptSubmit', { session_title: 'Wave 4, its first minutes', prompt: 'Run wave 4.' })
 at(1, 'minute', 'C:\\work\\field-notes', 'PostToolBatch', { tool_calls: [{ tool_name: 'Workflow' }] })
 
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine })
+// The page polls Room on arrival, even when folded. Keep the tour off real accounts and limits.
+const figure = (value) => ({ value, source: 'default' })
+const vendor = (name, fiveHour, weekly, reserve, weeklyReserve) => ({
+  name, signIn: { state: 'signed in', step: null },
+  windows: { fiveHour: { usedPercent: fiveHour, resetsAt: null }, weekly: { usedPercent: weekly, resetsAt: null } },
+  figuresAt: null, ageMinutes: null, source: null, pingAfterMin: null,
+  limits: { fiveHour: figure(90), weekly: figure(90) },
+  reserves: { fiveHour: figure(reserve), weekly: figure(weeklyReserve) },
+  callsOut: 0, mayStart: { ok: true, refusal: null },
+})
+const room = {
+  read: async () => ({
+    known: true,
+    room: {
+      at: now,
+      vendors: {
+        claude: vendor('Claude (demo)', 38, 64, 3, 1),
+        codex: vendor('Codex (demo)', 62, 45, 20, 3),
+      },
+      problems: ['Demo figures only. Settings are read-only.'],
+      dataFolder: { dir: 'sandbox/demo-data', why: 'demo' },
+      limitsFile: { path: 'sandbox/demo-data/limits.json', exists: false },
+    },
+  }),
+  set: async () => ({ ok: false, error: 'Demo settings are read-only.' }),
+}
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room })
 notify = () => app.notify()
 engine.start()
 // The two runs move by the clock alone, so open pages are told once a second.

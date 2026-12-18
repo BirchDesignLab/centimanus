@@ -1,15 +1,21 @@
-# The engine
+[Centimanus](../README.md) / [Reference](../docs/README.md)
 
-The engine runs a workflow script, or one free-form brief, over the command-line agents installed on this machine (Claude Code and Codex), and leaves a record the inbox reads.
+# Workflow engine
 
-Why it exists: one run should work the same on any vendor, a paid call should never be a surprise, and finished work should never be lost. So every paid call is counted against a cap you name at launch, held to a usage-window check before it starts, and written to a journal before it runs. A run that stops can be continued: the calls it already made are answered from its journal and are not paid for twice. The engine takes no dependencies. Node 24 runs the TypeScript directly.
+Run a single brief or a workflow with roles assigned to Claude Code and Codex. The engine claims the checkout, reserves attempts, records outcomes and can reuse a matching sequence of successful calls when you continue.
+
+[First brief](../docs/runs.md) · [Commands](#commands) · [Seats](#seats) · [Run folder](#files-a-run-leaves) · [Proofs](#guarantees)
+
+> **Before launch**
+>
+> A seat uses your vendor login. A cap counts reserved attempts, including retries. A Claude launch may also make a paid Haiku freshness call outside that cap and journal. Inspect the target branch and permissions before starting. A writable brief can create a commit.
 
 ## At a glance
 
 | What | Where in code |
 | --- | --- |
 | Command line, one entry for every command | `engine/src/main.ts` |
-| The run: reserve, call, journal, commit, end | `engine/src/runtime.ts` |
+| Reserve, call, journal, commit and finish | `engine/src/runtime.ts` |
 | Checks before anything is paid for | `engine/src/preflight.ts` |
 | Usage windows and the limit on them ("room") | `engine/src/seats/room.ts`, `engine/src/budget.ts` |
 | Claude and Codex seats, and the fake seat for tests | `engine/src/seats/` |
@@ -60,13 +66,15 @@ One command for a wave of a plan's tasks. It installs the kit in the repo if it 
 
 ```
 npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n>
-                        [--model <m>] [--effort <e>] [--name <text>] [--read-only]
+                        [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--web]
                         [--then push|pr] [--fallback] [run's options]
 ```
 
 Runs one free-form brief (a file, or `-` for stdin) as one call on either vendor, through the same path as `run`. A writable brief's seat is told not to commit, and the engine commits what it left, for either vendor and in any folder. `--read-only` commits nothing: it is hard on Codex (read-only sandbox), but on Claude only the Edit and Write tools are dropped, so a dirty tree afterward is reported, not prevented. `--fallback` applies to Codex briefs only.
 
-The seat may stop to ask: the brief workflow tells it to make the last line of its answer `STOP: <question>`. The run then ends stopped at `STOP`, its work committed as above, and the question is printed, kept in the run's end and shown in the inbox. `continue <run id> --answer "<text>"` goes on in the same checkout: the first call is answered from the journal, unpaid, and one new call is made with the brief, what the seat said and the answer. Exit 0 means complete, 3 means the seat stopped to ask, a call failed, or a commit could not be made.
+`--web` opts a brief into web tools. Claude gets WebFetch and WebSearch. Codex gets live web search. A continuation inherits the brief's web setting. This flag controls those tools, not all network access from a shell.
+
+The seat may stop to ask. The brief workflow tells it to make the last line of its answer `STOP: <question>`. The run then ends stopped at `STOP`, its work committed as above, and the question is printed, kept in the run's end and shown in the inbox. `continue <run id> --answer "<text>"` goes on in the same checkout: the first call is answered from the journal, unpaid, and one new call is made with the brief, what the seat said and the answer. Exit 0 means complete, 3 means the seat stopped to ask, a call failed, or a commit could not be made.
 
 ### continue (paid)
 
@@ -82,7 +90,17 @@ Goes on from a run that stopped, was capped, was ended, or whose script threw. I
 npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default>
 ```
 
-Free. Codex's windows are read live from its account (`codex app-server`, `account/rateLimits/read`: no model call, about a second), and from its last session's files when that read fails. Claude has no free read, so its figures are from the last engine Claude call; when they are older than `claude.ping-after` (60 minutes by default, `0` never), a launch with a Claude seat first makes one Haiku call with a one-word answer, whose stream carries both windows, and says so (a fraction of a cent; only once every other check has passed). `--refresh` makes that ping now, whatever the figures' age; `room` alone pays for nothing. Each line says where its figures came from (`live from the account`, or `from the last call`), and `--json` gives it as `source`. The same live read is made before every paid Codex call. Names the data folder it is using and why (`CENTIMANUS_DATA`, the main checkout's, or this checkout's own). Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and the reserve (the points of a window one call is allowed) and where each came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (`five-hour` or `weekly`, a whole number from 1 to 100) or a reserve (`reserve` or `weekly-reserve`, a whole number from 0 to 100; 0 holds no points back for a call) to `limits.json` in the data folder, as the keys `fiveHourMax`, `weeklyMax`, `reserve` and `weeklyReserve`. `=default` takes it away and keeps the other keys.
+Plain `room` makes **no model call**. It reports sign-in state, data folder, window usage and age, settings and sources, outstanding calls, and the reason another attempt may have to wait.
+
+| Option or source | Behavior |
+| --- | --- |
+| Codex | Queries `codex app-server` for account limits. Falls back to local session files if the live read fails. |
+| Claude | Uses the last engine reading. When missing or old, an otherwise eligible Claude launch can make a paid Haiku ping. `claude.ping-after` defaults to 60 minutes. Set it to 0 to disable automatic pings. |
+| `--refresh` | Requests a **paid** Claude ping now, regardless of age. |
+| `--set` | Writes one override to `limits.json`. Limits range from 1 to 100. Reserves range from 0 to 100. `=default` removes one key. |
+| Seat map | Takes precedence over file settings for that run. |
+
+See [the worked example](../docs/runs.md#check-before-spending) for why a call can wait below its limit.
 
 `--json` prints the same facts as one JSON object, for the inbox page, and the text form is unchanged. Per vendor (`vendors.claude`, `vendors.codex`): `signIn` (`state`: `signed in`, `signed out`, `signed out with user token`, `failed` or `timed out`; and `step`, the plain step it needs, or null), `windows` (`fiveHour` and `weekly`, each `usedPercent` and `resetsAt` in ms, null when not known), `figuresAt` and `ageMinutes`, `limits` and `reserves` (each `fiveHour` and `weekly` as `{ value, source }`, the source being `default`, `limits.json` or `seat map`), `callsOut`, and `mayStart` (`ok`, and `refusal`, the one sentence that says why not, or null). Beside them: `at`, `problems` (what was said of `limits.json`), `dataFolder` (`dir`, `why`) and `limitsFile` (`path`, `exists`). It holds no token and no text a CLI printed. It cannot be given with `--set`.
 
@@ -99,44 +117,11 @@ Free. Lists what a run that is no longer running left: the calls its journal say
 
 ## How a run goes
 
-```mermaid
-sequenceDiagram
-    participant D as Developer
-    participant M as main.ts
-    participant R as runtime.ts
-    participant P as preflight.ts
-    participant B as room and budget
-    participant S as Seat (claude or codex)
-    participant J as journal.jsonl
-    participant I as Inbox
-
-    D->>M: run, wave, brief or continue (with --cap)
-    M->>R: launch: script, args, seat map, cap
-    R->>R: check and claim the run folder
-    R->>P: preflight (free)
-    P-->>R: reasons, or ok
-    R->>R: take the checkout (one owner)
-    R->>J: run_start, preflight_ok
-    R-->>I: post the run id
-    loop each agent() call in the script
-        R->>B: may one more call start?
-        B-->>R: yes, wait, fall back, or end the run
-        R->>J: agent_reserved (before the call)
-        R->>S: one headless call
-        S-->>R: result, usage, session
-        R->>J: agent_end
-        R->>R: commit for the seat, if it is the engine's to do
-        R-->>I: post the run id
-    end
-    R->>J: result.json kept, run_end
-    R->>R: give the checkout back
-    R-->>I: post the run id (at once)
-    R-->>D: what it came to, and the command that goes on
-```
+[Follow a launch from the engine to the inbox](../docs/architecture.md#what-happens-when-you-launch-work).
 
 1. **Launch.** `main.ts` reads the script, args and seat map. It prints both seat maps the run may settle on, with each seat's permissions and the cap, before anything is paid for.
 2. **Run folder.** Before anything is written, the folder is checked: it must be inside the worked repo, ignored by git, and not named by a lock or marker. A launch claims it with a file only one launch can make (`launch.claim`). A folder that holds a run is refused. A launch refused for its folder is recorded under the data folder in `engine-refused/` so the inbox still lists it.
-3. **Preflight.** Free, and every reason found is given, not only the first. It checks the cap, the seat map, each seat's program on PATH, Codex's room, that the checkout is a clean git checkout on the branch and HEAD the args name, that the checkout is free, and that every output the run writes lands inside the worked repo. A failure ends the run at precondition with nothing reserved.
+3. **Preflight.** Reports the reasons a launch was refused together. A Claude freshness ping can cost money once the other checks pass. It checks the cap, the seat map, each seat's program on PATH, Codex's room, that the checkout is a clean git checkout on the branch and HEAD the args name, that the checkout is free, and that every output the run writes lands inside the worked repo. A failure ends the run at precondition with nothing reserved.
 4. **Own the checkout.** The run listens on a pipe named from the checkout's top folder. Only one process can, so only one run works a checkout at a time. A lock file in the data folder is touched every ten seconds, and a marker lives in the checkout's git folder. A run that died leaves both, and they are not taken over until `clear --release`.
 5. **Room check.** Before every paid call the engine reads the vendor's windows and the calls out on that vendor across all runs. A call that may not start waits for calls to come back or for the window to reset. If the reset is past `--hold-max-min`, Codex's seats go to the named fallback, or the run is ended so it can be continued after the reset.
 6. **Reserve, then call.** `agent_reserved` is written to the journal before the seat starts, and a call that cannot be written is not started. The cap counts reservations. At the cap the run ends as capped and the script is told nothing.
@@ -175,15 +160,15 @@ A seat is one vendor's command-line agent, run headless for one call. The seat f
 
 Each is held by tests in `engine/test/`. The sensitive paths these fall under (S1 money, S2 where runs write, S4 a run's record) are listed in `scripts/ci/sensitive.json`.
 
-- **A run never makes more paid attempts than its cap.** A cap met inside `parallel` starts nothing past it, and a call waiting for a slot is not reserved. Proved by `runtime.test.ts`, `guarded.test.ts` and `continue.test.ts` (a call answered from a journal does not count against the cap).
-- **A paid call is written down before it starts.** A call whose reservation cannot be written is not started. Proved by `runtime.test.ts` and `lifecycle.test.ts`.
-- **No call starts while a window is over its limit.** The default is 90 percent of either window, and it is a setting. Proved by `budget.test.ts`, `room.test.ts` and `guarded.test.ts`.
+- **The cap bounds reserved seat attempts.** A cap met inside `parallel` starts nothing past it, and a call waiting for a slot is not reserved. Proved by `runtime.test.ts`, `guarded.test.ts` and `continue.test.ts` (a call answered from a journal does not count against the cap).
+- **A seat attempt is written down before it starts.** A call whose reservation cannot be written is not started. Proved by `runtime.test.ts` and `lifecycle.test.ts`.
+- **A known reading above its limit blocks a seat call.** The default is 90 percent of either window, and it is a setting. Proved by `budget.test.ts`, `room.test.ts` and `guarded.test.ts`.
 - **A refusal names the knob that changes it.** It says the window, the limit, where the limit came from (default, `limits.json` or the run's seat map) and the command that changes it. A refusal a per-call reserve causes does the same for the reserve, with the largest figure that lets the call past. Proved by `budget.test.ts` and `room.test.ts`.
-- **Nothing is paid for until the checks pass.** The tree must be clean, on the branch and HEAD the args name, with each seat's program found and Codex with room. A continued run takes the tree as the run before left it. Proved by `preflight.test.ts` and `continue.test.ts`.
-- **A run writes nothing outside the worked checkout.** The run folder and every output must land inside the worked repo and be ignored by git, through links and junctions, and a refused launch writes nothing in the folder. Proved by `runfolder.test.ts`, `shortpath.test.ts`, `preflight.test.ts` and `guarded.test.ts`.
+- **Launch checks precede the optional paid ping.** The tree must be clean, on the branch and HEAD the args name, with each seat's program found and Codex with room. A continued run takes the tree as the run before left it. Proved by `preflight.test.ts` and `continue.test.ts`.
+- **Run folders and declared checkout outputs are checked for containment.** The run folder and every output must land inside the worked repo and be ignored by git, through links and junctions, and a refused launch writes nothing in the folder. Proved by `runfolder.test.ts`, `shortpath.test.ts`, `preflight.test.ts` and `guarded.test.ts`.
 - **One checkout has one owner.** A second run on a checkout is refused while the first runs. A run that died leaves its record until `clear --release`, and a live run is never released. Proved by `guarded.test.ts`, `lifecycle.test.ts` and `checkout.test.ts`.
 - **The journal is append only and survives a torn write.** Lines are numbered from 1 with no gaps, and a write cut short is mended on open. Proved by `journal.test.ts`.
-- **Finished calls are not paid for twice.** A continued run answers a call from the journal when its label, prompt and place match, and from the first call that differs every call runs. A failed call is made again. Proved by `continue.test.ts`.
+- **Matching successful calls replay until the first difference.** A continued run answers a call from the journal when its label, prompt and place match, and from the first call that differs every call runs. A failed call is made again. Proved by `continue.test.ts`.
 - **The engine's own failure ends the run, not the script.** A journal that will not take a line ends the run as broke, the seats are ended, and the checkout is given back or left held with a reason. Proved by `lifecycle.test.ts`.
 - **Codex never waits on an approval nobody can give.** Proved by `seats.test.ts`, which also proves a seat's environment holds none of the launching session's agent variables, and that Claude keeps `CLAUDE_CODE_OAUTH_TOKEN` and nothing else of them.
 - **A usage refusal from Codex is handled, not failed.** With a fallback named, its seats go to it for the rest of the run. With none, the call is held until the window resets, within `--hold-max-min`. Proved by `continue.test.ts` and `budget.test.ts`.
@@ -230,14 +215,9 @@ Under the data folder the engine keeps what the inbox and other runs share. The 
 
 A checkout's marker, `onetool-checkout.json`, lives in the checkout's own git folder, outside the tree, so the tree stays clean.
 
-## Not built yet
+## Current boundaries
 
-These are plans. None has a date.
-
-- Local open-source model seats, so a run can use a model on this machine. <!-- TODO -->
-- Nested waves: a wave whose tasks are themselves waves. <!-- TODO -->
-- Messages between sessions, so a running session can be told something by another. <!-- TODO -->
-- Holding queued work until a window resets, so a run waits across a reset instead of ending to be continued. <!-- TODO -->
+Automatic fallback is directional, from Codex to Claude. The Codex reset wait has no equivalent Claude launch check yet. The kit committer can still use Claude under `codex-only`. See [vendor coverage](../docs/roadmap.md#vendor-coverage) before assuming two configurations are interchangeable.
 
 ## Code map
 
@@ -266,6 +246,9 @@ These are plans. None has a date.
 | `seats/codex.ts` | The Codex seat. |
 | `seats/proc.ts` | Starts a seat's process, ends its tree, builds its environment, finds a program on PATH. |
 | `seats/room.ts` | Codex's windows from its own files, the limits and where they come from, and the room check. |
+| `seats/codexlive.ts` | The account query for Codex limits. |
+| `seats/claudeping.ts` | The separate paid Claude freshness call. |
+| `points.ts` | Window readings around attempts. |
 | `seats/defaults.ts` | The kit's default seat maps. |
 | `seats/tiers.ts` | The default models and efforts, in one place. |
 | `seats/effort.ts` | The effort each seat's adapter really sends. |

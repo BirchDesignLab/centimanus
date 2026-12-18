@@ -1,10 +1,10 @@
-# The server
+[Centimanus](../README.md) / [Reference](../docs/README.md)
 
-The inbox's back end: it takes in what running agent sessions report, folds it into one state per session, and serves that state to the page.
+# Inbox server
 
-It exists so that one screen can say what needs the developer across every running agent. State comes from the vendors' own events (a hook post, a line of a rollout file, a line of an engine run's journal), never from reading output text. Text is used only to pick which line to show. The server must never slow a session down: the hook address answers at once, every file read is bounded and optional, and anything it cannot read is "nothing known".
+The server turns hook events, rollout files and engine journals into a sortable inbox. Text supplies the headline. Structured events determine the state. A fast acknowledgement lets a session continue while the inbox processes its evidence.
 
-The server is TypeScript run directly by Node 24. It takes no dependencies. It stores its journal with `node:sqlite`.
+[Connect a source](../docs/start.md) · [Trace a permission request](../docs/architecture.md) · [HTTP API](#the-api) · [Code map](#code-map)
 
 ## At a glance
 
@@ -23,28 +23,15 @@ The server is TypeScript run directly by Node 24. It takes no dependencies. It s
 ## The data flow
 
 ```mermaid
-flowchart LR
-  subgraph Claude["Claude Code"]
-    H["hooks (http)"]
-  end
-  subgraph Codex["Codex"]
-    R["rollout files<br/>~/.codex/sessions"]
-  end
-  subgraph Engine["Engine"]
-    E["run folders<br/>journal.jsonl"]
-  end
-
-  H -->|"POST /hook/token"| A["hook address"]
-  A --> J[("journal<br/>events table")]
-  R -->|"read every 15 s"| L["codex lanes"] --> J
-  E -->|"POST /engine/token (look now)<br/>and read every 15 s"| N["engine rows"] --> J
-
-  J --> D["reduce.ts<br/>pure reducer"]
-  D --> S[("sessions table<br/>state per session")]
-  S --> V["view.ts<br/>inbox and detail"]
-  V --> P["JSON API"]
-  P --> W["page<br/>web/dist"]
-  P -. "/api/stream: something changed" .-> W
+flowchart TD
+  H["Claude hooks"] --> J[("Event journal")]
+  C["Codex rollout reader"] --> J
+  E["Registered run reader"] --> J
+  J --> R["Reducer"]
+  R --> S[("Session state")]
+  S --> V["View"]
+  V -->|JSON| W["Web interface"]
+  S -.->|Change notification| W
 ```
 
 Claude Code posts each hook event to the hook address. The server answers, then journals the event and runs it through the reducer. The new state is saved, and open pages are told over the event stream that something changed. The page then asks for the inbox again.
@@ -68,7 +55,7 @@ The desktop app's own session records are read for a title, a link and when a se
 - **Other requests are not hook posts, and are answered the same way.** A wrong `Host`, a method other than POST or a wrong token gets an empty 200 at once, before the body is read, and nothing is journaled. A hook installed before the token changed is a wrong token: those are counted in `staleToken` on `/api/health`, apart from `dropped`, so a stale install can be told from a body that was thrown away. A wrong `Host` or method is not counted at all.
 - **Names that belong to the inbox are not accepted from a post.** An event name beginning `Inbox.`, `Engine.` or `Codex.` is dropped. Those are journaled by the inbox alone.
 
-Why: the hooks are installed at user scope, so a slow or hung inbox would delay every hook in every session on the machine. The installer (`scripts/hooks.mjs`) sets a 2 second timeout on each hook and registers only the events the reducer reads. It registers `PreToolUse`, `PostToolUse` and `PostToolUseFailure` only for `AskUserQuestion` and `ExitPlanMode`, so nothing fires per tool call.
+The hooks are installed at user scope, so a slow or hung inbox would delay every hook in every session on the machine. The installer (`scripts/hooks.mjs`) sets a 2 second timeout on each hook and registers only the events the reducer reads. It registers `PreToolUse`, `PostToolUse` and `PostToolUseFailure` only for `AskUserQuestion` and `ExitPlanMode`, so nothing fires per tool call.
 
 The engine's address, `POST /engine/<token>`, is stricter still. It answers an empty 200 for every request: a wrong host, a wrong token (counted in `staleToken` too), a wrong method, an oversized body (over 1 KB), an unlisted id. The first three are answered before the body is read. Its body is a run id and nothing else. The server looks that id up among the runs the engine registered, and nothing from the address or body is joined to a path.
 
@@ -76,7 +63,7 @@ The engine's address, `POST /engine/<token>`, is stricter still. It answers an e
 
 `reduce(prev, event, at)` in `server/src/reduce.ts` is pure: the same journal always gives the same state. It reads no clock, file or network. It is handed the time.
 
-`REDUCER_VERSION` (currently 6) is stored in the journal's `meta` table. When the rules change, the version is bumped. On the next start the store sees a different version, drops its cached `sessions` table, and replays every journaled event through the new rules. The `events` table is the source of truth. The `sessions` table is a cache.
+`REDUCER_VERSION` is stored in the journal's `meta` table. When the rules change, the version is bumped. On the next start the store sees a different version, drops its cached `sessions` table, and replays every journaled event through the new rules. The `events` table is the source of truth. The `sessions` table is a cache.
 
 Events it reads:
 
@@ -89,7 +76,7 @@ The shapes it relies on come from real captures (`scripts/probes/`) or the docs,
 
 ### The mutants gate
 
-`npm run mutants` copies the server to `sandbox/mutants/work-<i>` (one copy per worker, up to 4, `--jobs <n>`) and breaks `reduce.ts` one rule at a time, with one find-and-replace each. There are more than 120 mutants (124 at the time of writing). Every one must fail a test. A mutant runs only the server test files that reach the reducer by import (`--full` runs them all), and the baseline runs them all. A mutant that survives is a rule no test holds, unless it carries an `accept` saying why the change makes no difference. A mutant whose `find` no longer matches exactly once is stale and fails the run. Run it after any change to `reduce.ts`. A new rule gets a mutant. A survivor gets a test, or an `accept`.
+`npm run mutants` copies the server to `sandbox/mutants/work-<i>` (one copy per worker, up to 4, `--jobs <n>`) and breaks `reduce.ts` one rule at a time, with one find-and-replace each. There are more than 120 mutants. Every one must fail a test. A mutant runs only the server test files that reach the reducer by import (`--full` runs them all), and the baseline runs them all. A mutant that survives is a rule no test holds, unless it carries an `accept` saying why the change makes no difference. A mutant whose `find` no longer matches exactly once is stale and fails the run. Run it after any change to `reduce.ts`. A new rule gets a mutant. A survivor gets a test, or an `accept`.
 
 Tests of the reducer: `server/test/reduce.test.ts` (Claude Code hooks, against real captures in `server/test/fixtures/`), `server/test/reduce-engine.test.ts` (engine runs), `server/test/codex.test.ts` (Codex lanes), `server/test/digest.test.ts` (the digest replays events through the reducer).
 
@@ -114,7 +101,7 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 | GET | `/api/room` | The room as the engine says it (`room --json`): `{ known: true, room }` with each vendor's sign-in state and plain step, windows, limits and reserves with their sources, calls out and whether one more call may start; or `{ known: false, reason }` when the engine fails, times out or answers something unreadable, always with a 200. The answer is kept for 30 seconds (5 when not known), and a read already out is shared. The engine is run as a child process (`process.execPath` with `engine/src/main.ts`, `execFile`, no shell, a 30 second timeout, the server's own environment and no secret in the arguments). |
 | POST | `/api/room/set` | Changes one limit or reserve. JSON only (415 otherwise). Body `{ "vendor": "claude" or "codex", "key": "five-hour", "weekly", "reserve" or "weekly-reserve", "value": a whole number 0 to 100, or "default" }`, each checked against that list (400 otherwise, and no child is started); the server builds the spec `<vendor>.<key>=<value>` itself and runs `room --set <spec>`. Answers `{ ok: true, line }` with the engine's result line, or 422 `{ ok: false, error }` with its words (the engine decides the rest, such as a limit of 0). Drops the cached room. Changes go one at a time. |
 | GET | `/api/stream` | Server-sent events. Sends the `revision` on connect and on each change, and a keep-alive every 20 seconds. |
-| GET | `/api/health` | `{ ok, revision, dropped, staleToken, watching, desktopKnown, events, sessions }`. |
+| GET | `/api/health` | `{ ok, revision, dropped, staleToken, watching, desktopKnown, data, events, sessions }`. |
 | POST | `/hook/:token` | The hook address. See above. |
 | POST | `/engine/:token` | The engine's "look now". See above. |
 | GET, HEAD | anything else | The built page from `web/dist`. A path with no file extension falls back to `index.html`, so the app routes itself. With no build, a one-line message says to run `npm run build`. |
@@ -161,14 +148,9 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 - **Cost is a figure only when every model in it has a price.** `server/test/cost.test.ts`.
 - **The digest counts what the inbox would have shown, leaves out a seat's hook session that an engine run claimed, and is empty until the page has been looked at.** `server/test/digest.test.ts` and `server/test/http.test.ts`.
 
-## Not built yet
+## Scope
 
-<!-- TODO: each section below is a plan, not a feature. Fill in or delete when built. -->
-
-- **OpenTelemetry intake.** Plan: accept a vendor's OpenTelemetry output as one more source of events next to hooks and rollouts. <!-- TODO: which events, which address, how it joins the token and host checks -->
-- **Interactive Codex sessions.** Plan: show a Codex session someone is sitting at, not only a `codex exec` lane. Today none is read, because no capture of its shapes exists yet. <!-- TODO: capture under scripts/probes/, then extend codex.ts -->
-- **A live view of a workflow's agents.** Plan: show each agent of a running workflow as it works, from its own transcript. Today a run is read as a picture, with its billing, through the same queue. <!-- TODO: what is shown, and what the queue can afford to follow -->
-- **Alerts.** Plan: tell the developer when a session needs them while the page is not in front. <!-- TODO: channel, what counts, how a grace period is kept -->
+The inbox observes recent standalone `codex exec` lanes. Interactive Codex conversations, richer token evidence and links back to Codex are tracked in [#104](https://github.com/BirchDesignLab/centimanus/issues/104). Desktop alerts already run in [the browser](../web/README.md#the-masthead). The demo injects a read-only Room fixture so that polling it cannot reach real accounts or change shared limits.
 
 ## Code map
 
