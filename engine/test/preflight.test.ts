@@ -253,6 +253,32 @@ test('refused: Codex has no room, or its figures are missing, and the map names 
   assert.deepEqual((await check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 96 } } }, { codexLimits: () => limits(NOW, 95, 60) })).reasons, [])
 })
 
+test('--wait: a launch with no Codex room starts when the reset is within the longest wait, keeps Codex, and says when', async () => {
+  const r = repo()
+  const c = await check(r, { seatMap: withCodex, waitMs: 3 * 3_600_000 }, { codexLimits: () => limits(NOW, 95, 60) })
+  assert.deepEqual(c.reasons, [])
+  assert.equal(c.codex?.ok, false)
+  assert.equal(c.fallback, false)
+  assert.deepEqual(c.seatMap, withCodex)
+  assert.ok(c.notes.some((n) => /five-hour window is at 95 percent, over 90.*--wait.*first Codex call waits for the reset at 2026-11-24T13:59:00\.000Z/.test(n)), c.notes.join('\n'))
+  // --wait keeps Codex even when the map names a fallback: the developer chose to wait for it.
+  const fb: SeatMap = { ...withCodex, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
+  const w = await check(r, { seatMap: fb, waitMs: 3 * 3_600_000 }, { codexLimits: () => limits(NOW, 95, 60) })
+  assert.equal(w.fallback, false)
+  assert.deepEqual(w.seatMap, fb)
+})
+
+test('--wait: a reset past the longest wait, or one not known, is refused as before and says so', async () => {
+  const r = repo()
+  refused(await check(r, { seatMap: withCodex, waitMs: 3_600_000 }, { codexLimits: () => limits(NOW, 95, 60) }), /over 90, and the reset at 2026-11-24T13:59:00\.000Z is past the longest wait \(60 min; --hold-max-min sets it\), and the seat map names no fallback/)
+  refused(await check(r, { seatMap: withCodex, waitMs: 3 * 3_600_000 }, { codexLimits: () => null }), /has written no figures.*no fallback/)
+})
+
+test('a launch refused for a Codex window that resets names --wait', async () => {
+  const r = repo()
+  refused(await check(r, { seatMap: withCodex }, { codexLimits: () => limits(NOW, 95, 60) }), /resets at 2026-11-24T13:59:00\.000Z: add --wait to start now and let the first Codex call wait for it/)
+})
+
 test("with no room and a named fallback, Codex's seats go to it for the whole run and the checks are same-vendor", async () => {
   const r = repo()
   const map: SeatMap = { ...withCodex, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
@@ -548,10 +574,10 @@ test('an older kit and a script of no kit keep the `git status` check, said as i
 test("Codex's room is checked against limits.json over the default, and a seat map over the file; a refusal names the fix", async () => {
   const r = repo()
   const full = { codexLimits: () => limits(NOW, 92, 60) }
-  refused(await check(r, { seatMap: withCodex }, full), /five-hour window is at 92 percent, over 90, and the seat map names no fallback for Codex's seats \(limit 90, from the default; to change it: npm run engine -- room --set codex\.five-hour=93\)$/)
+  refused(await check(r, { seatMap: withCodex }, full), /five-hour window is at 92 percent, over 90, and the seat map names no fallback for Codex's seats \(limit 90, from the default; to change it: npm run engine -- room --set codex\.five-hour=93\)\. It resets at [^ ]+: add --wait to start now/)
   fs.writeFileSync(path.join(r.data, 'limits.json'), JSON.stringify({ codex: { fiveHourMax: 95 } }))
   assert.deepEqual((await check(r, { seatMap: withCodex }, full)).reasons, [], 'the file lets it past the default of 90')
-  refused(await check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 91 } } }, full), /over 91, and the seat map names no fallback for Codex's seats \(limit 91, from the run's seat map; change it there\)$/)
+  refused(await check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 91 } } }, full), /over 91, and the seat map names no fallback for Codex's seats \(limit 91, from the run's seat map; change it there\)\. It resets at [^ ]+: add --wait to start now/)
   fs.writeFileSync(path.join(r.data, 'limits.json'), '{damaged')
   refused(await check(r, { seatMap: withCodex }, full), /over 90, and the seat map names no fallback/)
 })

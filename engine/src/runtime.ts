@@ -87,6 +87,8 @@ export type RunSpec = {
   // The longest a call waits for Codex's window to reset when Codex refuses it for usage and the
   // seat map names no fallback. Past it, or with no reset known, the call fails as any other.
   holdMaxMs?: number
+  // --wait: a launch with no Codex room starts when the reset is within holdMaxMs, and waits for it (#55).
+  wait?: boolean
   // How long past the reset a held call waits. A minute unless a test says otherwise.
   holdSpareMs?: number
   // How often a call that may not start yet looks at the windows again. LOOK_MS unless a test says otherwise.
@@ -293,7 +295,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
       meter.look('codex', l)
       return l
     } }
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) }, seen)
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
     if (checked.reasons.length) return stop(checked.reasons, checked.top)
     const lock: Lock = { runId: o.runId, repo: checked.top as string, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.

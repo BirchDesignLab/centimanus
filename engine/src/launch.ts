@@ -13,7 +13,7 @@ import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
 import { ROOM_DEFAULTS, figuresText, inForce, noLimits } from './seats/room.ts'
 import type { LimitsRead } from './seats/room.ts'
 
-export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|claude-only|codex|codex-only] [--permission-mode <mode>]\n       npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
+export const USAGE = 'usage: npm run engine -- run <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|codex|codex-only] [--wait] [--hold-max-min <n>] [--cwd <dir>] [--run-dir <dir>]\n       npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>]\n       npm run engine -- seats <script.js> --cap <n> [--args <file>] [--seats <file>] [--fallback] [--builds claude|claude-only|codex|codex-only] [--permission-mode <mode>]\n       npm run engine -- room [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]\n       npm run engine -- clear <run id> [--cwd <dir>] [--release]\n       npm run engine -- clear --cwd <dir> [--release]'
 
 // The longest a Node timer waits: past it, a timer fires at once.
 export const MAX_TIMER_MS = 2 ** 31 - 1
@@ -22,10 +22,11 @@ export type RunOptions = {
   script?: string; args?: string; seats?: string; cwd?: string; runDir?: string; cap?: number; addDirs: string[]
   timeoutMin: number; atOnce: number; lean: boolean; permissionMode?: string; fallback: boolean; builds: Builds
   holdMaxMin?: number
+  wait: boolean
 }
 
 export function parseRun(argv: string[]): RunOptions {
-  const o: RunOptions = { addDirs: [], timeoutMin: 30, atOnce: MAX_AT_ONCE, lean: true, fallback: false, builds: 'claude' }
+  const o: RunOptions = { addDirs: [], timeoutMin: 30, atOnce: MAX_AT_ONCE, lean: true, fallback: false, builds: 'claude', wait: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     const next = () => {
@@ -55,6 +56,7 @@ export function parseRun(argv: string[]): RunOptions {
     else if (a === '--permission-mode') o.permissionMode = next()
     else if (a === '--default-context') o.lean = false
     else if (a === '--fallback') o.fallback = true
+    else if (a === '--wait') o.wait = true
     else if (a === '--builds') {
       const v = next()
       if (v !== 'claude' && v !== 'claude-only' && v !== 'codex' && v !== 'codex-only') throw new Error(`--builds must be claude, claude-only, codex or codex-only, not "${v}"`)

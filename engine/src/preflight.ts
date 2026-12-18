@@ -42,7 +42,10 @@ export type Guard = {
 // `continues`: the run goes on from one that ended. The tree is taken as that run left it (a
 // stopped build seat leaves its work uncommitted, and the kit's own checks rule on it), and HEAD
 // is not held to the args' base, which the earlier run's commits have moved past. Both are said.
-export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; extraDirs?: string[]; seatNames: string[]; continues?: boolean }
+export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; extraDirs?: string[]; seatNames: string[]; continues?: boolean
+  // --wait: the longest a launch with no Codex room may wait for its reset, ms. The run starts, and its
+  // first Codex call waits at the room check as any call does (#55). Absent: such a launch is refused.
+  waitMs?: number }
 
 export type Checked = {
   reasons: string[]
@@ -340,10 +343,20 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     codex = codexRoom(g.codexLimits(), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, { vendor: 'codex', from: f.from })
     if (!codex.ok && !ownFallback) {
       const to = s.fallback
-      if (to) {
+      const until = codex.until
+      const at = until === undefined ? '' : new Date(until).toISOString()
+      const waits = o.waitMs !== undefined && until !== undefined && until - now <= o.waitMs
+      if (waits) {
+        // The developer chose to wait for Codex: its seats stay, a fallback named or not.
+        notes.push(`${codex.plain ?? codex.why}: --wait, so the run starts and its first Codex call waits for the reset at ${at}`)
+      } else if (to) {
         fallback = true
         seatMap = swapCodex(seatMap, to)
-      } else reasons.push(`${codex.plain ?? codex.why}, and the seat map names no fallback for Codex's seats${codex.fix ? ` ${codex.fix}` : ''}`)
+      } else {
+        const past = o.waitMs !== undefined && until !== undefined ? `, and the reset at ${at} is past the longest wait (${Math.round(o.waitMs / 60_000)} min; --hold-max-min sets it)` : ''
+        const hint = o.waitMs === undefined && until !== undefined ? `. It resets at ${at}: add --wait to start now and let the first Codex call wait for it` : ''
+        reasons.push(`${codex.plain ?? codex.why}${past}, and the seat map names no fallback for Codex's seats${codex.fix ? ` ${codex.fix}` : ''}${hint}`)
+      }
     }
   }
   const rules = rulesOf(seatMap)
