@@ -227,11 +227,33 @@ Under the data folder the engine keeps what the inbox and other runs share. The 
   engine-refused/<run id>/      a launch refused for its run folder, with its journal
   engine-room/                  Claude's last-known windows, and one file per paid call out
   limits.json                   the window limits and reserves set with `room --set`
+  feedback/<YYYY-MM>/centimanus-engine-<run id>.jsonl   the run's feedback signals (see below)
 ```
 
 A finished run's folder is kept in the data folder (#120). A worktree removed after its pull request merges takes its run folder with it, so when a run ends, however it ends, the engine copies the folder's files to `engine-runs/<run id>/`, beside the run's registration, which still names the run folder. Every reader (the inbox, `wait`, `continue`, `conduct status`) reads the run folder while its journal is there, and the copy once it is not. What is kept: every plain file of the folder (the journal first, whatever its size; `args.json`, `seats.json`, `result.json`, and each call's folder under `agents/`), up to 32 MB a file and 128 MB in all. Left out: `launch.claim`, half-written `.tmp` files, anything over those limits, and any link or junction, which is never followed. `kept.json` in the copy says where it came from, when, what it kept and what it left out. A copy that fails is removed, said on the terminal, and the run ends as it would have. `clear` makes the same copy of a run that died, whose own end never ran.
 
 A checkout's marker, `centimanus-checkout.json`, lives in the checkout's own git folder, outside the tree, so the tree stays clean. A run that died before the rename left it as `onetool-checkout.json`: both names are read, the new one first, a launch is refused while either is there, and `clear --release` removes whichever it finds.
+
+## Feedback signals
+
+A checked run writes what went wrong as signal records, in the shared [feedback format](https://github.com/BirchDesignLab/tare/blob/master/docs/feedback-format.md) (v1), for tare's digest to group, count and propose as issues. Neither tool imports the other: that page is the contract. The file is `<data>/feedback/<YYYY-MM>/centimanus-engine-<run id>.jsonl`, the month being the UTC month the file was opened. The engine process is its only writer, and appends each record as the journal takes the line it comes from, so a run that dies leaves what it had. `clear` of a run that died, whose process is gone and whose journal has no end, adds `run:died` once. A run with no data folder writes none, and a write that fails loses only itself and is said once.
+
+| Signature | From |
+| --- | --- |
+| `seat:failed` | A call that failed. `detail.code`: `exit`, `timeout`, `unread` or `refused-start`, from the seat's own kind of failure, never from its words. A call the engine ended is not one. |
+| `usage:wall` | A call the vendor refused for usage (`vendor` set); not also `seat:failed`. |
+| `seat:refused-tool` | Tool uses Claude refused a call (`count`). Codex does not report them. |
+| `context:peak` | A call that filled 80 percent of its context window or more (`detail.pct`), the line the terminal warns at. |
+| `room:held` | A call that waited on the window check (`detail.minutes`), or a launch or call the check refused (`detail.refused`, and the minutes to the reset when known). |
+| `gate:red` | The kit's gate (`gate-0`, `gate-r<n>`) answered not ok or flagged gate weakening (`detail.round`, `problems`, `guardHits`), or its review failed (`detail.gate`: `review`). `tool`: `kit`. |
+| `review:fix-rounds` | A kit task whose fixers ran more than one round, when the task ends (`detail.rounds`). `tool`: `kit`. |
+| `task:retry` | A run `wave --retries` went on with by itself (`detail.attempt`). |
+| `run:stopped` | The run ended for the developer: `detail.why` is `stopped`, `parked`, `precondition`, `capped`, `threw`, `unkept`, `broke` or `interrupted` (by the engine; one the developer ended is not signalled), and `detail.at` a coarse stop point for a script that stopped. |
+| `run:died` | Written by `clear`, as above. |
+
+`carry:<slug>` is not written: the kit's carried lines are free text with no stable slug.
+
+Privacy: `text` is one of the engine's own sentences with numbers put in, and `detail` holds numbers, booleans and words from the engine's own lists. No prompt, output, error text, label, path, branch or repo name from the run is written there. `project` is the worked repo's origin `owner/name` (else its folder name), written raw for the digest to alias; `ref` (`<run id>:<journal line>`) stays on this machine. `version` is the package version and the short commit of the checkout the engine runs from.
 
 ## Current boundaries
 
@@ -252,6 +274,7 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 | `wait.ts` | `wait`: polls a run's journal and its owner until it ends, then says what it came to. |
 | `continue.ts` | Works out how to go on from a run that ended, from what it left. |
 | `keep.ts` | Keeps a finished run's folder in the data folder, and says where a run's records are read from now. |
+| `signals.ts` | A run's feedback signals: the mapper from journal lines, and the writer of its file under `feedback/`. |
 | `budget.ts` | Claude's windows as last heard, and the calls out on each vendor across all runs. |
 | `brief.ts` | The `brief` command's options, seat map and args, and what a brief came to. |
 | `wave.ts` | The `wave` command: installs the kit, builds the args, and says what to do next. |

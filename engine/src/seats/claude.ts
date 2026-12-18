@@ -8,7 +8,7 @@ import type { ProcResult } from './proc.ts'
 import { claudeLimits } from './room.ts'
 import type { Limits } from './room.ts'
 import { readerRefusal } from './types.ts'
-import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
+import type { Failure, Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
 // What a lean seat leaves out. Measured 11-21-26 on a one-word prompt: the default `claude -p`
 // carried about 32,800 prompt tokens; with these flags and the six tools below it carried about
@@ -51,7 +51,7 @@ export function claudeResult(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 
     return readClaude(ran, req, session)
   } catch (e) {
     const why = `what claude said could not be read: ${e instanceof Error ? e.message : 'unknown'}`
-    return { ok: false, output: null, session, usage: null, costUsd: null, ms: ran.ms, denials: null, started: ran.started, ...(ran.unended ? { unended: true } : {}), denied: [], error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
+    return { ok: false, output: null, session, usage: null, costUsd: null, ms: ran.ms, denials: null, started: ran.started, ...(ran.unended ? { unended: true } : {}), denied: [], failure: 'unread', error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
   }
 }
 
@@ -125,14 +125,14 @@ function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutM
     ...(results.length > 1 ? { results: results.length } : {}),
     denied,
   }
-  const fail = (error: string) => ({ ok: false, output: null, ...base, error })
+  const fail = (error: string, failure: Failure) => ({ ok: false, output: null, ...base, error, failure })
 
-  if (!ran.started) return fail(`claude could not be started: ${ran.stderr.slice(-300)}`)
-  if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine')
-  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s${ran.unended ? `; the engine could not end it: process ${ran.pid} may still be running` : ''}`)
+  if (!ran.started) return fail(`claude could not be started: ${ran.stderr.slice(-300)}`, 'refused-start')
+  if (ran.aborted) return fail(ran.unended ? `the engine could not end it: process ${ran.pid} may still be running` : 'ended by the engine', 'ended')
+  if (ran.timedOut) return fail(`timed out after ${Math.round(req.timeoutMs / 1000)}s${ran.unended ? `; the engine could not end it: process ${ran.pid} may still be running` : ''}`, 'timeout')
   // What the vendor said failed, and its usage limit refused: the call is a wall, held as Codex's is.
   const wall = wallOf(events)
-  const said = (error: string) => ({ ...fail(error), ...(wall ? { wall } : {}) })
+  const said = (error: string) => ({ ...fail(error, 'exit'), ...(wall ? { wall } : {}) })
   if (!result || !main) return said(`claude exited ${ran.code} with no result: ${(ran.stderr || ran.stdout).slice(-300)}`)
   if (main.is_error) return said(typeof main.result === 'string' && main.result ? main.result : 'claude reported an error')
   if (!req.schema) return { ok: true, output: results.map((e) => (typeof e.result === 'string' ? e.result : '')).filter((t) => t !== '').join('\n\n'), ...base }
@@ -141,7 +141,7 @@ function readClaude(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 'timeoutM
     try {
       output = JSON.parse(String(main.result))
     } catch {
-      return fail('the result has no structured output')
+      return fail('the result has no structured output', 'unread')
     }
   }
   return { ok: true, output, ...base }

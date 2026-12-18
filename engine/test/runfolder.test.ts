@@ -484,3 +484,39 @@ test('the data folder: a main checkout, a linked worktree, a bare gitdir, an unr
 test('dataDir() is the folder dataFolder() names for this checkout and the environment', () => {
   assert.equal(dataDir(), dataFolder(ROOT, process.env).dir)
 })
+
+test("clear of a run that died writes run:died into the run's feedback file, once, and only for a run that never ended", () => {
+  const r = repo()
+  const runDir = path.join(r.dir, 'sandbox', 'engine', 'en_dead02')
+  const j = new Journal(runDir)
+  j.write('run_start', { runId: 'en_dead02' })
+  j.write('agent_reserved', { key: 'a', label: 'implementer', seat: 'claude', attempt: 1 })
+  deadLock(r, runDir, 'en_dead02')
+  fs.mkdirSync(runsDir(r.data), { recursive: true })
+  fs.writeFileSync(path.join(runsDir(r.data), 'en_dead02.json'), JSON.stringify({ runId: 'en_dead02', runDir, repo: r.dir, lock: lockFile(r.data, r.dir) }))
+  const clear = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'engine', 'src', 'main.ts'), 'clear', 'en_dead02'], { encoding: 'utf8', env: { ...process.env, CENTIMANUS_DATA: r.data }, timeout: 30_000 })
+  const died = (): Array<Record<string, unknown>> => {
+    const top = path.join(r.data, 'feedback')
+    if (!fs.existsSync(top)) return []
+    return fs.readdirSync(top).flatMap((m) => {
+      const f = path.join(top, m, 'centimanus-engine-en_dead02.jsonl')
+      return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : []
+    })
+  }
+  const first = clear()
+  assert.equal(first.status, 0, first.stderr)
+  assert.deepEqual(died().map((s) => [s.signature, s.run, s.project]), [['run:died', 'en_dead02', path.basename(r.dir)]])
+  assert.equal(clear().status, 0)
+  assert.equal(died().length, 1, 'a second clear adds nothing')
+
+  // A run whose journal has its end did not die: it left its checkout held on purpose.
+  const e = repo()
+  const endedDir = path.join(e.dir, 'sandbox', 'engine', 'en_held01')
+  const k = new Journal(endedDir)
+  k.write('run_start', { runId: 'en_held01' })
+  k.write('run_end', { how: 'broke', error: 'x' })
+  deadLock(e, endedDir, 'en_held01')
+  const held = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'engine', 'src', 'main.ts'), 'clear', 'en_held01'], { encoding: 'utf8', env: { ...process.env, CENTIMANUS_DATA: e.data }, timeout: 30_000 })
+  assert.equal(held.status, 0, held.stderr)
+  assert.ok(!fs.existsSync(path.join(e.data, 'feedback')))
+})

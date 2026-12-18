@@ -37,6 +37,11 @@ export type SeatRequest = {
   onBeat?: (b: Beat) => void
 }
 
+// What kind of failure a call was, from what its process did and never from its words: it could not
+// be started, the engine ended it, it ran past its time, it exited or the vendor said it failed, or
+// what it left could not be read. The feedback signal seat:failed takes its code from here.
+export type Failure = 'refused-start' | 'ended' | 'timeout' | 'exit' | 'unread'
+
 export type SeatResult = {
   ok: boolean
   output: unknown // the structured answer, or the text when there was no schema
@@ -49,6 +54,7 @@ export type SeatResult = {
   // The engine tried to end it and gave up: it, or a command it started, may still be running.
   unended?: boolean
   error?: string
+  failure?: Failure // set when ok is false and the seat knows the kind
   // Claude only: the vendor's usage limit refused the call, so nothing ran (#101). `until`: the reset
   // the refusal named, ms, or null. Codex's refusal is known by its words (seats/room.ts isUsageWall).
   wall?: { until: number | null }

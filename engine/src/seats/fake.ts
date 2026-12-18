@@ -5,13 +5,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Beat } from './heartbeat.ts'
 import type { Limits } from './room.ts'
-import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
+import type { Failure, Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
 export type FakeReply = {
   output?: unknown
   afterMs?: number
   fail?: string // the call fails with this error
   wall?: { until: number | null } // with fail: Claude's usage limit refused it
+  failure?: Failure // with fail: the kind of failure, as a real seat would give it
   unstarted?: boolean // the process could not be started
   denials?: number
   write?: { file: string; text: string } // a file the "agent" writes before it answers
@@ -39,7 +40,7 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       const r = reply(req, calls.length)
       const t0 = Date.now()
       const base = { session: r.session ?? null, costUsd: null, denials: r.denials ?? 0 }
-      if (r.unstarted) return { ok: false, output: null, ...base, usage: null, ms: 0, started: false, error: r.fail ?? 'could not be started' }
+      if (r.unstarted) return { ok: false, output: null, ...base, usage: null, ms: 0, started: false, failure: 'refused-start', error: r.fail ?? 'could not be started' }
       req.onStart?.(nextPid++)
       if (r.session) req.onSession?.(r.session)
       // What a real seat leaves as it goes: its output file exists from the start.
@@ -48,7 +49,7 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       if (r.never) {
         // Only the engine ending the run brings it back, as a real seat's process would be ended.
         return new Promise<SeatResult>((done) => {
-          const end = () => done({ ok: false, output: null, ...base, usage: null, ms: Date.now() - t0, started: true, ...(r.unendable ? { unended: true, error: 'the engine could not end it: process 1 may still be running' } : { error: 'ended by the engine' }) })
+          const end = () => done({ ok: false, output: null, ...base, usage: null, ms: Date.now() - t0, started: true, failure: 'ended', ...(r.unendable ? { unended: true, error: 'the engine could not end it: process 1 may still be running' } : { error: 'ended by the engine' }) })
           if (req.signal?.aborted) end()
           else req.signal?.addEventListener('abort', end, { once: true })
         })
@@ -62,7 +63,7 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       }
       const usage = r.usage === undefined ? { input: 10, cacheWrite: 0, cacheRead: 0, output: 5 } : r.usage
       const ms = Date.now() - t0
-      if (r.fail) return { ok: false, output: null, ...base, usage, ms, started: true, error: r.fail, ...(r.wall ? { wall: r.wall } : {}) }
+      if (r.fail) return { ok: false, output: null, ...base, usage, ms, started: true, error: r.fail, ...(r.failure ? { failure: r.failure } : {}), ...(r.wall ? { wall: r.wall } : {}) }
       fs.appendFileSync(path.join(req.outDir, 'events.jsonl'), `${JSON.stringify({ type: 'result', output: r.output ?? null })}\n`)
       return { ok: true, output: r.output ?? null, ...base, usage, ms, started: true, ...(r.limits ? { limits: r.limits } : {}), ...(r.context ? { context: r.context } : {}), ...(r.results ? { results: r.results } : {}) }
     },
