@@ -46,6 +46,8 @@
 //   HEAD the args name, each seat's program found and signed in, Codex with room. Ctrl-C ends the seats it
 //   started and then the run. Both seat maps the run may settle on are printed first, with each
 //   seat's permissions and the cap.
+//   It exits 0 when the script returned, but 3 when a reader knew the script (the kit's task, wave
+//   and review, or a brief) and it came out stopped or parked.
 //
 //   --hold-max-min: when Codex refuses a call for usage and the seat map names no fallback, the
 //     longest the call waits for Codex's window to reset before it is made again. 330 by default;
@@ -64,6 +66,8 @@
 //   A wave that left a task parked, or whose child threw, goes on as a new wave of the tasks not
 //   done, from the checkout's HEAD, with the carried lines it returned: the parked task is the
 //   controller's to rule on, and nothing is replayed.
+//   It exits as the run it starts would: 0 when it returned, but 3 when a reader knew the script and
+//   it came out stopped or parked (a kit task or wave, or a brief by the brief's own rules).
 //
 // wave
 //   One command for a wave of a plan's tasks in a repo or a worktree of one. The kit is installed
@@ -94,7 +98,13 @@
 //     such a run stops at precondition.
 //   --then: what to do with a brief that came out complete and left a commit, said now so nobody is
 //     asked later. push: its branch is pushed. pr: and a pull request is opened. Never a merge.
-//   It exits 0 when the brief is complete, 3 when a call failed or a commit could not be made.
+//   The seat may stop to ask: the last line of its answer is `STOP: <question>` (the brief workflow
+//     tells it how). The run ends stopped at STOP, its work committed as above, and the question is
+//     said, kept in the run's end and shown in the inbox. continue <run id> --answer "<text>" goes on
+//     in the same checkout: the first call is answered from the journal, and one new call is made with
+//     the brief, what the seat said and the answer.
+//   It exits 0 when the brief is complete, 3 when the seat stopped to ask, a call failed, or a commit
+//   could not be made.
 //
 // room
 //   Each vendor's sign-in, usage windows, paid calls out across every run and whether one more
@@ -223,7 +233,17 @@ type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null;
 type Launched = { code: number; runId: string; end: RunEnd }
 
 async function runCommand(argv: string[]): Promise<number> {
-  return (await launch(parseRun(argv))).code
+  return readerCode(await launch(parseRun(argv)))
+}
+
+// A run that returned exits 0, unless a reader knew its script and read it as not complete (a kit
+// task or wave that stopped or parked, a brief whose seat stopped to ask): then 3, as wave and brief
+// say. A script no reader knows only returned, and exits 0 as before. Seen 12-17 (#39): a continue
+// of a wave that ended with a task parked exited 0.
+function readerCode(got: Launched): number {
+  if (got.code !== 0 || got.end.how !== 'returned') return got.code
+  const p = readPrior(dataDir(), got.runId)
+  return !('refused' in p) && p.outcome && p.outcome.what !== 'complete' ? 3 : 0
 }
 
 async function waveCommand(argv: string[]): Promise<number> {
@@ -257,8 +277,12 @@ async function briefCommand(argv: string[]): Promise<number> {
   const got = await launch(o, undefined, { args: briefArgs(b, b.text), seatMap: briefSeatMap(b, fallback) })
   if (got.end.how !== 'returned') return got.code
   const p = readPrior(dataDir(), got.runId)
-  const outcome = briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, got.end.finish)
-  if (!outcome.complete) return 3
+  const stopped = !('refused' in p) && p.outcome?.what === 'stopped'
+  const outcome = briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, got.end.finish, stopped)
+  if (!outcome.complete) {
+    if (b.then && stopped) say(`the seat stopped to ask, so nothing was pushed; --then is not carried to continue`)
+    return 3
+  }
   if (b.then) {
     if (outcome.pushable) afterWave(b.then, b.repo, say, undefined, 'the brief')
     else say('nothing was committed, so nothing was pushed')
@@ -291,14 +315,14 @@ async function continueCommand(argv: string[]): Promise<number> {
   // committed left work behind. What the run before made is carried in: its calls are answered from
   // the journal and not made again, so a commit it failed is not tried again, and still counts.
   // `--then` is not carried over: it is a go-ahead given at launch, and a continue is a new launch.
-  if (got.code !== 0 || 'refused' in before || !isBriefScript(before.script) || got.end.how !== 'returned') return got.code
+  if (got.code !== 0 || 'refused' in before || !isBriefScript(before.script) || got.end.how !== 'returned') return readerCode(got)
   const p = readPrior(dataDir(), got.runId)
   const carried = before.finish
   const finish: Finish | undefined = carried || got.end.finish
     ? { commits: [...(carried?.commits ?? []), ...(got.end.finish?.commits ?? [])], left: [...(carried?.left ?? []), ...(got.end.finish?.left ?? [])], ...(carried?.moved || got.end.finish?.moved ? { moved: [...(carried?.moved ?? []), ...(got.end.finish?.moved ?? [])] } : {}) }
     : undefined
   for (const line of finishLines(carried, false, before.cwd)) say(`from run ${runId}: ${line}`)
-  return briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, finish).complete ? 0 : 3
+  return briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, finish, !('refused' in p) && p.outcome?.what === 'stopped').complete ? 0 : 3
 }
 
 // Starts the run that goes on from another. `rest`: run's own options, named again.
@@ -324,7 +348,7 @@ async function goOn(runId: string, answers: string[], rest: string[]): Promise<L
 
   const head = git(p.cwd, ['rev-parse', 'HEAD'])
   const given = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
-  const plan = planOf(kitName(path.resolve(p.script)), p, { answers, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
+  const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
   if ('refused' in plan) throw new Error(plan.refused)
   delete o.args
 

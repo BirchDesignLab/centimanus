@@ -89,7 +89,8 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
 
 export type Plan = { args: unknown; replay: boolean; says: string[] }
 
-// The args the next run is given. `name`: which of the kit's scripts the script is, or null.
+// The args the next run is given. `name`: which of the kit's scripts the script is, 'brief' for the
+// engine's own brief workflow, or null.
 // `head`: the checkout's HEAD now. Pure.
 export function planOf(name: string | null, p: Prior, o: { answers: string[]; args?: unknown; head: string | null }): Plan | { refused: string } {
   if (o.args !== undefined) {
@@ -146,5 +147,10 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
     const before = Array.isArray(all[String(task)]) ? (all[String(task)] as unknown[]) : []
     return { args: { ...a, answers: { ...all, [String(task)]: [...before, ...entries] } }, replay: true, says: [`${entries.length} answer(s) added for task ${task} at ${at}`] }
   }
-  return { refused: 'an answer can be added for the kit\'s task and wave scripts only: for any other script write the args and pass --args' }
+  if (name === 'brief') {
+    // One answer is one more call: answers given together go to the seat as one.
+    const before = Array.isArray(a.answers) ? a.answers : []
+    return { args: { ...a, answers: [...before, { at, text: o.answers.join('\n\n') }] }, replay: true, says: [`the answer goes to the seat that stopped at ${at}, with the brief and what it said; its call${before.length ? 's' : ''} before ${before.length ? 'are' : 'is'} answered from the run before`] }
+  }
+  return { refused: 'an answer can be added for the kit\'s task and wave scripts and a brief only: for any other script write the args and pass --args' }
 }

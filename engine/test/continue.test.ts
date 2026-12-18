@@ -176,13 +176,27 @@ test('an answer is refused where the kit would not take it: a fixer round, no st
   const stop = { what: 'stopped', stopPoint: 'implementer', task: 1 }
   assert.match(refusal(planOf('sdd-wave', { ...base, outcome: { what: 'stopped', stopPoint: 'fixer-r1', task: 1 }, args: {} }, { answers: ['x'], head: null })), /ruling with a decision/)
   assert.match(refusal(planOf('sdd-wave', { ...base, how: 'threw', next: null, args: {} }, { answers: ['x'], head: null })), /did not stop at a point/)
-  assert.match(refusal(planOf(null, { ...base, outcome: stop, args: {} }, { answers: ['x'], head: null })), /task and wave scripts only/)
+  assert.match(refusal(planOf(null, { ...base, outcome: stop, args: {} }, { answers: ['x'], head: null })), /task and wave scripts and a brief only/)
   assert.match(refusal(planOf('sdd-wave', { ...base, outcome: stop, args: {} }, { answers: ['x'], args: {}, head: null })), /with --args the answers go in that file/)
   assert.match(refusal(planOf('sdd-wave', { ...base, next: 'nothing', args: {} }, { answers: [], head: null })), /is complete/)
   // A stop with no answer given: the same args would only stop there again, for nothing.
   assert.match(refusal(planOf('sdd-wave', { ...base, outcome: stop, args: {} }, { answers: [], head: null })), /stopped at implementer and waits for an answer/)
   // Unless a call failed in it: that call is made again, so the same args may get past the stop.
   assert.deepEqual(planned(planOf('sdd-wave', { ...base, outcome: stop, args: { wave: 'w' }, failed: 1 }, { answers: [], head: null })), { args: { wave: 'w' }, replay: true, says: ['the same args as the run before'] })
+})
+
+test('an answer to a brief\'s STOP is added to its answers, given together as one, and the run before is replayed', () => {
+  const p: Prior = { ...base, script: '/engine/workflows/brief.js', outcome: { what: 'stopped', stopPoint: 'STOP', problem: 'Recut the map?' }, args: { brief: 'b', writable: true, name: 'n', commit: 'engine' } }
+  const got = planned(planOf('brief', p, { answers: ['yes', 'and publish it'], head: null }))
+  assert.equal(got.replay, true)
+  assert.deepEqual((got.args as { answers: unknown }).answers, [{ at: 'STOP', text: 'yes\n\nand publish it' }])
+  assert.equal((got.args as { brief: unknown }).brief, 'b', 'every other arg is as it was')
+  // A second stop, answered: after the first answer.
+  const again = planned(planOf('brief', { ...p, args: got.args }, { answers: ['no'], head: null }))
+  assert.deepEqual((again.args as { answers: unknown }).answers, [{ at: 'STOP', text: 'yes\n\nand publish it' }, { at: 'STOP', text: 'no' }])
+  // A brief that did not stop takes no answer; one that stopped takes no run with the same args.
+  assert.match(refusal(planOf('brief', { ...p, outcome: null, next: null }, { answers: ['x'], head: null })), /did not stop at a point/)
+  assert.match(refusal(planOf('brief', p, { answers: [], head: null })), /stopped at STOP and waits for an answer/)
 })
 
 test('a wave that left a task parked goes on as a new wave of the tasks not done, from HEAD, with what it carried', () => {

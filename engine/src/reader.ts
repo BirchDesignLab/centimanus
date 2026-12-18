@@ -72,9 +72,31 @@ function review(r: Record<string, unknown>): Reading | null {
 
 const READERS: Record<string, (r: Record<string, unknown>) => Reading | null> = { 'sdd-task': task, 'sdd-wave': wave, 'branch-review': review }
 
+// The stop point a brief's seat stops at: the line it wrote, as it wrote it.
+export const BRIEF_STOP = 'STOP'
+
+// A brief's seat asks by making the last line of its answer `STOP: <question>` (engine/workflows/brief.js
+// tells it so). Markdown around the word is let through (`**STOP:**`, `> STOP:`); a STOP anywhere but
+// the last line that is not blank is not a stop. A brief that returned text with no such line is said
+// only to have returned, as before: its end is judged by its calls and commits (brief.ts).
+export function briefStop(result: unknown): string | null {
+  if (typeof result !== 'string') return null
+  const last = result.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter((l) => l !== '').at(-1)
+  const m = last === undefined ? null : /^[>*_`\s]*STOP[*_`]*:[*_`]*\s*(.*?)[*_`\s]*$/.exec(last)
+  if (!m) return null
+  return m[1] || 'no question was given'
+}
+
+function brief(result: unknown): Reading | null {
+  const question = briefStop(result)
+  if (question === null) return null
+  return { outcome: { what: 'stopped', stopPoint: BRIEF_STOP, problem: question, questions: 0, escalated: 0, parked: 0 }, next: 'answer' }
+}
+
 // `script` is the name in the script's own meta. Null when no reader knows the script, or the
 // result is not a shape its reader knows.
 export function readResult(script: string, result: unknown): Reading | null {
+  if (script === 'brief') return brief(result)
   const reader = READERS[script]
   const r = obj(result)
   if (!reader || !r) return null
