@@ -1,99 +1,76 @@
-# Architecture
+[Centimanus](../README.md) / [Docs](README.md)
 
-Four parts, one machine, no cloud. Each part has one job and a hard line around what it may touch.
+# How a waiting command becomes a row
 
-```mermaid
-flowchart LR
-  subgraph vendors[The vendors' CLIs]
-    CC[Claude Code sessions]
-    CX[Codex exec]
-  end
+A terminal can print “waiting for approval” while explaining a test. A vendor permission event means something different. Centimanus classifies sessions from structured events. It uses the words to explain what to look at.
 
-  subgraph tool[This tool]
-    direction LR
-    EN[engine/<br/>runs work, pays for it]
-    SV[server/<br/>watches, journals, reduces]
-    WB[web/<br/>the page]
-    RC[records/<br/>append-only SQLite]
-    CD[conductor/<br/>reads a build, says what is next]
-  end
-
-  CC -- hook posts, empty 200 back --> SV
-  CX -- rollout files on disk --> SV
-  EN -- starts --> CC
-  EN -- starts --> CX
-  EN -- run id only, empty 200 back --> SV
-  SV -- reads run folders --> EN
-  SV -- JSON --> WB
-  CD -- reads --> RC
-  CD -- reads run folders --> EN
-  CD -- gh --> GH[(GitHub)]
-```
-
-## The parts
-
-| Part | Job | It may | It may not |
-|---|---|---|---|
-| [server](../server/README.md) | Watch every session and run; keep the journal; fold it into state; serve the page | Read hook posts, Codex rollout files, engine run folders | Return a decision to a hook, block, or delay one |
-| [web](../web/README.md) | Show what needs the developer first, everything else one click away | Call the server's API | Hold state of its own beyond the view |
-| [engine](../engine/README.md) | Run a workflow script or a brief over either vendor's CLI, within a cap and a window | Start vendor CLIs, write its run folder, commit for a seat | Write outside the worked checkout; start a paid call without room |
-| [records](../records/README.md) | Keep what people and agents write, versioned, for the whole machine | Append | Update or delete |
-| [conductor](../conductor/README.md) | Read a build's program against GitHub, runs and rulings; print what may start | Import `records/`; start `gh` | Import `engine/` or `server/`; start or pay for anything (until slice 1b) |
-
-## The boundaries, and why
-
-**The server and the engine never import each other.** They meet through files and one address. A run writes its own folder; the engine posts a run id to the server; the server reads the folder. Nothing from a post is journaled or joined to a path, so a bad post cannot point the server anywhere.
-
-**The hook address answers an empty 200, always.** (So does a post with the wrong token, a wrong method or a wrong Host, at once and before its body is read; those are counted in `/api/health`, not refused.) Hooks are installed at user scope, so a slow inbox would slow every session on the machine. The address answers as soon as the body is read, before anything is parsed or journaled, and Claude Code carries on whether or not the inbox is running.
-
-**State comes from the vendor's own events.** Who is waiting, who is working and whose turn ended is read from hook events and Codex's rollout records, never guessed from text. Text is used only to pick which line to show.
-
-**The reducer is pure.** Same journal, same state. A rule change bumps `REDUCER_VERSION`, gets a test, and gets a mutant that must fail it.
-
-**No runtime dependencies** in `server/`, `engine/`, `records/` or `conductor/`. Node 24 runs the TypeScript directly (erasable syntax only), so there is no build step on the back end and nothing to audit but this repository.
-
-## Where things live on disk
-
-| Path | What | Committed |
-|---|---|---|
-| `data/` | The journal, the hook token, `limits.json`, `records.db` | No |
-| A run folder (see [engine](../engine/README.md#files-a-run-leaves)) | A run's journal, its args, what each call cost | No |
-| `web/dist/` | The built page, served by the server | No |
-| `sandbox/` | Raw output of probes and mutants | No |
-| `scripts/probes/` | The probes that captured every shape the reducer relies on | Yes |
-
-## How a moment flows
-
-A Claude Code session stops on a question:
+## From event to inbox
 
 ```mermaid
-sequenceDiagram
-  participant S as Claude Code session
-  participant H as Hook address
-  participant J as Journal
-  participant R as Reducer
-  participant P as Page
-  S->>H: POST Notification (permission_prompt)
-  H-->>S: 200, empty, at once
-  H->>J: append the event
-  J->>R: fold
-  R->>P: row moves to "Needs you"
+flowchart TD
+  A["Claude Code"] -->|HTTP hook| H["Loopback handler"]
+  H -->|accepted events| J[("SQLite journal")]
+  B["Codex exec"] -->|rollout files| C["Lane reader"]
+  C -->|selected facts| J
+  D["Engine"] -->|journal and registration| E["Run reader"]
+  D -.->|run ID hint| E
+  E -->|new lines| J
+  J --> F["Pure reducer"]
+  F --> G["Session state"]
+  G --> V["View with timing and optional metadata"]
+  V -->|JSON| P["Browser"]
 ```
 
-An engine run hits a full window:
+**1. Acknowledge.** The [handler](../server/src/http.ts) sends an empty HTTP 200 after reading a valid hook body, before parsing and journaling it. A wrong token, method or host on either posting address gets the same response before the body is read. An acknowledgement proves neither ingestion nor approval. Compare `staleToken` and `dropped` on [health](../server/README.md#the-api).
+
+**2. Reduce.** The [store](../server/src/store.ts) records events and caches session state. The [reducer](../server/src/reduce.ts) takes the previous state, event and timestamp. A version change triggers replay of the retained journal. The [view](../server/src/view.ts) applies grace periods and optional desktop information when preparing rows.
+
+**3. Refresh.** The server sends a change notice over `/api/stream`. The browser fetches current rows and the selected detail. [Background readers](../server/src/reads.ts) supply transcript and workflow data without making a hook wait for a transcript scan.
+
+Try it with the [demo permission request](tour.md#find-the-decision). The command belongs to the hook payload. The fact that the session needs permission comes from the event.
+
+## What happens when you launch work
 
 ```mermaid
 sequenceDiagram
   participant E as Engine
-  participant W as Room check
-  participant F as Run folder
-  participant S as Server
-  E->>W: may one more paid call start?
-  W-->>E: no: claude.weekly at 91 of 90
-  E->>F: journal the stop, and the command that raises the limit
-  E->>S: POST run id
-  S->>F: read the run
-  Note over S: the row says why it waits, and the knob
+  participant J as Run journal
+  participant V as Vendor CLI
+  participant I as Inbox
+  E->>E: Check launch and claim checkout
+  E->>J: Record launch
+  alt Matching completed call during continuation
+    E->>J: Record replay
+  else New seat attempt with room
+    E->>J: Reserve attempt
+    E->>V: Start seat
+    V-->>E: Result and available usage
+    E->>J: Record outcome
+  end
+  E-->>I: Send run ID
+  I->>J: Read from registered folder
 ```
 
-<!-- TODO: a third flow once messages between sessions exist. -->
+The engine and server share **files and a notification protocol**. Neither imports the other. A post carries an ID. Only a registration in the inbox's own data folder identifies the run directory. Periodic reads can pick up a missed notification. A paid Claude freshness ping can occur during launch, separate from a seat reservation. [Run controls](runs.md) cover the distinction.
+
+## Where the data goes
+
+The default data folder is `data/` in the main Centimanus checkout. Linked worktrees normally share it. `CENTIMANUS_DATA` overrides it. A failed worktree lookup falls back to the current checkout. Confirm the path with `/api/health` or `engine room`.
+
+| Surface | Local evidence | Outside the process |
+| --- | --- | --- |
+| Demo | Recreates `sandbox/demo-data/` at startup. Sample Room is read-only. | Loopback traffic. No vendor model call. |
+| Inbox | `journal.db` can include prompts, paths, commands, replies and user marks. Old events and sessions are pruned at startup on a 30-day policy. | Browser on `127.0.0.1`. Optional hooks add token-bearing URLs to Claude settings. |
+| Standalone Codex | Selected facts from recent exec rollouts. The lane reader omits reasoning, tool output and account IDs. | Reads local files. Room has a separate account check. |
+| Live Room | `limits.json`, last known windows and active calls | Engine subprocess checks sign-ins and can request live Codex usage. Claude freshness can involve a paid call. |
+| Engine | Registrations and locks under the data folder. Journals, arguments, raw streams and diffs under the [worked checkout](../engine/README.md#files-a-run-leaves). | Vendor CLIs use their accounts. Tools, web access and explicitly requested publishing can reach external services. |
+| Records | `records.db` or `CENTIMANUS_RECORDS`. Versions and retired records persist. | Local SQLite. The inbox's retention policy does not apply. |
+| Conductor | Programs, human decisions and run evidence | `gh` reads pull requests. Status and forecast print information without starting the engine. |
+
+Treat the machine and other local processes as part of the trust boundary. Keep the live inbox on loopback. Review recordings and logs before sharing. Ignored files can still contain sensitive material. Never include `data/token` or a full hook URL in a report.
+
+## What makes a step ready?
+
+The [conductor](../conductor/README.md) can import [records](../records/README.md). It reads the engine's files independently and uses `gh` for merge facts. If a fact is unavailable, a dependent step can remain unknown. A human ruling, a human completion and a merged pull request satisfy different dependencies. [Try the release lab](programs.md) to see why.
+
+[Engineering proofs](engineering.md) · [Vendor coverage](roadmap.md#vendor-coverage) · [Glossary](glossary.md)

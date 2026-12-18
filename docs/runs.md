@@ -1,0 +1,81 @@
+[Centimanus](../README.md) / [Guides](README.md)
+
+# Give an agent a job and a stopping point
+
+A brief is one task. A workflow can dispatch many agents. Both use the same journal, checkout ownership and usage checks. The [engine reference](../engine/README.md#commands) lists every flag.
+
+## Check before spending
+
+From the Centimanus root, run
+
+```sh
+npm run engine -- room
+```
+
+This can query accounts and read local usage records. It makes no model call. Check the vendor, source, age, five-hour and weekly windows, outstanding calls and refusal reason. A recorded figure may predate use outside Centimanus.
+
+| Control | What it actually bounds |
+| --- | --- |
+| `--cap 2` | At most two reserved seat attempts for that launch, including a retry. Token counts and charges vary. |
+| Window limit | A known reading above the configured threshold blocks a new call. The default is 90% for both windows. |
+| Reserve | The headroom to allow for the next call and calls already out. Actual consumption can differ. |
+| Claude freshness | A launch with Claude can make a separate paid Haiku call if figures are missing or old. The default age threshold is 60 minutes. `room --refresh` requests a paid ping now. |
+
+**Example.** Codex is at 65% with one call out. A 20-point reserve for each of two calls would bring the total to 105%. The next call waits even though 65 is below 90. Raising the limit won't solve that hold.
+
+`--wait` lets a launch keep its Codex seats if a full window resets within the maximum hold. The first Codex call waits. `--fallback` can instead move Codex work to Claude and change the model, permissions and account used. Check the [current differences](roadmap.md#vendor-coverage).
+
+## Choose what you allow
+
+**The examples below can spend money.** Review the brief, repo, model, effort, permission mode, possible fallback and cap before launching. The CLI prints its configuration and can proceed without another prompt. Use a clean Git checkout on the intended branch. Leave it alone while the engine owns it.
+
+For a first inspection, substitute your own checkout for `../example-app`. In PowerShell, pipe a single request to a Codex read-only seat.
+
+```powershell
+"Trace a failed login from request to response. Cite the files and tests." | npm run engine -- brief - --on codex --repo ../example-app --read-only --cap 1
+```
+
+Codex uses its read-only sandbox. Claude's `--read-only` removes Edit and Write but keeps Bash. A shell can still modify files. Neither mode asks the engine to commit.
+
+For a writable example, read [the sample brief](examples/notes.md) first. This command targets the current checkout. Use a disposable branch because the engine can create a commit.
+
+```sh
+npm run engine -- brief docs/examples/notes.md --on codex --repo . --cap 2
+```
+
+Inspect `git status --short` and `git log -1 --stat`. To get a separate opinion, a second paid brief can ask Claude to check that draft against the commits. The reviewer can see the working tree. This is an ordinary sequential review.
+
+```powershell
+"Check RELEASE-DRAFT.md against the five commits preceding the draft. Cite any mismatch. Leave files alone." | npm run engine -- brief - --on claude --repo . --read-only --cap 1
+```
+
+Add `--web` to a brief only when external research is intended. It enables WebFetch and WebSearch for Claude or live search for Codex. Omit `--then push` and `--then pr` unless you authorize that external action. The engine's post-run options do not restrict every command a writable agent can execute.
+
+## Answer a stop
+
+A brief can end its reply with `STOP: <question>`. The engine records the question, may already have committed work and exits 3. Read the actual reason first. Other failures also use 3.
+
+Copy the printed continuation command. For example, replace `RUN_ID` with the run that asked the question.
+
+```sh
+npm run engine -- continue RUN_ID --answer "Keep the existing draft and report the differences here." --cap 1
+```
+
+This is a **new paid launch**. Matching successful calls replay from the journal. Failed calls need another attempt. Once a call differs, subsequent calls run again. An omitted cap uses the remaining allowance. A new cap grants a new allowance. `--then` does not carry over.
+
+## Change a limit deliberately
+
+The live Room controls and `room --set` write shared settings, including for linked worktrees. A run's seat map overrides them. To change just one workflow, copy its existing seat map, edit the relevant vendor's `weeklyMax`, and inspect the map with `seats` before using the same `--seats` file with `run`. Preserve all routing rules.
+
+For a persistent change, first record the old value **and its source**. These commands illustrate setting a weekly limit and removing the override. If a custom value existed, restore that number instead of `default`.
+
+```sh
+npm run engine -- room --set codex.weekly=85
+npm run engine -- room --set codex.weekly=default
+```
+
+## Recover a checkout
+
+Start with `npm run engine -- clear RUN_ID`. It lists unfinished calls and ends nothing. Inspect the processes, working tree and [run folder](../engine/README.md#files-a-run-leaves) before taking ownership back. Only use `--release` after confirming the run and its agents are gone. A live owner cannot be released.
+
+[Engine reference](../engine/README.md) · [Program lab](programs.md) · [How the safeguards are tested](engineering.md)

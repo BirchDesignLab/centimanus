@@ -1,0 +1,70 @@
+[Centimanus](../README.md) / [Guides](README.md)
+
+# Rehearse a release
+
+A release needs three different kinds of evidence. Somebody chose the scope. Somebody decided who the notes are for. The notes actually merged. Centimanus keeps those facts separate so writing a draft can't accidentally mark a release done.
+
+This lab uses PowerShell from the repository root with Node 24. It writes to new SQLite files under the ignored `sandbox/` directory. It starts no agents.
+
+## Validate the order
+
+Read [release.json](examples/release.json) and [the brief it points to](examples/notes.md). Then check the graph.
+
+```powershell
+npm run conduct -- check docs/examples/release.json
+```
+
+Expect three steps in order, `scope`, `notes` and `publish`. The audience is a ruling, so it doesn't count as a fourth step.
+
+```mermaid
+flowchart TD
+  A["You choose scope"] -->|done:scope| C["Draft release notes"]
+  B["You name the audience"] -->|ruled:audience| C
+  C -->|merged:notes| D["You publish"]
+```
+
+## Record the decisions
+
+Use a fresh database each time. Keep the same terminal for this section.
+
+```powershell
+New-Item -ItemType Directory -Force sandbox | Out-Null
+$db = "sandbox/release-$([guid]::NewGuid()).db"
+npm run conduct -- put docs/examples/release.json --db $db
+npm run conduct -- done release scope --text "Last five commits" --db $db
+npm run conduct -- rule release audience --text "Developers" --db $db
+```
+
+The database now holds the program, a completion and a ruling. The `repo` value is `.`, so stay at the checkout root. These next reads use the GitHub CLI for pull request facts. They can contact GitHub and start no engine work.
+
+```powershell
+npm run conduct -- status release --db $db
+npm run conduct -- dry release --db $db
+```
+
+Look for the reason next to each step. The notes can become eligible once both decisions and the repository facts allow it. Unavailable facts stay unknown. Publishing still requires a merge of `docs/release-notes` into `main`. A forecast is an estimate with sources. **Stop here** to finish the exercise without launching a paid command.
+
+## Let two writers disagree
+
+Two sessions read the same note. One remembers migrations and one remembers rollback. Use a second empty file so the example IDs start at 1.
+
+```powershell
+New-Item -ItemType Directory -Force sandbox | Out-Null
+$lab = "sandbox/split-$([guid]::NewGuid()).db"
+npm run records -- put note review --project lab --db $lab --text "Check the release"
+npm run records -- put note review --project lab --db $lab --over 1 --text "Check migrations"
+npm run records -- put note review --project lab --db $lab --over 1 --text "Check rollback"
+```
+
+The last command deliberately exits **3**. Both edits landed. Read the two heads, then write a version that explicitly covers both.
+
+```powershell
+npm run records -- get note review --project lab --db $lab --id 2
+npm run records -- get note review --project lab --db $lab --id 3
+npm run records -- put note review --project lab --db $lab --over "2,3" --text "Check migrations and rollback"
+npm run records -- history note review --project lab --db $lab
+```
+
+The history should show 2 and 3 over 1, then 4 over 2 and 3. In a real database use the IDs returned by the CLI. For an ongoing log where every entry stands alone, use `add` with a different name.
+
+[Records reference](../records/README.md) · [Program format](../conductor/README.md#the-model) · [Launch controls](runs.md)

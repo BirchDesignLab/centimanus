@@ -1,128 +1,82 @@
+<h1 align="center">
+  <img src="docs/img/inlay.png" width="100%" alt="Centimanus. One mind. A hundred hands.">
+</h1>
+
+<p align="center"><strong>A local inbox and workflow engine for Claude Code and Codex.</strong></p>
+
 <p align="center">
-  <img src="docs/img/banner.svg" alt="One screen for what needs you. Six agent lanes on hairlines; one has stopped on a question and its thread is pulled to now." width="100%">
+  <a href="#try-it">Run the demo</a> ·
+  <a href="docs/tour.md">Take the tour</a> ·
+  <a href="docs/architecture.md">Under the hood</a> ·
+  <a href="docs/roadmap.md">Roadmap</a> ·
+  <a href="docs/README.md">All docs</a>
 </p>
 
-# Centimanus
+**Which agent needs you right now?** Centimanus puts stalled sessions first, shows the decision each one needs and lets you replay the work behind a finished run.
 
-**One screen for what needs you, across every agent session you have running.** It sits over the command-line agents you already use (Claude Code and Codex today), watches them through their own events, runs work on whichever has room, and never spends a cent you did not ask it to.
+## Fourteen sessions. One push you need to catch.
 
----
+[![Demo diagram. The checkout agent wants to push a branch. Its original instruction was to stop before anything leaves the machine.](docs/img/inbox.svg)](docs/tour.md#find-the-decision)
 
-## Why
+You step away. An import fails, a plan comes in for review and an agent asks where to store rate-limit counters. In another terminal, Claude Code is waiting for permission to push a release branch.
 
-Running six agents at once is easy now. Keeping track of them is not. Which one stopped on a question twenty minutes ago? Which finished and is waiting for a look? Which is burning through the weekly window? Is the Codex lane you started by hand still alive?
+**The pending push and your original instruction are in one view.** Check the events behind the request. Make the call in Claude Code. Everything else keeps moving.
 
-The builds are not the hard part. The mental load of watching them is. This tool takes that load:
+## Both tasks finished. What did it take?
 
-- **It watches, from the source.** State comes from the vendors' own hook events and session files, never guessed from output text.
-- **It runs, on any vendor.** "Run this in Codex" works the same as "run this in Claude": same journal, same cap, same row on the page.
-- **It asks before it pays.** Every paid call is capped, reserved before it starts, and held while a usage window is fuller than you allow.
-- **It never gets in the way.** The hook address answers an empty 200 at once. If the tool is down, your sessions carry on as if it were never there.
+[![Diagram of a simulated 24-minute run. Task 4 passes. Task 6 goes through a fix and a second review.](docs/img/run.svg)](docs/tour.md#follow-the-second-review)
 
-## What is here
+In this simulated run, task 4 passed on the first try. Task 6 went back for a fix. **Checking the fix took 22,900 tokens. Writing it took 12,238.** Replay the run to see the review that sent it back.
 
-| Part | What it does | Status |
-|---|---|---|
-| [**The inbox**](server/README.md) | Every Claude Code session and Codex lane on one page, grouped by what it needs from you: a question, a look, or nothing yet | Built |
-| [**The engine**](engine/README.md) | Runs a workflow script or a free-form brief over Claude Code or Codex, with a cap, a window check, a journal, and `continue` | Built |
-| [**The records**](records/README.md) | One append-only store for what people and agents write: plans, rulings, handoffs, findings | Built |
-| [**The conductor**](conductor/README.md) | Reads a build's program against GitHub, runs and rulings, and prints exactly what may start next | Built, read only |
-| **The rest of the page** | A live picture of a workflow's agents, the program as a view, acting from a phone | [Planned](docs/roadmap.md) |
+[The books](docs/tour.md#read-the-books) count cache reads separately. One attempt reported no usage. Centimanus leaves that gap visible.
 
-## How it fits together
+<details>
+<summary><strong>What if you cut the run from ten attempts to nine?</strong></summary>
 
-```mermaid
-flowchart LR
-  CC[Claude Code] -- hooks --> SV[server<br/>journal + reducer]
-  CX[Codex] -- rollout files --> SV
-  EN[engine] -- starts --> CC & CX
-  EN -- run id --> SV
-  SV --> WB[the page]
-  CD[conductor] --> RC[(records)]
-  CD -- gh --> GH[(GitHub)]
-  CD -. reads runs .-> EN
+At 22:24, the fix is in. The next reservation would have paid for Codex to review it. That's the first call the smaller cap would block.
+
+Try the [offline experiment](docs/research.md) with Node 24 from a clone. It uses the demo journal, stops at the first difference and makes no vendor calls.
+
+```sh
+node docs/examples/rehearse.mjs 9
 ```
 
-Four parts, one machine, no cloud, no runtime dependencies. The lines between them are hard: the server and the engine never import each other, the conductor never imports either, and the records are never updated in place. [Architecture](docs/architecture.md) has the why.
+</details>
 
-## Run it
+## Try it
 
-Needs Node 24.
+You'll need **Node.js 24**, npm and Git.
 
-```powershell
-npm install
+```sh
+git clone https://github.com/BirchDesignLab/centimanus.git
+cd centimanus
+npm ci
 npm run build
 npm run demo
 ```
 
-`npm run demo` serves a made-up afternoon on http://127.0.0.1:7718/, so you can see the page with nothing connected. The real inbox is `npm start`, on http://127.0.0.1:7717/.
+The demo uses sample sessions and a recorded workflow. It needs no vendor login, installs no hooks and makes no paid calls. Room shows read-only sample figures.
 
-<!-- SCREENSHOT: docs/img/inbox.png (the demo, night face) -->
+With the demo running, open [the waiting push](http://127.0.0.1:7718/#/checkout), [the 90-second replay](http://127.0.0.1:7718/#/replay) or [the two-task run](http://127.0.0.1:7718/#/en_demowave1). Press **Ctrl+C** to stop. You can also [walk through the evidence on GitHub](docs/tour.md).
 
-### Connect Claude Code
+## Bring your own work
 
-```powershell
-npm run hooks -- install
-```
+| Goal | Start here |
+| --- | --- |
+| Find the sessions waiting on you | [Connect the inbox](docs/start.md). Claude Code sends hooks. Centimanus reads recent `codex exec` rollouts from disk. Interactive Codex sessions aren't included yet. |
+| Give one agent a task | [Run a brief](docs/runs.md). Choose the vendor, permissions and call cap. A writable brief can commit changes. |
+| Pick up a stopped run | [Continue with an answer](docs/runs.md#answer-a-stop). A new run can reuse matching successful calls from the previous journal. |
+| Keep two agents from overwriting each other's decisions | [Try a concurrent edit](docs/programs.md#let-two-writers-disagree). Both versions survive in SQLite. |
+| See which step can start | [Check a program](docs/programs.md). The conductor reads merges, runs and decisions, then prints the next command for you to review. |
 
-That adds one http hook per event to `~/.claude/settings.json`; `status` and `uninstall` do what they say. The hooks post to `127.0.0.1` only, carry a random token, and get an empty 200 back, so they can never allow, refuse or hold anything.
+## What you control
 
-### Connect Codex
+**Observation and execution are separate.** The inbox listens on `127.0.0.1`. Its hook response carries no approval or refusal. The engine starts vendor CLIs on your machine using your logins. A run cap counts reserved attempts. Dollar costs vary, and a Claude freshness check can cost extra.
 
-Nothing to install. A `codex exec` started by hand is read from the rollout files Codex writes under `~/.codex/sessions` (or `CODEX_HOME`): read only, today and the two days before, every 15 seconds. It shows under its repository, marked Codex. `CENTIMANUS_CODEX_DIR=` (empty) turns this off. Interactive Codex sessions and a lane's subagents are not shown yet.
+**A local journal can contain private work.** Prompts, paths, commands and replies can be on disk. The real Room panel checks account status and can change shared limits. [See what gets stored and what goes online](docs/architecture.md#where-the-data-goes) before connecting client work.
 
-## Run work
+**You can check the machinery.** [Windows CI](https://github.com/BirchDesignLab/centimanus/actions/workflows/ci.yml) runs the suite twice with different temp paths. Changes to the rules that classify a session trigger [mutation tests](docs/engineering.md). The back end runs TypeScript directly on Node 24. The interface uses React and Vite.
 
-A run is **paid**: every seat starts a vendor's CLI on this machine's login. It wants a clean tree, holds the checkout until it ends, and stops before its first paid call if anything is wrong.
+[Contribute](CONTRIBUTING.md) · [Issues](https://github.com/BirchDesignLab/centimanus/issues) · [Project board](https://github.com/users/BirchDesignLab/projects/9) · [Research proposals](docs/research.md)
 
-```powershell
-npm run engine -- brief brief.md --on codex --repo C:\git\app --cap 2
-```
-
-```powershell
-npm run engine -- room
-```
-
-`brief` runs one free-form task on either vendor. `room` shows where each vendor's five-hour and weekly windows stand, the limit on each and where it came from, and pays for nothing. Every command, flag and guarantee: [engine/README.md](engine/README.md).
-
-## Built to be checked
-
-This tool spends money and sits in the path of every session on the machine, so it is built to be checked, not trusted.
-
-| | |
-|---|---|
-| **990 tests**, green on Windows CI | Server, engine, records, conductor and the CI scripts themselves |
-| **124 mutants** on the reducer | Each breaks one rule; each must fail a test, or carry a written reason it cannot |
-| **Sensitive paths** | Money, where runs write, the hook address: a change there must change a proof test too |
-| **Zero runtime dependencies** | Node 24 runs the TypeScript directly; nothing to audit but this repository |
-| **Shapes from captures** | Every vendor event the reducer relies on was captured by a committed [probe](scripts/probes/README.md) |
-| **Loopback only** | Listens on `127.0.0.1`; everything it records stays in `data/` on this machine |
-
-The gate, the mutants and the rules in full: [How it is built](docs/engineering.md).
-
-## Develop
-
-```powershell
-npm test
-```
-
-```powershell
-npm run ci
-```
-
-`npm run ci` runs every check CI runs, in the same order, and stops at the first failure. After any change to `server/src/reduce.ts`, run `npm run mutants`. Every change lands by pull request: [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Docs
-
-| | |
-|---|---|
-| [Architecture](docs/architecture.md) | The parts, the lines between them, how a moment flows |
-| [How it is built](docs/engineering.md) | The gate, mutation testing, sensitive paths, paid work |
-| [Where it is going](docs/roadmap.md) | Built, building, planned, open |
-| [Words used here](docs/glossary.md) | One sense each |
-| Each part | [server](server/README.md) · [web](web/README.md) · [engine](engine/README.md) · [records](records/README.md) · [conductor](conductor/README.md) |
-
-## License
-
-<!-- TODO: not chosen yet. Until one is, all rights are reserved. -->
-Not chosen yet.
+**License** · No license has been selected.

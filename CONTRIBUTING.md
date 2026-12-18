@@ -1,12 +1,21 @@
-# Contributing
+# Contributing to Centimanus
 
 Every change lands on `main` by pull request. `main` is protected: no direct pushes, no force pushes, and the CI gate must pass.
+
+## First change
+
+Use Node 24 and `npm ci` from the root. Read the [architecture](docs/architecture.md) before crossing a package boundary. Pick an [issue](https://github.com/BirchDesignLab/centimanus/issues) and work on a branch.
+
+- **Docs and UI** · Run `npm run build` and `npm run demo`. Check the [guided tour](docs/tour.md) against the sample data. Capture only demo content. Keep the demo account-free.
+- **Vendor behavior** · Link the [capture or source](scripts/probes/README.md), add a failing test and show what happens when the data is absent. Never commit live transcripts, hook URLs or credentials.
+- **Paid work** · Get explicit approval for the vendor, model, effort, permissions and cap before any paid call. Include possible fallback and freshness pings. The regular suite uses test doubles.
+- **Pull request** · Follow the [template](.github/pull_request_template.md). Report what ran, what didn't and how to reproduce the change. Include the relevant issue and update it with verification results.
 
 ## The gate
 
 CI runs on Windows with Node 24, one job per check, side by side. The job named `Gate (Windows, Node 24)` waits for them all and is the check the ruleset requires; do not rename it.
 
-- Typecheck: `npm run typecheck`, server, engine and interface. Errors are annotated on their lines.
+- Typecheck: `npm run typecheck`, server, engine, records, conductor and interface. Errors are annotated on their lines.
 - Tests: `npm test`, with a report in the job summary (counts, the slowest ten, each failure with its place).
 - Tests on a short-named TEMP: `npm run test:short-temp`, the suite again with TEMP on an 8.3 name, as the runner has it.
 - Build: `npm run build`, the interface into `web/dist`.
@@ -20,7 +29,7 @@ CI uses `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` a
 
 ## Sensitive paths
 
-`scripts/ci/sensitive.json` lists the areas where review goes deep and every fix is proved by a test that failed first (money, where runs write, the hook address, a run's record, hangs and flakes). Each area has `files` and `proofs`. The house rules check three things: a new file under a watched path is placed in an area or in `notSensitive`; no glob in the file matches nothing; and a pull request that changes a file of an area also changes one of that area's proof tests. If a change needs no proof test, say so in the pull request body, one line per area: `No proof test for S2: <reason>`. Editing the body reruns the check.
+`scripts/ci/sensitive.json` lists the areas where review goes deep and every fix is proved by a test that failed first (money, where runs write, the hook address, a run's record, hangs, flakes and the records store). Each area has `files` and `proofs`. The house rules check three things: a new file under a watched path is placed in an area or in `notSensitive`; no glob in the file matches nothing; and a pull request that changes a file of an area also changes one of that area's proof tests. If a change needs no proof test, say so in the pull request body, one line per area: `No proof test for S2: <reason>`. Editing the body reruns the check.
 
 ## Rules that hold everywhere
 
@@ -33,4 +42,4 @@ CI uses `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` a
 
 ## Issues and the board
 
-Use the issue forms: a bug, a task, or a review finding. The project board tracks every issue by status, area, slice and priority.
+Use the issue forms: a bug, a task, or a review finding. The [project board](https://github.com/users/BirchDesignLab/projects/9) tracks every issue by status, area, slice and priority.

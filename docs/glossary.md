@@ -1,29 +1,47 @@
-# Words used here
+[Centimanus](../README.md) / [Docs](README.md)
 
-The code, the interface and the docs use these words in one sense each.
+# A short glossary
 
-| Word | Means |
-|---|---|
-| **Session** | One agent conversation in a vendor's tool: a Claude Code session, a Codex exec |
-| **Lane** | A session doing one piece of a larger job, often started by hand beside others |
-| **Seat** | A role in a run (builder, reviewer, fixer) bound to a vendor, model, effort and permission mode |
-| **Run** | One start of the engine: a workflow script or a brief, with its own folder and journal |
-| **Brief** | A free-form task in a file, run on one seat of either vendor |
-| **Wave** | Several of a plan's tasks run back to back in one run |
-| **Stop** | A run waiting on the developer: a question, a ruling, a failed check |
-| **Continue** | A new run that goes on from one that stopped; calls the earlier run made are answered from its journal and not paid for |
-| **Cap** | The most paid calls a run may make |
-| **Room** | Whether a vendor's five-hour and weekly windows have space for one more paid call, against their limits |
-| **Limit** | How full a window may get before no paid call starts; 90 percent by default, a setting |
-| **Journal** | An append-only log of events. The inbox has one; every run has its own |
-| **Reducer** | The pure function that folds the inbox's journal into each session's state |
-| **Trail** | A session's events as the page shows them, by kind |
-| **Record** | A versioned entry in the records store: a plan, ruling, handoff, brief, finding, note or ledger line |
-| **Split** | A record two writers wrote over the same version; it stays split until a later write is over both |
-| **Program** | A build's steps and what each needs, kept in the records and read by the conductor |
-| **Ruling** | The developer's word on a finding or a step, kept as a record |
-| **Kit** | The workflow scripts and roles a wave runs, installed into the worked repository |
-| **Probe** | A script that captures what a vendor really sends, so the code relies on a capture, not a guess |
-| **Mutant** | One rule of the reducer broken on purpose, to prove a test notices |
+## At the inbox
 
-<!-- TODO: add words as views and pieces land; keep one sense each. -->
+| Term | Meaning |
+| --- | --- |
+| Session | A conversation or execution in a vendor's tool. The [supported sources](roadmap.md#vendor-coverage) differ by vendor. |
+| Lane | A separate piece of work, often a manually launched `codex exec`. |
+| Need | Why a row asks for attention, such as a permission, question, plan, failure or finished turn. |
+| Sheet | The detail opened by selecting a row. |
+| Trail | The session's events, with filters and access to the journaled payload. |
+| Reducer | The pure function that folds one event into the previous session state. |
+| Journal | An event history. The inbox keeps one in SQLite and each engine run has its own JSONL file. |
+| Books | The attempt-level account of an engine run, including missing reports, cache reads, prices and refusals. |
+| Replay | In the browser, moving through recorded history. In the engine, reusing a recorded result during continuation. |
+
+## At launch
+
+| Term | Meaning |
+| --- | --- |
+| Run | One engine launch with its own ID, folder and journal. |
+| Brief | A free-form task supplied as a file or standard input. |
+| Wave | A set of numbered tasks from a plan, run through the workflow kit. |
+| Kit | Workflow scripts, role definitions and helpers installed in a target repository. |
+| Seat | The vendor, model, effort and permissions assigned to a role. |
+| Attempt | One reservation for a seat. A launch failure and its retry can consume two reservations. |
+| Cap | Maximum reserved seat attempts in a launch. See [exceptions and costs](runs.md#check-before-spending). |
+| Room | Whether the vendor can take another call given usage readings, configured limits, reserves and outstanding calls. |
+| Limit | The highest allowed usage reading for a window. |
+| Reserve | Percentage points held back per call when deciding whether another call fits. |
+| Stop | A run outcome requiring attention. Some stops ask for an answer. |
+| Continue | Start a new run that reuses the matching successful prefix of an earlier run. |
+| Rework | Fixes and follow-up checks after review, as classified by the [run model](../web/src/run/model.ts). |
+
+## Across runs
+
+| Term | Meaning |
+| --- | --- |
+| Record | A stored item identified by project, kind and name. Writes append history. |
+| Head | A version with no successor. |
+| Split | Multiple heads on one versioned record. [Resolve one](programs.md#let-two-writers-disagree) by writing over all current heads. |
+| Program | A build's steps and dependencies. The conductor checks them against current evidence. |
+| Ruling | A recorded human decision that can satisfy a `ruled:` dependency. |
+| Probe | A script that captures vendor behavior to check an assumption. |
+| Mutant | A deliberate change to a reducer rule that a test should detect. |

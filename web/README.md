@@ -1,12 +1,28 @@
-# The interface
+[Centimanus](../README.md) / [Reference](../docs/README.md)
 
-The page the inbox serves: one screen for what needs the developer across every running agent session, and a picture of each workflow run.
+# Reading the inbox
 
-It is a writing desk, not a dashboard. The page opens on what matters: who is stopped and waiting, then whose turn ended. Everything else is one click away and never dumped on the page. A group folds to its heading and count. A session opens to a sheet, and the sheet opens to its trail, and the trail opens to the event as it was kept. The page watches. It does not answer a session on the developer's behalf, and the one thing it changes is a window limit or a reserve, in the room (below).
+Start with **Needs you** for a blocked session. Check **Your move** for a finished turn you haven't read. When a run looks expensive, follow it down to the individual attempts in **The books**.
 
-It is React 19 and Vite, with no state library and no router. The server serves the built files from `web/dist` and the page calls the server's `/api` on the same origin.
+[Walk through the demo](../docs/tour.md) · [Session details](#a-sessions-sheet) · [Run charts](#a-run) · [Room](#the-room) · [Components](#components)
+
+![Illustrated demo. A request to push a branch appears alongside the instruction to stop before publishing.](../docs/img/inbox.svg)
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | Move through the list |
+| `o` | Open in Claude when a desktop link exists |
+| `e` / `s` | Mark seen or snooze |
+| `Esc` | Close the sheet |
+| Arrow keys / Space | Explore a focused run or play and pause a replay |
+
+Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. The live Room panel can change engine settings.
 
 ## Run it
+
+The React 19 interface uses Vite. The inbox serves `web/dist` and the browser calls `/api` on the same origin. Run commands from the repository root after `npm ci`.
 
 ```
 npm run build        # the interface into web/dist, which the server serves
@@ -26,9 +42,7 @@ One screen in two parts. On the left, the list of sessions, in groups. On the ri
 
 ### The masthead
 
-The word Inbox, a tally, and two buttons. The tally says how many sessions need the developer, how many are the developer's move, and how many are working. When none is waiting it says "Nothing needs you." The alerts button cycles off, stops, all: a desktop notification for a stopped agent, and for a finished turn at "all". It never notifies for what was already on the page when it opened, nor while the page is in front. The other button swaps the night and day faces. The tab title carries the unseen count, and the tab icon gains a dot when something is unseen (warm for a stopped agent).
-
-<!-- SCREENSHOT: masthead.png (docs/img/) -->
+The masthead shows a tally, an alert control and a theme switch. The tally says how many sessions need the developer, how many are the developer's move, and how many are working. When none is waiting it says "Nothing needs you." The alerts button cycles off, stops, all: a desktop notification for a stopped agent, and for a finished turn at "all". It never notifies for what was already on the page when it opened, nor while the page is in front. The other button swaps the night and day faces. The tab title carries the unseen count, and the tab icon gains a dot when something is unseen (warm for a stopped agent).
 
 ### The groups
 
@@ -45,13 +59,9 @@ Six groups, in this order. Each folds to its heading and count. The page remembe
 
 A group with no sessions is not drawn. With no sessions at all, the right side says how to connect the hooks. With sessions and nothing open, it says how to read the groups and lists the keys: `j` and `k` to move, `o` to open in Claude, `e` for seen, `s` to snooze, `esc` to close.
 
-<!-- SCREENSHOT: groups.png (docs/img/) -->
-
 ### A row
 
 Two lines and a quiet third. The title and how long it has waited (or run, or been still). Then the project and branch, a state in a few words ("asks permission", "working", "idle", "snoozed until 14:10"), and the session's token count. A Codex lane says so first, with its model and effort. Under that, a headline of what it wants or last said, and the ask when there is one. A permission's headline is set in the monospace face.
-
-<!-- SCREENSHOT: row.png (docs/img/) -->
 
 ### A session's sheet
 
@@ -67,8 +77,6 @@ Opening a row opens its sheet on the right, and the address gains `#/<session id
 - The trail.
 
 A finished turn counts as seen once it has been opened and left. The sheet refreshes whenever the server says something changed.
-
-<!-- SCREENSHOT: sheet.png (docs/img/) -->
 
 ### The trail
 
@@ -86,8 +94,6 @@ A session's events, newest first. Closed it is one line of counts. Open, it star
 
 Each chip shows its count, and a kind with no events is disabled. "50 more" pages back, and "All" loads the rest. A row opens to the event exactly as it was journaled. The path of the session's transcript sits under it.
 
-<!-- SCREENSHOT: trail.png (docs/img/) -->
-
 ### A run
 
 A workflow run is drawn from the run's own files, in two faces of one picture.
@@ -99,15 +105,17 @@ Above the picture sit what needs the developer, a "To look at" list, and a plain
 
 An engine run has its own row. When tasks run in parallel, each task ends with its own workflow or the run. "The books" follows the replay. Each attempt appears when reserved. Its usage, price and refused tool uses appear when the seat reports them. A reported price counts even when usage is missing. Only a reported zero reads as zero.
 
-<!-- SCREENSHOT: run-line.png (docs/img/) -->
-<!-- SCREENSHOT: run-cost.png (docs/img/) -->
-<!-- SCREENSHOT: run-books.png (docs/img/) -->
+![Demo timeline drawn from the engine journal. Task 6 needed a fix and a second review.](../docs/img/run.svg)
+
+[Read the timeline minute by minute](../docs/tour.md#follow-the-second-review). The diagram uses elapsed time. The live chart plots token rates, and the cost view uses token share. Cache reads are listed separately.
 
 ### The room
 
+**Demo** uses fixed examples. The server rejects setting changes. **Live** reads the engine and can update the shared limits file. [Understand a hold](../docs/runs.md#check-before-spending) before editing anything.
+
 At the top of the list, under the "since you looked" strip, a part called Room. Folded (the start), it says in one line where each vendor stands: ready, held, signed out, sign-in needed, or sign-in not known, with a count when a sign-in needs the developer. Open, it has a block for each vendor:
 
-- Its sign-in and the exact step it needs, in the engine's words: "run claude auth login in a terminal", or the message `room` gives when a token is set for the user but not in this process. The page starts no login and runs no vendor command. It never receives or shows a token.
+- Its sign-in and the exact step it needs, in the engine's words: "run claude auth login in a terminal", or the message `room` gives when a token is set for the user but not in this process. The browser starts no login. The server asks the engine to perform account checks. It never receives or shows a token.
 - The five-hour and weekly windows with their figures and reset times, how old the figures are, and how many paid calls are out.
 - Whether one more call may start, and the refusal sentence when not.
 - The four settings, each with its figure and where it came from (the default, set here in `limits.json`, or a run's seat map): a number field with Set, and Default, which takes the setting away. A run's own seat map still wins for that run.
@@ -119,8 +127,6 @@ The figures come from `GET /api/room`, which asks the engine (`room --json`) and
 A strip at the top of the list: what happened while the page was not in front. Closed it is one line, "Since 09:40", then errors, stops and turns ended (or sessions started and ended, when none of those happened), and the count of projects when it is more than one. "show" opens a line to a project, and a project opens to its sessions, eight at first. A session in it opens its sheet. "Clear" says all of it was seen.
 
 It is a record of the time away. It is fetched when the page loads and when it comes back to the front, not on every change. Leaving after five seconds or more in front says it was looked at. A shorter glance does not.
-
-<!-- SCREENSHOT: since.png (docs/img/) -->
 
 ## The look
 
@@ -147,13 +153,13 @@ Birch Design Lab's palette and typefaces, nothing else. The tokens are at the to
 
 Also set on `:root`: `--rail` (the list's width, 440px, full width when narrow).
 
-Typefaces, both from Fontsource and bundled, so the page loads nothing from the network:
+The web build bundles two Fontsource families and uses system fonts for code.
 
 - **Marcellus** for engraved capitals: labels, set at 10.5px with wide spacing.
 - **Spectral** for reading: 400, 400 italic, 500 and 600.
 - A system monospace stack for code, keys and permissions: Cascadia Mono, then Consolas and the like.
 
-The rules:
+Design conventions follow [the stylesheet](src/styles.css).
 
 - Hairlines instead of boxes. A leather rule under the top edge of the masthead.
 - No glass, no glow, no gradients. The only texture is a faint paper tooth, fixed behind the text.
@@ -195,32 +201,3 @@ The rules:
 | `say.ts` | A run in words at a moment: what it needs, what to look at, what is happening, how it landed. |
 | `tables.ts` | What a run cost as tables: by kind of work, by seat, by model. |
 | `books.ts` | An engine run's books in words, a row to an attempt. |
-
-## Not built yet
-
-Planned, not here. Each is a view or a control the page does not have.
-
-### A live picture of a workflow's agents
-
-<!-- TODO: the agents of a running workflow, as they work, beyond the run's line and section -->
-Show who is working on what now, in one glance, for a workflow that has not ended.
-
-### A build's program, from the conductor
-
-<!-- TODO: read the conductor's state; a step per line, what waits on the developer -->
-Show a build's steps, where each stands, what waits on the developer, and the command that may start next.
-
-### Acting on a sign-in from the page
-
-<!-- TODO: only if the developer rules it: the page shows the step a sign-in needs and starts none -->
-The developer ruled on 12-17 that the page shows the fix only: the sign-in step, never a login started from the page and never a token. Limits and reserves are changed from the room. Nothing else is changed from the page yet.
-
-### Messages between sessions
-
-<!-- TODO: a thread beside a session -->
-Show what one session sent to another, and let the developer add a word to it.
-
-### A board as one small view
-
-<!-- TODO: the project board in one place, not a page of its own -->
-Show the board's columns as one small view on the same desk, and leave the rest to GitHub.
