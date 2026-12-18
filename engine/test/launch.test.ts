@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { kitDispatch } from '../src/kit.ts'
-import { MAX_TIMER_MS, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from '../src/launch.ts'
+import { MAX_TIMER_MS, USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from '../src/launch.ts'
 import { realOf } from '../src/paths.ts'
 import { readLimits } from '../src/seats/room.ts'
 import { ruleFor, run } from '../src/runtime.ts'
@@ -386,4 +386,9 @@ test('--wait is taken by run, and by wave and brief through it', () => {
   const base = ['s.js', '--cap', '3']
   assert.equal(parseRun(base).wait, false)
   assert.equal(parseRun([...base, '--wait']).wait, true)
+})
+
+// #111: wait is named in the engine's usage, beside clear.
+test('the usage names wait, with its one option', () => {
+  assert.match(USAGE, /^ {7}npm run engine -- wait <run id> \[--timeout-min <n>\]$/m)
 })

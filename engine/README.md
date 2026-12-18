@@ -117,6 +117,14 @@ npm run engine -- clear --cwd <dir> [--release]
 
 Free. Lists what a run that is no longer running left: the calls its journal says were started and never ended. It ends nothing. `--release` gives the checkout back, on the developer's word only, and never while a process still holds it.
 
+### wait
+
+```
+npm run engine -- wait <run id> [--timeout-min <n>]
+```
+
+Free. Returns when a run ends, and says what it came to as the command that launched it would (#111). It reads the run's journal, and asks the pipe its owner holds whether it still lives; it starts, ends and pays for nothing. Exit codes: 0 the run ended complete; 3 it ended needing the developer (stopped, parked, capped, a failed call, a precondition stop); 4 it died, with no end in its journal and no process holding its checkout, or its folder is gone; 5 it was still running at `--timeout-min`. A session that launched a run in the background waits on it with this instead of polling.
+
 ## How a run goes
 
 [Follow a launch from the engine to the inbox](../docs/architecture.md#what-happens-when-you-launch-work).
@@ -233,6 +241,7 @@ Automatic fallback is directional, from Codex to Claude. The Codex reset wait ha
 | `runtime.ts` | Runs a script: `agent`, `parallel`, `pipeline`, `phase`, `log`, `workflow`. Reserves, calls, journals, caps, ends. |
 | `journal.ts` | The append-only journal, its reader, and the keys that identify a call. |
 | `checkout.ts` | One owner per checkout: the pipe, the lock, the marker, and `clear`. |
+| `wait.ts` | `wait`: polls a run's journal and its owner until it ends, then says what it came to. |
 | `continue.ts` | Works out how to go on from a run that ended, from what it left. |
 | `budget.ts` | Claude's windows as last heard, and the calls out on each vendor across all runs. |
 | `brief.ts` | The `brief` command's options, seat map and args, and what a brief came to. |

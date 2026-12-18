@@ -14,6 +14,7 @@
 //   npm run engine -- room [--json] [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
+//   npm run engine -- wait <run id> [--timeout-min <n>]
 //
 // run
 //   --cap: the most paid attempts the run may make. There is no default: every paid run is asked
@@ -153,6 +154,12 @@
 //   The run is found by its lock under the data folder, or with --cwd by the checkout's own
 //   records: a run whose lock file is gone, or under another data folder, or a record that cannot
 //   be read, for which no run id is needed.
+//
+// wait
+//   Returns when a run ends, and says what it came to as the run's own command would (#111). It reads
+//   the run's journal and asks the pipe its owner holds whether it lives; it starts, ends and pays for
+//   nothing. Exits 0 when the run ended complete, 3 when it ended needing the developer, 4 when it
+//   died (no end, no owner), 5 when it was still running at --timeout-min (wait.ts).
 
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
@@ -187,6 +194,8 @@ import type { Seat } from './seats/types.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT } from './reader.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
+import { endedSays, parseWait, seenOf, waitFor } from './wait.ts'
+import type { Owner } from './wait.ts'
 
 // A run id sorts by when it was made.
 const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('hex')}`
@@ -614,6 +623,31 @@ async function clearCommand(argv: string[]): Promise<number> {
   return 1
 }
 
+// Asks the pipe the run's owner holds whether it is that run. A lock and pipe that cannot be read are
+// taken as alive: a run is never said to have died on a guess.
+export async function ownerOf(data: string, runId: string): Promise<Owner> {
+  const r = await clearReport(data, runId)
+  if (r === null) return 'gone'
+  if ('failed' in r) return 'running'
+  const a = r.owner
+  if (a === null) return 'gone'
+  if (typeof a === 'object') return a.runId === runId ? 'running' : 'gone'
+  return 'running'
+}
+
+async function waitCommand(argv: string[]): Promise<number> {
+  const o = parseWait(argv)
+  const data = dataDir()
+  return waitFor(o, {
+    seen: (id) => seenOf(data, id),
+    owner: (id) => ownerOf(data, id),
+    ended: (id) => endedSays(data, id),
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+    now: () => Date.now(),
+    say,
+  })
+}
+
 // Importing this file (a test does) starts nothing: the commands are run only when it is the program.
 export { briefCommand, continueCommand }
 async function main(): Promise<void> {
@@ -626,6 +660,7 @@ async function main(): Promise<void> {
     else if (command === 'seats') process.exitCode = await seatsCommand(rest)
     else if (command === 'clear') process.exitCode = await clearCommand(rest)
     else if (command === 'room') process.exitCode = await roomCommand(rest)
+    else if (command === 'wait') process.exitCode = await waitCommand(rest)
     else throw new Error(`${USAGE}
        ${BRIEF_USAGE.replace('usage: ', '')}`)
   } catch (e) {
