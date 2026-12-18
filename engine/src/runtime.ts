@@ -10,6 +10,8 @@ import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
 import type { Holding, Lock } from './checkout.ts'
 import { JOURNAL_FILE, Journal, hashOf, keyOf } from './journal.ts'
 import { loadWorkflow } from './load.ts'
+import { Meter, usedLines } from './points.ts'
+import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir } from './paths.ts'
 import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
@@ -18,7 +20,7 @@ import { readResult } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyBrief, reportCommit, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
-import type { Budget, RoomSettings } from './seats/room.ts'
+import type { Budget, Limits, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
 
 // Which seat runs an agent, chosen by the label the script gives it: an exact label first, then
@@ -93,6 +95,9 @@ export type RunSpec = {
 
 // How often a call that may not start yet looks again.
 const LOOK_MS = 20_000
+// A room check takes the vendor's last reading instead of reading again while it is this fresh: the
+// read at a Codex call's end is the one the next call's check would make (#91).
+export const REUSE_MS = 30_000
 // A call that filled this much of its context is said: the task is near too big for one seat.
 const CONTEXT_SAID = 0.8
 
@@ -195,6 +200,7 @@ type State = {
   replay: Map<string, unknown> | null // the run before's results, until the first call that is not among them
   interrupt: (reason: string) => void // the engine ends the run on its own account
   finish: Finish // what a brief's calls came to in the tree; empty for every other run
+  meter: Meter // each vendor's readings of its windows and its calls, for each call's points and the run's totals (#91)
 }
 
 // A call or a child workflow is over as far as the run's count goes.
@@ -276,10 +282,18 @@ export async function run(o: RunSpec): Promise<RunEnd> {
     return { how: 'precondition', reasons }
   }
 
+  // Every reading of a vendor's windows the run takes goes through the meter, the check at the
+  // run's start included: that one is the run's first, when Codex is read live.
+  const meter = new Meter(now)
   let checked: Checked | null = null
   let holding: Holding | null = null
   if (g) {
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) }, g)
+    const seen: Guard = { ...g, codexLimits: () => {
+      const l = g.codexLimits()
+      meter.look('codex', l)
+      return l
+    } }
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) }, seen)
     if (checked.reasons.length) return stop(checked.reasons, checked.top)
     const lock: Lock = { runId: o.runId, repo: checked.top as string, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
@@ -301,7 +315,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] },
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] }, meter,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -476,12 +490,16 @@ export async function run(o: RunSpec): Promise<RunEnd> {
     }
 
     await giveBack()
+    // What each vendor was used for: said, and kept in the run's last line for a reader to quote.
+    const used = st.meter.totals()
+    for (const line of usedLines(used)) o.say(line)
     journal.write('run_end', {
       how: end.how,
       ...('error' in end ? { error: end.error } : {}),
       ...(end.how === 'interrupted' && end.reason ? { reason: end.reason } : {}),
       ...(reading ? { outcome: reading.outcome, next: reading.next } : {}),
       ...(finish ? { finish } : {}),
+      ...(Object.keys(used).length ? { used } : {}),
     })
     return end
   } catch (e) {
@@ -492,8 +510,15 @@ export async function run(o: RunSpec): Promise<RunEnd> {
     st.stop.abort()
     const error = st.error ?? `the engine broke: ${described(e)}`
     await giveBack()
+    let used: Used = {}
     try {
-      if (!journal.closed) journal.write('run_end', { how: 'broke', error })
+      used = st.meter.totals()
+      for (const line of usedLines(used)) o.say(line)
+    } catch {
+      // Not said; the run's end still is.
+    }
+    try {
+      if (!journal.closed) journal.write('run_end', { how: 'broke', error, ...(Object.keys(used).length ? { used } : {}) })
     } catch {
       // Nothing more can be written.
     }
@@ -614,6 +639,22 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     o.say(`${pad}  ${m}`)
   }
 
+  // Codex's windows as the room checks read them, each reading handed to the meter.
+  const seeCodex = (): Limits | null => {
+    const l = o.guard?.codexLimits() ?? null
+    st.meter.look('codex', l)
+    return l
+  }
+  // Codex's windows read live after one of its calls, for the call's points. Nothing when the guard
+  // cannot read them, the read fails, or it is not back within its own timeout; it never throws.
+  const codexAfter = async (): Promise<Limits | null> => {
+    try {
+      return (await o.guard?.codexLive?.()) ?? null
+    } catch {
+      return null
+    }
+  }
+
   const max = o.maxAtOnce ?? MAX_AT_ONCE
   const free = (): void => {
     const next = st.waiting.shift()
@@ -666,6 +707,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     let flew = false
     let kept = false
     let release: (() => void) | null = null // takes away this call's mark as one that is out
+    let flight: Flight | null = null // this attempt, out on its vendor, for the meter
     try {
       // A slot first, so a call that is only waiting its turn has no reservation that "may have run".
       if (st.active < max) st.active += 1
@@ -695,10 +737,12 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // window to reset when that is within the longest wait. Past it, Codex's seats go to the
       // fallback when one is named; else the run is ended, to be gone on from after the reset.
       const data = o.guard?.data
-      for (let said = false; data && isVendor(seat.name); ) {
+      // The first look may take Codex's last reading when it is fresh; a call that waits reads again.
+      for (let said = false, first = true; data && isVendor(seat.name); first = false) {
         const at = (o.guard?.now ?? Date.now)()
         const vendor = seat.name
-        const limits = vendor === 'codex' ? (o.guard?.codexLimits() ?? null) : readClaudeLimits(data)
+        const limits = vendor === 'codex' ? ((first ? st.meter.fresh('codex', REUSE_MS) : null) ?? seeCodex()) : readClaudeLimits(data)
+        if (vendor === 'claude') st.meter.look('claude', limits)
         // The limits are the default, then limits.json (read again before every call, so one the
         // developer changes while a run waits is taken up), then this run's own seat map.
         const f = inForce(readLimits(limitsFile(data))[vendor], st.seatMap[vendor])
@@ -756,6 +800,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       for (let attempt = 1; ; attempt++) {
         // A paid call is written down before it is started; one that cannot be is not started.
         if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir })) return hang()
+        flight = isVendor(seat.name) ? st.meter.begin(seat.name) : null
         try {
           res = await seat.run({
             label,
@@ -786,10 +831,20 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           st.kept += 1
         }
         if (data && res.limits && seat.name === 'claude') keepClaudeLimits(data, res.limits)
+        // A Codex call names no windows of its own: they are read live from the account once it is
+        // back, if it started, as a Claude call's stream gives them. Its points are what its windows
+        // moved since the reading before it.
+        const limits = res.limits ?? (seat.name === 'codex' && res.started && st.ending !== 'broke' ? await codexAfter() : null)
+        let points: Points | null = null
+        if (flight) {
+          points = st.meter.finish(flight, res, limits)
+          flight = null
+        }
         write('agent_end', {
           key, attempt, ok: res.ok, usageKnown: res.usage !== null, usage: res.usage, costUsd: res.costUsd, ms: res.ms, denials: res.denials,
           error: res.error, output: res.ok ? res.output : null,
-          ...(res.limits ? { limits: res.limits } : {}),
+          ...(limits ? { limits } : {}),
+          ...(points ? { points } : {}),
           ...(res.context ? { context: res.context } : {}),
           ...(res.results ? { results: res.results } : {}),
           // Given up on: the call is over for the script, but its process may still be running.
@@ -812,7 +867,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             o.say(`${pad}  ${m}`)
           } else {
             const at = (o.guard?.now ?? Date.now)()
-            const until = wallUntil(res.error, o.guard?.codexLimits() ?? null, at, o.holdSpareMs)
+            const until = wallUntil(res.error, seeCodex(), at, o.holdSpareMs)
             if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) break
             m = `Codex refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
             write('log', { trail: here, message: m })
@@ -895,6 +950,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // A failed agent returns nothing; the script decides what that means.
       return res.ok ? res.output : null
     } finally {
+      if (flight) st.meter.leave(flight)
       release?.()
       if (flew) st.flying -= 1
       if (slot && !kept) free()

@@ -173,3 +173,27 @@ test('an unknown total leaves no area on either face, even after a partial Claud
   assert.deepEqual(lineMarks(m, box, null).ridges.find((r) => r.agentId === 'i.1')!.top, [])
   assert.ok(!sectionMarks(m, box, null).plots.some((p) => p.agentId === 'i.1'))
 })
+
+test("the books in words: each call's window points, and each vendor's totals with the run's own figure", () => {
+  const lines = waveRun(true).map((l) => {
+    if (l.type === 'agent_end' && l.key === 'i') return { ...l, points: { fiveHour: 1.5, weekly: 0.2, overlapped: 0 } }
+    if (l.type === 'agent_end' && l.key === 'r') return { ...l, points: { fiveHour: 4, weekly: null, overlapped: 2 } }
+    if (l.type === 'run_end') return { ...l, used: { codex: { calls: 1, readings: 3, fiveHour: 7, weekly: 1, reset: { fiveHour: false, weekly: false } } } }
+    return l
+  })
+  const said = sayBooks(engineBooks(journalOf(lines)))
+  assert.deepEqual(said.rows.map((r) => r.points), ['', '', '1.5 five-hour, 0.2 weekly', '4 five-hour, reset weekly; shared with two other calls at once', '', ''])
+  assert.deepEqual(
+    said.vendors.map((v) => [v.vendor, v.attempts, v.fresh, v.cacheRead, v.output, v.fiveHour, v.weekly]),
+    [
+      ['claude', '4', said.vendors[0]!.fresh, said.vendors[0]!.cacheRead, said.vendors[0]!.output, 'about 1.5', 'about 0.2'],
+      ['codex', '2', said.vendors[1]!.fresh, said.vendors[1]!.cacheRead, said.vendors[1]!.output, '7', '1'],
+    ],
+  )
+  assert.match(said.pointsNote, /^Points are what a vendor's usage windows moved/)
+  // A journal from before: no points anywhere, and no note.
+  const old = sayBooks(engineBooks(journalOf(waveRun(true))))
+  assert.ok(old.rows.every((r) => r.points === ''))
+  assert.deepEqual(old.vendors.map((v) => [v.fiveHour, v.weekly]), [['not known', 'not known'], ['not known', 'not known']])
+  assert.equal(old.pointsNote, '')
+})

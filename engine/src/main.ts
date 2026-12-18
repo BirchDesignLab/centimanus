@@ -170,7 +170,7 @@ import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
-import { codexLimitsNow } from './seats/codexlive.ts'
+import { codexLimitsNow, readCodexLiveAsync } from './seats/codexlive.ts'
 import { pingClaude, pingLine } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
 import { figuresText, inForce, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
@@ -184,7 +184,7 @@ const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('
 
 // What a test puts in place of the machine: the seats (fakes), where a program is found, Codex's
 // windows, where a brief is read from, and where what is said goes. Empty when the engine is run.
-export const seams: { ping?: () => Promise<Ping>; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
+export const seams: { ping?: () => Promise<Ping>; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; codexLive?: () => Promise<Limits | null>; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
 const say = (line: string) => (seams.say ?? console.log)(line)
 const err = (line: string) => (seams.err ?? console.error)(line)
 
@@ -418,7 +418,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
-      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, ...(pingNow() ? { ping: pingNow() as () => Promise<Ping> } : {}), codexLimits: codexNow, post: lookNow(dataDir()) ?? undefined },
+      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, ...(pingNow() ? { ping: pingNow() as () => Promise<Ping> } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
     })
   } finally {
     strays.done()
@@ -452,6 +452,19 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
 
 // Codex's figures as every check reads them: live first (codexlive.ts), unless a test put its own in place.
 const codexNow = (): Limits | null => (seams.codexLimits ? seams.codexLimits() : codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')))
+
+// The live read after each Codex call (#91): the real one, unless a test put its own in place; a
+// test's seats never start Codex. A Codex that cannot be found reads nothing.
+const codexAfterNow = (): (() => Promise<Limits | null>) | undefined =>
+  seams.codexLive ?? (seams.seats ? undefined : async () => {
+    let bin: string
+    try {
+      bin = which('codex')
+    } catch {
+      return null
+    }
+    return readCodexLiveAsync(bin)
+  })
 
 // The ping a launch and `room --refresh` make: the real one, unless a test put seats or a ping of
 // its own in place; a test's seats never make a paid call.

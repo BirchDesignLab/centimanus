@@ -351,3 +351,48 @@ test("an attempt's task is the nearest one at or above its trail, by whole steps
   assert.deepEqual(run.agents.map((a) => [a.label, a.task]), want)
   assert.equal(agentOf(run, 'below').group, 'wave/task#1', 'and the group is the trail that ran the task')
 })
+
+// ---------- window points (#91) ----------
+// The wave with each call's points on its end, and what the run's end said each vendor used.
+const USED = {
+  claude: { calls: 3, usageUnknown: 1, input: 9, cacheWrite: 9373, cacheRead: 8644, output: 717, readings: 3, fiveHour: 1.5, weekly: 0.2, reset: { fiveHour: false, weekly: false } },
+  codex: { calls: 1, usageUnknown: 0, input: 17370, cacheWrite: 0, cacheRead: 16896, output: 144, readings: 3, fiveHour: 7, weekly: 1, reset: { fiveHour: true, weekly: false } },
+}
+const measured = () => waveRun(true).map((l) => {
+  if (l.type === 'agent_end' && l.key === 'i') return { ...l, points: { fiveHour: 1.5, weekly: 0.2, overlapped: 0 } }
+  if (l.type === 'agent_end' && l.key === 'r') return { ...l, limits: { at: s(71), source: 'live', windows: [] }, points: { fiveHour: 4, weekly: null, overlapped: 1 } }
+  if (l.type === 'run_end') return { ...l, used: USED }
+  return l
+})
+
+test("the books carry each call's points and each vendor's totals, with the run's own figure from its end", () => {
+  const books = engineBooks(journalOf(measured()))
+  assert.deepEqual(books.lines.map((l) => l.points), [null, null, { fiveHour: 1.5, weekly: 0.2, overlapped: 0 }, { fiveHour: 4, weekly: null, overlapped: 1 }, null, null])
+  assert.deepEqual(books.vendors, [
+    { vendor: 'claude', attempts: 4, known: 2, input: 9, cacheWrite: 9373, cacheRead: 8644, output: 717, fiveHour: 1.5, weekly: 0.2, approximate: true, run: { fiveHour: 1.5, weekly: 0.2, readings: 3, reset: false } },
+    { vendor: 'codex', attempts: 2, known: 1, input: 17370, cacheWrite: 0, cacheRead: 16896, output: 144, fiveHour: 4, weekly: null, approximate: true, run: { fiveHour: 7, weekly: 1, readings: 3, reset: true } },
+  ])
+  assert.equal(books.usedAt, s(95))
+})
+
+test('a journal from before, with no points and no totals at its end, still has its books: every vendor added up, no points', () => {
+  const books = engineBooks(journalOf(waveRun(true)))
+  assert.ok(books.lines.every((l) => l.points === null))
+  assert.deepEqual(books.vendors.map((v) => [v.vendor, v.attempts, v.fiveHour, v.weekly, v.run]), [['claude', 4, null, null, null], ['codex', 2, null, null, null]])
+  assert.equal(books.usedAt, null)
+  // Points that are not points are nothing known.
+  const odd = waveRun(true).map((l) => (l.type === 'agent_end' ? { ...l, points: { fiveHour: 'x' } } : l.type === 'run_end' ? { ...l, used: 'x' } : l))
+  assert.ok(engineBooks(journalOf(odd)).lines.every((l) => l.points === null))
+})
+
+test("a cut before the run's end has the calls' points and not the run's own figure; at its end, both", () => {
+  const lines = measured()
+  const input = asStoodAt(lines, s(200), null)
+  const run = { ...buildEngineRun(input), books: engineBooks(input.journal, null) }
+  for (const n of [44, 71, 94, 95, 200]) {
+    const then = asStoodAt(lines, s(n), null)
+    assert.deepEqual(cutRun(run, s(n)).books, engineBooks(then.journal, then.goneAt), 'at ' + n)
+  }
+  assert.equal(cutRun(run, s(94)).books?.vendors.find((v) => v.vendor === 'codex')?.run, null)
+  assert.deepEqual(cutRun(run, s(95)).books?.vendors.find((v) => v.vendor === 'codex')?.run, { fiveHour: 7, weekly: 1, readings: 3, reset: true })
+})

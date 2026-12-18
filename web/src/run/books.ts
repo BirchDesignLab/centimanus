@@ -1,7 +1,7 @@
 // An engine run's books in words, one row to an attempt. Pure. Usage the vendor did not report is
 // "not reported", never zero; a price is the vendor's own figure, or "not reported" where it gives none.
 
-import type { BookLine, Books } from '../../../server/src/types.ts'
+import type { BookLine, BookPoints, Books, VendorBooks } from '../../../server/src/types.ts'
 import { duration, spell, tokenCount } from '../words.ts'
 
 export interface BookRow {
@@ -16,6 +16,21 @@ export interface BookRow {
   cacheRead: string
   price: string
   refused: string
+  // What the call moved its vendor's windows, when its end says.
+  points: string
+}
+
+// One vendor's attempts added up.
+export interface VendorRow {
+  key: string
+  vendor: string
+  attempts: string
+  fresh: string
+  cacheWrite: string
+  cacheRead: string
+  output: string
+  fiveHour: string
+  weekly: string
 }
 
 export interface BooksSaid {
@@ -24,6 +39,9 @@ export interface BooksSaid {
   // Totals: tokens, cache reads apart, the price and what it leaves out.
   totals: string
   rows: BookRow[]
+  vendors: VendorRow[]
+  // How the vendors' points were come to; empty when no vendor has any.
+  pointsNote: string
 }
 
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many)
@@ -37,6 +55,44 @@ const STATE: Record<BookLine['state'], string> = {
   'not started': 'never started',
   'may have run': 'may have run',
   running: 'running',
+}
+
+const pointCount = (v: number | null): string => (v === null ? 'reset' : String(v))
+
+// A call's points: each window, and how many calls shared them.
+export function sayPoints(p: BookPoints | null): string {
+  if (!p) return ''
+  const both = `${pointCount(p.fiveHour)} five-hour, ${pointCount(p.weekly)} weekly`
+  return p.overlapped > 0 ? `${both}; shared with ${spell(p.overlapped)} ${plural(p.overlapped, 'other call', 'other calls')} at once` : both
+}
+
+// One window of a vendor's: the run's own figure from its end, else the calls' points added up.
+function vendorWindow(v: VendorBooks, w: 'fiveHour' | 'weekly'): string {
+  if (v.run && v.run.readings >= 2) {
+    const n = v.run[w]
+    return n === null ? 'not known' : v.run.reset ? `about ${n}` : String(n)
+  }
+  const n = v[w]
+  return n === null ? 'not known' : v.approximate ? `about ${n}` : String(n)
+}
+
+export function sayVendors(vendors: VendorBooks[]): { rows: VendorRow[]; note: string } {
+  const rows = vendors.map((v): VendorRow => ({
+    key: v.vendor,
+    vendor: v.vendor,
+    attempts: String(v.attempts),
+    fresh: v.known ? tokenCount(v.input) : 'not reported',
+    cacheWrite: v.known ? tokenCount(v.cacheWrite) : '',
+    cacheRead: v.known ? tokenCount(v.cacheRead) : '',
+    output: v.known ? tokenCount(v.output) : '',
+    fiveHour: vendorWindow(v, 'fiveHour'),
+    weekly: vendorWindow(v, 'weekly'),
+  }))
+  const any = vendors.some((v) => v.fiveHour !== null || v.weekly !== null || (v.run !== null && v.run.readings >= 2))
+  const note = any
+    ? `Points are what a vendor's usage windows moved: from the run's first reading to its last once the run's end says it, until then each call's added up. "About" where calls shared a window at once or it reset between readings.`
+    : ''
+  return { rows, note }
 }
 
 export function sayBooks(b: Books): BooksSaid {
@@ -53,6 +109,7 @@ export function sayBooks(b: Books): BooksSaid {
       cacheRead: u ? tokenCount(u.cacheRead) : '',
       price: l.costUsd !== null ? usd(l.costUsd) : u ? 'not reported' : '',
       refused: l.denials !== null && l.denials > 0 ? spell(l.denials) : '',
+      points: sayPoints(l.points ?? null),
     }
   })
   const n = b.attempts
@@ -62,5 +119,6 @@ export function sayBooks(b: Books): BooksSaid {
   const refused = b.denials ? ` ${cap(spell(b.denials))} ${plural(b.denials, 'tool use was', 'tool uses were')} refused.` : ''
   const usage = b.known ? `${tokenCount(b.tokens)}, and ${tokenCount(b.cacheRead)} of cache reads apart.` : 'No usage reported.'
   const totals = usage + (b.known || b.costUsd !== null ? ` ${cap(price)}${left}.` : '') + refused
-  return { head, totals, rows }
+  const vendors = sayVendors(Array.isArray(b.vendors) ? b.vendors : [])
+  return { head, totals, rows, vendors: vendors.rows, pointsNote: vendors.note }
 }
