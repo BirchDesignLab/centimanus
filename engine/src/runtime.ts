@@ -259,10 +259,20 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   })()
   const now = g?.now ?? Date.now
 
-  const stop = (reasons: string[]): RunEnd => {
+  // A launch the checks refused is made known to the inbox, with no lock (decisions d7 and d17, RC-2):
+  // its row is under "Needs you" with the reasons. Seen 12-17: launches Codex's room refused were
+  // never seen there. A registration that cannot be written is said; the refusal stands either way.
+  const stop = (reasons: string[], top: string | null = null): RunEnd => {
     journal.write('preflight_failed', { reasons })
     journal.write('run_end', { how: 'precondition' })
     for (const r of reasons) o.say(`stopped at precondition: ${r}`)
+    if (g) {
+      try {
+        register(g.data, o.runId, o.runDir, top ?? o.cwd, null)
+      } catch (e) {
+        o.say(`the refused launch could not be made known to the inbox: ${message(e)}`)
+      }
+    }
     return { how: 'precondition', reasons }
   }
 
@@ -270,7 +280,7 @@ export async function run(o: RunSpec): Promise<RunEnd> {
   let holding: Holding | null = null
   if (g) {
     checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) }, g)
-    if (checked.reasons.length) return stop(checked.reasons)
+    if (checked.reasons.length) return stop(checked.reasons, checked.top)
     const lock: Lock = { runId: o.runId, repo: checked.top as string, runDir: o.runDir, pid: process.pid, startedAt: new Date(now() - process.uptime() * 1000).toISOString(), touchedAt: new Date(now()).toISOString() }
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
     const got = await take(g.data, lock)
@@ -766,7 +776,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           })
         } catch (e) {
           // A seat that breaks is a failed call. The engine does not throw into the script.
-          res = { ok: false, output: null, session: null, usage: null, costUsd: null, ms: 0, denials: 0, started: true, error: `the seat broke: ${message(e)}` }
+          res = { ok: false, output: null, session: null, usage: null, costUsd: null, ms: 0, denials: null, started: true, error: `the seat broke: ${message(e)}` }
         }
         if (res.unended && !kept) {
           // Given up on: it may still be working, so it keeps its slot. Counted before anything
