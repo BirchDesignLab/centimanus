@@ -7,7 +7,7 @@ import { briefArgs, briefOutcome, finishLines } from '../src/brief.ts'
 import { ROOT } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, readOnlyBrief } from '../src/seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, commitModeOf, headOf, readOnlyBrief, webBrief } from '../src/seatcommit.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Seat, SeatRequest, SeatResult } from '../src/seats/types.ts'
 import { fixture, tmp } from './helpers.ts'
@@ -450,4 +450,14 @@ test('the engine modes are the brief script alone: another script naming commit 
     assert.equal(sh(w.main, 'status', '--porcelain'), '?? built.txt', `${at}: left as it is`)
     assert.ok(seat.writables.length > 0 && seat.writables.every((x) => x), `${at}: writable`)
   }
+})
+
+test('web is the brief script\'s alone, and only when its args say true', () => {
+  assert.equal(webBrief({ brief: 'x', writable: true, commit: 'engine', web: true }, true), true)
+  assert.equal(webBrief({ brief: 'x', writable: false, commit: 'none', web: true }, true), true, 'a read-only brief may read the web')
+  assert.equal(webBrief({ brief: 'x', writable: true, commit: 'engine' }, true), false)
+  assert.equal(webBrief({ web: 'yes' }, true), false, 'only true, not a truthy word')
+  assert.equal(webBrief({ web: true }, false), false, 'a kit script that names it is not given the web')
+  assert.equal(webBrief(null, true), false)
+  assert.equal(webBrief('web', true), false)
 })

@@ -178,9 +178,17 @@ test('the Codex seat never asks for approval, writable or read-only: the sandbox
   }
 })
 
+test('the Codex seat searches the web live only when the call may read the web, and never by the developer\'s own config otherwise', () => {
+  const search = (a: string[]): string[] => a.flatMap((v, i) => (v === '-c' && String(a[i + 1]).startsWith('web_search=') ? [a[i + 1] as string] : []))
+  assert.deepEqual(search(codexArgs(req({ writable: true }), 'C:/out/last.json', null)), ['web_search="disabled"'])
+  assert.deepEqual(search(codexArgs(req({ writable: true, web: false }), 'C:/out/last.json', null)), ['web_search="disabled"'])
+  assert.deepEqual(search(codexArgs(req({ writable: true, web: true }), 'C:/out/last.json', null)), ['web_search="live"'])
+  assert.deepEqual(search(codexArgs(req({ writable: false, web: true }), 'C:/out/last.json', null)), ['web_search="live"'], 'a read-only seat may read the web')
+})
+
 test('the Codex seat: its arguments, and input counted net of the cached part', () => {
   const a = codexArgs(req({ model: 'gpt-x', effort: 'max', writable: false, extraDirs: ['C:/w'] }), 'C:/out/last.json', 'C:/out/schema.json')
-  assert.deepEqual(a, ['exec', '-m', 'gpt-x', '-c', 'model_reasoning_effort="xhigh"', '-c', 'approval_policy="never"', '--sandbox', 'read-only', '-C', 'C:/repo', '--color', 'never', '--skip-git-repo-check', '--add-dir', 'C:/w', '--json', '--output-schema', 'C:/out/schema.json', '-o', 'C:/out/last.json', '-'])
+  assert.deepEqual(a, ['exec', '-m', 'gpt-x', '-c', 'model_reasoning_effort="xhigh"', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"', '--sandbox', 'read-only', '-C', 'C:/repo', '--color', 'never', '--skip-git-repo-check', '--add-dir', 'C:/w', '--json', '--output-schema', 'C:/out/schema.json', '-o', 'C:/out/last.json', '-'])
   const out = jsonl({ type: 'thread.started', thread_id: 't-1' }, { type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 } })
   const r = codexResult(ran(out), '{"ok":true,"note":null}', req({ schema: { type: 'object', properties: { ok: {}, note: {} }, required: ['ok'] } }))
   assert.equal(r.ok, true)

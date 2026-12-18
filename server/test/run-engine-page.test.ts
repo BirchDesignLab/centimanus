@@ -174,6 +174,15 @@ test('an unknown total leaves no area on either face, even after a partial Claud
   assert.ok(!sectionMarks(m, box, null).plots.some((p) => p.agentId === 'i.1'))
 })
 
+test('a seat that could read the web says so in the books; one that could not, and an old journal, say nothing', () => {
+  const lines = waveRun(true).map((l) => (l.type === 'agent_reserved' && l.key === 'i' ? { ...l, web: true } : l))
+  const books = engineBooks(journalOf(lines))
+  assert.equal(books.lines.filter((b) => b.web === true).length, 1)
+  assert.equal(books.lines.find((b) => b.web)?.label, 'implementer')
+  assert.equal(sayBooks(books).rows.filter((r) => r.ran.endsWith(', with the web')).length, 1)
+  assert.equal(sayBooks(engineBooks(journalOf(waveRun(true)))).rows.some((r) => r.ran.includes('web')), false)
+})
+
 test("the books in words: each call's window points, and each vendor's totals with the run's own figure", () => {
   const lines = waveRun(true).map((l) => {
     if (l.type === 'agent_end' && l.key === 'i') return { ...l, points: { fiveHour: 1.5, weekly: 0.2, overlapped: 0 } }

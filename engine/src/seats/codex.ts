@@ -14,6 +14,9 @@ export function codexArgs(req: SeatRequest, last: string, schemaFile: string | n
   // "on-request", codex exec has nobody to ask and rejects every approval request without a
   // word, so the call fails in a way nobody sees. The sandbox below is what limits the seat.
   args.push('-c', 'approval_policy="never"')
+  // Codex's own web search, pinned both ways: ~/.codex/config.toml may turn it on for every call
+  // (`web_search = "live"`), so a call that may not read the web says so. Live only for a brief's `--web`.
+  args.push('-c', `web_search="${req.web ? 'live' : 'disabled'}"`)
   args.push('--sandbox', req.writable ? 'workspace-write' : 'read-only', '-C', req.cwd, '--color', 'never', '--skip-git-repo-check')
   for (const d of req.extraDirs) args.push('--add-dir', d)
   args.push('--json')

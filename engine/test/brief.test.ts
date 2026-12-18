@@ -32,7 +32,7 @@ test('a Claude brief takes its model and effort from the tiers file, and the res
   assert.equal(o.repo, path.resolve('r'))
   assert.equal(o.cap, 5)
   assert.deepEqual([o.model, o.effort], [CLAUDE_BUILD.model, CLAUDE_BRIEF_EFFORT])
-  assert.deepEqual([o.readOnly, o.then, o.rest], [false, null, []])
+  assert.deepEqual([o.readOnly, o.web, o.then, o.rest], [false, false, null, []])
 })
 
 test('a Codex brief takes the Codex model and effort, and either is replaced by its flag', () => {
@@ -90,6 +90,15 @@ test('a brief is refused for what it cannot be given, each with its own message'
   refused([...base, '--args', 'x'], /--args is not taken/)
   refused([...base, '--seats', 'x'], /--seats is not taken/)
   refused([...base, 'other.md'], /unexpected argument other.md/)
+})
+
+test('--web is read for a brief on either vendor, and lands in the args only when named', () => {
+  const o = parseBrief([...base, '--web'], io())
+  assert.equal(o.web, true)
+  assert.deepEqual(o.rest, [], '--web is the brief\'s own, not passed on to run')
+  assert.deepEqual(briefArgs(o, TEXT), { brief: TEXT, writable: true, name: 'Fix the parser', commit: 'engine', web: true })
+  assert.deepEqual(briefArgs(parseBrief([...base, '--web', '--read-only'], io()), TEXT), { brief: TEXT, writable: false, name: 'Fix the parser', commit: 'none', web: true }, 'a read-only brief may read the web')
+  assert.equal(parseBrief(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '3', '--web'], io()).web, true)
 })
 
 // ---------- what it builds ----------

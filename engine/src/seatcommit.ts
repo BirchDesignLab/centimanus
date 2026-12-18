@@ -51,6 +51,12 @@ export function readOnlyBrief(args: unknown, brief: boolean): boolean {
   return brief && commitModeOf(args, brief) === 'none' && (args as Record<string, unknown>).writable === false
 }
 
+// The brief script's seat may read the web (`--web`): WebFetch and WebSearch are added to a Claude
+// seat's tools, and a Codex seat's web search is live. Any other script that names it is run as the kit's default, without.
+export function webBrief(args: unknown, brief: boolean): boolean {
+  return brief && args !== null && typeof args === 'object' && (args as Record<string, unknown>).web === true
+}
+
 // Does the engine commit for this call? In `engine` mode (the brief script only) for any build seat;
 // in the kit's default mode only for a Codex seat in a linked worktree (`seatCommits`, set by main.ts).
 export function engineCommits(o: { seatCommits: boolean; vendor: string; label: string; args: unknown; brief: boolean }): boolean {

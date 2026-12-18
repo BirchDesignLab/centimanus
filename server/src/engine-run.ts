@@ -302,6 +302,7 @@ export function engineBooks(journal: string | EngineRecord, goneAt: number | nul
       vendor: word(r.seat) ?? 'unknown',
       model: word(r.model),
       effort: word(r.effort),
+      ...(r.web === true ? { web: true as const } : {}),
       attempt: num(r.attempt) ?? 1,
       task: taskOf(r.trail, p.tasks).task,
       state,
