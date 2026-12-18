@@ -1,6 +1,7 @@
 // The run folder: whose it is, who may write in it, and what a launch refused for it leaves.
 
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -11,7 +12,8 @@ import { clearReport, journalSays, lockFile } from '../src/checkout.ts'
 import type { ClearReport } from '../src/checkout.ts'
 import { JOURNAL_FILE, Journal, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
-import { ROOT, dataDir, dataFolder, locksDir, runsDir } from '../src/paths.ts'
+import { KEPT_FILE, keepLimits, keepOps, keepRun, runFolderNow } from '../src/keep.ts'
+import { ROOT, dataDir, dataFolder, keptDir, locksDir, runsDir } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { RunEnd, RunSpec } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
@@ -265,6 +267,161 @@ test('a launch refused for its folder writes nothing there, and is recorded unde
   }
   const linesAdded = fs.readFileSync(path.join(r.dir, '.git', 'info', 'exclude'), 'utf8').split(/\r?\n/)
   assert.equal(linesAdded.filter((line) => line === '/runs/x/').length, 1)
+})
+
+// ---------- a finished run's folder, kept in the data folder (#120) ----------
+// Every file under a folder, as paths relative to it with forward slashes, sorted.
+function filesUnder(dir: string): string[] {
+  const out: string[] = []
+  const walk = (d: string, rel: string): void => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) walk(path.join(d, e.name), r)
+      else out.push(r)
+    }
+  }
+  walk(dir, '')
+  return out.sort()
+}
+
+test("a run that ends keeps its folder's files under the data folder, and a reader finds them there once the run folder is removed", async () => {
+  const r = repo()
+  const runDir = path.join(r.dir, 'sandbox', 'engine', 'en_kept01')
+  const end = await launch(r, runDir, { runId: 'en_kept01', args: { ...r.args, labels: ['a'] } })
+  assert.equal(end.how, 'returned')
+  const kept = keptDir(r.data, 'en_kept01')
+  assert.equal(kept, path.join(r.data, 'engine-runs', 'en_kept01'))
+  const files = filesUnder(kept)
+  for (const f of ['journal.jsonl', 'args.json', 'seats.json', 'result.json', KEPT_FILE]) assert.ok(files.includes(f), `${f} is kept: ${files.join(', ')}`)
+  assert.ok(files.some((f) => /^agents\/\d+-a\/events\.jsonl$/.test(f)), `a seat's raw output is kept: ${files.join(', ')}`)
+  assert.equal(fs.readFileSync(path.join(kept, JOURNAL_FILE), 'utf8'), fs.readFileSync(path.join(runDir, JOURNAL_FILE), 'utf8'), 'the journal is kept whole, its last line included')
+  assert.equal(read(kept).at(-1)?.type, 'run_end')
+  const manifest = JSON.parse(fs.readFileSync(path.join(kept, KEPT_FILE), 'utf8'))
+  assert.equal(manifest.runId, 'en_kept01')
+  assert.equal(manifest.from, runDir)
+  assert.deepEqual(manifest.skipped, [])
+  assert.ok(!files.includes('launch.claim'), 'the claim is not a record')
+  // The registration still names the run folder, as the run-folder rules have it; the copy is beside it.
+  assert.equal(JSON.parse(fs.readFileSync(path.join(runsDir(r.data), 'en_kept01.json'), 'utf8')).runDir, runDir)
+  assert.equal(runFolderNow(r.data, 'en_kept01', runDir), runDir, 'while the run folder is there, it is read')
+  fs.rmSync(runDir, { recursive: true, force: true })
+  assert.equal(runFolderNow(r.data, 'en_kept01', runDir), kept, 'once it is gone, the kept copy is read')
+  // The inbox's own listing reads the copy too.
+  const runs = createEngineRuns({ store: {} as Store, dir: r.data })
+  assert.equal(runs.registration('en_kept01')?.runDir, kept)
+})
+
+test('a run stopped at precondition after its journal was made is kept too; a launch refused before it wrote anything keeps nothing', async () => {
+  const r = repo()
+  const runDir = path.join(r.dir, 'sandbox', 'engine', 'en_pre01')
+  const end = await launch(r, runDir, { runId: 'en_pre01', guard: guard(r.data, { cli: () => null }) })
+  assert.equal(end.how, 'precondition')
+  assert.equal(read(keptDir(r.data, 'en_pre01')).at(-1)?.how, 'precondition')
+  const outside = tmp('engine-outside-')
+  assert.equal((await launch(r, outside, { runId: 'en_out01' })).how, 'precondition')
+  assert.equal(fs.existsSync(keptDir(r.data, 'en_out01')), false, 'nothing of a folder it never wrote in')
+})
+
+test('a copy never follows a link or junction out of the run folder, and a run folder that is itself a link is not copied', () => {
+  const data = tmp('engine-data-')
+  const runDir = path.join(tmp('engine-run-'), 'en_link01')
+  new Journal(runDir).write('run_start', { runId: 'en_link01' })
+  const away = tmp('engine-away-')
+  fs.writeFileSync(path.join(away, 'secret.txt'), "not the run's")
+  fs.mkdirSync(path.join(runDir, 'agents', '01-a'), { recursive: true })
+  fs.writeFileSync(path.join(runDir, 'agents', '01-a', 'events.jsonl'), '{}\n')
+  const kind = process.platform === 'win32' ? 'junction' : 'dir'
+  fs.symlinkSync(away, path.join(runDir, 'agents', '01-a', 'out'), kind)
+  fs.symlinkSync(away, path.join(runDir, 'away'), kind)
+  const got = keepRun(data, 'en_link01', runDir)
+  assert.ok('kept' in got, JSON.stringify(got))
+  assert.deepEqual(filesUnder(got.kept), ['agents/01-a/events.jsonl', 'journal.jsonl', KEPT_FILE].sort())
+  assert.deepEqual(got.skipped.map((x) => x.path).sort(), ['agents/01-a/out', 'away'])
+  assert.ok(got.skipped.every((x) => /a link or junction/.test(x.why)))
+  assert.deepEqual(fs.readdirSync(away), ['secret.txt'], 'nothing was written where the junctions lead')
+  // A run folder that is a junction itself is not followed at all.
+  const linked = path.join(tmp('engine-run-'), 'en_link02')
+  const real = path.join(tmp('engine-run-'), 'real')
+  new Journal(real).write('run_start', { runId: 'en_link02' })
+  fs.symlinkSync(real, linked, kind)
+  const refused = keepRun(data, 'en_link02', linked)
+  assert.ok('not' in refused, JSON.stringify(refused))
+  assert.match(refused.not, /a link or junction/)
+  assert.equal(fs.existsSync(keptDir(data, 'en_link02')), false)
+})
+
+test("only the run's own folder is kept: another run's journal there, a bad id, or no journal keeps nothing", () => {
+  const data = tmp('engine-data-')
+  const runDir = path.join(tmp('engine-run-'), 'x')
+  assert.ok('not' in keepRun(data, 'en_none01', runDir), 'no folder')
+  new Journal(runDir).write('run_start', { runId: 'en_other1' })
+  const other = keepRun(data, 'en_mine01', runDir)
+  assert.ok('not' in other && /run en_other1's/.test(other.not), JSON.stringify(other))
+  assert.ok('not' in keepRun(data, '../en_other1', runDir), 'an id that is not a run id names no folder')
+  assert.deepEqual(fs.existsSync(runsDir(data)) ? fs.readdirSync(runsDir(data)) : [], [])
+})
+
+test('a file over the limit, or past the total, is left out and named in kept.json; the journal is kept first', () => {
+  const data = tmp('engine-data-')
+  const runDir = path.join(tmp('engine-run-'), 'en_big01')
+  new Journal(runDir).write('run_start', { runId: 'en_big01' })
+  fs.mkdirSync(path.join(runDir, 'agents', '01-a'), { recursive: true })
+  fs.writeFileSync(path.join(runDir, 'agents', '01-a', 'events.jsonl'), 'x'.repeat(2000))
+  fs.writeFileSync(path.join(runDir, 'result.json'), '"ok"')
+  const before = { ...keepLimits }
+  try {
+    keepLimits.fileBytes = 1000
+    const got = keepRun(data, 'en_big01', runDir)
+    assert.ok('kept' in got, JSON.stringify(got))
+    assert.deepEqual(got.skipped.map((x) => x.path), ['agents/01-a/events.jsonl'])
+    assert.match(got.skipped[0]?.why ?? '', /2000 bytes, over 1000/)
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(got.kept, KEPT_FILE), 'utf8')).skipped, got.skipped)
+    assert.ok(fs.existsSync(path.join(got.kept, 'result.json')))
+    keepLimits.fileBytes = before.fileBytes
+    keepLimits.totalBytes = 10
+    const tight = keepRun(data, 'en_big01', runDir)
+    assert.ok('kept' in tight)
+    assert.deepEqual(filesUnder(tight.kept), [JOURNAL_FILE, KEPT_FILE].sort(), 'kept again over the first copy, the journal whatever its size')
+  } finally {
+    Object.assign(keepLimits, before)
+  }
+})
+
+test('a copy that fails loses only itself: the run ends as it would have, says so, and leaves no half copy', async () => {
+  const r = repo()
+  const said: string[] = []
+  const runDir = path.join(r.dir, 'sandbox', 'engine', 'en_fail01')
+  const was = keepOps.copy
+  keepOps.copy = () => {
+    throw new Error('the disk said no')
+  }
+  let end: RunEnd
+  try {
+    end = await launch(r, runDir, { runId: 'en_fail01', say: (l) => said.push(l) })
+  } finally {
+    keepOps.copy = was
+  }
+  assert.equal(end.how, 'returned')
+  assert.equal(read(runDir).at(-1)?.how, 'returned', 'the run folder is as it was')
+  assert.ok(said.some((l) => /the run's record could not be kept in the data folder: .*the disk said no.*it is still in /.test(l)), said.join('\n'))
+  assert.deepEqual(fs.readdirSync(runsDir(r.data)).filter((n) => n.startsWith('en_fail01')), ['en_fail01.json'], 'no copy and no part of one')
+})
+
+test("clear of a run that died keeps a copy of its folder: the engine's end never ran", () => {
+  const r = repo()
+  const runDir = path.join(r.dir, 'sandbox', 'engine', 'en_dead01')
+  const j = new Journal(runDir)
+  j.write('run_start', { runId: 'en_dead01' })
+  j.write('agent_reserved', { key: 'a', label: 'implementer', seat: 'claude', attempt: 1 })
+  deadLock(r, runDir)
+  fs.mkdirSync(runsDir(r.data), { recursive: true })
+  fs.writeFileSync(path.join(runsDir(r.data), 'en_dead01.json'), JSON.stringify({ runId: 'en_dead01', runDir, repo: r.dir, lock: lockFile(r.data, r.dir) }))
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'engine', 'src', 'main.ts'), 'clear', 'en_dead01'], { encoding: 'utf8', env: { ...process.env, CENTIMANUS_DATA: r.data }, timeout: 30_000 })
+  assert.equal(got.status, 0, got.stderr)
+  const kept = keptDir(r.data, 'en_dead01')
+  assert.ok(got.stdout.includes(`its folder is kept in ${kept}`), got.stdout)
+  assert.deepEqual(read(kept).map((l) => l.type), ['run_start', 'agent_reserved'])
+  assert.ok(fs.existsSync(lockFile(r.data, r.dir)), 'clear without --release releases nothing')
 })
 
 // The data folder: the same rule, and the same cases, as server/test/config.test.ts and records/test/where.test.ts.

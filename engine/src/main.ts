@@ -150,7 +150,8 @@
 //
 // clear
 //   Lists what a run that is not running left: the calls its journal says were started and never
-//   ended. It ends nothing. With --release it gives the checkout back, on the developer's word,
+//   ended. It ends nothing. A run whose journal is its own and whose checkout no process holds has
+//   its folder kept in the data folder, as a run's own end keeps it (keep.ts). With --release it gives the checkout back, on the developer's word,
 //   unless a process still holds the checkout: a live run, stalled or not, is never released.
 //   The run is found by its lock under the data folder, or with --cwd by the checkout's own
 //   records: a run whose lock file is gone, or under another data folder, or a record that cannot
@@ -173,6 +174,7 @@ import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
 import { planOf, readPrior } from './continue.ts'
 import { hashOf } from './journal.ts'
+import { KEPT_FILE, keepRun } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts'
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
@@ -606,6 +608,13 @@ async function clearCommand(argv: string[]): Promise<number> {
       : `- ${c.label} [${c.seat}] attempt ${c.attempt}: started as process ${c.pid}${c.session ? `, session ${c.session}` : ''}${c.unended ? '. The engine tried to end it and could not' : ''}. It, or a command it started, may still be running.`)
   }
   say('Nothing was ended. Look for those processes yourself before going again.')
+  // A run that died never reached its own end, where its folder is kept in the data folder
+  // (keep.ts): it is kept here, once no process holds its checkout and its journal is its own.
+  if (r.owner === null && r.runId !== null && r.runDir !== null && r.journal === null) {
+    const k = keepRun(data, r.runId, r.runDir)
+    if ('kept' in k) say(`its folder is kept in ${k.kept}${k.skipped.length ? ` (${k.skipped.length} file(s) left out, named in its ${KEPT_FILE})` : ''}`)
+    else if ('failed' in k) say(`its folder could not be kept in the data folder: ${k.failed}`)
+  }
   const again = [runId, ...(cwd ? ['--cwd', `"${cwd}"`] : [])].filter((x) => x !== null).join(' ')
   if (!doRelease) {
     say(`To give the checkout back: npm run engine -- clear ${again} --release`)

@@ -12,7 +12,7 @@
       "id": "S2",
       "title": "Where runs and agents write",
       "why": "A run must not write outside the worked checkout, through a link, a junction or a subfolder; and a run's scratch is evidence another run must not share or remove.",
-      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/env.ts", "engine/src/main.ts", "engine/src/wave.ts"],
+      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/env.ts", "engine/src/main.ts", "engine/src/wave.ts", "engine/src/keep.ts"],
       "proofs": ["engine/test/runfolder.test.ts", "engine/test/env.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts", "engine/test/wave.test.ts"]
     },
     {
@@ -26,7 +26,7 @@
       "id": "S4",
       "title": "A run's record",
       "why": "A record lost hides a paid call; one pinned on the wrong run sends the developer to the wrong process; a misread outcome makes the controller act wrongly. The area that kept finding real bugs.",
-      "files": ["engine/src/journal.ts", "engine/src/runtime.ts", "engine/src/checkout.ts", "engine/src/reader.ts", "engine/src/post.ts", "engine/src/continue.ts", "engine/src/points.ts", "server/src/engine.ts", "server/src/engine-runs.ts", "server/src/store.ts"],
+      "files": ["engine/src/journal.ts", "engine/src/runtime.ts", "engine/src/checkout.ts", "engine/src/reader.ts", "engine/src/post.ts", "engine/src/continue.ts", "engine/src/points.ts", "engine/src/keep.ts", "server/src/engine.ts", "server/src/engine-runs.ts", "server/src/store.ts"],
       "proofs": ["engine/test/seatcommit.test.ts", "engine/test/checkout.test.ts", "engine/test/journal.test.ts", "engine/test/lifecycle.test.ts", "engine/test/runfolder.test.ts", "engine/test/reader.test.ts", "engine/test/guarded.test.ts", "engine/test/continue.test.ts", "engine/test/points.test.ts", "server/test/engine.test.ts", "server/test/http-engine.test.ts", "server/test/reduce-engine.test.ts", "server/test/view-engine.test.ts"]
     },
     {

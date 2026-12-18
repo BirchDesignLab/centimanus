@@ -163,6 +163,28 @@ test("the digest leaves out a seat's hook session, which is the run's and not a 
   assert.ok((await inbox()).rows.every((r) => r.id !== 'seat-9'), 'the inbox hides it too')
 })
 
+test('a run whose folder was removed after it ended is read from the copy the engine kept in the data folder, on the row and on its run page (#120)', async () => {
+  const id = 'en_kept01'
+  const gone = path.join(os.tmpdir(), `inbox-run-gone-${process.pid}`)
+  fs.writeFileSync(path.join(dir, 'engine-runs', `${id}.json`), JSON.stringify({ runId: id, runDir: gone }))
+  const kept = path.join(dir, 'engine-runs', id)
+  fs.mkdirSync(kept)
+  const ended = lines(5).replaceAll(RUN, id).replaceAll('C:\\\\src\\\\lab', 'C:\\\\src\\\\kept')
+  fs.writeFileSync(path.join(kept, 'journal.jsonl'), ended)
+  assert.equal(fs.existsSync(gone), false)
+  await look({ runId: id })
+  const row = (await inbox()).rows.find((r) => r.id === id)
+  assert.ok(row, 'the run is a row')
+  assert.equal(row.engine?.how, 'returned')
+  // A request is answered from what the queue has read so far: asked, read, then asked again.
+  const page = async () => JSON.parse((await request('GET', `/api/sessions/${id}/runs/${id}`)).text) as { id?: string; state?: string }
+  await page()
+  await reads.drain()
+  const got = await page()
+  assert.equal(got.id, id, 'its run page reads the kept journal')
+  assert.equal(got.state, 'ended')
+})
+
 test("a run whose last line is old but whose lock is fresh is running, on the row and on its run page, and goes quiet when the lock does", async () => {
   const id = 'en_fresh01'
   const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-run-'))

@@ -197,6 +197,30 @@ test('a run folder that is gone with its lock gone too cannot be running: it is 
   assert.deepEqual(runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })).map((r) => r.runId), [kept])
 })
 
+// The copy is the engine's keepRun (engine/src/keep.ts): the run folder's files under
+// <data>/engine-runs/<run id>/, made when the run ends, its registration left naming the run folder.
+test('a run whose folder was removed after it ended is read from the copy kept in the data folder (#120)', () => {
+  const w = world()
+  const id = w.id(1)
+  const gone = w.register(id)
+  const kept = path.join(w.data, 'engine-runs', id)
+  w.journal(kept, [start(id), stopped])
+  w.result(kept, { status: 'stopped', stop: { questions: ['which?'] } })
+  const r = first(runsFor(w.repo, { data: w.data, isAlive: NEVER }))
+  assert.equal(fs.existsSync(gone), false)
+  assert.equal(r.runId, id, 'listed, though its folder and its lock are gone')
+  assert.equal(ok(r.ended), true)
+  assert.equal(ok(r.how), 'returned')
+  assert.equal(ok(r.what), 'stopped')
+  assert.deepEqual(ok(r.asks), ['which?'])
+  assert.equal(ok(r.next), 'answer')
+  // The original wins while it is there.
+  w.journal(gone, [start(id), complete])
+  assert.equal(ok(first(runsFor(w.repo, { data: w.data, isAlive: NEVER })).what), 'complete')
+  // A folder in engine-runs is not a registration.
+  assert.equal(runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })).length, 1)
+})
+
 test('the next and the stop point of a run are read from its last line', () => {
   const w = world()
   const [a, b] = [w.id(1), w.id(2)] as [string, string]

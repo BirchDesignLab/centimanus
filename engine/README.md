@@ -115,7 +115,7 @@ npm run engine -- clear <run id> [--release]
 npm run engine -- clear --cwd <dir> [--release]
 ```
 
-Free. Lists what a run that is no longer running left: the calls its journal says were started and never ended. It ends nothing. `--release` gives the checkout back, on the developer's word only, and never while a process still holds it.
+Free. Lists what a run that is no longer running left: the calls its journal says were started and never ended. It ends nothing. A run that died never reached its own end, so `clear` keeps a copy of its folder in the data folder, as a run's end would (see [Files a run leaves](#files-a-run-leaves)). `--release` gives the checkout back, on the developer's word only, and never while a process still holds it.
 
 ### wait
 
@@ -123,7 +123,7 @@ Free. Lists what a run that is no longer running left: the calls its journal say
 npm run engine -- wait <run id> [--timeout-min <n>]
 ```
 
-Free. Returns when a run ends, and says what it came to as the command that launched it would (#111). It reads the run's journal, and asks the pipe its owner holds whether it still lives; it starts, ends and pays for nothing. Exit codes: 0 the run ended complete; 3 it ended needing the developer (stopped, parked, capped, a failed call, a precondition stop); 4 it died, with no end in its journal and no process holding its checkout, or its folder is gone; 5 it was still running at `--timeout-min`. A session that launched a run in the background waits on it with this instead of polling.
+Free. Returns when a run ends, and says what it came to as the command that launched it would (#111). It reads the run's journal, and asks the pipe its owner holds whether it still lives; it starts, ends and pays for nothing. Exit codes: 0 the run ended complete; 3 it ended needing the developer (stopped, parked, capped, a failed call, a precondition stop); 4 it died, with no end in its journal and no process holding its checkout, or its folder is gone and no copy of it is kept; 5 it was still running at `--timeout-min`. A session that launched a run in the background waits on it with this instead of polling.
 
 ## How a run goes
 
@@ -137,7 +137,7 @@ Free. Returns when a run ends, and says what it came to as the command that laun
 6. **Reserve, then call.** `agent_reserved` is written to the journal before the seat starts, and a call that cannot be written is not started. The cap counts reservations. At the cap the run ends as capped and the script is told nothing.
 7. **Seat call.** One headless process per call, started without a shell, with its raw output kept in the run folder. Every seat is told to leave out and report anything a check refuses. Replay matches the script's original prompt before the engine adds instructions. While it runs, the terminal gets a heartbeat every minute: the label, elapsed time, tools used so far and the last one's name (`implementer  6m  31 tools  last: WebFetch`). It is counted from the vendor's own events (Claude's `tool_use` blocks, Codex's tool items), never a tool's input or output, and the journal never sees it.
 8. **Commit.** For a brief, or for a Codex build seat in a linked worktree (where Codex's sandbox cannot commit), the engine stages and commits what the seat left, and journals `seat_commit`.
-9. **End.** The result is kept whole in `result.json`, the checkout is given back, and `run_end` is the last line.
+9. **End.** The result is kept whole in `result.json`, the checkout is given back, and `run_end` is the last line. Then the run folder is copied to the data folder, `engine-runs/<run id>/`, so removing the worktree loses nothing of the run's record. A copy that fails is said and fails nothing.
 10. **Post.** Each journal line asks the inbox to look. A burst is one post, and the end is posted at once. The post carries the run id and nothing else, and the engine never reads the answer. The inbox reads the run's own journal.
 
 ## Seats
@@ -185,6 +185,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **The engine's own failure ends the run, not the script.** A journal that will not take a line ends the run as broke, the seats are ended, and the checkout is given back or left held with a reason. Proved by `lifecycle.test.ts`.
 - **Codex never waits on an approval nobody can give.** Proved by `seats.test.ts`, which also proves a seat's environment holds none of the launching session's agent variables, and that Claude keeps `CLAUDE_CODE_OAUTH_TOKEN` and nothing else of them.
 - **A usage refusal is handled, not failed.** From Codex, known by its words: with a fallback named, its seats go to it for the rest of the run; with none, the call is held until the window resets, within `--hold-max-min`. From Claude, known by a `rate_limit_event` whose status is `rejected` (the shape is from Claude Code's documentation; no refusal has been captured): the call is held until the reset it names, within `--hold-max-min`. A rejection that asks for usage credits is not held. Proved by `continue.test.ts`, `room.test.ts` and `seats.test.ts`.
+- **A finished run's record outlives its worktree.** Its folder is copied to `<data>/engine-runs/<run id>/` when the run ends, or by `clear` when it died, and the inbox, `wait`, `continue` and `conduct status` read the copy once the run folder is gone. The copy never follows a link or junction, and one that fails fails nothing. Proved by `runfolder.test.ts`, `wait.test.ts`, `continue.test.ts`, `server/test/http-engine.test.ts` and `conductor/test/runs.test.ts`.
 - **The post to the inbox carries a run id and nothing else.** A lost post breaks nothing. Proved by `guarded.test.ts`.
 - **A brief's commits are the engine's.** A read-only brief commits nothing, and what it left changed is kept as `left.diff` and reported. Proved by `seatcommit.test.ts` and `brief.test.ts`.
 
@@ -221,13 +222,16 @@ Under the data folder the engine keeps what the inbox and other runs share. The 
 ```
 <data>/
   engine-runs/<run id>.json     makes a run known to the inbox: its folder and repo
+  engine-runs/<run id>/         the run folder's files, kept when the run ended (or at clear of one that died)
   engine-locks/<key>.json       one lock per checkout a run owns
   engine-refused/<run id>/      a launch refused for its run folder, with its journal
   engine-room/                  Claude's last-known windows, and one file per paid call out
   limits.json                   the window limits and reserves set with `room --set`
 ```
 
-A checkout's marker, `onetool-checkout.json`, lives in the checkout's own git folder, outside the tree, so the tree stays clean.
+A finished run's folder is kept in the data folder (#120). A worktree removed after its pull request merges takes its run folder with it, so when a run ends, however it ends, the engine copies the folder's files to `engine-runs/<run id>/`, beside the run's registration, which still names the run folder. Every reader (the inbox, `wait`, `continue`, `conduct status`) reads the run folder while its journal is there, and the copy once it is not. What is kept: every plain file of the folder (the journal first, whatever its size; `args.json`, `seats.json`, `result.json`, and each call's folder under `agents/`), up to 32 MB a file and 128 MB in all. Left out: `launch.claim`, half-written `.tmp` files, anything over those limits, and any link or junction, which is never followed. `kept.json` in the copy says where it came from, when, what it kept and what it left out. A copy that fails is removed, said on the terminal, and the run ends as it would have. `clear` makes the same copy of a run that died, whose own end never ran.
+
+A checkout's marker, `centimanus-checkout.json`, lives in the checkout's own git folder, outside the tree, so the tree stays clean. A run that died before the rename left it as `onetool-checkout.json`: both names are read, the new one first, a launch is refused while either is there, and `clear --release` removes whichever it finds.
 
 ## Current boundaries
 
@@ -247,6 +251,7 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 | `checkout.ts` | One owner per checkout: the pipe, the lock, the marker, and `clear`. |
 | `wait.ts` | `wait`: polls a run's journal and its owner until it ends, then says what it came to. |
 | `continue.ts` | Works out how to go on from a run that ended, from what it left. |
+| `keep.ts` | Keeps a finished run's folder in the data folder, and says where a run's records are read from now. |
 | `budget.ts` | Claude's windows as last heard, and the calls out on each vendor across all runs. |
 | `brief.ts` | The `brief` command's options, seat map and args, and what a brief came to. |
 | `wave.ts` | The `wave` command: installs the kit, builds the args, and says what to do next. |

@@ -16,6 +16,7 @@ import path from 'node:path'
 import { briefOutcome, finishLines } from './brief.ts'
 import { readPrior } from './continue.ts'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
+import { runFolderNow } from './keep.ts'
 import { runsDir } from './paths.ts'
 import { isBriefScript } from './seatcommit.ts'
 import { whatNow } from './wave.ts'
@@ -58,7 +59,8 @@ export function seenOf(data: string, runId: string): Seen {
   if (typeof runDir !== 'string') return { is: 'refused', why: `run ${runId}'s registration names no run folder` }
   let text: string
   try {
-    text = fs.readFileSync(path.join(runDir, JOURNAL_FILE), 'utf8')
+    // Its own folder, or the copy kept in the data folder once that folder is gone (keep.ts).
+    text = fs.readFileSync(path.join(runFolderNow(data, runId, runDir), JOURNAL_FILE), 'utf8')
   } catch {
     // Registered, and its journal not there yet: a run that is starting, or one whose folder is gone.
     // Its owner decides which.

@@ -31,10 +31,14 @@ export type Lock = {
 export type Marker = { runId: string; pid: number; startedAt: string; repo: string; runDir: string; lockFile: string; reason?: string }
 
 export const TOUCH_MS = 10_000
-// The marker's file name and the pipe and socket names below keep the product's old name on purpose:
-// they are on disk and on the machine's pipe namespace, and a copy of the engine from before the
-// rename must find the same marker and pipe, or two engines would both think they own a checkout.
-export const MARKER_FILE = 'onetool-checkout.json'
+// The marker is written under the product's name. A run that died before the rename (#121) left
+// its marker under the old name, so both are read, the new one first, and `clear --release`
+// removes whichever it finds. Reading the old name costs one look at a file.
+export const MARKER_FILE = 'centimanus-checkout.json'
+export const OLD_MARKER_FILE = 'onetool-checkout.json'
+// The pipe and socket names below keep the old name on purpose: they are the machine's pipe
+// namespace, and a copy of the engine from before the rename must find the same pipe, or two
+// engines would both think they own a checkout.
 
 // One deadline for connecting and reading the answer. A test may shorten it.
 export const pipeTiming = { answerMs: 1000 }
@@ -64,6 +68,9 @@ export function markerFile(repo: string): string | { error: string } {
   if (!g.ok || !g.out) return { error: `the checkout's git folder could not be found: ${g.out || 'git said nothing'}` }
   return path.join(path.resolve(g.out), MARKER_FILE)
 }
+
+// Where a marker from before the rename would be: beside the new one.
+const oldMarkerOf = (marker: string): string => path.join(path.dirname(marker), OLD_MARKER_FILE)
 
 // On Windows a named pipe, one name for the whole machine. Elsewhere a socket under the data
 // folder, or under the system's temporary folder when that path would be too long for a socket.
@@ -233,14 +240,17 @@ const closeHeld = (h: Held): Promise<void> =>
 type Rec<T> = { file: string; seen: Seen<T> }
 // What a checkout has on disk: its lock file under this data folder, its marker, and the lock file
 // the marker names when that is under another data folder.
-type Records = { repo: string; key: string; lock: Rec<Lock>; marker: Rec<Marker>; away: Rec<Lock> | null }
+// `old`: the marker under the name it had before the rename, read after the new one.
+type Records = { repo: string; key: string; lock: Rec<Lock>; marker: Rec<Marker>; old: Rec<Marker>; away: Rec<Lock> | null }
 
 function recordsAt(data: string, repo: string, marker: string): Records {
   const file = lockFile(data, repo)
   const m: Rec<Marker> = { file: marker, seen: look(marker, parseMarker) }
-  const named = m.seen.is === 'found' ? m.seen.v.lockFile : null
+  const oldFile = oldMarkerOf(marker)
+  const old: Rec<Marker> = { file: oldFile, seen: look(oldFile, parseMarker) }
+  const named = m.seen.is === 'found' ? m.seen.v.lockFile : old.seen.is === 'found' ? old.seen.v.lockFile : null
   const away = named && landing(named) !== landing(file) ? { file: named, seen: look(named, parseLock) } : null
-  return { repo, key: keyOf(repo), lock: { file, seen: look(file, parseLock) }, marker: m, away }
+  return { repo, key: keyOf(repo), lock: { file, seen: look(file, parseLock) }, marker: m, old, away }
 }
 
 function recordsOf(data: string, repo: string): Records | { error: string } {
@@ -255,6 +265,7 @@ const each = (r: Records): Array<{ what: string; here: boolean; file: string; se
   { what: 'lock', here: true, ...r.lock },
   ...(r.away ? [{ what: 'lock', here: false, ...r.away }] : []),
   { what: 'marker', here: false, ...r.marker },
+  { what: 'marker', here: false, ...r.old },
 ]
 
 // ---------- what is said ----------
@@ -527,9 +538,10 @@ export function namedRunDirs(data: string, repo: string | null): Array<{ runId: 
   }
   const m = repo ? markerFile(repo) : null
   if (typeof m === 'string') {
-    const seen = look(m, parseMarker)
-    if (seen.is === 'found') {
-      add(seen.v, `marker ${m}`)
+    for (const f of [m, oldMarkerOf(m)]) {
+      const seen = look(f, parseMarker)
+      if (seen.is !== 'found') continue
+      add(seen.v, `marker ${f}`)
       const away = look(seen.v.lockFile, parseLock)
       if (away.is === 'found') add(away.v, `lock ${seen.v.lockFile}`)
     }
@@ -600,7 +612,7 @@ export async function clearReport(data: string, runId: string | null, repo: stri
   if ('failed' in found) return found
   if ('none' in found) return null
   const lock = [found.lock, found.away].map((x) => (x?.seen.is === 'found' ? x.seen.v : null)).find((v) => v !== null) ?? null
-  const marker = found.marker.seen.is === 'found' ? found.marker.seen.v : null
+  const marker = [found.marker, found.old].map((x) => (x.seen.is === 'found' ? x.seen.v : null)).find((v) => v !== null) ?? null
   const runDir = lock?.runDir ?? marker?.runDir ?? null
   const id = runId ?? lock?.runId ?? marker?.runId ?? null
   let lines: Line[] = []
