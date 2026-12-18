@@ -67,16 +67,15 @@ test("the preview shows every role the kit will dispatch, with the model and eff
   assert.equal(r.status, 0, r.err)
   const [withCodex, withFallback] = r.out.split('with the fallback')
   // With Codex: what the kit's default map gives each, over what the kit resolves.
-  assert.match(String(withCodex), /implementer \(implementer, implementer-retry, implementer-continue\): claude sonnet\/high, permission mode auto/)
+  assert.match(String(withCodex), /implementer \(implementer, implementer-retry, implementer-continue\): claude sonnet\/medium, permission mode auto/)
   assert.ok(String(withCodex).includes(`reviewer (review): codex ${CODEX_MODEL}/high, sandbox workspace-write`), String(withCodex))
-  assert.ok(String(withCodex).includes(`reReviewer (re-review-r1, re-review-r2, re-review-r3): codex ${CODEX_MODEL}/high`), String(withCodex))
+  assert.ok(String(withCodex).includes(`reReviewer (re-review-r1, re-review-r2, re-review-r3): codex ${CODEX_MODEL}/medium (the kit's effort for the role), sandbox`), String(withCodex))
   // The kit's own seats, each with its cost: the profile's ruler, the args' gate, the Haiku head check.
   assert.match(String(withCodex), /ruler \(ruler-concerns, .*ruler-r3-retry\): claude opus\/medium/)
   assert.match(String(withCodex), /gate \(gate-0, gate-0-retry, .*\): claude opus\/high/)
   assert.match(String(withCodex), /verifyHead \(verify-head-impl, .*\): claude haiku, no effort/)
-  // The third fix round: the ordinary fixer on the kit's own model, or the escalated one a step up.
-  assert.match(String(withCodex), /fixer \(fixer-pre, fixer-r1, fixer-r2\): claude sonnet\/high/)
-  assert.match(String(withCodex), /fixer \(fixer-r3\): claude sonnet\/medium/)
+  // The third fix round: the ordinary fixer on the kit's own effort, or the escalated one a step up.
+  assert.match(String(withCodex), /fixer \(fixer-pre, fixer-r1, fixer-r2, fixer-r3\): claude sonnet\/medium/)
   assert.match(String(withCodex), /escalatedFixer \(fixer-r3\): claude sonnet\/high/)
   // Lean folds the checker into the ruler and the progress checks into the gate: neither is called.
   assert.doesNotMatch(r.out, /checker \(|progressChecker \(/)
@@ -85,6 +84,18 @@ test("the preview shows every role the kit will dispatch, with the model and eff
   assert.match(String(withFallback), /reviewer \(review\): claude opus\/high/)
   assert.match(String(withFallback), /gate \(gate-0, .*\): claude opus\/high/)
   assert.match(String(withFallback), /ruler \(.*\): claude opus\/medium/)
+})
+
+test("--builds codex-only: the preview says each Codex role's effort, the kit's for the implementer, high for review, low for the head checks", () => {
+  const kit = installKit({ budget: 'lean' })
+  const r = seats(path.join(kit, 'sdd-task.js'), { task: 1, maxRounds: 3 }, '--builds', 'codex-only')
+  assert.equal(r.status, 0, r.err)
+  assert.match(r.out, /implementer \(implementer, implementer-retry, implementer-continue\): codex gpt-6\.3-astra\/medium \(the kit's effort for the role\), sandbox workspace-write/)
+  assert.match(r.out, /reviewer \(review\): codex gpt-6\.3-astra\/high, sandbox/)
+  assert.match(r.out, /verifyHead \(verify-head-impl, .*\): codex gpt-6\.3-astra\/low, sandbox/)
+  assert.match(r.out, /gate \(gate-0, .*\): codex gpt-6\.3-astra\/low \(the kit's effort for the role\)/)
+  assert.doesNotMatch(r.out, /no effort\)/)
+  if (process.env.SHOW_BANNER) console.log(r.out)
 })
 
 test("the roles a branch review and a wave will dispatch, as the kit resolves them", () => {

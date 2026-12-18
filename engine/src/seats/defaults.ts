@@ -3,8 +3,12 @@
 // default, so a Claude-only script is never refused for want of Codex room.
 //
 // Ruled 11-24-26 (findings.md, RC-7; decision 20, "Claude builds, Codex checks"): build and fix
-// seats are Claude Sonnet high, review seats Codex at high effort (the models are in tiers.ts), and
-// every other seat keeps the kit's own choice: a Claude rule with no model or effort leaves both to the script. The labels
+// seats are Claude Sonnet, review seats Codex (the models are in tiers.ts), and every other seat
+// keeps the kit's own choice: a Claude rule with no model or effort leaves both to the script.
+// Amended 12-18-26 (issue #90): a rule names no effort except the review labels (`review`,
+// `reviewer*`: Codex high), and on Codex the head checks (low); every other call takes the effort the
+// kit asks for its role (implementer, fixer, re-review medium, ruler and gate low on lean, raised by
+// the kit's own risk tiers). The labels
 // are the ones the kit's scripts give their calls (read in .claude/sdd-kit, kit 0.2.1, and the
 // same in every kit version in kit.ts's KIT_VERSIONS):
 //   sdd-task       implementer, implementer-retry, implementer-continue; fixer-pre, fixer-r<r>;
@@ -21,7 +25,7 @@
 
 import { KIT_SCRIPTS } from '../kit.ts'
 import type { SeatMap, SeatRule } from '../runtime.ts'
-import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_MODEL, CODEX_SEAT } from './tiers.ts'
+import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_SEAT } from './tiers.ts'
 
 export { KIT_SCRIPTS, CODEX_MODEL }
 
@@ -29,13 +33,15 @@ export { KIT_SCRIPTS, CODEX_MODEL }
 // 'codex' sends the build and fix seats to Codex too. 'codex-only' puts every seat on Codex, the
 // kit's own gate, ruler and head checks included, except the committer (Codex cannot commit in a
 // linked worktree), which stays Claude. The models
-// and efforts are in tiers.ts.
+// and the few pinned efforts are in tiers.ts.
 // 'claude-only' puts every seat on Claude, each on the kit's own model and effort: no Codex seat,
 // so no window of Codex's is looked at.
 export type Builds = 'claude' | 'claude-only' | 'codex' | 'codex-only'
 
 const BUILD_LABELS = ['implementer*', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']
-const CHECK_LABELS = ['review', 're-review-r*', 'reviewer*', 're-reviewer']
+// The one reviewer per task (and branch-review's reviewers): Codex at high. The re-reviews take the kit's effort.
+const REVIEW_LABELS = ['review', 'reviewer*']
+const RECHECK_LABELS = ['re-review-r*', 're-reviewer']
 
 function mapFor(builds: Builds): SeatMap {
   if (builds === 'claude-only') return { default: { seat: 'claude' } }
@@ -44,7 +50,10 @@ function mapFor(builds: Builds): SeatMap {
     default: builds === 'codex-only' ? CODEX_SEAT : { seat: 'claude' },
     rules: {
       ...Object.fromEntries(BUILD_LABELS.map((l) => [l, build])),
-      ...Object.fromEntries(CHECK_LABELS.map((l) => [l, CODEX_SEAT])),
+      ...Object.fromEntries(REVIEW_LABELS.map((l) => [l, CODEX_REVIEW_SEAT])),
+      ...Object.fromEntries(RECHECK_LABELS.map((l) => [l, CODEX_SEAT])),
+      // The kit asks Haiku for these with no effort; Codex always takes one, so they go low.
+      ...(builds === 'codex-only' ? { 'verify-head*': CODEX_HEAD_SEAT } : {}),
       // Kit 1.7.0's committer, and from 1.7.1 its one after each fixer round (committer-pre, committer-r<n>), for a task whose implementer cannot write git (commit "controller"): a
       // Codex seat cannot commit in a linked worktree either, so it is Claude, on the kit's own model.
       ...(builds === 'codex-only' ? { 'committer*': { seat: 'claude' } } : {}),
