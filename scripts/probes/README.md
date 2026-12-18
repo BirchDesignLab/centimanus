@@ -366,6 +366,12 @@ Can each CLI say where its windows stand without a paid call? Run 12-18-26, Code
 
 ## codex-lean.mjs (#99)
 
-What a lean Codex seat saves: two `codex exec --json` calls on a one-word prompt, made with the engine's own arguments (`codexArgs`), one with the lean flags (`--ignore-user-config`, `--disable` for `plugins`, `apps`, `multi_agent`, `computer_use`, `browser_use`) and one without, each read-only on this repo. It records the first `turn.completed`'s `input_tokens` of each. Without `--yes` it prints the two command lines and starts nothing; with it, it is paid. Raw output and `summary.json` go to `sandbox/codex-lean/`.
+What a lean Codex seat saves: two `codex exec --json` calls on one short prompt, made with the engine's own arguments (`codexArgs`), one with the lean flags (`--ignore-user-config`, `--disable` for `plugins`, `apps`, `multi_agent`, `computer_use`, `browser_use`) and one without, each read-only on this repo or on `--repo`. The prompt asks the seat to quote its AGENTS.md's first line without reading a file, so the reply says whether a lean seat still has the project's instructions. It records each call's first `turn.completed` `input_tokens` and its reply. Without `--yes` it prints the two command lines and starts nothing; with it, it is paid. Raw output and `summary.json` go to `sandbox/codex-lean/`.
 
-Not run yet. Its figures go in the comment above `LEAN` in `engine/src/seats/codex.ts`, as Claude's do.
+**Run 12-18-26** (Codex 0.177.4, `gpt-6.3-astra` low, `--repo C:/git/mardiGras`, about 5 s each, no command run by either):
+
+- Lean: 9,979 input tokens (8,320 cached), and the AGENTS.md first line quoted.
+- Default: 12,890 input tokens (0 cached), the same line quoted.
+- So lean saves about 23 percent on the first turn, and `--ignore-user-config` keeps the project's AGENTS.md.
+
+The figures are in the comment above `LEAN` in `engine/src/seats/codex.ts`.

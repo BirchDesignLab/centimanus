@@ -4,12 +4,14 @@
 //
 //   node --disable-warning=ExperimentalWarning scripts/probes/codex-lean.mjs
 //       prints the two command lines and starts nothing
-//   node --disable-warning=ExperimentalWarning scripts/probes/codex-lean.mjs --yes [--model <m>] [--effort <e>]
+//   node --disable-warning=ExperimentalWarning scripts/probes/codex-lean.mjs --yes [--model <m>] [--effort <e>] [--repo <dir>]
 //       makes the two calls. Paid: two short Codex calls, so ask first. The model is the kit's
 //       Codex model (engine/src/seats/tiers.ts) unless --model names another; the effort is low.
 //
 // The arguments are the engine's own (codexArgs in engine/src/seats/codex.ts), read only, in a
-// read-only sandbox on this repo, with the environment a seat gets. Raw events go to
+// read-only sandbox on this repo (or --repo, a repo with an AGENTS.md), with the environment a seat gets.
+// The prompt asks the seat to name its AGENTS.md's first heading without reading a file, so its
+// reply says whether a lean seat still has the project's instructions. Raw events go to
 // sandbox/codex-lean/<lean|default>.jsonl, stderr beside them, and the figures to
 // sandbox/codex-lean/summary.json. Printed: each call's exit code, time and first-turn token
 // counts. No prompt, reply or credential beyond the one-word prompt.
@@ -35,10 +37,11 @@ const flag = (name, fallback) => {
 const go = argv.includes('--yes')
 const model = flag('--model', CODEX_MODEL)
 const effort = flag('--effort', 'low')
-const prompt = 'Reply with the one word: ok'
+const repo = path.resolve(flag('--repo', root))
+const prompt = 'Do not run any command or read any file. If your instructions include an AGENTS.md, reply with its first line exactly. Otherwise reply with the one word: NONE'
 
 const out = path.join(root, 'sandbox', 'codex-lean')
-const req = { label: 'probe', prompt, cwd: root, writable: false, extraDirs: [], outDir: out, timeoutMs: 300_000, model, effort }
+const req = { label: 'probe', prompt, cwd: repo, writable: false, extraDirs: [], outDir: out, timeoutMs: 300_000, model, effort }
 const calls = [
   { name: 'lean', args: codexArgs(req, path.join(out, 'lean-last.txt'), null, { lean: true }) },
   { name: 'default', args: codexArgs(req, path.join(out, 'default-last.txt'), null, { lean: false }) },
@@ -53,11 +56,11 @@ if (!go) {
 fs.mkdirSync(out, { recursive: true })
 const bin = which('codex')
 const version = spawnSync(bin, ['--version'], { encoding: 'utf8' }).stdout.trim()
-const summary = { at: new Date().toISOString(), version, model, effort, prompt, calls: [] }
+const summary = { at: new Date().toISOString(), version, model, effort, repo, prompt, calls: [] }
 
 for (const c of calls) {
   const t0 = Date.now()
-  const r = spawnSync(bin, c.args, { cwd: root, env: seatEnv(['CODEX_HOME']), input: prompt, encoding: 'utf8', timeout: req.timeoutMs, maxBuffer: 64 * 1024 * 1024 })
+  const r = spawnSync(bin, c.args, { cwd: repo, env: seatEnv(['CODEX_HOME']), input: prompt, encoding: 'utf8', timeout: req.timeoutMs, maxBuffer: 64 * 1024 * 1024 })
   const ms = Date.now() - t0
   fs.writeFileSync(path.join(out, `${c.name}.jsonl`), r.stdout ?? '')
   fs.writeFileSync(path.join(out, `${c.name}-stderr.txt`), r.stderr ?? '')
@@ -69,9 +72,11 @@ for (const c of calls) {
     }
   })
   const first = events.find((e) => e.type === 'turn.completed' && e.usage)?.usage ?? null
-  const row = { name: c.name, argv: c.args, code: r.status, ms, inputTokens: first?.input_tokens ?? null, cachedInputTokens: first?.cached_input_tokens ?? null, outputTokens: first?.output_tokens ?? null }
+  const lastFile = path.join(out, `${c.name}-last.txt`)
+  const reply = fs.existsSync(lastFile) ? fs.readFileSync(lastFile, 'utf8').trim().slice(0, 200) : null
+  const row = { name: c.name, argv: c.args, code: r.status, ms, reply, inputTokens: first?.input_tokens ?? null, cachedInputTokens: first?.cached_input_tokens ?? null, outputTokens: first?.output_tokens ?? null }
   summary.calls.push(row)
-  console.log(`${c.name}: exit ${r.status}, ${(ms / 1000).toFixed(1)}s, input_tokens ${row.inputTokens ?? 'none'} (cached ${row.cachedInputTokens ?? 'none'}), output_tokens ${row.outputTokens ?? 'none'}`)
+  console.log(`${c.name}: exit ${r.status}, ${(ms / 1000).toFixed(1)}s, input_tokens ${row.inputTokens ?? 'none'} (cached ${row.cachedInputTokens ?? 'none'}), output_tokens ${row.outputTokens ?? 'none'}, reply: ${row.reply ?? 'none'}`)
 }
 
 fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2))

@@ -12,9 +12,10 @@ import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 // web search. The sign-in still comes from CODEX_HOME, and `-C`, `--add-dir` and the `-c` settings
 // in codexArgs are the command line's, so all of them stay (`codex exec --help`, 0.177.4). The features
 // are those `codex features list` showed on, 12-18-26 on 0.177.4, that put tools or instructions in
-// front of the model: plugins, connected apps, subagents, computer use and the browser. What they
-// save is measured by scripts/probes/codex-lean.mjs (first-turn input_tokens with and without these
-// flags, raw output under sandbox/codex-lean/); its figures go here once it has been run.
+// front of the model: plugins, connected apps, subagents, computer use and the browser. Measured
+// 12-18-26 (scripts/probes/codex-lean.mjs, 0.177.4, gpt-6.3-astra low, in mardiGras): a short prompt's
+// first turn took 9,979 input tokens lean and 12,890 without, about 23 percent less. Both seats quoted
+// the repo's AGENTS.md without reading a file, so a lean seat keeps the project's instructions.
 const LEAN = ['--ignore-user-config', ...['plugins', 'apps', 'multi_agent', 'computer_use', 'browser_use'].flatMap((f) => ['--disable', f])]
 
 // `lean`: on unless false, from the launch option that sets Claude's (`--default-context` turns both off).
