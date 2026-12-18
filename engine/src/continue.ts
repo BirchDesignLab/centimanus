@@ -50,9 +50,9 @@ const json = (file: string): unknown => {
 }
 
 // What each call of a run returned, by key, and the keys whose last call failed. A seat_commit that
-// carries an output (the engine committed for a kit build seat and the reply names that commit,
-// seatcommit.ts reportCommit) replaces the agent_end's output it follows, so a continue replays
-// what the script was given.
+// carries an output (the engine committed for a kit seat, or failed to commit for a committer, and
+// the reply says so, seatcommit.ts reportCommit) replaces the agent_end's output it follows, so a
+// continue replays what the script was given.
 export function resultsOf(lines: Record<string, unknown>[]): { results: Map<string, unknown>; bad: Set<string> } {
   const results = new Map<string, unknown>()
   const bad = new Set<string>()
@@ -62,7 +62,7 @@ export function resultsOf(lines: Record<string, unknown>[]): { results: Map<stri
       results.set(l.key, l.output)
       bad.delete(l.key)
     } else if (l.type === 'agent_end') bad.add(l.key)
-    else if (l.type === 'seat_commit' && l.ok === true && 'output' in l && results.has(l.key)) results.set(l.key, l.output)
+    else if (l.type === 'seat_commit' && 'output' in l && results.has(l.key)) results.set(l.key, l.output)
   }
   return { results, bad }
 }

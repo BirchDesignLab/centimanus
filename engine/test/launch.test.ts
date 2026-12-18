@@ -9,6 +9,7 @@ import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { kitDispatch } from '../src/kit.ts'
 import { MAX_TIMER_MS, USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from '../src/launch.ts'
 import { realOf } from '../src/paths.ts'
+import { preflight } from '../src/preflight.ts'
 import { readLimits } from '../src/seats/room.ts'
 import { ruleFor, run } from '../src/runtime.ts'
 import type { SeatRule } from '../src/runtime.ts'
@@ -18,6 +19,7 @@ import { CODEX_MODEL, KIT_FALLBACK, KIT_SEATS, kitSeats } from '../src/seats/def
 import { fakeSeat } from '../src/seats/fake.ts'
 import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_HEAD_SEAT, CODEX_REVIEW_SEAT, CODEX_SEAT } from '../src/seats/tiers.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
+import { fixture, guard, limits, repo } from './helpers.ts'
 
 // ---------- --timeout-min ----------
 test('--timeout-min is a positive finite number of minutes, or the launch is refused before anything runs', () => {
@@ -97,16 +99,27 @@ test('--builds codex puts the build and fix seats on Codex too, in the kit defau
   assert.throws(() => parseRun(['s.js', '--cap', '3', '--builds', 'gemini']), /--builds must be claude, claude-only, codex or codex-only/)
 })
 
-test('--builds codex-only puts every seat on Codex, the kit own gate, ruler and head checks included', () => {
+test('--builds codex-only puts every seat on Codex, including the committer and head checks', () => {
   const map = kitSeats('sdd-wave', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>
   for (const label of ['implementer', 'fixer-r1', 'fixer-r3', 'gate-0', 'ruler-review', 'checker', 'progress-pre', 're-review-r1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
   for (const label of ['review', 'reviewer', 'reviewer-gate']) assert.deepEqual(ruleFor(map, label), codexReview, label)
   for (const label of ['verify-head-t1', 'verify-head-impl', 'verify-head-r2']) assert.deepEqual(ruleFor(map, label), codexHead, label)
-  // Except the committer (kit 1.7.0): Codex cannot commit in a linked worktree, so it stays Claude, on the kit's model.
-  for (const label of ['committer', 'committer-pre', 'committer-r1', 'committer-r2']) assert.deepEqual(ruleFor(map, label), claude(), label)
+  for (const label of ['committer', 'committer-pre', 'committer-r1', 'committer-r2']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const rule of [map.default, ...Object.values(map.rules ?? {})]) assert.equal(rule?.seat, 'codex')
   assert.deepEqual(ruleFor(KIT_SEATS, 'committer'), claude())
   assert.equal(parseRun(['s.js', '--cap', '3', '--builds', 'codex-only']).builds, 'codex-only')
   assert.throws(() => seatsFor('labels', null, false, 'codex-only'), /--builds is for the kit's default/)
+})
+
+test('--builds codex-only checks Codex room without reading or refreshing a Claude window', async () => {
+  const r = repo()
+  const { map } = seatsFor('sdd-task', null, false, 'codex-only')
+  const checked = await preflight({
+    script: fixture('sdd-task.js'), args: r.args, seatMap: map, cap: 5, cwd: r.dir, runDir: r.runDir, seatNames: ['claude', 'codex'],
+  }, guard(r.data, { codexLimits: () => limits(Date.now(), 10, 20), ping: async () => assert.fail('unexpected Claude ping') }))
+  assert.deepEqual(checked.reasons, [])
+  assert.equal(checked.codex?.ok, true)
+  assert.equal(checked.claude, null)
 })
 
 test("the models the default names are the ones in tiers.ts, and nowhere else in the engine's source", () => {

@@ -1,9 +1,9 @@
 // A Codex seat in a linked worktree cannot commit: git writes the worktree's index.lock under the
 // main checkout's .git/worktrees/<name>, and Codex's sandbox refuses that folder even when the .git
-// is added to it (probe: scripts/probes/codex-worktree-commit.mjs, Codex CLI 0.177.4). So for the
-// kit's build seats the engine does it for the seat: the seat is told not to try, leaves its
-// changes in the working tree and writes the commit message it would have used to a file, and when
-// it returns the engine stages and commits. No broader sandbox is asked for.
+// is added to it (probe: scripts/probes/codex-worktree-commit.mjs, Codex CLI 0.177.4). When the
+// kit asks a Codex build seat or committer to commit, the engine tells it to leave the changes in
+// the working tree and write its commit message to a file. The engine stages and commits when
+// the seat returns. No broader sandbox is asked for.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,13 +22,15 @@ export function isBriefScript(script: string): boolean {
 
 // The labels whose seats build: sdd-task's implementer and its fixers, and branch-review's fixer.
 export const BUILD_LABEL = /^(implementer|fixer)/
+// In controller mode the kit calls committer after the implementer, then committer-pre or
+// committer-r<n> after each fixer round (tare 1.7.1 and later).
+export const COMMITTER_LABEL = /^committer/
 
 // Who commits a task, as the kit's args name it (tare 1.7.0: sdd-task's `commit`): the implementer
 // (the default), nobody ("none": the task changes no tracked file), or a committer agent
 // ("controller": the implementer leaves its work in the tree and the kit's committer commits it).
-// The engine commits for a seat only in the first mode, and for a Codex seat in a linked worktree:
-// in the other two the kit's own prompt already tells the seat not to commit, and a second note,
-// or a second commit, would fight it.
+// In a linked worktree the engine takes over only the commit assigned to a Codex seat. In
+// controller mode the implementer and fixers leave their changes for the committer.
 //
 // A fourth mode is the engine's own, for `brief` (a free-form brief, not the kit): "engine". The
 // seat is always told not to commit and the engine always commits when it returns, for any build
@@ -73,12 +75,14 @@ export function readOnlyCall(args: unknown, brief: boolean, label: string): bool
   return readOnlyBrief(args, brief) || webCall(args, brief, label)
 }
 
-// Does the engine commit for this call? In `engine` mode (the brief script only) for any build seat;
-// in the kit's default mode only for a Codex seat in a linked worktree (`seatCommits`, set by main.ts).
+// A writable brief uses the engine in any checkout. For the kit, main.ts sets seatCommits
+// only in a linked worktree.
 export function engineCommits(o: { seatCommits: boolean; vendor: string; label: string; args: unknown; brief: boolean }): boolean {
-  if (!BUILD_LABEL.test(o.label)) return false
   const mode = commitModeOf(o.args, o.brief)
-  return mode === 'engine' || (o.seatCommits && o.vendor === 'codex' && mode === 'implementer')
+  if (mode === 'engine') return BUILD_LABEL.test(o.label)
+  if (!o.seatCommits || o.vendor !== 'codex') return false
+  if (mode === 'controller') return COMMITTER_LABEL.test(o.label)
+  return mode === 'implementer' && BUILD_LABEL.test(o.label)
 }
 
 export const MESSAGE_FILE = 'commit-message.txt'
@@ -96,8 +100,22 @@ export function engineNote(messageFile: string): string {
   ].join('\n')
 }
 
-// Said to the seat after the script's own prompt.
-export function worktreeNote(messageFile: string): string {
+// Said to the seat after the script's own prompt. A committer (COMMITTER_LABEL) is told to reconcile
+// and report in the kit's COMMITTED shape; a build seat, to report as an implementer.
+export function worktreeNote(messageFile: string, label = ''): string {
+  if (COMMITTER_LABEL.test(label)) {
+    return [
+      '',
+      '---',
+      'Engine note overriding the staging and commit steps above. Reconcile the reported paths with the tree and check ignores exactly as instructed above.',
+      'Do not run `git add` or `git commit`. Leave the reconciled paths in the working tree. The engine stages and commits the changes when you return.',
+      'Write the exact commit message given above to the following file.',
+      messageFile,
+      'Return COMMITTED with committed: true, sha: "", and subject set to the first line of the message.',
+      'List the reconciled paths you would have committed in committedFiles. Report ignored and failed as found and set problem to "".',
+      'If you would have stopped, report committed: false, sha: "", committedFiles: [] and explain why in problem.',
+    ].join('\n')
+  }
   return [
     '',
     '---',
@@ -113,29 +131,35 @@ export const headOf = (cwd: string): string | null => {
   return r.ok && r.out ? r.out : null
 }
 
-// A commit not made may carry: `left`, what a seat that committed itself left in the tree, and `file`,
-// the message file the engine's own failed commit used (the work is then staged).
-// The seat was told to report "an empty commits list, and head as git rev-parse HEAD shows it", and
-// the engine then committed. A kit work report that still says so reads, to the kit's verifyHead,
-// as a commit someone else made (mardiGrasMambo wave w4, en_mxsk45el7b118fa6). So the reply the
-// script gets names the engine's commit: head is the new HEAD and the commit is added to commits.
-// Anything that is not an object with a commits list is returned as it is.
-export function reportCommit(output: unknown, made: { head: string; message: string }): unknown {
+// A commit not made may carry what the seat left after committing itself, or the message file
+// the engine used when git refused the commit and left the work staged.
+export type Committed =
+  | { committed: true; head: string; files: string[]; message: string }
+  | { committed: false; why: string; left?: { paths: number; file: string }; file?: string }
+
+// The kit checks a committer's paths against committedFiles and ignored. For a build seat
+// verifyHead checks head and commits instead. Keep both reports in step with the engine.
+export function reportCommit(output: unknown, made: Committed): unknown {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return output
   const o = output as Record<string, unknown>
-  if (!Array.isArray(o.commits)) return output
+  const committer = typeof o.committed === 'boolean'
+  if (made.committed === false) {
+    return committer ? { ...o, committed: false, sha: '', committedFiles: [], problem: made.why } : output
+  }
   const subject = made.message.split('\n')[0]?.trim() ?? ''
+  if (committer) return { ...o, committed: true, sha: made.head, subject, committedFiles: made.files, problem: '' }
+  if (!Array.isArray(o.commits)) return output
   const had = o.commits.filter((c) => !(c !== null && typeof c === 'object' && (c as { sha?: unknown }).sha === made.head))
   return { ...o, head: made.head, commits: [...had, { sha: made.head, subject }] }
 }
 
-export type Committed ={ committed: true; head: string; files: string[]; message: string } | { committed: false; why: string; left?: { paths: number; file: string }; file?: string }
+type CommitOptions = { before: string | null; label: string; messageFile: string; trailer?: string; vendor?: string }
 
 // After a seat that was told not to commit has returned: stage what it left and commit it, unless
 // HEAD moved (it committed after all) or there is nothing to commit. Files git ignores are not
 // staged. The message is the seat's own file, else a plain line saying who made the commit; the
 // run's trailer, when the args name one and the message lacks it, ends it.
-export function commitForSeat(cwd: string, o: { before: string | null; label: string; messageFile: string; trailer?: string; vendor?: string }): Committed {
+export function commitForSeat(cwd: string, o: CommitOptions): Committed {
   if (!o.before) return { committed: false, why: 'HEAD was not known before the call' }
   const now = headOf(cwd)
   if (now !== o.before) {
@@ -147,10 +171,13 @@ export function commitForSeat(cwd: string, o: { before: string | null; label: st
   const status = git(cwd, ['status', '--porcelain'])
   if (!status.ok) return { committed: false, why: `git status failed: ${status.out}` }
   if (!status.out) return { committed: false, why: 'nothing was changed' }
+  // Build seats and committers both stage all tree changes. Preflight requires git to ignore
+  // the run folder, so the journal, seat output and commit message stay out of the commit.
   const added = git(cwd, ['add', '-A'])
   if (!added.ok) return { committed: false, why: `git add failed: ${added.out}` }
-  const staged = git(cwd, ['diff', '--cached', '--name-only'])
-  const files = staged.ok ? staged.out.split('\n').filter(Boolean) : []
+  const staged = git(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z'])
+  if (!staged.ok) return { committed: false, why: `git diff failed: ${staged.out}` }
+  const files = staged.out.split('\0').filter(Boolean)
   if (!files.length) return { committed: false, why: 'nothing was left to stage' }
   let message = ''
   try {

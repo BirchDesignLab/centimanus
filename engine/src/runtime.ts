@@ -856,7 +856,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const messageFile = path.join(outDir, MESSAGE_FILE)
       const instructions = 'If a check refuses something, leave it out and report it; never encode, split or disguise a value to pass a check.'
       const sent = [String(prompt), instructions]
-      if (commitsFor) sent.push((engineMode ? engineNote : worktreeNote)(messageFile))
+      if (commitsFor) sent.push((engineMode ? engineNote(messageFile) : worktreeNote(messageFile, label)))
       // A read-only seat's HEAD is taken too: it must not have moved.
       const headBefore = commitsFor || readOnly ? headOf(o.cwd) : null
       if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
@@ -1006,9 +1006,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         const made = commitForSeat(o.cwd, { before: headBefore, label, messageFile, vendor: seat.name, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
         // A kit task's reply names the commit the engine made for it; the journal keeps that reply,
         // and a continue replays it (continue.ts resultsOf).
-        const told = made.committed && !engineMode ? reportCommit(res.output, made) : res.output
-        if (told !== res.output) res = { ...res, output: told }
-        write('seat_commit', { key, label, ...(made.committed ? { ok: true, head: made.head, files: made.files } : { ok: false, why: made.why }), ...(told !== undefined && made.committed && !engineMode ? { output: told } : {}) })
+        // A committer's reply also says when the engine's commit failed, so the kit stops on it.
+        const told = engineMode ? res.output : reportCommit(res.output, made)
+        const changed = told !== res.output
+        if (changed) res = { ...res, output: told }
+        write('seat_commit', { key, label, ...(made.committed ? { ok: true, head: made.head, files: made.files } : { ok: false, why: made.why }), ...(changed ? { output: told } : {}) })
         if (engineMode) {
           st.finish.commits.push(made.committed ? { label, ok: true, head: made.head, files: made.files } : { label, ok: false, why: made.why, ...(made.file ? { file: made.file } : {}) })
           // The seat committed its own work and left some of it: kept as a diff, and said in the end.

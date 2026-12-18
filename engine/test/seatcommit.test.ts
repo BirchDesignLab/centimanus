@@ -4,10 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { briefArgs, briefOutcome, finishLines } from '../src/brief.ts'
+import { resultsOf } from '../src/continue.ts'
 import { ROOT } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { BUILD_LABEL, MESSAGE_FILE, READER_LABEL, commitForSeat, commitModeOf, headOf, readOnlyBrief, readOnlyCall, webBrief, webCall } from '../src/seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, READER_LABEL, commitForSeat, commitModeOf, engineCommits, headOf, readOnlyBrief, readOnlyCall, webBrief, webCall } from '../src/seatcommit.ts'
 import { readerRefusal } from '../src/seats/types.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Seat, SeatRequest, SeatResult } from '../src/seats/types.ts'
@@ -37,6 +38,19 @@ function worktree(): { main: string; wt: string; msg: string } {
 test('the labels that build are the kit implementer and fixers, and nothing else', () => {
   for (const l of ['implementer', 'implementer-retry', 'implementer-continue', 'fixer-pre', 'fixer-r1', 'fixer-r4', 'fixer', 'fixer-retry']) assert.ok(BUILD_LABEL.test(l), l)
   for (const l of ['review', 're-review-r1', 'reviewer', 'ruler-review', 'gate-0', 'checker', 'verify-head-impl', 'progress-pre']) assert.equal(BUILD_LABEL.test(l), false, l)
+})
+
+test('controller mode delegates only a linked worktree Codex committer to the engine', () => {
+  const call = { seatCommits: true, vendor: 'codex', args: { commit: 'controller' }, brief: false }
+  for (const label of ['committer', 'committer-pre', 'committer-r1', 'committer-r12']) {
+    assert.equal(engineCommits({ ...call, label }), true, label)
+    assert.equal(engineCommits({ ...call, label, vendor: 'claude' }), false, label)
+    assert.equal(engineCommits({ ...call, label, seatCommits: false }), false, label)
+    for (const commit of ['implementer', 'none', 'engine']) {
+      assert.equal(engineCommits({ ...call, label, args: { commit }, brief: commit === 'engine' }), false, commit)
+    }
+  }
+  for (const label of ['implementer', 'fixer-pre', 'fixer-r1', 'review']) assert.equal(engineCommits({ ...call, label }), false, label)
 })
 
 test('what a seat left is staged and committed with the seat own message, the trailer last, and HEAD moves', () => {
@@ -85,11 +99,15 @@ test('no commit, and the reason said: nothing changed, only ignored files change
   assert.equal(sh(wt, 'status', '--porcelain'), '?? d.txt', 'left as it was')
 })
 
-test('a commit git refuses is said and not thrown', () => {
-  const { main, wt, msg } = worktree()
+function refuseCommit(main: string) {
   const hook = path.join(main, '.git', 'hooks', 'pre-commit')
   fs.mkdirSync(path.dirname(hook), { recursive: true })
   fs.writeFileSync(hook, '#!/bin/sh\necho no >&2\nexit 1\n', { mode: 0o755 })
+}
+
+test('a commit git refuses is said and not thrown', () => {
+  const { main, wt, msg } = worktree()
+  refuseCommit(main)
   fs.writeFileSync(path.join(wt, 'a.txt'), 'a\n')
   const got = commitForSeat(wt, { before: headOf(wt), label: 'implementer', messageFile: msg })
   assert.equal(got.committed, false)
@@ -98,8 +116,8 @@ test('a commit git refuses is said and not thrown', () => {
 
 // ---------- in a run ----------
 // A seat of the given name that leaves a file, and a message where it was told to put one, as a
-// seat told not to commit would; it answers DONE with no commits.
-function leaver(name: string, cwd: string): Seat & { prompts: Map<string, string>; writables: boolean[] } {
+// seat told not to commit would. The kit's committer answers with COMMITTED.
+function leaver(name: string, cwd: string, committerReply?: unknown): Seat & { prompts: Map<string, string>; writables: boolean[] } {
   const prompts = new Map<string, string>()
   const writables: boolean[] = []
   return {
@@ -110,12 +128,14 @@ function leaver(name: string, cwd: string): Seat & { prompts: Map<string, string
       prompts.set(req.label, req.prompt)
       writables.push(req.writable)
       fs.mkdirSync(req.outDir, { recursive: true })
-      if (req.label === 'implementer') {
-        fs.writeFileSync(path.join(cwd, 'built.txt'), 'built\n')
+      if (req.label === 'implementer') fs.writeFileSync(path.join(cwd, 'built.txt'), 'built\n')
+      const committer = req.label.startsWith('committer')
+      if (req.label === 'implementer' || committer) {
         const at = /^(.*commit-message\.txt)$/m.exec(req.prompt)?.[1]
         if (at) fs.writeFileSync(at, 'feat: built it\n')
       }
-      return { ok: true, output: { status: 'DONE', commits: [] }, session: null, usage: null, costUsd: null, ms: 1, denials: 0, started: true }
+      const output = committer ? committerReply : { status: 'DONE', commits: [] }
+      return { ok: true, output, session: null, usage: null, costUsd: null, ms: 1, denials: 0, started: true }
     },
   }
 }
@@ -136,6 +156,8 @@ test('in a linked worktree a Codex build call is told not to commit, and the eng
   assert.notEqual(headOf(wt), before)
   assert.equal(sh(wt, 'log', '-1', '--format=%B').trim(), 'feat: built it\n\nCo-Authored-By: T <t@t>')
   assert.match(seat.prompts.get('implementer') ?? '', /does not let you run `git add`/)
+  assert.match(seat.prompts.get('implementer') ?? '', /status DONE, an empty commits list/)
+  assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /committedFiles/)
   assert.doesNotMatch(seat.prompts.get('review') ?? '', /Engine note/)
   assert.ok(got.said.some((l) => /implementer: committed [0-9a-f]{7} for the seat \(1 file\)/.test(l)), got.said.join('\n'))
   const lines = fs.readFileSync(path.join(got.runDir, 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
@@ -162,7 +184,6 @@ test('a Codex build call the engine committed for returns the real head and the 
   const lines = fs.readFileSync(path.join(got.runDir, 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
   const sc = lines.find((l) => l.type === 'seat_commit')
   assert.deepEqual(sc?.output, built)
-  const { resultsOf } = await import('../src/continue.ts')
   assert.deepEqual(resultsOf(lines).results.get(String(sc?.key)), built, 'a continue replays the reply with the commit in it')
 })
 
@@ -175,7 +196,62 @@ test('a reply that is not a kit work report is returned as the seat gave it, the
   assert.ok(got.said.some((l) => /implementer: committed [0-9a-f]{7} for the seat/.test(l)), got.said.join('\n'))
 })
 
-test('a task whose kit commit mode is none or controller gets no commit note or commit from the engine', async () => {
+const pending = { committed: true, sha: '', subject: 'feat: built it', problem: '', ignored: ['sandbox/run'], failed: [], committedFiles: ['built.txt'] }
+
+async function controller(wt: string, reply: typeof pending, label = 'committer') {
+  const seat = leaver('codex', wt, reply)
+  const args = { commit: 'controller', labels: ['implementer', label] }
+  const runDir = path.join(wt, 'sandbox', 'run')
+  const end = await run({
+    runId: 'en_controller', script: fixture('labels.js'), args, argsFile: null, seats: { codex: seat },
+    seatMap: { default: { seat: 'codex' } }, cap: 3, runDir, cwd: wt,
+    extraDirs: [], seatCommits: true, timeoutMs: 5000, say: () => {},
+  })
+  assert.equal(end.how, 'returned')
+  assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /Engine note/)
+  const lines = fs.readFileSync(path.join(runDir, 'journal.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+  const commit = lines.find((l) => l.type === 'seat_commit')
+  const output = (end.result as unknown[])[1] as typeof pending
+  assert.deepEqual(resultsOf(lines).results.get(String(commit?.key)), output, 'a continue replays the same committer reply')
+  return { prompt: seat.prompts.get(label) ?? '', output }
+}
+
+test('each Codex committer gets the reconciliation and COMMITTED instructions', async () => {
+  for (const label of ['committer', 'committer-pre', 'committer-r2']) {
+    const { wt } = worktree()
+    const { prompt, output } = await controller(wt, pending, label)
+    assert.match(prompt, /reconcile.*ignore/i, label)
+    assert.match(prompt, /do not run `git add` or `git commit`/i, label)
+    assert.match(prompt, /commit-message\.txt/, label)
+    assert.match(prompt, /COMMITTED.*committed: true.*sha: "".*subject.*first line/, label)
+    assert.match(prompt, /committedFiles.*ignored.*failed.*problem/, label)
+    assert.match(prompt, /committed: false/, label)
+    assert.doesNotMatch(prompt, /status DONE|commits list/, label)
+    assert.deepEqual(output, { ...pending, sha: headOf(wt) }, label)
+  }
+})
+
+test("the kit gets the engine's commit and actual files even when the committer reported no commit", async () => {
+  const { wt } = worktree()
+  const { output } = await controller(wt, { ...pending, committed: false, subject: '', problem: 'could not stage', committedFiles: [] })
+  assert.equal(sh(wt, 'show', 'HEAD:built.txt'), 'built')
+  assert.equal(sh(wt, 'diff', '--name-only', '--no-renames', 'HEAD^', 'HEAD'), 'built.txt', 'the run files stay out')
+  assert.deepEqual(output, { ...pending, sha: headOf(wt), subject: sh(wt, 'log', '-1', '--format=%s') })
+})
+
+test('a refused engine commit replaces the committer success with the Git problem', async () => {
+  const { main, wt } = worktree()
+  const before = headOf(wt)
+  refuseCommit(main)
+  const { output } = await controller(wt, pending)
+  assert.equal(headOf(wt), before)
+  assert.equal(output.committed, false)
+  assert.equal(output.sha, '')
+  assert.deepEqual(output.committedFiles, [])
+  assert.match(output.problem, /git commit failed:.*no/s)
+})
+
+test('an implementer whose kit commit mode is none or controller gets no commit note or commit from the engine', async () => {
   for (const commit of ['none', 'controller']) {
     const { wt } = worktree()
     const seat = leaver('codex', wt)

@@ -30,10 +30,9 @@ import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVI
 export { KIT_SCRIPTS, CODEX_MODEL }
 
 // Who takes the kit's seats (--builds). 'claude' is the default: Claude builds, Codex checks.
-// 'codex' sends the build and fix seats to Codex too. 'codex-only' puts every seat on Codex, the
-// kit's own gate, ruler and head checks included, except the committer (Codex cannot commit in a
-// linked worktree), which stays Claude. The models
-// and the few pinned efforts are in tiers.ts.
+// 'codex' sends the build and fix seats to Codex too. 'codex-only' puts every seat on Codex,
+// including the committer. In a linked worktree the engine commits for it (seatcommit.ts).
+// The models and the few pinned efforts are in tiers.ts.
 // 'claude-only' puts every seat on Claude, each on the kit's own model and effort: no Codex seat,
 // so no window of Codex's is looked at.
 export type Builds = 'claude' | 'claude-only' | 'codex' | 'codex-only'
@@ -54,9 +53,6 @@ function mapFor(builds: Builds): SeatMap {
       ...Object.fromEntries(RECHECK_LABELS.map((l) => [l, CODEX_SEAT])),
       // The kit asks Haiku for these with no effort; Codex always takes one, so they go low.
       ...(builds === 'codex-only' ? { 'verify-head*': CODEX_HEAD_SEAT } : {}),
-      // Kit 1.7.0's committer, and from 1.7.1 its one after each fixer round (committer-pre, committer-r<n>), for a task whose implementer cannot write git (commit "controller"): a
-      // Codex seat cannot commit in a linked worktree either, so it is Claude, on the kit's own model.
-      ...(builds === 'codex-only' ? { 'committer*': { seat: 'claude' } } : {}),
     },
   }
 }
