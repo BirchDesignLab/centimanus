@@ -70,7 +70,7 @@ A program is a JSON object. Unknown keys are refused. Every problem is reported 
     { "id": "A", "kind": "wave", "tasks": "1,2", "branch": "docs-a", "cap": 6, "then": "pr" },
     { "id": "B", "kind": "wave", "tasks": "3", "branch": "docs-b", "cap": 4, "needs": ["merged:A"] },
     { "id": "rule-theme", "kind": "you", "what": "pick the theme" },
-    { "id": "C", "kind": "session", "branch": "docs-c", "brief": "briefs/c.md", "on": "claude", "cap": 2, "needs": ["merged:B", "done:rule-theme", "ruled:layout"] }
+    { "id": "C", "kind": "session", "branch": "docs-c", "brief": "briefs/c.md", "on": "claude", "cap": 2, "web": true, "timeoutMin": 90, "needs": ["merged:B", "done:rule-theme", "ruled:layout"] }
   ]
 }
 ```
@@ -81,9 +81,27 @@ Steps:
 
 | kind | what it is | done when | fields |
 | --- | --- | --- | --- |
-| `wave` | tasks of a plan run by `engine wave` | its branch has a pull request merged into `base` | `tasks`, `branch`, `cap` required; `builds`, `commit`, `then`, `needs`, `what` optional |
-| `session` | one brief run by `engine brief` | same | `branch` required; `brief`, `on`, `cap`, `then`, `needs`, `what` optional |
+| `wave` | tasks of a plan run by `engine wave` | its branch has a pull request merged into `base` | `tasks`, `branch`, `cap` required; `needs`, `what` and the wave's engine options optional |
+| `session` | one brief run by `engine brief` | same | `branch` required; `brief`, `on`, `cap`, `needs`, `what` and the session's engine options optional |
 | `you` | work only the developer does | the developer ran `conduct done` | `needs`, `what` only; no branch |
+
+Engine options: a step names the engine's own options as fields, and `status` prints them in the command, in this order. A flag set `false` is left out.
+
+| field | prints as | steps | value |
+| --- | --- | --- | --- |
+| `builds` | `--builds` | wave | a non-empty string |
+| `commit` | `--commit` | wave | a non-empty string |
+| `model` | `--model` | session | a non-empty string |
+| `effort` | `--effort` | session | a non-empty string |
+| `readOnly` | `--read-only` | session | true or false |
+| `web` | `--web` | session | true or false |
+| `name` | `--name` | wave, session | a non-empty string |
+| `fallback` | `--fallback` | wave, session | true or false |
+| `wait` | `--wait` | wave, session | true or false |
+| `timeoutMin` | `--timeout-min` | wave, session | minutes above 0 |
+| `then` | `--then` | wave, session | `push` or `pr` |
+
+The names say what an option does, never which vendor: `on` alone names the vendor, and the engine maps each option to that vendor's seat. `check` holds each value to its shape only. Which options go together (`then` with `readOnly`, say) is the engine's to rule when the command runs, so that rule lives in one place. The table is `ENGINE_OPTIONS` in `src/program.ts`; a new engine option is one row there.
 
 A need is `merged:<step>` (a wave or session step with a merged pull request), `done:<step>` (any step) or `ruled:<name>` (a ruling record, not a step). A step id and a branch are each used once. Needs may not form a circle.
 

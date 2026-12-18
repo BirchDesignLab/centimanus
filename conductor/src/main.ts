@@ -35,7 +35,7 @@ import type { Forecast, Ranged } from './forecast.ts'
 import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
 import type { Runner } from './facts.ts'
 import { known } from './known.ts'
-import { order, parseProgram } from './program.ts'
+import { optionArgs, order, parseProgram } from './program.ts'
 import type { Problem, Program, Step } from './program.ts'
 import { processAlive, runsFor } from './runs.ts'
 import type { Run } from './runs.ts'
@@ -95,10 +95,7 @@ const planPath = (program: Pick<Program, 'repo' | 'plan'>): string => {
  */
 export function waveCommand(step: Step, program: Program): string {
   const a = ['npm', 'run', 'engine', '--', 'wave', '--plan', planPath(program), '--task', step.tasks ?? '<tasks>', '--repo', stepFolder(step, program), '--cap', String(step.cap ?? '<n>')]
-  if (step.builds !== undefined) a.push('--builds', step.builds)
-  if (step.commit !== undefined) a.push('--commit', step.commit)
-  if (step.then !== undefined) a.push('--then', step.then)
-  return line(a)
+  return line([...a, ...optionArgs(step)])
 }
 
 /**
@@ -106,13 +103,12 @@ export function waveCommand(step: Step, program: Program): string {
  * the top of engine/src/main.ts. Kept in this one function so its shape can change with the engine's.
  * The brief is
  * positional (a file, or `-`); there is no --branch, --repo is the step's folder. A value the step
- * does not name prints as a placeholder. --model, --effort, --name and --read-only are the developer's
- * to add; a step has no field for them.
+ * does not name prints as a placeholder. The engine options the step names follow, as
+ * ENGINE_OPTIONS (program.ts) gives them.
  */
 export function sessionCommand(step: Step, program: Program): string {
   const a = ['npm', 'run', 'engine', '--', 'brief', step.brief ?? '<brief file>', '--on', step.on ?? '<claude|codex>', '--repo', stepFolder(step, program), '--cap', step.cap === undefined ? '<n>' : String(step.cap)]
-  if (step.then !== undefined) a.push('--then', step.then)
-  return line(a)
+  return line([...a, ...optionArgs(step)])
 }
 
 // The command for a step that may start, whichever its kind.

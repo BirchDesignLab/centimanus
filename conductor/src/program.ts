@@ -19,15 +19,75 @@ export type Step = {
   branch?: string
   // wave only: the plan's task names joined by commas, as `engine wave --task` takes them.
   tasks?: string
-  // wave and session: the paid call's cap, and what to do with a finished branch.
+  // wave and session: the paid call's cap.
   cap?: number
-  builds?: string
-  commit?: string
-  then?: 'push' | 'pr'
   // session only, all optional: the brief file the session is started on, and the vendor that runs
   // it. Provisional with the session command (see sessionCommand in main.ts).
   brief?: string
   on?: 'claude' | 'codex'
+  // The engine's own options, as ENGINE_OPTIONS below names them: which kinds take each, and its flag.
+  builds?: string
+  commit?: string
+  model?: string
+  effort?: string
+  readOnly?: boolean
+  web?: boolean
+  name?: string
+  fallback?: boolean
+  wait?: boolean
+  timeoutMin?: number
+  then?: 'push' | 'pr'
+}
+
+// What a value of an engine option must look like: a non-empty string, true or false (printed as a
+// bare flag when true, left out when false), minutes above 0, or one of a list.
+export type OptionShape = 'text' | 'flag' | 'minutes' | readonly string[]
+export type EngineOption = { key: keyof Step; flag: string; kinds: readonly ('wave' | 'session')[]; shape: OptionShape }
+
+// The engine's own options a step may name, one row each: the step's field, the flag it is printed
+// as, the kinds of step that take it, and the shape of its value. The command builders (main.ts)
+// print them in this order, after the command's own parts; parseStep holds each to its shape.
+// Shape only: which options go together (--then with --read-only, --fallback with a vendor) is the
+// engine's to rule at launch, so that rule lives in one place and cannot drift from this copy.
+// Every name says what it does, never which vendor: `on` alone names the vendor, and a step on
+// Claude and the same step on Codex take the same options (the engine maps each to its seat).
+// A new engine option is one row here, its field on Step, a case in program.test.ts and a line in
+// the README. Mirrors parseBrief (engine/src/brief.ts), parseWave (engine/src/wave.ts) and parseRun
+// (engine/src/launch.ts), read 12-18-26; copied, not imported.
+export const ENGINE_OPTIONS: readonly EngineOption[] = [
+  { key: 'builds', flag: '--builds', kinds: ['wave'], shape: 'text' },
+  { key: 'commit', flag: '--commit', kinds: ['wave'], shape: 'text' },
+  { key: 'model', flag: '--model', kinds: ['session'], shape: 'text' },
+  { key: 'effort', flag: '--effort', kinds: ['session'], shape: 'text' },
+  { key: 'readOnly', flag: '--read-only', kinds: ['session'], shape: 'flag' },
+  { key: 'web', flag: '--web', kinds: ['session'], shape: 'flag' },
+  { key: 'name', flag: '--name', kinds: ['wave', 'session'], shape: 'text' },
+  { key: 'fallback', flag: '--fallback', kinds: ['wave', 'session'], shape: 'flag' },
+  { key: 'wait', flag: '--wait', kinds: ['wave', 'session'], shape: 'flag' },
+  { key: 'timeoutMin', flag: '--timeout-min', kinds: ['wave', 'session'], shape: 'minutes' },
+  { key: 'then', flag: '--then', kinds: ['wave', 'session'], shape: ['push', 'pr'] },
+]
+
+const fits = (shape: OptionShape, v: unknown): boolean =>
+  shape === 'text' ? typeof v === 'string' && v.trim() !== ''
+    : shape === 'flag' ? typeof v === 'boolean'
+      : shape === 'minutes' ? typeof v === 'number' && Number.isFinite(v) && v > 0
+        : typeof v === 'string' && shape.includes(v)
+
+const shapeText = (shape: OptionShape): string =>
+  shape === 'text' ? 'a non-empty string' : shape === 'flag' ? 'true or false' : shape === 'minutes' ? 'a number of minutes above 0' : shape.map((v) => `"${v}"`).join(' or ')
+
+// The flags a step's options print as, in the table's order. A flag set false prints nothing.
+export function optionArgs(step: Step): string[] {
+  const out: string[] = []
+  for (const o of ENGINE_OPTIONS) {
+    if (step.kind === 'you' || !o.kinds.includes(step.kind)) continue
+    const v = step[o.key]
+    if (v === undefined || v === false) continue
+    if (v === true) out.push(o.flag)
+    else out.push(o.flag, String(v))
+  }
+  return out
 }
 
 export type Program = {
@@ -74,11 +134,12 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const NEED = /^(merged|done|ruled):(\S+)$/
 const KINDS: readonly StepKind[] = ['wave', 'session', 'you']
 const TOP_KEYS = ['version', 'name', 'repo', 'base', 'plan', 'atOnce', 'steps']
-const STEP_KEYS = ['id', 'kind', 'tasks', 'branch', 'cap', 'builds', 'commit', 'then', 'needs', 'what', 'brief', 'on']
-// Fields by kind: a wave takes WAVE_ONLY and BOTH; a session takes SESSION_ONLY and BOTH; a you step none.
-const WAVE_ONLY = ['tasks', 'builds', 'commit']
+const STEP_KEYS: string[] = ['id', 'kind', 'tasks', 'branch', 'cap', 'needs', 'what', 'brief', 'on', ...ENGINE_OPTIONS.map((o) => o.key)]
+// The step's own fields by kind (the engine's options say their kinds in ENGINE_OPTIONS): a wave takes
+// WAVE_ONLY and BOTH; a session takes SESSION_ONLY and BOTH; a you step none.
+const WAVE_ONLY = ['tasks']
 const SESSION_ONLY = ['brief', 'on']
-const BOTH = ['cap', 'then']
+const BOTH = ['cap']
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -160,10 +221,8 @@ function parseStep(s: unknown, where: string, add: Add): Step | undefined {
   else kind = s.kind as StepKind
 
   if (has(s, 'what') && !text(s.what)) note('type', label, 'what must be a non-empty string')
-  if (has(s, 'builds') && !text(s.builds)) note('type', label, 'builds must be a non-empty string')
-  if (has(s, 'commit') && !text(s.commit)) note('type', label, 'commit must be a non-empty string')
   if (has(s, 'cap') && !count(s.cap)) note('type', label, 'cap must be a positive whole number')
-  if (has(s, 'then') && s.then !== 'push' && s.then !== 'pr') note('type', label, 'then must be "push" or "pr"')
+  for (const o of ENGINE_OPTIONS) if (has(s, o.key) && !fits(o.shape, s[o.key])) note('type', label, `${o.key} must be ${shapeText(o.shape)}`)
   if (has(s, 'brief') && !text(s.brief)) note('type', label, 'brief must be a non-empty string: the brief file')
   if (has(s, 'on') && s.on !== 'claude' && s.on !== 'codex') note('type', label, 'on must be "claude" or "codex"')
   if (has(s, 'branch') && !(typeof s.branch === 'string' && /^\S+$/.test(s.branch))) note('type', label, 'branch must be a non-empty string with no spaces')
@@ -205,6 +264,12 @@ function parseStep(s: unknown, where: string, add: Add): Step | undefined {
   if (kind === 'you') {
     for (const k of BOTH) if (has(s, k)) note('field-for-kind', label, `${k} belongs to a wave or a session, not a you step`)
   }
+  if (kind !== undefined) {
+    for (const o of ENGINE_OPTIONS) {
+      if (!has(s, o.key) || (kind !== 'you' && o.kinds.includes(kind))) continue
+      note('field-for-kind', label, `${o.key} belongs to ${o.kinds.map((k) => `a ${k}`).join(' or ')}, not a ${kind}${kind === 'you' ? ' step' : ''}`)
+    }
+  }
 
   if (id === undefined || kind === undefined) return undefined
   const step: Step = { id, kind, needs }
@@ -212,11 +277,9 @@ function parseStep(s: unknown, where: string, add: Add): Step | undefined {
   if (typeof s.branch === 'string') step.branch = s.branch
   if (typeof s.tasks === 'string') step.tasks = s.tasks
   if (typeof s.cap === 'number') step.cap = s.cap
-  if (typeof s.builds === 'string') step.builds = s.builds
-  if (typeof s.commit === 'string') step.commit = s.commit
-  if (s.then === 'push' || s.then === 'pr') step.then = s.then
   if (typeof s.brief === 'string') step.brief = s.brief
   if (s.on === 'claude' || s.on === 'codex') step.on = s.on
+  for (const o of ENGINE_OPTIONS) if (has(s, o.key) && fits(o.shape, s[o.key])) (step as Record<string, unknown>)[o.key] = s[o.key]
   return step
 }
 
