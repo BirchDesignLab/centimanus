@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { codexEffort } from './effort.ts'
+import { beatReader, codexTools } from './heartbeat.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
 import { readerRefusal } from './types.ts'
@@ -100,6 +101,7 @@ export function codexSeat(o: { bin?: string; proc?: typeof runProcess } = {}): S
       // The session id arrives on the first line of the stream; say so as soon as it does.
       let head = ''
       let told = false
+      const beats = req.onBeat ? beatReader(codexTools, req.onBeat) : null
       const ran = await (o.proc ?? runProcess)(bin, args, {
         cwd: req.cwd,
         env: seatEnv(['CODEX_HOME']),
@@ -110,6 +112,7 @@ export function codexSeat(o: { bin?: string; proc?: typeof runProcess } = {}): S
         onStart: req.onStart,
         signal: req.signal,
         onStdout: (chunk) => {
+          beats?.(chunk)
           if (told) return
           head += chunk
           for (const e of jsonLines(head.slice(0, head.lastIndexOf('\n') + 1)) as Array<Record<string, any>>) {

@@ -19,6 +19,8 @@ import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
+import { beatLine } from './seats/heartbeat.ts'
+import type { Beat } from './seats/heartbeat.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
@@ -93,7 +95,12 @@ export type RunSpec = {
   holdSpareMs?: number
   // How often a call that may not start yet looks at the windows again. LOOK_MS unless a test says otherwise.
   lookMs?: number
+  // How often a running call says it is alive (#112). BEAT_MS unless a test says otherwise.
+  beatMs?: number
 }
+
+// How often a running call prints its heartbeat: elapsed time, tools so far, the last one's name.
+export const BEAT_MS = 60_000
 
 // How often a call that may not start yet looks again.
 const LOOK_MS = 20_000
@@ -804,6 +811,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         // A paid call is written down before it is started; one that cannot be is not started.
         if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir, ...(web ? { web: true } : {}) })) return hang()
         flight = isVendor(seat.name) ? st.meter.begin(seat.name) : null
+        // From the terminal a working seat must not look like a hung one (#112).
+        const t0 = Date.now()
+        let beat: Beat | null = null
+        const ticker = setInterval(() => o.say(`${pad}  ${beatLine(label, Date.now() - t0, beat)}`), o.beatMs ?? BEAT_MS)
+        ticker.unref?.()
         try {
           res = await seat.run({
             label,
@@ -822,10 +834,15 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             // Called from the process's own events: a failed write ends the run, and is not thrown there.
             onStart: (pid) => void write('agent_start', { key, attempt, pid, startedAt: new Date().toISOString() }),
             onSession: (session) => void write('agent_session', { key, session }),
+            onBeat: (b) => {
+              beat = b
+            },
           })
         } catch (e) {
           // A seat that breaks is a failed call. The engine does not throw into the script.
           res = { ok: false, output: null, session: null, usage: null, costUsd: null, ms: 0, denials: null, started: true, error: `the seat broke: ${message(e)}` }
+        } finally {
+          clearInterval(ticker)
         }
         if (res.unended && !kept) {
           // Given up on: it may still be working, so it keeps its slot. Counted before anything

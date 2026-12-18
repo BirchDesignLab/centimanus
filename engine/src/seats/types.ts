@@ -1,5 +1,6 @@
 // A seat is one vendor's command-line agent, run headless for a single call.
 
+import type { Beat } from './heartbeat.ts'
 import type { Limits } from './room.ts'
 
 export type Usage = {
@@ -31,6 +32,9 @@ export type SeatRequest = {
   onStart?: (pid: number) => void
   // Called when the vendor's session id is known.
   onSession?: (session: string) => void
+  // Called as the seat's tools are seen in the vendor's stream, with the count so far and the last
+  // one's name (heartbeat.ts). Never a tool's input or output.
+  onBeat?: (b: Beat) => void
 }
 
 export type SeatResult = {

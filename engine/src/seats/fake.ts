@@ -3,6 +3,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import type { Beat } from './heartbeat.ts'
 import type { Limits } from './room.ts'
 import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
@@ -20,6 +21,7 @@ export type FakeReply = {
   limits?: Limits // the windows the call's own output named
   context?: { peak: number; window: number | null }
   results?: number // the vendor wrote this many answers for the call
+  beats?: Beat[] // heartbeats the call gives as it starts, before it waits afterMs
 }
 
 export type FakeSeat = Seat & { calls: SeatRequest[] }
@@ -50,6 +52,7 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
           else req.signal?.addEventListener('abort', end, { once: true })
         })
       }
+      for (const b of r.beats ?? []) req.onBeat?.(b)
       if (r.afterMs) await new Promise((done) => setTimeout(done, r.afterMs))
       if (r.unendable) return { ok: false, output: null, ...base, usage: null, ms: Date.now() - t0, started: true, unended: true, error: 'timed out; the engine could not end it: process 1 may still be running' }
       if (r.write) {
