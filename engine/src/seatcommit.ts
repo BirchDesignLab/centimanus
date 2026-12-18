@@ -1,9 +1,9 @@
 // A Codex seat in a linked worktree cannot commit: git writes the worktree's index.lock under the
 // main checkout's .git/worktrees/<name>, and Codex's sandbox refuses that folder even when the .git
-// is added to it (probe: scripts/probes/codex-worktree-commit.mjs, Codex CLI 0.177.4). So for the
-// kit's build seats the engine does it for the seat: the seat is told not to try, leaves its
-// changes in the working tree and writes the commit message it would have used to a file, and when
-// it returns the engine stages and commits. No broader sandbox is asked for.
+// is added to it (probe: scripts/probes/codex-worktree-commit.mjs, Codex CLI 0.177.4). When the
+// kit asks a Codex build seat or committer to commit, the engine tells it to leave the changes in
+// the working tree and write its commit message to a file. The engine stages and commits when
+// the seat returns. No broader sandbox is asked for.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,13 +22,15 @@ export function isBriefScript(script: string): boolean {
 
 // The labels whose seats build: sdd-task's implementer and its fixers, and branch-review's fixer.
 export const BUILD_LABEL = /^(implementer|fixer)/
+// In controller mode the kit calls committer after the implementer, then committer-pre or
+// committer-r<n> after each fixer round (tare 1.7.1 and later).
+export const COMMITTER_LABEL = /^committer/
 
 // Who commits a task, as the kit's args name it (tare 1.7.0: sdd-task's `commit`): the implementer
 // (the default), nobody ("none": the task changes no tracked file), or a committer agent
 // ("controller": the implementer leaves its work in the tree and the kit's committer commits it).
-// The engine commits for a seat only in the first mode, and for a Codex seat in a linked worktree:
-// in the other two the kit's own prompt already tells the seat not to commit, and a second note,
-// or a second commit, would fight it.
+// In a linked worktree the engine takes over only the commit assigned to a Codex seat. In
+// controller mode the implementer and fixers leave their changes for the committer.
 //
 // A fourth mode is the engine's own, for `brief` (a free-form brief, not the kit): "engine". The
 // seat is always told not to commit and the engine always commits when it returns, for any build
@@ -73,12 +75,14 @@ export function readOnlyCall(args: unknown, brief: boolean, label: string): bool
   return readOnlyBrief(args, brief) || webCall(args, brief, label)
 }
 
-// Does the engine commit for this call? In `engine` mode (the brief script only) for any build seat;
-// in the kit's default mode only for a Codex seat in a linked worktree (`seatCommits`, set by main.ts).
+// A writable brief uses the engine in any checkout. For the kit, main.ts sets seatCommits
+// only in a linked worktree.
 export function engineCommits(o: { seatCommits: boolean; vendor: string; label: string; args: unknown; brief: boolean }): boolean {
-  if (!BUILD_LABEL.test(o.label)) return false
   const mode = commitModeOf(o.args, o.brief)
-  return mode === 'engine' || (o.seatCommits && o.vendor === 'codex' && mode === 'implementer')
+  if (mode === 'engine') return BUILD_LABEL.test(o.label)
+  if (!o.seatCommits || o.vendor !== 'codex') return false
+  if (mode === 'controller') return COMMITTER_LABEL.test(o.label)
+  return mode === 'implementer' && BUILD_LABEL.test(o.label)
 }
 
 export const MESSAGE_FILE = 'commit-message.txt'

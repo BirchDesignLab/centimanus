@@ -16,7 +16,7 @@ The same command can have different consequences depending on the vendor. [Issue
 | Room | Last reading, optional paid freshness ping, launch and per-call checks, bounded waits for a reset. The usage refusal is read from the documented event, not yet captured | Live account read, launch and per-call checks, bounded waits for a reset | [#101](https://github.com/BirchDesignLab/centimanus/issues/101) |
 | Fallback | No automatic route to Codex | Can route to Claude when explicitly enabled | [#102](https://github.com/BirchDesignLab/centimanus/issues/102) |
 | Read-only brief | Edit and Write removed. Bash remains available. | Read-only sandbox, approvals set to never | [#103](https://github.com/BirchDesignLab/centimanus/issues/103) |
-| Kit commit | Claude can take the committer role | `codex-only` still has a Claude committer exception | [#105](https://github.com/BirchDesignLab/centimanus/issues/105) |
+| Kit commit | Claude can take the committer role | Under `codex-only`, Codex takes the committer role. In a linked worktree the engine commits with its message. | [#105](https://github.com/BirchDesignLab/centimanus/issues/105) |
 
 Both vendors support free-form briefs, opt-in web research for a brief, structured output and journal-based continuation. A continuation starts a new engine run, separate from the vendor's interactive session.
 

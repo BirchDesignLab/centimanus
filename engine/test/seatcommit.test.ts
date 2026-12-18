@@ -7,7 +7,7 @@ import { briefArgs, briefOutcome, finishLines } from '../src/brief.ts'
 import { ROOT } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { BUILD_LABEL, MESSAGE_FILE, READER_LABEL, commitForSeat, commitModeOf, headOf, readOnlyBrief, readOnlyCall, webBrief, webCall } from '../src/seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, READER_LABEL, commitForSeat, commitModeOf, engineCommits, headOf, readOnlyBrief, readOnlyCall, webBrief, webCall } from '../src/seatcommit.ts'
 import { readerRefusal } from '../src/seats/types.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Seat, SeatRequest, SeatResult } from '../src/seats/types.ts'
@@ -37,6 +37,19 @@ function worktree(): { main: string; wt: string; msg: string } {
 test('the labels that build are the kit implementer and fixers, and nothing else', () => {
   for (const l of ['implementer', 'implementer-retry', 'implementer-continue', 'fixer-pre', 'fixer-r1', 'fixer-r4', 'fixer', 'fixer-retry']) assert.ok(BUILD_LABEL.test(l), l)
   for (const l of ['review', 're-review-r1', 'reviewer', 'ruler-review', 'gate-0', 'checker', 'verify-head-impl', 'progress-pre']) assert.equal(BUILD_LABEL.test(l), false, l)
+})
+
+test('controller mode delegates only a linked worktree Codex committer to the engine', () => {
+  const call = { seatCommits: true, vendor: 'codex', args: { commit: 'controller' }, brief: false }
+  for (const label of ['committer', 'committer-pre', 'committer-r1', 'committer-r12']) {
+    assert.equal(engineCommits({ ...call, label }), true, label)
+    assert.equal(engineCommits({ ...call, label, vendor: 'claude' }), false, label)
+    assert.equal(engineCommits({ ...call, label, seatCommits: false }), false, label)
+    for (const commit of ['implementer', 'none', 'engine']) {
+      assert.equal(engineCommits({ ...call, label, args: { commit }, brief: commit === 'engine' }), false, commit)
+    }
+  }
+  for (const label of ['implementer', 'fixer-pre', 'fixer-r1', 'review']) assert.equal(engineCommits({ ...call, label }), false, label)
 })
 
 test('what a seat left is staged and committed with the seat own message, the trailer last, and HEAD moves', () => {
@@ -110,8 +123,8 @@ function leaver(name: string, cwd: string): Seat & { prompts: Map<string, string
       prompts.set(req.label, req.prompt)
       writables.push(req.writable)
       fs.mkdirSync(req.outDir, { recursive: true })
-      if (req.label === 'implementer') {
-        fs.writeFileSync(path.join(cwd, 'built.txt'), 'built\n')
+      if (req.label === 'implementer') fs.writeFileSync(path.join(cwd, 'built.txt'), 'built\n')
+      if (req.label === 'implementer' || req.label === 'committer') {
         const at = /^(.*commit-message\.txt)$/m.exec(req.prompt)?.[1]
         if (at) fs.writeFileSync(at, 'feat: built it\n')
       }
@@ -175,7 +188,24 @@ test('a reply that is not a kit work report is returned as the seat gave it, the
   assert.ok(got.said.some((l) => /implementer: committed [0-9a-f]{7} for the seat/.test(l)), got.said.join('\n'))
 })
 
-test('a task whose kit commit mode is none or controller gets no commit note or commit from the engine', async () => {
+test("in controller mode the Codex committer writes the message and the engine commits the implementer's file", async () => {
+  const { wt } = worktree()
+  const seat = leaver('codex', wt)
+  const args = { commit: 'controller', labels: ['implementer', 'committer'] }
+  const end = await run({
+    runId: 'en_controller', script: fixture('labels.js'), args, argsFile: null, seats: { codex: seat },
+    seatMap: { default: { seat: 'codex' } }, cap: 3, runDir: path.join(wt, 'sandbox', 'run'), cwd: wt,
+    extraDirs: [], seatCommits: true, timeoutMs: 5000, say: () => {},
+  })
+  assert.equal(end.how, 'returned')
+  assert.doesNotMatch(seat.prompts.get('implementer') ?? '', /Engine note/)
+  assert.match(seat.prompts.get('committer') ?? '', /commit-message\.txt/)
+  assert.equal(sh(wt, 'show', 'HEAD:built.txt'), 'built')
+  const head = headOf(wt)
+  assert.deepEqual((end.result as unknown[])[1], { status: 'DONE', head, commits: [{ sha: head, subject: 'feat: built it' }] })
+})
+
+test('an implementer whose kit commit mode is none or controller gets no commit note or commit from the engine', async () => {
   for (const commit of ['none', 'controller']) {
     const { wt } = worktree()
     const seat = leaver('codex', wt)

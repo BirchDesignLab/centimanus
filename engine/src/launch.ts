@@ -8,7 +8,7 @@ import { swapCodex } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { READER_TOOLS } from './seats/claude.ts'
-import { READER_LABEL } from './seatcommit.ts'
+import { COMMITTER_LABEL, READER_LABEL } from './seatcommit.ts'
 import { kitSeats } from './seats/defaults.ts'
 import type { Builds } from './seats/defaults.ts'
 import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
@@ -188,7 +188,9 @@ function dispatchLines(map: SeatMap, dispatched: Dispatched, o: Shown): string[]
     for (const d of part.roles) {
       const by = new Map<string, string[]>()
       for (const label of d.labels) {
-        const text = seatText(ruleFor(map, label), o, { model: d.model, effort: d.effort })
+        const rule = ruleFor(map, label)
+        const commit = rule.seat === 'codex' && COMMITTER_LABEL.test(label) ? ', the engine commits in a linked worktree' : ''
+        const text = seatText(rule, o, { model: d.model, effort: d.effort }) + commit
         by.set(text, [...(by.get(text) ?? []), label])
       }
       for (const [text, labels] of by) lines.push(`${pad}${d.role} (${labels.join(', ')}): ${text}`)

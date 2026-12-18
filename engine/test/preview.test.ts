@@ -98,6 +98,16 @@ test("--builds codex-only: the preview says each Codex role's effort, the kit's 
   if (process.env.SHOW_BANNER) console.log(r.out)
 })
 
+test('--builds codex-only previews engine commits for the Codex committer in linked worktrees', () => {
+  const kit = installKit({ budget: 'lean' }, '', '1.7.1')
+  const r = seats(path.join(kit, 'sdd-task.js'), { task: 1, commit: 'controller' }, '--builds', 'codex-only', '--fallback')
+  assert.equal(r.status, 0, r.err)
+  const [primary, fallback] = r.out.split('with the fallback')
+  assert.match(String(primary), /committer \(committer, committer-pre, committer-r1\): codex .*engine commits in a linked worktree/)
+  assert.match(String(fallback), /committer \(.*\): claude /)
+  assert.doesNotMatch(String(fallback), /engine commits/)
+})
+
 test("the roles a branch review and a wave will dispatch, as the kit resolves them", () => {
   const kit = installKit({ budget: 'lean', tiers: { gate: { budget: 'strict' } }, review: { roles: { fixer: { model: 'opus', effort: 'low' } } } })
   const review = kitDispatch('branch-review', path.join(kit, 'branch-review.js'), { slices: [{ tier: 'gate', files: ['a.ts'] }, { tier: 'ui', files: ['b.ts'] }], roles: { 'reviewer-ui': { model: 'sonnet', effort: 'high' } } })
