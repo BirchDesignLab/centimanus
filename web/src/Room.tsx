@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { RoomAnswer, RoomReport, VendorRoom } from '../../server/src/types.ts'
 import { getRoom, setRoom } from './api.ts'
-import { figureOf, figuresAge, needs, SETTINGS, SOURCES, summary, typed, VENDORS, windowText } from './roomWords.ts'
+import { figureOf, figuresAge, needs, pingText, SETTINGS, SOURCES, summary, typed, VENDORS, windowText } from './roomWords.ts'
 import type { Key, Vendor } from './roomWords.ts'
 
 const POLL_MS = 30_000
@@ -86,6 +86,7 @@ export function Room({ now, open, onFold }: { now: number; open: boolean; onFold
 
 function VendorPanel({ vendor, v, now, onChanged }: { vendor: Vendor; v: VendorRoom; now: number; onChanged: () => Promise<void> }) {
   const age = figuresAge(v)
+  const ping = pingText(v)
   return (
     <div className="room__vendor">
       <h3 className="room__name caps">{v.name}</h3>
@@ -105,7 +106,12 @@ function VendorPanel({ vendor, v, now, onChanged }: { vendor: Vendor; v: VendorR
           <dd>{v.callsOut}</dd>
         </div>
       </dl>
-      {age && <p className="room__age">{age}</p>}
+      {age && <p className="room__age">{age.charAt(0).toUpperCase() + age.slice(1)}.</p>}
+      {ping && (
+        <p className="room__age" title={`To change it: npm run engine -- room --set ${vendor}.ping-after=<minutes|default>`}>
+          {ping}
+        </p>
+      )}
       <p className={v.mayStart.ok ? 'room__may' : 'room__may room__may--no'}>{v.mayStart.ok ? 'One more call may start.' : `No call may start now: ${v.mayStart.refusal ?? 'not known'}`}</p>
       <ul className="room__settings">
         {SETTINGS.map((s) => (

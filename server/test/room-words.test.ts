@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { figureOf, figuresAge, needs, summary, typed, vendorWord, windowText } from '../../web/src/roomWords.ts'
+import { figureOf, figuresAge, needs, pingText, summary, typed, vendorWord, windowText } from '../../web/src/roomWords.ts'
 import type { RoomReport, VendorRoom } from '../src/types.ts'
 
 const fig = (value: number, source: 'default' | 'limits.json' | 'seat map' = 'default') => ({ value, source })
@@ -10,8 +10,10 @@ const vendor = (name: string, over: Partial<VendorRoom> = {}): VendorRoom => ({
   windows: { fiveHour: { usedPercent: 10, resetsAt: null }, weekly: { usedPercent: 20, resetsAt: null } },
   figuresAt: null,
   ageMinutes: null,
+  source: null,
   limits: { fiveHour: fig(90), weekly: fig(80, 'limits.json') },
   reserves: { fiveHour: fig(3), weekly: fig(1, 'seat map') },
+  pingAfterMin: null,
   callsOut: 0,
   mayStart: { ok: true, refusal: null },
   ...over,
@@ -50,6 +52,23 @@ test('figures age: minutes, then hours, nothing when none are known', () => {
   assert.equal(figuresAge(vendor('x', { ageMinutes: 0 })), 'figures from just now')
   assert.equal(figuresAge(vendor('x', { ageMinutes: 45 })), 'figures 45 min old')
   assert.equal(figuresAge(vendor('x', { ageMinutes: 180 })), 'figures 3 hours old')
+})
+
+test('figuresAge says where the figures came from, and what figures from the last call cannot see', () => {
+  assert.equal(figuresAge(vendor('Codex', { ageMinutes: 0, source: 'live' })), 'read live from the account just now')
+  assert.equal(figuresAge(vendor('Codex', { ageMinutes: 3, source: 'live' })), 'read live from the account 3 min ago')
+  assert.equal(
+    figuresAge(vendor('Claude', { ageMinutes: 384, source: 'last call' })),
+    'from the last Claude call, 6 hours old: a reset or use outside the engine since then is not seen',
+  )
+  assert.equal(figuresAge(vendor('Claude', { ageMinutes: null, source: 'last call' })), null)
+})
+
+test('pingText says when a launch pings Claude first, and where the setting came from', () => {
+  assert.equal(pingText(vendor('Codex')), null)
+  assert.equal(pingText(vendor('Claude', { pingAfterMin: fig(60) })), 'A launch with a Claude seat pings Haiku first when these figures are over 60 min old (the default).')
+  assert.equal(pingText(vendor('Claude', { pingAfterMin: fig(30, 'limits.json') })), 'A launch with a Claude seat pings Haiku first when these figures are over 30 min old (set here).')
+  assert.equal(pingText(vendor('Claude', { pingAfterMin: fig(0, 'limits.json') })), 'No ping before a launch: these figures are as new as the last Claude call (set here).')
 })
 
 test('the closed heading says each vendor in a word, and counts the sign-ins that need the developer', () => {
