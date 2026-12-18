@@ -48,6 +48,24 @@ const json = (file: string): unknown => {
   }
 }
 
+// What each call of a run returned, by key, and the keys whose last call failed. A seat_commit that
+// carries an output (the engine committed for a kit build seat and the reply names that commit,
+// seatcommit.ts reportCommit) replaces the agent_end's output it follows, so a continue replays
+// what the script was given.
+export function resultsOf(lines: Record<string, unknown>[]): { results: Map<string, unknown>; bad: Set<string> } {
+  const results = new Map<string, unknown>()
+  const bad = new Set<string>()
+  for (const l of lines) {
+    if (typeof l.key !== 'string') continue
+    if ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed') {
+      results.set(l.key, l.output)
+      bad.delete(l.key)
+    } else if (l.type === 'agent_end') bad.add(l.key)
+    else if (l.type === 'seat_commit' && l.ok === true && 'output' in l && results.has(l.key)) results.set(l.key, l.output)
+  }
+  return { results, bad }
+}
+
 // The run as it left itself, or why it cannot be gone on from.
 export function readPrior(data: string, runId: string): Prior | { refused: string } {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(runId)) return { refused: `"${runId}" is not a run id` }
@@ -66,15 +84,7 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   if (!start || typeof start.script !== 'string' || typeof start.cwd !== 'string') return { refused: `run ${runId}'s journal has no start that can be read` }
   if (!end) return { refused: `run ${runId} has no end: it is running, or it died. See it with "npm run engine -- clear ${runId}"` }
   if (end.how === 'precondition' || !lines.some((l) => l.type === 'preflight_ok')) return { refused: `run ${runId} stopped at precondition and never began: mend what it named and start it again with run` }
-  const results = new Map<string, unknown>()
-  const bad = new Set<string>()
-  for (const l of lines) {
-    if (typeof l.key !== 'string') continue
-    if ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed') {
-      results.set(l.key, l.output)
-      bad.delete(l.key)
-    } else if (l.type === 'agent_end') bad.add(l.key)
-  }
+  const { results, bad } = resultsOf(lines)
   const seatMap = obj(json(path.join(runDir, KEPT_SEATS)))
   return {
     runId, runDir, script: start.script, scriptHash: typeof start.scriptHash === 'string' ? start.scriptHash : null, cwd: start.cwd,

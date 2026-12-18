@@ -93,7 +93,21 @@ export const headOf = (cwd: string): string | null => {
 
 // A commit not made may carry: `left`, what a seat that committed itself left in the tree, and `file`,
 // the message file the engine's own failed commit used (the work is then staged).
-export type Committed = { committed: true; head: string; files: string[]; message: string } | { committed: false; why: string; left?: { paths: number; file: string }; file?: string }
+// The seat was told to report "an empty commits list, and head as git rev-parse HEAD shows it", and
+// the engine then committed. A kit work report that still says so reads, to the kit's verifyHead,
+// as a commit someone else made (mardiGrasMambo wave w4, en_mxsk45el7b118fa6). So the reply the
+// script gets names the engine's commit: head is the new HEAD and the commit is added to commits.
+// Anything that is not an object with a commits list is returned as it is.
+export function reportCommit(output: unknown, made: { head: string; message: string }): unknown {
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) return output
+  const o = output as Record<string, unknown>
+  if (!Array.isArray(o.commits)) return output
+  const subject = made.message.split('\n')[0]?.trim() ?? ''
+  const had = o.commits.filter((c) => !(c !== null && typeof c === 'object' && (c as { sha?: unknown }).sha === made.head))
+  return { ...o, head: made.head, commits: [...had, { sha: made.head, subject }] }
+}
+
+export type Committed ={ committed: true; head: string; files: string[]; message: string } | { committed: false; why: string; left?: { paths: number; file: string }; file?: string }
 
 // After a seat that was told not to commit has returned: stage what it left and commit it, unless
 // HEAD moved (it committed after all) or there is nothing to commit. Files git ignores are not

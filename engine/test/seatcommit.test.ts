@@ -143,6 +143,37 @@ test('in a linked worktree a Codex build call is told not to commit, and the eng
   assert.deepEqual([logged[0]?.label, logged[0]?.ok, logged[0]?.files], ['implementer', true, ['built.txt']])
 })
 
+// mardiGrasMambo wave w4 (en_mxsk45el7b118fa6): the kit's verifyHead takes the build seat's head and
+// commits for its own, so a reply that still says "no commits, head = base" after the engine
+// committed reads as a commit someone else made, and the task stops.
+test('a Codex build call the engine committed for returns the real head and the commit, and the journal keeps that reply for a continue', async () => {
+  const { wt } = worktree()
+  const seat = leaver('codex', wt)
+  const before = headOf(wt)
+  const got = await runIn(wt, seat, { default: { seat: 'codex', model: 'm', effort: 'high' } }, true)
+  assert.equal(got.end.how, 'returned')
+  const head = headOf(wt)
+  assert.notEqual(head, before)
+  const built = ((got.end as { result: unknown }).result as { built: { status: string; head: string; commits: { sha: string; subject: string }[] } }).built
+  assert.equal(built.status, 'DONE')
+  assert.equal(built.head, head)
+  assert.deepEqual(built.commits, [{ sha: head, subject: 'feat: built it' }])
+  const lines = fs.readFileSync(path.join(got.runDir, 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+  const sc = lines.find((l) => l.type === 'seat_commit')
+  assert.deepEqual(sc?.output, built)
+  const { resultsOf } = await import('../src/continue.ts')
+  assert.deepEqual(resultsOf(lines).results.get(String(sc?.key)), built, 'a continue replays the reply with the commit in it')
+})
+
+test('a reply that is not a kit work report is returned as the seat gave it, the commit made all the same', async () => {
+  const { wt } = worktree()
+  const seat = leaver('codex', wt)
+  const odd: Seat = { ...seat, async run(req) { const r = await seat.run(req); return { ...r, output: req.label === 'implementer' ? 'done' : r.output } } }
+  const got = await runIn(wt, odd, { default: { seat: 'codex', model: 'm', effort: 'high' } }, true)
+  assert.equal(((got.end as { result: unknown }).result as { built: unknown }).built, 'done')
+  assert.ok(got.said.some((l) => /implementer: committed [0-9a-f]{7} for the seat/.test(l)), got.said.join('\n'))
+})
+
 test('a task whose kit commit mode is none or controller gets no commit note or commit from the engine', async () => {
   for (const commit of ['none', 'controller']) {
     const { wt } = worktree()
