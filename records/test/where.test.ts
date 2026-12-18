@@ -81,18 +81,18 @@ test('a submodule reads its branch from the git folder its file points to', () =
 })
 
 test('the data folder and the records file follow the environment, else the repository', () => {
-  const had = { data: process.env.ONETOOL_DATA, file: process.env.ONETOOL_RECORDS }
+  const had = { data: process.env.CENTIMANUS_DATA, file: process.env.CENTIMANUS_RECORDS }
   try {
-    delete process.env.ONETOOL_DATA
-    delete process.env.ONETOOL_RECORDS
+    delete process.env.CENTIMANUS_DATA
+    delete process.env.CENTIMANUS_RECORDS
     assert.equal(dataDir(), dataFolder(ROOT, {}).dir)
     assert.equal(recordsFile(), path.join(dataFolder(ROOT, {}).dir, 'records.db'))
-    process.env.ONETOOL_DATA = path.join(ROOT, 'elsewhere')
+    process.env.CENTIMANUS_DATA = path.join(ROOT, 'elsewhere')
     assert.equal(recordsFile(), path.join(ROOT, 'elsewhere', 'records.db'))
-    process.env.ONETOOL_RECORDS = path.join(ROOT, 'x', 'mine.db')
+    process.env.CENTIMANUS_RECORDS = path.join(ROOT, 'x', 'mine.db')
     assert.equal(recordsFile(), path.join(ROOT, 'x', 'mine.db'))
   } finally {
-    for (const [key, value] of [['ONETOOL_DATA', had.data], ['ONETOOL_RECORDS', had.file]] as const) {
+    for (const [key, value] of [['CENTIMANUS_DATA', had.data], ['CENTIMANUS_RECORDS', had.file]] as const) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
@@ -115,7 +115,7 @@ function layout() {
   return { top, main, side, entry }
 }
 
-test('the data folder: a main checkout, a linked worktree, a bare gitdir, an unreadable .git, ONETOOL_DATA', () => {
+test('the data folder: a main checkout, a linked worktree, a bare gitdir, an unreadable .git, CENTIMANUS_DATA', () => {
   const l = layout()
   const none = {}
   assert.deepEqual(dataFolder(l.main, none), { dir: path.join(l.main, 'data'), why: 'this checkout' })
@@ -150,9 +150,9 @@ test('the data folder: a main checkout, a linked worktree, a bare gitdir, an unr
     odd('notgit', 'gitdir: ../notgit-entry\n', '../main'),
     odd('nogit', null),
   ]) assert.deepEqual(dataFolder(dir, none), { dir: path.join(dir, 'data'), why: 'this checkout' }, dir)
-  // ONETOOL_DATA wins, in a worktree too, and an empty one is not set.
+  // CENTIMANUS_DATA wins, in a worktree too, and an empty one is not set.
   const elsewhere = path.join(l.top, 'elsewhere')
-  assert.deepEqual(dataFolder(l.side, { ONETOOL_DATA: elsewhere }), { dir: elsewhere, why: 'ONETOOL_DATA' })
-  assert.deepEqual(dataFolder(l.side, { ONETOOL_DATA: '' }), { dir: path.join(l.main, 'data'), why: 'main checkout' })
+  assert.deepEqual(dataFolder(l.side, { CENTIMANUS_DATA: elsewhere }), { dir: elsewhere, why: 'CENTIMANUS_DATA' })
+  assert.deepEqual(dataFolder(l.side, { CENTIMANUS_DATA: '' }), { dir: path.join(l.main, 'data'), why: 'main checkout' })
 })
 

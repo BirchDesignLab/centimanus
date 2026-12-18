@@ -12,8 +12,8 @@
       "id": "S2",
       "title": "Where runs and agents write",
       "why": "A run must not write outside the worked checkout, through a link, a junction or a subfolder; and a run's scratch is evidence another run must not share or remove.",
-      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/main.ts", "engine/src/wave.ts"],
-      "proofs": ["engine/test/runfolder.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts", "engine/test/wave.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/env.ts", "engine/src/main.ts", "engine/src/wave.ts"],
+      "proofs": ["engine/test/runfolder.test.ts", "engine/test/env.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts", "engine/test/wave.test.ts"]
     },
     {
       "id": "S3",
@@ -49,7 +49,7 @@
     "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
     "server/src/reduce.ts",
     "engine/src/load.ts", "engine/src/seats/fake.ts", "engine/src/seats/types.ts",
-    "records/src/where.ts", "records/src/import.ts", "records/src/scratch.ts", "records/src/main.ts",
+    "records/src/where.ts", "records/src/env.ts", "server/src/env.ts", "records/src/import.ts", "records/src/scratch.ts", "records/src/main.ts",
     "conductor/src/costs.ts", "conductor/src/facts.ts", "conductor/src/forecast.ts", "conductor/src/known.ts", "conductor/src/main.ts", "conductor/src/program.ts", "conductor/src/runs.ts", "conductor/src/state.ts",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
   ],
@@ -58,6 +58,8 @@
     "server/src/repo.ts": "Reads a folder's own .git entry, kept five minutes; anything unreadable is nothing known. Wrong is a wrong project name on a row.",
     "server/src/run.ts": "The run picture and the books: wrong is visible on sight and costs nothing.",
     "scripts/ci/rules.mjs": "House rules: a wrong rule fails loudly.",
+    "records/src/env.ts": "Reads environment variables by name, with the old name as a fallback; tested in records/test/env.test.ts. Wrong is a wrong data folder for records tooling.",
+    "server/src/env.ts": "The same reader as records/src/env.ts, for the inbox; tested in server/test/env.test.ts. Wrong is a wrong port or folder, which shows at start.",
     "records/src/where.ts": "Reads a folder's own .git entry; anything unreadable is nothing known. Wrong is a wrong project name on a record.",
     "records/src/import.ts": "Only reads the folder it is given and writes through records.ts, so a wrong import adds versions and loses nothing.",
     "records/src/scratch.ts": "Only makes folders under the data folder and deletes nothing; the sweep only names folders.",

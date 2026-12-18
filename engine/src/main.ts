@@ -67,7 +67,7 @@
 //
 // wave
 //   One command for a wave of a plan's tasks in a repo or a worktree of one. The kit is installed
-//   there if it is not (from --kit or ONETOOL_KIT, the kit's own folder), the wave's args are built
+//   there if it is not (from --kit or CENTIMANUS_KIT, the kit's own folder), the wave's args are built
 //   by the kit's own builder in sandbox/sdd/<plan>-<name> of the repo, and the wave is run as run
 //   would run it. It is paid like any run.
 //   --retries: when calls failed in it (a seat that broke, timed out or was refused), the run is
@@ -476,7 +476,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
   line('Claude', 'claude', readClaudeLimits(data), claude)
   line('Codex', 'codex', readCodexLimits(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')), codex)
   const folder = dataFolder()
-  say(`data folder: ${folder.dir} (${folder.why === 'ONETOOL_DATA' ? 'set by ONETOOL_DATA' : folder.why === 'main checkout' ? "the main checkout's, shared by its worktrees" : "this checkout's own"})`)
+  say(`data folder: ${folder.dir} (${folder.why === 'CENTIMANUS_DATA' ? 'set by CENTIMANUS_DATA' : folder.why === 'main checkout' ? "the main checkout's, shared by its worktrees" : "this checkout's own"})`)
   say(`limits file: ${file}${read.exists ? '' : ' (not made yet: the defaults are in force)'}`)
   say('to change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>   (=default puts the default back; a run\'s seat map still wins for that run)')
   say('to change a reserve (the points of a window one call is allowed): npm run engine -- room --set <claude|codex>.<reserve|weekly-reserve>=<n>   (0 holds no points back; =default puts the default back)')

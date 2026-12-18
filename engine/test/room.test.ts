@@ -351,14 +351,14 @@ test('lowering the reserve to the figure the refusal named lets the call through
 // Runs `room` with the data folder and Codex's home pointed at throwaway folders.
 async function inRoom<T>(data: string, fn: (lines: string[]) => Promise<T>): Promise<T> {
   const lines: string[] = []
-  const was = [process.env.ONETOOL_DATA, process.env.CODEX_HOME]
-  process.env.ONETOOL_DATA = data
+  const was = [process.env.CENTIMANUS_DATA, process.env.CODEX_HOME]
+  process.env.CENTIMANUS_DATA = data
   process.env.CODEX_HOME = tmp('engine-codexhome-')
   Object.assign(seams, { cli: (seat: string) => `/bin/${seat}`, signIn: signedIn, say: (l: string) => lines.push(l) })
   try {
     return await fn(lines)
   } finally {
-    for (const [i, k] of ['ONETOOL_DATA', 'CODEX_HOME'].entries()) {
+    for (const [i, k] of ['CENTIMANUS_DATA', 'CODEX_HOME'].entries()) {
       if (was[i] === undefined) delete process.env[k]
       else process.env[k] = was[i] as string
     }
@@ -471,9 +471,9 @@ test('room: says which data folder it is using and why, on one line', async () =
   const data = tmp('engine-data-')
   await inRoom(data, async (lines) => {
     assert.equal(await roomCommand([]), 0)
-    assert.deepEqual(lines.filter((l) => l.startsWith('data folder:')), [`data folder: ${data} (set by ONETOOL_DATA)`])
-    // Without ONETOOL_DATA it is the folder dataFolder() finds, named for its reason.
-    delete process.env.ONETOOL_DATA
+    assert.deepEqual(lines.filter((l) => l.startsWith('data folder:')), [`data folder: ${data} (set by CENTIMANUS_DATA)`])
+    // Without CENTIMANUS_DATA it is the folder dataFolder() finds, named for its reason.
+    delete process.env.CENTIMANUS_DATA
     lines.length = 0
     assert.equal(await roomCommand([]), 0)
     const found = dataFolder()
@@ -511,7 +511,7 @@ test('room --json: one object with both vendors, their sign-in, windows, limits,
   assert.deepEqual(codex.reserves, { fiveHour: { value: 20, source: 'default' }, weekly: { value: 3, source: 'default' } })
   assert.equal(codex.callsOut, 0)
   assert.deepEqual(codex.mayStart, { ok: true, refusal: null })
-  assert.deepEqual(out.dataFolder, { dir: data, why: 'ONETOOL_DATA' })
+  assert.deepEqual(out.dataFolder, { dir: data, why: 'CENTIMANUS_DATA' })
   assert.deepEqual(out.limitsFile, { path: path.join(data, 'limits.json'), exists: true })
   assert.deepEqual(out.problems, [])
 })

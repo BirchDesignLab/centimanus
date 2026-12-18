@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { envVar } from './env.ts'
 import type { DesktopInfo } from './types.ts'
 
 // The Claude desktop app keeps one JSON record per session on disk. From it this takes three
@@ -11,7 +12,8 @@ import type { DesktopInfo } from './types.ts'
 // "nothing known" rather than an error. Without it the inbox still works, minus titles, links and
 // the automatic "seen".
 export function defaultDesktopDir(): string | null {
-  if (process.env.ONETOOL_DESKTOP_DIR !== undefined) return process.env.ONETOOL_DESKTOP_DIR || null
+  const set = envVar('CENTIMANUS_DESKTOP_DIR')
+  if (set !== undefined) return set || null
   if (process.platform === 'win32') return process.env.APPDATA ? path.join(process.env.APPDATA, 'Claude', 'claude-code-sessions') : null
   if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude-code-sessions')
   return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'), 'Claude', 'claude-code-sessions')

@@ -1,9 +1,9 @@
 {
-  "name": "onetool",
+  "name": "centimanus",
   "private": true,
   "type": "module",
   "version": "0.1.0",
-  "description": "One screen for what needs you across every running agent session. The name is a placeholder.",
+  "description": "One screen for what needs you across every running agent session.",
   "workspaces": [
     "web"
   ],

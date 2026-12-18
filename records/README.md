@@ -8,8 +8,8 @@ Notes kept in loose files in a checkout get lost, overwritten by a second sessio
 
 | what | where |
 | --- | --- |
-| The file | `data/records.db` in the data folder, or the path in `ONETOOL_RECORDS` |
-| The data folder (scratch folders live here) | `data/` in the main checkout (a linked worktree uses its main checkout's, found by reading files, so every worktree shares one file), or the path in `ONETOOL_DATA` |
+| The file | `data/records.db` in the data folder, or the path in `CENTIMANUS_RECORDS` |
+| The data folder (scratch folders live here) | `data/` in the main checkout (a linked worktree uses its main checkout's, found by reading files, so every worktree shares one file), or the path in `CENTIMANUS_DATA` |
 | The command line | `npm run records -- <command>` |
 | The code | `records/src/` |
 | The tests | `records/test/` |

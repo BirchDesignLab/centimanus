@@ -13,20 +13,21 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { envVar } from './env.ts'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const UP = 12 // how many folders up a `.git` entry is looked for
 
 export type Place = { project: string; root: string; worktree: string | null }
 
-// The data folder: `ONETOOL_DATA`, else `data/` in the main checkout, so every worktree of a repo
+// The data folder: `CENTIMANUS_DATA`, else `data/` in the main checkout, so every worktree of a repo
 // shares one (limits, calls out, runs, records, the hook token). The main checkout is found by reading
 // files only, never by running git: a linked worktree's `.git` is a file "gitdir: <common>/worktrees/<name>",
 // that folder's `commondir` names the common git folder (relative to it), and the main checkout is
 // that folder's parent. Anything unreadable or unexpected is this checkout's own `data/`; it never throws.
 // The same rule is kept, as a small copy of its own, in engine/src/paths.ts and server/src/config.ts
 // (no package imports another); a test in each holds the three to the same cases.
-export type DataWhy = 'ONETOOL_DATA' | 'main checkout' | 'this checkout'
+export type DataWhy = 'CENTIMANUS_DATA' | 'main checkout' | 'this checkout'
 
 function mainCheckoutOf(root: string): string | null {
   try {
@@ -46,7 +47,8 @@ function mainCheckoutOf(root: string): string | null {
 
 /** The data folder and why it is that one. `root` and `env` are for tests. */
 export function dataFolder(root: string = ROOT, env: Record<string, string | undefined> = process.env): { dir: string; why: DataWhy } {
-  if (env.ONETOOL_DATA) return { dir: path.resolve(env.ONETOOL_DATA), why: 'ONETOOL_DATA' }
+  const set = envVar('CENTIMANUS_DATA', env)
+  if (set) return { dir: path.resolve(set), why: 'CENTIMANUS_DATA' }
   const main = mainCheckoutOf(root)
   return main ? { dir: path.join(main, 'data'), why: 'main checkout' } : { dir: path.join(root, 'data'), why: 'this checkout' }
 }
@@ -58,7 +60,7 @@ export function dataDir(): string {
 
 /** The one records file for the machine. */
 export function recordsFile(): string {
-  return process.env.ONETOOL_RECORDS ? path.resolve(process.env.ONETOOL_RECORDS) : path.join(dataDir(), 'records.db')
+  return envVar('CENTIMANUS_RECORDS') ? path.resolve(envVar('CENTIMANUS_RECORDS') as string) : path.join(dataDir(), 'records.db')
 }
 
 type Found = Place & { gitDir: string | null }

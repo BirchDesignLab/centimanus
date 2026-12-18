@@ -39,7 +39,7 @@ type Said = { said: string[]; errs: string[] }
 // The seams a test puts in place of the machine, for one checkout and one data folder.
 function setup(r: Repo, seats: Record<string, Seat>, o: { limits?: typeof ROOM } = {}): Said {
   const out: Said = { said: [], errs: [] }
-  process.env.ONETOOL_DATA = r.data
+  process.env.CENTIMANUS_DATA = r.data
   Object.assign(seams, {
     seats, cli: (seat: string) => `/bin/${seat}`, signIn: signedIn, codexLimits: o.limits ?? ROOM, say: (l: string) => out.said.push(l), err: (l: string) => out.errs.push(l),
     io: { readFile: (f: string) => (f === 'b.md' ? TEXT : (() => { throw new Error(`ENOENT: ${f}`) })()), readStdin: () => TEXT },

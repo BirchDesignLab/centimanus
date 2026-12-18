@@ -71,7 +71,7 @@ const get = (port, p) =>
 const rowOf = async (port, id) => (await get(port, '/api/inbox')).rows.find((r) => r.id === id) ?? null
 
 function engineRun(id, repo, port, pace, labels) {
-  const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', child, id, repo, data, String(port), pace, labels], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ONETOOL_DATA: data } })
+  const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', child, id, repo, data, String(port), pace, labels], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CENTIMANUS_DATA: data } })
   let said = ''
   p.stdout.on('data', (d) => (said += d))
   p.stderr.on('data', (d) => (said += d))
@@ -141,7 +141,7 @@ if (!skipDead) {
   const second = await engineRun('en_probe0d', repoB, inbox.port, '100', 'a').done
   const cli = (...args) => {
     try {
-      return execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(root, 'engine', 'src', 'main.ts'), ...args], { encoding: 'utf8', env: { ...process.env, ONETOOL_DATA: data } }).trim()
+      return execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(root, 'engine', 'src', 'main.ts'), ...args], { encoding: 'utf8', env: { ...process.env, CENTIMANUS_DATA: data } }).trim()
     } catch (e) {
       return `${e.stdout ?? ''}${e.stderr ?? ''}`.trim()
     }

@@ -11,7 +11,7 @@ export default defineConfig({
     port: 5177,
     proxy: {
       '/api': {
-        target: `http://127.0.0.1:${process.env.ONETOOL_PORT ?? 7717}`,
+        target: `http://127.0.0.1:${process.env.CENTIMANUS_PORT ?? 7717}`,
         changeOrigin: true,
         configure: (proxy) => {
           proxy.on('proxyReq', (req) => req.removeHeader('origin'))

@@ -9,6 +9,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { envVar } from './env.ts'
 import { CODEX_THREAD_ID, freshReading, readLine, threadOf } from './codex.ts'
 import type { Reading } from './codex.ts'
 import type { Store } from './store.ts'
@@ -24,10 +25,11 @@ export const CODEX_STEPS = 4
 // The most facts journaled for one lane in one turn.
 export const CODEX_FACTS = 500
 
-// Where Codex keeps its rollouts, or null when the reading is turned off. ONETOOL_CODEX_DIR names
+// Where Codex keeps its rollouts, or null when the reading is turned off. CENTIMANUS_CODEX_DIR names
 // the sessions folder itself (empty: off); else CODEX_HOME's, else ~/.codex's.
 export function defaultCodexDir(): string | null {
-  if (process.env.ONETOOL_CODEX_DIR !== undefined) return process.env.ONETOOL_CODEX_DIR || null
+  const set = envVar('CENTIMANUS_CODEX_DIR')
+  if (set !== undefined) return set || null
   return path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'sessions')
 }
 

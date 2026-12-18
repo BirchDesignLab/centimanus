@@ -90,15 +90,15 @@ async function kill(h: Holder, limitMs = 10_000): Promise<void> {
 }
 
 test("the engine finds the inbox's data folder by the server's own rule", () => {
-  const before = process.env.ONETOOL_DATA
+  const before = process.env.CENTIMANUS_DATA
   try {
-    delete process.env.ONETOOL_DATA
+    delete process.env.CENTIMANUS_DATA
     assert.equal(dataDir(), serverDataDir())
-    process.env.ONETOOL_DATA = tmp('engine-data-')
+    process.env.CENTIMANUS_DATA = tmp('engine-data-')
     assert.equal(dataDir(), serverDataDir())
   } finally {
-    if (before === undefined) delete process.env.ONETOOL_DATA
-    else process.env.ONETOOL_DATA = before
+    if (before === undefined) delete process.env.CENTIMANUS_DATA
+    else process.env.CENTIMANUS_DATA = before
   }
 })
 
@@ -301,7 +301,7 @@ test('clear exits promptly without releasing a stalled owner with every pipe ins
     }, { code: 'EBUSY' })
     const main = path.join(import.meta.dirname, '../src/main.ts')
     const clear = spawnSync(process.execPath, [main, 'clear', 'en_one', '--release'], {
-      env: { ...process.env, ONETOOL_DATA: data }, encoding: 'utf8', windowsHide: true, timeout: 6000,
+      env: { ...process.env, CENTIMANUS_DATA: data }, encoding: 'utf8', windowsHide: true, timeout: 6000,
     })
     assert.ifError(clear.error)
     assert.equal(clear.status, 1, clear.stderr)

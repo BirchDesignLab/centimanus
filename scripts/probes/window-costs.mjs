@@ -2,7 +2,7 @@
 // under the data folder. Reads each call's raw output as the engine kept it; counts only.
 //
 //   node --disable-warning=ExperimentalWarning scripts/probes/window-costs.mjs
-//   ONETOOL_DATA names another data folder. Findings: scripts/probes/README.md.
+//   CENTIMANUS_DATA names another data folder. Findings: scripts/probes/README.md.
 //
 // Claude: `rate_limit_event` lines in the seat's stream carry `unifiedWindows.five_hour` and
 // `seven_day`, each `utilization` (0 to 1) and `resetsAt` (seconds). Context is the largest
@@ -12,7 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const data = process.env.ONETOOL_DATA ? path.resolve(process.env.ONETOOL_DATA) : path.join(import.meta.dirname, '..', '..', 'data')
+const data = process.env.CENTIMANUS_DATA ? path.resolve(process.env.CENTIMANUS_DATA) : path.join(import.meta.dirname, '..', '..', 'data')
 const pct = (arr, p) => {
   const s = [...arr].sort((a, b) => a - b)
   return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : 0

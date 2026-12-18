@@ -4,7 +4,7 @@
 // command that goes on from it.
 //
 // The kit's source folder (the one holding scripts/install.mjs and scripts/sdd-args.mjs) is named
-// with --kit or ONETOOL_KIT. Its two scripts are used as their own header comments describe them
+// with --kit or CENTIMANUS_KIT. Its two scripts are used as their own header comments describe them
 // (tare 1.7.1, read 12-14-26): install.mjs --for <repo>, and sdd-args.mjs's exported build().
 
 import { spawnSync } from 'node:child_process'
@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Prior } from './continue.ts'
+import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
 
 export type Then = 'push' | 'pr'
@@ -89,7 +90,7 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
   if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) throw new Error(`--task names a task twice: "${o.tasks}"`)
   const name = o.name ?? `w${now.toString(36)}`
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(name)) throw new Error(`--name must be letters, digits, dots, dashes and underscores, not "${name}"`)
-  const kit = o.kit ?? (env.ONETOOL_KIT ? path.resolve(env.ONETOOL_KIT) : null)
+  const kit = o.kit ?? (envVar('CENTIMANUS_KIT', env) ? path.resolve(envVar('CENTIMANUS_KIT', env) as string) : null)
   const timeoutMin = seatMinutes(o.rest)
   return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(timeoutMin === undefined ? {} : { timeoutMin }), ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, rest: o.rest }
 }
@@ -138,7 +139,7 @@ export async function ensureKit(o: Pick<WaveOptions, 'kit' | 'repo'>, say: (line
     if (order !== 1) return script
     was = was as string
   }
-  if (!o.kit) throw new Error(`no kit is installed in ${o.repo}, and none is named to install from: name the kit's folder with --kit <dir> or ONETOOL_KIT`)
+  if (!o.kit) throw new Error(`no kit is installed in ${o.repo}, and none is named to install from: name the kit's folder with --kit <dir> or CENTIMANUS_KIT`)
   const installer = path.join(o.kit, 'scripts', 'install.mjs')
   if (!fs.existsSync(installer)) throw new Error(`${o.kit} is not the kit's folder: it has no scripts/install.mjs`)
   const got = spawnSync(process.execPath, [installer, '--for', o.repo], { encoding: 'utf8', timeout: 120_000 })
@@ -152,7 +153,7 @@ type Built = { warnings?: string[]; tasks?: Array<{ task: unknown; title?: unkno
 // The wave's args, built by the kit's own builder, in a work folder of the wave's own inside the
 // worked repo. Returns the args file.
 export async function buildWave(o: WaveOptions, say: (line: string) => void): Promise<string> {
-  if (!o.kit) throw new Error("the wave's args are built by the kit's own builder: name the kit's folder with --kit <dir> or ONETOOL_KIT")
+  if (!o.kit) throw new Error("the wave's args are built by the kit's own builder: name the kit's folder with --kit <dir> or CENTIMANUS_KIT")
   const builder = path.join(o.kit, 'scripts', 'sdd-args.mjs')
   if (!fs.existsSync(builder)) throw new Error(`${o.kit} is not the kit's folder: it has no scripts/sdd-args.mjs`)
   if (!fs.existsSync(o.plan)) throw new Error(`the plan does not exist: ${o.plan}`)
