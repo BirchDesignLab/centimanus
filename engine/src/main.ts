@@ -41,8 +41,9 @@
 //     made absolute from the folder the engine is started in, and passed on so.
 //   --timeout-min: how long one seat may run, in minutes above 0 and at most 35791 (the longest
 //     one timer waits). Thirty by default.
-//   --default-context: let the Claude seat load everything an interactive session would. The
-//     default is lean, which also means the seat sends the inbox nothing of its own.
+//   --default-context: let every seat load everything an interactive session would. The default
+//     is lean: a Claude seat sends the inbox nothing of its own, and a Codex seat reads no
+//     ~/.codex/config.toml and runs without plugins, apps, subagents, computer use or the browser.
 //   Before anything is paid for the run is checked: the checkout free and clean, on the branch and
 //   HEAD the args name, each seat's program found and signed in, Codex with room. Ctrl-C ends the seats it
 //   started and then the run. Both seat maps the run may settle on are printed first, with each
@@ -404,7 +405,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   if (gitDir && !extraDirs.includes(gitDir)) extraDirs.push(gitDir)
   const outside = readsOutside(cwd, pathsOf(args, stampedProfile(script), kitName(script)).inputs, extraDirs)
 
-  const seats: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode }), codex: codexSeat() }
+  const seats: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode }), codex: codexSeat({ lean: o.lean }) }
   const stopper = new AbortController()
   const onInt = () => stopper.abort()
   process.on('SIGINT', onInt)

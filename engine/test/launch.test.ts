@@ -295,9 +295,26 @@ test('a seat that may read the web is a reader: web tools, Read, Glob and Grep, 
   assert.doesNotMatch(describeSeats(map, { cap: 1, lean: true, from: 'brief' }).join('\n'), /WebFetch/)
   const codex = { default: { seat: 'codex' as const, model: 'gpt-x', effort: 'high' } }
   const cweb = describeSeats(codex, { cap: 2, lean: true, from: 'brief', web: true }).join('\n')
-  assert.match(cweb, /^ {2}reader \(reads the web, first\): codex gpt-x\/high, sandbox read-only, live web search$/m)
-  assert.match(cweb, /^ {2}every other label: codex gpt-x\/high, sandbox workspace-write, no web search$/m)
-  assert.match(describeSeats(codex, { cap: 1, lean: true, from: 'brief' }).join('\n'), /every label: codex gpt-x\/high, sandbox workspace-write, no web search$/m)
+  assert.match(cweb, /^ {2}reader \(reads the web, first\): codex gpt-x\/high, sandbox read-only, live web search, lean context$/m)
+  assert.match(cweb, /^ {2}every other label: codex gpt-x\/high, sandbox workspace-write, no web search, lean context$/m)
+  assert.match(describeSeats(codex, { cap: 1, lean: true, from: 'brief' }).join('\n'), /every label: codex gpt-x\/high, sandbox workspace-write, no web search, lean context$/m)
+})
+
+test('--default-context turns lean off for both vendors, and each seat line says which context it loads (#99)', () => {
+  assert.equal(parseRun(['s.js', '--cap', '1']).lean, true)
+  assert.equal(parseRun(['s.js', '--cap', '1', '--default-context']).lean, false)
+  const map = { default: { seat: 'claude' as const, model: 'sonnet', effort: 'medium' }, rules: { review: { seat: 'codex' as const, model: 'gpt-x', effort: 'high' } } }
+  const lean = describeSeats(map, { cap: 1, lean: true, from: 'file' }).join('\n')
+  assert.match(lean, /^ {2}review: codex gpt-x\/high, sandbox workspace-write, no web search, lean context$/m)
+  assert.match(lean, /^ {2}every other label: claude sonnet\/medium, .*, lean context$/m)
+  const plain = describeSeats(map, { cap: 1, lean: false, from: 'file' }).join('\n')
+  assert.match(plain, /^ {2}review: codex gpt-x\/high, sandbox workspace-write, no web search, default context$/m)
+  assert.match(plain, /^ {2}every other label: claude sonnet\/medium, .*, default context$/m)
+  assert.doesNotMatch(plain, /lean context/)
+  // The kit's roles, when known, say it too.
+  const dispatched = kitDispatch('sdd-task', path.join(import.meta.dirname, 'fixtures', 'sdd-task.js'), { task: 1 })
+  const kit = describeSeats(kitSeats('sdd-task', { builds: 'codex-only' }) ?? {}, { cap: 1, lean: false, from: 'kit default', dispatched }).join('\n')
+  assert.match(kit, /reviewer \(review\): codex .*, default context$/m)
 })
 
 // ---------- the effort shown is the effort sent ----------

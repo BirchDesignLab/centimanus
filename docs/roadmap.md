@@ -11,7 +11,7 @@ The same command can have different consequences depending on the vendor. [Issue
 | Capability | Claude Code today | Codex today | Tracked work |
 | --- | --- | --- | --- |
 | Sessions outside the engine | Hooks, optional desktop links, transcript usage | Recent `codex exec` rollouts. No interactive conversations or per-lane usage in this view | [#104](https://github.com/BirchDesignLab/centimanus/issues/104) |
-| Context and tools | Lean defaults, explicit tool list | Different CLI defaults and configuration | [#99](https://github.com/BirchDesignLab/centimanus/issues/99) |
+| Context and tools | Lean defaults, explicit tool list | Lean defaults: no user config, plugins, apps, subagents, computer use or browser. Savings not yet measured | [#99](https://github.com/BirchDesignLab/centimanus/issues/99) |
 | Run evidence | Streamed replies, usage, reported price and refusals when available | Usage and window readings, gaps in the timeline and refusal reporting | [#100](https://github.com/BirchDesignLab/centimanus/issues/100), [#106](https://github.com/BirchDesignLab/centimanus/issues/106) |
 | Room | Per-call checks, last reading, optional paid freshness ping | Live account read, launch checks and bounded waits for a reset | [#101](https://github.com/BirchDesignLab/centimanus/issues/101) |
 | Fallback | No automatic route to Codex | Can route to Claude when explicitly enabled | [#102](https://github.com/BirchDesignLab/centimanus/issues/102) |

@@ -7,7 +7,21 @@ import type { ProcResult } from './proc.ts'
 import { readerRefusal } from './types.ts'
 import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
-export function codexArgs(req: SeatRequest, last: string, schemaFile: string | null): string[] {
+// What a lean seat leaves out, as Claude's LEAN does. `--ignore-user-config` skips
+// $CODEX_HOME/config.toml: its plugins, MCP servers, marketplaces, `notify` program, model and
+// web search. The sign-in still comes from CODEX_HOME, and `-C`, `--add-dir` and the `-c` settings
+// in codexArgs are the command line's, so all of them stay (`codex exec --help`, 0.177.4). The features
+// are those `codex features list` showed on, 12-18-26 on 0.177.4, that put tools or instructions in
+// front of the model: plugins, connected apps, subagents, computer use and the browser. What they
+// save is measured by scripts/probes/codex-lean.mjs (first-turn input_tokens with and without these
+// flags, raw output under sandbox/codex-lean/); its figures go here once it has been run.
+const LEAN = ['--ignore-user-config', ...['plugins', 'apps', 'multi_agent', 'computer_use', 'browser_use'].flatMap((f) => ['--disable', f])]
+
+// `lean`: on unless false, from the launch option that sets Claude's (`--default-context` turns both off).
+// `proc`: how the process is run. runProcess unless a test says otherwise.
+export type CodexOptions = { bin?: string; lean?: boolean; proc?: typeof runProcess }
+
+export function codexArgs(req: SeatRequest, last: string, schemaFile: string | null, o: Pick<CodexOptions, 'lean'> = {}): string[] {
   const refused = readerRefusal(req)
   if (refused) throw new Error(refused)
   const args = ['exec']
@@ -20,7 +34,9 @@ export function codexArgs(req: SeatRequest, last: string, schemaFile: string | n
   args.push('-c', 'approval_policy="never"')
   // Codex's own web search, pinned both ways: ~/.codex/config.toml may turn it on for every call
   // (`web_search = "live"`), so a call that may not read the web says so. Live only for a brief's `--web`.
+  // Sent lean or not: a lean seat reads no config, so Codex's own default would decide without it.
   args.push('-c', `web_search="${req.web ? 'live' : 'disabled'}"`)
+  if (o.lean !== false) args.push(...LEAN)
   args.push('--sandbox', req.writable ? 'workspace-write' : 'read-only', '-C', req.cwd, '--color', 'never', '--skip-git-repo-check')
   for (const d of req.extraDirs) args.push('--add-dir', d)
   args.push('--json')
@@ -81,8 +97,7 @@ function readCodex(ran: ProcResult, lastText: string | null, req: Pick<SeatReque
   }
 }
 
-// `proc`: how the process is run. runProcess unless a test says otherwise.
-export function codexSeat(o: { bin?: string; proc?: typeof runProcess } = {}): Seat {
+export function codexSeat(o: CodexOptions = {}): Seat {
   return {
     name: 'codex',
     async run(req: SeatRequest): Promise<SeatResult> {
@@ -95,7 +110,7 @@ export function codexSeat(o: { bin?: string; proc?: typeof runProcess } = {}): S
         schemaFile = path.join(req.outDir, 'schema.json')
         fs.writeFileSync(schemaFile, JSON.stringify(strictify(req.schema), null, 2))
       }
-      const args = codexArgs(req, last, schemaFile)
+      const args = codexArgs(req, last, schemaFile, o)
       fs.writeFileSync(path.join(req.outDir, 'argv.json'), JSON.stringify([bin, ...args], null, 2))
 
       // The session id arrives on the first line of the stream; say so as soon as it does.
