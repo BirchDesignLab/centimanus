@@ -291,6 +291,19 @@ test('a brief whose seat ends on STOP: stops, commits its work, says the questio
   assert.equal(lines.find((l) => l.type === 'run_end')?.outcome, undefined, 'the brief came to an end with no stop')
 })
 
+// #39, 12-17: a continue of a wave that ended with a task parked exited 0.
+test('continue of a kit script that comes out parked exits 3, not 0: only a complete run exits 0', async () => {
+  const r = repo()
+  const id = 'en_parks1'
+  const seat = fakeSeat('claude', (_req, nth) => (nth === 1 ? { fail: 'the seat fell over' } : { output: 'ok' }))
+  const s = setup(r, { claude: seat })
+  const end = await run({ runId: id, script: fixture('parks.js'), args: r.args, argsFile: null, seats: { claude: seat }, seatMap: {}, cap: 5, runDir: path.join(r.dir, 'sandbox', 'engine', id), cwd: r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, keep: true, guard: guard(r.data) })
+  assert.equal(end.how, 'returned')
+  assert.equal(await continueCommand([id]), 3, `${text(s)}\n${s.errs.join('\n')}`)
+  assert.equal(seat.calls.length, 2, 'the failed call was made again')
+  assert.match(text(s), /is parked with 1 item\(s\) to rule on/)
+})
+
 test('nothing is written into the worked repo but the run\'s own folder: the brief is not left there', async () => {
   const r = repo()
   const s = setup(r, { claude: fakeSeat('claude', looks) })

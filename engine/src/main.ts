@@ -46,6 +46,8 @@
 //   HEAD the args name, each seat's program found and signed in, Codex with room. Ctrl-C ends the seats it
 //   started and then the run. Both seat maps the run may settle on are printed first, with each
 //   seat's permissions and the cap.
+//   It exits 0 when the script returned, but 3 when a reader knew the script (the kit's task, wave
+//   and review, or a brief) and it came out stopped or parked.
 //
 //   --hold-max-min: when Codex refuses a call for usage and the seat map names no fallback, the
 //     longest the call waits for Codex's window to reset before it is made again. 330 by default;
@@ -64,6 +66,8 @@
 //   A wave that left a task parked, or whose child threw, goes on as a new wave of the tasks not
 //   done, from the checkout's HEAD, with the carried lines it returned: the parked task is the
 //   controller's to rule on, and nothing is replayed.
+//   It exits as the run it starts would: 0 when it returned, but 3 when a reader knew the script and
+//   it came out stopped or parked (a kit task or wave, or a brief by the brief's own rules).
 //
 // wave
 //   One command for a wave of a plan's tasks in a repo or a worktree of one. The kit is installed
@@ -229,7 +233,17 @@ type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null;
 type Launched = { code: number; runId: string; end: RunEnd }
 
 async function runCommand(argv: string[]): Promise<number> {
-  return (await launch(parseRun(argv))).code
+  return readerCode(await launch(parseRun(argv)))
+}
+
+// A run that returned exits 0, unless a reader knew its script and read it as not complete (a kit
+// task or wave that stopped or parked, a brief whose seat stopped to ask): then 3, as wave and brief
+// say. A script no reader knows only returned, and exits 0 as before. Seen 12-17 (#39): a continue
+// of a wave that ended with a task parked exited 0.
+function readerCode(got: Launched): number {
+  if (got.code !== 0 || got.end.how !== 'returned') return got.code
+  const p = readPrior(dataDir(), got.runId)
+  return !('refused' in p) && p.outcome && p.outcome.what !== 'complete' ? 3 : 0
 }
 
 async function waveCommand(argv: string[]): Promise<number> {
@@ -301,7 +315,7 @@ async function continueCommand(argv: string[]): Promise<number> {
   // committed left work behind. What the run before made is carried in: its calls are answered from
   // the journal and not made again, so a commit it failed is not tried again, and still counts.
   // `--then` is not carried over: it is a go-ahead given at launch, and a continue is a new launch.
-  if (got.code !== 0 || 'refused' in before || !isBriefScript(before.script) || got.end.how !== 'returned') return got.code
+  if (got.code !== 0 || 'refused' in before || !isBriefScript(before.script) || got.end.how !== 'returned') return readerCode(got)
   const p = readPrior(dataDir(), got.runId)
   const carried = before.finish
   const finish: Finish | undefined = carried || got.end.finish

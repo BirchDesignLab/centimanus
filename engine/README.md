@@ -74,7 +74,7 @@ The seat may stop to ask: the brief workflow tells it to make the last line of i
 npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
 ```
 
-Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. `--answer` goes to a kit task's or wave's stop, or to a brief whose seat stopped on `STOP:`. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch.
+Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. `--answer` goes to a kit task's or wave's stop, or to a brief whose seat stopped on `STOP:`. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch. `run` and `continue` exit 0 when the script returned, but 3 when a reader knew it (a kit task, wave or review, or a brief) and it came out stopped or parked.
 
 ### room
 
