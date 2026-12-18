@@ -190,9 +190,42 @@ test('the Codex seat searches the web live only for a read-only call that may re
   assert.equal(reader[reader.indexOf('--sandbox') + 1], 'read-only')
 })
 
+const CODEX_LEAN = ['--ignore-user-config', '--disable', 'plugins', '--disable', 'apps', '--disable', 'multi_agent', '--disable', 'computer_use', '--disable', 'browser_use']
+
+test("the Codex seat is lean by default, as Claude's is: the user's config and its extras left out; default context keeps them; web search pinned either way (#99)", () => {
+  const search = (a: string[]): string[] => a.flatMap((v, i) => (v === '-c' && String(a[i + 1]).startsWith('web_search=') ? [a[i + 1] as string] : []))
+  const leanOf = (a: string[]): string[] => a.flatMap((v, i) => (v === '--ignore-user-config' ? [v] : v === '--disable' ? [v, a[i + 1] as string] : []))
+  for (const o of [undefined, {}, { lean: true }]) {
+    const a = codexArgs(req(), 'C:/out/last.json', null, o)
+    assert.deepEqual(leanOf(a), CODEX_LEAN, JSON.stringify(o))
+    // --ignore-user-config drops the config's `web_search = "live"`, and the pin is still sent.
+    assert.deepEqual(search(a), ['web_search="disabled"'], JSON.stringify(o))
+    assert.deepEqual(search(codexArgs(req({ writable: false, web: true }), 'C:/out/last.json', null, o)), ['web_search="live"'], JSON.stringify(o))
+  }
+  const plain = codexArgs(req(), 'C:/out/last.json', null, { lean: false })
+  assert.deepEqual(leanOf(plain), [], 'default context: the user config and its features load')
+  assert.deepEqual(search(plain), ['web_search="disabled"'])
+  assert.deepEqual(search(codexArgs(req({ writable: false, web: true }), 'C:/out/last.json', null, { lean: false })), ['web_search="live"'])
+  // The working folder, the extra folders and the sign-in are not the config's: lean keeps them.
+  const lean = codexArgs(req({ extraDirs: ['C:/w'] }), 'C:/out/last.json', null)
+  assert.equal(lean[lean.indexOf('-C') + 1], 'C:/repo')
+  assert.equal(lean[lean.indexOf('--add-dir') + 1], 'C:/w')
+})
+
+test('the Codex seat runs lean unless told otherwise, and says so in the argv it keeps (#99)', async () => {
+  for (const [o, flags] of [[{}, true], [{ lean: true }, true], [{ lean: false }, false]] as const) {
+    const outDir = tmp()
+    let got: string[] = []
+    await codexSeat({ ...o, bin: 'codex', proc: async (_cmd, args) => { got = args; return ran('') } }).run(req({ outDir, cwd: outDir }))
+    assert.equal(got.includes('--ignore-user-config'), flags, JSON.stringify(o))
+    const kept = JSON.parse(fs.readFileSync(path.join(outDir, 'argv.json'), 'utf8')) as string[]
+    assert.equal(kept.includes('--ignore-user-config'), flags, JSON.stringify(o))
+  }
+})
+
 test('the Codex seat: its arguments, and input counted net of the cached part', () => {
   const a = codexArgs(req({ model: 'gpt-x', effort: 'max', writable: false, extraDirs: ['C:/w'] }), 'C:/out/last.json', 'C:/out/schema.json')
-  assert.deepEqual(a, ['exec', '-m', 'gpt-x', '-c', 'model_reasoning_effort="xhigh"', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"', '--sandbox', 'read-only', '-C', 'C:/repo', '--color', 'never', '--skip-git-repo-check', '--add-dir', 'C:/w', '--json', '--output-schema', 'C:/out/schema.json', '-o', 'C:/out/last.json', '-'])
+  assert.deepEqual(a, ['exec', '-m', 'gpt-x', '-c', 'model_reasoning_effort="xhigh"', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"', ...CODEX_LEAN, '--sandbox', 'read-only', '-C', 'C:/repo', '--color', 'never', '--skip-git-repo-check', '--add-dir', 'C:/w', '--json', '--output-schema', 'C:/out/schema.json', '-o', 'C:/out/last.json', '-'])
   const out = jsonl({ type: 'thread.started', thread_id: 't-1' }, { type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 } })
   const r = codexResult(ran(out), '{"ok":true,"note":null}', req({ schema: { type: 'object', properties: { ok: {}, note: {} }, required: ['ok'] } }))
   assert.equal(r.ok, true)

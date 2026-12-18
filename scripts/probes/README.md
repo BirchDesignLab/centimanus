@@ -363,3 +363,9 @@ Can each CLI say where its windows stand without a paid call? Run 12-18-26, Code
 
 - **Codex: yes.** `codex app-server` speaks JSON-RPC on stdio. After `initialize`, `account/rateLimits/read` answered in 0.6 s with `rateLimits.primary` and `.secondary` (`usedPercent`, `windowDurationMins`, `resetsAt` in seconds), the same figures `room` showed. `account/usage/read` gives daily token totals and a lifetime total. The server exits when its input closes, before it answers, so the read needs the conversation held open. Not seen yet: whether it reflects a limit reset at once.
 - **Claude: `claude auth status` names no window.** The account read Claude Code's `/usage` makes (`GET api.anthropic.com/api/oauth/usage`, the user's token as bearer) answered 429 twice, with `retry-after: 3518`. Its shape is not known yet.
+
+## codex-lean.mjs (#99)
+
+What a lean Codex seat saves: two `codex exec --json` calls on a one-word prompt, made with the engine's own arguments (`codexArgs`), one with the lean flags (`--ignore-user-config`, `--disable` for `plugins`, `apps`, `multi_agent`, `computer_use`, `browser_use`) and one without, each read-only on this repo. It records the first `turn.completed`'s `input_tokens` of each. Without `--yes` it prints the two command lines and starts nothing; with it, it is paid. Raw output and `summary.json` go to `sandbox/codex-lean/`.
+
+Not run yet. Its figures go in the comment above `LEAN` in `engine/src/seats/codex.ts`, as Claude's do.

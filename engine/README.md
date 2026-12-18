@@ -148,7 +148,7 @@ A seat is one vendor's command-line agent, run headless for one call. The seat f
 
 - `--model` (Sonnet if none is given) and `--effort`, except Haiku, which takes none.
 - `--output-format stream-json --verbose`, and `--json-schema` when the call has a schema.
-- Lean by default: `--setting-sources project`, `--strict-mcp-config`, `--disable-slash-commands`, `--exclude-dynamic-system-prompt-sections`. A lean seat sends the inbox no hook events of its own. `--default-context` turns this off.
+- Lean by default: `--setting-sources project`, `--strict-mcp-config`, `--disable-slash-commands`, `--exclude-dynamic-system-prompt-sections`. A lean seat sends the inbox no hook events of its own. `--default-context` turns this off, for both vendors.
 - `--tools` is `Bash,Read,Edit,Write,Glob,Grep` for a writable call and `Bash,Read,Glob,Grep` for a read-only one.
 - `--permission-mode` is `auto` unless `--permission-mode` is given.
 - `--add-dir` for each extra folder, and a `--session-id` the engine picks, so it is known before the process starts.
@@ -158,6 +158,8 @@ A seat is one vendor's command-line agent, run headless for one call. The seat f
 
 - `-m` for the model, and `-c model_reasoning_effort=...` for the effort (`max` is sent as `xhigh`).
 - `-c approval_policy="never"`. Without it the seat takes its approval setting from the developer's Codex config, and a setting that asks has nobody to ask, so the call fails with no word. The sandbox is the limit.
+- `-c web_search="disabled"`, or `"live"` for a brief's `--web` reader, sent lean or not: a lean seat reads no config, so the pin decides.
+- Lean by default, as Claude's: `--ignore-user-config` (no `$CODEX_HOME/config.toml`, so none of its plugins, MCP servers, `notify` program, model or web search) and `--disable` for `plugins`, `apps`, `multi_agent`, `computer_use` and `browser_use`. The sign-in still comes from `CODEX_HOME`, and `-C`, `--add-dir` and the `-c` settings are the command line's, so they stay. `--default-context` turns this off for both vendors. What it saves is measured by `scripts/probes/codex-lean.mjs`, not run yet.
 - `--sandbox workspace-write` for a writable call, `--sandbox read-only` otherwise, with `-C <cwd>`, `--skip-git-repo-check` and `--add-dir` for extra folders.
 - `--json` for events, `--output-schema` when the call has a schema (made strict: optional properties become nullable, and the nulls are dropped from the answer), and `-o last.json` for the last message. The prompt comes on stdin.
 - The environment keeps `CODEX_HOME` and drops the other agent variables, as above.

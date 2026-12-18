@@ -132,6 +132,9 @@ const CLAUDE_TOOLS_READ = 'Bash,Read,Glob,Grep'
 // shell (Claude: READER_TOOLS; Codex: live web search, read-only sandbox). Every other label has no web.
 type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean; web?: boolean; from?: SeatsFrom }
 
+// One launch option sets both vendors' context (seats/claude.ts, seats/codex.ts).
+const context = (o: Shown): string => (o.lean ? 'lean context' : 'default context')
+
 // One seat as it would run: who, on what, and with which permissions. `kit`: the model and effort
 // the kit hands the call, when known; unknown, the script's choice is all that can be said.
 function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
@@ -144,13 +147,13 @@ function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
       : model
         ? `claude ${model}${effort ? `/${effort}` : takesEffort(model) ? ', the effort the script asks for' : ', no effort'}`
         : effort ? `claude, the model the script asks for, effort ${effort}` : 'claude, the model and effort the script asks for'
-    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.web ? READER_TOOLS : o.readOnly ? CLAUDE_TOOLS_READ : CLAUDE_TOOLS}, ${o.lean ? 'lean context' : 'default context'}`
+    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.web ? READER_TOOLS : o.readOnly ? CLAUDE_TOOLS_READ : CLAUDE_TOOLS}, ${context(o)}`
   }
   // Another vendor's seat ignores the script's Claude model; the effort is the rule's, else the call's.
   const named = r.effort ?? kit?.effort
   const effort = r.seat === 'codex' ? codexEffort(named) : named
   if (r.seat === 'codex') {
-    const sandbox = `sandbox ${o.readOnly || o.web ? 'read-only' : 'workspace-write'}, ${o.web ? 'live web search' : 'no web search'}`
+    const sandbox = `sandbox ${o.readOnly || o.web ? 'read-only' : 'workspace-write'}, ${o.web ? 'live web search' : 'no web search'}, ${context(o)}`
     const model = r.model ?? '(no model)'
     // A rule that names an effort pins it; one that names none leaves it to the call: the kit's for
     // its role, when the role is known, else said as what it is.
