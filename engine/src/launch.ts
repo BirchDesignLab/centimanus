@@ -7,7 +7,8 @@ import { git, realOf, within } from './paths.ts'
 import { swapCodex } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
-import { WEB_TOOLS } from './seats/claude.ts'
+import { READER_TOOLS } from './seats/claude.ts'
+import { READER_LABEL } from './seatcommit.ts'
 import { kitSeats } from './seats/defaults.ts'
 import type { Builds } from './seats/defaults.ts'
 import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
@@ -127,8 +128,8 @@ const CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 // What a read-only seat is given (seats/claude.ts): Edit and Write are left out, Bash is not.
 const CLAUDE_TOOLS_READ = 'Bash,Read,Glob,Grep'
 // `readOnly`: the run is a read-only brief, whose seat is not writable.
-// `web`: the run is a brief whose seat may read the web (Claude: WebFetch and WebSearch on top;
-// Codex: live web search, else none).
+// `web`: the run is a web brief. Its `reader` is shown on a line of its own: the web, read-only, no
+// shell (Claude: READER_TOOLS; Codex: live web search, read-only sandbox). Every other label has no web.
 type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean; web?: boolean; from?: SeatsFrom }
 
 // One seat as it would run: who, on what, and with which permissions. `kit`: the model and effort
@@ -143,13 +144,13 @@ function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
       : model
         ? `claude ${model}${effort ? `/${effort}` : takesEffort(model) ? ', the effort the script asks for' : ', no effort'}`
         : effort ? `claude, the model the script asks for, effort ${effort}` : 'claude, the model and effort the script asks for'
-    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.readOnly ? CLAUDE_TOOLS_READ : CLAUDE_TOOLS}${o.web ? `,${WEB_TOOLS}` : ''}, ${o.lean ? 'lean context' : 'default context'}`
+    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.web ? READER_TOOLS : o.readOnly ? CLAUDE_TOOLS_READ : CLAUDE_TOOLS}, ${o.lean ? 'lean context' : 'default context'}`
   }
   // Another vendor's seat ignores the script's Claude model; the effort is the rule's, else the call's.
   const named = r.effort ?? kit?.effort
   const effort = r.seat === 'codex' ? codexEffort(named) : named
   if (r.seat === 'codex') {
-    const sandbox = `sandbox ${o.readOnly ? 'read-only' : 'workspace-write'}, ${o.web ? 'live web search' : 'no web search'}`
+    const sandbox = `sandbox ${o.readOnly || o.web ? 'read-only' : 'workspace-write'}, ${o.web ? 'live web search' : 'no web search'}`
     const model = r.model ?? '(no model)'
     // A rule that names an effort pins it; one that names none leaves it to the call: the kit's for
     // its role, when the role is known, else said as what it is.
@@ -161,10 +162,13 @@ function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
 }
 
 function mapLines(map: SeatMap, o: Shown): string[] {
-  const rules = Object.entries(map.rules ?? {})
-  const lines = rules.map(([label, r]) => `  ${label}: ${seatText(r, o)}`)
-  lines.push(`  ${rules.length ? 'every other label' : 'every label'}: ${seatText(map.default ?? { seat: 'claude' }, o)}`)
-  return lines
+  // A web brief: the reader alone has the web, read-only; every other label is shown without it.
+  const reader = o.web ? [`  ${READER_LABEL} (reads the web, first): ${seatText(ruleFor(map, READER_LABEL), { ...o, readOnly: true })}`] : []
+  const rest: Shown = { ...o, web: false }
+  const rules = Object.entries(map.rules ?? {}).filter(([label]) => !(o.web && label === READER_LABEL))
+  const lines = rules.map(([label, r]) => `  ${label}: ${seatText(r, rest)}`)
+  lines.push(`  ${rules.length || reader.length ? 'every other label' : 'every label'}: ${seatText(map.default ?? { seat: 'claude' }, rest)}`)
+  return [...reader, ...lines]
 }
 
 // Each role the kit will dispatch, under each label, as this map seats it: labels one role sends

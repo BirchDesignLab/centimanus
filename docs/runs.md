@@ -49,7 +49,7 @@ Inspect `git status --short` and `git log -1 --stat`. To get a separate opinion,
 "Check RELEASE-DRAFT.md against the five commits preceding the draft. Cite any mismatch. Leave files alone." | npm run engine -- brief - --on claude --repo . --read-only --cap 1
 ```
 
-Add `--web` to a brief only when external research is intended. It enables WebFetch and WebSearch for Claude or live search for Codex. Omit `--then push` and `--then pr` unless you authorize that external action. The engine's post-run options do not restrict every command a writable agent can execute.
+Add `--web` to a brief only when external research is intended. A reader seat reads the web first (WebFetch and WebSearch for Claude, live search for Codex), with no shell and no write access; a writer without the web then does the work from its findings. The cap must be 2 or more. Omit `--then push` and `--then pr` unless you authorize that external action. The engine's post-run options do not restrict every command a writable agent can execute.
 
 ## Answer a stop
 

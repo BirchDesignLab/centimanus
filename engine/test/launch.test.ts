@@ -279,20 +279,24 @@ test("a Codex rule that names no effort is shown as the kit's: its effort per ro
 })
 
 // ---------- --web ----------
-test('a seat that may read the web is sent WebFetch and WebSearch on top of its tools, and the seats line says so', () => {
+test('a seat that may read the web is a reader: web tools, Read, Glob and Grep, no Bash, Edit or Write; one that may also write is refused; the seats lines say so', () => {
   const req = (writable: boolean, web?: boolean): SeatRequest => ({ label: 'l', prompt: 'p', cwd: '.', writable, ...(web === undefined ? {} : { web }), extraDirs: [], outDir: '.', timeoutMs: 1 })
   const tools = (a: string[]): string | undefined => a[a.indexOf('--tools') + 1]
   assert.equal(tools(claudeArgs(req(true), {}, 's')), 'Bash,Read,Edit,Write,Glob,Grep')
   assert.equal(tools(claudeArgs(req(false), {}, 's')), 'Bash,Read,Glob,Grep')
   assert.equal(tools(claudeArgs(req(true, false), {}, 's')), 'Bash,Read,Edit,Write,Glob,Grep')
-  assert.equal(tools(claudeArgs(req(true, true), {}, 's')), 'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch')
-  assert.equal(tools(claudeArgs(req(false, true), {}, 's')), 'Bash,Read,Glob,Grep,WebFetch,WebSearch')
+  assert.throws(() => claudeArgs(req(true, true), {}, 's'), /may not also write \(#113\)/)
+  assert.equal(tools(claudeArgs(req(false, true), {}, 's')), 'Read,Glob,Grep,WebFetch,WebSearch')
   const map = { default: { seat: 'claude' as const, model: 'sonnet', effort: 'medium' } }
-  assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true }).join('\n'), /tools Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,/)
-  assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true, readOnly: true }).join('\n'), /tools Bash,Read,Glob,Grep,WebFetch,WebSearch,/)
+  const web = describeSeats(map, { cap: 2, lean: true, from: 'brief', web: true }).join('\n')
+  assert.match(web, /^ {2}reader \(reads the web, first\): claude sonnet\/medium, permission mode auto, tools Read,Glob,Grep,WebFetch,WebSearch, lean context$/m)
+  assert.match(web, /^ {2}every other label: claude sonnet\/medium, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context$/m)
+  assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true, readOnly: true }).join('\n'), /every other label: claude .*tools Bash,Read,Glob,Grep, /)
   assert.doesNotMatch(describeSeats(map, { cap: 1, lean: true, from: 'brief' }).join('\n'), /WebFetch/)
   const codex = { default: { seat: 'codex' as const, model: 'gpt-x', effort: 'high' } }
-  assert.match(describeSeats(codex, { cap: 1, lean: true, from: 'brief', web: true }).join('\n'), /every label: codex gpt-x\/high, sandbox workspace-write, live web search$/m)
+  const cweb = describeSeats(codex, { cap: 2, lean: true, from: 'brief', web: true }).join('\n')
+  assert.match(cweb, /^ {2}reader \(reads the web, first\): codex gpt-x\/high, sandbox read-only, live web search$/m)
+  assert.match(cweb, /^ {2}every other label: codex gpt-x\/high, sandbox workspace-write, no web search$/m)
   assert.match(describeSeats(codex, { cap: 1, lean: true, from: 'brief' }).join('\n'), /every label: codex gpt-x\/high, sandbox workspace-write, no web search$/m)
 })
 

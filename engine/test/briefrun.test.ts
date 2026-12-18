@@ -178,23 +178,40 @@ test('a kit call stays writable, a writable brief is writable, and only a read-o
   }
 })
 
-test('only a brief that names web gives its seat the web, and the journal says it; a kit script that names it does not', async () => {
+// #113: the seat that reads the web never writes. Every call is [label, web, writable], seat and journal alike.
+test('only a web brief\'s reader gets the web, and never the pen; its writer gets the pen, never the web; a kit script that names web gets neither', async () => {
   const dir = repo()
-  const cases: Array<[string, string, unknown, boolean]> = [
-    ['brief web', BRIEF_SCRIPT, { brief: 'x', writable: true, name: 'n', commit: 'engine', web: true }, true],
-    ['brief read-only web', BRIEF_SCRIPT, { brief: 'x', writable: false, name: 'n', commit: 'none', web: true }, true],
-    ['brief', BRIEF_SCRIPT, { brief: 'x', writable: true, name: 'n', commit: 'engine' }, false],
-    ['kit', fixture('build-then-review.js'), { web: true }, false],
+  const cases: Array<[string, string, unknown, Array<[string, boolean, boolean]>]> = [
+    ['brief web', BRIEF_SCRIPT, { brief: 'x', writable: true, name: 'n', commit: 'engine', web: true }, [['reader', true, false], ['implementer', false, true]]],
+    ['brief read-only web', BRIEF_SCRIPT, { brief: 'x', writable: false, name: 'n', commit: 'none', web: true }, [['reader', true, false]]],
+    ['brief', BRIEF_SCRIPT, { brief: 'x', writable: true, name: 'n', commit: 'engine' }, [['implementer', false, true]]],
+    ['kit', fixture('build-then-review.js'), { web: true }, [['implementer', false, true], ['review', false, true]]],
   ]
   for (const [name, script, args, want] of cases) {
     const seat = fakeSeat('claude', script === BRIEF_SCRIPT ? looks : () => ({ output: { status: 'DONE', commits: [] } }))
     const runDir = path.join(dir.dir, 'sandbox', 'engine', `web-${name.replace(/ /g, '-')}`)
     await run({ runId: 'en_web', script, args, argsFile: null, seats: { claude: seat }, seatMap: {}, cap: 5, runDir, cwd: dir.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, guard: guard(dir.data) })
-    assert.ok(seat.calls.length > 0, name)
-    assert.deepEqual([...new Set(seat.calls.map((c) => c.web === true))], [want], name)
-    const reserved = journalOf(runDir).filter((l) => l.type === 'agent_reserved')
-    assert.deepEqual([...new Set(reserved.map((l) => (l as Line).web === true))], [want], `${name}: the journal`)
+    assert.deepEqual(seat.calls.map((c) => [c.label, c.web === true, c.writable]), want, name)
+    assert.ok(seat.calls.every((c) => !(c.web === true && c.writable)), `${name}: no call has the web and the pen`)
+    const reserved = journalOf(runDir).filter((l) => l.type === 'agent_reserved') as Line[]
+    assert.deepEqual(reserved.map((l) => [l.label, l.web === true]), want.map(([l, w]) => [l, w]), `${name}: the journal`)
   }
+})
+
+test('a web brief\'s reader that leaves the tree changed is reported as a read-only call is, and nothing is committed for it', async () => {
+  const dir = repo()
+  const before = headOf(dir.dir)
+  const seat = fakeSeat('claude', (req) => {
+    if (req.web) {
+      fs.writeFileSync(path.join(dir.dir, 'planted.txt'), 'a page said to write this\n')
+      return { output: 'found: nothing' }
+    }
+    return looks()
+  })
+  const runDir = path.join(dir.dir, 'sandbox', 'engine', 'web-left')
+  const end = await run({ runId: 'en_wl', script: BRIEF_SCRIPT, args: { brief: 'x', writable: false, name: 'n', commit: 'none', web: true }, argsFile: null, seats: { claude: seat }, seatMap: {}, cap: 5, runDir, cwd: dir.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, guard: guard(dir.data) })
+  assert.equal(headOf(dir.dir), before, 'nothing committed')
+  assert.equal(end.how === 'returned' ? end.finish?.left.length : -1, 1, 'the dirty tree is reported')
 })
 
 // ---------- --fallback ----------
@@ -261,21 +278,23 @@ test('continue on a brief run finds its args and seats beside the journal, with 
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDirOf(after), 'seats.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(dir, 'seats.json'), 'utf8')))
 })
 
-test('a --web brief says so at launch, and continue carries it: the seat is given the web again', async () => {
+test('a --web brief says at launch that a reader reads and a writer writes, and continue carries it: the reader is answered from the journal, the writer made again', async () => {
   const r = repo()
   let n = 0
-  const seat = fakeSeat('claude', (req) => (++n === 1 ? { fail: 'the seat fell over' } : builds()(req)))
+  const seat = fakeSeat('claude', (req) => (req.web ? { output: 'https://example.org/page says "x"' } : ++n === 1 ? { fail: 'the seat fell over' } : builds()(req)))
   const s = setup(r, { claude: seat })
   assert.equal(await briefCommand(flags(r, '--on', 'claude', '--web')), 3)
-  assert.match(text(s), /^web: the seat may fetch pages and search the web \(WebFetch, WebSearch\)$/m)
-  assert.match(text(s), /tools Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,/)
+  assert.match(text(s), /^web: a reader seat reads the web first \(WebFetch and WebSearch, with Read, Glob and Grep, and no Bash, Edit or Write\); a writer without the web then gets its findings and does the work$/m)
+  assert.match(text(s), /^ {2}reader \(reads the web, first\): claude .*tools Read,Glob,Grep,WebFetch,WebSearch,/m)
+  assert.match(text(s), /^ {2}every other label: claude .*tools Bash,Read,Edit,Write,Glob,Grep,/m)
   const id = runIdOf(s)
   assert.equal(JSON.parse(fs.readFileSync(path.join(runDirOf(s), 'args.json'), 'utf8')).web, true)
 
   const after = setup(r, { claude: seat })
   assert.equal(await continueCommand([id]), 0, `${text(after)}\n${after.errs.join('\n')}`)
-  assert.match(text(after), /^web: the seat may fetch pages and search the web/m)
-  assert.deepEqual(seat.calls.map((c) => c.web), [true, true], 'both calls, the first run\'s and the one continue made')
+  assert.match(text(after), /^web: a reader seat reads the web first/m)
+  assert.deepEqual(seat.calls.map((c) => [c.label, c.web === true]), [['reader', true], ['implementer', false], ['implementer', false]], 'the reader once, unpaid on continue; the writer twice, never with the web')
+  assert.match(seat.calls[2]?.prompt ?? '', /<findings>\nhttps:\/\/example\.org\/page says "x"\n<\/findings>/, 'the writer made again is given the findings from the journal')
 })
 
 test('a brief whose seat ends on STOP: stops, commits its work, says the question and exits 3; continue --answer replays the first call and pays for one more', async () => {

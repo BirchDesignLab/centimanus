@@ -3,9 +3,12 @@ import path from 'node:path'
 import { codexEffort } from './effort.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
+import { readerRefusal } from './types.ts'
 import type { Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
 export function codexArgs(req: SeatRequest, last: string, schemaFile: string | null): string[] {
+  const refused = readerRefusal(req)
+  if (refused) throw new Error(refused)
   const args = ['exec']
   if (req.model) args.push('-m', req.model)
   const effort = codexEffort(req.effort)

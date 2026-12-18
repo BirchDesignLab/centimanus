@@ -19,7 +19,7 @@ export type BriefOptions = {
   effort: string
   name: string
   readOnly: boolean
-  web: boolean // the seat may read the web: Claude's WebFetch and WebSearch, Codex's live web search
+  web: boolean // a reader seat reads the web first (Claude's WebFetch and WebSearch, Codex's live web search), with no shell and no writes; the writer after it has no web (#113)
   then: Then | null
   rest: string[] // run's own options, passed on as they are
 }
@@ -79,6 +79,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   if (o.cap === undefined) throw new Error('--cap is needed: the most paid attempts this run may make')
   const cap = o.cap.trim() === '' ? Number.NaN : Number(o.cap)
   if (!Number.isInteger(cap) || cap < 1) throw new Error(`--cap must be a whole number of 1 or more, not "${o.cap}"`)
+  if (o.web && !o.readOnly && cap < 2) throw new Error('--cap must be 2 or more with --web: a writable web brief makes two calls, a reader with the web and then a writer without it')
   if (o.then && o.readOnly) throw new Error('--then cannot go with --read-only: a read-only brief commits nothing, so there is nothing to push')
   if (o.name !== undefined && o.name.trim() === '') throw new Error('--name is empty')
   const text = o.file === '-' ? io.readStdin() : io.readFile(o.file)
