@@ -34,7 +34,7 @@ export function codexResult(ran: ProcResult, lastText: string | null, req: Pick<
     return readCodex(ran, lastText, req, unread)
   } catch (e) {
     const why = `what codex said could not be read: ${e instanceof Error ? e.message : 'unknown'}`
-    return { ok: false, output: null, session: null, usage: null, costUsd: null, ms: ran.ms, denials: 0, started: ran.started, ...(ran.unended ? { unended: true } : {}), error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
+    return { ok: false, output: null, session: null, usage: null, costUsd: null, ms: ran.ms, denials: null, started: ran.started, ...(ran.unended ? { unended: true } : {}), error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
   }
 }
 
@@ -56,7 +56,7 @@ function readCodex(ran: ProcResult, lastText: string | null, req: Pick<SeatReque
     if (e.type === 'turn.failed' || e.type === 'error') failure = JSON.stringify(e.error ?? e.message ?? e).slice(0, 300)
   }
   // Codex reports tokens, not dollars, and no count of refused commands.
-  const base = { session, usage, costUsd: null, ms: ran.ms, denials: 0, started: ran.started, ...(ran.unended ? { unended: true } : {}) }
+  const base = { session, usage, costUsd: null, ms: ran.ms, denials: null, started: ran.started, ...(ran.unended ? { unended: true } : {}) }
   const fail = (error: string): SeatResult => ({ ok: false, output: null, ...base, error })
 
   if (!ran.started) return fail(`codex could not be started: ${ran.stderr.slice(-300)}`)

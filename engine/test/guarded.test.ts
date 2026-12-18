@@ -8,6 +8,7 @@ import { findLock, lockFile, readLock } from '../src/checkout.ts'
 import type { Lock } from '../src/checkout.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
+import { buildEngineRun } from '../../server/src/engine-run.ts'
 import { runsDir } from '../src/paths.ts'
 import { lookNow, spaced } from '../src/post.ts'
 import type { Guard } from '../src/preflight.ts'
@@ -188,7 +189,12 @@ test('a run that fails preflight starts no seat, reserves nothing, and takes no 
   assert.match(String((got.of('preflight_failed')[0]?.reasons as string[])[0]), /the tree is not clean/)
   assert.equal(got.seat.calls.length, 0)
   assert.equal(readLock(lockFile(r.data, r.dir)), null)
-  assert.equal(fs.existsSync(runsDir(r.data)), false, 'a run that never started is not made known')
+  // Decisions d7 and d17 (RC-2, #2): a refused launch is under "Needs you". It is registered, with no
+  // lock, so the inbox reads its journal; seen 12-17, when Codex's room refused launches nobody saw.
+  const reg = JSON.parse(fs.readFileSync(path.join(runsDir(r.data), 'en_g1.json'), 'utf8'))
+  assert.deepEqual([reg.runId, path.resolve(reg.runDir), reg.lock ?? null], ['en_g1', path.resolve(got.dir), null])
+  const row = buildEngineRun({ id: 'en_g1', journal: fs.readFileSync(path.join(got.dir, JOURNAL_FILE), 'utf8'), outputs: {}, goneAt: null, now: Date.now() })
+  assert.equal(row.how, 'precondition')
 })
 
 test('a run folder outside the worked repo is refused before anything is written: no folder made, nothing in one that exists', async () => {

@@ -35,7 +35,7 @@ export type SeatResult = {
   usage: Usage | null // null when the vendor never reported it: unknown, not zero
   costUsd: number | null // list-price equivalent, when the CLI reports one
   ms: number
-  denials: number // commands the vendor refused the seat
+  denials: number | null // commands the vendor refused the seat; null when it does not say (Codex), or nothing could be read
   started: boolean // false when the process could not be started at all
   // The engine tried to end it and gave up: it, or a command it started, may still be running.
   unended?: boolean
