@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { take } from '../src/checkout.ts'
 import type { Lock } from '../src/checkout.ts'
 import { ownerOf } from '../src/main.ts'
+import { keepRun } from '../src/keep.ts'
 import { runsDir } from '../src/paths.ts'
 import { BRIEF_SCRIPT } from '../src/seatcommit.ts'
 import { POLL_MS, endedSays, parseWait, seenOf, waitFor } from '../src/wait.ts'
@@ -142,6 +143,23 @@ test('ended: a brief that left work is 3 and says so; one that left nothing is 0
   const p = endedSays(f.data, 'en_pre')
   assert.equal(p.code, 3)
   assert.match(p.lines[0] ?? '', /^run en_pre ended: .*stopped at precondition/)
+})
+
+test('a run whose folder was removed after it ended is read from its kept copy: wait says its real outcome, not exit 4 (#120)', async () => {
+  const f = folder()
+  const stop = { what: 'stopped', stopPoint: 'implementer', task: 2, questions: 1, escalated: 0, parked: 0 }
+  const runDir = f.run('en_gone', [...begin('en_gone', 'C:/kit/sdd-wave.js'), { type: 'run_end', how: 'returned', outcome: stop, next: 'answer' }], { status: 'stopped', stop: { task: 2, stopped: 'implementer', questions: ['which?'] } })
+  assert.ok('kept' in keepRun(f.data, 'en_gone', runDir))
+  fs.rmSync(runDir, { recursive: true, force: true })
+  assert.deepEqual(seenOf(f.data, 'en_gone'), { is: 'ended' })
+  const said: string[] = []
+  const code = await waitFor({ runId: 'en_gone', timeoutMin: null }, {
+    seen: (id) => seenOf(f.data, id), owner: (id) => ownerOf(f.data, id), ended: (id) => endedSays(f.data, id),
+    sleep: async () => {}, now: () => 0, say: (l) => said.push(l),
+  })
+  assert.equal(code, 3, said.join('\n'))
+  assert.equal(said[0], 'run en_gone ended returned')
+  assert.ok(said.includes('  it asks: which?'), said.join('\n'))
 })
 
 // ---------- whether it lives: the pipe its owner holds ----------

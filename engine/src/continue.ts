@@ -14,6 +14,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
+import { runFolderNow } from './keep.ts'
 import { runsDir } from './paths.ts'
 import { KEPT_ARGS, KEPT_SEATS } from './preflight.ts'
 import type { SeatMap } from './runtime.ts'
@@ -71,7 +72,8 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(runId)) return { refused: `"${runId}" is not a run id` }
   const reg = obj(json(path.join(runsDir(data), `${runId}.json`)))
   if (!reg || typeof reg.runDir !== 'string') return { refused: `no run ${runId} is registered under ${runsDir(data)}` }
-  const runDir = reg.runDir
+  // Its own folder, or the copy kept in the data folder once that folder is gone (keep.ts).
+  const runDir = runFolderNow(data, runId, reg.runDir)
   let text: string
   try {
     text = fs.readFileSync(path.join(runDir, JOURNAL_FILE), 'utf8')

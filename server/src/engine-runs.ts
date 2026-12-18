@@ -5,6 +5,11 @@
 // Read only and optional. A run is known by the small file the engine wrote for it under the
 // inbox's data folder; a missing or damaged file or folder is "nothing known", never an error.
 // Nothing from an address is joined to a path: an id is looked up among the files listed.
+//
+// A run's folder lives in the repo it worked, and goes when that worktree is removed. The engine
+// keeps a copy of it when the run ends, at engine-runs/<run id>/ beside the registration (the
+// engine's keep.ts): once the run folder has no journal, the copy is read in its place. Its name is
+// the listed registration's, so it too is never a path from an address.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -140,6 +145,14 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
     return ids
   }
 
+  // Where a listed run is read from now: its own folder while its journal is there, else the copy
+  // the engine kept when that has one, else its own folder (nothing known, as before).
+  const folderNow = (reg: Registration): string => {
+    if (fs.existsSync(path.join(reg.runDir, 'journal.jsonl'))) return reg.runDir
+    const kept = path.join(runsDir, reg.runId)
+    return fs.existsSync(path.join(kept, 'journal.jsonl')) ? kept : reg.runDir
+  }
+
   const read = (id: string, turn: Turn): boolean => {
     const reg = known.get(id)
     if (!reg) return false
@@ -148,7 +161,7 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
       more.add(id)
       return false
     }
-    const file = path.join(reg.runDir, 'journal.jsonl')
+    const file = path.join(folderNow(reg), 'journal.jsonl')
     tail.follow(file, waiting)
     let unread = false
     for (let i = 0; i < ENGINE_STEPS && turn.bytes > 0; i++) {
@@ -247,7 +260,8 @@ export function createEngineRuns(o: EngineRunsOptions): EngineRuns {
   const registration = (runId: string): Registration | null => {
     if (typeof runId !== 'string' || !ENGINE_RUN_ID.test(runId)) return null
     if (!known.has(runId)) list()
-    return known.get(runId) ?? null
+    const reg = known.get(runId)
+    return reg ? { ...reg, runDir: folderNow(reg) } : null
   }
 
   return {

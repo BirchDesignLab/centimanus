@@ -9,6 +9,7 @@ import { callsOut, isVendor, keepClaudeLimits, markOut, readClaudeLimits } from 
 import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
 import type { Holding, Lock } from './checkout.ts'
 import { JOURNAL_FILE, Journal, hashOf, keyOf } from './journal.ts'
+import { keepRun } from './keep.ts'
 import { loadWorkflow } from './load.ts'
 import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
@@ -220,7 +221,29 @@ function settle(st: State): void {
   if (st.pending === 0) for (const done of st.idle.splice(0)) done()
 }
 
+// Runs the script, and once the run is over, however it ended, keeps a copy of its folder under
+// the data folder (keep.ts), so a worktree removed later takes nothing of its record with it.
 export async function run(o: RunSpec): Promise<RunEnd> {
+  try {
+    return await runOnce(o)
+  } finally {
+    if (o.guard) keepAtEnd(o.guard.data, o)
+  }
+}
+
+// The one place the engine's own process sees a run's end, whichever way it ended. A copy that
+// fails loses only itself: it is said, and the run ends as it would have. A run that wrote nothing
+// of its own in its folder (refused before its journal was made) has nothing kept, and nothing said.
+function keepAtEnd(data: string, o: RunSpec): void {
+  try {
+    const k = keepRun(data, o.runId, o.runDir)
+    if ('failed' in k) o.say(`the run's record could not be kept in the data folder: ${k.failed}; it is still in ${o.runDir}`)
+  } catch (e) {
+    o.say(`the run's record could not be kept in the data folder: ${message(e)}; it is still in ${o.runDir}`)
+  }
+}
+
+async function runOnce(o: RunSpec): Promise<RunEnd> {
   const g = o.guard
   const scriptHash = fs.existsSync(o.script) ? hashOf(fs.readFileSync(o.script)) : null
   // The run folder is checked before anything is written to it, or it is made: a folder outside

@@ -22,6 +22,10 @@
 //   lock          engine-locks/<hash>.json = { runId, repo, runDir, pid, startedAt, touchedAt }:
 //                 engine/src/checkout.ts.
 //   run id        en_<Date.now() in base 36, 8 characters><8 hex>: newRunId in engine/src/main.ts.
+//   kept copy     data/engine-runs/<run id>/: the run folder's files, copied when the run ends (or at
+//                 clear of a run that died) by keepRun in engine/src/keep.ts. Read in place of the run
+//                 folder once that has no journal (runFolderNow there); the registration still names
+//                 the run folder.
 // The conductor never imports engine/: these are copied, and if the engine's change, change these.
 //
 // Which runs belong to a folder: the registration's `repo` and the folder are the same place, by the
@@ -172,8 +176,17 @@ function resultOf(runDir: string): Known<Obj> {
   }
 }
 
-function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean): Run {
-  const runDir = reg.runDir
+// Copy of runFolderNow in engine/src/keep.ts: the run folder while its journal is there, else the
+// copy kept under engine-runs when that has one, else the run folder. `fileId` is the registration's
+// own file name without .json, which RUN_FILE has checked: never a path read from a file.
+function folderNow(data: string, fileId: string, runDir: string): string {
+  if (fs.existsSync(path.join(runDir, 'journal.jsonl'))) return runDir
+  const kept = path.join(data, 'engine-runs', fileId)
+  return fs.existsSync(path.join(kept, 'journal.jsonl')) ? kept : runDir
+}
+
+function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, data: string, fileId: string): Run {
+  const runDir = typeof reg.runDir === 'string' ? folderNow(data, fileId, reg.runDir) : reg.runDir
   if (typeof runDir !== 'string') {
     const why = 'its registration names no run folder'
     return { runId, ended: notKnown(why), how: notKnown(why), what: notKnown(why), asks: notKnown(why), ownerAlive: notKnown(why), next: notKnown(why), stopPoint: notKnown(why) }
@@ -230,7 +243,8 @@ const madeAt = (runId: string): number | null => {
 // Two kinds of file in engine-runs are not read. A name that is not a run id's (RUN_FILE) is not a
 // registration. A registration whose run folder is gone and whose lock file is gone too is a run that
 // cannot be running (the engine removes the lock when it gives the checkout back) and has nothing to
-// continue: it is skipped. A folder gone with the lock still there is kept, owner and end not known.
+// continue: it is skipped, unless the engine kept a copy of its folder (keep.ts), which is read in its
+// place. A folder gone with the lock still there is kept, owner and end not known.
 export function runsFor(folder: string, o: RunsFrom): Known<Run[]> {
   const dir = path.join(o.data, 'engine-runs')
   let names: string[]
@@ -241,7 +255,7 @@ export function runsFor(folder: string, o: RunsFrom): Known<Run[]> {
     return notKnown(`the registered runs could not be listed in ${dir}: ${message(e)}`)
   }
   const want = sameFolder(folder)
-  const mine: { runId: string; reg: Obj }[] = []
+  const mine: { runId: string; reg: Obj; fileId: string }[] = []
   for (const n of names.filter((x) => RUN_FILE.test(x)).sort()) {
     let reg: Obj | null
     try {
@@ -250,9 +264,11 @@ export function runsFor(folder: string, o: RunsFrom): Known<Run[]> {
       return notKnown(`the registration ${n} could not be read: ${message(e)}`)
     }
     if (!reg || typeof reg.runId !== 'string' || typeof reg.repo !== 'string') return notKnown(`the registration ${n} is not { runId, repo, ... }`)
-    if (typeof reg.runDir === 'string' && !fs.existsSync(reg.runDir) && (typeof reg.lock !== 'string' || !fs.existsSync(reg.lock))) continue
-    if (sameFolder(reg.repo) === want) mine.push({ runId: reg.runId, reg })
+    const fileId = n.slice(0, -'.json'.length)
+    const kept = fs.existsSync(path.join(dir, fileId, 'journal.jsonl'))
+    if (typeof reg.runDir === 'string' && !fs.existsSync(reg.runDir) && !kept && (typeof reg.lock !== 'string' || !fs.existsSync(reg.lock))) continue
+    if (sameFolder(reg.repo) === want) mine.push({ runId: reg.runId, reg, fileId })
   }
   mine.sort((a, b) => (madeAt(b.runId) ?? -1) - (madeAt(a.runId) ?? -1) || (a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0))
-  return known(mine.map((m) => readRun(m.reg, m.runId, o.isAlive ?? processAlive)))
+  return known(mine.map((m) => readRun(m.reg, m.runId, o.isAlive ?? processAlive, o.data, m.fileId)))
 }

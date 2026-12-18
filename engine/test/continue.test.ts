@@ -100,6 +100,20 @@ test('a run that continues one that itself continued takes the calls both made',
   assert.equal(third.seat.calls[0]?.label, 'c')
 })
 
+test('a run whose folder was removed after it ended is gone on from, from the copy kept in the data folder (#120)', async () => {
+  const r = repo()
+  const first = await launch(r, ['a', 'b'], ok)
+  const runDir = path.join(r.dir, 'sandbox', 'engine', first.id)
+  fs.rmSync(runDir, { recursive: true, force: true })
+  const p = prior(r, first.id)
+  assert.equal(p.runDir, path.join(r.data, 'engine-runs', first.id), 'read from the kept copy')
+  assert.equal(p.results.size, 3)
+  assert.deepEqual(p.args, { ...r.args, labels: ['a', 'b'] }, 'its kept args are read from the copy')
+  const second = await launch(r, ['a', 'b'], () => ({ output: 'new' }), on(r, first.id))
+  assert.deepEqual(second.of('agent_replayed').map((l) => l.label), ['a', 'b'])
+  assert.equal(second.seat.calls.length, 1)
+})
+
 // ---------- the checkout, as the run before left it ----------
 test('a tree left changed stops a new run and not one that continues: it is said, and the run goes on', async () => {
   const r = repo()

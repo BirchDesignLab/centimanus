@@ -46,6 +46,9 @@ export function dataDir(): string {
 
 // One small file per run, so the inbox knows a run exists and where its folder is.
 export const runsDir = (data: string): string => path.join(data, 'engine-runs')
+// A finished run's folder, kept beside its registration (keep.ts). `runId` must be a run id: the
+// caller checks it, so it names one folder under engine-runs and nothing else.
+export const keptDir = (data: string, runId: string): string => path.join(runsDir(data), runId)
 // One file per checkout that a run owns.
 export const locksDir = (data: string): string => path.join(data, 'engine-locks')
 // One folder per launch refused for its run folder, holding the journal that says so.

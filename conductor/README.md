@@ -128,7 +128,7 @@ Facts it reads, each of which may be not known:
 | pull requests | `gh pr list --state all --limit 300`, and one `--head <branch>` call per step branch when the list is cut at the limit |
 | rulings | records of kind `ruling` in the project |
 | dones | records of kind `done`, named `<program>/<step>` |
-| runs | `engine-runs/*.json` registrations whose repo is the step's folder, each run's `journal.jsonl` and `result.json`, and whether its owner process is alive |
+| runs | `engine-runs/*.json` registrations whose repo is the step's folder, each run's `journal.jsonl` and `result.json` (from the copy the engine keeps under `engine-runs/<run id>/` once the run folder is gone), and whether its owner process is alive |
 
 A step's folder is a worktree beside the repository, named `<repo folder>-<branch>` with `/` in the branch written as `-`.
 
