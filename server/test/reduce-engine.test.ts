@@ -150,6 +150,21 @@ test('a run the developer ended asks nothing', () => {
   assert.equal(s.engine?.how, 'interrupted')
 })
 
+// The engine's own words for a run it ended at a window (run en_mxqxrjam1de709b4, 12-17-26); the
+// inbox said "Ended by the developer" and asked nothing (#2).
+test('a run the engine ended, with its reason, is a failure under "Needs you" that says the reason', () => {
+  const reason = "Claude's weekly window is at 93 percent, over 90, until 2026-12-17T19:00:00.000Z: nothing more is started. Go on from this run after that"
+  const s = run(start, end('interrupted', { reason }))
+  assert.equal(s.need?.kind, 'failure')
+  assert.equal(s.need?.headline, `Ended by the engine: ${reason}`)
+  assert.equal(s.need?.detail, reason)
+  assert.equal(s.lastMessage, `Ended by the engine: ${reason}`)
+  assert.equal(s.status, 'waiting')
+  assert.equal(s.engine?.how, 'interrupted')
+  // An empty reason is the developer's end, as before.
+  assert.equal(run(start, end('interrupted', { reason: '' })).need, null)
+})
+
 test('an end the inbox does not know is a failure, not a pass', () => {
   const s = run(start, end('something new'))
   assert.equal(s.engine?.how, 'threw')

@@ -3,7 +3,8 @@ import { clip, firstLine, lastLine } from './text.ts'
 import type { CodexLane, EngineRun, HookEvent, Need, NeedKind, SessionState } from './types.ts'
 
 // Bump when the rules below change: the store then replays its journal through them.
-export const REDUCER_VERSION = 6
+// 7: a run the engine ended with a reason (a window, a taken checkout) is a failure, not the developer's end.
+export const REDUCER_VERSION = 7
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -369,7 +370,13 @@ function ended(run: EngineRun, e: HookEvent, at: number, reasons: string): { nee
   if (run.how === 'precondition') return failure(`Stopped before it started: ${firstLine(reasons, 200) || 'no reason given'}`, reasons)
   if (run.how === 'threw') return failure(`The script failed: ${firstLine(text(e.error), 200) || 'no reason given'}`, text(e.error))
   if (run.how === 'capped') return failure(`Ended at its cap of ${count(run.cap ?? run.attempts, 'paid attempt', 'paid attempts')}`, 'The run was ended when it reached the cap it was given. Its script did not finish and returned nothing.')
-  if (run.how === 'interrupted') return { need: null, said: 'Ended by the developer' }
+  // The engine names a reason only when it ended the run itself (engine/src/runtime.ts); the developer's
+  // Ctrl-C leaves none. A run the engine ended waits on the developer: to go on after a window resets,
+  // or to see to a checkout that was taken.
+  if (run.how === 'interrupted') {
+    const reason = text(e.reason)
+    return reason ? failure(`Ended by the engine: ${firstLine(reason, 200)}`, reason) : { need: null, said: 'Ended by the developer' }
+  }
 
   const outcome = bag(e.outcome)
   const what = text(outcome.what)
