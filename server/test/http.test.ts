@@ -589,7 +589,7 @@ test('/api/health names the data folder in use and why, and null when it is not 
 
 // ---------- the room ----------
 // The engine is never run here: a stub stands where the child process would be, and records what it was given.
-const ROOM_JSON = JSON.stringify({ at: 1, vendors: { claude: { name: 'Claude' }, codex: { name: 'Codex' } }, problems: [], dataFolder: { dir: 'd', why: 'ONETOOL_DATA' }, limitsFile: { path: 'f', exists: false } })
+const ROOM_JSON = JSON.stringify({ at: 1, vendors: { claude: { name: 'Claude' }, codex: { name: 'Codex' } }, problems: [], dataFolder: { dir: 'd', why: 'CENTIMANUS_DATA' }, limitsFile: { path: 'f', exists: false } })
 
 async function inRoomApp(run: RoomRunner, fn: (c: { get: (p: string) => Promise<Reply>; post: (p: string, body: unknown, headers?: Record<string, string>) => Promise<Reply>; request: typeof request; tick: (ms: number) => void; port: number }) => Promise<void>): Promise<void> {
   let at = 5_000_000

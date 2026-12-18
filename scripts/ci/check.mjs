@@ -36,7 +36,7 @@ const PIPE_GRACE_MS = 15_000
 // Node's own junit reporter writes the file; spec goes to stdout for the log.
 const reporters = (name) => ({ NODE_OPTIONS: [process.env.NODE_OPTIONS, '--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=junit', `--test-reporter-destination=ci-results/junit-${name}.xml`].filter(Boolean).join(' ') })
 
-// ONETOOL_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run 40 s, build 4 s,
+// CENTIMANUS_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run 40 s, build 4 s,
 // mutants 20 min, about 8.5 s a mutant on the runner) and under the job's own timeout-minutes, which also covers checkout and npm ci.
 // argv is [file, ...args]: node itself, or node running npm's own script (see npmArgv).
 export const CHECKS = {
@@ -202,7 +202,7 @@ async function runCheck(name, rest) {
   const started = Date.now()
   const { code, timedOut, stuck } = await runProcess(argv, {
     env: { ...process.env, ...check.env, FORCE_COLOR: '0', NO_COLOR: '1' },
-    timeoutMs: check.minutes * 60_000 * (Number(process.env.ONETOOL_CI_WATCHDOG_SCALE) || 1),
+    timeoutMs: check.minutes * 60_000 * (Number(process.env.CENTIMANUS_CI_WATCHDOG_SCALE) || 1),
     onData: (d, stream) => {
       const out = stream === 'err' ? process.stderr : process.stdout
       out.write(d)

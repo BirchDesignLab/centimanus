@@ -199,8 +199,8 @@ test('import prints counts and what it skipped, and --dry writes nothing', () =>
 test('scratch makes a folder and prints it; --list shows it; --sweep --older only prints', () => {
   const s = setup()
   const data = mk(s.dir, 'data')
-  const had = process.env.ONETOOL_DATA
-  process.env.ONETOOL_DATA = data
+  const had = process.env.CENTIMANUS_DATA
+  process.env.CENTIMANUS_DATA = data
   try {
     let t = Date.parse('2026-12-01T00:00:00Z')
     const made = cli(s.db, s.cwd, ['scratch', '--label', 'trial', '--project', 'lab'], null, () => t)
@@ -218,8 +218,8 @@ test('scratch makes a folder and prints it; --list shows it; --sweep --older onl
     assert.equal(cli(s.db, s.cwd, ['scratch', '--sweep'], null, () => t).code, 2, 'the age is needed')
     assert.equal(cli(s.db, s.cwd, ['scratch']).code, 2, 'no project from here')
   } finally {
-    if (had === undefined) delete process.env.ONETOOL_DATA
-    else process.env.ONETOOL_DATA = had
+    if (had === undefined) delete process.env.CENTIMANUS_DATA
+    else process.env.CENTIMANUS_DATA = had
   }
 })
 

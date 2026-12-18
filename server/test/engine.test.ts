@@ -267,7 +267,7 @@ test("a run's last touch is read from its lock's own text, and only its own lock
 })
 
 // The same folder, spelled another way: another case, its short (8.3) name, or through a junction.
-// The engine writes the lock file under its own spelling of ONETOOL_DATA and the inbox opens the
+// The engine writes the lock file under its own spelling of CENTIMANUS_DATA and the inbox opens the
 // folder by its own, so the two are compared as the disk names them, not as strings.
 function spellings(dir: string): Array<[string, string]> {
   const out: Array<[string, string]> = []

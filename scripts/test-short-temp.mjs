@@ -6,7 +6,7 @@
 // once do not touch each other), finds its short name, and runs the suite with TEMP and TMP set to
 // it. It removes only that folder afterwards and exits with the suite's code. Off Windows it runs
 // the suite as it is. On a disk that keeps no short names, or where the probe fails, it says so and
-// fails: nothing would be shown. The suite runs with ONETOOL_REQUIRE_SHORT_NAMES=1, so a test that
+// fails: nothing would be shown. The suite runs with CENTIMANUS_REQUIRE_SHORT_NAMES=1, so a test that
 // finds no short name fails here instead of skipping.
 
 import { spawnSync } from 'node:child_process'
@@ -57,7 +57,7 @@ try {
     console.error(found.reason)
   } else {
     console.log(`TEMP and TMP: ${found.short} (the short name of ${long})`)
-    code = run({ ...process.env, TEMP: found.short, TMP: found.short, ONETOOL_REQUIRE_SHORT_NAMES: '1' })
+    code = run({ ...process.env, TEMP: found.short, TMP: found.short, CENTIMANUS_REQUIRE_SHORT_NAMES: '1' })
   }
 } finally {
   fs.rmSync(long, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

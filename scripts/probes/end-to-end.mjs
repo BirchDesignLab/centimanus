@@ -22,7 +22,7 @@ const base = path.join(repo, 'sandbox', 'e2e')
 const project = path.join(base, 'project')
 const settings = path.join(project, '.claude', 'settings.json')
 const port = 7719
-const env = { ...process.env, ONETOOL_PORT: String(port), ONETOOL_DATA: path.join(base, 'data') }
+const env = { ...process.env, CENTIMANUS_PORT: String(port), CENTIMANUS_DATA: path.join(base, 'data') }
 const origin = `http://127.0.0.1:${port}`
 const node = process.execPath
 

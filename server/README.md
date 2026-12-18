@@ -125,13 +125,14 @@ Pages are served with a content security policy of `default-src 'self'`, `nosnif
 
 | Variable | Default | Effect |
 |---|---|---|
-| `ONETOOL_PORT` | `7717` | The port. Anything that is not a whole number from 1 to 65535 falls back to 7717. |
-| `ONETOOL_DATA` | `data/` in the main checkout | The data folder: `journal.db`, `token`, `engine-runs/`. In a linked git worktree the default is the main checkout's `data/`, found by reading the worktree's `.git` file and its `commondir`, so every worktree shares one. `/api/health` reports the folder in use as `data` (`dir` and `why`). |
-| `ONETOOL_CODEX_DIR` | `<CODEX_HOME>/sessions` | Where Codex's rollouts are read. Set and empty turns the reading off. |
+| `CENTIMANUS_PORT` | `7717` | The port. Anything that is not a whole number from 1 to 65535 falls back to 7717. |
+| `CENTIMANUS_DATA` | `data/` in the main checkout | The data folder: `journal.db`, `token`, `engine-runs/`. In a linked git worktree the default is the main checkout's `data/`, found by reading the worktree's `.git` file and its `commondir`, so every worktree shares one. `/api/health` reports the folder in use as `data` (`dir` and `why`). |
+| `CENTIMANUS_CODEX_DIR` | `<CODEX_HOME>/sessions` | Where Codex's rollouts are read. Set and empty turns the reading off. |
 | `CODEX_HOME` | `~/.codex` | Used for the default above. |
-| `ONETOOL_DESKTOP_DIR` | the desktop app's `claude-code-sessions` folder for the platform | Where the desktop app's session records are read. Set and empty turns the reading off. |
-| `ONETOOL_DEMO_PORT` | `7718` | The demo's port. The demo uses its own data folder, `sandbox/demo-data`, and a fixed token, and reads nothing of the developer's settings. |
+| `CENTIMANUS_DESKTOP_DIR` | the desktop app's `claude-code-sessions` folder for the platform | Where the desktop app's session records are read. Set and empty turns the reading off. |
+| `CENTIMANUS_DEMO_PORT` | `7718` | The demo's port. The demo uses its own data folder, `sandbox/demo-data`, and a fixed token, and reads nothing of the developer's settings. |
 
+Every variable was named `ONETOOL_*` before the rename. The server, the engine and the records still read the old name when the new one is not set, with one line on stderr per variable naming the new one; when both are set the new one wins and nothing is said. The demo, the probes and the dev proxy (`web/vite.config.ts`) read only the new names.
 The server listens on `127.0.0.1` and nowhere else. It has no setting for another address.
 
 The journal keeps 30 days of events. Older events and sessions are pruned when the server starts.

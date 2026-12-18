@@ -3,11 +3,11 @@
 // long an engine run that stopped waited to be started again. Reads only, counts only.
 //
 //   node --disable-warning=ExperimentalWarning scripts/probes/journal-waits.mjs
-//   ONETOOL_DATA names another data folder. Findings: scripts/probes/README.md.
+//   CENTIMANUS_DATA names another data folder. Findings: scripts/probes/README.md.
 import { DatabaseSync } from 'node:sqlite'
 import path from 'node:path'
 
-const data = process.env.ONETOOL_DATA ? path.resolve(process.env.ONETOOL_DATA) : path.join(import.meta.dirname, '..', '..', 'data')
+const data = process.env.CENTIMANUS_DATA ? path.resolve(process.env.CENTIMANUS_DATA) : path.join(import.meta.dirname, '..', '..', 'data')
 const db = new DatabaseSync(path.join(data, 'journal.db'), { readOnly: true })
 const H = 3_600_000
 const M = 60_000

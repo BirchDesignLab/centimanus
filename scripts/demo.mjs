@@ -24,7 +24,7 @@ import { writeEngineRun } from './demo-engine.mjs'
 import { Store } from '../server/src/store.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const port = Number(process.env.ONETOOL_DEMO_PORT ?? 7718)
+const port = Number(process.env.CENTIMANUS_DEMO_PORT ?? 7718)
 const dataDir = path.join(root, 'sandbox', 'demo-data')
 const token = 'demo-token-demo-token-demo-token'
 

@@ -31,6 +31,9 @@ export type Lock = {
 export type Marker = { runId: string; pid: number; startedAt: string; repo: string; runDir: string; lockFile: string; reason?: string }
 
 export const TOUCH_MS = 10_000
+// The marker's file name and the pipe and socket names below keep the product's old name on purpose:
+// they are on disk and on the machine's pipe namespace, and a copy of the engine from before the
+// rename must find the same marker and pipe, or two engines would both think they own a checkout.
 export const MARKER_FILE = 'onetool-checkout.json'
 
 // One deadline for connecting and reading the answer. A test may shorten it.

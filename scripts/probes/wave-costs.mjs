@@ -3,7 +3,7 @@
 // costs table (conductor/src/costs.ts) is held to what this finds and to the earlier probes' figures.
 //
 // Usage: node scripts/probes/wave-costs.mjs [<data folder>] [--also <folder>]...
-// The data folder is the argument, else $ONETOOL_DATA, else <repo>/data. Registrations under
+// The data folder is the argument, else $CENTIMANUS_DATA, else <repo>/data. Registrations under
 // <data>/engine-runs name run folders; each --also folder is searched (as run-ends.mjs searches) for run
 // folders holding a journal.jsonl whose run_start names a runId.
 // Read only: nothing is written, nothing is run, nothing is paid. Raw output goes under sandbox/ by
@@ -28,7 +28,7 @@ for (let i = 0; i < args.length; i++) {
   if (args[i] === '--also') also.push(path.resolve(args[++i] ?? ''))
   else dataArg = args[i]
 }
-const data = path.resolve(dataArg ?? process.env.ONETOOL_DATA ?? path.join(root, 'data'))
+const data = path.resolve(dataArg ?? process.env.CENTIMANUS_DATA ?? path.join(root, 'data'))
 const at = (arr, f) => {
   const s = [...arr].sort((a, b) => a - b)
   return s.length ? s[Math.min(s.length - 1, Math.floor(f * s.length))] : null

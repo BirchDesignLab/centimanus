@@ -16,7 +16,7 @@ npm run dev:web      # live reload on http://127.0.0.1:5177/, /api passed on to 
 npm run typecheck    # includes the interface
 ```
 
-`dev:web` needs an inbox running. It proxies to port 7717, or to `ONETOOL_PORT` when that is set. The inbox refuses a request that names another origin, so the proxy drops the `Origin` header. To look at a change with something on the page, run `npm run demo` and point `ONETOOL_PORT=7718` at it.
+`dev:web` needs an inbox running. It proxies to port 7717, or to `CENTIMANUS_PORT` when that is set. The inbox refuses a request that names another origin, so the proxy drops the `Origin` header. To look at a change with something on the page, run `npm run demo` and point `CENTIMANUS_PORT=7718` at it.
 
 The page keeps its choices in `localStorage` under `inbox.*`: the face, the alert level, which groups are folded, the trail's filter, and whether a run is shown. Where storage is blocked, a choice lasts for the visit.
 

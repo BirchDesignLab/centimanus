@@ -28,7 +28,7 @@ function withKit(): Repo & { plan: string } {
 
 // ---------- what it is given ----------
 test('a wave names its plan, tasks and repo; the rest has defaults, and run\'s own options pass through', () => {
-  const o = parseWave(['--plan', 'p.md', '--task', '3,4', '--repo', 'r', '--cap', '40', '--fallback', '--add-dir', '--odd', '--timeout-min', '45'], { ONETOOL_KIT: 'k' }, 1_000_000)
+  const o = parseWave(['--plan', 'p.md', '--task', '3,4', '--repo', 'r', '--cap', '40', '--fallback', '--add-dir', '--odd', '--timeout-min', '45'], { CENTIMANUS_KIT: 'k' }, 1_000_000)
   assert.equal(o.plan, path.resolve('p.md'))
   assert.equal(o.repo, path.resolve('r'))
   assert.deepEqual([o.tasks, o.name, o.retries, o.then, o.kit], ['3,4', `w${(1_000_000).toString(36)}`, 1, null, path.resolve('k')])
@@ -57,7 +57,7 @@ test('a kit already installed in the repo is used as it is; one that is not is i
   assert.equal(await ensureKit({ kit: null, repo: r.dir }, (l) => said.push(l)), path.join(installedKit(r.dir), 'sdd-wave.js'))
   assert.equal(said.length, 0)
   const bare = repo()
-  await assert.rejects(ensureKit({ kit: null, repo: bare.dir }, () => {}), /none is named to install from: name the kit's folder with --kit <dir> or ONETOOL_KIT/)
+  await assert.rejects(ensureKit({ kit: null, repo: bare.dir }, () => {}), /none is named to install from: name the kit's folder with --kit <dir> or CENTIMANUS_KIT/)
   await assert.rejects(ensureKit({ kit: tmp('not-a-kit-'), repo: bare.dir }, () => {}), /has no scripts\/install\.mjs/)
   // A kit whose installer does what install.mjs says it does: --for <repo> leaves <repo>/.claude/sdd-kit.
   const kit = tmp('kit-src-')
@@ -80,7 +80,7 @@ test("the wave's args are built by the kit's own builder, in a work folder of th
   assert.deepEqual([args.wave, args.tasks.map((t) => t.task), args.base], ['w1', [1, 2], r.head])
   assert.equal(path.resolve(args.workDir), path.join(r.dir, 'sandbox', 'sdd', 'plan-w1'), 'never under the home folder')
   assert.deepEqual(said.filter((l) => l.startsWith('task ')), ['task 1: Add the widget', 'task 2: Wire the widget'])
-  await assert.rejects(buildWave({ ...o, kit: null }, () => {}), /name the kit's folder with --kit <dir> or ONETOOL_KIT/)
+  await assert.rejects(buildWave({ ...o, kit: null }, () => {}), /name the kit's folder with --kit <dir> or CENTIMANUS_KIT/)
   await assert.rejects(buildWave({ ...o, plan: path.join(r.dir, 'none.md') }, () => {}), /the plan does not exist/)
   await assert.rejects(buildWave({ ...o, kit: tmp('not-a-kit-') }, () => {}), /has no scripts\/sdd-args\.mjs/)
 })
@@ -156,7 +156,7 @@ test('the wave command installs nothing it does not need, builds the args, launc
   const seats = path.join(r.dir, 'sandbox', 'seats.json')
   fs.writeFileSync(seats, JSON.stringify({ default: { seat: 'nope', model: 'm', effort: 'high' } }))
   const main = path.join(import.meta.dirname, '..', 'src', 'main.ts')
-  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'wave', '--plan', r.plan, '--task', '1', '--repo', r.dir, '--cap', '5', '--name', 'w1', '--kit', KIT, '--seats', seats, '--then', 'push'], { encoding: 'utf8', env: { ...process.env, ONETOOL_DATA: r.data }, timeout: 60_000 })
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'wave', '--plan', r.plan, '--task', '1', '--repo', r.dir, '--cap', '5', '--name', 'w1', '--kit', KIT, '--seats', seats, '--then', 'push'], { encoding: 'utf8', env: { ...process.env, CENTIMANUS_DATA: r.data }, timeout: 60_000 })
   assert.equal(got.status, 1, got.stdout + got.stderr)
   assert.match(got.stdout, /task 1: Add the widget/)
   assert.match(got.stderr, /names a seat that does not exist: "nope"/)

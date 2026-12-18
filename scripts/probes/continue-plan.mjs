@@ -2,7 +2,7 @@
 // where it would refuse. Reads only: it starts nothing and pays for nothing.
 //
 //   node --disable-warning=ExperimentalWarning scripts/probes/continue-plan.mjs [run id]...
-//   ONETOOL_DATA names another data folder.
+//   CENTIMANUS_DATA names another data folder.
 import fs from 'node:fs'
 import path from 'node:path'
 import { planOf, readPrior } from '../../engine/src/continue.ts'

@@ -17,7 +17,7 @@ type Names = { long: string; short: string }
 // A folder by both its names, the long one as the disk keeps it. A probe that fails, times out,
 // prints nothing or reaches another folder throws: the test fails. Only a verified absence of short
 // names (the probe worked and the short spelling is the long one) is a string, the reason for a
-// skip, and under ONETOOL_REQUIRE_SHORT_NAMES=1 (the short-TEMP job sets it) even that throws.
+// skip, and under CENTIMANUS_REQUIRE_SHORT_NAMES=1 (the short-TEMP job sets it) even that throws.
 // Only an ancestor need have an 8.3 alias (RUNNER~1 is one), so the whole candidate is compared
 // with the native long path, and both must reach the same folder. The tests' own folders may be
 // named either way, so both are worked out here.
@@ -37,7 +37,7 @@ function bothNames(dir: string): Names | string {
   if (reached.toLowerCase() !== long.toLowerCase()) throw new Error(`the short name ${short} reaches ${reached}, not ${long}`)
   if (short.toLowerCase() === long.toLowerCase()) {
     const none = `this disk keeps no short name for ${long}`
-    if (process.env.ONETOOL_REQUIRE_SHORT_NAMES === '1') throw new Error(`${none}, and this run requires one`)
+    if (process.env.CENTIMANUS_REQUIRE_SHORT_NAMES === '1') throw new Error(`${none}, and this run requires one`)
     return none
   }
   return { long, short }

@@ -5,11 +5,12 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { envVar } from './env.ts'
 
 export const POST_GAP_MS = 250
 
 export function inboxPort(): number {
-  const n = Number(process.env.ONETOOL_PORT ?? 7717)
+  const n = Number(envVar('CENTIMANUS_PORT') ?? 7717)
   return Number.isInteger(n) && n > 0 && n < 65536 ? n : 7717
 }
 

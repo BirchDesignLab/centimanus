@@ -265,7 +265,7 @@ test('the continue command starts a run that names the one it follows, with its 
   const first = await launch(r, ['a'], ok, { seats: { nope }, seatMap: { default: { seat: 'nope', model: 'm', effort: 'high' } }, cap: 9, launch: { addDirs: [], timeoutMin: 7, atOnce: 2, lean: true } }, { cli: () => '/bin/nope' })
   assert.equal(first.end.how, 'returned')
   const main = path.join(import.meta.dirname, '..', 'src', 'main.ts')
-  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'continue', first.id], { encoding: 'utf8', env: { ...process.env, ONETOOL_DATA: r.data }, timeout: 60_000 })
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'continue', first.id], { encoding: 'utf8', env: { ...process.env, CENTIMANUS_DATA: r.data }, timeout: 60_000 })
   assert.equal(got.status, 1, got.stdout + got.stderr)
   assert.match(got.stdout, new RegExp(`continues run ${first.id}, which returned after 2 paid attempt\\(s\\)`))
   assert.match(got.stdout, /cap: 7 paid attempt\(s\), what is left of that run's 9/)
@@ -284,7 +284,7 @@ test('the continue command starts a run that names the one it follows, with its 
 test('the continue command says why a run cannot be gone on from, and starts nothing', () => {
   const r = repo()
   const main = path.join(import.meta.dirname, '..', 'src', 'main.ts')
-  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'continue', 'en_nope', '--answer', 'x'], { encoding: 'utf8', env: { ...process.env, ONETOOL_DATA: r.data }, timeout: 60_000 })
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'continue', 'en_nope', '--answer', 'x'], { encoding: 'utf8', env: { ...process.env, CENTIMANUS_DATA: r.data }, timeout: 60_000 })
   assert.equal(got.status, 2)
   assert.match(got.stderr, /no run en_nope is registered/)
   assert.equal(fs.existsSync(path.join(r.dir, 'sandbox', 'engine')), true)

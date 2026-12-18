@@ -2,11 +2,9 @@
   <img src="docs/img/banner.svg" alt="One screen for what needs you. Six agent lanes on hairlines; one has stopped on a question and its thread is pulled to now." width="100%">
 </p>
 
-# onetool
+# Centimanus
 
 **One screen for what needs you, across every agent session you have running.** It sits over the command-line agents you already use (Claude Code and Codex today), watches them through their own events, runs work on whichever has room, and never spends a cent you did not ask it to.
-
-*The name is a placeholder.*
 
 ---
 
@@ -71,7 +69,7 @@ That adds one http hook per event to `~/.claude/settings.json`; `status` and `un
 
 ### Connect Codex
 
-Nothing to install. A `codex exec` started by hand is read from the rollout files Codex writes under `~/.codex/sessions` (or `CODEX_HOME`): read only, today and the two days before, every 15 seconds. It shows under its repository, marked Codex. `ONETOOL_CODEX_DIR=` (empty) turns this off. Interactive Codex sessions and a lane's subagents are not shown yet.
+Nothing to install. A `codex exec` started by hand is read from the rollout files Codex writes under `~/.codex/sessions` (or `CODEX_HOME`): read only, today and the two days before, every 15 seconds. It shows under its repository, marked Codex. `CENTIMANUS_CODEX_DIR=` (empty) turns this off. Interactive Codex sessions and a lane's subagents are not shown yet.
 
 ## Run work
 

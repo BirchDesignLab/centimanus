@@ -35,7 +35,7 @@ app.server.listen(port(), '127.0.0.1', () => {
   console.log(`hooks    ${hookUrl(secret).replace(secret, '<token>')}   (npm run hooks -- status)`)
   // After the page can be told: a run that finished while the inbox was off is read now.
   engine.start()
-  console.log(`codex    ${codexDir ? `lanes read from ${codexDir}` : 'lanes not read (ONETOOL_CODEX_DIR is empty)'}`)
+  console.log(`codex    ${codexDir ? `lanes read from ${codexDir}` : 'lanes not read (CENTIMANUS_CODEX_DIR is empty)'}`)
   codex.start()
 })
 

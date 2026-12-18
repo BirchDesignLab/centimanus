@@ -16,7 +16,7 @@ const vendor = (name: string, over: Partial<VendorRoom> = {}): VendorRoom => ({
   mayStart: { ok: true, refusal: null },
   ...over,
 })
-const report = (claude: VendorRoom, codex: VendorRoom): RoomReport => ({ at: 0, vendors: { claude, codex }, problems: [], dataFolder: { dir: 'd', why: 'ONETOOL_DATA' }, limitsFile: { path: 'f', exists: false } })
+const report = (claude: VendorRoom, codex: VendorRoom): RoomReport => ({ at: 0, vendors: { claude, codex }, problems: [], dataFolder: { dir: 'd', why: 'CENTIMANUS_DATA' }, limitsFile: { path: 'f', exists: false } })
 
 test('typed: only a whole number inside the setting\'s range may be sent', () => {
   assert.equal(typed('95', 1), 95)

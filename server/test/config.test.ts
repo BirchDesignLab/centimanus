@@ -32,7 +32,7 @@ function layout() {
   return { top, main, side, entry }
 }
 
-test('the data folder: a main checkout, a linked worktree, a bare gitdir, an unreadable .git, ONETOOL_DATA', () => {
+test('the data folder: a main checkout, a linked worktree, a bare gitdir, an unreadable .git, CENTIMANUS_DATA', () => {
   const l = layout()
   const none = {}
   assert.deepEqual(dataFolder(l.main, none), { dir: path.join(l.main, 'data'), why: 'this checkout' })
@@ -67,10 +67,10 @@ test('the data folder: a main checkout, a linked worktree, a bare gitdir, an unr
     odd('notgit', 'gitdir: ../notgit-entry\n', '../main'),
     odd('nogit', null),
   ]) assert.deepEqual(dataFolder(dir, none), { dir: path.join(dir, 'data'), why: 'this checkout' }, dir)
-  // ONETOOL_DATA wins, in a worktree too, and an empty one is not set.
+  // CENTIMANUS_DATA wins, in a worktree too, and an empty one is not set.
   const elsewhere = path.join(l.top, 'elsewhere')
-  assert.deepEqual(dataFolder(l.side, { ONETOOL_DATA: elsewhere }), { dir: elsewhere, why: 'ONETOOL_DATA' })
-  assert.deepEqual(dataFolder(l.side, { ONETOOL_DATA: '' }), { dir: path.join(l.main, 'data'), why: 'main checkout' })
+  assert.deepEqual(dataFolder(l.side, { CENTIMANUS_DATA: elsewhere }), { dir: elsewhere, why: 'CENTIMANUS_DATA' })
+  assert.deepEqual(dataFolder(l.side, { CENTIMANUS_DATA: '' }), { dir: path.join(l.main, 'data'), why: 'main checkout' })
 })
 
 test('dataDir() is the folder dataFolder() names for this checkout and the environment', () => {

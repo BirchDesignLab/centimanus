@@ -54,7 +54,7 @@ npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n>
                        [--kit <dir>] [--retries <n>] [--then push|pr] [run's options]
 ```
 
-One command for a wave of a plan's tasks. It installs the kit in the repo if it is not there (from `--kit` or `ONETOOL_KIT`), builds the wave's args with the kit's own builder, runs the wave, and goes on by itself from calls that failed, `--retries` times (one by default). A stop that asks something is never gone on from without its answer: the questions and the command that answers them are printed. `--then push|pr` is a go-ahead given at launch for a wave that came out complete. It never merges. Exit 0 means complete, 3 means it needs an answer or a ruling.
+One command for a wave of a plan's tasks. It installs the kit in the repo if it is not there (from `--kit` or `CENTIMANUS_KIT`), builds the wave's args with the kit's own builder, runs the wave, and goes on by itself from calls that failed, `--retries` times (one by default). A stop that asks something is never gone on from without its answer: the questions and the command that answers them are printed. `--then push|pr` is a go-ahead given at launch for a wave that came out complete. It never merges. Exit 0 means complete, 3 means it needs an answer or a ruling.
 
 ### brief (paid)
 
@@ -80,7 +80,7 @@ Goes on from a run that stopped, was capped, was ended, or whose script threw. I
 npm run engine -- room [--json | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 ```
 
-Free. Names the data folder it is using and why (`ONETOOL_DATA`, the main checkout's, or this checkout's own). Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and the reserve (the points of a window one call is allowed) and where each came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (`five-hour` or `weekly`, a whole number from 1 to 100) or a reserve (`reserve` or `weekly-reserve`, a whole number from 0 to 100; 0 holds no points back for a call) to `limits.json` in the data folder, as the keys `fiveHourMax`, `weeklyMax`, `reserve` and `weeklyReserve`. `=default` takes it away and keeps the other keys.
+Free. Names the data folder it is using and why (`CENTIMANUS_DATA`, the main checkout's, or this checkout's own). Shows whether each vendor is signed in, where its five-hour and weekly windows stand, the limit on each and the reserve (the points of a window one call is allowed) and where each came from, how many paid calls are out across every run, and whether one more may start. `--set` writes a limit (`five-hour` or `weekly`, a whole number from 1 to 100) or a reserve (`reserve` or `weekly-reserve`, a whole number from 0 to 100; 0 holds no points back for a call) to `limits.json` in the data folder, as the keys `fiveHourMax`, `weeklyMax`, `reserve` and `weeklyReserve`. `=default` takes it away and keeps the other keys.
 
 `--json` prints the same facts as one JSON object, for the inbox page, and the text form is unchanged. Per vendor (`vendors.claude`, `vendors.codex`): `signIn` (`state`: `signed in`, `signed out`, `signed out with user token`, `failed` or `timed out`; and `step`, the plain step it needs, or null), `windows` (`fiveHour` and `weekly`, each `usedPercent` and `resetsAt` in ms, null when not known), `figuresAt` and `ageMinutes`, `limits` and `reserves` (each `fiveHour` and `weekly` as `{ value, source }`, the source being `default`, `limits.json` or `seat map`), `callsOut`, and `mayStart` (`ok`, and `refusal`, the one sentence that says why not, or null). Beside them: `at`, `problems` (what was said of `limits.json`), `dataFolder` (`dir`, `why`) and `limitsFile` (`path`, `exists`). It holds no token and no text a CLI printed. It cannot be given with `--set`.
 
@@ -215,7 +215,7 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
 
 Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. A run that is continued names the one it follows in `run_start`.
 
-Under the data folder the engine keeps what the inbox and other runs share. The folder is `ONETOOL_DATA` when that is set, else `data/` in the main checkout. A linked worktree (how lanes run) finds its main checkout by reading its `.git` file and the `commondir` it points to, with no process started, so every worktree of a repo shares one folder. If that cannot be read, the checkout's own `data/` is used. `room` prints which folder it is using and why on one line. The server and the records package follow the same rule.
+Under the data folder the engine keeps what the inbox and other runs share. The folder is `CENTIMANUS_DATA` when that is set, else `data/` in the main checkout. A linked worktree (how lanes run) finds its main checkout by reading its `.git` file and the `commondir` it points to, with no process started, so every worktree of a repo shares one folder. If that cannot be read, the checkout's own `data/` is used. `room` prints which folder it is using and why on one line. The server and the records package follow the same rule.
 
 ```
 <data>/

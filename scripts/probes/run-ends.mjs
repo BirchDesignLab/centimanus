@@ -3,7 +3,7 @@
 // whose fixtures are cut from what this prints.
 //
 // Usage: node scripts/probes/run-ends.mjs [<data folder>] [--also <folder>]...
-// The data folder is the argument, else $ONETOOL_DATA, else <repo>/data. Each --also folder is searched
+// The data folder is the argument, else $CENTIMANUS_DATA, else <repo>/data. Each --also folder is searched
 // (to six levels, node_modules, .git and agents skipped) for run folders that hold a journal.jsonl: the registered run
 // folders of a real machine are often gone (a worktree removed after its wave), and these give the
 // result.json and journal shapes the registrations cannot.
@@ -21,7 +21,7 @@ for (let i = 0; i < args.length; i++) {
   if (args[i] === '--also') also.push(path.resolve(args[++i] ?? ''))
   else dataArg = args[i]
 }
-const data = path.resolve(dataArg ?? process.env.ONETOOL_DATA ?? path.join(root, 'data'))
+const data = path.resolve(dataArg ?? process.env.CENTIMANUS_DATA ?? path.join(root, 'data'))
 
 const kind = (v) => (v === null ? 'null' : Array.isArray(v) ? `array<${[...new Set(v.map(kind))].sort().join('|') || 'empty'}>` : typeof v)
 const readJson = (file) => {
