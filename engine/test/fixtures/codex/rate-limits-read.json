@@ -1,0 +1,27 @@
+{
+  "rateLimits": {
+    "limitId": "codex",
+    "primary": {
+      "usedPercent": 50,
+      "windowDurationMins": 300,
+      "resetsAt": 1797568134
+    },
+    "secondary": {
+      "usedPercent": 8,
+      "windowDurationMins": 10080,
+      "resetsAt": 1798154934
+    },
+    "credits": {
+      "hasCredits": false,
+      "unlimited": false,
+      "balance": "0"
+    },
+    "planType": "(plan)",
+    "rateLimitReachedType": null
+  },
+  "rateLimitResetCredits": {
+    "availableCount": 0,
+    "credits": []
+  },
+  "accountId": "(scrubbed)"
+}

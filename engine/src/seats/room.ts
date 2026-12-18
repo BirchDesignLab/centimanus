@@ -65,7 +65,10 @@ export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?
 }
 
 export type Window = { usedPercent: number; windowMinutes: number; resetsAt: number } // resetsAt in ms
-export type Limits = { at: number; windows: Window[] } // at: the line's own time, ms
+// at: the line's own time, ms. source: where the figures came from, when the reader knows: `live`, the
+// vendor's account asked just now (codexlive.ts); `last call`, what the last call left behind, which
+// does not see a reset or the developer's own use since.
+export type Limits = { at: number; windows: Window[]; source?: 'live' | 'last call' }
 
 export type RoomSettings = { fiveHourMax: number; weeklyMax: number; maxAgeHours: number }
 // Room was ruled by the developer, 11-24-26: Codex takes its seats while each window is at or
@@ -209,14 +212,16 @@ export function claudeLimits(event: unknown, at: number): Limits | null {
 // window a single call may still use once it has started. A call starts only when the window, with
 // that much allowed for it and for every call already out, stays within 100; and never above the
 // `Max`, which is the share left for the developer's own sessions.
-export type Budget = { fiveHourMax: number; weeklyMax: number; reserve: number; weeklyReserve: number }
+// pingAfterMin (Claude only): how old Claude's figures may be before a run that uses Claude makes one
+// small Haiku call to bring them up to date (claudeping.ts); 0 never pings. Codex is read live.
+export type Budget = { fiveHourMax: number; weeklyMax: number; reserve: number; weeklyReserve: number; pingAfterMin?: number }
 // The reserves are from 12-14-26 (window-costs.mjs and Codex's own figures that day). Codex on
 // the 20 dollar plan: a session moved its five-hour window 4 points at the median, 21 at the
 // ninetieth percentile, 46 at most; a day of them moved the weekly 36. Claude on the Max plan: a
 // call moved the five-hour window 0 to 2 points, one of 53 moved it 14.
 export const BUDGETS: Record<'claude' | 'codex', Budget> = {
   codex: { fiveHourMax: ROOM_DEFAULTS.fiveHourMax, weeklyMax: ROOM_DEFAULTS.weeklyMax, reserve: 20, weeklyReserve: 3 },
-  claude: { fiveHourMax: 90, weeklyMax: 90, reserve: 3, weeklyReserve: 1 },
+  claude: { fiveHourMax: 90, weeklyMax: 90, reserve: 3, weeklyReserve: 1, pingAfterMin: 60 },
 }
 
 export type Admit =
@@ -254,6 +259,9 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
 
 // One vendor's windows as a line: where each stands, how old the figures are, the calls out, and
 // whether one more call may start. Pure.
+// Where the figures came from, as a room line says it after their age. Empty when not known.
+export const sourceText = (l: Limits): string => (l.source === 'live' ? ', live from the account' : l.source === 'last call' ? ', from the last call: a reset or other use since then is not seen' : '')
+
 export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
   const a = admit(who, limits, out, now, b, origin)
   const parts: string[] = []
@@ -266,7 +274,7 @@ export function roomLine(who: string, limits: Limits | null, out: number, now: n
   const may = parts.join('; ')
   if (!limits) return `${who}: nothing known of its windows yet; ${out} call(s) out; ${may}`
   const show = (v: number | null): string => (v === null ? 'not known' : `${v} percent`)
-  return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${Math.max(0, Math.round((now - limits.at) / 60_000))} min old; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
+  return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${Math.max(0, Math.round((now - limits.at) / 60_000))} min old${sourceText(limits)}; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
 }
 
 // ---------- the limits the developer sets ----------
@@ -279,21 +287,24 @@ export function roomLine(who: string, limits: Limits | null, out: number, now: n
 // their limits from here, so they cannot disagree.
 export type LimitKey = 'fiveHourMax' | 'weeklyMax'
 export type ReserveKey = 'reserve' | 'weeklyReserve'
-export type BudgetKey = LimitKey | ReserveKey
+export type PingKey = 'pingAfterMin'
+export type BudgetKey = LimitKey | ReserveKey | PingKey
 export type Source = 'default' | 'limits.json' | 'seat map'
 // A reserve whose source is not given is read as the default.
 export type Origin = { vendor: Vendor; from: Record<LimitKey, Source> & Partial<Record<ReserveKey, Source>> }
-export type Figures = { budget: Budget; from: Record<BudgetKey, Source> }
+export type Figures = { budget: Budget; from: Record<LimitKey | ReserveKey, Source> & Partial<Record<PingKey, Source>> }
 export type LimitsRead = { claude: Figures; codex: Figures; file: string; exists: boolean; problems: string[] }
 
 export const LIMITS_FILE = 'limits.json'
 export const limitsFile = (data: string): string => path.join(data, LIMITS_FILE)
 
-const WINDOWS: Record<BudgetKey, string> = { fiveHourMax: 'five-hour', weeklyMax: 'weekly', reserve: 'reserve', weeklyReserve: 'weekly-reserve' }
+const WINDOWS: Record<BudgetKey, string> = { fiveHourMax: 'five-hour', weeklyMax: 'weekly', reserve: 'reserve', weeklyReserve: 'weekly-reserve', pingAfterMin: 'ping-after' }
 const KEYS = Object.keys(WINDOWS) as BudgetKey[]
 const isReserveKey = (k: BudgetKey): k is ReserveKey => k === 'reserve' || k === 'weeklyReserve'
+const isPing = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1440
+const PING_NOT_CODEX = 'ping-after is for Claude: Codex\'s windows are read live from its account'
 const VENDORS: Vendor[] = ['claude', 'codex']
-const SET_FORM = '--set <claude|codex>.<five-hour|weekly>=<n>, or --set <claude|codex>.<reserve|weekly-reserve>=<n>'
+const SET_FORM = '--set <claude|codex>.<five-hour|weekly>=<n>, --set <claude|codex>.<reserve|weekly-reserve>=<n>, or --set claude.ping-after=<minutes>'
 const isLimit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 100
 const isReserve = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -326,6 +337,7 @@ export function refusal(a: Extract<Admit, { ok: false }>): string {
 
 // No file: the defaults, for a caller that has none to read.
 export const noLimits = (file = ''): LimitsRead => ({ claude: defaults('claude'), codex: defaults('codex'), file, exists: false, problems: [] })
+// The ping age's source is named only when limits.json sets it; absent, it is the default.
 const defaults = (v: Vendor): Figures => ({ budget: { ...BUDGETS[v] }, from: { fiveHourMax: 'default', weeklyMax: 'default', reserve: 'default', weeklyReserve: 'default' } })
 
 // The limits in force from the file: the defaults, with each figure the file gives over them. A
@@ -361,8 +373,15 @@ export function readLimits(file: string): LimitsRead {
     }
     for (const [key, n] of Object.entries(body)) {
       const k = key as BudgetKey
-      if (!KEYS.includes(k)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is not a limit or reserve (fiveHourMax, weeklyMax, reserve or weeklyReserve); ignored`)
-      else if (isReserveKey(k) ? !isReserve(n) : !isLimit(n)) {
+      if (!KEYS.includes(k)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is not a limit or reserve (fiveHourMax, weeklyMax, reserve or weeklyReserve) or claude's pingAfterMin; ignored`)
+      else if (k === 'pingAfterMin') {
+        if (v !== 'claude') out.problems.push(`${LIMITS_FILE}: ${v}.${key}: ${PING_NOT_CODEX}; ignored`)
+        else if (!isPing(n)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is ${JSON.stringify(n)}: minutes are a whole number from 0 to 1440 (0 never pings); the default stays`)
+        else {
+          out[v].budget.pingAfterMin = n
+          out[v].from.pingAfterMin = 'limits.json'
+        }
+      } else if (isReserveKey(k) ? !isReserve(n) : !isLimit(n)) {
         out.problems.push(`${LIMITS_FILE}: ${v}.${key} is ${JSON.stringify(n)}: ${isReserveKey(k) ? 'a reserve is a whole number from 0 to 100' : 'a limit is a whole number from 1 to 100'}; the default stays`)
       } else {
         out[v].budget[k] = n as number
@@ -394,6 +413,12 @@ export const figuresText = (f: Figures): string => `five-hour ${f.budget.fiveHou
 // One vendor's two reserves and where each came from, beside `figuresText`.
 export const reservesText = (f: Figures): string => `five-hour ${f.budget.reserve} (${f.from.reserve}), weekly ${f.budget.weeklyReserve} (${f.from.weeklyReserve})`
 
+// Claude's ping age and where it came from, beside `figuresText`.
+export const pingText = (f: Figures): string => {
+  const m = f.budget.pingAfterMin ?? 0
+  return `${m === 0 ? 'never' : `a Haiku call before a run when the figures are over ${m} min old`} (${f.from.pingAfterMin ?? 'default'})`
+}
+
 // `--set <vendor>.<window>=<n | default>`: what it names, or why it cannot be.
 export function parseSet(spec: string): { vendor: Vendor; key: BudgetKey; value: number | null } | { error: string } {
   const eq = spec.indexOf('=')
@@ -402,8 +427,14 @@ export function parseSet(spec: string): { vendor: Vendor; key: BudgetKey; value:
   const [vendor, window, value] = [spec.slice(0, dot), spec.slice(dot + 1, eq), spec.slice(eq + 1)]
   if (!VENDORS.includes(vendor as Vendor)) return { error: `"${vendor}" is not a vendor: claude or codex` }
   const key = KEYS.find((k) => WINDOWS[k] === window)
-  if (!key) return { error: `"${window}" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve` }
+  if (!key) return { error: `"${window}" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after` }
+  if (key === 'pingAfterMin' && vendor !== 'claude') return { error: PING_NOT_CODEX }
   if (value === 'default') return { vendor: vendor as Vendor, key, value: null }
+  if (key === 'pingAfterMin') {
+    const m = /^(0|[1-9]\d{0,3})$/.test(value) ? Number(value) : NaN
+    if (!isPing(m)) return { error: `"${value}" is not a ping age: minutes, a whole number from 0 to 1440 (0 never pings), or default` }
+    return { vendor: vendor as Vendor, key, value: m }
+  }
   if (isReserveKey(key)) {
     const r = /^(0|[1-9]\d{0,2})$/.test(value) ? Number(value) : NaN
     if (!isReserve(r)) return { error: `"${value}" is not a reserve: a whole number from 0 to 100, or default` }
@@ -446,7 +477,7 @@ export function setLimit(file: string, spec: string): { ok: true; line: string }
   }
   const now = readLimits(file)[set.vendor]
   const who = set.vendor === 'claude' ? 'Claude' : 'Codex'
-  return { ok: true, line: isReserveKey(set.key) ? `${who} reserves: ${reservesText(now)}` : `${who} limits: ${figuresText(now)}` }
+  return { ok: true, line: set.key === 'pingAfterMin' ? `${who} ping: ${pingText(now)}` : isReserveKey(set.key) ? `${who} reserves: ${reservesText(now)}` : `${who} limits: ${figuresText(now)}` }
 }
 
 // ---------- the room as data ----------
@@ -462,8 +493,12 @@ export type VendorRoom = {
   // When the figures were written (ms) and how old they are; null when nothing is known of the windows.
   figuresAt: number | null
   ageMinutes: number | null
+  // Where they came from: `live` (the account, just now), `last call` (what the last call left), or null.
+  source: 'live' | 'last call' | null
   limits: { fiveHour: RoomFigure; weekly: RoomFigure }
   reserves: { fiveHour: RoomFigure; weekly: RoomFigure }
+  // Claude only: the age in minutes past which a run pings for fresh figures (0 never); null for Codex.
+  pingAfterMin: RoomFigure | null
   callsOut: number
   // Whether one more call may start; `refusal` is the one sentence that says why not.
   mayStart: { ok: boolean; refusal: string | null }
@@ -501,8 +536,10 @@ export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, o
     windows: { fiveHour: win(a.fiveHour, short), weekly: win(a.weekly, long) },
     figuresAt: limits ? limits.at : null,
     ageMinutes: limits ? Math.max(0, Math.round((now - limits.at) / 60_000)) : null,
+    source: limits?.source ?? null,
     limits: { fiveHour: { value: f.budget.fiveHourMax, source: f.from.fiveHourMax }, weekly: { value: f.budget.weeklyMax, source: f.from.weeklyMax } },
     reserves: { fiveHour: { value: f.budget.reserve, source: f.from.reserve }, weekly: { value: f.budget.weeklyReserve, source: f.from.weeklyReserve } },
+    pingAfterMin: vendor === 'claude' ? { value: f.budget.pingAfterMin ?? 0, source: f.from.pingAfterMin ?? 'default' } : null,
     callsOut: out,
     mayStart,
   }
