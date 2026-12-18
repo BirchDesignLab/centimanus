@@ -5,6 +5,7 @@
 // the working tree and write its commit message to a file. The engine stages and commits when
 // the seat returns. No broader sandbox is asked for.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs'
 import path from 'node:path'
 import { git } from './paths.ts'
@@ -100,8 +101,35 @@ export function engineNote(messageFile: string): string {
   ].join('\n')
 }
 
+// The runtime asks for a note by message file alone and calls reportCommit only on success.
+// Keep the committer role and any failure local to its agent() call, even in a parallel wave.
+type CommitterCall = { failure?: Extract<Committed, { committed: false }> }
+const committerCall = new AsyncLocalStorage<CommitterCall>()
+
+export function withCommitter(label: string | undefined, call: () => Promise<unknown>): Promise<unknown> {
+  if (!label || !COMMITTER_LABEL.test(label)) return call()
+  const state: CommitterCall = {}
+  return committerCall.run(state, async () => {
+    const output = await call()
+    return state.failure ? reportCommit(output, state.failure) : output
+  })
+}
+
 // Said to the seat after the script's own prompt.
 export function worktreeNote(messageFile: string): string {
+  if (committerCall.getStore()) {
+    return [
+      '',
+      '---',
+      'Engine note overriding the staging and commit steps above. Reconcile the reported paths with the tree and check ignores exactly as instructed above.',
+      'Do not run `git add` or `git commit`. Leave the reconciled paths in the working tree. The engine stages and commits the changes when you return.',
+      'Write the exact commit message given above to the following file.',
+      messageFile,
+      'Return COMMITTED with committed: true, sha: "", and subject set to the first line of the message.',
+      'List the reconciled paths you would have committed in committedFiles. Report ignored and failed as found and set problem to "".',
+      'If you would have stopped, report committed: false, sha: "", committedFiles: [] and explain why in problem.',
+    ].join('\n')
+  }
   return [
     '',
     '---',
@@ -117,29 +145,42 @@ export const headOf = (cwd: string): string | null => {
   return r.ok && r.out ? r.out : null
 }
 
-// A commit not made may carry: `left`, what a seat that committed itself left in the tree, and `file`,
-// the message file the engine's own failed commit used (the work is then staged).
-// The seat was told to report "an empty commits list, and head as git rev-parse HEAD shows it", and
-// the engine then committed. A kit work report that still says so reads, to the kit's verifyHead,
-// as a commit someone else made (mardiGrasMambo wave w4, en_mxsk45el7b118fa6). So the reply the
-// script gets names the engine's commit: head is the new HEAD and the commit is added to commits.
-// Anything that is not an object with a commits list is returned as it is.
-export function reportCommit(output: unknown, made: { head: string; message: string }): unknown {
+// A commit not made may carry what the seat left after committing itself, or the message file
+// the engine used when git refused the commit and left the work staged.
+export type Committed =
+  | { committed: true; head: string; files: string[]; message: string }
+  | { committed: false; why: string; left?: { paths: number; file: string }; file?: string }
+
+// The kit checks a committer's paths against committedFiles and ignored. For a build seat
+// verifyHead checks head and commits instead. Keep both reports in step with the engine.
+export function reportCommit(output: unknown, made: Committed): unknown {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return output
   const o = output as Record<string, unknown>
-  if (!Array.isArray(o.commits)) return output
+  const committer = typeof o.committed === 'boolean'
+  if (made.committed === false) {
+    return committer ? { ...o, committed: false, sha: '', committedFiles: [], problem: made.why } : output
+  }
   const subject = made.message.split('\n')[0]?.trim() ?? ''
+  if (committer) return { ...o, committed: true, sha: made.head, subject, committedFiles: made.files, problem: '' }
+  if (!Array.isArray(o.commits)) return output
   const had = o.commits.filter((c) => !(c !== null && typeof c === 'object' && (c as { sha?: unknown }).sha === made.head))
   return { ...o, head: made.head, commits: [...had, { sha: made.head, subject }] }
 }
 
-export type Committed ={ committed: true; head: string; files: string[]; message: string } | { committed: false; why: string; left?: { paths: number; file: string }; file?: string }
+type CommitOptions = { before: string | null; label: string; messageFile: string; trailer?: string; vendor?: string }
+
+export function commitForSeat(cwd: string, o: CommitOptions): Committed {
+  const made = commitTree(cwd, o)
+  const call = committerCall.getStore()
+  if (call && !made.committed) call.failure = made
+  return made
+}
 
 // After a seat that was told not to commit has returned: stage what it left and commit it, unless
 // HEAD moved (it committed after all) or there is nothing to commit. Files git ignores are not
 // staged. The message is the seat's own file, else a plain line saying who made the commit; the
 // run's trailer, when the args name one and the message lacks it, ends it.
-export function commitForSeat(cwd: string, o: { before: string | null; label: string; messageFile: string; trailer?: string; vendor?: string }): Committed {
+function commitTree(cwd: string, o: CommitOptions): Committed {
   if (!o.before) return { committed: false, why: 'HEAD was not known before the call' }
   const now = headOf(cwd)
   if (now !== o.before) {
@@ -151,10 +192,13 @@ export function commitForSeat(cwd: string, o: { before: string | null; label: st
   const status = git(cwd, ['status', '--porcelain'])
   if (!status.ok) return { committed: false, why: `git status failed: ${status.out}` }
   if (!status.out) return { committed: false, why: 'nothing was changed' }
+  // Build seats and committers both stage all tree changes. Preflight requires git to ignore
+  // the run folder, so the journal, seat output and commit message stay out of the commit.
   const added = git(cwd, ['add', '-A'])
   if (!added.ok) return { committed: false, why: `git add failed: ${added.out}` }
-  const staged = git(cwd, ['diff', '--cached', '--name-only'])
-  const files = staged.ok ? staged.out.split('\n').filter(Boolean) : []
+  const staged = git(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z'])
+  if (!staged.ok) return { committed: false, why: `git diff failed: ${staged.out}` }
+  const files = staged.out.split('\0').filter(Boolean)
   if (!files.length) return { committed: false, why: 'nothing was left to stage' }
   let message = ''
   try {

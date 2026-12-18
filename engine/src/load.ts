@@ -1,5 +1,7 @@
 import fs from 'node:fs'
 import { hashOf } from './journal.ts'
+import type { AgentOpts } from './runtime.ts'
+import { withCommitter } from './seatcommit.ts'
 
 // A workflow script is the format Claude Code's Workflow tool runs: an `export const meta` literal,
 // then a body that uses agent(), parallel(), phase(), log(), args and workflow() as globals and may
@@ -21,14 +23,23 @@ export function wrapScript(src: string): string {
   return `${text.slice(0, end)}export default async function __wf__(agent, parallel, phase, log, args, workflow, pipeline) {\n${text.slice(end)}\n}\n`
 }
 
+type Agent = (prompt: string, opts: AgentOpts) => Promise<unknown>
+
 export type Loaded = {
   meta: { name?: string; description?: string } | undefined
   hash: string
-  run: (...fns: unknown[]) => Promise<unknown>
+  run: (agent: Agent, ...rest: unknown[]) => Promise<unknown>
 }
 
 export async function loadWorkflow(file: string): Promise<Loaded> {
   const bytes = fs.readFileSync(file)
   const mod = await import(`data:text/javascript;base64,${Buffer.from(wrapScript(bytes.toString('utf8'))).toString('base64')}`)
-  return { meta: mod.meta, hash: hashOf(bytes), run: mod.default }
+  return {
+    meta: mod.meta,
+    hash: hashOf(bytes),
+    run(agent, ...rest) {
+      const call = (prompt: string, opts: AgentOpts = {}) => withCommitter(opts.label, () => agent(prompt, opts))
+      return mod.default(call, ...rest)
+    },
+  }
 }
