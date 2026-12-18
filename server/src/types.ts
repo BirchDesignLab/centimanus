@@ -496,8 +496,12 @@ export interface VendorRoom {
   windows: { fiveHour: RoomWindow; weekly: RoomWindow }
   figuresAt: number | null
   ageMinutes: number | null
+  // Where the window figures came from: read live from the account, or what the last call heard.
+  source: 'live' | 'last call' | null
   limits: { fiveHour: RoomFigure; weekly: RoomFigure }
   reserves: { fiveHour: RoomFigure; weekly: RoomFigure }
+  // Claude only: how old its figures may be, in minutes, before a launch with a Claude seat pings first. 0 never.
+  pingAfterMin: RoomFigure | null
   callsOut: number
   mayStart: { ok: boolean; refusal: string | null }
 }

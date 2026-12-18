@@ -38,11 +38,31 @@ export function windowText(used: number | null, resetsAt: number | null, now: nu
   return `${used} percent${resetsAt !== null && resetsAt > now ? `, resets ${stamp(resetsAt, now)}` : ''}`
 }
 
+function ageText(min: number): string {
+  if (min < 1) return 'just now'
+  if (min < 90) return `${min} min`
+  return `${Math.round(min / 60)} hours`
+}
+
+// How old the window figures are and where they came from. Figures from the last call cannot see a
+// reset or use outside the engine since, so the line says so.
 export function figuresAge(v: VendorRoom): string | null {
   if (v.ageMinutes === null) return null
-  if (v.ageMinutes < 1) return 'figures from just now'
-  if (v.ageMinutes < 90) return `figures ${v.ageMinutes} min old`
-  return `figures ${Math.round(v.ageMinutes / 60)} hours old`
+  const age = ageText(v.ageMinutes)
+  const source = v.source ?? null
+  if (source === 'live') return `read live from the account ${v.ageMinutes < 1 ? age : `${age} ago`}`
+  if (source === 'last call') return `from the last ${v.name} call, ${v.ageMinutes < 1 ? 'just now' : `${age} old`}: a reset or use outside the engine since then is not seen`
+  return v.ageMinutes < 1 ? 'figures from just now' : `figures ${age} old`
+}
+
+// Claude only: when a launch makes a Haiku ping first to bring its figures up to date.
+export function pingText(v: VendorRoom): string | null {
+  const p = v.pingAfterMin ?? null
+  if (!p) return null
+  const from = `(${SOURCES[p.source]})`
+  return p.value === 0
+    ? `No ping before a launch: these figures are as new as the last ${v.name} call ${from}.`
+    : `A launch with a ${v.name} seat pings Haiku first when these figures are over ${p.value} min old ${from}.`
 }
 
 // One vendor in a word or two, as the closed heading says it.
