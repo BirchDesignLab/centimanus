@@ -41,7 +41,7 @@ export function claudeResult(ran: ProcResult, req: Pick<SeatRequest, 'schema' | 
     return readClaude(ran, req, session)
   } catch (e) {
     const why = `what claude said could not be read: ${e instanceof Error ? e.message : 'unknown'}`
-    return { ok: false, output: null, session, usage: null, costUsd: null, ms: ran.ms, denials: 0, started: ran.started, ...(ran.unended ? { unended: true } : {}), denied: [], error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
+    return { ok: false, output: null, session, usage: null, costUsd: null, ms: ran.ms, denials: null, started: ran.started, ...(ran.unended ? { unended: true } : {}), denied: [], error: ran.unended ? `${why}; the engine could not end it: process ${ran.pid} may still be running` : why }
   }
 }
 
