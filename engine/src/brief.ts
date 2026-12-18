@@ -19,7 +19,7 @@ export type BriefOptions = {
   effort: string
   name: string
   readOnly: boolean
-  web: boolean // the seat may read the web: WebFetch and WebSearch (Claude only)
+  web: boolean // the seat may read the web: Claude's WebFetch and WebSearch, Codex's live web search
   then: Then | null
   rest: string[] // run's own options, passed on as they are
 }
@@ -80,8 +80,6 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   const cap = o.cap.trim() === '' ? Number.NaN : Number(o.cap)
   if (!Number.isInteger(cap) || cap < 1) throw new Error(`--cap must be a whole number of 1 or more, not "${o.cap}"`)
   if (o.then && o.readOnly) throw new Error('--then cannot go with --read-only: a read-only brief commits nothing, so there is nothing to push')
-  // Codex's own web search is not turned on by the engine: `codex exec` is started without it.
-  if (o.web && o.on !== 'claude') throw new Error('--web is for --on claude: a Codex seat is started without its web search, and the engine does not turn it on')
   if (o.name !== undefined && o.name.trim() === '') throw new Error('--name is empty')
   const text = o.file === '-' ? io.readStdin() : io.readFile(o.file)
   if (text.trim() === '') throw new Error(`the brief is empty: ${o.file === '-' ? 'nothing came on stdin' : o.file}`)

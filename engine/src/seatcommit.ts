@@ -52,7 +52,7 @@ export function readOnlyBrief(args: unknown, brief: boolean): boolean {
 }
 
 // The brief script's seat may read the web (`--web`): WebFetch and WebSearch are added to a Claude
-// seat's tools. Any other script that names it is run as the kit's default, without.
+// seat's tools, and a Codex seat's web search is live. Any other script that names it is run as the kit's default, without.
 export function webBrief(args: unknown, brief: boolean): boolean {
   return brief && args !== null && typeof args === 'object' && (args as Record<string, unknown>).web === true
 }

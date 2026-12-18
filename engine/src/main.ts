@@ -95,9 +95,9 @@
 //   --name: the run's name in the inbox. By default the brief's first heading, else its first line.
 //   --read-only: the seat is not writable (Codex: sandbox read-only; Claude: no Edit or Write tool,
 //     though Bash stays, so a dirty tree after it is reported, not prevented). Nothing is committed.
-//   --web: the seat may read the web: a Claude seat is given WebFetch and WebSearch on top of its tools.
-//     Refused with --on codex: the engine starts Codex without its web search. Kept in the args, so
-//     continue carries it.
+//   --web: the seat may read the web: a Claude seat is given WebFetch and WebSearch on top of its tools,
+//     a Codex seat live web search. Without it a Codex seat's web search is disabled, whatever
+//     ~/.codex/config.toml says. Kept in the args, so continue carries it.
 //   A writable brief's seat is told not to commit; the engine commits what it left when it returns, for
 //   either vendor and in any folder, and says each commit, or that nothing was changed.
 //   --fallback: with --on codex, Claude Opus high takes the call when Codex has no room. Without it
@@ -407,7 +407,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   say(`run folder: ${runDir}`)
   say(`repo: ${cwd}`)
   if (named) say(`brief: ${named}${readOnly ? ' (read-only: nothing is committed)' : ''}`)
-  if (web) say('web: the seat may fetch pages and search the web (WebFetch, WebSearch)')
+  if (web) say(`web: the seat may fetch pages and search the web (${seatMap.default?.seat === 'codex' ? "Codex's live web search" : 'WebFetch, WebSearch'})`)
   if (gitDir) {
     const why = commitModeOf(args, isBrief) === 'engine' ? "the engine commits a brief's work for the seat when it returns, as it does in any folder" : readOnly ? 'this brief is read-only, so nothing is committed' : 'a Codex build seat cannot commit there, so the engine commits for it when it returns'
     say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)

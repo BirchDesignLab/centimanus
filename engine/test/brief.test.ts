@@ -92,13 +92,13 @@ test('a brief is refused for what it cannot be given, each with its own message'
   refused([...base, 'other.md'], /unexpected argument other.md/)
 })
 
-test('--web is read for a Claude brief, refused for a Codex one with the reason, and lands in the args only when named', () => {
+test('--web is read for a brief on either vendor, and lands in the args only when named', () => {
   const o = parseBrief([...base, '--web'], io())
   assert.equal(o.web, true)
   assert.deepEqual(o.rest, [], '--web is the brief\'s own, not passed on to run')
   assert.deepEqual(briefArgs(o, TEXT), { brief: TEXT, writable: true, name: 'Fix the parser', commit: 'engine', web: true })
   assert.deepEqual(briefArgs(parseBrief([...base, '--web', '--read-only'], io()), TEXT), { brief: TEXT, writable: false, name: 'Fix the parser', commit: 'none', web: true }, 'a read-only brief may read the web')
-  refused(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '3', '--web'], /--web is for --on claude: a Codex seat is started without its web search/)
+  assert.equal(parseBrief(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '3', '--web'], io()).web, true)
 })
 
 // ---------- what it builds ----------

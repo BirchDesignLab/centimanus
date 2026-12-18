@@ -127,7 +127,8 @@ const CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 // What a read-only seat is given (seats/claude.ts): Edit and Write are left out, Bash is not.
 const CLAUDE_TOOLS_READ = 'Bash,Read,Glob,Grep'
 // `readOnly`: the run is a read-only brief, whose seat is not writable.
-// `web`: the run is a brief whose seat may read the web (WebFetch and WebSearch on top).
+// `web`: the run is a brief whose seat may read the web (Claude: WebFetch and WebSearch on top;
+// Codex: live web search, else none).
 type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean; web?: boolean; from?: SeatsFrom }
 
 // One seat as it would run: who, on what, and with which permissions. `kit`: the model and effort
@@ -148,7 +149,7 @@ function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
   const named = r.effort ?? kit?.effort
   const effort = r.seat === 'codex' ? codexEffort(named) : named
   if (r.seat === 'codex') {
-    const sandbox = `sandbox ${o.readOnly ? 'read-only' : 'workspace-write'}`
+    const sandbox = `sandbox ${o.readOnly ? 'read-only' : 'workspace-write'}, ${o.web ? 'live web search' : 'no web search'}`
     const model = r.model ?? '(no model)'
     // A rule that names an effort pins it; one that names none leaves it to the call: the kit's for
     // its role, when the role is known, else said as what it is.

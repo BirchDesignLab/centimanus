@@ -17,7 +17,8 @@ export type SeatRequest = {
   model?: string
   effort?: string
   writable: boolean
-  // The seat may read the web: a Claude seat is given WebFetch and WebSearch. A brief's `--web` only.
+  // The seat may read the web: a Claude seat is given WebFetch and WebSearch, a Codex seat live web
+  // search (otherwise disabled, whatever ~/.codex/config.toml says). A brief's `--web` only.
   web?: boolean
   extraDirs: string[] // folders outside cwd the agent may write to
   outDir: string // where the raw output of this call is kept, written as it arrives

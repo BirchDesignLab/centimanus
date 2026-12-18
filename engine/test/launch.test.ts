@@ -291,6 +291,9 @@ test('a seat that may read the web is sent WebFetch and WebSearch on top of its 
   assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true }).join('\n'), /tools Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,/)
   assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true, readOnly: true }).join('\n'), /tools Bash,Read,Glob,Grep,WebFetch,WebSearch,/)
   assert.doesNotMatch(describeSeats(map, { cap: 1, lean: true, from: 'brief' }).join('\n'), /WebFetch/)
+  const codex = { default: { seat: 'codex' as const, model: 'gpt-x', effort: 'high' } }
+  assert.match(describeSeats(codex, { cap: 1, lean: true, from: 'brief', web: true }).join('\n'), /every label: codex gpt-x\/high, sandbox workspace-write, live web search$/m)
+  assert.match(describeSeats(codex, { cap: 1, lean: true, from: 'brief' }).join('\n'), /every label: codex gpt-x\/high, sandbox workspace-write, no web search$/m)
 })
 
 // ---------- the effort shown is the effort sent ----------
