@@ -45,6 +45,16 @@ export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; ca
 
 export type AgentOpts = { label?: string; model?: string; effort?: string; schema?: unknown; phase?: string; [k: string]: unknown }
 
+// The first call of a script that the run before does not answer, as a walk is handed it. `key` and
+// `label` are null for a call with no label, which is never matched.
+export type Walked = { key: string | null; trail: string; label: string | null; prompt: string }
+
+// What a branch changed of the run it follows, kept in its first line as it is given. `n`: the call's
+// number in that run. `commit`: where the branch starts, a full sha; `how`: worked out from that run's
+// journal, or named by the developer. `was` and `now`: the call's seat before and after. `prompt`:
+// whether its prompt was changed; the words are in the kept seat map alone.
+export type Branch = { n: number; label: string; key: string; commit: string; how: 'journal' | 'named'; was: SeatRule; now: SeatRule; prompt: boolean }
+
 export type RunSpec = {
   runId: string
   script: string
@@ -88,6 +98,14 @@ export type RunSpec = {
   // paid for, until the first call that is not, as the vendor's own resume does. From then on
   // every call runs: what comes after a call that ran again cannot be taken from before it.
   replay?: Map<string, unknown>
+  // The run is a branch of the one `follows` names, from one of its calls (`branch.key`). The first
+  // call it must pay for has to be that one, and the seat map has to name its seat (`calls`): any
+  // other ends the run before anything is reserved. A checked branch starts exactly at `branch.commit`.
+  branch?: Branch
+  // A free walk to the first call `replay` does not answer: it is handed over and the run ends,
+  // interrupted, before a slot, a room check or a reservation. No seat is called. Without `replay`
+  // that is the first call. It takes no guard, as a checked launch may ping and registers its run.
+  walk?: (call: Walked) => void
   // What the launch was given beyond its args and seats, kept in the run's first line, so a run
   // that continues this one is started the same way.
   launch?: Record<string, unknown>
@@ -232,6 +250,7 @@ function settle(st: State): void {
 // Runs the script, and once the run is over, however it ended, keeps a copy of its folder under
 // the data folder (keep.ts), so a worktree removed later takes nothing of its record with it.
 export async function run(o: RunSpec): Promise<RunEnd> {
+  if (o.walk && o.guard) throw new Error('a walk takes no guard: a checked launch may ping, which is paid, and registers its run')
   try {
     return await runOnce(o)
   } finally {
@@ -303,7 +322,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       }
       const j = new Journal(o.runDir)
       if (signals) j.onWrite = (line) => signals.line(line)
-      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, ...(o.follows ? { follows: o.follows } : {}), ...(o.launch ? { launch: o.launch } : {}), ...(o.name ? { name: o.name } : {}) })
+      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, ...(o.follows ? { follows: o.follows } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.launch ? { launch: o.launch } : {}), ...(o.name ? { name: o.name } : {}) })
       return j
     } finally {
       claim?.drop()
@@ -366,7 +385,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -618,7 +637,7 @@ function recordRefusal(data: string, o: RunSpec, scriptHash: string | null, reas
   try {
     if (fs.existsSync(path.join(dir, JOURNAL_FILE))) return null
     const j = new Journal(dir)
-    j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile: o.argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, runDir: o.runDir })
+    j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile: o.argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, runDir: o.runDir, ...(o.follows ? { follows: o.follows } : {}), ...(o.branch ? { branch: o.branch } : {}) })
     j.write('preflight_failed', { reasons })
     j.write('run_end', { how: 'precondition', reasons })
     register(data, o.runId, dir, top ?? o.cwd, null)
@@ -745,7 +764,30 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         return st.replay.get(key)
       }
       st.replay = null
-      const m = `from "${label ?? 'a call with no label'}" on, every call runs: run ${o.follows} did not make this call, or it failed there`
+      // The run is ended first, so nothing the walk's own function does can let a call be made.
+      if (o.walk) {
+        st.interrupt('the walk is at the first call that is not answered, and nothing was paid for')
+        try {
+          o.walk({ key, trail: here, label, prompt: String(prompt) })
+        } catch (e) {
+          st.fail(e)
+        }
+        return hang()
+      }
+      const b = o.branch
+      if (b) {
+        const at = `this run branches at "${b.label}", call ${b.n} of run ${o.follows}`
+        const wrong = key !== b.key
+          ? `${at}, and the first call it would pay for is ${label === null ? 'one with no label' : `"${label}"${label === b.label ? ', asked in other words or in another place' : ''}`}`
+          : st.seatMap.calls?.[b.key] ? null : `${at}, and the seat map names no seat for that call`
+        if (wrong) {
+          st.interrupt(`${wrong}: it is ended, and nothing was paid for`)
+          return hang()
+        }
+      }
+      const m = b
+        ? `branched at "${b.label}", call ${b.n} of run ${o.follows}: from here on every call runs, and is paid for`
+        : `from "${label ?? 'a call with no label'}" on, every call runs: run ${o.follows} did not make this call, or it failed there`
       write('log', { trail: here, message: m })
       o.say(`${pad}  ${m}`)
     }

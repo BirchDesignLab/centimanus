@@ -12,7 +12,7 @@ import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import type { Guard } from '../src/preflight.ts'
 import { run } from '../src/runtime.ts'
-import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
+import type { Branch, RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
 import type { Limits } from '../src/seats/room.ts'
@@ -397,6 +397,25 @@ test('another call that sends Codex to the fallback for the rest of the run does
   const got = await launch(r, ['r1', 'b', 'r2'], ok, { seats: { claude, codex }, seatMap: moved('b', toCodex(true)) }, roomy)
   assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.seat]).slice(0, 4), [['r1', 'codex'], ['r1', 'claude'], ['b', 'codex'], ['r2', 'claude']])
   assert.deepEqual(got.end, { how: 'returned', result: ['c', 'x', 'c', 'c'] })
+})
+
+test('a branch is read as any run: its record names the run and the call it came from, and a continue of it takes what both made', async () => {
+  const r = repo()
+  const seats = { claude: fakeSeat('claude', ok), codex: fakeSeat('codex', () => ({ output: 'x' })) }
+  const first = await launch(r, ['a', 'b', 'c'], ok)
+  const replay = new Map([[said('a'), prior(r, first.id).results.get(said('a'))]])
+  const branch: Branch = { n: 2, label: 'b', key: said('b'), commit: r.head, how: 'journal', was: { seat: 'claude', model: 'opus', effort: 'high' }, now: { seat: 'codex', model: 'gpt-x', effort: 'high' }, prompt: false }
+  const second = await launch(r, ['a', 'b', 'c'], ok, { follows: first.id, replay, branch, seats, seatMap: moved('b'), cap: 2 }, roomy)
+  assert.deepEqual(second.end, { how: 'capped' })
+  assert.equal(second.lines[0]?.type, 'run_start')
+  assert.deepEqual([second.lines[0]?.follows, second.lines[0]?.branch], [first.id, branch])
+  const p = prior(r, second.id)
+  assert.deepEqual([p.how, p.paid, p.cap, [...p.results.values()]], ['capped', 2, 2, ['ok', 'x', 'ok']])
+  assert.deepEqual(p.seatMap, moved('b'))
+  const third = await launch(r, ['a', 'b', 'c'], ok, { ...on(r, second.id), seats, seatMap: moved('b') }, roomy)
+  assert.equal(third.end.how, 'returned')
+  assert.deepEqual(third.of('agent_replayed').map((l) => [l.label, l.output]), [['a', 'ok'], ['b', 'x'], ['c', 'ok']])
+  assert.equal('branch' in (third.lines[0] as Line), false)
 })
 
 // ---------- the command ----------

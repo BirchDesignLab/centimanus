@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import { ruleFor, run } from '../src/runtime.ts'
-import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
+import type { Branch, RunEnd, RunSpec, SeatMap, Walked } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply } from '../src/seats/fake.ts'
 import type { Seat, SeatRequest } from '../src/seats/types.ts'
@@ -297,4 +297,104 @@ test('a changed call on a seat that does not exist stops at precondition though 
   assert.equal(r.end.how, 'precondition')
   assert.equal(r.of('agent_reserved').length, 0)
   assert.match(String((r.of('preflight_failed')[0]?.reasons as string[])[0]), /changed call.*"codex"/)
+})
+
+// ---------- the free walk to a call ----------
+// A seat that fails the test if anything calls it.
+const never: Seat = { name: 'claude', run: () => { throw new Error('a seat was called') } }
+const unpaid = (r: Ran): void => {
+  for (const type of ['agent_reserved', 'agent_start', 'capped']) assert.equal(r.of(type).length, 0, type)
+}
+const answered = new Map<string, unknown>([[keyA(0), 'had a']])
+
+test('a walk is handed the first call the journal does not answer, once, and the run ends with no seat called and nothing reserved', async () => {
+  const at: Walked[] = []
+  const r = await go('labels.js', { args: { labels: ['a', 'b', 'c'] }, seats: { claude: never }, follows: 'en_first', replay: answered, walk: (c) => at.push(c) })
+  assert.deepEqual(at, [{ key: keyOf('labels', 'b', 'say b', 0), trail: 'labels', label: 'b', prompt: 'say b' }])
+  assert.equal(r.end.how, 'interrupted')
+  assert.deepEqual(r.of('agent_replayed').map((l) => l.label), ['a'])
+  assert.ok(r.logs.every((m) => !/every call runs/.test(m)), 'nothing runs after a walk')
+  unpaid(r)
+})
+
+test('a walk with nothing to replay stops at the first call; one at a call with no label has no key for it', async () => {
+  const at: Walked[] = []
+  unpaid(await go('labels.js', { args: { labels: ['a'] }, seats: { claude: never }, walk: (c) => at.push(c) }))
+  unpaid(await go('labels.js', { args: { labels: ['a'] }, seats: { claude: never }, replay: answered, walk: (c) => at.push(c) }))
+  assert.deepEqual(at.map((c) => [c.key, c.label, c.prompt]), [[keyA(0), 'a', 'say a'], [null, null, 'no label']])
+})
+
+test('a walk of calls asked side by side is handed one of them, and none of the others is made', async () => {
+  const at: Walked[] = []
+  const r = await go('fan.js', { args: { labels: ['a', 'b', 'c'] }, seats: { claude: never }, walk: (c) => at.push(c) })
+  assert.equal(at.length, 1)
+  unpaid(r)
+})
+
+test('a script that returns before any call the journal does not answer: the walk is handed nothing', async () => {
+  const at: Walked[] = []
+  const r = await go('child.js', { seats: { claude: never }, replay: new Map([[keyOf('child', 'worker', 'the same prompt', 0), 'had']]), walk: (c) => at.push(c) })
+  assert.deepEqual([r.end, at], [{ how: 'returned', result: 'had' }, []])
+  unpaid(r)
+})
+
+test('a walk whose own function throws ends broke, and the script is not handed the throw and goes no further', async () => {
+  const r = await go('labels.js', { args: { labels: ['a', 'b'] }, seats: { claude: never }, walk: () => { throw new Error('no such call') } })
+  assert.equal(r.end.how, 'broke')
+  assert.match((r.end as { error: string }).error, /no such call/)
+  assert.equal(r.of('workflow_end').length, 0)
+  unpaid(r)
+})
+
+test('a walk takes no guard: a checked launch may ping, and registers a run', async () => {
+  const r = repo()
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  await assert.rejects(go('labels.js', { args: { labels: ['a'] }, seats: { claude }, cwd: r.dir, runDir: r.runDir, guard: guard(r.data), walk: () => {} }), /a walk takes no guard/)
+  assert.equal(claude.calls.length, 0)
+  assert.equal(fs.existsSync(path.join(r.data, 'engine-runs')), false)
+})
+
+// ---------- a branch held to its call ----------
+const keyB = keyOf('labels', 'b', 'say b', 0)
+const branch: Branch = { n: 2, label: 'b', key: keyB, commit: 'c'.repeat(40), how: 'journal', was: { seat: 'claude', model: 'opus', effort: 'high' }, now: { seat: 'codex', model: 'gpt-x', effort: 'high' }, prompt: false }
+const onB: SeatMap = { calls: { [keyB]: { seat: 'codex', model: 'gpt-x', effort: 'high' } } }
+
+test('a branch pays from its call on: the calls before it are answered, it goes to its new seat, and the log says branched at', async () => {
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const codex = fakeSeat('codex', () => ({ output: 'x' }))
+  const r = await go('labels.js', { args: { labels: ['a', 'b', 'c'] }, seats: { claude, codex }, seatMap: onB, follows: 'en_first', replay: answered, branch })
+  assert.deepEqual(r.end, { how: 'returned', result: ['had a', 'x', 'c', 'c'] })
+  assert.deepEqual(r.of('agent_reserved').map((l) => [l.label, l.seat]), [['b', 'codex'], ['c', 'claude'], ['agent-3', 'claude']])
+  assert.deepEqual([r.lines[0]?.follows, r.lines[0]?.branch], ['en_first', branch])
+  const from = r.logs.filter((m) => /every call runs/.test(m))
+  assert.equal(from.length, 1)
+  assert.match(from[0] as string, /^branched at "b", call 2 of run en_first: from here on every call runs/)
+  assert.doesNotMatch(from[0] as string, /did not make this call|failed there/)
+})
+
+test('a branch whose first call to pay for is not the one named is ended by the engine, with a reason and nothing reserved', async () => {
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const codex = fakeSeat('codex', () => ({ output: 'x' }))
+  const o = { seats: { claude, codex }, seatMap: onB, follows: 'en_first', branch }
+  const runs = [
+    await go('labels.js', { ...o, args: { labels: ['a', 'x', 'b'] }, replay: answered }), // another call stands before it
+    await go('labels.js', { ...o, args: { labels: ['a'] }, replay: answered }), // one with no label does
+    await go('labels.js', { ...o, args: { labels: ['a', 'b'] } }), // no journal was handed over at all
+  ]
+  for (const r of runs) {
+    assert.equal(r.end.how, 'interrupted')
+    const reason = (r.end as { reason: string }).reason
+    assert.match(reason, /this run branches at "b", call 2 of run en_first, and the first call it would pay for is .*nothing was paid for/)
+    assert.equal(r.lines.at(-1)?.reason, reason)
+    unpaid(r)
+  }
+  assert.equal(claude.calls.length + codex.calls.length, 0)
+})
+
+test('a branch whose seat map names no rule for its call is ended before it is paid for: the call would run by its label, on another seat', async () => {
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const r = await go('labels.js', { args: { labels: ['a', 'b'] }, seats: { claude }, follows: 'en_first', replay: answered, branch })
+  assert.equal(r.end.how, 'interrupted')
+  assert.match((r.end as { reason: string }).reason, /names no seat for that call/)
+  unpaid(r)
 })
