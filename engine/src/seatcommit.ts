@@ -5,6 +5,7 @@
 // the working tree and write its commit message to a file. The engine stages and commits when
 // the seat returns. No broader sandbox is asked for.
 
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { git } from './paths.ts'
@@ -126,9 +127,38 @@ export function worktreeNote(messageFile: string, label = ''): string {
   ].join('\n')
 }
 
-export const headOf = (cwd: string): string | null => {
-  const r = git(cwd, ['rev-parse', 'HEAD'])
+export const headOf = (cwd: string, ask: typeof git = git): string | null => {
+  const r = ask(cwd, ['rev-parse', 'HEAD'])
   return r.ok && r.out ? r.out : null
+}
+
+// Where the working tree stands: HEAD, and how many paths are changed or untracked.
+export type Tree = { head: string; changed: number }
+
+// The longest the reads for one tree may take together.
+export const TREE_READ_MS = 3_000
+
+// As `git` (paths.ts), but ended at `deadline`, and then a failure like any other.
+const gitBy = (deadline: number): typeof git => (cwd, args) => {
+  const left = deadline - Date.now()
+  if (left <= 0) return { ok: false, out: 'out of time' }
+  try {
+    const out = execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: left })
+    return { ok: true, out: out.trimEnd() }
+  } catch (e) {
+    return { ok: false, out: e instanceof Error ? e.message : '' }
+  }
+}
+
+// The tree as a call finds it, for the journal. Null when git cannot say within the bound; never
+// throws. No optional locks: a plain `status` may take index.lock while another seat commits.
+// Untracked files are asked for by name, so a setting that hides them does not.
+export function treeAt(cwd: string, boundMs = TREE_READ_MS): Tree | null {
+  const ask = gitBy(Date.now() + boundMs)
+  const head = headOf(cwd, ask)
+  if (!head) return null
+  const status = ask(cwd, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'])
+  return status.ok ? { head, changed: status.out ? status.out.split('\n').length : 0 } : null
 }
 
 // A commit not made may carry what the seat left after committing itself, or the message file

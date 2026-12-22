@@ -10,6 +10,8 @@ import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply } from '../src/seats/fake.ts'
 import type { Seat, SeatRequest } from '../src/seats/types.ts'
+import { guard, repo, sh } from './helpers.ts'
+import type { Repo } from './helpers.ts'
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures')
 const fixture = (name: string) => path.join(FIXTURES, name)
@@ -17,7 +19,7 @@ const fixture = (name: string) => path.join(FIXTURES, name)
 type Ran = { end: RunEnd; lines: Line[]; dir: string; of: (type: string) => Line[]; logs: string[] }
 
 async function go(script: string, o: Partial<RunSpec> & { reply?: (req: SeatRequest, nth: number) => FakeReply } = {}): Promise<Ran> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-'))
+  const dir = o.runDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'engine-run-'))
   const seats: Record<string, Seat> = o.seats ?? { claude: fakeSeat('claude', o.reply ?? (() => ({ output: 'ok' }))) }
   const end = await run({
     runId: 'en_test', script: fixture(script), args: {}, argsFile: null, seats, seatMap: {}, cap: 50, runDir: dir, cwd: dir, extraDirs: [], timeoutMs: 5000, say: () => {},
@@ -198,4 +200,66 @@ test('the fake seat can write a file, as an agent would', async () => {
   const r = await go('labels.js', { args: { labels: [] }, reply: () => ({ output: 'ok', write: { file, text: 'done' } }) })
   assert.equal(r.end.how, 'returned')
   assert.equal(fs.readFileSync(file, 'utf8'), 'done')
+})
+
+// ---------- where the tree stood ----------
+// A guarded run of labels.js in a throwaway checkout: two calls, or one more for each further label.
+async function inCheckout(r: Repo, labels: string[], reply: (req: SeatRequest, nth: number) => FakeReply, o: Partial<RunSpec> = {}): Promise<Ran & { said: string[] }> {
+  const said: string[] = []
+  const got = await go('labels.js', { args: { labels }, reply, cwd: r.dir, runDir: r.runDir, guard: guard(r.data), say: (l) => said.push(l), ...o })
+  assert.equal(got.end.how, 'returned', JSON.stringify([got.end, said]))
+  return { ...got, said }
+}
+const trees = (r: Ran) => r.of('agent_reserved').map((l) => l.tree)
+
+test("each call's first reservation says where the tree stood as the call began: a commit between two calls is on the second", async () => {
+  const r = repo()
+  let next = ''
+  const got = await inCheckout(r, ['a'], (_req, nth) => {
+    if (nth === 1) {
+      fs.writeFileSync(path.join(r.dir, 'a.txt'), 'a\n')
+      sh(r.dir, 'add', 'a.txt')
+      sh(r.dir, 'commit', '-q', '-m', 'a')
+      next = sh(r.dir, 'rev-parse', 'HEAD')
+    }
+    return { output: 'ok' }
+  })
+  assert.notEqual(next, r.head)
+  assert.deepEqual(trees(got), [{ head: r.head, changed: 0 }, { head: next, changed: 0 }])
+})
+
+test('a changed file and an untracked one before a call are counted on its line', async () => {
+  const r = repo()
+  const got = await inCheckout(r, ['a', 'b'], (_req, nth) => {
+    if (nth === 1) fs.writeFileSync(path.join(r.dir, 'README.md'), 'changed\n')
+    if (nth === 2) fs.writeFileSync(path.join(r.dir, 'new.txt'), 'new\n')
+    return { output: 'ok' }
+  })
+  assert.deepEqual(trees(got), [0, 1, 2].map((changed) => ({ head: r.head, changed })))
+})
+
+test('a tree that cannot be read is null on each such line, the run completes, and the log says so once', async () => {
+  const r = repo()
+  const got = await inCheckout(r, ['a', 'b'], (_req, nth) => {
+    // git status refuses an index like this; HEAD can still be read.
+    if (nth === 1) fs.writeFileSync(path.join(r.dir, '.git', 'index'), 'not an index')
+    return { output: 'ok' }
+  })
+  assert.deepEqual(got.end, { how: 'returned', result: ['ok', 'ok', 'ok'] })
+  assert.deepEqual(trees(got), [{ head: r.head, changed: 0 }, null, null])
+  assert.equal(got.logs.filter((m) => /tree could not be read/.test(m)).length, 1, JSON.stringify(got.logs))
+  assert.equal(got.said.filter((m) => /tree could not be read/.test(m)).length, 1)
+})
+
+test('a second attempt of a call writes no second tree', async () => {
+  const r = repo()
+  const got = await inCheckout(r, ['a'], (_req, nth) => (nth === 1 ? { unstarted: true } : { output: 'ok' }))
+  assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.attempt, 'tree' in l]), [['a', 1, true], ['a', 2, false], ['agent-2', 1, true]])
+})
+
+test('a run with no guard writes no tree', async () => {
+  const r = repo()
+  const got = await go('labels.js', { args: { labels: ['a'] }, cwd: r.dir, runDir: r.runDir })
+  assert.equal(got.of('agent_reserved').length, 2)
+  assert.ok(got.of('agent_reserved').every((l) => !('tree' in l)))
 })
