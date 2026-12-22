@@ -14,7 +14,7 @@
 // "not known" and why. Nothing here throws.
 //
 // AN ANSWER from the page goes to `wire answer --page`, the key and the words on standard input and
-// in no argument, one at a time. This file holds no secret and decides nothing about the key: it
+// in no argument, one at a time, with at most 20 more waiting. This file holds no secret and decides nothing about the key: it
 // passes on what the wire said, and only what the wire said. A child that says nothing readable is
 // refused in this file's words, since its standard error could hold what it was given.
 
@@ -32,6 +32,9 @@ export type WireRunner = (args: string[], input?: string) => Promise<WireRun>
 export const WIRE_TIMEOUT_MS = 10_000
 export const WIRE_STALE_MS = 30_000
 export const WIRE_MAX_OUTPUT = 4 * 1024 * 1024
+// Answers that may wait behind the one that is out: each is a child of its own when its turn comes,
+// and the developer's waits behind all of them.
+export const WIRE_MAX_WAITING = 20
 // A read holds off the next for this many times what it took.
 const PACE = 10
 
@@ -174,6 +177,8 @@ export function createWire(o: { data: string; db: string; run?: WireRunner; now?
   // An answer landed while a read was out, which may have begun before it.
   let again = false
   let queue: Promise<unknown> = Promise.resolve()
+  // Answers in the queue, the one that is out included.
+  let queued = 0
   // The last read: the look taken before it started, when it ended and how long it took.
   let last: { look: string; end: number; took: number; failed: boolean } | null = null
 
@@ -242,13 +247,15 @@ export function createWire(o: { data: string; db: string; run?: WireRunner; now?
       } else if (!reading && due(look)) read(look)
     },
     answer({ key, ask, text }) {
+      if (queued > WIRE_MAX_WAITING) return Promise.resolve({ ok: false, error: 'too many answers are waiting: send it again in a moment', key: false })
+      queued++
       const next = queue.then(async (): Promise<WireAnswerResult> => {
         if (wireLook(o.data, o.db) === null) return { ok: false, error: 'the wire is not in use', key: false }
         const result = await run(['answer', '--page', ...where], JSON.stringify({ key, ask, text })).catch(() => notRun)
         const said = answeredOf(result, key)
         if (said.ok) readNow()
         return said
-      })
+      }).finally(() => void queued--)
       queue = next.catch(() => {})
       return next
     },

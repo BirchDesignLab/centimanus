@@ -349,6 +349,29 @@ test("a child that fails or hangs on an answer is a refusal in the server's own 
   }
 })
 
+test('at most 20 answers wait: past that one is refused at once and nothing of it is queued', async (t) => {
+  const b = bench(t)
+  // One out to the child and twenty behind it.
+  const taken = Array.from({ length: 21 }, (_, i) => b.wire.answer({ ...INPUT, ask: i + 1 }))
+  const past = await b.wire.answer({ ...INPUT, ask: 99 })
+  assert.deepEqual([past.ok, !past.ok && past.key], [false, false])
+  assert.match(!past.ok ? past.error : '', /too many answers are waiting/)
+  assert.equal(b.calls.length, 1)
+  for (let i = 0; i < 21; i++) {
+    await settle()
+    b.calls[i]?.done(failed({ stdout: JSON.stringify({ ok: false, error: 'no', key: false }) }))
+    await taken[i]
+  }
+  await settle()
+  assert.deepEqual(b.calls.map((c) => (JSON.parse(c.input ?? '{}') as { ask: number }).ask), Array.from({ length: 21 }, (_, i) => i + 1), 'the refused one never reaches the wire')
+  // The queue has drained, so the next is taken.
+  const next = b.wire.answer(INPUT)
+  await settle()
+  assert.equal(b.calls.length, 22)
+  b.calls[21]?.done(TAKEN)
+  assert.deepEqual(await next, { ok: true })
+})
+
 test('with no hands folder no child is started for an answer either', async (t) => {
   const b = bench(t, { hands: false })
   assert.deepEqual(await b.wire.answer(INPUT), { ok: false, error: 'the wire is not in use', key: false })
