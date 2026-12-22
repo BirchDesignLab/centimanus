@@ -624,8 +624,11 @@ test('no config folder: it is said, and the other vendor is still done', async (
 
 test('claude is looked for on the absolute folders of PATH only', async () => {
   const d = desk()
-  const relative = path.relative(process.cwd(), d.bin)
-  const got = (await d.wire(['install', '--vendor', 'claude'], { env: { PATH: ['.', relative].join(path.delimiter) } }))
+  // From a working folder on another drive there is no relative path to it: its bare name still is one.
+  const there = path.relative(process.cwd(), d.bin)
+  const relative = path.isAbsolute(there) ? path.basename(d.bin) : there
+  assert.ok(!path.isAbsolute(relative))
+  const got = await d.wire(['install', '--vendor', 'claude'], { env: { PATH: ['.', relative].join(path.delimiter) } })
   assert.equal(got.code, 2)
   assert.deepEqual(d.calls, [])
 })
