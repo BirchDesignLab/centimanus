@@ -251,10 +251,10 @@ test('a tree that cannot be read is null on each such line, the run completes, a
   assert.equal(got.said.filter((m) => /tree could not be read/.test(m)).length, 1)
 })
 
-test('a second attempt of a call writes no second tree', async () => {
+test('each attempt of a call says where the tree stood as it began', async () => {
   const r = repo()
   const got = await inCheckout(r, ['a'], (_req, nth) => (nth === 1 ? { unstarted: true } : { output: 'ok' }))
-  assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.attempt, 'tree' in l]), [['a', 1, true], ['a', 2, false], ['agent-2', 1, true]])
+  assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.attempt, 'tree' in l]), [['a', 1, true], ['a', 2, true], ['agent-2', 1, true]])
 })
 
 test('a run with no guard writes no tree', async () => {

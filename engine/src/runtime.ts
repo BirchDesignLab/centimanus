@@ -863,9 +863,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
       let res: SeatResult
       for (let attempt = 1; ; attempt++) {
-        // A checked run's first reservation of a call says where the tree stood as the call began
-        // (seatcommit.ts, treeAt). A read that fails is null and holds nothing up.
-        const tree = attempt === 1 && o.guard ? treeAt(o.cwd) : undefined
+        // Each reservation of a checked run says where the tree stood as that attempt began
+        // (seatcommit.ts, treeAt): an attempt made after a hold may find another tree than the first
+        // did. A read that fails is null and holds nothing up.
+        const tree = o.guard ? treeAt(o.cwd) : undefined
         if (tree === null && !st.treeUnread) {
           st.treeUnread = true
           const m = `the tree could not be read before "${label}": its journal line has tree: null, as will any other call's that cannot be read. This is said once`
