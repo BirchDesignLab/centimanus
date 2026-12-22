@@ -25,7 +25,12 @@ function environment(): NodeJS.ProcessEnv {
   return env
 }
 
+let starts = 0
+/** How many git processes this program has started. A test holds a job to a number that does not grow with the files. */
+export const gitStarts = (): number => starts
+
 function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, input: Buffer | string = ''): Buffer {
+  starts++
   try {
     return execFileSync('git', args, { cwd, env, input, timeout: TIMEOUT_MS, maxBuffer: MAX_BYTES, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
   } catch (e) {

@@ -7,6 +7,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { oneSpelling } from '../src/capture.ts'
 import { now, pin, run, show } from '../src/compare.ts'
+import { gitStarts } from '../src/git.ts'
 import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, tmp, world, write } from './helpers.ts'
 
 test('rule 1: pin, now, run and show leave every byte, the index, the refs and status as they were', async () => {
@@ -232,11 +233,61 @@ test('a file renamed only in letter case is in the capture once, under the name 
   )
 })
 
-test('a lock left by a command that was killed does not stop the next one', () => {
-  const w = world()
+// Size and time are what git goes by when it is allowed to skip a file. Neither may decide here.
+const OLD = new Date('2020-01-01T00:00:00Z')
+function writeAsOld(root: string, name: string, body: string): void {
+  write(root, name, body)
+  fs.utimesSync(path.join(root, name), OLD, OLD)
+}
+
+test('a save of the same length with the old time put back is seen by now, and by show', async () => {
+  const w = world({ 'a.txt': 'zero\n', 'b.txt': 'b\n' })
+  writeAsOld(w.root, 'a.txt', 'one\n')
   pin(w)
-  const [key] = fs.readdirSync(path.join(w.data, 'compare'))
-  fs.writeFileSync(path.join(w.data, 'compare', key as string, 'store.git', 'capture.index.lock'), '')
-  write(w.root, 'a.txt', 'two\n')
-  assert.equal(now(w).units.length, 1)
+  writeAsOld(w.root, 'a.txt', 'two\n')
+  assert.deepEqual(
+    now(w).units.map((u) => [u.path, u.kind, u.hint]),
+    [['a.txt', 'hunk', 'two']],
+  )
+  write(w.root, 'b.txt', 'B\n')
+  now(w)
+  await run({ ...w, a: [1], b: [2], recipe: recipe(PASS) })
+  assert.equal(show(w).moved, false)
+  writeAsOld(w.root, 'a.txt', 'six\n')
+  assert.equal(show(w).moved, true)
+})
+
+test('rule 3: the same save between the two looks gives another try, and the bytes on disk are what is kept', () => {
+  const w = world({ 'a.txt': 'zero\n' })
+  writeAsOld(w.root, 'a.txt', 'one\n')
+  let tries = 0
+  pin({
+    ...w,
+    between: (attempt) => {
+      tries = attempt
+      if (attempt === 1) writeAsOld(w.root, 'a.txt', 'two\n')
+    },
+  })
+  assert.equal(tries, 2)
+  writeAsOld(w.root, 'a.txt', 'six\n')
+  assert.deepEqual(
+    now(w).units.map((u) => u.hint),
+    ['six'],
+  )
+})
+
+test('a capture starts as many git processes for 150 new files as for one, and writes them as one pack', () => {
+  const cost = (count: number): { starts: number; loose: number } => {
+    const w = world(Object.fromEntries(Array.from({ length: count }, (_, i) => [`f${i}.txt`, `file ${i}\n`])))
+    const before = gitStarts()
+    pin(w)
+    const [key] = fs.readdirSync(path.join(w.data, 'compare'))
+    const objects = path.join(w.data, 'compare', key as string, 'store.git', 'objects')
+    const loose = fs.readdirSync(objects).filter((d) => /^[0-9a-f]{2}$/.test(d)).flatMap((d) => fs.readdirSync(path.join(objects, d)))
+    return { starts: gitStarts() - before, loose: loose.length }
+  }
+  const one = cost(1)
+  const many = cost(150)
+  assert.equal(many.starts, one.starts)
+  assert.ok(many.loose <= 3, `${many.loose} loose objects`)
 })

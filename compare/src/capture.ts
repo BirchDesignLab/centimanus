@@ -28,7 +28,7 @@ const nul = (items: string[]): Buffer => Buffer.from(items.map((i) => `${i}\0`).
 type At = 'file' | 'folder' | 'link' | 'gone'
 
 // What one capture has read of the folders, so each is read once.
-type Seen = { kinds: Map<string, At>; names: Map<string, string[]> }
+type Seen = { kinds: Map<string, At>; names: Map<string, { exact: Set<string>; lower: Map<string, string> }> }
 
 function lookAt(file: string): At {
   try {
@@ -44,16 +44,18 @@ function lookAt(file: string): At {
 function spelled(folder: string, name: string, seen: Seen): string {
   let names = seen.names.get(folder)
   if (!names) {
+    names = { exact: new Set(), lower: new Map() }
     try {
-      names = fs.readdirSync(folder)
+      for (const n of fs.readdirSync(folder)) {
+        names.exact.add(n)
+        if (!names.lower.has(n.toLowerCase())) names.lower.set(n.toLowerCase(), n)
+      }
     } catch {
-      names = []
+      // not to be listed: the name stays as it was given
     }
     seen.names.set(folder, names)
   }
-  if (names.includes(name)) return name
-  const lower = name.toLowerCase()
-  return names.find((n) => n.toLowerCase() === lower) ?? name
+  return names.exact.has(name) ? name : (names.lower.get(name.toLowerCase()) ?? name)
 }
 
 // The path as the folders spell it, when it is a plain file reached through plain folders; else
@@ -108,7 +110,7 @@ function listing(store: Store, root: string, exclude: string[]): { files: string
     else names.push(name)
   }
   // Tracked files are in whatever the ignore rules say, the recipe's included.
-  if (gitFolders(root)) names.push(...trackedPaths(store, root))
+  if (gitFolders(root)) for (const name of trackedPaths(store, root)) names.push(name)
   const seen: Seen = { kinds: new Map(), names: new Map() }
   const files = new Set<string>()
   for (const name of names) {
@@ -131,46 +133,41 @@ function followExcludes(store: Store, root: string): void {
   fs.writeFileSync(path.join(store.git, 'info', 'exclude'), body)
 }
 
-// The store's index is kept between looks, so an unchanged file is not read again. Each look works
-// on a copy of its own, so a command that was killed leaves no lock that stops the next. The copy
-// is dated no later than what it was copied from: git reads again any file as new as its index.
-function seed(kept: string, index: string): void {
+// Git writes each new content as a file of its own, which on Windows costs several milliseconds a
+// file: ten seconds for a first capture of 2,000. With every file counted as big it puts all that
+// one command adds into one pack instead. A store that already has many packs goes without, since
+// each one is a file git has to look in.
+const PACKS = 100
+function asOnePack(store: Store): string[] {
+  let packs = 0
   try {
-    const stat = fs.statSync(kept)
-    fs.copyFileSync(kept, index)
-    fs.utimesSync(index, stat.atime, new Date(stat.mtimeMs - 1))
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    packs = fs.readdirSync(path.join(store.git, 'objects', 'pack')).filter((n) => n.endsWith('.pack')).length
+  } catch {
+    // none
   }
+  return packs < PACKS ? ['-c', 'core.bigFileThreshold=1'] : []
 }
 
-/** One look at the worktree, as a tree in the store. Nothing is kept as a capture. */
+/**
+ * One look at the worktree, as a tree in the store. Nothing is kept as a capture. Every file is
+ * read: each look has a new index, so there is no size or time to go by and no file is taken as
+ * unchanged. A save of the same length in the same second would be missed for good otherwise.
+ */
 export function scan(store: Store, root: string, exclude: string[]): Scan {
   followExcludes(store, root)
   const { files, left } = listing(store, root, exclude)
-  const kept = path.join(store.git, 'capture.index')
   return withScratch(store, (index) => {
-    seed(kept, index)
     const ask = { workTree: root, index }
-    const wanted = new Set(files)
-    const gone = nulList(git(store, ['ls-files', '-z'], ask)).filter((name) => !wanted.has(name))
-    if (gone.length) git(store, ['update-index', '--force-remove', '-z', '--stdin'], { ...ask, input: nul(gone) })
     // Plumbing, so the ignore rules are not asked again and each name is taken as it is given.
-    if (files.length) git(store, ['update-index', '--add', '--remove', '-z', '--stdin'], { ...ask, input: nul(files) })
-    const held = nulList(git(store, ['ls-files', '-z'], ask))
-    const stale = held.filter((name) => !wanted.has(name))
-    if (stale.length) throw new Refused(`the store spells ${textOf(stale[0] as string)} other than the folder does, so nothing was captured`)
-    const tree = gitLine(store, ['write-tree'], ask)
-    try {
-      fs.renameSync(index, kept)
-    } catch {
-      // It only saves reading again: without it the next look reads every file.
-    }
-    return { tree, left }
+    if (files.length) git(store, [...asOnePack(store), 'update-index', '--add', '--remove', '-z', '--stdin'], { ...ask, input: nul(files) })
+    const wanted = new Set(files)
+    const stale = nulList(git(store, ['ls-files', '-z'], ask)).find((name) => !wanted.has(name))
+    if (stale !== undefined) throw new Refused(`the store spells ${textOf(stale)} other than the folder does, so nothing was captured`)
+    return { tree: gitLine(store, ['write-tree'], ask), left }
   })
 }
 
-/** Two looks that agree, kept as a commit whose parent is the capture before it. */
+/** Two full looks that agree, kept as a commit whose parent is the capture before it. */
 export function capture(store: Store, root: string, exclude: string[], between?: Between): Capture {
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     const first = scan(store, root, exclude)
