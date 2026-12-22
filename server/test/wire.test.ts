@@ -398,7 +398,10 @@ test('the real thing: a claim, a refusal and an ask answered with a paired key',
 
   // The developer pairs a browser, in a terminal.
   let said = ''
-  run(['pair', '--data', f.data], { cwd: f.data, home: f.data, now: Date.now, env: {}, pid: 1, input: new PassThrough(), tty: { input: true, output: true }, out: (text) => void (said += text), err: () => {} })
+  const typed = new PassThrough()
+  const paired = run(['pair', '--data', f.data], { cwd: f.data, home: f.data, now: Date.now, env: {}, pid: 1, input: typed, tty: { input: true, output: true }, out: (text) => void (said += text), err: () => {} })
+  typed.end('pair\n')
+  assert.equal(await paired, 0)
   const key = /#\/pair\/([\w-]+)/.exec(said)?.[1] as string
   assert.ok(key)
 

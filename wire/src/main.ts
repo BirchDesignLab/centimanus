@@ -14,7 +14,7 @@ import { open } from '../../records/src/db.ts'
 import { envVar } from '../../records/src/env.ts'
 import { dataFolder, ROOT } from '../../records/src/where.ts'
 import { oneLine } from './hands.ts'
-import { confirmed, installer, startProgram } from './install.ts'
+import { confirmed, installer, lineFrom, startProgram } from './install.ts'
 import type { Install, Start, Vendor } from './install.ts'
 import { readRows } from './log.ts'
 import type { LogRow } from './log.ts'
@@ -49,7 +49,7 @@ and CENTIMANUS_DATA, else the machine's own. --force releases another hand's cla
 --in <dir> is the folder relative paths are read against, else the one you are in.
 A claim from here has no process to keep it, so it needs --for. say, answer and release --force
 are yours, as install, uninstall and pair are: they are refused unless standard input and standard output
-are both terminals. answer --page asks for the key pair made instead. Without both, no command shows you new messages or marks them heard. install, uninstall and pair are refused in a Claude Code session's shell, and the first two ask you
+are both terminals. answer --page asks for the key pair made instead. Without both, no command shows you new messages or marks them heard. install, uninstall and pair are refused in a Claude Code session's shell, and each asks you
 to type the command's name. --claude-settings <file> and --codex-config <file> name other config
 files; with --claude-settings, claude is not started.`
 
@@ -126,7 +126,7 @@ export type Io = {
   now: () => number
   env: Record<string, string | undefined>
   pid: number
-  // Read by `mcp`, and by install and uninstall for the typed word.
+  // Read by `mcp`, and by install, uninstall and pair for the typed word.
   input: Readable
   // Whether standard input and standard output are terminals.
   tty: { input: boolean; output: boolean }
@@ -189,24 +189,33 @@ function install(p: Parsed, io: Io, command: Install['command']): number | Promi
 
 // A new key for the inbox page, with the address that pairs a browser in one click. The key is after
 // the `#`, which a browser does not send.
-function paired(p: Parsed, io: Io): number {
+// Nothing is written until the word has been typed, after it is said what that ends.
+function paired(p: Parsed, io: Io): Promise<number> {
   const why = pairRefusal(io.tty, io.env)
   if (why) return refuse(why)
   const { data } = places(p, io)
-  let key: string
-  try {
-    key = pair(data, io.now())
-  } catch (e) {
-    return refuse(`the key file could not be written: ${e instanceof Error ? e.message : String(e)}`)
-  }
-  const n = Number(envVar('CENTIMANUS_PORT', io.env) ?? 7717)
-  const port = Number.isInteger(n) && n > 0 && n < 65536 ? n : 7717
-  io.out(`A new key for the inbox page, shown once:\n\n  ${key}\n\nOpen this in the browser to pair it, or paste the key into the page:\nhttp://127.0.0.1:${port}/#/pair/${key}\n\nPairing again ends this key, in every browser that has it.\n`)
-  return 0
+  io.out('pair makes a new key for the inbox page and ends the one in use, in every browser that has it.\nType pair to go on, anything else stops: ')
+  return lineFrom(io.input).then((line) => {
+    if (line !== 'pair') {
+      io.err('Refused: "pair" was not typed. Nothing was changed.\n')
+      return 2
+    }
+    let key: string
+    try {
+      key = pair(data, io.now())
+    } catch (e) {
+      io.err(`the key file could not be written: ${e instanceof Error ? e.message : String(e)}\n`)
+      return 2
+    }
+    const n = Number(envVar('CENTIMANUS_PORT', io.env) ?? 7717)
+    const port = Number.isInteger(n) && n > 0 && n < 65536 ? n : 7717
+    io.out(`A new key for the inbox page, shown once:\n\n  ${key}\n\nOpen this in the browser to pair it, or paste the key into the page:\nhttp://127.0.0.1:${port}/#/pair/${key}\n\nPairing again ends this key, in every browser that has it.\n`)
+    return 0
+  })
 }
 
 /**
- * Runs one command line. Returns the exit code, or for install and uninstall a promise of it;
+ * Runs one command line. Returns the exit code, or for install, uninstall and pair a promise of it;
  * `mcp` returns 0 at once and serves until its input ends.
  */
 export function run(argv: string[], io: Io): number | Promise<number> {

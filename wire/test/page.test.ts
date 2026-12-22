@@ -173,24 +173,28 @@ function io(w: World, o: { out?: string[]; err?: string[]; env?: Io['env']; tty?
   return { cwd: w.lab, home: w.home, now: () => T0, env: o.env ?? {}, pid: 100, input: o.input ?? new PassThrough(), tty, out: (t) => void o.out?.push(t), err: (t) => void o.err?.push(t) }
 }
 
-function pairIn(w: World, data: string, o: Parameters<typeof io>[1] = {}) {
+// `pair` with `typed` on standard input: the word it asks for unless another is given.
+async function pairIn(w: World, data: string, o: Parameters<typeof io>[1] & { typed?: string } = {}) {
+  const input = new PassThrough()
   const out: string[] = []
   const err: string[] = []
-  const code = run(['pair', '--data', data], io(w, { ...o, out, err })) as number
+  const ran = run(['pair', '--data', data], io(w, { ...o, out, err, input }))
+  input.end(o.typed ?? 'pair\n')
+  const code = await ran
   return { code, out: out.join(''), err: err.join('') }
 }
 
 const keyIn = (out: string): string => /#\/pair\/([\w-]+)/.exec(out)?.[1] as string
 
-test('pair is refused without a terminal on both ends or in a Claude Code shell, and writes nothing', () => {
+test('pair is refused without a terminal on both ends or in a Claude Code shell, and writes nothing', async () => {
   const w = world()
   for (const tty of [{ input: false, output: true }, { input: true, output: false }, { input: false, output: false }]) {
-    const r = pairIn(w, w.data, { tty })
+    const r = await pairIn(w, w.data, { tty })
     assert.deepEqual([r.code, r.out], [2, ''])
     assert.match(r.err, /pair.*terminal/)
   }
   for (const env of [{ CLAUDECODE: '1' }, { CLAUDE_CODE_ENTRYPOINT: '' }]) {
-    const r = pairIn(w, w.data, { env })
+    const r = await pairIn(w, w.data, { env })
     assert.deepEqual([r.code, r.out], [2, ''])
     assert.match(r.err, /Claude Code/)
   }
@@ -204,9 +208,9 @@ test('pair reads the same shell markers the installer does', () => {
   assert.equal(markers('page.ts'), markers('install.ts'))
 })
 
-test('pair prints a new key and the address that pairs with it; the file holds only its hash', () => {
+test('pair prints a new key and the address that pairs with it; the file holds only its hash', async () => {
   const w = world()
-  const r = pairIn(w, w.data, { env: { CENTIMANUS_PORT: '7799' } })
+  const r = await pairIn(w, w.data, { env: { CENTIMANUS_PORT: '7799' } })
   assert.equal(r.code, 0, r.err)
   const key = keyIn(r.out)
   assert.equal(Buffer.from(key, 'base64url').length, 24)
@@ -218,8 +222,26 @@ test('pair prints a new key and the address that pairs with it; the file holds o
   assert.deepEqual(JSON.parse(text), { sha256: crypto.createHash('sha256').update(key).digest('hex'), made: T0 })
   assert.deepEqual(fs.readdirSync(w.data), ['page-key.json'], 'no records file, and no temp file left')
 
-  assert.match(pairIn(w, w.data).out, /http:\/\/127\.0\.0\.1:7717\/#\/pair\//)
+  assert.match((await pairIn(w, w.data)).out, /http:\/\/127\.0\.0\.1:7717\/#\/pair\//)
   assert.notEqual((JSON.parse(fs.readFileSync(file, 'utf8')) as { sha256: string }).sha256, (JSON.parse(text) as { sha256: string }).sha256)
+})
+
+test('pair says the key in use ends and wants the word pair typed: any other line changes nothing', async () => {
+  const w = world()
+  const file = path.join(w.data, 'page-key.json')
+  const both = { input: true, output: true }
+  const first = await pairIn(w, w.data, { tty: both })
+  assert.equal(first.code, 0, first.err)
+  const kept = fs.readFileSync(file, 'utf8')
+  assert.ok(first.out.indexOf('ends the one in use') >= 0 && first.out.indexOf('ends the one in use') < first.out.indexOf('Type pair'), first.out)
+  for (const typed of ['', '\n', 'yes\n', 'y\n', 'Pair\n', 'pair \n', ' pair\n', 'install\n', 'no\npair\n']) {
+    const r = await pairIn(w, w.data, { tty: both, typed })
+    assert.equal(r.code, 2, JSON.stringify(typed))
+    assert.match(r.err, /"pair" was not typed/)
+    assert.doesNotMatch(r.out, /[\w-]{32}/, 'no key is shown')
+    assert.equal(fs.readFileSync(file, 'utf8'), kept, JSON.stringify(typed))
+  }
+  assert.deepEqual(fs.readdirSync(w.data), ['page-key.json'])
 })
 
 // `answer --page` with `input` on standard input.
@@ -245,7 +267,7 @@ test('answer --page with no key file, a wrong key or other input writes no row a
   assert.deepEqual([unpaired.code, unpaired.said.ok, unpaired.said.key], [2, false, true])
   assert.match(unpaired.said.error ?? '', /npm run wire -- pair/)
 
-  const key = keyIn(pairIn(w, data).out)
+  const key = keyIn((await pairIn(w, data)).out)
   const wrong = await answerIn(w, withKey(`${key}x`), at)
   assert.deepEqual([wrong.code, wrong.said.ok, wrong.said.key], [2, false, true])
 
@@ -268,8 +290,8 @@ test('answer --page with the right key answers once, as the developer', async ()
   const w = three()
   const asked = ask(w.call(A), { text: 'drop it?' })
   assert.ok(asked.did === 'asked')
-  const ended = keyIn(pairIn(w, w.data).out)
-  const key = keyIn(pairIn(w, w.data).out)
+  const ended = keyIn((await pairIn(w, w.data)).out)
+  const key = keyIn((await pairIn(w, w.data)).out)
   assert.equal((await answerIn(w, JSON.stringify({ key: ended, ask: asked.id, text: 'yes' }))).said.key, true, 'a second pair ended the first key')
 
   // The server may have been started from a session's shell: the key is the proof here.
@@ -315,7 +337,7 @@ test('one ask answered by several processes at once gets one answer: one ok, the
   const w = three()
   // A log of some length, so that reading it takes long enough for the others to read it too.
   for (let i = 0; i < 1500; i++) w.row(say(C, [B], `earlier ${i}`), -HOUR)
-  const key = keyIn(pairIn(w, w.data).out)
+  const key = keyIn((await pairIn(w, w.data)).out)
   for (let round = 0; round < 5; round++) {
     const asked = ask(w.call(A), { text: `q${round}` })
     assert.ok(asked.did === 'asked')
@@ -326,11 +348,11 @@ test('one ask answered by several processes at once gets one answer: one ok, the
   }
 })
 
-test('answer --page takes no words on the command line, and answer without it still needs a terminal', () => {
+test('answer --page takes no words on the command line, and answer without it still needs a terminal', async () => {
   const w = three()
   const asked = ask(w.call(A), { text: 'drop it?' })
   assert.ok(asked.did === 'asked')
-  pairIn(w, w.data)
+  await pairIn(w, w.data)
   const on = ['--db', w.file, '--data', w.data]
   const n = w.events().length
   const tried = (argv: string[]): [number, string] => {
@@ -349,7 +371,7 @@ test('answer --page takes no mail: what waits for the developer stays open and t
   const asked = ask(w.call(A), { text: 'drop it?' })
   assert.ok(asked.did === 'asked')
   const mail = w.row(say(B, [YOU], 'STOP: the backup failed', { blocking: true }))
-  const key = keyIn(pairIn(w, w.data).out)
+  const key = keyIn((await pairIn(w, w.data)).out)
   const done = await answerIn(w, JSON.stringify({ key, ask: asked.id, text: 'keep it' }))
   assert.deepEqual(done.said, { ok: true, ask: asked.id })
   assert.deepEqual(w.page(1000).messages.find((m) => m.id === mail)?.to.map((t) => t.state), ['open'])
