@@ -350,6 +350,17 @@ test('answers go one at a time, the key and the words on standard input only', a
   assert.ok(!not.ok && not.key && !not.error.includes(INPUT.key))
 })
 
+test('a short wrong key is not cut out of the words of a refusal; one of 20 characters or more is', async (t) => {
+  const error = 'that is not the key this machine was last paired with'
+  for (const [key, said] of [['a', error], ['that is not the key', error], ['that is not the key ', '(the key)this machine was last paired with']] as const) {
+    const b = bench(t)
+    const answered = b.wire.answer({ ...INPUT, key })
+    await settle()
+    b.calls[0]?.done(failed({ stdout: JSON.stringify({ ok: false, error, key: true }) }))
+    assert.deepEqual(await answered, { ok: false, error: said, key: true }, key)
+  }
+})
+
 test("a child that fails or hangs on an answer is a refusal in the server's own words", async (t) => {
   const cases: [WireRun, RegExp][] = [
     [failed({ error: `trace: ${INPUT.key} ${INPUT.text}` }), /could not answer/],

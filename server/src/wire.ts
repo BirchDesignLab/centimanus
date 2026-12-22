@@ -35,6 +35,7 @@ export const WIRE_MAX_OUTPUT = 4 * 1024 * 1024
 // Answers that may wait behind the one that is out: each is a child of its own when its turn comes,
 // and the developer's waits behind all of them.
 export const WIRE_MAX_WAITING = 20
+const SHORTEST_KEY = 20
 // A read holds off the next for this many times what it took.
 const PACE = 10
 
@@ -157,14 +158,16 @@ export function answerInput(body: unknown): { input: WireAnswerInput } | { error
   return { input: { key, ask, text } }
 }
 
-// What `answer --page` said. Standard error is never passed on.
+// What `answer --page` said. Standard error is never passed on. The key is cut out of its words, but
+// not one too short to be anybody's key, which would only garble them.
 function answeredOf(result: WireRun, key: string): WireAnswerResult {
   const no = (error: string): WireAnswerResult => ({ ok: false, error, key: false })
   if (result.timedOut) return no('the wire did not answer in time: see whether the ask still waits before you send it again')
   const j = parsed(result.stdout)
   if (result.ok && j?.ok === true) return { ok: true }
   if (j?.ok !== false || typeof j.error !== 'string') return no('the wire could not answer')
-  return { ok: false, error: j.error.split(key).join('(the key)').slice(0, 400), key: j.key === true }
+  const error = key.length < SHORTEST_KEY ? j.error : j.error.split(key).join('(the key)')
+  return { ok: false, error: error.slice(0, 400), key: j.key === true }
 }
 
 export function createWire(o: { data: string; db: string; run?: WireRunner; now?: () => number; onChange?: () => void }): Wire {
