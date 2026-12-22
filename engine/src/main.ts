@@ -10,6 +10,10 @@
 //                         [--retries <n>] [--then push|pr] [run's options]
 //   npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>]
 //                         [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [run's options]
+//   npm run engine -- branch <run id> [--at <n | label> [--show-prompt]]
+//   npm run engine -- branch <run id> --at <n | label> --cap <n> [--on claude|codex] [--model <m>] [--effort <e>]
+//                         [--prompt <file>] [--args <file>] [--from-commit <sha>] [--repo <dir>] [--go]
+//                         [--timeout-min <n>] [--at-once <n>] [--permission-mode <mode>] [--hold-max-min <n>] [--wait]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- room [--json] [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
@@ -73,6 +77,25 @@
 //   controller's to rule on, and nothing is replayed.
 //   It exits as the run it starts would: 0 when it returned, but 3 when a reader knew the script and
 //   it came out stopped or parked (a kit task or wave, or a brief by the brief's own rules).
+//
+// branch
+//   A run that ended, paid for again from one of its calls with that one call changed: another
+//   vendor, model, effort or prompt. The calls before it are answered from its journal and cost
+//   nothing; that call and every call after it are paid for. It works in a new git worktree under
+//   sandbox/engine/branches/ of the first run's checkout, on a new branch centimanus/<run id>, at the
+//   commit that call found. The first checkout's HEAD, branch and tree are not touched, and the engine
+//   removes neither the worktree nor the branch.
+//   Without --at it lists the calls, with their seats and commits; --show-prompt prints one call's
+//   prompt. Both are free. Without --go it prints what is free, what is changed and paid for, the cap
+//   and the commit, and makes nothing: with --go it starts.
+//   --cap: the branch's own, never taken from the run before.
+//   --on, --model, --effort: this call's seat; what is not named stays as it ran. --prompt: the whole
+//   prompt sent for this call. --args: other args, whole, which may change this call and what follows.
+//   --from-commit: the commit to start from, only where the journal does not know it (a run made
+//   before each call's tree was kept). --repo: a checkout that holds the commit, when the first run's
+//   is gone.
+//   Refused: a run whose args name its checkout or have a branch or repoDir key, which is every kit
+//   script's. It exits as the script's other commands do.
 //
 // wave
 //   One command for a wave of a plan's tasks in a repo or a worktree of one. The kit is installed
@@ -170,19 +193,23 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BRIEF_SCRIPT, BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseBrief, runOptions } from './brief.ts'
 import type { BriefIO } from './brief.ts'
+import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, listLines, makeWorktree, namesCheckout, outAt, parseBranch, placeReasons, promptOf, replayUpTo, samePrompt, sameSeat, seatName, walk } from './branch.ts'
+import type { AskCall } from './branch.ts'
 import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
 import { planOf, readPrior } from './continue.ts'
-import { hashOf } from './journal.ts'
+import type { Prior } from './continue.ts'
+import { JOURNAL_FILE, hashOf, readJournal } from './journal.ts'
+import type { Line } from './journal.ts'
 import { KEPT_FILE, keepRun } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts'
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
-import { dataDir, dataFolder, git } from './paths.ts'
-import { pathsOf } from './preflight.ts'
+import { dataDir, dataFolder, git, realOf, within } from './paths.ts'
+import { pathsOf, rulesOf } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { run } from './runtime.ts'
-import type { RunEnd, SeatMap } from './runtime.ts'
+import type { Branch, RunEnd, SeatMap, SeatRule } from './runtime.ts'
 import { commitModeOf, isBriefScript, readOnlyBrief, webBrief } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
@@ -253,7 +280,8 @@ async function seatsCommand(argv: string[]): Promise<number> {
 
 // What a run that goes on from another is given beyond a launch's own.
 // `retry`: the wave went on from the run before by itself, this many times so far (its --retries).
-type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null; says: string[]; retry?: number }
+// `branch`: the run is a branch of it (branchCommand), from one call, in another worktree.
+type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null; says: string[]; retry?: number; branch?: Branch }
 
 // A run as it was launched and as it ended. `runId` is null when nothing was started.
 type Launched = { code: number; runId: string; end: RunEnd }
@@ -302,9 +330,7 @@ async function briefCommand(argv: string[]): Promise<number> {
   const o = parseRun([BRIEF_SCRIPT, '--cwd', b.repo, '--cap', String(b.cap), ...rest])
   const got = await launch(o, undefined, { args: briefArgs(b, b.text), seatMap: briefSeatMap(b, fallback) })
   if (got.end.how !== 'returned') return got.code
-  const p = readPrior(dataDir(), got.runId)
-  const stopped = !('refused' in p) && p.outcome?.what === 'stopped'
-  const outcome = briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, got.end.finish, stopped)
+  const { p, stopped, outcome } = briefVerdict(got)
   if (!outcome.complete) {
     if (b.then && stopped) say(`${!('refused' in p) && p.outcome?.stopPoint === BRIEF_LEFT ? 'the seat left part of the brief not done' : 'the seat stopped to ask'}, so nothing was pushed; --then is not carried to continue`)
     return 3
@@ -314,6 +340,16 @@ async function briefCommand(argv: string[]): Promise<number> {
     else say('nothing was committed, so nothing was pushed')
   }
   return 0
+}
+
+// A brief's run that returned, by the brief's own rules (briefOutcome): what brief and a branch of
+// a brief are judged by.
+function briefVerdict(got: Launched) {
+  const p = readPrior(dataDir(), got.runId)
+  const stopped = !('refused' in p) && p.outcome?.what === 'stopped'
+  const how = got.end.how
+  const finish = got.end.how === 'returned' ? got.end.finish : undefined
+  return { p, stopped, outcome: briefOutcome(how, 'refused' in p ? 0 : p.failed, finish, stopped) }
 }
 
 async function continueCommand(argv: string[]): Promise<number> {
@@ -378,7 +414,7 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
   if ('refused' in plan) throw new Error(plan.refused)
   delete o.args
 
-  const says = [`continues run ${runId}, which ${p.how === 'returned' ? `returned${p.outcome ? ` ${String(p.outcome.what)}${p.outcome.stopPoint ? ` at ${String(p.outcome.stopPoint)}` : ''}` : ''}` : `ended ${p.how}`} after ${p.paid} paid attempt(s)`, ...plan.says]
+  const says = [`continues run ${runId}, which ${endedAs(p)}`, ...plan.says]
   if (plan.replay) says.push(`${p.results.size} call(s) of that run can be answered from it, up to the first call that differs`)
   if (!p.launch) says.push('that run kept no options (it was made before they were kept): --add-dir, --timeout-min and the like are as named here, or the defaults')
   if (!rest.includes('--cap')) says.push(`cap: ${left} paid attempt(s), what is left of that run's ${p.cap}`)
@@ -387,7 +423,220 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
   return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says, ...(retry ? { retry } : {}) })
 }
 
-async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<Launched> {
+// A run as the developer is told it ended.
+const endedAs = (p: Prior): string => {
+  const how = p.how === 'returned' ? `returned${p.outcome ? ` ${String(p.outcome.what)}${p.outcome.stopPoint ? ` at ${String(p.outcome.stopPoint)}` : ''}` : ''}` : `ended ${p.how}`
+  return `${how} after ${p.paid} paid attempt(s)`
+}
+
+// The last commit a run left, as its journal says at its end.
+const lastHead = (lines: Line[]): string | null => {
+  const to = lines.findLast((l) => l.type === 'files_added')?.to
+  return typeof to === 'string' ? to : null
+}
+
+// The last lines of a branch: both results, the command that compares the two trees, and the two
+// that remove what was made. The engine removes neither the worktree nor the branch.
+function branchLeft(first: { runId: string; runDir: string; lines: Line[] }, repo: string, dir: string, runId: string, runDir: string): string[] {
+  const out = ['']
+  for (const [whose, at] of [[`run ${first.runId}`, first.runDir], ['this branch', runDir]] as const) {
+    const file = path.join(at, 'result.json')
+    out.push(fs.existsSync(file) ? `result of ${whose}: ${file}` : `${whose} left no result.json`)
+  }
+  const journal = path.join(runDir, JOURNAL_FILE)
+  const [from, to] = [lastHead(first.lines), fs.existsSync(journal) ? lastHead(readJournal(fs.readFileSync(journal, 'utf8'))) : null]
+  if (from && to) out.push(`what the two trees differ in: git -C "${repo}" diff ${from} ${to}`)
+  out.push(
+    `the worktree is ${dir}, on branch ${branchName(runId)}. The engine removes neither; when you are done with them:`,
+    `  git -C "${repo}" worktree remove "${dir}"`,
+    `  git -C "${repo}" branch -D ${branchName(runId)}`,
+  )
+  return out
+}
+
+// `branch`: a finished run paid for again from one of its calls, with that call changed
+// (branch.ts). Without --go nothing is made or paid for: all of it reads only.
+async function branchCommand(argv: string[]): Promise<number> {
+  const b = parseBranch(argv)
+  const data = dataDir()
+  const p = readPrior(data, b.runId)
+  if ('refused' in p) throw new Error(p.refused)
+  const lines = readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8'))
+  const named = lines.find((l) => l.type === 'run_start')?.name
+  const name = typeof named === 'string' && named ? named : null
+  const script = `${name ? `"${name}", ` : ''}${path.basename(p.script)}`
+  // The first run's checkout, as git named it and as the run's folder spells it, and, when that run
+  // was itself a branch, the checkout its worktree is in: a seat sent to any of them is in the wrong
+  // tree. `sub`: the folder of it the run worked in.
+  const first = String(lines.find((l) => l.type === 'preflight_ok')?.repo)
+  const sub = path.relative(realOf(first), realOf(p.cwd))
+  const outer = /^(.*)[\\/]sandbox[\\/]engine[\\/]branches[\\/][^\\/]+$/.exec(first)?.[1]
+  const tops = [first, sub && !sub.startsWith('..') ? path.resolve(p.cwd, ...sub.split(path.sep).map(() => '..')) : p.cwd, ...(outer ? [outer] : [])]
+  const kit = kitName(path.resolve(p.script)) !== null
+  const unkept = p.args === undefined || !p.seatMap ? `run ${b.runId} kept no args or no seat map, so it cannot be started again` : null
+
+  if (b.at === null) {
+    say(`run ${b.runId} (${script}, ${endedAs(p)})`)
+    for (const line of listLines(lines, unkept ?? argsReason(p.args, tops, kit))) say(line)
+    say(`to branch at one: npm run engine -- branch ${b.runId} --at <n | label> --cap <n>, with --on, --model, --effort, --prompt or --args; without --go it only says what it would do`)
+    return 0
+  }
+
+  if (unkept) throw new Error(unkept)
+  const call = findCall(callsOf(lines), b.at)
+  if ('refused' in call) throw new Error(call.refused)
+  if (!fs.existsSync(p.script)) throw new Error(`the script does not exist: ${p.script}`)
+  const map = p.seatMap as SeatMap
+  const newArgs = b.args !== undefined
+  const args: unknown = b.args === undefined ? p.args : JSON.parse(fs.readFileSync(path.resolve(b.args), 'utf8'))
+  const replay = replayUpTo(lines, call.key)
+  // The free walk, which has to arrive at the call named before anything else is said of it.
+  const walked = async () => {
+    const w = await walk({ runId: b.runId, script: p.script, args, cwd: p.cwd, seatMap: map, replay })
+    const not = arrives(w, call, lines, newArgs)
+    if (not) throw new Error(not)
+    return { ...w, key: w.at?.key as string, asked: w.at?.prompt as string }
+  }
+  const kept = map.calls?.[call.key]?.prompt
+  if (b.showPrompt) {
+    const w = await walked()
+    say(kept ?? w.asked)
+    return 0
+  }
+
+  if (sub.startsWith('..') || path.isAbsolute(sub)) throw new Error(`the run's folder ${p.cwd} is not inside its checkout ${first}, so it cannot be found in a worktree`)
+  let repo: string
+  if (b.repo !== undefined) {
+    const top = git(path.resolve(b.repo), ['rev-parse', '--show-toplevel'])
+    if (!top.ok || !top.out) throw new Error(`--repo is not a git checkout: ${b.repo}`)
+    repo = path.resolve(top.out)
+  } else if (fs.existsSync(first)) repo = first
+  else throw new Error(`the first run's checkout is gone (${first}): name a checkout that holds the commit with --repo <dir>`)
+  const inWrong = [...tops, repo]
+  const wrongArgs = argsReason(args, inWrong, kit)
+  if (wrongArgs) throw new Error(wrongArgs)
+
+  // The commit: the journal's when it knows, the developer's word only when it does not.
+  const at = `call ${call.n}`
+  const found = commitAt(lines, call.key)
+  if ('never' in found) throw new Error(found.never)
+  const held = (sha: string): string => {
+    const full = commitIn(repo, sha)
+    if (!full) throw new Error(`${repo} holds no commit ${sha}: give a commit's sha, and with --repo <dir> a checkout that holds it`)
+    return full
+  }
+  let commit: string
+  let how: Branch['how']
+  if ('commit' in found) {
+    commit = held(found.commit)
+    how = 'journal'
+    if (b.fromCommit !== undefined && commitIn(repo, b.fromCommit) !== commit) throw new Error(`--from-commit ${b.fromCommit} is not where the journal says ${at} found the tree (${commit.slice(0, 12)}): leave it out`)
+  } else {
+    if (b.fromCommit === undefined) throw new Error(`the commit ${at} found is not known: ${found.unknown}. Name it with --from-commit <sha>`)
+    commit = held(b.fromCommit)
+    how = 'named'
+  }
+  const folder = sub.split(path.sep).join('/')
+  if (!folderIn(repo, commit, folder)) throw new Error(`the run worked in ${folder}/ of its checkout, and commit ${commit.slice(0, 12)} has no such folder`)
+
+  // The changed call: its seat and its prompt, which must differ from what ran.
+  const w = await walked()
+  const was = call.was as SeatRule
+  const rule = changedRule(was, b)
+  if (rule.seat === 'codex' && !rule.model) throw new Error(`${at} has no model on record: name one with --model`)
+  let written: string | undefined
+  if (b.prompt !== undefined) {
+    const read = promptOf(fs.readFileSync(path.resolve(b.prompt), 'utf8'))
+    if ('refused' in read) throw new Error(read.refused)
+    written = read.prompt
+  }
+  if (sameSeat(was, rule) && (written === undefined || samePrompt(written, kept ?? w.asked)) && (!newArgs || w.key === call.key)) {
+    throw new Error(`nothing is changed: ${at} would be paid for again as it ran (${seatName(was)}). Change it with --on, --model, --effort, --prompt or --args`)
+  }
+  if (namesCheckout(written ?? kept ?? w.asked, inWrong) !== null) throw new Error(`the prompt for ${at} names the first checkout, so its seat would work in the wrong tree: edit it with --prompt <file> (--show-prompt prints it)`)
+  const prompt = written ?? kept
+  const seatMap: SeatMap = { ...map, calls: { ...map.calls, [w.key]: { ...rule, ...(prompt === undefined ? {} : { prompt }) } } }
+
+  // The options the run before was started with, then the ones named here, which win. A folder its
+  // seats were given inside its own checkout is not carried: it is the wrong tree.
+  const runId = newRunId()
+  const place = placeReasons(repo, runId, data)
+  if (place.length) throw new Error(place.join('; '))
+  const dir = path.join(branchesDir(repo), runId)
+  const l = p.launch ?? {}
+  const carried: string[] = []
+  const left: string[] = []
+  for (const d of Array.isArray(l.addDirs) ? l.addDirs.map(String) : []) {
+    if (inWrong.some((t) => within(realOf(t), realOf(d)))) left.push(`not given to the seats, as it is inside the first checkout: --add-dir ${d}`)
+    else carried.push('--add-dir', d)
+  }
+  for (const [flag, v] of [['--timeout-min', l.timeoutMin], ['--at-once', l.atOnce], ['--permission-mode', l.permissionMode], ['--hold-max-min', l.holdMaxMin]] as const) {
+    if (typeof v === 'number' || typeof v === 'string') carried.push(flag, String(v))
+  }
+  if (l.lean === false) carried.push('--default-context')
+  const o = parseRun([p.script, '--cwd', path.join(dir, sub), '--cap', String(b.cap), ...carried, ...b.rest])
+
+  // The ask, with the seats as the launch will print them.
+  const launched = await launchOf(o, { args, seatMap })
+  const isBrief = isBriefScript(launched.script)
+  const limits = readLimits(limitsFile(data))
+  const shown = { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from: launched.from, readOnly: readOnlyBrief(args, isBrief), web: webBrief(args, isBrief), limits }
+  const changedLine = `  the changed call ${w.key.slice(0, 8)}: `
+  const now = describeSeats({ calls: { [w.key]: rule } }, shown).find((x) => x.startsWith(changedLine))?.slice(changedLine.length).replace(/; it never goes to a fallback$/, '') ?? seatName(rule)
+  const calls = callsOf(lines)
+  const byKey = new Map(calls.map((c) => [c.key, c]))
+  const listed = (key: string, label: string): AskCall => {
+    const c = byKey.get(key)
+    return { n: c?.n ?? null, label, seat: c?.was ? `${seatName(c.was)}${c.ended === 'failed' ? ' (it failed there, and stays failed)' : ''}` : `replayed there from run ${c?.from}` }
+  }
+  const asked = new Set(w.answered.map((c) => c.key))
+  const later = calls.slice(calls.findIndex((c) => c.key === call.key) + 1).map((c) => listed(c.key, c.label))
+  for (const line of limits.problems) say(line)
+  for (const line of askLines({
+    runId: b.runId, named: script, ended: endedAs(p), n: call.n as number, label: call.label,
+    free: w.answered.map((c) => listed(c.key, c.label)),
+    was: seatName(was), now,
+    prompt: written !== undefined
+      ? `prompt: the one in ${b.prompt} (${written.length} characters), sent in place of the script's; it is kept in the new run's seats.json and in its journal's first lines`
+      : kept !== undefined ? "prompt: the changed one that run sent, as it was; it is kept in the new run's seats.json and in its journal's first lines" : 'prompt: as it was',
+    later,
+    out: outAt(lines, call.key).map((c) => c.label),
+    unasked: [...replay.keys()].filter((k) => !asked.has(k)).map((k) => byKey.get(k)?.label ?? k),
+    scriptChanged: p.scriptHash !== null && hashOf(fs.readFileSync(p.script)) !== p.scriptHash,
+    args: b.args ?? null, cap: o.cap as number, under: branchesDir(repo), commit, how, sub: folder,
+    seats: describeSeats(seatMap, { ...shown, dispatched: launched.dispatched }),
+    claude: rulesOf(seatMap).some(([, r]) => r.seat === 'claude'),
+  })) say(line)
+  if (!b.go) {
+    say('nothing has been made or paid for. To start it: the same command with --go')
+    return 0
+  }
+
+  const made = makeWorktree({ top: repo, runId, commit, data })
+  const runDir = path.join(dir, sub, 'sandbox', 'engine', runId)
+  const ends = () => branchLeft({ runId: b.runId, runDir: p.runDir, lines }, repo, dir, runId, runDir)
+  if ('refused' in made) {
+    if (made.made) for (const line of ends()) say(line)
+    throw new Error(made.refused)
+  }
+  const seatOnly = ({ seat, model, effort }: SeatRule): SeatRule => ({ seat, ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
+  const branch: Branch = { n: call.n as number, label: call.label, key: w.key, commit, how, was: seatOnly(was), now: seatOnly(rule), prompt: written !== undefined }
+  say('')
+  let got: Launched
+  try {
+    got = await launch(o, { runId: b.runId, kept: { args, seatMap }, replay, branch, says: [`branches run ${b.runId} at ${at}, ${call.label}: ${w.answered.length} call(s) answered from its journal`, ...left] }, {}, { runId, name: `${name ?? path.basename(p.script)}, from ${call.label}` })
+  } finally {
+    // Said however the run went, a launch that threw included.
+    for (const line of ends()) say(line)
+  }
+  // Judged as the script's other commands judge it: a brief by the brief's rules, any other by its reader.
+  if (!isBriefScript(p.script) || got.end.how !== 'returned') return readerCode(got)
+  return briefVerdict(got).outcome.complete ? 0 : 3
+}
+
+// `own`: the run's id, when the command needed it before the launch (a branch names its worktree by
+// it), and the row's name in the inbox, when it is not the brief's.
+async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { runId?: string; name?: string } = {}): Promise<Launched> {
   const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = await launchOf(o, follows?.kept, built)
   const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
   const isBrief = isBriefScript(script)
@@ -395,7 +644,8 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   const web = webBrief(args, isBrief)
   // A brief names its row in the inbox.
   const named = script === BRIEF_SCRIPT && typeof a.name === 'string' && a.name.trim() ? a.name.trim() : null
-  const runId = newRunId()
+  const rowName = own.name ?? named
+  const runId = own.runId ?? newRunId()
   // Checked before anything is written to it or it is made, inside the run. The launch is kept
   // there once it passes.
   const runDir = path.resolve(o.runDir ?? path.join(cwd, 'sandbox', 'engine', runId))
@@ -436,7 +686,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built): Promise<
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({
-      runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say, ...(named ? { name: named } : {}),
+      runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say, ...(rowName ? { name: rowName } : {}), ...(follows?.branch ? { branch: follows.branch } : {}),
       maxAtOnce: o.atOnce,
       ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
       ...(o.wait ? { wait: true } : {}),
@@ -667,7 +917,7 @@ async function waitCommand(argv: string[]): Promise<number> {
 }
 
 // Importing this file (a test does) starts nothing: the commands are run only when it is the program.
-export { briefCommand, continueCommand }
+export { branchCommand, briefCommand, continueCommand }
 async function main(): Promise<void> {
   try {
     const [command, ...rest] = process.argv.slice(2)
@@ -675,6 +925,7 @@ async function main(): Promise<void> {
     else if (command === 'continue') process.exitCode = await continueCommand(rest)
     else if (command === 'wave') process.exitCode = await waveCommand(rest)
     else if (command === 'brief') process.exitCode = await briefCommand(rest)
+    else if (command === 'branch') process.exitCode = await branchCommand(rest)
     else if (command === 'seats') process.exitCode = await seatsCommand(rest)
     else if (command === 'clear') process.exitCode = await clearCommand(rest)
     else if (command === 'room') process.exitCode = await roomCommand(rest)

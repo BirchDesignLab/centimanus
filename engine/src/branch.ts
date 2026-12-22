@@ -15,6 +15,8 @@ import { rulesOf, runFolder } from './preflight.ts'
 import { run } from './runtime.ts'
 import type { RunEnd, SeatMap, SeatRule, Walked } from './runtime.ts'
 import type { Seat } from './seats/types.ts'
+import { claudeEffort, codexEffort } from './seats/effort.ts'
+import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
 import { catchStrays } from './strays.ts'
 
 // The first line of a call in a journal: reserved and paid for, or replayed from the run before.
@@ -270,4 +272,207 @@ export function makeWorktree(o: { top: string; runId: string; commit: string; da
   const dir = path.join(branchesDir(o.top), o.runId)
   const added = git(o.top, ['worktree', 'add', '--quiet', '-b', branchName(o.runId), dir, o.commit])
   return added.ok ? { dir } : { refused: `git worktree add failed: ${added.out}`, made: fs.existsSync(dir) }
+}
+
+// ---------- the command line ----------
+export const BRANCH_USAGE = 'usage: npm run engine -- branch <run id> [--at <n | label> [--show-prompt | --cap <n> [--on claude|codex] [--model <m>] [--effort <e>] [--prompt <file>] [--args <file>] [--from-commit <sha>] [--repo <dir>] [--go] [--timeout-min <n>] [--at-once <n>] [--permission-mode <mode>] [--hold-max-min <n>] [--wait]]]'
+
+export type BranchOptions = {
+  runId: string
+  at: string | null // null lists the calls
+  showPrompt: boolean
+  cap?: number // always there when a branch is asked for
+  on?: 'claude' | 'codex'
+  model?: string
+  effort?: string
+  prompt?: string // the file
+  args?: string // the file
+  fromCommit?: string
+  repo?: string
+  go: boolean
+  rest: string[] // run's own options, named here, passed to its parser
+}
+
+// run's and continue's options that a branch does not take, and why.
+const NOT_TAKEN: Record<string, string> = {
+  '--then': 'no go-ahead to push is given ahead: look at the branch first',
+  '--seats': "the first run's seat map is kept, and --on, --model and --effort change the one call",
+  '--cwd': 'a branch works in its own worktree, and --repo names the checkout to make it in',
+  '--answer': 'a branch answers no stop: continue the run, or the branch',
+  '--run-dir': 'the run folder is the usual one in the new worktree',
+  '--add-dir': "the first run's folders are carried, those inside its checkout left out",
+  '--fallback': "the changed call never falls back, and the first run's seat map is kept",
+  '--builds': "the first run's seat map is kept",
+}
+const WITH_VALUE = ['--at', '--cap', '--on', '--model', '--effort', '--prompt', '--args', '--from-commit', '--repo', '--timeout-min', '--at-once', '--permission-mode', '--hold-max-min']
+const OF_RUN = ['--timeout-min', '--at-once', '--permission-mode', '--hold-max-min']
+
+export function parseBranch(argv: string[]): BranchOptions {
+  const given = new Map<string, string>()
+  const rest: string[] = []
+  let runId: string | null = null
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string
+    if (Object.hasOwn(NOT_TAKEN, a)) throw new Error(`${a} is not taken: ${NOT_TAKEN[a]}`)
+    if (WITH_VALUE.includes(a)) {
+      const v = argv[++i]
+      if (v === undefined || !v.trim()) throw new Error(`${a} needs a value`)
+      if (given.has(a)) throw new Error(`${a} is given twice`)
+      given.set(a, v)
+      if (OF_RUN.includes(a)) rest.push(a, v)
+    } else if (a === '--go' || a === '--show-prompt') given.set(a, '')
+    else if (a === '--wait') {
+      given.set(a, '')
+      rest.push(a)
+    } else if (a.startsWith('--')) throw new Error(`unknown option ${a}; ${BRANCH_USAGE}`)
+    else if (runId === null) runId = a
+    else throw new Error(`unexpected argument ${a}`)
+  }
+  if (runId === null) throw new Error(BRANCH_USAGE)
+  const at = given.get('--at') ?? null
+  const showPrompt = given.has('--show-prompt')
+  const only = (allowed: string[], says: string): void => {
+    const other = [...given.keys()].find((k) => !allowed.includes(k))
+    if (other) throw new Error(`${other} ${says}`)
+  }
+  if (at === null) only([], 'needs --at <n | label>: without it the calls are only listed')
+  else if (showPrompt) only(['--at', '--show-prompt', '--args'], 'is not taken with --show-prompt, which only prints: it takes --at and --args')
+  else if (!given.has('--cap')) throw new Error("--cap <n> is needed: a branch's cap is its own, never taken from the run it follows")
+  const capped = given.get('--cap')
+  const cap = capped === undefined ? undefined : Number(capped)
+  if (cap !== undefined && (!Number.isInteger(cap) || cap < 1)) throw new Error(`--cap must be a whole number of 1 or more, not "${capped}"`)
+  const on = given.get('--on')
+  if (on !== undefined && on !== 'claude' && on !== 'codex') throw new Error(`--on must be claude or codex, not "${on}"`)
+  const v = (flag: string, key: 'model' | 'effort' | 'prompt' | 'args' | 'fromCommit' | 'repo') => (given.has(flag) ? { [key]: given.get(flag) as string } : {})
+  return {
+    runId, at, showPrompt, ...(cap === undefined ? {} : { cap }), ...(on ? { on } : {}),
+    ...v('--model', 'model'), ...v('--effort', 'effort'), ...v('--prompt', 'prompt'), ...v('--args', 'args'), ...v('--from-commit', 'fromCommit'), ...v('--repo', 'repo'),
+    go: given.has('--go'), rest,
+  }
+}
+
+// ---------- the changed call ----------
+const DEFAULTS = {
+  claude: { model: CLAUDE_BUILD.model as string, effort: CLAUDE_BRIEF_EFFORT },
+  codex: { model: CODEX_MODEL, effort: CODEX_EFFORT },
+}
+
+// The changed call's seat: what is not named stays as the call really ran, except that another
+// vendor without --model takes that vendor's brief default, and its effort too when the call had none.
+export function changedRule(was: SeatRule, o: Pick<BranchOptions, 'on' | 'model' | 'effort'>): SeatRule {
+  const seat = o.on ?? was.seat
+  const moved = o.on !== undefined && o.on !== was.seat ? DEFAULTS[o.on] : null
+  const model = o.model ?? (moved ? moved.model : was.model)
+  const effort = o.effort ?? was.effort ?? moved?.effort
+  return { seat, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+}
+
+// Whether two seats are sent the same: the effort as the vendor is given it (seats/effort.ts), so a
+// change the seat would never see is not paid for as one.
+export function sameSeat(a: SeatRule, b: SeatRule): boolean {
+  const sent = (r: SeatRule) => [r.seat, r.model, r.seat === 'claude' ? claudeEffort(r.model, r.effort) : codexEffort(r.effort)].join('\u0000')
+  return sent(a) === sent(b)
+}
+// Whether two prompts are the same words: an editor's line endings and last newline aside.
+export const samePrompt = (a: string, b: string): boolean => a.replace(/\r\n?/g, '\n').trimEnd() === b.replace(/\r\n?/g, '\n').trimEnd()
+
+// A prompt file's words, or why they cannot be sent. A byte order mark is not part of them.
+export function promptOf(text: string): { prompt: string } | { refused: string } {
+  const prompt = text.replace(/^\uFEFF/, '')
+  if (!prompt.trim()) return { refused: 'the --prompt file is empty' }
+  if (/[\u0000\uFFFD]/.test(prompt)) return { refused: 'the --prompt file is not UTF-8 text (Windows PowerShell 5 writes UTF-16 with ">"): save it as UTF-8' }
+  return { prompt }
+}
+
+// ---------- what is said ----------
+export const seatName = (r: SeatRule): string => `${r.seat}${r.model ? ` ${r.model}` : ''}${r.effort ? `/${r.effort}` : ''}`
+
+// The calls reserved before this one that had not ended when it was: what they were doing to the
+// tree as it began is not on record.
+export function outAt(lines: Line[], key: string): Call[] {
+  const cut = lines.findIndex((l) => firstOf(l, key))
+  const before = lines.slice(0, cut)
+  const out = new Set(before.filter((l) => l.type === 'agent_reserved').map((l) => l.key))
+  for (const l of before) if (l.type === 'agent_end') out.delete(l.key)
+  return callsOf(lines).filter((c) => out.has(c.key))
+}
+
+// A call the script gave no label is journaled under the engine's own, and no replay matches it.
+const unlabelled = (c: Call): boolean => c.n !== null && c.label === `agent-${c.n}`
+
+export const row = (n: number | null, label: string): string => `  ${n ?? '-'} ${label.padEnd(14)}`
+
+// One line for each call of a run. `refused`: why the run as a whole cannot be branched.
+export function listLines(lines: Line[], refused: string | null): string[] {
+  let past = false
+  const out = callsOf(lines).map((c) => {
+    const start = `${row(c.n, c.label)} ${c.was ? seatName(c.was) : ''}`
+    if (c.ended === 'replayed') return `${start}replayed from run ${c.from}: branch from that one`
+    let can: string
+    const commit = commitAt(lines, c.key)
+    if (refused) can = 'cannot be branched at'
+    else if (unlabelled(c)) can = 'cannot be branched at: it has no label'
+    else if (past) can = 'cannot be branched at: it comes after a call with no label'
+    else if ('commit' in commit) can = `can be branched at, from ${commit.commit.slice(0, 12)}`
+    else if ('never' in commit) can = `cannot be branched at: ${commit.never}`
+    else can = `commit not known (${commit.unknown}): branch with --from-commit <sha>`
+    past ||= unlabelled(c)
+    return `${start}  ${c.ended}  ${can}`
+  })
+  return refused ? [`no call of this run can be branched at: ${refused}`, ...out] : out
+}
+
+export type AskCall = { n: number | null; label: string; seat: string }
+export type Ask = {
+  runId: string
+  named: string // the run's name and script
+  ended: string
+  n: number // the changed call's number and label
+  label: string
+  free: AskCall[]
+  was: string
+  now: string
+  prompt: string
+  later: AskCall[]
+  out: string[] // labels of calls out as the changed one began
+  unasked: string[] // calls before it the script had not asked for by then
+  scriptChanged: boolean
+  args: string | null // the --args file
+  cap: number
+  under: string // the folder the worktree is made in
+  commit: string
+  how: 'journal' | 'named'
+  sub: string
+  seats: string[] // launch.ts describeSeats
+  claude: boolean // a seat of the run is Claude
+}
+
+// What a branch is asked with: what is free, what is changed and paid for, the cap and the tree.
+export function askLines(a: Ask): string[] {
+  const calls = (n: number) => `${n} call${n === 1 ? '' : 's'}`
+  const listed = (c: AskCall) => `${row(c.n, c.label)} ${c.seat}`
+  const under = ' '.repeat(19)
+  const where = a.how === 'journal' ? `where call ${a.n} found it (from the journal)` : `named with --from-commit: the journal does not say what call ${a.n} found`
+  return [
+    `branches run ${a.runId} (${a.named}, ${a.ended}) at call ${a.n}, ${a.label}`,
+    `answered from its journal, free: ${calls(a.free.length)}`,
+    ...a.free.map(listed),
+    'changed, and paid for:',
+    `${row(a.n, a.label)} was ${a.was}`,
+    `${under}now ${a.now}`,
+    `${under}${a.prompt}`,
+    ...(a.args ? [`args: the ones in ${a.args}, for that call and what follows`] : []),
+    `paid for after it: every call the script then makes. That run made ${a.later.length} more; this one may make another number.`,
+    ...a.later.map(listed),
+    ...a.out.map((l) => `${l} was out at the same time: what it was doing to the tree is not recorded`),
+    ...a.unasked.map((l) => `${l} came before it, but the script had not asked for it by then: it is paid for again`),
+    ...(a.scriptChanged ? ['the script has changed since that run: it may act differently after the branch point'] : []),
+    `cap: ${a.cap} paid attempts, new for this run`,
+    `tree: a new worktree under ${a.under}${path.sep}, on a new branch ${branchName('<run id>')},`,
+    `      from ${a.commit.slice(0, 12)}, ${where}`,
+    ...(a.sub ? [`      it works in its ${a.sub} folder, as that run did`] : []),
+    '      not in it: files git ignores (installed packages, builds, work folders)',
+    ...a.seats,
+    ...(a.claude ? ['Claude may be pinged once for its window (a paid Haiku call, outside the cap) if its figures are old'] : []),
+  ]
 }

@@ -7,17 +7,21 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { argsReason, arrives, callsOf, commitAt, commitIn, findCall, folderIn, makeWorktree, namesCheckout, replayUpTo, walk } from '../src/branch.ts'
+import { argsReason, arrives, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, makeWorktree, namesCheckout, outAt, parseBranch, promptOf, replayUpTo, sameSeat, walk } from '../src/branch.ts'
 import type { Call } from '../src/branch.ts'
+import { readPrior } from '../src/continue.ts'
 import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
+import { branchCommand, briefCommand, continueCommand, seams } from '../src/main.ts'
+import { realOf } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { RunEnd, RunSpec } from '../src/runtime.ts'
 import { BRIEF_SCRIPT } from '../src/seatcommit.ts'
+import { CODEX_MODEL } from '../src/seats/tiers.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
-import { fixture, guard, repo, sh, tmp } from './helpers.ts'
+import { fixture, guard, limits, repo, sh, signedIn, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 
 type Reply = (req: SeatRequest, nth: number) => FakeReply
@@ -249,7 +253,8 @@ test('args are refused for any string or key that names the first checkout, or a
 // A checkout with one commit that ignores sandbox/, and nothing else in it.
 function bare(): { dir: string; head: string; data: string } {
   // The engine's git reads this machine's settings: line endings are pinned in the repo itself.
-  const dir = tmp('engine-repo-')
+  // The long form of the folder, as git names it: a temp folder may be spelled short (8.3).
+  const dir = realOf(tmp('engine-repo-'))
   sh(dir, 'init', '-q', '-b', 'main', '.')
   sh(dir, 'config', 'core.autocrlf', 'false')
   fs.writeFileSync(path.join(dir, '.gitignore'), 'sandbox/\n')
@@ -297,4 +302,376 @@ test('a commit is taken only from a checkout that holds it, and a folder only if
   assert.equal(commitIn(r.dir, 'f'.repeat(40)), null)
   assert.equal(commitIn(r.dir, '--all'), null)
   assert.deepEqual([folderIn(r.dir, r.head, ''), folderIn(r.dir, r.head, 'web'), folderIn(r.dir, r.head, 'web/a.txt'), folderIn(r.dir, r.head, 'docs')], [true, true, false, false])
+})
+
+// ---------- the command, through the seams a test puts in place of the machine ----------
+const TEXT = '# Fix the parser\n\nIt drops the last token.\n'
+const writes = (file: string, output = 'done\nLEFT: nothing'): Reply => (req) => ({ output, write: { file: path.join(req.cwd, file), text: `${file}\n` } })
+
+type World = { r: ReturnType<typeof bare>; said: string[]; errs: string[]; claude: FakeSeat; codex: FakeSeat; pings: () => number; text: () => string; quiet: () => void }
+// Fake seats for one checkout and one data folder. `claude` and `codex` answer as told.
+function world(claude: Reply = writes('built.txt'), codex: Reply = writes('built.txt'), brief = TEXT): World {
+  const r = bare()
+  const said: string[] = []
+  const errs: string[] = []
+  let pings = 0
+  const w: World = {
+    r, said, errs, claude: fakeSeat('claude', claude), codex: fakeSeat('codex', codex), pings: () => pings,
+    text: () => said.join('\n'), quiet: () => { said.length = 0; errs.length = 0 },
+  }
+  process.env.CENTIMANUS_DATA = r.data
+  Object.assign(seams, {
+    seats: { claude: w.claude, codex: w.codex }, cli: (seat: string) => `/bin/${seat}`, signIn: signedIn,
+    codexLimits: () => limits(Date.now(), 10, 10), say: (l: string) => said.push(l), err: (l: string) => errs.push(l),
+    ping: async () => { pings += 1; return { ok: true, limits: null, ms: 1, costUsd: null } },
+    io: { readFile: () => brief, readStdin: () => brief },
+  })
+  return w
+}
+const ran = (w: World): { id: string; dir: string } => {
+  const all = w.text()
+  return { id: [...all.matchAll(/^run (en_\w+)$/gm)].at(-1)?.[1] as string, dir: [...all.matchAll(/^run folder: (.*)$/gm)].at(-1)?.[1] as string }
+}
+const journalOf = (dir: string): Line[] => readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
+// A writable brief on Codex: one call, committed by the engine. The run a branch is taken from.
+async function briefRun(w: World, ...more: string[]): Promise<{ id: string; dir: string }> {
+  assert.equal(await briefCommand(['b.md', '--repo', w.r.dir, '--cap', '3', '--on', 'codex', ...more]), 0, `${w.text()}\n${w.errs.join('\n')}`)
+  const got = ran(w)
+  w.quiet()
+  return got
+}
+const worktrees = (dir: string): string[] => sh(dir, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree '))
+const branches = (dir: string): string => sh(dir, 'branch', '--list', 'centimanus/*', '--format=%(refname:short)')
+const runsOf = (data: string): string[] => fs.readdirSync(path.join(data, 'engine-runs')).sort()
+const paid = (w: World): number => w.claude.calls.length + w.codex.calls.length
+const file = (text: string, name = 'f'): string => {
+  const at = path.join(tmp('engine-file-'), name)
+  fs.writeFileSync(at, text)
+  return at
+}
+const why = (w: World): string => `${w.text()}\n${w.errs.join('\n')}`
+
+// ---------- rule 7: the ask pays for nothing and makes nothing without --go ----------
+test('without --go the ask says what is free, what is paid and where it would work, and makes and pays for nothing', async () => {
+  const w = world()
+  const f = await briefRun(w)
+  const before = { calls: paid(w), trees: worktrees(w.r.dir), runs: runsOf(w.r.data), state: state(w.r.dir) }
+  assert.equal(await branchCommand([f.id, '--at', '1', '--on', 'claude', '--model', 'opus', '--cap', '2']), 0, why(w))
+  const text = w.text()
+  for (const fact of [
+    new RegExp(`^branches run ${f.id} \\("Fix the parser", brief\\.js, returned complete after 1 paid attempt\\(s\\)\\) at call 1, implementer$`, 'm'),
+    /^answered from its journal, free: 0 calls$/m,
+    /^changed, and paid for:$/m,
+    /^ {2}1 implementer +was codex gpt-6\.3-astra\/high$/m,
+    /^ +now claude opus\/high, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context$/m,
+    /^ +prompt: as it was$/m,
+    /^paid for after it: every call the script then makes\. That run made 0 more; this one may make another number\.$/m,
+    /^cap: 2 paid attempts, new for this run$/m,
+    /^tree: a new worktree under .*branches.*, on a new branch centimanus\/<run id>,$/m,
+    new RegExp(`from ${w.r.head.slice(0, 12)}, where call 1 found it \\(from the journal\\)`),
+    /not in it: files git ignores/,
+    /^limits in force: /m,
+    /the changed call \w{8}: claude opus\/high, .*it never goes to a fallback/,
+    /^Claude may be pinged once for its window \(a paid Haiku call, outside the cap\) if its figures are old$/m,
+    /^nothing has been made or paid for\. To start it: the same command with --go$/m,
+  ]) assert.match(text, fact)
+  assert.deepEqual({ calls: paid(w), trees: worktrees(w.r.dir), runs: runsOf(w.r.data), state: state(w.r.dir) }, before)
+  assert.equal(branches(w.r.dir), '')
+  assert.equal(fs.existsSync(path.join(w.r.dir, 'sandbox', 'engine', 'branches')), false)
+  assert.equal(w.pings(), 0)
+})
+
+// ---------- rules 11 and 12: its own worktree, and a record that says what it is ----------
+test('with --go a writable branch commits on its own branch in its own worktree, and its record says what it changed', async () => {
+  const w = world(writes('other.txt'))
+  const f = await briefRun(w)
+  const was = state(w.r.dir)
+  assert.equal(await branchCommand([f.id, '--at', 'implementer', '--on', 'claude', '--cap', '2', '--go']), 0, why(w))
+  const b = ran(w)
+  const place = path.join(w.r.dir, 'sandbox', 'engine', 'branches', b.id)
+  assert.equal(b.dir, path.join(place, 'sandbox', 'engine', b.id))
+  assert.equal(w.claude.calls.length, 1)
+  assert.deepEqual([w.claude.calls[0]?.cwd, w.claude.calls[0]?.model, w.claude.calls[0]?.effort], [place, 'sonnet', 'high'])
+  assert.deepEqual(state(w.r.dir), was, 'the first checkout is as it was')
+  assert.equal(sh(place, 'branch', '--show-current'), `centimanus/${b.id}`)
+  assert.equal(sh(place, 'rev-parse', 'HEAD~1'), w.r.head, 'it started where the call found the tree')
+  assert.equal(sh(place, 'show', '--name-only', '--format=', 'HEAD'), 'other.txt')
+  const start = journalOf(b.dir)[0] as Line
+  assert.equal(start.follows, f.id)
+  const key = journalOf(f.dir).find((l) => l.type === 'agent_reserved')?.key
+  assert.deepEqual(start.branch, { n: 1, label: 'implementer', key, commit: w.r.head, how: 'journal', was: { seat: 'codex', model: CODEX_MODEL, effort: 'high' }, now: { seat: 'claude', model: 'sonnet', effort: 'high' }, prompt: false })
+  assert.equal(start.name, 'Fix the parser, from implementer')
+  assert.ok(journalOf(b.dir).some((l) => l.type === 'log' && String(l.message).startsWith(`branched at "implementer", call 1 of run ${f.id}`)))
+  const read = readPrior(w.r.data, b.id)
+  assert.ok(!('refused' in read) && read.how === 'returned' && read.paid === 1, JSON.stringify(read))
+  const text = w.text()
+  assert.ok(text.includes(path.join(f.dir, 'result.json')) && text.includes(path.join(b.dir, 'result.json')), text)
+  const [mine, theirs] = [sh(place, 'rev-parse', 'HEAD'), sh(w.r.dir, 'rev-parse', 'HEAD')]
+  assert.ok(text.includes(`git -C "${w.r.dir}" diff ${theirs} ${mine}`), text)
+  assert.ok(text.includes(`git -C "${w.r.dir}" worktree remove "${place}"`), text)
+  assert.ok(text.includes(`git -C "${w.r.dir}" branch -D centimanus/${b.id}`), text)
+})
+
+test('a branch of a run started below the top works in the same folder of its worktree', async () => {
+  const w = world(writes('other.txt'))
+  assert.equal(await briefCommand(['b.md', '--repo', path.join(w.r.dir, 'web'), '--cap', '3', '--on', 'codex']), 0, why(w))
+  const f = ran(w)
+  w.quiet()
+  assert.equal(await branchCommand([f.id, '--at', '1', '--on', 'claude', '--cap', '2', '--go']), 0, why(w))
+  assert.equal(w.claude.calls[0]?.cwd, path.join(w.r.dir, 'sandbox', 'engine', 'branches', ran(w).id, 'web'))
+})
+
+test('a branch of a brief is judged by the brief\'s rules, and one that stops can be gone on from in its worktree', async () => {
+  const w = world(writes('other.txt', 'Which way?\nSTOP: which way?'))
+  const f = await briefRun(w)
+  assert.equal(await branchCommand([f.id, '--at', '1', '--on', 'claude', '--cap', '2', '--go']), 3, why(w))
+  const b = ran(w)
+  assert.match(w.text(), new RegExp(`git -C .* worktree remove .*${b.id}`))
+  w.quiet()
+  assert.equal(await continueCommand([b.id, '--answer', 'left']), 0, why(w))
+  // The changed call is replayed; the call after it keeps the first run's seat, in the branch's worktree.
+  assert.deepEqual([w.claude.calls.length, w.codex.calls.length], [1, 2])
+  assert.equal(w.codex.calls[1]?.cwd, w.claude.calls[0]?.cwd)
+})
+
+test('a branch whose changed call failed, then continued, sends it to the new seat again', async () => {
+  let n = 0
+  const w = world((req, nth) => (++n === 1 ? { fail: 'the seat fell over' } : writes('other.txt')(req, nth)))
+  const f = await briefRun(w)
+  assert.equal(await branchCommand([f.id, '--at', '1', '--on', 'claude', '--cap', '2', '--go']), 3, why(w))
+  const b = ran(w)
+  w.quiet()
+  assert.equal(await continueCommand([b.id]), 0, why(w))
+  assert.deepEqual([w.claude.calls.length, w.codex.calls.length], [2, 1])
+})
+
+// ---------- the list and the prompt ----------
+test('without --at the calls are listed with their seats, ends and commits, for free', async () => {
+  const w = world()
+  const f = await briefRun(w)
+  assert.equal(await branchCommand([f.id]), 0, why(w))
+  assert.match(w.text(), new RegExp(`^run ${f.id} \\("Fix the parser", brief\\.js, returned complete after 1 paid attempt\\(s\\)\\)$`, 'm'))
+  assert.match(w.text(), new RegExp(`^ {2}1 implementer +codex gpt-6\\.3-astra/high +ok +can be branched at, from ${w.r.head.slice(0, 12)}$`, 'm'))
+  assert.equal(paid(w), 1)
+  assert.equal(branches(w.r.dir), '')
+})
+
+test('--show-prompt prints the script\'s prompt and no more; an edited one is sent for that call, under the script\'s key', async () => {
+  const w = world(writes('other.txt'))
+  const f = await briefRun(w)
+  assert.equal(await branchCommand([f.id, '--at', '1', '--show-prompt']), 0, why(w))
+  assert.equal(w.said.length, 1)
+  const shown = w.said[0] as string
+  assert.ok(shown.startsWith(TEXT.trimEnd()) && !shown.includes('Engine note'), shown)
+  // The same words, saved again by an editor, are no change.
+  await assert.rejects(branchCommand([f.id, '--at', '1', '--cap', '2', '--prompt', file(`\uFEFF${shown.replace(/\n/g, '\r\n')}\r\n`), '--go']), /nothing is changed/)
+  const edited = file('Fix the parser, and add a test.\n')
+  w.quiet()
+  assert.equal(await branchCommand([f.id, '--at', '1', '--cap', '2', '--prompt', edited, '--go']), 0, why(w))
+  assert.match(w.text(), /prompt: the one in .*, sent in place of the script's; it is kept in the new run's seats\.json and in its journal's first lines/)
+  assert.equal(w.codex.calls.length, 2, 'the seat stays as it ran')
+  assert.match(w.codex.calls[1]?.prompt ?? '', /^Fix the parser, and add a test\.\n/)
+  const b = ran(w)
+  const lines = journalOf(b.dir)
+  assert.equal(lines.find((l) => l.type === 'agent_reserved')?.key, journalOf(f.dir).find((l) => l.type === 'agent_reserved')?.key)
+  assert.equal((lines[0]?.branch as { prompt: boolean }).prompt, true)
+})
+
+// ---------- the changed seat ----------
+test('what is not named stays as the call ran; another vendor without a model takes its brief default', () => {
+  const was = { seat: 'codex', model: 'gpt-x', effort: 'low' }
+  assert.deepEqual(changedRule(was, {}), was)
+  assert.deepEqual(changedRule(was, { model: 'gpt-y' }), { seat: 'codex', model: 'gpt-y', effort: 'low' })
+  assert.deepEqual(changedRule(was, { on: 'claude' }), { seat: 'claude', model: 'sonnet', effort: 'low' })
+  assert.deepEqual(changedRule(was, { on: 'claude', model: 'opus', effort: 'max' }), { seat: 'claude', model: 'opus', effort: 'max' })
+  assert.deepEqual(changedRule({ seat: 'claude', model: 'haiku' }, { on: 'codex' }), { seat: 'codex', model: CODEX_MODEL, effort: 'high' })
+  assert.deepEqual(changedRule({ seat: 'claude' }, { on: 'claude' }), { seat: 'claude' }, 'naming the same vendor adds nothing')
+  // What the seat is never sent is no change.
+  assert.equal(sameSeat({ seat: 'claude', model: 'haiku' }, { seat: 'claude', model: 'haiku', effort: 'high' }), true)
+  assert.equal(sameSeat({ seat: 'codex', model: 'm', effort: 'max' }, { seat: 'codex', model: 'm', effort: 'xhigh' }), true)
+  assert.equal(sameSeat({ seat: 'claude', model: 'opus' }, { seat: 'claude', model: 'opus', effort: 'high' }), false)
+})
+
+test('a prompt file that is empty, or not UTF-8, is not sent', () => {
+  assert.deepEqual(promptOf('\uFEFFdo it\n'), { prompt: 'do it\n' })
+  assert.match((promptOf(' \n') as { refused: string }).refused, /empty/)
+  assert.match((promptOf(Buffer.from('\uFEFFdo it', 'utf16le').toString('utf8')) as { refused: string }).refused, /not UTF-8/)
+})
+
+test('the calls out as a call began are the ones reserved before it and not yet ended', () => {
+  const at = (key: string): [string, Record<string, unknown>] => ['agent_reserved', { key, label: key.toLowerCase() }]
+  const end = (key: string): [string, Record<string, unknown>] => ['agent_end', { key, ok: true }]
+  const lines = journal(at('A'), at('B'), end('A'), at('C'), end('B'), end('C'))
+  assert.deepEqual(outAt(lines, 'C').map((c) => c.label), ['b'])
+  assert.deepEqual(outAt(lines, 'A'), [])
+})
+
+// ---------- the command line ----------
+test('refused on the command line: what a branch does not take, a missing cap, and options that ask nothing', async () => {
+  for (const flag of ['--then', '--seats', '--cwd', '--answer', '--run-dir', '--add-dir', '--fallback', '--builds']) {
+    assert.throws(() => parseBranch(['en_x', '--at', '1', '--cap', '1', flag, 'v']), new RegExp(`^Error: ${flag} is not taken: `), flag)
+  }
+  assert.throws(() => parseBranch(['en_x', '--at', '1']), /--cap <n> is needed/)
+  assert.throws(() => parseBranch(['en_x', '--at', '1', '--cap', '0']), /--cap must be a whole number/)
+  assert.throws(() => parseBranch(['en_x', '--on', 'claude']), /--on needs --at/)
+  assert.throws(() => parseBranch(['en_x', '--go']), /--go needs --at/)
+  assert.throws(() => parseBranch(['en_x', '--at', '1', '--show-prompt', '--go']), /--go is not taken with --show-prompt/)
+  assert.throws(() => parseBranch(['en_x', '--at', '1', '--cap', '1', '--on', 'gemini']), /--on must be claude or codex/)
+  assert.throws(() => parseBranch(['en_x', '--at', '1', '--cap', '1', '--again']), /unknown option --again/)
+  assert.throws(() => parseBranch([]), /usage:/)
+  assert.deepEqual(parseBranch(['en_x', '--at', '1', '--cap', '2', '--wait', '--timeout-min', '5', '--go']).rest, ['--wait', '--timeout-min', '5'])
+  await assert.rejects(branchCommand(['en_nothing']), /no run en_nothing is registered/)
+})
+
+// Nothing was made or paid for: no seat call, no worktree, no branch, no new registration.
+const untouched = (w: World) => {
+  const before = { calls: paid(w), trees: worktrees(w.r.dir), runs: runsOf(w.r.data), branches: branches(w.r.dir) }
+  return () => assert.deepEqual({ calls: paid(w), trees: worktrees(w.r.dir), runs: runsOf(w.r.data), branches: branches(w.r.dir) }, before)
+}
+const refused = async (w: World, argv: string[], says: RegExp) => {
+  const same = untouched(w)
+  await assert.rejects(branchCommand(argv), says)
+  same()
+}
+// The first run's journal, rewritten line by line: what a run of an older engine, or one whose seat
+// left work behind, would have written.
+const rewrite = (dir: string, change: (l: Line) => Line) => fs.writeFileSync(path.join(dir, JOURNAL_FILE), journalOf(dir).map((l) => `${JSON.stringify(change(l))}\n`).join(''))
+
+test('refused with nothing made: a change that equals what ran, and args or a prompt that name the first checkout', async () => {
+  const w = world()
+  const f = await briefRun(w)
+  const go = [f.id, '--at', '1', '--cap', '2', '--go']
+  await refused(w, go, /nothing is changed: call 1 would be paid for again as it ran \(codex gpt-6\.3-astra\/high\)/)
+  await refused(w, [...go, '--on', 'codex', '--model', CODEX_MODEL, '--effort', 'high'], /nothing is changed/)
+  const args = JSON.parse(fs.readFileSync(path.join(f.dir, 'args.json'), 'utf8')) as Record<string, unknown>
+  await refused(w, [...go, '--args', file(JSON.stringify(args))], /nothing is changed/)
+  await refused(w, [...go, '--args', file(JSON.stringify({ ...args, brief: `Read ${w.r.dir}/web/a.txt` }))], /the args name the first checkout/)
+  await refused(w, [...go, '--on', 'claude', '--prompt', file(`Fix ${w.r.dir.replace(/\\/g, '/')}/web/a.txt`)], /the prompt for call 1 names the first checkout.*--prompt/)
+})
+
+test('refused: a run whose kept args name its checkout, at any call, and one that kept no args', async () => {
+  const w = world(writes('built.txt'), writes('built.txt'))
+  const text = `# Fix it\n\nThe file is in ${w.r.dir}.\n`
+  seams.io = { readFile: () => text, readStdin: () => text }
+  const f = await briefRun(w)
+  await refused(w, [f.id, '--at', '1', '--on', 'claude', '--cap', '2', '--go'], /the args name the first checkout/)
+  assert.equal(await branchCommand([f.id]), 0)
+  assert.match(w.text(), /^no call of this run can be branched at: the args name the first checkout/m)
+  assert.match(w.text(), /^ {2}1 implementer .* cannot be branched at$/m)
+  fs.rmSync(path.join(f.dir, 'args.json'))
+  await refused(w, [f.id, '--at', '1', '--on', 'claude', '--cap', '2', '--go'], /kept no args or no seat map/)
+})
+
+test('refused: a kit script\'s run, with why and that it is slice 2', async () => {
+  const w = world()
+  // A kit is known by its manifest beside the script (kit.ts, kitName); its args name the checkout.
+  const kit = realOf(tmp('engine-kit-'))
+  const script = path.join(kit, 'sdd-task.js')
+  fs.writeFileSync(script, "export const meta = {\n  name: 'sdd-task',\n}\nreturn await agent('one', { label: 'implementer' })\n")
+  fs.writeFileSync(path.join(kit, 'sdd-kit.json'), JSON.stringify({ scriptPaths: { 'sdd-task': script } }))
+  const id = `en_b${++made}`
+  const dir = path.join(w.r.dir, 'sandbox', 'engine', id)
+  await run({ runId: id, script, args: { repoDir: w.r.dir, branch: 'main' }, argsFile: null, seats: { claude: w.claude }, seatMap: {}, cap: 1, runDir: dir, cwd: w.r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, keep: true, guard: guard(w.r.data) })
+  await refused(w, [id, '--at', '1', '--on', 'codex', '--cap', '2', '--go'], /This is one of the kit's scripts.*slice 2/s)
+})
+
+test('the commit: never on work that was not committed; the journal\'s over --from-commit; the developer\'s only where it does not know', async () => {
+  const w = world(writes('other.txt'))
+  const f = await briefRun(w)
+  const go = [f.id, '--at', '1', '--on', 'claude', '--cap', '2', '--go']
+  const later = sh(w.r.dir, 'rev-parse', 'HEAD')
+  await refused(w, [...go, '--from-commit', later], /is not where the journal says call 1 found the tree/)
+  rewrite(f.dir, (l) => (l.type === 'agent_reserved' ? { ...l, tree: { head: w.r.head, changed: 2 } } : l))
+  await refused(w, [...go, '--from-commit', w.r.head], /began on work that was never committed/)
+  // A run made before trees were kept, after another: not known.
+  rewrite(f.dir, (l) => {
+    const { tree: _, ...rest } = l
+    return l.type === 'run_start' ? { ...rest, follows: 'en_older' } : rest
+  })
+  await refused(w, go, /the commit call 1 found is not known: .*follows run en_older.*--from-commit <sha>/)
+  await refused(w, [...go, '--from-commit', 'f'.repeat(40)], /holds no commit f{40}/)
+  assert.equal(await branchCommand([...go, '--from-commit', later.slice(0, 10)]), 0, why(w))
+  assert.match(w.text(), new RegExp(`from ${later.slice(0, 12)}, named with --from-commit: the journal does not say what call 1 found`))
+  assert.deepEqual([(journalOf(ran(w).dir)[0]?.branch as { how: string; commit: string }).how, (journalOf(ran(w).dir)[0]?.branch as { commit: string }).commit], ['named', later])
+})
+
+test('a run whose checkout is gone is branched with --repo, in a checkout that holds the commit', async () => {
+  const w = world(writes('other.txt'))
+  const lane = path.join(realOf(tmp('engine-lane-')), 'lane')
+  sh(w.r.dir, 'worktree', 'add', '-q', '-b', 'lane', lane)
+  assert.equal(await briefCommand(['b.md', '--repo', lane, '--cap', '3', '--on', 'codex']), 0, why(w))
+  const f = ran(w)
+  w.quiet()
+  sh(w.r.dir, 'worktree', 'remove', '--force', lane)
+  const go = [f.id, '--at', '1', '--on', 'claude', '--cap', '2', '--go']
+  await refused(w, go, /the first run's checkout is gone .*--repo <dir>/)
+  assert.equal(await branchCommand([...go, '--repo', w.r.dir]), 0, why(w))
+  assert.equal(w.claude.calls[0]?.cwd, path.join(w.r.dir, 'sandbox', 'engine', 'branches', ran(w).id))
+})
+
+test('refused with nothing made: a place for the worktree that leads outside the checkout through a junction', async () => {
+  const w = world()
+  const f = await briefRun(w)
+  const other = path.join(realOf(tmp('engine-other-')), 'other')
+  sh(w.r.dir, 'worktree', 'add', '-q', '--detach', other)
+  const outside = tmp('engine-outside-')
+  fs.symlinkSync(outside, path.join(other, 'sandbox'), 'junction')
+  await refused(w, [f.id, '--at', '1', '--on', 'claude', '--cap', '2', '--repo', other, '--go'], /leads outside the worked repo through a link or junction/)
+  assert.deepEqual(fs.readdirSync(outside), [])
+})
+
+// ---------- calls before and after ----------
+test('a branch in the middle: the calls before are free and listed, the ones after are listed as paid again', async () => {
+  // No seat writes: this script commits nothing, and a call begun on uncommitted work is not branched at.
+  const w = world(() => ({ output: 'ok' }), () => ({ output: 'ok' }))
+  const f = await first(w.r as unknown as Repo, ['a', 'b', 'c'])
+  assert.equal(await branchCommand([f.id]), 0, why(w))
+  assert.match(w.text(), /^ {2}4 agent-4 .* cannot be branched at: it has no label$/m)
+  w.quiet()
+  assert.equal(await branchCommand([f.id, '--at', 'b', '--on', 'codex', '--cap', '3', '--go']), 0, why(w))
+  const text = w.text()
+  assert.match(text, /^answered from its journal, free: 1 call\n {2}1 a +claude opus\/high\nchanged, and paid for:\n {2}2 b +was claude opus\/high\n +now codex gpt-6\.3-astra\/high, sandbox workspace-write/m)
+  assert.match(text, /That run made 2 more; this one may make another number\.\n {2}3 c +claude opus\/high\n {2}4 agent-4 /)
+  assert.deepEqual([w.codex.calls.map((c) => c.label), w.claude.calls.map((c) => c.label)], [['b'], ['c', 'agent-3']])
+  // A branch of the branch keeps the first change and adds its own.
+  const b = ran(w)
+  w.quiet()
+  assert.equal(await branchCommand([b.id, '--at', 'c', '--effort', 'low', '--cap', '3', '--go']), 0, why(w))
+  const map = JSON.parse(fs.readFileSync(path.join(ran(w).dir, 'seats.json'), 'utf8')) as { calls: Record<string, unknown> }
+  assert.deepEqual(Object.keys(map.calls), [said('b'), said('c')])
+  assert.deepEqual([w.codex.calls.length, w.claude.calls.at(-2)?.effort], [1, 'low'])
+})
+
+test('a run that answered a stop is branched at the call it paid for, with other args for that call', async () => {
+  const w = world(() => ({ output: 'x' }), (req, nth) => ({ ...writes(`n${nth}.txt`, nth === 1 ? 'Which?\nSTOP: which?' : 'done\nLEFT: nothing')(req, nth) }))
+  const f = await briefRun(w).catch(() => null)
+  assert.equal(f, null, 'the brief stops to ask')
+  const stopped = ran(w)
+  w.quiet()
+  assert.equal(await continueCommand([stopped.id, '--answer', 'the left one']), 0, why(w))
+  const second = ran(w)
+  w.quiet()
+  const args = JSON.parse(fs.readFileSync(path.join(second.dir, 'args.json'), 'utf8')) as Record<string, unknown>
+  const other = file(JSON.stringify({ ...args, answers: [{ at: 'STOP', text: 'the right one' }] }))
+  await refused(w, [second.id, '--at', 'reader', '--cap', '2'], /no call "reader" in that run/)
+  assert.equal(await branchCommand([second.id, '--at', '1', '--args', other, '--cap', '2', '--go']), 0, why(w))
+  assert.match(w.text(), /^args: the ones in /m)
+  assert.equal(w.codex.calls.length, 3)
+  assert.match(w.codex.calls[2]?.prompt ?? '', /the right one/)
+  await assert.rejects(branchCommand([second.id, '--at', 'implementer', '--on', 'claude', '--cap', '2']), /2 calls are labelled "implementer".*\(replayed, 1\)/)
+})
+
+test('a launch that preflight stops leaves the worktree and the branch, and the last lines say where and how to remove them', async () => {
+  const w = world(writes('other.txt'))
+  const f = await briefRun(w)
+  seams.codexLimits = () => limits(Date.now(), 99, 99)
+  assert.equal(await branchCommand([f.id, '--at', '1', '--effort', 'low', '--cap', '2', '--go']), 1, why(w))
+  const id = ran(w).id
+  assert.match(w.errs.join('\n'), /stopped at precondition[\s\S]*the call this run changes is on Codex/)
+  assert.equal(paid(w), 1, 'only the first run paid')
+  assert.equal(branches(w.r.dir), `centimanus/${id}`)
+  assert.equal(worktrees(w.r.dir).length, 2)
+  assert.match(w.text(), /this branch left no result\.json/)
+  assert.match(w.text(), new RegExp(`git -C .* worktree remove .*${id}`))
+  assert.match(w.text(), new RegExp(`git -C .* branch -D centimanus/${id}`))
 })
