@@ -2,22 +2,23 @@
 // and data folder set by the test. Nothing here reaches the machine's own.
 
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
-import { after, test } from 'node:test'
+import { test } from 'node:test'
 import { open } from '../../records/src/db.ts'
-import { mk, tmp } from '../../records/test/helpers.ts'
+import { mk } from '../../records/test/helpers.ts'
 import { called, handsDir, readHand, readHands } from '../src/hands.ts'
 import { parseEvent, readRows } from '../src/log.ts'
 import type { Event } from '../src/log.ts'
 import { INSTRUCTIONS, serve } from '../src/mcp.ts'
 import { rollout, threadId } from './rollouts.ts'
+import { claudeMeta, start, world } from './server.ts'
+import type { World } from './server.ts'
 
-const MAIN = path.resolve(import.meta.dirname, '..', 'src', 'main.ts')
 const SESSION = '7a63b1c2-1111-4222-8333-444455556666'
 const THREAD = '019b3f2a-9999-7000-8000-abcdefabcdef'
 const OTHER_THREAD = '019bffff-9999-7000-8000-fedcbafedcba'
@@ -39,90 +40,6 @@ const codexMeta = (thread: string, folder: string) => ({
   sessionId: thread,
   progressToken: 1,
 })
-const claudeMeta = { 'claudecode/toolUseId': 'toolu_000000000000000000000001', progressToken: 2 }
-
-type Reply = { jsonrpc: string; id: number | null; result?: any; error?: { code: number; message: string } }
-
-const running: (() => void)[] = []
-after(() => {
-  for (const kill of running) kill()
-})
-
-function world() {
-  const dir = tmp('wire-mcp')
-  const lab = mk(dir, 'lab')
-  mk(lab, '.git')
-  const shop = mk(dir, 'shop')
-  mk(shop, '.git')
-  return { dir, lab, shop, file: path.join(dir, 'records.db'), data: path.join(dir, 'data') }
-}
-type World = ReturnType<typeof world>
-
-// The test itself may run inside a session: nothing of it is handed to the server.
-function clean(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_CODE_SESSION_ID$|CODEX_HOME$|CENTIMANUS_|ONETOOL_)/i.test(k)))
-}
-
-function start(w: World, env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', MAIN, 'mcp'], {
-    cwd: w.lab,
-    env: { ...clean(), CENTIMANUS_RECORDS: w.file, CENTIMANUS_DATA: w.data, CENTIMANUS_CODEX_DIR: '', ...env },
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-  })
-  running.push(() => void child.kill())
-  const replies: Reply[] = []
-  const waiting = new Map<number, (r: Reply) => void>()
-  let out = ''
-  let err = ''
-  let stray = ''
-  child.stdout.setEncoding('utf8')
-  child.stdout.on('data', (d: string) => {
-    out += d
-    let at: number
-    while ((at = out.indexOf('\n')) >= 0) {
-      const line = out.slice(0, at)
-      out = out.slice(at + 1)
-      let reply: Reply
-      try {
-        reply = JSON.parse(line) as Reply
-      } catch {
-        stray += `${line}\n`
-        continue
-      }
-      replies.push(reply)
-      if (reply.id !== null) waiting.get(reply.id)?.(reply)
-    }
-  })
-  child.stderr.on('data', (d: Buffer) => (err += d.toString()))
-  const closed = new Promise<number | null>((resolve) => child.on('close', resolve))
-
-  let id = 0
-  const raw = (line: string): void => void child.stdin.write(`${line}\n`)
-  const request = (method: string, params?: object): Promise<Reply> => {
-    const mine = ++id
-    const got = new Promise<Reply>((resolve, reject) => {
-      waiting.set(mine, resolve)
-      void closed.then((code) => reject(new Error(`the server ended (${code}) before it answered ${method}: ${err}`)))
-    })
-    raw(JSON.stringify({ jsonrpc: '2.0', id: mine, method, ...(params ? { params } : {}) }))
-    return got
-  }
-  /** A tool call: its words, and whether it was an error. */
-  const call = async (name: string, args: object = {}, meta: object = claudeMeta): Promise<{ text: string; isError: boolean }> => {
-    const r = await request('tools/call', { name, arguments: args, _meta: meta })
-    assert.ok(r.result, JSON.stringify(r))
-    return { text: r.result.content[0].text as string, isError: r.result.isError === true }
-  }
-  const end = async (): Promise<number | null> => {
-    child.stdin.end()
-    const code = await closed
-    assert.equal(stray, '', 'nothing but protocol lines is written out')
-    return code
-  }
-  return { child, raw, request, call, end, replies, pid: child.pid as number }
-}
-
 function events(w: World): Event[] {
   const db = open(w.file)
   try {
@@ -256,9 +173,9 @@ test('two vendors talk: a message and an answer to an ask come back on a later c
   const claude = start(w, { CLAUDE_CODE_SESSION_ID: SESSION })
   const codex = start(w)
   await codex.call('hear', {}, codexMeta(THREAD, w.shop))
-  assert.match((await claude.call('say', { to: 'codex:abcd', text: 'the port is mine until lunch' })).text, /^Said to codex:abcd\./)
+  assert.match((await claude.call('say', { to: 'codex:abcd', text: 'the port is mine until lunch' })).text, /^Said #\d+ to codex:abcd\./)
   const heard = await codex.call('who', {}, codexMeta(THREAD, w.shop))
-  assert.match(heard.text, /New for you \(1\):\n- from another agent, not the developer \(claude:7a63\), .*\n {4}the port is mine until lunch$/)
+  assert.match(heard.text, /New for you \(1\):\n- #\d+ from claude:7a63 \(another agent, not the developer\), .*\n {4}the port is mine until lunch$/)
   assert.equal((await codex.call('hear', {}, codexMeta(THREAD, w.shop))).text, 'No new messages.')
   assert.match((await claude.call('ask', { text: 'ship it?', options: ['yes', 'no'] })).text, /^Asked the developer \(ask \d+\)/)
   const nobody = await claude.call('say', { to: 'project:none', text: 'x' })
@@ -319,8 +236,9 @@ test('the server touches the hands it has served until its input ends', async ()
   serve({ input, out: (text) => (out += text), file: w.file, data: w.data, env: { CLAUDE_CODE_SESSION_ID: SESSION }, cwd: w.lab, home: w.dir, pid: 7, now: () => t, touchMs: 5 })
   input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'who', arguments: {} } })}\n`)
   const hand = () => readHand(w.data, `claude:${SESSION}`)
+  // Two seconds at most: a wait that never ends would keep the run from ending.
   const until = async (is: () => boolean): Promise<void> => {
-    while (!is()) await new Promise((r) => setTimeout(r, 5))
+    for (let i = 0; i < 400 && !is(); i++) await new Promise((r) => setTimeout(r, 5))
   }
   await until(() => out.includes('\n'))
   assert.equal(hand()?.touchedAt, t)
@@ -388,4 +306,100 @@ test('a Codex server that was handed a Claude session does not keep that session
     assert.equal(s.touched(), T - 20_000, message.method)
     await s.end()
   }
+})
+
+test('the tools refuse unknown fields, take the new ones, and the instructions name them', async () => {
+  const w = world()
+  const s = start(w)
+  const tools = (await s.request('tools/list')).result.tools as { name: string; inputSchema: any }[]
+  assert.equal(tools.length, 6)
+  const fields = (name: string): string[] => Object.keys(tools.find((t) => t.name === name)?.inputSchema.properties ?? {}).sort()
+  for (const t of tools) assert.equal(t.inputSchema.additionalProperties, false, t.name)
+  assert.deepEqual(fields('claim'), ['doing', 'forMinutes', 'in', 'things', 'what', 'why'])
+  assert.deepEqual(fields('release'), ['all', 'doing', 'in', 'things', 'what'])
+  assert.deepEqual(fields('say'), ['blocking', 'doing', 'files', 'in', 're', 'state', 'text', 'to'])
+  assert.deepEqual(fields('hear'), ['again', 'doing', 'sent'])
+  for (const word of ['`re`', '`state`', '`files`', '`things`', '`in`']) assert.ok(INSTRUCTIONS.includes(word), word)
+  assert.ok(INSTRUCTIONS.length < 1200, String(INSTRUCTIONS.length))
+
+  for (const [name, args, said] of [
+    ['claim', { things: 'gpu' }, /`things` is a list of texts/],
+    ['claim', { what: 'gpu', in: 7 }, /`in` is text/],
+    ['release', { things: [1] }, /`things` is a list of texts/],
+    ['say', { text: 'x' }, /`to` is needed/],
+    ['say', { text: 'x', re: 'one' }, /`re` is the number of a message/],
+    ['say', { to: 'all', text: 'x', state: 'ok' }, /`state` is done or refused/],
+    ['say', { to: 'all', text: 'x', blocking: 'yes' }, /`blocking` is true or false/],
+    ['say', { to: 'all', text: 'x', files: 'a.md' }, /`files` is a list of texts/],
+    ['hear', { again: 'yes' }, /`again` is true or false/],
+    ['hear', { sent: 1 }, /`sent` is true or false/],
+  ] as const) {
+    const r = await s.call(name, args)
+    assert.equal(r.isError, true, name)
+    assert.match(r.text, said)
+  }
+  assert.equal(fs.existsSync(w.file), false, 'nothing was opened for any of that')
+  await s.end()
+})
+
+test('the new calls are answered over the pipes: a set, files by version, a reply, hear again and sent', async () => {
+  const w = world()
+  fs.writeFileSync(path.join(w.lab, 'plan.md'), 'the plan')
+  const claude = start(w, { CLAUDE_CODE_SESSION_ID: SESSION })
+  const codex = start(w)
+  await codex.call('hear', {}, codexMeta(THREAD, w.lab))
+  assert.match((await claude.call('claim', { things: ['./web', 'gpu'] })).text, /^You hold:\n- .*web\n- gpu\n/)
+  assert.match((await claude.call('release', { things: ['gpu'] })).text, /^Released: gpu\./)
+  const said = await claude.call('say', { to: 'codex:abcd', text: 'read it', files: ['plan.md'], blocking: true })
+  const id = Number(/^Said #(\d+)/.exec(said.text)?.[1])
+  const heard = await codex.call('hear', {}, codexMeta(THREAD, w.lab))
+  assert.match(heard.text, new RegExp(`- BLOCKING #${id} from claude:7a63 `))
+  assert.match(heard.text, /\n {2}file: .*plan\.md @ [0-9a-f]{12} \(8 bytes\): same\n/)
+  assert.match(heard.text, new RegExp(`\nStill open and blocking: #${id} from claude:7a63$`))
+  const reply = await codex.call('say', { re: id, state: 'done', text: 'read' }, codexMeta(THREAD, w.lab))
+  assert.equal(reply.isError, false, reply.text)
+  assert.match((await claude.call('hear', { sent: true })).text, new RegExp(`- #${id}, .*codex:abcd done`))
+  assert.match((await codex.call('hear', { again: true }, codexMeta(THREAD, w.lab))).text, /^Heard before, newest first \(1\):/)
+  await claude.end()
+  await codex.end()
+})
+
+// The server answers every call at once: nothing it is made of starts a program. The installer and
+// the command line that leads to it are not part of the server.
+test('nothing the server imports starts a program', () => {
+  const src = path.resolve(import.meta.dirname, '..', 'src')
+  const seen = new Set<string>()
+  const walk = (file: string): void => {
+    if (seen.has(file)) return
+    seen.add(file)
+    const code = fs.readFileSync(file, 'utf8')
+    assert.doesNotMatch(code, /node:child_process|node:worker_threads|node:cluster/, file)
+    for (const m of code.matchAll(/\bfrom\s+'(\.[^']+)'/g)) walk(path.resolve(path.dirname(file), m[1] as string))
+  }
+  walk(path.join(src, 'mcp.ts'))
+  assert.ok([...seen].some((f) => f.endsWith('files.ts')), 'the files are read by the server')
+})
+
+// A test that fails with a server up: the run has to end, and the server with it.
+test('a failing test leaves no server running and does not hang the run', async () => {
+  const w = world()
+  const pidFile = path.join(w.dir, 'pid')
+  const env: NodeJS.ProcessEnv = { ...process.env, WIRE_TEST_PID: pidFile }
+  // Set by the runner for its own children: with it, the fixture would report in the runner's wire format.
+  delete env.NODE_TEST_CONTEXT
+  const ran = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(import.meta.dirname, 'failing-server.ts')], { env, encoding: 'utf8', timeout: 20_000, windowsHide: true })
+  assert.equal(ran.signal, null, 'the run ended by itself')
+  assert.equal(ran.status, 1, ran.stdout + ran.stderr)
+  assert.match(ran.stdout, /failed on purpose/)
+  const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+  const up = (): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  for (let i = 0; i < 200 && up(); i++) await new Promise((r) => setTimeout(r, 25))
+  assert.equal(up(), false, 'the server ended')
 })
