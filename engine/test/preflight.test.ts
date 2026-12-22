@@ -5,7 +5,7 @@ import { mock, test } from 'node:test'
 import { keepClaudeLimits } from '../src/budget.ts'
 import { lockFile, take } from '../src/checkout.ts'
 import { Journal } from '../src/journal.ts'
-import { addedFiles, folderHolds, pathsOf, preflight, runFolder } from '../src/preflight.ts'
+import { addedFiles, folderHolds, pathsOf, preflight, runFolder, swapCodex } from '../src/preflight.ts'
 import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
 import type { SeatMap } from '../src/runtime.ts'
@@ -632,4 +632,63 @@ test("Codex's room is checked against limits.json over the default, and a seat m
   refused(await check(r, { seatMap: { ...withCodex, codex: { fiveHourMax: 91 } } }, full), /over 91, and the seat map names no fallback for Codex's seats \(limit 91, from the run's seat map; change it there\)\. It resets at [^ ]+: add --wait to start now/)
   fs.writeFileSync(path.join(r.data, 'limits.json'), '{damaged')
   refused(await check(r, { seatMap: withCodex }, full), /over 90, and the seat map names no fallback/)
+})
+
+// ---------- one call changed (a branch) ----------
+const FALLBACK = { seat: 'claude', model: 'opus', effort: 'high' }
+const toCodex = { seat: 'codex', model: 'm', effort: 'high' }
+
+test("refused: Codex has no room and one changed call is on Codex: that call never falls back, though a fallback is named", async () => {
+  const r = repo()
+  const full = { codexLimits: () => limits(NOW, 95, 60) }
+  const alone: SeatMap = { calls: { k1: toCodex }, codex: { fallback: FALLBACK } }
+  const c = await check(r, { seatMap: alone }, full)
+  refused(c, /five-hour window is at 95 percent, over 90, and the call this run changes is on Codex, which never goes to a fallback/)
+  assert.deepEqual([c.fallback, c.seatMap, c.roomRefused?.map((x) => x.vendor)], [false, alone, ['codex']])
+  refused(await check(r, { seatMap: { ...alone, rules: { review: toCodex } } }, full), /never goes to a fallback/)
+  // A changed call on Claude holds up nothing: the other Codex seats go to the fallback as before.
+  const other = await check(r, { seatMap: { ...alone, calls: { k1: { seat: 'claude', model: 'opus' } }, rules: { review: toCodex } } }, full)
+  assert.deepEqual([other.reasons, other.fallback, other.seatMap.rules?.review], [[], true, FALLBACK])
+})
+
+test("giving Codex's seats to the fallback leaves a changed call where it is", () => {
+  const got = swapCodex({ default: toCodex, rules: { a: toCodex }, calls: { k1: { ...toCodex, prompt: 'p' } } }, FALLBACK)
+  assert.deepEqual([got.default, got.rules, got.calls], [FALLBACK, { a: FALLBACK }, { k1: { ...toCodex, prompt: 'p' } }])
+})
+
+test('a changed call is checked as any seat is: signed out, with no program, no model, no such seat, or no room, the launch is refused', async () => {
+  const r = repo()
+  const room = { codexLimits: () => limits(NOW, 10, 10) }
+  const seatMap: SeatMap = { calls: { k1: toCodex } }
+  const passed = await check(r, { seatMap }, room)
+  assert.deepEqual([passed.reasons, passed.codex?.ok, passed.sameVendor], [[], true, false])
+  const signIn = { ...signedIn, proc: async (...args: Parameters<typeof signedIn.proc>) => (args[1][0] === 'login' ? { started: true, timedOut: false, ms: 1, code: 1, stdout: '', stderr: 'Not logged in\n' } : signedIn.proc(...args)) }
+  refused(await check(r, { seatMap }, { ...room, signIn }), /^Codex is signed out\. Run codex login/)
+  refused(await check(r, { seatMap }, { ...room, cli: (s) => (s === 'codex' ? null : `/bin/${s}`) }), /the "codex" command-line program was not found/)
+  refused(await check(r, { seatMap: { calls: { k1: { seat: 'codex' } } } }, room), /"the changed call k1" gives a seat to "codex" without naming a model/)
+  refused(await check(r, { seatMap: { calls: { k1: { seat: 'gemini', model: 'm' } } } }, room), /"the changed call k1" names a seat that does not exist: "gemini"/)
+  refused(await check(r, { seatMap }, { codexLimits: () => limits(NOW, 95, 10) }), /five-hour window is at 95 percent/)
+})
+
+test('a branch starts exactly at its commit, on a clean tree: another HEAD or a changed file is refused, where a run that continues only notes both', async () => {
+  const r = repo()
+  const at = r.head
+  assert.deepEqual((await check(r, { at })).reasons, [])
+  // The commit takes the place of the base the args name: that was the first run's.
+  const based = { ...r.args, base: 'a'.repeat(40) }
+  assert.deepEqual((await check(r, { at, args: based })).reasons, [])
+  // A shorter name for the commit is not taken: the caller resolves it.
+  refused(await check(r, { at: at.slice(0, 12) }), /starts at commit [0-9a-f]{12} and the checkout is at [0-9a-f]{40}/)
+  fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
+  refused(await check(r, { at }), /the tree is not clean: 1 path.*stray\.txt/)
+  refused(await check(r, { at, continues: true }), /the tree is not clean: 1 path.*stray\.txt/)
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'one more')
+  const now = sh(r.dir, 'rev-parse', 'HEAD')
+  const off = new RegExp(`the branch starts at commit ${at} and the checkout is at ${now}`)
+  refused(await check(r, { at }), off)
+  refused(await check(r, { at, continues: true }), off)
+  fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'y')
+  const plain = await check(r, { continues: true, args: { ...r.args, base: at } })
+  assert.deepEqual([plain.reasons, plain.notes.length], [[], 2], 'a plain continue is as it was')
 })

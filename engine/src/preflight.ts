@@ -43,6 +43,10 @@ export type Guard = {
 // stopped build seat leaves its work uncommitted, and the kit's own checks rule on it), and HEAD
 // is not held to the args' base, which the earlier run's commits have moved past. Both are said.
 export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; extraDirs?: string[]; seatNames: string[]; continues?: boolean
+  // The commit a branch starts from, a full sha: HEAD must be it and the tree clean, whatever
+  // `continues` says, or the call it changes would find another tree than the first run's did. It
+  // stands in place of the head or base the args name.
+  at?: string
   // --wait: the longest a launch with no Codex or Claude room may wait for its reset, ms. The run starts,
   // and its first call on that vendor waits at the room check as any call does (#55, #101). Absent:
   // such a launch is refused.
@@ -134,9 +138,17 @@ const creatable = (dir: string): boolean => {
   return n !== null && fs.statSync(n).isDirectory()
 }
 
-const rulesOf = (map: SeatMap): Array<[string, SeatRule]> => [['default', map.default ?? { seat: 'claude' }], ...Object.entries(map.rules ?? {})]
+// Every rule of a map with its name: the default, each label's, and each changed call's, whose key is
+// cut to its first eight characters.
+export const rulesOf = (map: SeatMap): Array<[string, SeatRule]> => [
+  ['default', map.default ?? { seat: 'claude' }], ...Object.entries(map.rules ?? {}),
+  ...Object.entries(map.calls ?? {}).map(([k, r]): [string, SeatRule] => [`the changed call ${k.slice(0, 8)}`, r]),
+]
+// A changed call on Codex: its answer must come from Codex, so nothing sends it to the fallback.
+export const changedOnCodex = (map: SeatMap): boolean => Object.values(map.calls ?? {}).some((r) => r.seat === 'codex')
 
-// The map with every Codex seat given to the fallback, for the whole run.
+// The map with every Codex seat given to the fallback, for the whole run. A changed call (`calls`)
+// stays where it is: its answer must come from the vendor asked for.
 export function swapCodex(map: SeatMap, to: SeatRule): SeatMap {
   const swap = (r: SeatRule): SeatRule => (r.seat === 'codex' ? to : r)
   return { ...map, default: map.default ? swap(map.default) : undefined, rules: Object.fromEntries(Object.entries(map.rules ?? {}).map(([k, r]) => [k, swap(r)])) }
@@ -361,10 +373,11 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     codex = codexRoom(g.codexLimits(), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, { vendor: 'codex', from: f.from })
     if (!codex.ok && !ownFallback) {
       const to = s.fallback
-      const said = noRoom('Codex', codex, o.waitMs, now, "the seat map names no fallback for Codex's seats")
+      const stays = changedOnCodex(seatMap)
+      const said = noRoom('Codex', codex, o.waitMs, now, stays ? 'the call this run changes is on Codex, which never goes to a fallback' : "the seat map names no fallback for Codex's seats")
       // The developer chose to wait for Codex: its seats stay, a fallback named or not.
       if (said.waits) notes.push(said.line)
-      else if (to) {
+      else if (to && !stays) {
         fallback = true
         seatMap = swapCodex(seatMap, to)
       } else {
@@ -433,7 +446,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (!tree.ok) reasons.push(`git status failed: ${tree.out}`)
     else if (tree.paths.length) {
       const dirty = `the tree is not clean: ${tree.paths.length} path(s) changed or untracked, the first "${tree.paths[0]}"`
-      if (o.continues) notes.push(`${dirty}. It is taken as the run before left it`)
+      if (o.continues && o.at === undefined) notes.push(`${dirty}. It is taken as the run before left it`)
       else reasons.push(dirty)
     }
     const h = git(top, ['rev-parse', 'HEAD'])
@@ -450,7 +463,9 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     // A head a task was built at is read as the kit reads it (sdd-task's verifyHead): trimmed and
     // lowercased, at least seven characters, a prefix of git's HEAD. A shorter one the kit refuses
     // only after a paid head check, so it is refused here.
-    if (o.continues) {
+    if (o.at !== undefined) {
+      if (head !== o.at) reasons.push(`the branch starts at commit ${o.at} and the checkout is at ${head ?? 'no commit that can be read'}`)
+    } else if (o.continues) {
       if (expected && head && !head.startsWith(expected) && !expected.startsWith(head)) notes.push(`HEAD is ${head.slice(0, 12)}, past the args' ${expected.slice(0, 12)}: the run before, or the controller, committed since`)
     } else if (str(built)) {
       const named = built.trim().toLowerCase()
