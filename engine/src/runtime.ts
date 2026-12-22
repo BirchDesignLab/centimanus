@@ -834,6 +834,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       let model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
       let effort = rule.effort ?? opts.effort
       let holds = 0
+      let atOnce = false // whether it was already made again at once, its named reset having passed
       // When this call began to wait on a vendor's window, and which: said as room:held when the wait ends.
       let heldFrom: { at: number; vendor: 'claude' | 'codex' } | null = null
       const heldEnds = (at: number): void => {
@@ -1020,15 +1021,22 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             const at = (o.guard?.now ?? Date.now)()
             // Claude's windows as its refusal's own stream gave them, else as last kept.
             const figures = walled === 'codex' ? seeCodex() : (limits ?? (data ? readClaudeLimits(data) : null))
-            const until = wallUntil(walled, res, figures, at, o.holdSpareMs)
+            // A reset the refusal named that has passed by now, with no window full until later: it
+            // is made again at once, this one time. Passed again, and the call has failed.
+            const named = walled === 'claude' ? res.wall?.until : undefined
+            const passed = typeof named === 'number' && named <= at && !figures?.windows.some((w) => w.usedPercent >= 99 && w.resetsAt > at)
+            const until = !passed ? wallUntil(walled, res, figures, at, o.holdSpareMs) : atOnce ? null : at
             if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) {
               if (changed) gone(until === null ? ', and when its window resets is not known' : `, and its reset at ${new Date(until).toISOString()} is past the longest wait`)
               break
             }
-            m = `${who} refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
+            m = passed
+              ? `${who} refused "${label}" for usage, and the reset it named has passed: it is made again at once`
+              : `${who} refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
-            await sleep(until - at, st.stop.signal)
+            if (passed) atOnce = true
+            else await sleep(until - at, st.stop.signal)
             if (st.ending && st.ending !== 'capped') break
             // Others may have been reserved while it waited: past the cap it is not made again, and
             // ends as any call at the cap does. No await from here to the count.

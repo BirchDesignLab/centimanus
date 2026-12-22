@@ -16,7 +16,7 @@ import type { Branch, RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
 import type { Limits } from '../src/seats/room.ts'
-import type { SeatRequest } from '../src/seats/types.ts'
+import type { Seat, SeatRequest } from '../src/seats/types.ts'
 import { fixture, guard, limits, repo, sh, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 
@@ -308,6 +308,50 @@ test('Claude refused for usage: the call is held until the reset its refusal nam
   assert.equal(claude.calls.length, 3)
   assert.deepEqual(got.of('agent_reserved').filter((l) => l.label === 'a').map((l) => [l.seat, l.attempt]), [['claude', 1], ['claude', 2]], 'the second try is one more paid attempt')
   assert.ok(got.logs.some((m) => m === `Claude refused "a" for usage: the call is held until ${new Date(until + 10).toISOString()}, then made again`), JSON.stringify(got.logs))
+})
+
+// A fake seat whose refused calls give the windows their own stream showed.
+const refusedWith = (seat: FakeSeat, limits: Limits): Seat => ({
+  name: seat.name,
+  run: async (req) => {
+    const r = await seat.run(req)
+    return r.ok ? r : { ...r, limits }
+  },
+})
+
+// A reset that passed between the vendor saying it and the engine reading it is no reason to fail.
+test('Claude refused for usage with a named reset already past: the call is made again at once, one more paid attempt, and once only', async () => {
+  const clock = Date.now()
+  const passed = { fail: 'refused', wall: { until: clock - 1 } }
+  // The refusal's own stream may still show a window that is not full, resetting days from now.
+  const week: Limits = { at: clock, windows: [{ usedPercent: 40, windowMinutes: 10080, resetsAt: clock + 48 * 3_600_000 }] }
+  for (const limits of [undefined, week]) {
+    const claude = fakeSeat('claude', (_req, nth) => (nth === 1 ? passed : { output: 'late' }))
+    const got = await launch(repo(), [], ok, { seats: { claude: limits ? refusedWith(claude, limits) : claude } }, { now: () => clock })
+    assert.deepEqual(got.end, { how: 'returned', result: ['late'] })
+    assert.deepEqual(got.of('agent_reserved').map((l) => l.attempt), [1, 2])
+    assert.ok(got.logs.includes('Claude refused "agent-1" for usage, and the reset it named has passed: it is made again at once'), JSON.stringify(got.logs))
+    assert.equal(got.logs.filter((m) => /held until/.test(m)).length, 0)
+  }
+  const twice = fakeSeat('claude', (_req, nth) => (nth <= 2 ? passed : { output: 'ok' }))
+  const failed = await launch(repo(), [], ok, { seats: { claude: twice } }, { now: () => clock })
+  assert.deepEqual(failed.end, { how: 'returned', result: [null] })
+  assert.equal(twice.calls.length, 2)
+  // At the cap it is not made again.
+  const one = fakeSeat('claude', () => passed)
+  const capped = await launch(repo(), [], ok, { seats: { claude: one }, cap: 1 }, { now: () => clock })
+  assert.deepEqual([capped.of('agent_reserved').length, one.calls.length], [1, 1])
+  // A window the figures show full until later is still waited for.
+  const full: Limits = { at: clock, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: clock + 20 }] }
+  const waits = fakeSeat('claude', (_req, nth) => (nth === 1 ? passed : { output: 'late' }))
+  const held = await launch(repo(), [], ok, { seats: { claude: refusedWith(waits, full) }, holdSpareMs: 5 }, { now: () => clock })
+  assert.ok(held.logs.some((m) => m.endsWith(`the call is held until ${new Date(clock + 25).toISOString()}, then made again`)), JSON.stringify(held.logs))
+  // The call a branch changes ends the run when it cannot be made again.
+  const stubborn = fakeSeat('claude', () => passed)
+  const branched = await launch(repo(), ['b'], ok, { seats: { claude: stubborn }, seatMap: { calls: { [said('b')]: { seat: 'claude', model: 'opus', effort: 'high' } } } }, { now: () => clock })
+  assert.equal(branched.end.how, 'interrupted', JSON.stringify(branched.end))
+  assert.match((branched.end as { reason: string }).reason, /^"b", the call this run changes, was refused for usage by Claude/)
+  assert.deepEqual(branched.of('agent_reserved').map((l) => l.label), ['b', 'b'])
 })
 
 // The cap is a hard number: what was reserved while a call waited for its window counts.
