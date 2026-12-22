@@ -1,7 +1,7 @@
 // The units between two captures, and the tree of any choice of them laid on the start.
 //
 // A unit is one zero-context hunk of one file. A file that was added, deleted, is binary, is too
-// large to split or changed its mode is one unit whole, mode and content; a file deleted and a file added with the same
+// large to split or changed its mode is one unit whole, mode and content; one file deleted and one added with the same
 // content are one unit, "moved". Git says which files and which line ranges changed. A cell's file
 // is put together here from the two files' own lines: the start's, with each chosen range replaced
 // by the finish's lines for it. A cell is a tree id, made in a scratch index with no working folder.
@@ -213,14 +213,26 @@ export function units(store: Store, start: string, finish: string, limits: Limit
     entries.push({ path: textOf(raw[i + 1] as string), status, fromMode: had ? fromMode : null, fromOid: had ? fromOid : null, mode: has ? mode : null, oid: has ? oid : null })
   }
 
-  // The content that left one path and came to another.
-  const left = new Set(entries.filter((e) => e.status === 'D').map((e) => e.fromOid))
-  const moved = new Set(entries.filter((e) => e.status === 'A' && left.has(e.oid)).map((e) => e.oid))
+  const sizes = sizesOf(store, entries.flatMap((e) => [e.fromOid, e.oid].filter((o) => o !== null)))
+  // A content that left one path and came to one other. With more of either, which went where is a
+  // guess, and empty files are all alike.
+  const ends = new Map<string, { went: Entry[]; came: Entry[] }>()
+  for (const { status, ...e } of entries) {
+    if (status !== 'A' && status !== 'D') continue
+    const oid = (e.oid ?? e.fromOid) as string
+    const at = ends.get(oid) ?? { went: [], came: [] }
+    ends.set(oid, at)
+    if (status === 'D') at.went.push(e)
+    else at.came.push(e)
+  }
+  const move = (oid: string): { went: Entry; came: Entry } | null => {
+    const at = ends.get(oid)
+    return at?.went.length === 1 && at.came.length === 1 && sizes.get(oid) !== 0 ? { went: at.went[0] as Entry, came: at.came[0] as Entry } : null
+  }
   const done = new Set<string>()
 
   // What must be read, in one go: a file that came or went for its first line, a changed one whole,
   // both its ends one after the other.
-  const sizes = sizesOf(store, entries.flatMap((e) => [e.fromOid, e.oid].filter((o) => o !== null)))
   const over = (limit: number, ...oids: (string | null)[]): boolean => oids.some((o) => o !== null && (sizes.get(o) ?? 0) > limit)
   const tooLarge = (e: Entry): boolean => over(limits.split, e.fromOid, e.oid)
   const isHunks = (e: Entry & { status: string }): boolean => e.status !== 'A' && e.status !== 'D' && e.fromMode === e.mode && !tooLarge(e)
@@ -259,13 +271,10 @@ export function units(store: Store, start: string, finish: string, limits: Limit
 
   for (const { status, ...e } of entries) {
     const oid = status === 'D' ? e.fromOid : status === 'A' ? e.oid : null
-    if (oid && moved.has(oid)) {
-      if (done.has(oid)) continue
+    const pairOfEnds = oid === null ? null : move(oid)
+    if (oid !== null && pairOfEnds) {
+      if (!done.has(oid)) whole('moved', [pairOfEnds.went, pairOfEnds.came], pairOfEnds.came.path, hints.get(oid) ?? '', pairOfEnds.went.path)
       done.add(oid)
-      const all = entries.filter((o) => (o.status === 'D' && o.fromOid === oid) || (o.status === 'A' && o.oid === oid))
-      const came = all.find((o) => o.status === 'A') as Entry
-      const went = all.find((o) => o.status === 'D') as Entry
-      whole('moved', all.map(({ status: _, ...o }) => o), came.path, hints.get(oid) ?? '', went.path)
       continue
     }
     if (status === 'A') whole('added', [e], e.path, hints.get(e.oid as string) ?? '')

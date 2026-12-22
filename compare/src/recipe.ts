@@ -3,9 +3,10 @@
 // quietly nothing.
 
 import fs from 'node:fs'
+import path from 'node:path'
 import { Refused } from './git.ts'
 
-export type Recipe = { exclude: string[]; build: string[] | null; check: string[]; timeoutMs: number; env: string[] }
+export type Recipe = { exclude: string[]; build: string[] | null; check: string[]; timeoutMs: number; env: string[]; pinned: string[] }
 
 const DEFAULT_TIMEOUT_MS = 60_000
 const MAX_TIMEOUT_MS = 30 * 60_000
@@ -31,18 +32,23 @@ export function readRecipe(file: string): Recipe {
     return argv.length ? argv : wrong(`"${what}" names no program`)
   }
 
-  const top = object(data, 'the recipe', ['capture', 'build', 'check', 'timeoutMs', 'env'])
+  const top = object(data, 'the recipe', ['capture', 'build', 'check', 'timeoutMs', 'env', 'pinned'])
   const capture = top.capture === undefined ? {} : object(top.capture, '"capture"', ['exclude'])
   const exclude = capture.exclude === undefined ? [] : strings(capture.exclude, 'capture.exclude')
   const back = exclude.find((p) => p.startsWith('!'))
   if (back !== undefined) wrong(`"${back}" would bring ignored files in, and "capture.exclude" only leaves files out`)
   const timeoutMs = top.timeoutMs ?? DEFAULT_TIMEOUT_MS
   if (typeof timeoutMs !== 'number' || !(timeoutMs > 0) || timeoutMs > MAX_TIMEOUT_MS) wrong(`"timeoutMs" must be from 1 to ${MAX_TIMEOUT_MS}`)
+  const pinned = (top.pinned === undefined ? [] : strings(top.pinned, 'pinned')).map((given) => {
+    const p = path.posix.normalize(given.replaceAll('\\', '/')).replace(/\/$/, '')
+    return p === '.' || p === '..' || p.startsWith('../') || path.isAbsolute(p) ? wrong(`"pinned" names files or folders from the top of the tree, not "${given}"`) : p
+  })
   return {
     exclude,
     build: top.build === undefined ? null : command(top.build, 'build'),
     check: command(top.check, 'check'),
     timeoutMs: timeoutMs as number,
     env: top.env === undefined ? [] : strings(top.env, 'env'),
+    pinned,
   }
 }

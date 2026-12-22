@@ -119,6 +119,16 @@ test('a deleted and an added file of the same content are one unit, "moved": nev
   assert.equal(b.built([edit, move]), b.to)
 })
 
+test('empty files, and more than one file of a content on either side, are never "moved"', () => {
+  const kinds = (start: Files, finish: Files): string[] => between(start, finish).found.map((u) => `${u.kind} ${u.path}`)
+  assert.deepEqual(kinds({ 'old.flag': '' }, { 'new.flag': '' }), ['added new.flag', 'deleted old.flag'])
+  assert.deepEqual(kinds({ a: 'same\n' }, { b: 'same\n', c: 'same\n' }), ['deleted a', 'added b', 'added c'])
+  assert.deepEqual(kinds({ a: 'same\n', b: 'same\n' }, { c: 'same\n' }), ['deleted a', 'deleted b', 'added c'])
+  assert.deepEqual(kinds({ a: 'same\n', b: 'other\n' }, { c: 'same\n', d: 'other\n' }), ['moved c', 'moved d'])
+  // A file of that content that stayed is not in the way.
+  assert.deepEqual(kinds({ a: 'same\n', k: 'same\n' }, { c: 'same\n', k: 'same\n' }), ['moved c'])
+})
+
 test('a file whose mode changed is one unit whole, with no lines changed or with many', () => {
   const b = between({ 'run.sh': 'go\n', 'two.sh': lines('a', 'm', 'b') }, { 'run.sh': ['100755', 'go\n'], 'two.sh': ['100755', lines('A', 'm', 'B')] })
   assert.deepEqual(

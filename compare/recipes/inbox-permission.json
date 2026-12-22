@@ -1,4 +1,5 @@
 {
   "check": ["node", "--disable-warning=ExperimentalWarning", "compare/recipes/inbox-permission.check.mjs"],
+  "pinned": ["compare/recipes/inbox-permission.check.mjs"],
   "timeoutMs": 60000
 }

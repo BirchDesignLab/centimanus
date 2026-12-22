@@ -6,7 +6,7 @@ Two agents and you edit one folder, and nothing is committed yet. A check fails.
 
 [Commands](#commands) · [A recipe](#a-recipe) · [Outcomes](#outcomes) · [What it does](#what-it-does) · [Proofs](#proofs) · [Limits](#limits)
 
-Compare only ever reads the worktree it compares. It pays for nothing and starts no vendor. Sessions stay free to work: nothing is paused or locked.
+Compare only ever reads the worktree it compares. It pays for nothing and starts no vendor. Sessions stay free to work: nothing in the worktree is paused or locked.
 
 ## Commands
 
@@ -32,12 +32,15 @@ A JSON file in the repository being compared. Only you start a run.
   "capture": { "exclude": ["logs/"] },
   "build": ["node", "scripts/build.mjs"],
   "check": ["node", "scripts/check.mjs"],
+  "pinned": ["scripts/check.mjs"],
   "timeoutMs": 60000,
   "env": ["MY_SETTING"]
 }
 ```
 
-Only `check` is needed. `capture.exclude` adds ignore patterns to the worktree's own, and only leaves files out: a pattern starting with `!` is refused; pin with the same recipe (`pin --recipe`) when it has any. A command is a program and its arguments, started with no shell in the cell's folder. `node` means the Node compare runs on. `env` names the variables a cell is given; it gets no others, except those Windows adds to every process and `GIT_CEILING_DIRECTORIES`.
+Only `check` is needed. `capture.exclude` adds ignore patterns to the worktree's own, and only leaves files out: a pattern starting with `!` is refused; pin with the same recipe (`pin --recipe`) when it has any. `pinned` names the check's own files, or folders of them, from the top of the tree. The check must be the same in every cell, so a unit that touches a pinned file is refused in A and in B. In neither it is held: every cell has it. The recipe itself is always pinned when it is in the tree. Only what is named is pinned, so name what the check imports from the tree for its own use.
+
+A command is a program and its arguments, started with no shell in the cell's folder. `node` means the Node compare runs on. `env` names the variables a cell is given; it gets no others, except those Windows adds to every process and `GIT_CEILING_DIRECTORIES`.
 
 A check says its verdict. The last line of its standard output is one JSON object with `"verdict": "pass"` or `"verdict": "fail"`, and the exit code agrees: 0 for pass, 1 for fail. An exit code alone is not a verdict, since Node exits 1 on an error nobody caught. Set `process.exitCode` and let the process end. That object is the trace: it is kept, and its `summary` is shown in the table. [The check here](recipes/inbox-permission.check.mjs) also holds two anchors beside its comparison, so two readings that are equally wrong do not pass.
 
@@ -58,7 +61,8 @@ A check says its verdict. The last line of its standard output is one JSON objec
 
 - **Store.** A private bare git repository per worktree, under `<data>/compare/<key>/`, where `<data>` is `CENTIMANUS_DATA`, else `data/` in the main checkout. Every git command names the store as its git folder but one: `git ls-files` in the worktree, to learn what it tracks, which only reads. No hook of yours runs. A data folder inside the compared worktree, or inside its repository's git folder, is refused.
 - **Capture.** Everything the worktree's repository tracks that is on disk, even when an ignore rule now names it, and everything untracked that the ignore rules let through. The bytes are the bytes on disk: nothing in any `.gitattributes` converts them, and no filter runs. Paths are spelled as the folders spell them; two that differ only by letter case are refused. Left out, and said each time: a repository inside the worktree, a link, a folder that cannot be listed, and a file whose name git will not take (`nul`, `aux.ts`). A capture that would hold nothing where there are files is refused. Every look reads every file: size and time never decide that one is unchanged. A capture is two looks that match; after three tries it is "files still changing" and nothing is kept.
-- **Units.** One per zero-context hunk. An added, deleted or binary file is one unit whole, and so is a file whose mode changed, mode and content. A file deleted and a file added with the same content are one unit, "moved".
+- **Lock.** One command at a time on a worktree. A second is refused and names the first: its command, process and start. A lock whose process is gone is taken over, and that is said. It lies in the data folder, and no session in the worktree meets it.
+- **Units.** One per zero-context hunk. An added, deleted or binary file is one unit whole, and so is a file whose mode changed, mode and content. One file deleted and one added with the same content are one unit, "moved". Empty files never are, and with more than one of either each is a unit of its own.
 - **A cell.** A changed file is the start's lines with each chosen unit's lines replaced by the finish's. The files are placed in a scratch index, giving a tree. It is checked out into a new folder for each attempt, `cells/<run id>/<cell>-<attempt>/`, built and checked, and the folder removed. Output and traces stay under `runs/`. Trouble that is no outcome, such as a full disk, stops the run with its reason, and the cells before it are kept.
 - **All units give the finish.** For each file, every unit of it gives the finish's bytes and none of them the start's, or the run stops. So does a run whose units all together do not give the finish tree.
 
@@ -79,7 +83,6 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 - No line of a file over 1 MB that came, went or moved is shown beside its unit. A changed file over 64 MB is one unit whole, "too large to split".
 - The data folder keeps every store and run, and the scratch folder of a command that was killed. They hold copies of the worktree's files, untracked ones included. Nothing removes them but you.
 - With a split index in the compared repository, listing what it tracks sets the time of one file in its git folder, `sharedindex.*`. No byte changes. A partial clone that lacks a folder's listing is refused, since looking would fetch it.
-- Two commands at once on one worktree are not supported.
 - On Windows the disk has no executable bit, so a capture there holds every file as not executable.
 
 Needs Node 24 and git. No dependencies.

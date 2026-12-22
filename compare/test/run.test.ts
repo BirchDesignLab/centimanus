@@ -329,3 +329,36 @@ test('a recipe that would bring ignored files in is refused', () => {
   const w = world()
   assert.throws(() => pin({ ...w, recipe: recipe(PASS, { capture: { exclude: ['logs/', '!.env'] } }) }), /"!\.env".*only leaves files out/)
 })
+
+test('a unit that touches a pinned file, or the recipe, is refused in A or B and held when in neither', async () => {
+  const body = (pinned: string[]): string => JSON.stringify({ check: ['node', 'checks/check.mjs'], pinned })
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'checks/check.mjs': PASS, 'checks/data/x.txt': 'x\n', 'checks/recipe.json': body([]), 'moved.txt': 'to move\n' })
+  pin(w)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  write(w.root, 'checks/check.mjs', says('pass', "{ summary: 'the new check' }"))
+  write(w.root, 'checks/data/x.txt', 'X\n')
+  write(w.root, 'checks/recipe.json', body(['checks/check.mjs', './checks\\data', 'moved.txt']))
+  fs.renameSync(path.join(w.root, 'moved.txt'), path.join(w.root, 'moved-to.txt'))
+  const found = now(w).units
+  const id = (name: string): number => found.find((u) => u.path === name)?.id ?? 0
+  const recipeFile = 'checks/recipe.json'
+  for (const [name, says] of [['checks/check.mjs', 'checks/check.mjs'], ['checks/data/x.txt', 'checks/data/x.txt'], ['checks/recipe.json', 'checks/recipe.json'], ['moved-to.txt', 'moved.txt']] as const) {
+    const why = (side: string): RegExp => new RegExp(`unit ${id(name)} in ${side} touches ${says.replaceAll('.', '\\.')}, which is pinned`)
+    await assert.rejects(run({ ...w, a: [id('a.txt'), id(name)], b: [id('b.txt')], recipe: recipeFile }), why('A'))
+    await assert.rejects(run({ ...w, a: [id('a.txt')], b: [id(name)], recipe: recipeFile }), why('B'))
+  }
+  const r = await run({ ...w, a: [id('a.txt')], b: [id('b.txt')], recipe: recipeFile })
+  assert.equal(r.held, 4)
+  assert.deepEqual(
+    r.cells.map((c) => c.summary),
+    ['the new check', 'the new check', 'the new check', 'the new check'],
+  )
+})
+
+test('a pinned path is one inside the tree', () => {
+  const w = world()
+  for (const pinned of ['../x.mjs', path.join(w.root, 'a.txt'), '.']) {
+    assert.throws(() => pin({ ...w, recipe: recipe(PASS, { pinned: [pinned] }) }), /"pinned".*from the top of the tree/, pinned)
+  }
+})

@@ -108,7 +108,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return 0
     }
     const { command, value, flags } = parse(argv)
-    const where = { root: path.resolve(io.cwd, value.root as string), data: dataFolder(io.env) }
+    const where = { root: path.resolve(io.cwd, value.root as string), data: dataFolder(io.env), say: (line: string) => io.err(`compare: ${line}\n`) }
     if (command === 'pin') {
       const p = pin({ ...where, ...(value.recipe === undefined ? {} : { recipe: value.recipe }) })
       io.out(`pinned the start: tree ${short(p.start.tree)}\n${leftOut(p.left)}`)

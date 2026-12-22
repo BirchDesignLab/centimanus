@@ -9,6 +9,7 @@ import { runCell } from './cell.ts'
 import type { Outcome, Ran } from './cell.ts'
 import { openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
+import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
 import { build, units } from './units.ts'
 import type { Kind, Unit } from './units.ts'
@@ -18,7 +19,8 @@ import type { Env } from './where.ts'
 export type { Outcome, Unit }
 export { Refused }
 
-export type Where = { root: string; data: string; between?: Between }
+// `say` is told what the developer should know of beside the result.
+export type Where = { root: string; data: string; between?: Between; say?: (line: string) => void }
 export type RunAsk = Where & {
   a: number[]
   b: number[]
@@ -53,12 +55,13 @@ export type RunRecord = {
 }
 
 type State = { root: string; pin: Point & { exclude: string[] }; finish: Point | null; last: string | null }
-type Desk = { root: string; dir: string; store: Store }
+type Desk = { root: string; dir: string; store: Store; release: () => void }
 
 // A change to one of these means other installed packages, which no cell has.
 const MANIFESTS = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|pyproject\.toml|poetry\.lock|uv\.lock|requirements[^/]*\.txt|Gemfile(\.lock)?)$/
 
-function desk(w: Where): Desk {
+// Where a command works, and the lock on it: whoever asks for one releases it.
+function desk(w: Where, command: string): Desk {
   const root = realPath(w.root)
   const folders = gitFolders(root)
   if (!folders) throw new Refused(`${w.root} is not the top of a git worktree (it has no .git)`)
@@ -69,7 +72,14 @@ function desk(w: Where): Desk {
     throw new Refused(`the data folder ${data} is inside ${within === root ? 'the worktree' : 'the git folder'} ${within}: compare would write where it must only read. Set CENTIMANUS_DATA to a folder outside it`)
   }
   const dir = path.join(data, 'compare', worktreeKey(root))
-  return { root, dir, store: openStore(dir) }
+  fs.mkdirSync(dir, { recursive: true })
+  const release = takeLock(dir, command, w.say ?? (() => {}))
+  try {
+    return { root, dir, store: openStore(dir), release }
+  } catch (e) {
+    release()
+    throw e
+  }
 }
 
 const stateFile = (d: Desk): string => path.join(d.dir, 'state.json')
@@ -95,12 +105,16 @@ const point = (c: { commit: string; tree: string }): Point => ({ commit: c.commi
 export type Pinned = { start: Point; left: Left[] }
 
 export function pin(w: Where & { recipe?: string }): Pinned {
-  const d = desk(w)
-  const exclude = w.recipe === undefined ? [] : readRecipe(path.resolve(d.root, w.recipe)).exclude
-  const taken = capture(d.store, d.root, exclude, w.between)
-  const start = point(taken)
-  writeJson(stateFile(d), { root: d.root, pin: { ...start, exclude }, finish: null, last: lastRun(d) } satisfies State)
-  return { start, left: taken.left }
+  const d = desk(w, 'pin')
+  try {
+    const exclude = w.recipe === undefined ? [] : readRecipe(path.resolve(d.root, w.recipe)).exclude
+    const taken = capture(d.store, d.root, exclude, w.between)
+    const start = point(taken)
+    writeJson(stateFile(d), { root: d.root, pin: { ...start, exclude }, finish: null, last: lastRun(d) } satisfies State)
+    return { start, left: taken.left }
+  } finally {
+    d.release()
+  }
 }
 
 function lastRun(d: Desk): string | null {
@@ -114,13 +128,17 @@ function lastRun(d: Desk): string | null {
 export type Listed = { start: Point; finish: Point; units: Unit[]; left: Left[] }
 
 export function now(w: Where): Listed {
-  const d = desk(w)
-  const state = readState(d)
-  const taken = capture(d.store, d.root, state.pin.exclude, w.between)
-  const finish = point(taken)
-  const found = units(d.store, state.pin.tree, finish.tree)
-  writeJson(stateFile(d), { ...state, finish } satisfies State)
-  return { start: state.pin, finish, units: found, left: taken.left }
+  const d = desk(w, 'now')
+  try {
+    const state = readState(d)
+    const taken = capture(d.store, d.root, state.pin.exclude, w.between)
+    const finish = point(taken)
+    const found = units(d.store, state.pin.tree, finish.tree)
+    writeJson(stateFile(d), { ...state, finish } satisfies State)
+    return { start: state.pin, finish, units: found, left: taken.left }
+  } finally {
+    d.release()
+  }
 }
 
 function choose(found: Unit[], a: number[], b: number[]): { a: Unit[]; b: Unit[]; held: Unit[] } {
@@ -134,8 +152,19 @@ function choose(found: Unit[], a: number[], b: number[]): { a: Unit[]; b: Unit[]
   }
   const inA = take(a, 'A')
   const inB = take(b, 'B')
+  const named = new Set([...inA, ...inB])
   for (const u of inA) if (inB.includes(u)) throw new Refused(`unit ${u.id} is in both A and B`)
-  return { a: inA, b: inB, held: found.filter((u) => !inA.includes(u) && !inB.includes(u)) }
+  return { a: inA, b: inB, held: found.filter((u) => !named.has(u)) }
+}
+
+// The check is the same in every cell, or a cell's verdict says nothing about the change. A unit that
+// touches one of the check's own files can only be held.
+function keepCheck(side: Unit[], name: string, pinned: string[]): void {
+  const lower = pinned.map((p) => p.toLowerCase())
+  for (const u of side) {
+    const file = u.files.map((f) => f.path).find((f) => lower.some((p) => f.toLowerCase() === p || f.toLowerCase().startsWith(`${p}/`)))
+    if (file !== undefined) throw new Refused(`unit ${u.id} in ${name} touches ${file}, which is pinned: the check must be the same in every cell. Leave the unit out of A and B, and every cell has it`)
+  }
 }
 
 // Two attempts are the same when they came to the same outcome and said the same.
@@ -169,16 +198,29 @@ function told(dir: string, name: string, tree: string, first: Ran, second: Ran |
 }
 
 export async function run(ask: RunAsk): Promise<RunRecord> {
-  const d = desk(ask)
+  const d = desk(ask, 'run')
+  try {
+    return await fourCells(d, ask)
+  } finally {
+    d.release()
+  }
+}
+
+async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const state = readState(d)
   if (!state.finish) throw new Refused('no finish since the pin: run `now` first, and name units from its list')
   const finish = state.finish
-  const recipe = readRecipe(path.resolve(d.root, ask.recipe))
+  const recipeFile = path.resolve(d.root, ask.recipe)
+  const recipe = readRecipe(recipeFile)
   if (JSON.stringify([...recipe.exclude].sort()) !== JSON.stringify([...state.pin.exclude].sort())) {
     throw new Refused('this recipe captures other files than the pin did: pin again with it (`pin --recipe`)')
   }
   const found = units(d.store, state.pin.tree, finish.tree)
   const chosen = choose(found, ask.a, ask.b)
+  const own = realPath(recipeFile)
+  const pinned = [...recipe.pinned, ...(inside(d.root, own) ? [path.relative(d.root, own).split(path.sep).join('/')] : [])]
+  keepCheck(chosen.a, 'A', pinned)
+  keepCheck(chosen.b, 'B', pinned)
 
   const all = build(d.store, state.pin.tree, found)
   if (!('tree' in all) || all.tree !== finish.tree) {
@@ -256,9 +298,13 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
 
 /** The last run, and whether the worktree still holds what that run was made for. */
 export function show(w: Where): { record: RunRecord; moved: boolean } {
-  const d = desk(w)
-  const state = readState(d)
-  if (!state.last) throw new Refused('no run yet for this worktree')
-  const record = JSON.parse(fs.readFileSync(path.join(d.dir, 'runs', state.last, 'run.json'), 'utf8')) as RunRecord
-  return { record, moved: scan(d.store, d.root, record.exclude).tree !== record.finish.tree }
+  const d = desk(w, 'show')
+  try {
+    const state = readState(d)
+    if (!state.last) throw new Refused('no run yet for this worktree')
+    const record = JSON.parse(fs.readFileSync(path.join(d.dir, 'runs', state.last, 'run.json'), 'utf8')) as RunRecord
+    return { record, moved: scan(d.store, d.root, record.exclude).tree !== record.finish.tree }
+  } finally {
+    d.release()
+  }
 }
