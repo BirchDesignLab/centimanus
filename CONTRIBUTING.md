@@ -19,7 +19,7 @@ CI runs on Windows with Node 24, one job per check, side by side. The job named 
 - Tests: `npm test`, with a report in the job summary (counts, the slowest ten, each failure with its place).
 - Tests on a short-named TEMP: `npm run test:short-temp`, the suite again with TEMP on an 8.3 name, as the runner has it.
 - Build: `npm run build`, the interface into `web/dist`.
-- House rules: `node scripts/ci/rules.mjs`. No em dash in what a pull request adds, no dependencies in `server/` or `engine/`, relative imports there end in `.ts`.
+- House rules: `node scripts/ci/rules.mjs`. No em dash and no merge conflict marker in what a pull request adds, no dependencies in `server/` or `engine/`, relative imports there end in `.ts`.
 - House rules also read `scripts/ci/sensitive.json`: see "Sensitive paths" below.
 - Mutants: `npm run mutants`, run only when the pull request changes `server/src/reduce.ts`. It breaks the reducer one rule at a time, and every break must fail a test.
 

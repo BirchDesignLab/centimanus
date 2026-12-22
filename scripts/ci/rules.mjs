@@ -11,6 +11,10 @@
 //      in an area or in notSensitive; no glob in the file is stale; a change to an area's files
 //      comes with a change to one of its proof tests, or a line in the pull request body (env
 //      PR_BODY): `No proof test for S<n>: <reason>`.
+//   5. No merge conflict marker in anything the change adds, or on a whole tree anywhere in a
+//      tracked text file: a line that opens, closes or names the base of a conflict, and the
+//      line of equals signs between them in a file that has an opening one. A merge whose
+//      conflicted file is staged by hand commits its markers, and nothing else stops that.
 //
 //   node scripts/ci/rules.mjs                 what this branch changed since main (a local run)
 //   node scripts/ci/rules.mjs --base <rev>    what changed since <rev>, working tree included
@@ -70,6 +74,27 @@ export function emDashBreaks(lines) {
     if (NOT_PROSE(l.file)) continue
     const at = l.text.indexOf(EM_DASH)
     if (at >= 0) found.push({ rule: 'no-em-dash', file: l.file, line: l.line, message: `Em dash at column ${at + 1}. Use a colon, a comma, parentheses or a new sentence.` })
+  }
+  return found
+}
+
+// Seven of one character, then a space or the end of the line. The middle line is seven equals signs
+// and nothing else, which is also how a heading is underlined: it counts only beside an opening line.
+const CONFLICT_EDGE = /^(<{7}|>{7}|\|{7})( |$)/
+const CONFLICT_OPEN = /^<{7}( |$)/
+const CONFLICT_MIDDLE = /^={7}$/
+
+/** Merge conflict markers in a set of lines. */
+export function conflictBreaks(lines) {
+  const found = []
+  const bare = (text) => text.replace(/\r$/, '')
+  const opened = new Set(lines.filter((l) => CONFLICT_OPEN.test(bare(l.text))).map((l) => l.file))
+  for (const l of lines) {
+    if (NOT_PROSE(l.file)) continue
+    const text = bare(l.text)
+    if (CONFLICT_EDGE.test(text) || (CONFLICT_MIDDLE.test(text) && opened.has(l.file))) {
+      found.push({ rule: 'no-conflict-marker', file: l.file, line: l.line, message: 'A merge conflict marker. Resolve the conflict and take the marker out.' })
+    }
   }
   return found
 }
@@ -329,11 +354,11 @@ function walkTs(dir) {
   return fs.readdirSync(abs, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.ts')).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/'))
 }
 
-/** Runs the four rules. `mode` is { all: true } or { base: '<rev>' }. Returns the breaks. */
+/** Runs the five rules. `mode` is { all: true } or { base: '<rev>' }. Returns the breaks. */
 export function check(mode) {
   const breaks = []
 
-  // 1. Em dashes
+  // 1. Em dashes, and 5. conflict markers, in the same lines
   let lines = []
   if (mode.all) {
     for (const file of git(['ls-files']).split('\n').filter(Boolean)) {
@@ -351,6 +376,7 @@ export function check(mode) {
     }
   }
   breaks.push(...emDashBreaks(lines))
+  breaks.push(...conflictBreaks(lines))
 
   // 2. No dependencies
   const pkgs = [['package.json', 'The root package (the server runs from it)'], ['server/package.json', 'server/'], ['engine/package.json', 'engine/']]
@@ -392,6 +418,7 @@ const TITLES = {
   'no-dependencies': 'No dependencies in server/ or engine/',
   'import-ts': 'Relative imports end in .ts',
   'sensitive-paths': 'Sensitive paths are placed, and changes to them proved',
+  'no-conflict-marker': 'No merge conflict marker',
 }
 
 export function summarize(breaks, scope) {

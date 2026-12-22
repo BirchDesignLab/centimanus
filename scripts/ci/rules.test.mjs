@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addedLines, dependencyBreaks, emDashBreaks, IMPORT_DIRS, importBreaks, lockBreaks, sensitiveBreaks, tokenize } from './rules.mjs'
+import { addedLines, conflictBreaks, dependencyBreaks, emDashBreaks, IMPORT_DIRS, importBreaks, lockBreaks, sensitiveBreaks, tokenize } from './rules.mjs'
 
 const DASH = String.fromCodePoint(0x2014)
+// Built here, so that this file holds no line that is a marker.
+const [OPEN, MIDDLE, CLOSE, BASE] = ['<', '=', '>', '|'].map((c) => c.repeat(7))
 
 test('added lines come out of a -U0 diff with their new line numbers', () => {
   const diff = ['diff --git a/x.md b/x.md', '--- a/x.md', '+++ b/x.md', '@@ -3,0 +4,2 @@', '+one', '+two', '@@ -9 +11 @@', '-old', '+new', 'diff --git a/gone.md b/gone.md', '--- a/gone.md', '+++ /dev/null', '@@ -1 +0,0 @@', '-bye'].join('\n')
@@ -24,6 +26,37 @@ test('an em dash in an added line is a break, with its place', () => {
 
 test('captured fixtures and the lockfile are not prose', () => {
   assert.deepEqual(emDashBreaks([{ file: 'server/test/fixtures/p.json', line: 1, text: DASH }, { file: 'package-lock.json', line: 1, text: DASH }]), [])
+})
+
+test('a merge conflict marker in an added line is a break, with its place', () => {
+  const found = conflictBreaks([
+    { file: 'CLAUDE.md', line: 31, text: `${OPEN} HEAD` },
+    { file: 'CLAUDE.md', line: 32, text: 'ours' },
+    { file: 'CLAUDE.md', line: 33, text: `${BASE} base` },
+    { file: 'CLAUDE.md', line: 34, text: MIDDLE },
+    { file: 'CLAUDE.md', line: 35, text: 'theirs' },
+    { file: 'CLAUDE.md', line: 36, text: `${CLOSE} origin/main\r` },
+  ])
+  assert.deepEqual(found.map((b) => [b.file, b.line, b.rule]), [31, 33, 34, 36].map((line) => ['CLAUDE.md', line, 'no-conflict-marker']))
+})
+
+// A merge of main once left its markers in CLAUDE.md, staged by hand and committed: nothing failed.
+test('the markers a merge left in a file are found in what a pull request adds', () => {
+  const diff = ['diff --git a/CLAUDE.md b/CLAUDE.md', '--- a/CLAUDE.md', '+++ b/CLAUDE.md', '@@ -31 +31,5 @@', '-old', `+${OPEN} HEAD`, '+ours', `+${MIDDLE}`, '+theirs', `+${CLOSE} origin/main`].join('\n')
+  assert.deepEqual(conflictBreaks(addedLines(diff)).map((b) => b.line), [31, 33, 35])
+})
+
+test('seven equals signs alone are a heading, not a marker; nor is a longer run, or one inside a line', () => {
+  assert.deepEqual(conflictBreaks([
+    { file: 'notes.md', line: 2, text: MIDDLE },
+    { file: 'notes.md', line: 5, text: `${OPEN}<` },
+    { file: 'notes.md', line: 6, text: `a ${OPEN} HEAD` },
+    { file: 'notes.md', line: 7, text: `${CLOSE}>> shifted` },
+  ]), [])
+})
+
+test('a captured fixture may hold markers', () => {
+  assert.deepEqual(conflictBreaks([{ file: 'server/test/fixtures/p.json', line: 1, text: `${OPEN} HEAD` }]), [])
 })
 
 test('dependencies in a package that takes none are breaks, with the line', () => {
