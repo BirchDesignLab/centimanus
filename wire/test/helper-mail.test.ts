@@ -176,3 +176,18 @@ test('a helper answering a message it was not shown is told to tell the session 
   assert.match((await p.root('say', { re: id, text: 'yes' })).text, /call `hear`, then answer/)
   await p.end()
 })
+
+test('the server looks again for a rollout that was not there on the first call', async () => {
+  const w = world()
+  const sessions = mk(w.dir, 'sessions')
+  rollout(sessions, Date.now(), ROOT)
+  const codex = start(w, { CENTIMANUS_CODEX_DIR: sessions })
+  const child = () => codex.call('claim', { what: 'gpu' }, meta(CHILD, w.lab))
+  await codex.call('claim', { what: 'port:1' }, meta(ROOT, w.lab))
+  await child()
+  rollout(sessions, Date.now(), CHILD, { parent: ROOT })
+  await new Promise((r) => setTimeout(r, 1100))
+  await codex.call('claim', { what: 'port:2' }, meta(CHILD, w.lab))
+  assert.deepEqual(events(w).flatMap((e) => (e.t === 'claim' ? [e.hand] : [])), [`codex:${ROOT}`, `codex:${CHILD}`, `codex:${ROOT}`])
+  await codex.end()
+})

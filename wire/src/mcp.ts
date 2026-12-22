@@ -22,7 +22,7 @@ import { open } from '../../records/src/db.ts'
 import { idleMinutes, oneLine, touch, TOUCH_MS } from './hands.ts'
 import { MAX_FILES } from './files.ts'
 import type { Reply } from './log.ts'
-import { codexSessions, rootThread } from './threads.ts'
+import { codexSessions, lookRoot, rootCache } from './threads.ts'
 import { ask, claim, hear, MAX_SET, release, render, say, who } from './wire.ts'
 import type { Call, Caller, Result } from './wire.ts'
 
@@ -230,14 +230,10 @@ export function serve(s: Serve): void {
   const named = session ? `claude:${session}` : null
   if (named) served.add(named)
   const notClaude = (): void => void (named && served.delete(named))
-  // Each thread's root is read once and remembered: a hand does not change under the claims it made.
+  // A thread's root is remembered once it has been read (threads.ts): a hand does not then change
+  // under the claims it made.
   const sessions = codexSessions(s.env, s.home)
-  const roots = new Map<string, string>()
-  const root = (thread: string): string => {
-    let at = roots.get(thread)
-    if (at === undefined) roots.set(thread, (at = rootThread(sessions, thread, now())))
-    return at
-  }
+  const root = rootCache((thread, at) => lookRoot(sessions, thread, at), now)
 
   const timer = setInterval(() => {
     for (const hand of served) {

@@ -70,15 +70,50 @@ function metaOf(sessions: string, thread: string, now: number): Record<string, u
   return null
 }
 
-/** The thread at the root of `thread`'s line of parents, five levels up at most: the last parent named, or `thread` itself when none is. */
-export function rootThread(sessions: string | null, thread: string, now: number): string {
-  if (!sessions) return thread
+export type Looked = { root: string; read: boolean }
+
+/**
+ * The thread at the root of `thread`'s line of parents, five levels up at most: the last parent named,
+ * or `thread` itself when none is. `read` is false when the walk stopped at a rollout it could not
+ * read, the thread's own or a parent's, so a later look may answer otherwise.
+ */
+export function lookRoot(sessions: string | null, thread: string, now: number): Looked {
   let at = thread
+  if (!sessions) return { root: at, read: true }
   for (let level = 0; level < THREAD_DEPTH; level++) {
     const meta = metaOf(sessions, at, now)
-    const parent = meta?.parent_thread_id
-    if (typeof parent !== 'string' || !PARENT.test(parent)) return at
+    if (!meta) return { root: at, read: false }
+    const parent = meta.parent_thread_id
+    if (typeof parent !== 'string' || !PARENT.test(parent)) break
     at = parent
   }
-  return at
+  return { root: at, read: true }
+}
+
+export const rootThread = (sessions: string | null, thread: string, now: number): string => lookRoot(sessions, thread, now).root
+
+export const LOOK_MS = 1000
+export const LOOK_FOR_MS = 30_000
+
+/**
+ * A thread's root, looked for until it has been read and then remembered. Until then a call gets what
+ * the last look said, with one look a second at most for a thread, and after 30 seconds from the
+ * first that answer is remembered as it is.
+ */
+export function rootCache(look: (thread: string, now: number) => Looked, clock: () => number): (thread: string) => string {
+  const known = new Map<string, string>()
+  const waiting = new Map<string, { root: string; first: number; last: number }>()
+  return (thread) => {
+    const kept = known.get(thread)
+    if (kept !== undefined) return kept
+    const now = clock()
+    const old = waiting.get(thread)
+    if (old && now - old.first < LOOK_FOR_MS && now - old.last < LOOK_MS) return old.root
+    const found = old && now - old.first >= LOOK_FOR_MS ? { root: old.root, read: true } : look(thread, now)
+    if (found.read) {
+      known.set(thread, found.root)
+      waiting.delete(thread)
+    } else waiting.set(thread, { root: found.root, first: old?.first ?? now, last: now })
+    return found.root
+  }
 }
