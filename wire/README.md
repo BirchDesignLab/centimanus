@@ -16,6 +16,7 @@ A **hand** is one session of either vendor, its subagents included ([how far tha
 | The MCP server | `node wire/src/main.ts mcp`, on standard input and output |
 | The log | the records list `machine` / `wire` / `log` (see `records/`), append only |
 | Who is here | one small file per hand under `<data>/wire/hands/` |
+| The inbox page's pairing | `<data>/page-key.json`, a hash of [the key](#the-inbox-page) |
 | The code | `wire/src/` |
 | The tests | `wire/test/` |
 
@@ -66,13 +67,19 @@ Puts a question, lists the open ones, answers one. The answer goes to the hand t
 
 ```
 npm run wire -- log [--since <id>]
-npm run wire -- state
+npm run wire -- state [--page]
 ```
-The log as it was written, and everything the wire knows as one JSON object. `claims`, `asks`, `log` and `state` take no messages and mark no hand.
+The log as it was written, and everything the wire knows as one JSON object (with `--page`, [what the inbox page is given](#the-inbox-page)). `claims`, `asks`, `log` and `state` take no messages and mark no hand.
+
+```
+npm run wire -- pair
+npm run wire -- answer --page
+```
+Yours, and the inbox page's. See [The inbox page](#the-inbox-page).
 
 `--as <name>` says which person you are (default `you`). `--json` prints a result as JSON. `--db <file>` names the records file and `--data <dir>` the data folder; without them `CENTIMANUS_RECORDS` and `CENTIMANUS_DATA`, else the machine's own. `--data` takes the records file with it unless one is named. Words that start with `--` go after a bare `--`.
 
-`say`, `answer` and `release --force` speak as you, so they are refused unless standard input and standard output are both terminals.
+`say`, `answer` and `release --force` speak as you, so they are refused unless standard input and standard output are both terminals. `pair` is refused the same way, and in a Claude Code session's shell too. `answer --page` asks for the pairing key instead of a terminal.
 
 Exit codes: 0 done, 2 refused or wrong usage (the reason on standard error), 3 held.
 
@@ -83,6 +90,22 @@ HELD: C:/work/shop/web/app.ts is not yours. claude:7a63 holds C:/work/shop/web, 
 They are doing: the checkout redesign
 Do not go on there. Say something to claude:7a63, or ask the developer.
 ```
+
+## The inbox page
+
+The inbox server starts the wire as a process to read it and to answer an ask. It never imports it.
+
+**`state --page`** is `state` cut to what a page can hold, as one line of JSON: the hands that are here (no `human:` hand: each command makes one for 30 seconds, though its claims and messages show), every standing claim, and of the last 24 hours at most 100 messages, 50 refusals and 20 answered asks, with at most 50 open asks. `more` says how many of each were left out. Messages that still wait on somebody come first (not heard, left before hearing, or blocking with no done or refused; blocking ones before the rest), then the newest. Refusals are one line per hand, thing and holder, with a count, and the claim that caused it while that stands. An open ask older than a day whose asker is gone is the first left out. It takes no mail and marks no hand.
+
+**`pair`** makes a key that says a browser is yours. It prints the key once, and the address `http://127.0.0.1:<port>/#/pair/<key>` (the port is `CENTIMANUS_PORT`, else 7717), which pairs the browser that opens it. Only the key's hash is kept, in `<data>/page-key.json`:
+
+```json
+{ "sha256": "<hex>", "made": 1797940800000 }
+```
+
+That shape is fixed, so another part can check the same pairing for an act of its own. Pairing again ends the key before. It is refused unless both ends are terminals, and in a Claude Code session's shell, by the installer's own check.
+
+**`answer --page`** reads `{ "key", "ask", "text" }` and nothing else from standard input, so neither the key nor your words are in an argument. The key is compared in constant time before the records file is opened. A right key answers the ask as `human:you`, as `answer` does, and like any command it marks that hand's waiting mail as heard. It prints `{ "ok": true, "ask": 412 }`, or `{ "ok": false, "error": "...", "key": true or false }` with exit 2, where `key` says it was the key that was refused.
 
 ## Install
 
@@ -224,6 +247,8 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 - A Claude call and a Codex call are each told apart as above. Proved in `wire/test/mcp.test.ts`, in the shape a probe captured.
 - The command line's exit codes hold, and a wrong command line makes no file. Proved in `wire/test/main.test.ts`.
 - `wire/src` imports only Node's own modules, `records/` and itself. Proved in `wire/test/boundary.test.ts`.
+- The page is given no more than its bounds, unsettled messages before settled ones, how many were left out, and nothing is marked by reading it. Proved in `wire/test/page.test.ts`.
+- `pair` is refused without a terminal on both ends or in a Claude Code session's shell, and then writes nothing; its file holds no key; a second `pair` ends the first key. `answer --page` with no key file, a wrong key or other input writes no row and opens no records file, and with the right key answers once. Proved in `wire/test/page.test.ts`.
 - `print` writes and starts nothing; `install` and `uninstall` are refused without a terminal on both ends, in a Claude Code session's shell, and without their own word typed, and `install` from a linked worktree. Proved in `wire/test/install.test.ts`.
 - A config file is copied before it is changed, and replaced by a flushed file renamed over it; a failed write, a shape not understood, or a file seen to have changed meanwhile leaves it as it is. Proved in `wire/test/install.test.ts`.
 - Installing twice leaves one server, one entry and one table; `uninstall` takes out only those, and gives a `config.toml` back byte for byte. Proved in `wire/test/install.test.ts`, on temp files with a stand-in for `claude`.
@@ -233,7 +258,8 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 - **The installer was not run against a real `claude` by its tests.** They use a stand-in that says what Claude Code 2.1.331 said on Windows ([the probe](../scripts/probes/README.md#wire-install-probemjs)). Another version may word it otherwise: a `get` that is not understood stops `install` and `uninstall`.
 - **A write by another program in the instant between the last look and the rename is lost.** The file is read again before every try, which narrows the gap and cannot close it.
 - **It is advice.** Nothing stops a session that does not call it, or that goes on after `HELD`.
-- **It cannot always tell you from an agent with a shell.** `say`, `answer`, `release --force`, `install` and `uninstall` need a terminal on standard input and output, so a command run through pipes is refused. An agent that can type into a real terminal is not stopped by this. `install` and `uninstall` also refuse a Claude Code session's shell and ask for a typed word; a session that sets out to get around that can (it can clear the variable, open its own console, edit the code or edit the files itself). The guards stop the plain case. The MCP tools have no `answer`, no force and no install. Without a terminal a command still claims, asks and releases its own, and `hear --again`, `state` and `log` show what was already there to read.
+- **The pairing key stops a program that only finds the inbox's address.** It does not stop one that drives your own paired browser, reads that browser's storage, replaces the key file or writes a row into the records file: they are all yours to the system.
+- **It cannot always tell you from an agent with a shell.** `say`, `answer`, `release --force`, `pair`, `install` and `uninstall` need a terminal on standard input and output, so a command run through pipes is refused. An agent that can type into a real terminal is not stopped by this. `install` and `uninstall` also refuse a Claude Code session's shell and ask for a typed word; a session that sets out to get around that can (it can clear the variable, open its own console, edit the code or edit the files itself). The guards stop the plain case. The MCP tools have no `answer`, no force and no install. Without a terminal a command still claims, asks and releases its own, and `hear --again`, `state` and `log` show what was already there to read.
 - **Some spellings of one thing do not clash:** `\\?\C:\...`, `file:///C:/...`, a trailing dot (`web.`), a glob (`web/*` against `web/a.ts`), `gpu` against `gpu:0`, a space after a prefix's colon (`port: 9443` against `port:9443`), `..` inside a `host:` name, and 8.3 short names. Name a thing the plain way.
 - **A spawned Codex thread is found only through recent rollouts.** A rollout is read only from the three newest day folders, by local date, with a first line under 1 MB. A thread whose own rollout cannot be read is a hand of its own, and its parent's claim is held against it. When a parent's rollout cannot be read, that parent is taken as the root, so a thread two or more levels under an old one can still be another hand. Only five levels up are followed.
 - **After the machine wakes, every hand looks gone for up to 10 seconds**, until the servers touch again. A claim made in that window releases the sleeper's.
@@ -259,6 +285,7 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 | `wire/src/threads.ts` | The thread at the root of a spawned Codex thread, from its rollouts. |
 | `wire/src/files.ts` | What a file was when a message pointed at it, and what it is now. |
 | `wire/src/wire.ts` | The operations, the claim rule and the words results come back in. |
+| `wire/src/page.ts` | What the inbox page is given, the pairing key and an answer from the page. |
 | `wire/src/mcp.ts` | The MCP server: identity per call, the six tools, the touch timer. |
 | `wire/src/install.ts` | Registering the server with each vendor, and taking it out. |
 | `wire/src/main.ts` | The command line. |

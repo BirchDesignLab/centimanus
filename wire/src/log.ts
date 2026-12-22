@@ -40,11 +40,13 @@ export type Mail =
 // A message a hand has been shown, and when it was first.
 export type Heard = Mail & { heardAt: number }
 export type Ask = { id: number; at: number; hand: string; text: string; options: string[] }
-export type Answered = Ask & { answer: { id: number; at: number; text: string; who: string | null } }
+export type Answered = Ask & { answer: { id: number; at: number; text: string; who: string | null; noTerminal?: true } }
+// A claim that was refused: `hand` asked for `thing` and `by` held what it clashes with.
+export type Refused = { id: number; at: number; hand: string; thing: string; show: string; by: string }
 // Where a sent message stands with one receiver. `gone`: it left before hearing it.
 export type Standing = 'open' | 'heard' | 'answered' | Reply | 'gone'
 // A say, and per receiver where it stands. `reply` is the id of that receiver's last reply.
-export type Sent = { id: number; at: number; from: string; text: string; blocking: boolean; re: number | null; files: number; to: { hand: string; state: Standing; reply: number | null }[] }
+export type Sent = { id: number; at: number; from: string; said: string; text: string; blocking: boolean; re: number | null; files: number; noTerminal?: true; to: { hand: string; state: Standing; reply: number | null }[] }
 
 export type State = {
   // The claims that stand: not released, and the holder live or `until` still ahead.
@@ -58,6 +60,8 @@ export type State = {
   sent: Sent[]
   asks: Ask[]
   answered: Answered[]
+  // Oldest first. They change no claim.
+  refusals: Refused[]
 }
 
 const text = (v: unknown): v is string => typeof v === 'string'
@@ -118,6 +122,7 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
   const mail: { to: string[]; mail: Mail }[] = []
   const says = new Map<number, { row: LogRow; e: Extract<Event, { t: 'say' }>; replies: Map<string, { id: number; state?: Reply }> }>()
   const asks = new Map<number, Ask & { answer?: Answered['answer'] }>()
+  const refusals: Refused[] = []
 
   const apply = (row: LogRow): void => {
     const e = parseEvent(row.body)
@@ -139,6 +144,9 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
       }
       case 'release':
         held = held.filter((c) => !(c.hand === e.hand && (('all' in e && e.all === true) || ('thing' in e && c.thing === e.thing))))
+        break
+      case 'refused':
+        refusals.push({ id, at, hand: e.hand, thing: e.thing, show: e.show, by: e.by })
         break
       case 'say': {
         const { re, state, blocking, files, noTerminal } = e
@@ -171,7 +179,7 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
       case 'answer': {
         const ask = asks.get(e.ask)
         if (!ask) break
-        ask.answer = { id, at, text: e.text, who: e.who ?? null }
+        ask.answer = { id, at, text: e.text, who: e.who ?? null, ...(e.noTerminal ? { noTerminal: e.noTerminal } : {}) }
         mail.push({ to: [ask.hand], mail: { kind: 'answer', id, at, ask: ask.id, question: ask.text, text: e.text, who: e.who ?? null, ...(e.noTerminal ? { noTerminal: e.noTerminal } : {}) } })
         break
       }
@@ -232,7 +240,9 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
     id: row.id,
     at: row.at,
     from: e.from,
+    said: e.said,
     text: e.text,
+    ...(e.noTerminal ? { noTerminal: e.noTerminal } : {}),
     blocking: e.blocking === true,
     re: e.re ?? null,
     files: e.files?.length ?? 0,
@@ -257,7 +267,7 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
     else open.push(a)
   }
   // fromEntries makes an own entry of any name, `__proto__` too.
-  return { claims, lapsed, unheard: Object.fromEntries(unheard), heard: Object.fromEntries(heard), sent, asks: open, answered }
+  return { claims, lapsed, unheard: Object.fromEntries(unheard), heard: Object.fromEntries(heard), sent, asks: open, answered, refusals }
 }
 
 /** Every row of the log, oldest first. Throws when the records file cannot be read. */

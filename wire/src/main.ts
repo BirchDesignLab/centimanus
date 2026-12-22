@@ -19,6 +19,7 @@ import type { Install, Start, Vendor } from './install.ts'
 import { readRows } from './log.ts'
 import type { LogRow } from './log.ts'
 import { serve } from './mcp.ts'
+import { answerFromPage, pageState, pair, pairRefusal, readInput } from './page.ts'
 import { answer, ask, claim, hear, release, render, renderAsks, renderClaims, renderEnds, say, state as stateOf, who } from './wire.ts'
 import type { Call, Result } from './wire.ts'
 
@@ -35,7 +36,9 @@ const USAGE = `wire: who is on this machine, what each holds, and what they say 
   asks
   answer <id> <text>
   log [--since <id>]
-  state                    everything, as JSON
+  state [--page]           everything, as JSON; --page: what the inbox page is given
+  pair                     a new key for the inbox page, shown once
+  answer --page            the inbox page's answer: { key, ask, text } on standard input
   mcp                      the MCP server, on standard input and output
   print | status | install | uninstall [--vendor claude|codex]
                            register the MCP server with Claude Code and Codex
@@ -45,15 +48,15 @@ const USAGE = `wire: who is on this machine, what each holds, and what they say 
 and CENTIMANUS_DATA, else the machine's own. --force releases another hand's claim.
 --in <dir> is the folder relative paths are read against, else the one you are in.
 A claim from here has no process to keep it, so it needs --for. say, answer and release --force
-are yours, as install and uninstall are: they are refused unless standard input and standard output
-are both terminals. Without both, no command shows you new messages or marks them heard. install and uninstall are refused in a Claude Code session's shell, and ask you
+are yours, as install, uninstall and pair are: they are refused unless standard input and standard output
+are both terminals. answer --page asks for the key pair made instead. Without both, no command shows you new messages or marks them heard. install, uninstall and pair are refused in a Claude Code session's shell, and the first two ask you
 to type the command's name. --claude-settings <file> and --codex-config <file> name other config
 files; with --claude-settings, claude is not started.`
 
 // ---------- the arguments ----------
 
 const VALUE_FLAGS = new Set(['as', 'db', 'data', 'why', 'for', 'since', 'in', 're', 'file', 'vendor', 'claude-settings', 'codex-config'])
-const BOOL_FLAGS = new Set(['json', 'all', 'force', 'help', 'done', 'refused', 'blocking', 'again', 'sent'])
+const BOOL_FLAGS = new Set(['json', 'all', 'force', 'help', 'done', 'refused', 'blocking', 'again', 'sent', 'page'])
 const EVERY = ['as', 'db', 'data', 'json']
 const INSTALL = ['vendor', 'claude-settings', 'codex-config']
 const INSTALLER = new Set(['print', 'status', 'install', 'uninstall'])
@@ -68,9 +71,10 @@ const COMMANDS: Record<string, { shape: string; min: number; max: number; own: s
   hear: { shape: '[--again | --sent]', min: 0, max: 0, own: ['again', 'sent'] },
   ask: { shape: '<text>', min: 1, max: Infinity, own: [] },
   asks: { shape: '', min: 0, max: 0, own: [] },
-  answer: { shape: '<id> <text>', min: 2, max: Infinity, own: [] },
+  answer: { shape: '<id> <text>', min: 2, max: Infinity, own: ['page'] },
   log: { shape: '[--since <id>]', min: 0, max: 0, own: ['since'] },
-  state: { shape: '', min: 0, max: 0, own: [] },
+  state: { shape: '[--page]', min: 0, max: 0, own: ['page'] },
+  pair: { shape: '', min: 0, max: 0, own: [] },
   mcp: { shape: '', min: 0, max: 0, own: [] },
   print: { shape: '[--vendor claude|codex]', min: 0, max: 0, own: INSTALL },
   status: { shape: '[--vendor claude|codex]', min: 0, max: 0, own: INSTALL },
@@ -183,6 +187,24 @@ function install(p: Parsed, io: Io, command: Install['command']): number | Promi
   return confirmed(options, io.input).then((yes) => (yes ? installer(options) : 2))
 }
 
+// A new key for the inbox page, with the address that pairs a browser in one click. The key is after
+// the `#`, which a browser does not send.
+function paired(p: Parsed, io: Io): number {
+  const why = pairRefusal(io.tty, io.env)
+  if (why) return refuse(why)
+  const { data } = places(p, io)
+  let key: string
+  try {
+    key = pair(data, io.now())
+  } catch (e) {
+    return refuse(`the key file could not be written: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  const n = Number(envVar('CENTIMANUS_PORT', io.env) ?? 7717)
+  const port = Number.isInteger(n) && n > 0 && n < 65536 ? n : 7717
+  io.out(`A new key for the inbox page, shown once:\n\n  ${key}\n\nOpen this in the browser to pair it, or paste the key into the page:\nhttp://127.0.0.1:${port}/#/pair/${key}\n\nPairing again ends this key, in every browser that has it.\n`)
+  return 0
+}
+
 /**
  * Runs one command line. Returns the exit code, or for install and uninstall a promise of it;
  * `mcp` returns 0 at once and serves until its input ends.
@@ -202,9 +224,12 @@ export function run(argv: string[], io: Io): number | Promise<number> {
     }
     const shape = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined
     if (!shape) return refuse(`unknown command ${command}. Commands: ${Object.keys(COMMANDS).join(', ')}`)
-    const allowed = command === 'mcp' ? ['db', 'data'] : INSTALLER.has(command) ? shape.own : [...EVERY, ...shape.own]
+    // The page's answer has its three fields on standard input, and no words here.
+    const fromPage = command === 'answer' && p.flag.has('page')
+    const allowed = command === 'mcp' ? ['db', 'data'] : command === 'pair' ? ['data'] : fromPage ? ['page', 'db', 'data'] : INSTALLER.has(command) ? shape.own : [...EVERY, ...shape.own]
     for (const key of [...Object.keys(p.value), ...p.flag]) if (!allowed.includes(key)) refuse(`${command} takes no --${key}`)
-    if (p.pos.length < shape.min || p.pos.length > shape.max) refuse(`usage: wire ${command} ${shape.shape}`.trimEnd())
+    const { min, max } = fromPage ? { min: 0, max: 0 } : shape
+    if (p.pos.length < min || p.pos.length > max) refuse(`usage: wire ${command} ${fromPage ? '--page' : shape.shape}`.trimEnd())
 
     // Everything is checked before the file is opened: a wrong command line makes no file.
     const as = p.value.as ?? 'you'
@@ -214,7 +239,7 @@ export function run(argv: string[], io: Io): number | Promise<number> {
     const since = Number(p.value.since ?? 0)
     if (!Number.isSafeInteger(since) || since < 0) refuse('--since takes a row id')
     const [first = '', ...others] = p.pos
-    if (command === 'answer' && !/^[1-9][0-9]*$/.test(first)) refuse('answer takes the number of the ask, then the text')
+    if (command === 'answer' && !fromPage && !/^[1-9][0-9]*$/.test(first)) refuse('answer takes the number of the ask, then the text')
     const { re, in: folder } = p.value
     if (re !== undefined && !/^[1-9][0-9]*$/.test(re)) refuse('--re takes the number of a message')
     if (p.flag.has('done') && p.flag.has('refused')) refuse('a reply is --done or --refused, not both')
@@ -224,12 +249,21 @@ export function run(argv: string[], io: Io): number | Promise<number> {
     const things = p.pos.length > 1 ? { things: p.pos } : p.pos.length ? { what: first } : {}
     // What goes out as the developer's own is typed at a terminal, and so is what changes what
     // every session on the machine may do.
-    const voice = ['say', 'answer', 'install', 'uninstall'].includes(command) ? command : p.flag.has('force') ? 'release --force' : null
+    const voice = fromPage ? null : ['say', 'answer', 'install', 'uninstall'].includes(command) ? command : p.flag.has('force') ? 'release --force' : null
     if (voice && !(io.tty.input && io.tty.output)) refuse(`${voice} is the developer's voice: run it in a terminal. Standard input and standard output both have to be one, and here they are not`)
 
     if (INSTALLER.has(command)) return install(p, io, command as Install['command'])
+    if (command === 'pair') return paired(p, io)
 
     const { file, data } = places(p, io)
+    // Nothing is opened here: the key is checked before the records file is.
+    if (fromPage) {
+      return readInput(io.input).then((input) => {
+        const said = answerFromPage(input, { data, file, home: io.home, cwd: io.cwd, pid: io.pid, now: io.now })
+        io.out(`${JSON.stringify(said)}\n`)
+        return said.ok ? 0 : 2
+      })
+    }
     if (command === 'mcp') {
       serve({ input: io.input, out: io.out, file, data, env: io.env, cwd: io.cwd, home: io.home, pid: io.pid })
       return 0
@@ -284,6 +318,12 @@ export function run(argv: string[], io: Io): number | Promise<number> {
       }
       default: {
         // claims, asks and state read only: no hand is marked and no mail is taken.
+        if (command === 'state' && p.flag.has('page')) {
+          // On one line: it is read by the inbox server, and kept small.
+          const page = pageState({ db, data, now })
+          io.out(`${JSON.stringify(page)}\n`)
+          return page.ok ? 0 : 2
+        }
         const s = stateOf({ db, data, now })
         if (command === 'state') {
           io.out(`${JSON.stringify(s, null, 2)}\n`)
