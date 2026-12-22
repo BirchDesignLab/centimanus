@@ -1,13 +1,14 @@
 // Do the inbox's two readings of a permission request agree? One session: a prompt, then a
 // provisional Bash permission request, nothing after. At each whole millisecond of its age, the row
-// (`toRow`) shows it as needing the developer exactly when the digest counts it as a stop. Two
-// readings could agree and both be wrong, so two anchors hold as well: at 6,000 ms it is hidden and
-// not counted, at 8,000 ms it is visible and counted.
+// (`toRow`) and the digest's count are in one of two states: working with 0 stops, or needs with
+// exactly 1. Anything else fails: a stop the row hides, a row nothing counts, one request counted
+// twice. Two readings could agree and both be wrong, so two anchors hold as well: working with 0 at
+// 6,000 ms, needs with 1 at 8,000 ms.
 //
 // Runs inside a cell, on that cell's own reduce, digest and toRow. No sleeps: the time is made up.
 // The event shapes are those of server/test/view.test.ts and server/test/digest.test.ts.
 //
-// Its last line says the verdict, with the rules that failed and the ages where the two differ.
+// Its last line says the verdict, with the rules that failed and the ages in neither state.
 // Exit 0: pass. Exit 1: fail. Exit 2, and no verdict: the check could not decide, which is not a
 // failure of the code.
 
@@ -35,25 +36,27 @@ try {
     const now = since + age
     return {
       age,
-      visible: toRow(state, { now, desktop: () => null, desktopKnown: false })?.group === 'needs',
-      counted: digest(events, { since: T0 - 1, now, sessionOf: () => known }).totals.stops === 1,
+      group: toRow(state, { now, desktop: () => null, desktopKnown: false })?.group ?? 'no row',
+      stops: digest(events, { since: T0 - 1, now, sessionOf: () => known }).totals.stops,
     }
   }
   const samples = Array.from({ length: TO - FROM + 1 }, (_, i) => at(FROM + i))
-  const differ = samples.filter((s) => s.visible !== s.counted)
+  const waiting = (s) => s.group === 'working' && s.stops === 0
+  const asking = (s) => s.group === 'needs' && s.stops === 1
+  const differ = samples.filter((s) => !waiting(s) && !asking(s))
   const [first, last] = [samples[0], samples.at(-1)]
-  const saw = (s) => `${s.visible ? 'visible' : 'hidden'}, ${s.counted ? 'counted' : 'not counted'}`
+  const saw = (s) => `${s.group}, ${s.stops} ${s.stops === 1 ? 'stop' : 'stops'}`
 
   // Each rule that does not hold, with what was seen.
   const broken = []
-  if (differ.length) broken.push(['visible == counted', `differ at ${differ.length} of ${samples.length} ages, first ${differ[0].age} ms, last ${differ.at(-1).age} ms`])
-  if (first.visible || first.counted) broken.push([`at ${FROM} ms hidden and not counted`, `was ${saw(first)}`])
-  if (!last.visible || !last.counted) broken.push([`at ${TO} ms visible and counted`, `was ${saw(last)}`])
+  if (differ.length) broken.push(['at every age working with 0 stops or needs with 1', `differ at ${differ.length} of ${samples.length} ages, first ${differ[0].age} ms (${saw(differ[0])}), last ${differ.at(-1).age} ms (${saw(differ.at(-1))})`])
+  if (!waiting(first)) broken.push([`at ${FROM} ms working with 0 stops`, `was ${saw(first)}`])
+  if (!asking(last)) broken.push([`at ${TO} ms needs with 1 stop`, `was ${saw(last)}`])
 
   const verdict = broken.length ? 'fail' : 'pass'
   const summary = broken.length
     ? `broken: ${broken.map(([rule, seen]) => `${rule} (${seen})`).join('; ')}`
-    : `visible and counted agree at all ${samples.length} ages from ${FROM} to ${TO} ms, both anchors hold`
+    : `row and count agree at all ${samples.length} ages from ${FROM} to ${TO} ms, both anchors hold`
   process.stdout.write(`${JSON.stringify({ verdict, summary, failed: broken.map(([rule]) => rule), differ })}\n`)
   process.exitCode = broken.length ? 1 : 0
 } catch (e) {
