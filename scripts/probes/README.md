@@ -449,3 +449,17 @@ The tests in `wire/test/mcp.test.ts` use the `_meta` shapes of C2 and X1 with ma
 It runs the [wire](../../wire/README.md) with both vendors' real clients at once. Each starts the wire's own MCP server with a records file and a data folder under `sandbox/wire-live/`, so the machine's own are not written. The Claude Code session claims a folder, the Codex session asks for the same one, and each sends the other a message. It prints what both answered and the wire's log. Raw output goes under `sandbox/wire-live/`.
 
 The run of 12-22-26: a Claude Code session on Haiku claimed a folder, a Codex session on gpt-6-luna was told who held it, each said one thing to the other and heard the other, and both exited 0 in 30 seconds with six rows in the log. It was made before the review's fixes to the wire and has not been run since.
+
+## codex-threads-start.mjs (inbox: a cold start on real rollouts)
+
+Starts the inbox on its own port with a throwaway journal and lets it read every real Codex rollout for the first time. Meanwhile it posts to the hook address every 20 ms and reads the inbox twice a second. It prints counts and times only, never a title, a text, a path, a name or an id, and removes the journal at the end. It writes nothing to Codex's folder.
+
+```
+node scripts/probes/codex-threads-start.mjs [seconds] [port]
+```
+
+The run of 12-22-26 (Windows 11, about 220 rollouts, the largest 44 MB):
+
+- **Hook address:** 1,271 posts in 40 s, none failed. Median 1.1 ms, 99th 18 ms, worst 75.5 ms.
+- **Rows:** none at 0.1 s, 9 at 0.6 s, 14 at 2.2 s and no change after. 6 in "your move", 1 working, 3 recent, 4 quiet, none in "needs you".
+- A row appeared only once its rollout had been read to the end, so no stale question showed during the read.
