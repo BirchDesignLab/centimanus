@@ -1,17 +1,18 @@
 // The four operations: pin the start, take the finish and list the units, run the four versions,
 // show the last run. Everything written goes under <data>/compare/<key>/, one folder per worktree.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { capture, scan } from './capture.ts'
+import { capture, nulList, scan, textOf } from './capture.ts'
 import type { Between, Left } from './capture.ts'
 import { runCell } from './cell.ts'
 import type { Outcome, Ran } from './cell.ts'
-import { openStore, Refused } from './git.ts'
+import { git, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
-import { build, units } from './units.ts'
+import { build, readBlobs, units } from './units.ts'
 import type { Kind, Unit } from './units.ts'
 import { gitFolders, inside, realPath, worktreeKey } from './where.ts'
 import type { Env } from './where.ts'
@@ -36,6 +37,8 @@ export type RunAsk = Where & {
 export type Point = { commit: string; tree: string; at: string }
 export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null }
 export type Held = { id: number; name: string; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string }
+// What judged a run. A pinned file has the bytes the cells have it with; null: no cell has it.
+export type Judge = { recipe: { path: string; sha256: string }; pinned: { path: string; sha256: string | null }[] }
 export type RunRecord = {
   id: string
   at: string
@@ -49,6 +52,7 @@ export type RunRecord = {
   // What the recipe left out of the captures, so `show` looks the same way.
   exclude: string[]
   twice: boolean
+  judge: Judge
   cells: Cell[]
   // Where the run stopped short and why; null: all four cells are here.
   stopped: string | null
@@ -161,12 +165,27 @@ function choose(found: Unit[], a: Pick[], b: Pick[]): { a: Unit[]; b: Unit[]; he
   return { a: inA, b: inB, held: found.filter((u) => !named.has(u)) }
 }
 
+// Is this file the pinned one, or in the pinned folder? Letter case is not told apart.
+const under = (pin: string, file: string): boolean => `${file.toLowerCase()}/`.startsWith(`${pin.toLowerCase()}/`)
+
+// The pinned files with a hash of each. No unit of A or B touches one, so every cell has them as the
+// finish does.
+function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
+  const files = nulList(git(d.store, ['ls-tree', '-r', '-z', '--full-tree', finish]))
+    .map((line) => ({ oid: line.slice(0, line.indexOf('\t')).split(' ')[2] as string, path: textOf(line.slice(line.indexOf('\t') + 1)) }))
+    .filter((f) => pinned.some((p) => under(p, f.path)))
+  const found: Judge['pinned'] = pinned.filter((p) => !files.some((f) => under(p, f.path))).map((p) => ({ path: p, sha256: null }))
+  readBlobs(d.store, files.map((f) => f.oid), (bytes, i) => {
+    found.push({ path: files[i]?.path as string, sha256: crypto.createHash('sha256').update(bytes).digest('hex') })
+  })
+  return found.sort((a, b) => (a.path < b.path ? -1 : 1))
+}
+
 // The check is the same in every cell, or a cell's verdict says nothing about the change. A unit that
 // touches one of the check's own files can only be held.
 function keepCheck(side: Unit[], name: string, pinned: string[]): void {
-  const lower = pinned.map((p) => p.toLowerCase())
   for (const u of side) {
-    const file = u.files.map((f) => f.path).find((f) => lower.some((p) => f.toLowerCase() === p || f.toLowerCase().startsWith(`${p}/`)))
+    const file = u.files.map((f) => f.path).find((f) => pinned.some((p) => under(p, f)))
     if (file !== undefined) throw new Refused(`unit ${u.id} in ${name} touches ${file}, which is pinned: the check must be the same in every cell. Leave the unit out of A and B, and every cell has it`)
   }
 }
@@ -222,9 +241,12 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const found = units(d.store, state.pin.tree, finish.tree)
   const chosen = choose(found, ask.a, ask.b)
   const own = realPath(recipeFile)
-  const pinned = [...recipe.pinned, ...(inside(d.root, own) ? [path.relative(d.root, own).split(path.sep).join('/')] : [])]
+  const ownName = inside(d.root, own) ? path.relative(d.root, own).split(path.sep).join('/') : null
+  const pinned = [...recipe.pinned, ...(ownName === null ? [] : [ownName])]
   keepCheck(chosen.a, 'A', pinned)
   keepCheck(chosen.b, 'B', pinned)
+
+  const judge: Judge = { recipe: { path: ownName ?? own, sha256: recipe.sha256 }, pinned: judged(d, finish.tree, pinned) }
 
   const all = build(d.store, state.pin.tree, found)
   if (!('tree' in all) || all.tree !== finish.tree) {
@@ -289,6 +311,7 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
     units: found.map(({ id, name, path: p, from, line, kind, removed, added, hint }) => ({ id, name, path: p, from, line, kind, removed, added, hint })),
     exclude: state.pin.exclude,
     twice: ask.twice === true,
+    judge,
     cells,
     stopped,
     dir,

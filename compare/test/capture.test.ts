@@ -327,11 +327,12 @@ test('a file git will not take is left out and named', () => {
   }
 })
 
+const tool = (name: string, ...args: string[]): string => execFileSync(path.join(process.env.SystemRoot ?? '', 'System32', name), args, { encoding: 'utf8' }).trim()
+
 test('a folder that cannot be listed is left out and named', { skip: process.getuid?.() === 0 }, () => {
   const w = world()
   write(w.root, 'sub/priv/x.txt', 'x\n')
   const folder = path.join(w.root, 'sub', 'priv')
-  const tool = (name: string, ...args: string[]): string => execFileSync(path.join(process.env.SystemRoot ?? '', 'System32', name), args, { encoding: 'utf8' }).trim()
   const windows = process.platform === 'win32'
   const me = windows ? tool('whoami.exe') : ''
   if (windows) tool('icacls.exe', folder, '/deny', `${me}:(RD)`)
@@ -408,4 +409,28 @@ test('listing what a partial clone tracks fetches nothing into it', () => {
   const before = picture(root)
   assert.throws(() => pin({ root, data: from.data }), /git ls-files failed/)
   assert.deepEqual(picture(root), before)
+})
+
+test('a tracked file that may not be looked at is left out and named with the error, not taken as deleted without a word', { skip: process.getuid?.() === 0 }, () => {
+  const w = world({ 'a.txt': 'a\n', 'priv/x.txt': 'x\n', 'gone.txt': 'g\n' })
+  fs.rmSync(path.join(w.root, 'gone.txt'))
+  const folder = path.join(w.root, 'priv')
+  const file = path.join(folder, 'x.txt')
+  const windows = process.platform === 'win32'
+  const me = windows ? tool('whoami.exe') : ''
+  if (windows) {
+    tool('icacls.exe', file, '/deny', `${me}:(RA)`)
+    tool('icacls.exe', folder, '/deny', `${me}:(RD)`)
+  } else fs.chmodSync(folder, 0)
+  try {
+    assert.deepEqual(pin(w).left, [
+      { path: 'priv', why: 'its files cannot be listed' },
+      { path: 'priv/x.txt', why: `it cannot be looked at: ${windows ? 'EPERM' : 'EACCES'}` },
+    ])
+  } finally {
+    if (windows) {
+      tool('icacls.exe', folder, '/remove:d', me)
+      tool('icacls.exe', file, '/remove:d', me)
+    } else fs.chmodSync(folder, 0o755)
+  }
 })

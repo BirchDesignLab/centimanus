@@ -1,6 +1,8 @@
 // The command line: pin, now, run and show, as the developer types them.
 
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { main } from '../src/main.ts'
@@ -106,4 +108,18 @@ test('the table warns when one side alone may run somewhere it was not written f
   assert.equal(ran.code, 0, ran.err)
   assert.match(ran.out, /^B alone may run somewhere it was not written for: f\.mjs has a unit of B between two of A$/m)
   assert.match((await c('show', '--root', w.root)).out, /^B alone may run somewhere/m)
+})
+
+test('show prints what judged the run, shortened', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'check.mjs': 'process.stdout.write(\'{"verdict":"pass"}\')\n', 'r.json': '{"check":["node","check.mjs"],"pinned":["check.mjs","none.mjs"]}' })
+  const c = cli(w.root, tmp('compare-cli-data'))
+  await c('pin', '--root', w.root)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  await c('now', '--root', w.root)
+  assert.equal((await c('run', '--root', w.root, '--a', '1', '--b', '2', '--recipe', 'r.json')).code, 0)
+  const sha = (name: string): string => crypto.createHash('sha256').update(fs.readFileSync(path.join(w.root, name))).digest('hex').slice(0, 12)
+  const { out } = await c('show', '--root', w.root)
+  assert.ok(out.includes(`judged by the recipe r.json (sha256 ${sha('r.json')})\n`), out)
+  assert.ok(out.includes(`pinned: check.mjs (sha256 ${sha('check.mjs')}), none.mjs (in no cell), r.json (sha256 ${sha('r.json')})\n`), out)
 })

@@ -91,7 +91,7 @@ export function checkRanges(file: string, start: Buffer, finish: Buffer, ranges:
 }
 
 // Reads these contents from the store, in this order, and hands each over. One git process.
-function readBlobs(store: Store, oids: string[], take: (bytes: Buffer, i: number) => void): void {
+export function readBlobs(store: Store, oids: string[], take: (bytes: Buffer, i: number) => void): void {
   if (!oids.length) return
   withFolder(store, (dir) => {
     const file = path.join(dir, 'contents')

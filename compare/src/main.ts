@@ -80,6 +80,14 @@ function unitLines(found: Held[]): string {
     .join('')
 }
 
+const sha = (hash: string): string => `(sha256 ${hash.slice(0, 12)})`
+
+// What decided the verdicts, so two runs can be told to have been judged alike.
+function judge({ judge: j }: RunRecord): string[] {
+  const pinned = j.pinned.map((p) => `${plain(p.path)} ${p.sha256 === null ? '(in no cell)' : sha(p.sha256)}`)
+  return [`judged by the recipe ${plain(j.recipe.path)} ${sha(j.recipe.sha256)}`, ...(pinned.length ? [`pinned: ${pinned.join(', ')}`] : [])]
+}
+
 function table(r: RunRecord): string {
   const named = (list: number[]): string => list.map((id) => `${id} ${place(r.units.find((u) => u.id === id) as Held)}`).join(', ')
   const wide = widest(r.cells.map((c) => c.outcome))
@@ -100,6 +108,7 @@ function table(r: RunRecord): string {
     ...(r.stopped ? [`stopped ${plain(r.stopped)}`] : []),
     '',
     `built in ${r.ms.build} ms, ran in ${r.ms.run} ms${r.twice ? ', each cell twice' : ''}`,
+    ...judge(r),
     `traces: ${r.dir}`,
     '',
   ].join('\n')

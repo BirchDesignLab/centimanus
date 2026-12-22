@@ -1,6 +1,7 @@
 // Running the cells: what each outcome is, where a cell runs, and a save that lands meanwhile.
 
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -406,4 +407,32 @@ test('a side whose unit lies between two of the other side in one file is warned
   // Side by side, or between units of two files, is not between.
   assert.deepEqual(sides([1], [2, 3]), [])
   assert.deepEqual(sides([3, 5], [4]), [])
+})
+
+test('what judged a run is on record: the recipe as read, and each pinned file as the cells have it', async () => {
+  const sha = (body: string): string => crypto.createHash('sha256').update(body).digest('hex')
+  const body = JSON.stringify({ check: ['node', 'checks/check.mjs'], pinned: ['checks', 'gone.mjs'] })
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'checks/check.mjs': PASS, 'checks/lib/x.mjs': 'x\n', 'tests/r.json': body })
+  pin(w)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  const newer = `${PASS}// changed before the finish\n`
+  write(w.root, 'checks/check.mjs', newer)
+  const id = (name: string): number => found.find((u) => u.path === name)?.id ?? 0
+  const found = now(w).units
+  // After the finish: the cells have the older recipe, and this one is what is read.
+  const read = `${body}\n`
+  write(w.root, 'tests/r.json', read)
+  write(w.root, 'checks/check.mjs', 'never in a cell\n')
+  const r = await run({ ...w, a: [id('a.txt')], b: [id('b.txt')], recipe: 'tests/r.json' })
+  assert.deepEqual(r.judge, {
+    recipe: { path: 'tests/r.json', sha256: sha(read) },
+    pinned: [
+      { path: 'checks/check.mjs', sha256: sha(newer) },
+      { path: 'checks/lib/x.mjs', sha256: sha('x\n') },
+      { path: 'gone.mjs', sha256: null },
+      { path: 'tests/r.json', sha256: sha(body) },
+    ],
+  })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.dir, 'run.json'), 'utf8')).judge, r.judge)
 })

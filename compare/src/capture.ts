@@ -25,7 +25,7 @@ export const rawOf = (text: string): string => Buffer.from(text, 'utf8').toStrin
 export const nulList = (out: Buffer): string[] => out.toString('latin1').split('\0').filter(Boolean)
 const nul = (items: string[]): Buffer => Buffer.from(items.map((i) => `${i}\0`).join(''), 'latin1')
 
-type At = 'file' | 'folder' | 'link' | 'gone'
+type At = 'file' | 'folder' | 'link' | 'gone' | { error: string }
 
 // What one capture has read of the folders, so each is read once.
 type Seen = { kinds: Map<string, At>; names: Map<string, { exact: Set<string>; lower: Map<string, string> }> }
@@ -34,10 +34,14 @@ function lookAt(file: string): At {
   try {
     const stat = fs.lstatSync(file)
     return stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : stat.isDirectory() ? 'folder' : 'gone'
-  } catch {
-    return 'gone'
+  } catch (e) {
+    // Only "no such file" is absence. A file that may not be looked at is there.
+    const code = (e as NodeJS.ErrnoException).code ?? (e as Error).message
+    return code === 'ENOENT' ? 'gone' : { error: code }
   }
 }
+
+const unseen = (at: { error: string }): string => `it cannot be looked at: ${at.error}`
 
 // A name as the folder spells it. The repository may still hold an older spelling where the file
 // system takes no notice of letter case.
@@ -59,7 +63,7 @@ function spelled(folder: string, name: string, seen: Seen): string {
 }
 
 // The path as the folders spell it, when it is a plain file reached through plain folders; else
-// null. A link or a junction on the way is named in `left`.
+// null. A link or a junction on the way, or a place that cannot be looked at, is named in `left`.
 function plain(root: string, raw: string, seen: Seen, left: Map<string, string>): string | null {
   const parts = textOf(raw).split('/')
   let shown = ''
@@ -69,9 +73,15 @@ function plain(root: string, raw: string, seen: Seen, left: Map<string, string>)
     const parent = shown ? path.join(root, shown) : root
     let name = part
     const asked = shown ? `${shown}/${part}` : part
+    // A file where the path needs a folder: what was tracked under that name is gone.
+    if (at === 'file') return null
     at = seen.kinds.get(asked) ?? lookAt(path.join(root, asked))
     seen.kinds.set(asked, at)
     if (at === 'gone') return null
+    if (typeof at === 'object') {
+      left.set(asked, unseen(at))
+      return null
+    }
     name = spelled(parent, part, seen)
     respelled ||= name !== part
     shown = shown ? `${shown}/${name}` : name
@@ -189,7 +199,12 @@ export function scan(store: Store, root: string, exclude: string[]): Scan {
     const stale = [...held].find((name) => !wanted.has(name))
     if (stale !== undefined) throw new Refused(`the store spells ${textOf(stale)} other than the folder does, so nothing was captured`)
     // Git passes over a name it will not take, such as `nul`, and says so only as a warning.
-    for (const name of files) if (!held.has(name) && lookAt(path.join(root, textOf(name))) === 'file') left.push({ path: textOf(name), why: 'git will not take this name' })
+    for (const name of files) {
+      if (held.has(name)) continue
+      const at = lookAt(path.join(root, textOf(name)))
+      if (at === 'file') left.push({ path: textOf(name), why: 'git will not take this name' })
+      else if (typeof at === 'object') left.push({ path: textOf(name), why: unseen(at) })
+    }
     if (!held.size && holdsFiles(root)) {
       throw new Refused(`${root} holds files, but none of them would be in the capture${left.length ? ` (${left.map((l) => `${l.path}: ${l.why}`).join(', ')})` : ': its ignore rules leave out every one'}`)
     }

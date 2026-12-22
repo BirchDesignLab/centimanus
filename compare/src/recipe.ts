@@ -2,19 +2,23 @@
 // and check a cell, and how long each may take. Unknown keys are refused, so a mistyped one is not
 // quietly nothing.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Refused } from './git.ts'
 
-export type Recipe = { exclude: string[]; build: string[] | null; check: string[]; timeoutMs: number; env: string[]; pinned: string[] }
+export type Recipe = { exclude: string[]; build: string[] | null; check: string[]; timeoutMs: number; env: string[]; pinned: string[]; sha256: string }
 
 const DEFAULT_TIMEOUT_MS = 60_000
 const MAX_TIMEOUT_MS = 30 * 60_000
 
 export function readRecipe(file: string): Recipe {
   let data: Record<string, unknown>
+  let sha256: string
   try {
-    data = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
+    const bytes = fs.readFileSync(file)
+    sha256 = crypto.createHash('sha256').update(bytes).digest('hex')
+    data = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>
   } catch (e) {
     throw new Refused(`cannot read the recipe ${file}: ${(e as Error).message}`)
   }
@@ -50,5 +54,7 @@ export function readRecipe(file: string): Recipe {
     timeoutMs: timeoutMs as number,
     env: top.env === undefined ? [] : strings(top.env, 'env'),
     pinned,
+    // Of the bytes that were read, so a run can say which recipe judged it.
+    sha256,
   }
 }
