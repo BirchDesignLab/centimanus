@@ -33,7 +33,7 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 
 ## Rules
 
-- **Do not install hooks or touch `~/.claude` or `~/.codex` without the developer's yes, and `wire install` is run by the developer in a terminal, never by a session.** `--file` points the hooks script at a throwaway settings file for testing; `--claude-settings` and `--codex-config` do the same for the wire's `print` and `status`.
+- **Do not install hooks or touch `~/.claude` or `~/.codex` without the developer's yes, and `wire install` and `wire uninstall` are run by the developer in a terminal, never by a session.** `--file` points the hooks script at a throwaway settings file for testing; `--claude-settings` and `--codex-config` do the same for the wire's `print` and `status`.
 - **The address the engine posts to answers an empty 200, always, and carries a run id only.** The inbox reads a run from the run's own folder; nothing from a post is journaled or joined to a path.
 - **The hook address answers an empty 200, always.** It must never return a decision, block, or delay. A hook that misbehaves stalls every session on the machine.
 - **State comes from the vendor's own events, not from output text.** Text is used only to pick which line to show.
