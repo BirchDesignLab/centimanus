@@ -144,7 +144,7 @@ test('a lane is at work from its start, in its folder, titled by its brief, on i
   assert.match(String(s.lastPrompt), /^Read AGENTS/)
   assert.equal(s.lastPromptAt, Date.parse(T(5)))
   assert.equal(s.turnStartedAt, T0)
-  assert.deepEqual(s.codex, { repo: 'mardiGras', branch: 'codex/grows-my-block', effort: 'high', tool: 'git status --short', durationMs: null })
+  assert.deepEqual(s.codex, { repo: 'mardiGras', branch: 'codex/grows-my-block', effort: 'high', tool: 'git status --short', durationMs: null, thread: false, open: true, parent: null, asked: null, tokens: null })
   assert.equal(s.lastEvent, 'Codex.tool')
   assert.equal(s.events, 5)
   assert.equal(s.engine, null)

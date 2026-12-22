@@ -79,7 +79,8 @@ export interface EngineRun {
   sessions: string[]
 }
 
-// What a Codex lane's rollout has said so far. Present only on a lane `codex exec` started.
+// What a Codex session's rollout has said so far: a lane `codex exec` started, or a thread the
+// developer opened (or one such a thread started).
 export interface CodexLane {
   // The repository its workspace roots name, for when its folder (a worktree) is gone.
   repo: string | null
@@ -89,6 +90,16 @@ export interface CodexLane {
   tool: string | null
   // How long its task took, in Codex's own count, once it is complete.
   durationMs: number | null
+  // A thread, not a lane.
+  thread: boolean
+  // A turn is running: it started and has not ended or been stopped.
+  open: boolean
+  // The thread that started this one as its helper, or null.
+  parent: string | null
+  // The question a thread has put to the developer and has no answer to, in the turn that asked.
+  asked: { id: string; title: string } | null
+  // A thread's tokens as of its last turn that ended or was stopped, or null when none was counted.
+  tokens: number | null
 }
 
 export interface SessionState {
