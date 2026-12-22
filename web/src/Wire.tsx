@@ -51,7 +51,10 @@ function watch(tell: () => void): () => void {
   return () => watching.delete(tell)
 }
 
-const useBox = (ask: number): Box => useSyncExternalStore(watch, () => boxes.get(ask) ?? EMPTY)
+const useBox = (ask: number): Box => {
+  const box = (): Box => boxes.get(ask) ?? EMPTY
+  return useSyncExternalStore(watch, box, box)
+}
 
 async function send(ask: number, text: string, onSent: () => void): Promise<void> {
   setBox(ask, { busy: true, error: null })
@@ -138,7 +141,8 @@ function PairingForm() {
 
 // Until this browser is paired there is no box, which would only fail: the command to copy, and how
 // to pair.
-function Unpaired({ ask, box }: { ask: WireAsk; box: Box }) {
+// `above`: the sheet already offers the pairing field over its asks, so an ask there only points at it.
+function Unpaired({ ask, box, above }: { ask: WireAsk; box: Box; above: boolean }) {
   const command = answerCommand(ask.id)
   const [copied, setCopied] = useState(false)
   return (
@@ -166,7 +170,7 @@ function Unpaired({ ask, box }: { ask: WireAsk; box: Box }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <Pairing />
+      {above ? <p className="part__note">To answer here, pair this browser above.</p> : <Pairing />}
     </>
   )
 }
@@ -232,15 +236,15 @@ function AnswerBox({ ask, box, onSent }: { ask: WireAsk; box: Box; onSent: () =>
   )
 }
 
-function AskBlock({ ask, rows, now, onSent }: { ask: WireAsk; rows: readonly Row[]; now: number; onSent: () => void }) {
-  const paired = useSyncExternalStore(onPairing, isPaired)
+function AskBlock({ ask, rows, now, onSent, above = false }: { ask: WireAsk; rows: readonly Row[]; now: number; onSent: () => void; above?: boolean }) {
+  const paired = useSyncExternalStore(onPairing, isPaired, isPaired)
   const box = useBox(ask.id)
   return (
     <div className="part--ask wire__ask" id={`ask-${ask.id}`}>
       <Who hand={ask.hand} handle={ask.handle} rows={rows} note={ago(now - ask.at)} />
       <p className="part__lead wire__text">{ask.text}</p>
       {!ask.here && <p className="part__note wire__gone">It is not here now. It hears if it comes back.</p>}
-      {paired ? <AnswerBox ask={ask} box={box} onSent={onSent} /> : <Unpaired ask={ask} box={box} />}
+      {paired ? <AnswerBox ask={ask} box={box} onSent={onSent} /> : <Unpaired ask={ask} box={box} above={above} />}
     </div>
   )
 }
@@ -454,7 +458,7 @@ export function WireSheet({ answer, rows, now, serverNow, ask, onBack, onSent }:
             <section className="part wire__asks">
               <Label name="Asks you" figure={wire.asks.length} />
               {wire.asks.map((a) => (
-                <AskBlock key={a.id} ask={a} rows={rows} now={now} onSent={onSent} />
+                <AskBlock key={a.id} ask={a} rows={rows} now={now} onSent={onSent} above />
               ))}
               {wire.answered.map((r) => (
                 <Reply key={r.ask} reply={r} rows={rows} now={now} />

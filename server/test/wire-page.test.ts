@@ -75,6 +75,14 @@ test("the wire's sheet shows the pairing field while this browser is unpaired, w
 const KEY = 'Ab3-_'.repeat(6) + 'zZ'
 const NOT_KEYS = ['', '   ', 'x', 'EVILKEY', KEY.slice(1), `${KEY}x`, `${KEY.slice(1)}!`, `${KEY.slice(0, 16)} ${KEY.slice(17)}`, `http://127.0.0.1:7717/#/pair/${KEY}`, 'k'.repeat(70_000)]
 
+test('with an ask open the sheet offers one pairing field, and the ask points at it', async () => {
+  const ask = { hand: 'claude:7a63', handle: 'claude:7a63', id: 41, at: 1, text: 'Drop the old table?', options: [], here: true }
+  const b = await browser()
+  const drawn = await b.draw('/src/Wire.tsx', 'WireSheet', sheet({ ...EMPTY, asks: [ask] } as WireAnswer))
+  assert.equal(drawn.split('aria-label="Pairing key"').length - 1, 1, 'one field, not one a part')
+  assert.match(drawn, /pair this browser above/)
+})
+
 test('the key pair prints has the shape the page takes', async (t) => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-wire-page-'))
   t.after(() => fs.rmSync(data, { recursive: true, force: true }))
