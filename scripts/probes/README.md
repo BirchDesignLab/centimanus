@@ -424,6 +424,27 @@ Codex:
 
 The tests in `wire/test/mcp.test.ts` use the `_meta` shapes of C2 and X1 with made-up ids. Raw output goes under `sandbox/wire-probe/`.
 
+## wire-install-probe.mjs
+
+`node scripts/probes/wire-install-probe.mjs`. Free: no model is asked anything. It asks what the [wire's installer](../../wire/README.md#install) leans on. Both programs are started with `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the home folder set to throwaway folders under `sandbox/wire-install-probe/`, so the machine's own are not read or written; the folders are removed at the end.
+
+The run of 12-22-26 on Windows 11 with Claude Code 2.1.331 and Codex 0.177.4:
+
+| Asked | Exit | First line, or what matters |
+|---|---|---|
+| `claude mcp get`, nothing configured | 1 | `No MCP server named "centimanus". Run \`claude mcp add\` to add one.` |
+| `claude mcp get`, others configured | 1 | `No MCP server named "centimanus". Configured servers: ...` |
+| `claude mcp add --scope user` | 0 | `Added stdio MCP server centimanus with command: ... to user config` |
+| the same again | 1 | `MCP server centimanus already exists in user config` |
+| `claude mcp get`, present | 0 | `Scope: User config (...)`, `Status: ✔ Connected` or `✘ Failed to connect` with an `Issue:` line, `Command:`, `Args:` joined by spaces with no quoting. It starts the server to test it |
+| `claude mcp get`, local and user scope both | 0 | only the local one is shown |
+| `claude mcp remove --scope user` | 0 | `Removed MCP server centimanus from user config` |
+| the same with none there | 1 | `No MCP server named "centimanus" in user scope` |
+| `claude mcp get`, damaged `.claude.json` | 1 | `Claude configuration file at <dir> is corrupted: ...` |
+| `codex mcp list`, a `config.toml` with our table | 0 | the server is listed, `enabled` |
+
+With `CLAUDE_CONFIG_DIR` set, the user-scope server is written to `$CLAUDE_CONFIG_DIR/.claude.json`. The stand-in in `wire/test/install.test.ts` speaks these words.
+
 ## wire-live.mjs
 
 `node scripts/probes/wire-live.mjs`. **Paid:** one Haiku turn of about a dozen small steps and one gpt-6-luna turn at low effort.
