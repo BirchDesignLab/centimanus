@@ -69,8 +69,14 @@ export function isWake(prompt: string): boolean {
 export function trailKind(event: string, agent: string | null, prompt = ''): TrailKind {
   if (agent || event === 'SubagentStart' || event === 'SubagentStop') return 'agent'
   if (event.startsWith('Inbox.')) return 'you'
-  // A Codex lane's brief came from whoever started it, not from the developer at this page.
-  if (event.startsWith('Codex.')) return event === 'Codex.tool' ? 'tool' : 'turn'
+  // A Codex lane's brief came from whoever started it, not from the developer at this page. A
+  // thread's messages and answers are the developer's own.
+  if (event.startsWith('Codex.')) {
+    if (event === 'Codex.tool' || event === 'Codex.ran') return 'tool'
+    if (event === 'Codex.said') return 'you'
+    if (event === 'Codex.asked' || event === 'Codex.answered') return 'need'
+    return event === 'Codex.agent' ? 'agent' : 'turn'
+  }
   if (event === 'UserPromptSubmit') return isWake(prompt) ? 'turn' : 'you'
   if (event === 'Stop' || event === 'StopFailure' || event === 'SessionStart' || event === 'SessionEnd') return 'turn'
   // The hooks send PreToolUse and PostToolUse only for the tools that stop and wait.
@@ -154,9 +160,27 @@ export function summarize(e: HookEvent): string {
     case 'Codex.task_started':
       return 'Codex at work'
     case 'Codex.task_complete':
+    case 'Codex.turn_ended':
       return text(e.error) ? `Stopped on an error: ${firstLine(text(e.error), 140)}` : firstLine(text(e.message), 140) || 'Finished'
     case 'Codex.tool':
+    case 'Codex.ran':
       return text(e.tool)
+    case 'Codex.opened':
+      return 'Codex thread opened'
+    case 'Codex.turn_started':
+      return 'Turn started'
+    case 'Codex.said':
+      return text(e.prompt) ? `You: ${firstLine(text(e.prompt), 140)}` : 'You sent a message with no words'
+    case 'Codex.asked': {
+      const first = text(bag(Array.isArray(e.questions) ? e.questions[0] : null).title)
+      return first ? `Asked: ${firstLine(first, 140)}` : 'Asked you a question'
+    }
+    case 'Codex.answered':
+      return text(e.answer) ? `You answered: ${firstLine(text(e.answer), 140)}` : 'You answered a question'
+    case 'Codex.turn_stopped':
+      return 'Stopped by you'
+    case 'Codex.agent':
+      return `${text(e.name) || 'A helper'} ${e.what === 'completed' ? 'finished' : 'started'}`
     case 'Inbox.Snooze':
       return typeof e.until === 'number' ? `until ${new Date(e.until).toLocaleTimeString()}` : ''
     default:

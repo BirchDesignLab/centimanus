@@ -63,7 +63,7 @@ With the demo running, open [the waiting push](http://127.0.0.1:7718/#/checkout)
 
 | Goal | Start here |
 | --- | --- |
-| Find the sessions waiting on you | [Connect the inbox](docs/start.md). Claude Code sends hooks. Centimanus reads recent `codex exec` rollouts from disk. Interactive Codex sessions aren't included yet. |
+| Find the sessions waiting on you | [Connect the inbox](docs/start.md). Claude Code sends hooks. Centimanus reads recent Codex rollouts from disk: `codex exec` runs and threads you open in the Codex desktop app. Terminal Codex sessions aren't included yet. |
 | Give one agent a task | [Run a brief](docs/runs.md). Choose the vendor, permissions and call cap. A writable brief can commit changes. |
 | Pick up a stopped run | [Continue with an answer](docs/runs.md#answer-a-stop). A new run can reuse matching successful calls from the previous journal. |
 | Keep two agents from overwriting each other's decisions | [Try a concurrent edit](docs/programs.md#let-two-writers-disagree). Both versions survive in SQLite. |

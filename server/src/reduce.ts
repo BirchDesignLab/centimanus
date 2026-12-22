@@ -5,7 +5,8 @@ import type { CodexLane, EngineRun, HookEvent, Need, NeedKind, SessionState } fr
 // Bump when the rules below change: the store then replays its journal through them.
 // 7: a run the engine ended with a reason (a window, a taken checkout) is a failure, not the developer's end.
 // 8: a brief stopped at LEFT (#110) is headed as one that left part of its brief, with what it left as the detail.
-export const REDUCER_VERSION = 8
+// 9: Codex threads opened by hand have rules of their own, and a lane says whether its turn is open.
+export const REDUCER_VERSION = 9
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -221,11 +222,7 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
         s.status = s.need ? 'waiting' : 'working'
         break
       }
-      const headline = message ? firstLine(message) : 'Finished its turn'
-      const tail = message ? lastLine(message) : ''
-      const need: Need = { kind: 'turn_end', since: at, headline, detail: '', agent: null }
-      if (tail.endsWith('?') && tail !== headline) need.ask = tail
-      s.need = need
+      s.need = turnEnd(message, at)
       s.status = 'waiting'
       break
     }
@@ -266,6 +263,16 @@ export function reduce(prev: SessionState | undefined, e: HookEvent, at: number)
   }
 
   return s
+}
+
+// The developer's move at the end of a turn: what was said first, and its closing line when that
+// asks something. Claude's turns and a Codex thread's alike.
+function turnEnd(message: string, at: number): Need {
+  const headline = message ? firstLine(message) : 'Finished its turn'
+  const tail = message ? lastLine(message) : ''
+  const need: Need = { kind: 'turn_end', since: at, headline, detail: '', agent: null }
+  if (tail.endsWith('?') && tail !== headline) need.ask = tail
+  return need
 }
 
 // ---------- a run the engine started ----------
@@ -410,7 +417,7 @@ function ended(run: EngineRun, e: HookEvent, at: number, reasons: string): { nee
 // `Codex.`. A lane is one row: at work from its start until its one task is complete. Whoever
 // started it reads what it came to, so a lane that finished needs nobody; one that failed does.
 
-const freshLane = (): CodexLane => ({ repo: null, branch: null, effort: null, tool: null, durationMs: null })
+const freshLane = (): CodexLane => ({ repo: null, branch: null, effort: null, tool: null, durationMs: null, thread: false, open: false, parent: null, asked: null, tokens: null })
 
 // The brief's own heading, when it has one: "# Lane GN-A: ..." is a better title than its first line.
 function heading(prompt: string): string | null {
@@ -429,6 +436,7 @@ function codex(prev: SessionState, e: HookEvent, at: number): SessionState {
 
   switch (e.hook_event_name.slice('Codex.'.length)) {
     case 'start':
+      lane.open = true
       if (text(e.cwd)) s.cwd = text(e.cwd)
       lane.repo = text(e.repo) || null
       lane.branch = text(e.branch) || null
@@ -440,6 +448,13 @@ function codex(prev: SessionState, e: HookEvent, at: number): SessionState {
     case 'context':
       if (text(e.model)) s.model = text(e.model)
       if (text(e.effort)) lane.effort = text(e.effort)
+      // Only a thread's context says its folder and approval policy. The folder is taken when the
+      // thread's opening is gone and no other is known.
+      if (e.mode !== undefined) {
+        lane.thread = true
+        if (!s.cwd) s.cwd = text(e.cwd) || null
+        if (text(e.mode)) s.permissionMode = text(e.mode)
+      }
       break
 
     case 'prompt': {
@@ -455,6 +470,7 @@ function codex(prev: SessionState, e: HookEvent, at: number): SessionState {
       s.status = 'working'
       s.ended = false
       if (!s.turnStartedAt) s.turnStartedAt = at
+      lane.open = true
       break
 
     case 'tool':
@@ -471,8 +487,121 @@ function codex(prev: SessionState, e: HookEvent, at: number): SessionState {
       s.endReason = error ? 'error' : 'complete'
       s.need = error ? { kind: 'failure', since: at, headline: `Codex stopped on an error: ${firstLine(error, 160)}`, detail: [error, message].filter(Boolean).join('\n\n'), agent: null } : null
       s.status = error ? 'waiting' : 'idle'
+      lane.open = false
       break
     }
+
+    // Every other fact is a thread's.
+    default:
+      thread(s, lane, e, at)
   }
   return s
+}
+
+// ---------- a Codex thread the developer opened ----------
+//
+// Facts of a thread's rollout (scripts/probes/codex-threads.mjs, 12-22-26), under names of their
+// own. A thread is one row: at work while a turn runs, the developer's move when it ends. It does
+// not end. A question it asks does not stop it, so it stands while the tools go on, until a reply, a
+// message or the turn's end.
+
+function thread(s: SessionState, lane: CodexLane, e: HookEvent, at: number): void {
+  // A thread older than the journal keeps has lost its opening, so every fact says what it is.
+  lane.thread = true
+
+  // The open question has its answer.
+  const answered = (): void => {
+    lane.asked = null
+    s.need = null
+    s.status = 'working'
+  }
+  const counted = (): void => {
+    if (typeof e.tokens === 'number') lane.tokens = e.tokens
+  }
+
+  switch (e.hook_event_name.slice('Codex.'.length)) {
+    case 'opened':
+      s.cwd = text(e.cwd) || s.cwd
+      lane.repo = text(e.repo) || lane.repo
+      lane.branch = text(e.branch) || lane.branch
+      lane.parent = text(e.parent) || null
+      // Only a helper has a name. What it was told cannot be read, so the name is its title.
+      if (text(e.name)) s.title = text(e.name)
+      break
+
+    case 'turn_started':
+      s.status = 'working'
+      lane.open = true
+      s.need = null
+      lane.asked = null
+      lane.tool = null
+      s.turnStartedAt = at
+      break
+
+    case 'said': {
+      const prompt = text(e.prompt)
+      // A message of pictures alone has no words: what was said before stays.
+      if (prompt) s.lastPrompt = clip(prompt, 8000)
+      s.turns += 1
+      s.lastPromptAt = at
+      if (!s.title) s.title = threadTitle(prompt)
+      if (lane.asked) answered()
+      break
+    }
+
+    case 'asked': {
+      const questions = (Array.isArray(e.questions) ? e.questions : []).map(bag)
+      const title = firstLine(text(questions[0]?.title), 160)
+      const more = questions.length > 1 ? ` (and ${questions.length - 1} more)` : ''
+      const blocks = questions.map((q) => [text(q.title), ...(Array.isArray(q.options) ? q.options.map((o) => `- ${text(o)}`) : [])].join('\n'))
+      lane.asked = { id: text(e.id), title }
+      s.need = { kind: 'question', since: at, headline: title ? `${title}${more}` : 'Asked you a question', detail: clip(blocks.join('\n\n'), 12000), agent: null }
+      s.status = 'waiting'
+      break
+    }
+
+    // A reply to some other question changes nothing but when the developer last wrote.
+    case 'answered':
+      s.lastPromptAt = at
+      if (lane.asked && Array.isArray(e.ids) && e.ids.includes(lane.asked.id)) answered()
+      break
+
+    case 'turn_ended': {
+      const message = text(e.message)
+      const error = text(e.error)
+      lane.open = false
+      s.lastMessageAt = at
+      s.lastMessage = message ? clip(message, 24000) : null
+      counted()
+      if (error) {
+        s.need = { kind: 'failure', since: at, headline: `Codex stopped on an error: ${firstLine(error, 160)}`, detail: [error, message].filter(Boolean).join('\n\n'), agent: null }
+      } else {
+        s.need = turnEnd(message, at)
+        // A question still open is what the developer is asked.
+        if (lane.asked?.title) s.need.ask = lane.asked.title
+      }
+      lane.asked = null
+      s.status = 'waiting'
+      break
+    }
+
+    case 'turn_stopped':
+      lane.open = false
+      s.status = 'idle'
+      s.need = null
+      lane.asked = null
+      counted()
+      break
+
+    case 'ran':
+      lane.tool = text(e.tool) || lane.tool
+      break
+  }
+}
+
+// What a thread is called: the first line of what the developer said. The app puts attached files
+// first, under its own heading, and the developer's words after them under "## My request".
+export function threadTitle(prompt: string, max = 64): string | null {
+  const request = prompt.startsWith('# Files mentioned by the user') ? /^## My request.*$/m.exec(prompt) : null
+  return firstLine(request ? prompt.slice(request.index + request[0].length) : prompt, max) || null
 }

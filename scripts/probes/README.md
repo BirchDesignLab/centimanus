@@ -398,6 +398,24 @@ What Codex says when its sandbox refuses a command: one lean `codex exec --json`
 - **Default, and lean after carrying `windows.sandbox` over:** `git status` ran (`command_execution`, completed, exit 0). The write ran and Windows denied it: `command_execution`, `failed`, exit 1, "Access to the path ... is denied".
 - **For #106:** neither the stream nor the rollout marks a sandbox refusal apart from any command that exits non-zero. The rollout gives only the error text. So Codex's refused count stays null, and the books say "not reported".
 
+## codex-threads.mjs (inbox: threads opened by hand)
+
+What a Codex thread opened in the desktop app writes to its rollout, for the inbox's reading of it (`server/src/codex.ts`). Read only, over every rollout under `$CODEX_HOME/sessions`. Those files hold private work, so it prints and writes (`sandbox/codex-threads/summary.json`) keys, value types, counts and a few fixed enum values, never a text, title, path, name or id. Nothing is paid for.
+
+**Run 12-22-26** (218 rollouts: 11 threads of Codex Desktop 0.173.0-alpha to 0.179.0, 6 spawned threads, 58 guardians, 143 `codex exec` lanes, none from the terminal):
+
+- **Sources:** `vscode` (a thread) 11, `exec` 143, `subagent.other:guardian` 58, `subagent.thread_spawn` 6. No thread has a `parent_thread_id`; every spawned one does.
+- **Copied history:** 3 of 6 spawned threads start with a copy of their parent's lines (200 or more, with the parent's `session_meta` second and a `turn_aborted` in each). `subagent_history_start_ordinal` is a number on exactly those 3.
+- **Turns:** all 73 thread turns open with `task_started` and then a `UserMessage` item. No spawned turn has a `UserMessage`. 70 completed, 3 stopped (`turn_aborted`, reason `interrupted`, always in an open turn).
+- **Errors:** `task_complete.error` was an object `{codex_error_info, message}` with a string message in 3 guardian turns, and never seen elsewhere.
+- **Questions:** 24 items with a `questions` array in threads (25 calls of `request_user_input_async`), 6 in lanes, none in spawned threads; `delivery` is `async`; a question is `{title, options}`, options an array of strings or null. 16 got a reply in the same turn; 3 an ordinary message in the same turn; 5 were open when the turn ended and the next word was a later turn's. No two stood at once.
+- **A reply** is a `UserMessage` whose text is `<send_user_message_question_reply>`, a JSON array of `{questionItemId, question, answer}`, and the closing tag. **`questionItemId` is not the item's id:** it is itself a JSON array, `["request_user_input_async", <item id>, <question index>]`, and all 16 named the latest item's id this way.
+- **Items:** `CommandExecution` always has `parsed_cmd[0].cmd` (3,889 of 3,889). `FileChange.changes` is an object. `SubAgentActivity.kind` is `started`, `interacted` or `completed`. `UserMessage.content` parts are `text` and `local_image`; 10 start with `# Files mentioned by the user`, each with `## My request`.
+- **Tokens:** `total_tokens` equals `input_tokens + output_tokens` in all 6,888 `token_count` lines with an `info`.
+- **Silence:** the longest between two of these facts in an open turn was 203 s in a thread and 251 s in a spawned one (396 s in a lane).
+- **File times:** the modified time was more than 5 minutes behind the last line in 7 of 11 threads, 21 of 143 lanes, 5 of 6 spawned and 28 of 58 guardians (at most 836 minutes); the change time was never a minute behind.
+- **Zero today:** questions in spawned threads, thread turns whose `approvals_reviewer` is `user`, threads from the terminal.
+
 ## wire-probe.mjs
 
 Run 12-22-26 on Windows 11 with Claude Code 2.1.331 and Codex 0.177.4. It asks what each vendor tells a local MCP server about the session that calls it, and how a message from outside reaches a session. The [wire](../../wire/README.md) leans on the answers.
@@ -452,3 +470,17 @@ With `CLAUDE_CONFIG_DIR` set, the user-scope server is written to `$CLAUDE_CONFI
 It runs the [wire](../../wire/README.md) with both vendors' real clients at once. Each starts the wire's own MCP server with a records file and a data folder under `sandbox/wire-live/`, so the machine's own are not written. The Claude Code session claims a folder, the Codex session asks for the same one, and each sends the other a message. It prints what both answered and the wire's log. Raw output goes under `sandbox/wire-live/`.
 
 The run of 12-22-26: a Claude Code session on Haiku claimed a folder, a Codex session on gpt-6-luna was told who held it, each said one thing to the other and heard the other, and both exited 0 in 30 seconds with six rows in the log. It was made before the review's fixes to the wire and has not been run since.
+
+## codex-threads-start.mjs (inbox: a cold start on real rollouts)
+
+Starts the inbox on its own port with a throwaway journal and lets it read every real Codex rollout for the first time. Meanwhile it posts to the hook address every 20 ms and reads the inbox twice a second. It prints counts and times only, never a title, a text, a path, a name or an id, and removes the journal at the end. It writes nothing to Codex's folder.
+
+```
+node scripts/probes/codex-threads-start.mjs [seconds] [port]
+```
+
+The run of 12-22-26 (Windows 11, about 220 rollouts, the largest 44 MB):
+
+- **Hook address:** 1,271 posts in 40 s, none failed. Median 1.1 ms, 99th 18 ms, worst 75.5 ms.
+- **Rows:** none at 0.1 s, 9 at 0.6 s, 14 at 2.2 s and no change after. 6 in "your move", 1 working, 3 recent, 4 quiet, none in "needs you".
+- A row appeared only once its rollout had been read to the end, so no stale question showed during the read.

@@ -10,7 +10,7 @@ The same command can have different consequences depending on the vendor. [Issue
 
 | Capability | Claude Code today | Codex today | Tracked work |
 | --- | --- | --- | --- |
-| Sessions outside the engine | Hooks, optional desktop links, transcript usage | Recent `codex exec` rollouts. No interactive conversations or per-lane usage in this view | [#104](https://github.com/BirchDesignLab/centimanus/issues/104) |
+| Sessions outside the engine | Hooks, optional desktop links, transcript usage | Recent rollouts of `codex exec` runs and desktop app threads, with tokens for threads. No terminal sessions, approval waits, links back or per-lane usage in this view | [#104](https://github.com/BirchDesignLab/centimanus/issues/104) |
 | Context and tools | Lean defaults, explicit tool list | Lean defaults: no user config, plugins, apps, subagents, computer use or browser. Savings not yet measured | [#99](https://github.com/BirchDesignLab/centimanus/issues/99) |
 | Run evidence | Streamed replies, usage, reported price and refusals when available | Usage and window readings, gaps in the timeline and refusal reporting | [#100](https://github.com/BirchDesignLab/centimanus/issues/100), [#106](https://github.com/BirchDesignLab/centimanus/issues/106) |
 | Room | Last reading, optional paid freshness ping, launch and per-call checks, bounded waits for a reset. The usage refusal is read from the documented event, not yet captured | Live account read, launch and per-call checks, bounded waits for a reset | [#101](https://github.com/BirchDesignLab/centimanus/issues/101) |

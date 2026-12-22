@@ -3,7 +3,7 @@ import type { SessionCost } from '../../server/src/cost.ts'
 import { clock } from './time.ts'
 
 export const GROUPS: Array<{ key: Group; label: string; blurb: string }> = [
-  { key: 'needs', label: 'Needs you', blurb: 'An agent is stopped until you act: a permission, a question, a plan, an error.' },
+  { key: 'needs', label: 'Needs you', blurb: 'An agent needs you: a permission, a question, a plan, an error.' },
   { key: 'move', label: 'Your move', blurb: 'A turn ended and you have not looked at it since.' },
   { key: 'working', label: 'Working', blurb: 'Mid-turn. Nothing for you to do.' },
   { key: 'runs', label: 'Background runs', blurb: 'Headless runs nobody opened by hand.' },

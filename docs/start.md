@@ -17,7 +17,7 @@ npm start
 
 Open [the inbox](http://127.0.0.1:7717/) and [health](http://127.0.0.1:7717/api/health). Expect `ok: true`. Leave the server running. Use a second terminal for the following commands.
 
-The real inbox follows recent Codex exec files and looks for optional Claude desktop records by default. The page polls Room, which can query vendor accounts. To exclude either file source, set its variable to an empty string **before** starting the server. This example uses PowerShell 7.5 or later, which preserves empty environment variables.
+The real inbox follows recent Codex rollout files and looks for optional Claude desktop records by default. The page polls Room, which can query vendor accounts. To exclude either file source, set its variable to an empty string **before** starting the server. This example uses PowerShell 7.5 or later, which preserves empty environment variables.
 
 ```powershell
 $env:CENTIMANUS_CODEX_DIR = ''
@@ -48,9 +48,14 @@ To remove Centimanus hooks, run `npm run hooks -- uninstall`. Stopping the inbox
 
 ## Codex
 
-There is no installation step. The server checks recent `codex exec` rollouts on startup and every 15 seconds. It looks in today's folder and the two preceding dates under `$CODEX_HOME/sessions`, defaulting to `~/.codex/sessions`.
+There is no installation step. The server checks recent rollouts on startup and every 15 seconds. It reads those written to in the last 48 hours, from the folders of today and the 30 dates before it under `$CODEX_HOME/sessions`, defaulting to `~/.codex/sessions`. Codex files a thread under the day it was opened.
 
-Look under the repository name for a Codex row. An interactive Codex conversation or a nested subagent won't produce its own row. A completed standalone lane behaves differently from a Claude turn. [Compare vendor coverage](roadmap.md#vendor-coverage).
+Look under the repository name for a Codex row. Two kinds get one:
+
+- **A `codex exec` run.** It works until its one task is complete.
+- **A thread you open in the Codex desktop app.** It works while a turn runs and is your move when the turn ends. A question Codex asks with its question tool puts it under **Needs you**, and Codex goes on working while it waits. A helper the thread starts gets no row of its own: the thread's row counts it.
+
+A need on a thread stops asking after 24 hours, because a rollout cannot say you read the reply in the Codex app. A rollout also cannot show that a thread is waiting for your approval of a command: after 20 silent minutes in a turn the row says it is not running. Threads started from a terminal and Codex's own approval reviewer aren't shown. [Compare vendor coverage](roadmap.md#vendor-coverage).
 
 ## When a row is missing
 
@@ -60,7 +65,7 @@ Look under the repository name for a Codex row. An interactive Codex conversatio
 | Page says the interface isn't built | `web/dist` | Run `npm run build` at the root and reload. |
 | No Claude events | `npm run hooks -- status` and `staleToken` in health | Verify the running port and data folder. Reinstall hooks if the URL has changed. |
 | Hook answered 200 but nothing appeared | `dropped` and `staleToken` in health | A 200 carries no decision. Check for an outdated token or rejected payload. |
-| Missing Codex row | Session type, date and `CENTIMANUS_CODEX_DIR` | Check the server's startup line and allow one scan. |
+| Missing Codex row | Session type (a terminal session and a helper have no row), when it was opened and last written to, and `CENTIMANUS_CODEX_DIR` | Check the server's startup line and allow one scan. |
 | History looks different in a worktree | `data.dir` and `data.why` in health | Compare with `npm run engine -- room`. An explicit `CENTIMANUS_DATA` wins. |
 | You need a different port | `CENTIMANUS_PORT` | Set it consistently for the server and hook installer. Reinstall if you use hooks. |
 
