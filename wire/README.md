@@ -53,9 +53,9 @@ npm run wire -- say <to> <text> [--re <id>] [--done | --refused] [--blocking] [-
 ```
 npm run wire -- hear [--again | --sent]
 ```
-Your unheard messages. Every command that acts for you (`who`, `claim`, `release`, `say`, `hear`, `ask`, `answer`) also prints them, once. One result carries about 12,000 characters of them; it ends with how many more wait, and `hear` shows those. Each is headed with its number and whose it is: from the developer's command line, or from another agent, not the developer.
+Your unheard messages. Every command that acts for you (`who`, `claim`, `release`, `say`, `hear`, `ask`, `answer`) also prints them, once, when standard input and standard output are both terminals. Without both, the command does its work, shows no new message, marks none heard and says how many wait: what a session runs through pipes must not tell a sender that you have it. One result is about 12,000 characters at most, its own answer included; it ends with how many messages wait, and `hear` shows those. Each is headed with its number and whose it is: from the developer's command line, from another agent, not the developer, from the wire (a [notice](#messages)), or from a command line with no terminal, not shown to be the developer.
 
-`--again` adds what you heard in the last 24 hours, newest first: a message shown once is gone when a session's context is cut down. `--sent` shows what you sent in the last 24 hours and where each stands, and takes no mail.
+`--again` adds what you heard in the last 24 hours, newest first: a message shown once is gone when a session's context is cut down. It goes by when you heard it, not when it was sent. `--sent` shows what you sent in the last 24 hours and where each stands, and takes no mail.
 
 ```
 npm run wire -- ask <text>
@@ -160,24 +160,26 @@ flowchart TD
   E -->|no| G["held"]
 ```
 
-A claim made over the claim of a hand that has gone releases it in the log and tells that hand, so it does not come back beside the new one. A gone hand that nobody claimed over has its claim again when it returns.
+A claim made over the claim of a hand that has gone releases it in the log, so it does not come back beside the new one, and the wire tells that hand. A gone hand that nobody claimed over has its claim again when it returns.
 
 ### Sets and folders
 
-`things` takes up to 64 at once, in the one transaction above. If another hand holds anything that clashes with any of them, none is taken, and the answer names every clash with its holder. The lowest-id rule holds for the set as a whole: one thing lost at the second look is the set lost. Things in the set that cover each other are folded to the wider one. A set is released the same way: whole, or not at all when one of them is not yours.
+`things` takes up to 64 at once, in the one transaction above. If another hand holds anything that clashes with any of them, none is taken, and the answer names the clashes with their holders, 12 at most and then how many more. The lowest-id rule holds for the set as a whole: one thing lost at the second look is the set lost. Things in a claimed set that cover each other are folded to the wider one.
+
+A release does not fold. Each thing named is let go if you hold it, so `./web` and `./web/a.ts`, both claimed, are both released by naming both, and naming `./web` alone leaves the claim on `./web/a.ts`. A thing you hold only through a wider one goes when that one is named too. A set is released whole or not at all: one that is another hand's, or that nobody holds, releases none.
 
 `in` is the folder relative paths are read against, for claims, releases and the files of a message. It is itself read against the hand's folder. A claim's answer always names in full what was claimed. When a relative path comes with no `in` from a main checkout that has linked worktrees (entries in `.git/worktrees`; git is not run), the answer adds `Read against <folder>. If you work in a worktree, name it with "in".`
 
 ### Messages
 
-Each message has a number, the id of its row. A reply names it with `re`, which has to be a message sent to the one replying; with no `to` it goes to that sender, here or not. `state` (`done` or `refused`) goes only with `re`. A sent message stands, for each receiver:
+Each message has a number, the id of its row. A reply names it with `re`, which has to be a message sent to the one replying and already shown to it (before that it is refused, saying to call `hear`); with no `to` it goes to that sender, here or not. `state` (`done` or `refused`) goes only with `re`. A sent message stands, for each receiver:
 
 | state | meaning |
 | --- | --- |
 | `open` | not heard yet |
 | `heard` | shown to it |
 | `answered` | it replied, with no state |
-| `done`, `refused` | it replied so; the last reply decides |
+| `done`, `refused` | it replied so; the last reply that says a state decides, and a plain one after it changes nothing |
 | `gone` | it left before hearing it (the developer is never gone: the message waits) |
 
 `blocking` says the sender cannot go on without an answer. Such a message is shown before the others, headed `BLOCKING`. Every result ends with up to two lines when they are true, five names at most and then a count, never a message's text:
@@ -189,7 +191,11 @@ Still open and blocking: #398 from codex:9f2c
 
 The first is your own messages still open after 60 seconds. The second is blocking messages you have heard and not answered with a state.
 
-`files` points at up to 8 files by version. When the message is written the wire records each one's full path, size and the first 12 hex digits of its SHA-256, or why it has none (over 2 MB, missing, not a file, unreadable, a network or device path); the message is sent either way. A bare word here is a file, not a name. The receiver sees `path @ hash (size)` and, looked at again at that moment, `same`, `changed since it was sent` or `gone`. One call reads 8 files at most; past that it says it did not look.
+A **notice** is what the wire itself has to say: that your claim lapsed and another hand took it, or that it was released by force. It is headed `from the wire`, never as the developer's or a hand's; words a hand chose (the name of what it claims) are quoted and said to be that hand's. It is nobody's sent message, so it is not in anyone's `hear --sent` or "Not yet heard", and a reply to it needs a `to`.
+
+A message from a `human:` hand whose command had no terminal on both ends is headed `from a command line with no terminal, as <name>: not shown to be the developer`, and a notice names such a hand the same way.
+
+`files` points at up to 8 files by version. A link (a symlink, or a junction) is not followed: it is recorded as a link and not read. When the message is written the wire records each one's full path, size and the first 12 hex digits of its SHA-256, or why it has none (over 2 MB, missing, not a file, unreadable, a link, a network or device path); the message is sent either way. A bare word here is a file, not a name. The receiver sees `path @ hash (size)` and, looked at again at that moment, `same`, `changed since it was sent` or `gone`. One call looks at 8 files at most, those it sends and those it shows together, a stat being a look, and looks at one path once; past that it says `not looked at again in this result`.
 
 **The log** holds one JSON event per entry: `claim`, `release`, `refused`, `say`, `heard`, `ask`, `answer`. The row's id is the order. The state is a pure fold over it. A row that is not an event is skipped. `say` may carry `re`, `state`, `blocking` and `files`; `heard` marks everything up to `upto`, and `ids` names more above it, since a blocking message goes first.
 
@@ -198,16 +204,19 @@ The first is your own messages still open after 60 seconds. The second is blocki
 ## Guarantees
 
 - Of any number of hands claiming one thing at once, exactly one holds, and so for a folder against a file under it. Proved with eight processes in `wire/test/claim.test.ts`, which also forces the case where another claim lands between the look and the write, and the case where a gone hand comes back while another takes its thing over.
-- Of eight processes claiming sets that overlap in one thing, one holds all of its set and the rest hold nothing. A set with a thing another hand holds takes none and names every clash. Proved in `wire/test/claim.test.ts` and `wire/test/sets.test.ts`.
+- Of eight processes claiming sets that overlap in one thing, one holds all of its set and the rest hold nothing. A set with a thing another hand holds takes none and names the clashes, 12 and then a count. A release does not fold, and releases all it names or nothing. Proved in `wire/test/claim.test.ts` and `wire/test/sets.test.ts`.
 - `in` is what relative paths are read against, on either slash and as Git Bash and WSL spell a drive, and the worktree line comes only when it should. Proved in `wire/test/sets.test.ts` and `wire/test/files.test.ts`.
-- A reply names a message sent to the replier, each receiver has its own state, `hear --sent` takes no mail, `--again` writes nothing for what was heard before, a blocking message is shown first and leaves no older one marked heard, and the two closing lines say only what is true. Proved in `wire/test/messages.test.ts`.
-- A file is recorded as it was when sent and shown as same, changed or gone. One over 2 MB is asked about once and never opened, one call reads 8 at most, and a network path is not asked about. Proved in `wire/test/files.test.ts`.
+- A reply names a message sent to the replier and shown to it, each receiver has its own state, a plain reply does not take a state back, `hear --again` goes by when a message was heard, `hear --sent` takes no mail, `--again` writes nothing for what was heard before, a blocking message is shown first and leaves no older one marked heard, and the two closing lines say only what is true. Proved in `wire/test/messages.test.ts`.
+- A notice is headed as the wire's own, is in no hand's sent messages, and quotes the words a hand chose. A command line with no terminal is never headed as the developer's. Proved in `wire/test/messages.test.ts` and `wire/test/main.test.ts`.
+- A file is recorded as it was when sent and shown as same, changed or gone. One over 2 MB is asked about once and never opened, a link at the end of a path is not followed, one call looks at 8 paths at most and at each once, and a network path is not asked about. Proved in `wire/test/files.test.ts`.
 - Rows written before messages had a state fold as they did, and a new field in a wrong shape skips its row. Proved in `wire/test/fold.test.ts`.
 - These spellings of one thing come out the same: either slash, a last slash, upper or lower case on Windows, a path written against the hand's folder, a leading `~`, and a Git Bash or WSL drive. Two things clash when either covers the other. Proved in `wire/test/things.test.ts`; [what does not clash](#limits) is under Limits.
-- A claim stands by liveness or by its time, a row that is not an event is skipped, and the same rows, answers and time give the same state. Proved in `wire/test/fold.test.ts`.
+- A claim stands by liveness or by its time, a row that is not an event or cannot be folded is skipped, no hand id in a row reaches what every object has, a release row lets everything go only when `all` is exactly `true`, and the same rows, answers and time give the same state. Proved in `wire/test/fold.test.ts`.
 - A hand is live for 30 seconds after a touch, an idle Codex hand is left to go quiet, and a hand file that is missing or half written is "not here". Proved in `wire/test/hands.test.ts`.
 - A hand whose file cannot be opened keeps its claims. Proved in `wire/test/operations.test.ts`.
-- Only you release another hand's claim, and the hand is told. A message is shown once, headed with whose it is, and one result carries about 12,000 characters of them. Proved in `wire/test/operations.test.ts`.
+- Only you release another hand's claim, and the hand is told. A message is shown once, headed with whose it is. Proved in `wire/test/operations.test.ts`.
+- The whole of a result counts toward its 12,000 characters, the answer of a claim included, and a message that does not fit is not marked heard. Proved in `wire/test/sets.test.ts`.
+- From the command line, a message is shown and marked heard only with a terminal on both ends. Proved in `wire/test/main.test.ts`.
 - `say`, `answer` and `release --force` are refused without a terminal on both ends. Proved in `wire/test/main.test.ts`.
 - A spawned Codex thread is the hand of the thread at the root, within [the limit below](#limits). Proved in `wire/test/threads.test.ts` and `wire/test/mcp.test.ts`, on made-up rollouts in the shape of real ones.
 - A records file that is busy or unreadable is a refusal, never a throw. Proved in `wire/test/operations.test.ts`.
@@ -224,7 +233,7 @@ The first is your own messages still open after 60 seconds. The second is blocki
 - **The installer was not run against a real `claude` by its tests.** They use a stand-in that says what Claude Code 2.1.331 said on Windows ([the probe](../scripts/probes/README.md#wire-install-probemjs)). Another version may word it otherwise: a `get` that is not understood stops `install` and `uninstall`.
 - **A write by another program in the instant between the last look and the rename is lost.** The file is read again before every try, which narrows the gap and cannot close it.
 - **It is advice.** Nothing stops a session that does not call it, or that goes on after `HELD`.
-- **It cannot always tell you from an agent with a shell.** `say`, `answer`, `release --force`, `install` and `uninstall` need a terminal on standard input and output, so a command run through pipes is refused. An agent that can type into a real terminal is not stopped by this. `install` and `uninstall` also refuse a Claude Code session's shell and ask for a typed word; a session that sets out to get around that can (it can clear the variable, open its own console, edit the code or edit the files itself). The guards stop the plain case. The MCP tools have no `answer`, no force and no install.
+- **It cannot always tell you from an agent with a shell.** `say`, `answer`, `release --force`, `install` and `uninstall` need a terminal on standard input and output, so a command run through pipes is refused. An agent that can type into a real terminal is not stopped by this. `install` and `uninstall` also refuse a Claude Code session's shell and ask for a typed word; a session that sets out to get around that can (it can clear the variable, open its own console, edit the code or edit the files itself). The guards stop the plain case. The MCP tools have no `answer`, no force and no install. Without a terminal a command still claims, asks and releases its own, and `hear --again`, `state` and `log` show what was already there to read.
 - **Some spellings of one thing do not clash:** `\\?\C:\...`, `file:///C:/...`, a trailing dot (`web.`), a glob (`web/*` against `web/a.ts`), `gpu` against `gpu:0`, a space after a prefix's colon (`port: 9443` against `port:9443`), `..` inside a `host:` name, and 8.3 short names. Name a thing the plain way.
 - **A spawned Codex thread is found only through recent rollouts.** A rollout is read only from the three newest day folders, by local date, with a first line under 1 MB. A thread whose own rollout cannot be read is a hand of its own, and its parent's claim is held against it. When a parent's rollout cannot be read, that parent is taken as the root, so a thread two or more levels under an old one can still be another hand. Only five levels up are followed.
 - **After the machine wakes, every hand looks gone for up to 10 seconds**, until the servers touch again. A claim made in that window releases the sleeper's.
@@ -233,12 +242,12 @@ The first is your own messages still open after 60 seconds. The second is blocki
 - **A Codex hand's relative path** is read against its first workspace folder, which may not be the folder it works in. Name paths in full.
 - **A busy records file costs more than two seconds.** Each write waits up to two seconds, and one call can make several. A new records file held by another process can keep the first call up to ten seconds, the records' own wait.
 - **Every operation reads the whole log:** a claim took 8 ms on an empty log, 133 ms at 10,000 rows and 557 ms at 50,000. A claim reads it while it holds the file, so other writers wait that long. Reading from the last seen row is a later change.
-- **A notice that a claim lapsed is an ordinary message**, so an agent could send the same words. It does no harm: a hand that claims again what it still holds is told it holds it. It is said in the taker's name, so the taker finds it in `hear --sent`.
+- **A result's own answer is never cut.** A claim of many things with long paths, or `who` on a busy machine, can be longer than 12,000 characters alone; messages then wait for `hear`. `hear` shows one message even when it alone is longer, so that it is not stuck.
 - **A bare word is a name, with `in` too.** `claim package.json` claims the name; write `./package.json` for the file. In `files` a bare word is a file.
-- **A file is read with the wire's own rights.** A session that may not open a file itself can still learn its size and the start of its hash. A mapped network drive cannot be told from a local one and is read as any file, however long it takes. A link is followed.
+- **A file is read with the wire's own rights.** A session that may not open a file itself can still learn its size and the start of its hash. A mapped network drive cannot be told from a local one and is read as any file, however long it takes. Only a link at the end of a path is refused: a folder on the way that is a link or a junction is followed, to a network path too.
 - **A reply counts wherever it is sent.** One sent with `re` and another `to` still sets the state the first sender sees.
-- **Nothing expires a blocking message.** It is named until it is answered with a state. A message to you is named as not yet heard until your next command.
-- **A server started before this version** ignores the new fields, and can show a message a newer one already showed.
+- **Nothing expires a blocking message.** It is named until it is answered with a state. A message to you is named as not yet heard until your next command at a terminal.
+- **A server started before this version** ignores the new fields, can show a message a newer one already showed, and heads a notice as another agent's, from `wire:wire`.
 
 ## Code map
 
