@@ -144,7 +144,7 @@ test('a lane is at work from its start, in its folder, titled by its brief, on i
   assert.match(String(s.lastPrompt), /^Read AGENTS/)
   assert.equal(s.lastPromptAt, Date.parse(T(5)))
   assert.equal(s.turnStartedAt, T0)
-  assert.deepEqual(s.codex, { repo: 'mardiGras', branch: 'codex/grows-my-block', effort: 'high', tool: 'git status --short', durationMs: null })
+  assert.deepEqual(s.codex, { repo: 'mardiGras', branch: 'codex/grows-my-block', effort: 'high', tool: 'git status --short', durationMs: null, thread: false, open: true, parent: null, asked: null, tokens: null })
   assert.equal(s.lastEvent, 'Codex.tool')
   assert.equal(s.events, 5)
   assert.equal(s.engine, null)
@@ -319,7 +319,7 @@ test('the loop reads recent rollouts as they grow, journals each fact once, and 
     assert.equal(lanes.tick(), false)
     // A rollout touched longer ago than the quiet window is not looked at.
     const store2 = new Store(':memory:')
-    const old = createCodexLanes({ store: store2, dir: path.join(dir, 'sessions'), now: () => now0 + 49 * 3600_000 })
+    const old = createCodexLanes({ store: store2, dir: path.join(dir, 'sessions'), now: () => now0 + 49 * 3600_000, touchedAt: (f) => fs.statSync(f).mtimeMs })
     old.tick()
     assert.equal(store2.get(ID), undefined)
     // No folder, or reading turned off: nothing known.

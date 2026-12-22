@@ -108,6 +108,36 @@ at(130, 'deps', 'C:\\work\\ledger-api', 'UserPromptSubmit', { session_title: 'De
 at(118, 'deps', 'C:\\work\\ledger-api', 'Stop', { last_assistant_message: 'Four advisories, one reachable: the multipart parser. Want me to open the upgrade as its own change?' })
 store.ingest({ hook_event_name: 'Inbox.Snooze', session_id: 'deps', until: now + 45 * MIN }, 'inbox', now - 100 * MIN)
 
+// --- Codex threads opened by hand, as the inbox reads them from their rollouts: one that asked a
+// question and works on, and one at work with a helper of its own (counted on its row, not a row).
+function codexThread(id, facts) {
+  facts.forEach(([minutesAgo, kind, data], ordinal) => store.ingestCodex(id, { ordinal, t: new Date(now - minutesAgo * MIN).toISOString(), kind, ...data }, now))
+}
+const opened = (cwd, branch, more = {}) => ({ cwd, branch, repo: null, cli: '0.179.0', parent: null, name: null, ...more })
+const on = (cwd) => ({ model: 'gpt-6.3-astra', effort: 'medium', cwd, mode: 'on-request' })
+codexThread('00000000-0000-4000-8000-000000000001', [
+  [17, 'opened', opened('C:\\work\\atlas', 'main')],
+  [17, 'turn_started', {}],
+  [17, 'context', on('C:\\work\\atlas')],
+  [17, 'said', { prompt: 'Add CSV export to the reports page.' }],
+  [3, 'asked', { id: 'demo-question', questions: [{ title: 'Which separator should the export use?', options: ['Comma', 'Semicolon'] }] }],
+  [1, 'ran', { tool: 'npm test' }],
+])
+codexThread('00000000-0000-4000-8000-000000000002', [
+  [8, 'opened', opened('C:\\work\\harbor-site', 'main')],
+  [8, 'turn_started', {}],
+  [8, 'context', on('C:\\work\\harbor-site')],
+  [8, 'said', { prompt: 'Check the image pipeline for oversized files.' }],
+  [6, 'agent', { what: 'started', name: 'size_audit' }],
+  [2, 'ran', { tool: 'npm run build' }],
+])
+codexThread('00000000-0000-4000-8000-000000000003', [
+  [6, 'opened', opened('C:\\work\\harbor-site', 'main', { parent: '00000000-0000-4000-8000-000000000002', name: 'size_audit' })],
+  [6, 'turn_started', {}],
+  [6, 'context', on('C:\\work\\harbor-site')],
+  [1, 'ran', { tool: 'node scripts/sizes.mjs' }],
+])
+
 // The developer last looked 100 minutes ago, partway through the afternoon, so the page opens with a strip.
 store.setLooked(now - 100 * MIN)
 

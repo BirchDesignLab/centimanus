@@ -17,9 +17,9 @@ const ALERTS = ['off', 'stops', 'all'] as const
 const FOLDS = ['open', 'folded'] as const
 const ALERT_WORDS: Record<Alerts, string> = { off: 'Alerts off', stops: 'Alerts: stops', all: 'Alerts: all' }
 const ALERT_HELP: Record<Alerts, string> = {
-  off: 'No desktop notifications. Click to be told when an agent is stopped and waiting on you.',
-  stops: 'A desktop notification when an agent is stopped and waiting on you. Click to add finished turns too.',
-  all: 'A desktop notification for stopped agents and for finished turns. Click to turn alerts off.',
+  off: 'No desktop notifications. Click to be told when an agent needs you.',
+  stops: 'A desktop notification when an agent needs you. Click to add finished turns too.',
+  all: 'A desktop notification for agents that need you and for finished turns. Click to turn alerts off.',
 }
 
 function recall<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -428,7 +428,7 @@ function Rest({ inbox }: { inbox: Inbox | null }) {
         <h1>Nothing is reporting yet</h1>
         <p>This page lists what needs you across every Claude Code session on this machine. Sessions report through Claude Code hooks, which are added once:</p>
         <pre>npm run hooks -- install</pre>
-        <p>Then carry on as usual. A session appears here the next time it does anything.</p>
+        <p>Then carry on as usual. A session appears here the next time it does anything. Codex threads you open in its desktop app appear too, with nothing to install.</p>
       </div>
     )
   }

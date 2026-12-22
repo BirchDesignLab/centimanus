@@ -19,7 +19,8 @@ function desk() {
   const raw = (argv: string[], env: Io['env'] = {}, input: PassThrough = new PassThrough(), tty: Io['tty'] = { input: true, output: true }): Ran & { io: Io } => {
     const ran = { code: 0, out: '', err: '' }
     const io: Io = { cwd: w.lab, home: w.home, now: () => now, env, pid: 100, input, tty, out: (t) => (ran.out += t), err: (t) => (ran.err += t) }
-    ran.code = run(argv, io)
+    // Only install and uninstall answer later, and no test here takes one past its terminal check.
+    ran.code = run(argv, io) as number
     return Object.assign(ran, { io })
   }
   /** A command line on this test's own file and folder. Options go before the words. */

@@ -20,7 +20,7 @@
       "title": "The hook address and the server's loop",
       "why": "Hooks are installed at user scope: a slow or hung inbox delays every hook in every session on the machine, and a bad settings write breaks every session.",
       "files": ["server/src/http.ts", "server/src/store.ts", "server/src/engine-runs.ts", "server/src/tail.ts", "server/src/desktop.ts", "server/src/codex-lanes.ts", "server/src/codex.ts", "server/src/room.ts", "server/src/main.ts", "scripts/hooks.mjs"],
-      "proofs": ["server/test/http.test.ts", "server/test/http-engine.test.ts", "server/test/tail.test.ts", "server/test/desktop.test.ts", "server/test/codex.test.ts", "server/test/gather.test.ts"]
+      "proofs": ["server/test/http.test.ts", "server/test/http-engine.test.ts", "server/test/tail.test.ts", "server/test/desktop.test.ts", "server/test/codex.test.ts", "server/test/codex-threads.test.ts", "server/test/gather.test.ts"]
     },
     {
       "id": "S4",
@@ -46,9 +46,9 @@
     {
       "id": "S7",
       "title": "The wire",
-      "why": "Two hands told they hold one thing overwrite each other, which is what the claim rule exists to stop; an MCP server that stalls or dies stalls the session that started it; and the wire writes only under the data folder and to the records file.",
-      "files": ["wire/src/wire.ts", "wire/src/log.ts", "wire/src/hands.ts", "wire/src/things.ts", "wire/src/mcp.ts", "wire/src/threads.ts"],
-      "proofs": ["wire/test/claim.test.ts", "wire/test/fold.test.ts", "wire/test/operations.test.ts", "wire/test/hands.test.ts", "wire/test/things.test.ts", "wire/test/mcp.test.ts", "wire/test/threads.test.ts", "wire/test/boundary.test.ts"]
+      "why": "Two hands told they hold one thing overwrite each other, which is what the claim rule exists to stop; an MCP server that stalls or dies stalls the session that started it; the wire writes only under the data folder and to the records file, except its installer; and a bad write to a vendor's settings by the installer breaks every session on the machine.",
+      "files": ["wire/src/wire.ts", "wire/src/log.ts", "wire/src/hands.ts", "wire/src/things.ts", "wire/src/mcp.ts", "wire/src/threads.ts", "wire/src/install.ts"],
+      "proofs": ["wire/test/claim.test.ts", "wire/test/fold.test.ts", "wire/test/operations.test.ts", "wire/test/hands.test.ts", "wire/test/things.test.ts", "wire/test/mcp.test.ts", "wire/test/threads.test.ts", "wire/test/boundary.test.ts", "wire/test/install.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**"],

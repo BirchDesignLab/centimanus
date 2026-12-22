@@ -1,4 +1,5 @@
 import type { SessionCost } from './cost.ts'
+import { threadTitle } from './reduce.ts'
 import { firstLine, projectOf } from './text.ts'
 import type { DesktopInfo, Detail, Group, Inbox, Need, Row, RunSummary, SessionState, TrailCounts, TrailItem } from './types.ts'
 
@@ -25,6 +26,22 @@ export const ENGINE_GONE_MS = 60_000
 // seconds (scripts/probes/codex-rollouts.mjs, 12-16-26); this leaves room for a long think.
 export const CODEX_GONE_MS = 20 * 60_000
 
+// A need on a Codex thread this old no longer asks: a rollout cannot say that the reply was read in
+// the Codex app, so the row would ask for as long as it is shown.
+export const CODEX_NEED_MS = 24 * 3600_000
+// A lane's need is read by whoever started it, and ages out too: after the three days that were once
+// all the loop looked back over.
+export const CODEX_LANE_NEED_MS = 72 * 3600_000
+// Said under a thread's question while its turn goes on: Codex does not stop for one.
+const GOES_ON = 'Codex goes on working while this waits.'
+
+// What the helpers a thread started add to its row: how many are at work, and their tokens (null
+// when none of them has counted any).
+export interface Agents {
+  open: number
+  tokens: number | null
+}
+
 export interface ViewContext {
   now: number
   desktop: (sessionId: string) => DesktopInfo | null
@@ -39,9 +56,14 @@ export interface ViewContext {
   engineTouch?: (runId: string) => number | null
   // The session ids that engine runs' seats ran under. buildInbox works it out from the states.
   claimed?: ReadonlySet<string>
+  // The Codex threads whose rollouts are not yet read whole since the server started, supplied by the
+  // loop that reads them. They have no row and count for nothing.
+  unread?: ReadonlySet<string>
   // The engine runs that a later run came after in the same checkout. buildInbox works it out
   // from the states.
   followed?: ReadonlySet<string>
+  // The helpers of each Codex thread, by the parent's id. buildInbox works it out from the states.
+  agents?: ReadonlyMap<string, Agents>
   // Which repository a folder is in, and which of its worktrees, supplied by the server (repo.ts).
   // Absent, or null for a folder: nothing is known, and the folder's own name is the project.
   repo?: (cwd: string) => { project: string; worktree: string | null } | null
@@ -58,7 +80,7 @@ const ORDER: Group[] = ['needs', 'move', 'working', 'runs', 'recent', 'quiet']
 // recent:  nothing to do, and its last event was within six hours.
 // quiet:   snoozed, or still for longer than that.
 export function toRow(s: SessionState, c: ViewContext): Row | null {
-  if (s.forgottenAt) return null
+  if (s.forgottenAt || c.unread?.has(s.id)) return null
   const d = c.desktop(s.id)
   if (d?.archived) return null
   const run = s.engine
@@ -66,6 +88,9 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   // was heard of first.
   if (!run && c.claimed?.has(s.id)) return null
   const lane = s.codex ?? null
+  // A thread that another thread started as its helper is counted on its parent's row.
+  if (lane?.parent) return null
+  const thread = lane?.thread === true
   // A run the engine started is the developer's own, whatever the desktop app knows. So is a Codex
   // lane: someone started it by hand, and it reports nowhere else.
   const firstClass = run !== null || lane !== null || d !== null || !c.desktopKnown
@@ -81,6 +106,7 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
   // A run that another came after in the same checkout is not waiting for the developer: whoever
   // started the next one read what this one came to. It keeps its row, with what it ended on.
   if (need && run && c.followed?.has(s.id)) need = null
+  if (need && lane && c.now - need.since >= (thread ? CODEX_NEED_MS : CODEX_LANE_NEED_MS)) need = null
   if (need && need.kind === 'permission' && need.provisional && c.now - need.since < PERMISSION_GRACE_MS) {
     need = null
     pending = true
@@ -126,18 +152,25 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
     headline = seats ? `${run.task !== null ? `Task ${run.task}: ` : ''}${seats} at work` : run.attempts ? `${run.task !== null ? `Task ${run.task}: ` : ''}between seats` : 'Starting'
     since = s.turnStartedAt || s.firstEventAt
   } else if (lane && group === 'working') {
-    headline = lane.tool ? `Running: ${lane.tool}` : 'Starting'
+    // A thread's facts name a tool once it has finished; a lane's, when it was called.
+    if (thread) headline = lane.tool ? `Last ran: ${lane.tool}` : (threadTitle(s.lastPrompt ?? '', 160) ?? '')
+    else headline = lane.tool ? `Running: ${lane.tool}` : 'Starting'
     since = s.turnStartedAt || s.firstEventAt
   } else if (lane && laneGone) {
-    headline = 'Not running: Codex went still without finishing its task'
+    headline = thread ? 'Nothing heard for a while in the middle of a turn. Codex may be closed, or waiting for your approval.' : 'Not running: Codex went still without finishing its task'
     since = s.lastEventAt
   } else if (group === 'working' || group === 'runs') {
     headline = s.lastPrompt ? firstLine(s.lastPrompt, 160) : ''
     since = s.turnStartedAt || s.firstEventAt
   } else {
-    headline = s.lastMessage ? firstLine(s.lastMessage, 160) : s.lastPrompt ? firstLine(s.lastPrompt, 160) : ''
+    headline = s.lastMessage ? firstLine(s.lastMessage, 160) : !s.lastPrompt ? '' : thread ? (threadTitle(s.lastPrompt, 160) ?? '') : firstLine(s.lastPrompt, 160)
     since = s.lastMessageAt || s.lastEventAt
   }
+
+  const agents = thread ? c.agents?.get(s.id) : undefined
+  // A thread's tokens are its own and its helpers'.
+  const counted = thread ? [lane?.tokens ?? null, agents?.tokens ?? null].filter((n) => n !== null) : []
+  const tokens = thread ? (counted.length ? counted.reduce((a, b) => a + b, 0) : null) : (c.cost?.(s.transcriptPath)?.tokens ?? null)
 
   return {
     id: s.id,
@@ -157,12 +190,12 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
     lastEventAt: s.lastEventAt,
     lastEvent: s.lastEvent,
     turnStartedAt: s.turnStartedAt,
-    subagents: s.subagents,
+    subagents: thread ? (agents?.open ?? 0) : s.subagents,
     background: s.background.length,
     ended: s.ended,
     firstClass,
     link: d?.link ?? null,
-    tokens: c.cost?.(s.transcriptPath)?.tokens ?? null,
+    tokens,
     codex: lane ? { model: s.model, effort: lane.effort, notRunning: laneGone } : null,
     engine: run ? { script: run.script, how: run.how, next: run.next, notRunning, task: run.task, seats: run.calls.map((k) => k.label), attempts: run.attempts, cap: run.cap } : null,
   }
@@ -198,9 +231,27 @@ export function engineGone(s: SessionState, c: ViewContext): Need | null {
   return { kind: 'failure', since: last + ENGINE_GONE_MS, headline: 'Not running: the engine stopped without ending this run', detail, agent: null }
 }
 
-// A Codex lane that never said its task was complete and has said nothing for CODEX_GONE_MS.
-export function codexGone(s: SessionState, c: ViewContext): boolean {
-  return !!s.codex && !s.ended && c.now - s.lastEventAt >= CODEX_GONE_MS
+// A Codex lane or thread in a turn that has said nothing for CODEX_GONE_MS. A thread between turns
+// is waiting for the developer, however long.
+export function codexGone(s: SessionState, c: Pick<ViewContext, 'now'>): boolean {
+  return !!s.codex?.open && c.now - s.lastEventAt >= CODEX_GONE_MS
+}
+
+// Each thread's helpers: the ones at work now, and what all of them have counted. Direct helpers
+// only (a helper of a helper was never captured). The reducer sees one session at a time, so this is
+// worked out here, over all of them.
+export function agentsOf(states: Iterable<SessionState>, now: number, unread?: ReadonlySet<string>): Map<string, Agents> {
+  const out = new Map<string, Agents>()
+  for (const s of states) {
+    const parent = s.codex?.parent
+    if (!parent || unread?.has(s.id)) continue
+    const a = out.get(parent) ?? { open: 0, tokens: null }
+    if (s.codex?.open && !codexGone(s, { now })) a.open += 1
+    const tokens = s.codex?.tokens ?? null
+    if (tokens !== null) a.tokens = (a.tokens ?? 0) + tokens
+    out.set(parent, a)
+  }
+  return out
 }
 
 // Every session id that an engine run's seats ran under. The reducer sees one session at a time,
@@ -225,7 +276,7 @@ export function followedBy(states: Iterable<SessionState>): Set<string> {
 
 export function buildInbox(states: Iterable<SessionState>, given: ViewContext, revision: number): Inbox {
   const all = [...states]
-  const c: ViewContext = { ...given, claimed: given.claimed ?? claimedBy(all), followed: given.followed ?? followedBy(all) }
+  const c: ViewContext = { ...given, claimed: given.claimed ?? claimedBy(all), followed: given.followed ?? followedBy(all), agents: given.agents ?? agentsOf(all, given.now, given.unread) }
   const rows: Row[] = []
   for (const s of all) {
     const row = toRow(s, c)
@@ -241,12 +292,20 @@ export function buildInbox(states: Iterable<SessionState>, given: ViewContext, r
 }
 
 export function buildDetail(s: SessionState, c: ViewContext, trail: TrailItem[], trailCounts: TrailCounts = { you: 0, turn: 0, need: 0, agent: 0, tool: 0 }): Detail | null {
-  // A forgotten or aged-out session, or a run's own seat, can still be opened by its address.
-  const row = toRow(s, c) ?? toRow({ ...s, forgottenAt: 0, lastEventAt: c.now }, { ...c, desktopKnown: false, claimed: undefined })
+  // A forgotten or aged-out session, a run's own seat, a thread's helper or a thread not yet read
+  // whole can still be opened by its address. A helper is first tried as it is, so that within two
+  // days of its last word one at work or gone still reads so. Where that gives no row (older, or
+  // forgotten), the second try takes the last word as heard now: a thread or helper that died in a
+  // turn then reads as working.
+  const own = s.codex?.parent ? { ...s, codex: { ...s.codex, parent: null } } : s
+  const asked: ViewContext = { ...c, unread: undefined }
+  const row = toRow(own, asked) ?? toRow({ ...own, forgottenAt: 0, lastEventAt: c.now }, { ...asked, desktopKnown: false, claimed: undefined })
   if (!row) return null
+  let need = engineGone(s, c) ?? (row.group === 'needs' || row.group === 'move' || row.kind ? s.need : null)
+  if (need?.kind === 'question' && s.codex?.thread && s.codex.open && !codexGone(s, c)) need = { ...need, detail: [need.detail, GOES_ON].filter(Boolean).join('\n\n') }
   return {
     row,
-    need: engineGone(s, c) ?? (row.group === 'needs' || row.group === 'move' || row.kind ? s.need : null),
+    need,
     lastPrompt: s.lastPrompt,
     lastPromptAt: s.lastPromptAt,
     lastMessage: s.lastMessage,
