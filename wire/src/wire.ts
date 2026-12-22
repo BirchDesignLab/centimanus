@@ -629,11 +629,15 @@ export function answer(call: Call, args: { ask: number; text: string }, takes = 
     if (call.caller.vendor !== 'human') return refuse('only the developer answers an ask')
     const w = words(args.text)
     if (!w.ok) return refuse(w.refused)
-    const s = load(call)
-    const open = s.asks.find((a) => a.id === args.ask)
-    if (!open) return refuse(s.answered.some((a) => a.id === args.ask) ? `ask ${args.ask} is already answered` : `there is no ask ${args.ask}`)
-    write(call, { t: 'answer', ask: open.id, text: w.text, who: call.caller.hand, ...(noTerminal(call.caller) ? { noTerminal: true as const } : {}) })
-    return { did: 'answered', ask: open.id, to: nameOf(open.hand, ids(liveHands(call))) }
+    // One transaction, so the ask read as open is still open when the answer lands: the page and a
+    // terminal may answer the same ask at once.
+    return atomically(call, (): Outcome => {
+      const s = load(call)
+      const open = s.asks.find((a) => a.id === args.ask)
+      if (!open) return refuse(s.answered.some((a) => a.id === args.ask) ? `ask ${args.ask} is already answered` : `there is no ask ${args.ask}`)
+      write(call, { t: 'answer', ask: open.id, text: w.text, who: call.caller.hand, ...(noTerminal(call.caller) ? { noTerminal: true as const } : {}) })
+      return { did: 'answered', ask: open.id, to: nameOf(open.hand, ids(liveHands(call))) }
+    })
   }, takes)
 }
 

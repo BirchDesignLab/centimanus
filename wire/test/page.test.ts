@@ -2,6 +2,7 @@
 // files and data folders, made-up hands, and times that are said.
 
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -282,6 +283,47 @@ test('answer --page with the right key answers once, as the developer', async ()
   const none = await answerIn(w, JSON.stringify({ key, ask: 999, text: 'no' }))
   assert.deepEqual(none.said, { ok: false, error: 'there is no ask 999', key: false })
   assert.equal(w.events().filter((e) => e.t === 'answer').length, 1)
+})
+
+const MAIN = path.join(import.meta.dirname, '..', 'src', 'main.ts')
+
+// `answer --page` as processes of their own, each given its input only once all of them have started.
+async function answerAtOnce(w: World, inputs: string[]): Promise<{ ok: boolean; error?: string }[]> {
+  const children = inputs.map(() => spawn(process.execPath, ['--disable-warning=ExperimentalWarning', MAIN, 'answer', '--page', '--data', w.data, '--db', w.file], { cwd: w.lab, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }))
+  const said = children.map(
+    (c) =>
+      new Promise<{ ok: boolean; error?: string }>((resolve, reject) => {
+        let out = ''
+        let err = ''
+        c.stdout.on('data', (d) => (out += d))
+        c.stderr.on('data', (d) => (err += d))
+        c.on('close', () => {
+          try {
+            resolve(JSON.parse(out) as { ok: boolean; error?: string })
+          } catch {
+            reject(new Error(`no answer from the child: ${err}`))
+          }
+        })
+      }),
+  )
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  children.forEach((c, i) => c.stdin.end(inputs[i]))
+  return Promise.all(said)
+}
+
+test('one ask answered by several processes at once gets one answer: one ok, the others told it is already answered', async () => {
+  const w = three()
+  // A log of some length, so that reading it takes long enough for the others to read it too.
+  for (let i = 0; i < 1500; i++) w.row(say(C, [B], `earlier ${i}`), -HOUR)
+  const key = keyIn(pairIn(w, w.data).out)
+  for (let round = 0; round < 5; round++) {
+    const asked = ask(w.call(A), { text: `q${round}` })
+    assert.ok(asked.did === 'asked')
+    const said = await answerAtOnce(w, [1, 2, 3, 4].map((i) => JSON.stringify({ key, ask: asked.id, text: `answer ${i}` })))
+    assert.equal(w.events().filter((e) => e.t === 'answer' && e.ask === asked.id).length, 1, `round ${round}: ${JSON.stringify(said)}`)
+    assert.equal(said.filter((s) => s.ok).length, 1, `round ${round}: ${JSON.stringify(said)}`)
+    assert.deepEqual(said.filter((s) => !s.ok), Array.from({ length: 3 }, () => ({ ok: false, error: `ask ${asked.id} is already answered`, key: false })))
+  }
 })
 
 test('answer --page takes no words on the command line, and answer without it still needs a terminal', () => {
