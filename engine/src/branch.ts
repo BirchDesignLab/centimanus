@@ -144,6 +144,8 @@ export type Walk = { at: Walked | null; answered: Array<{ key: string; trail: st
 // Runs the script, free, up to the first call the replay does not answer (runtime.ts, RunSpec.walk):
 // no guard, so nothing is pinged, registered or claimed; seats that throw if called; and a temporary
 // folder for the journal, removed when it is done. It needs a seat under every name of the map.
+// The script is given its own copy of the args and of every answer: one that changes them would
+// otherwise change what the paid run after it is given.
 export async function walk(o: { runId: string; script: string; args: unknown; cwd: string; seatMap: SeatMap; replay: Map<string, unknown> }): Promise<Walk> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `centimanus-walk-${o.runId}-`))
   const seats: Record<string, Seat> = {}
@@ -154,8 +156,8 @@ export async function walk(o: { runId: string; script: string; args: unknown; cw
   let at: Walked | null = null
   try {
     const end = await run({
-      runId: o.runId, script: o.script, args: o.args, argsFile: null, seats, seatMap: o.seatMap, cap: 1, runDir: dir, cwd: o.cwd, extraDirs: [], timeoutMs: 1_000,
-      say: () => {}, strays: stray.strays, follows: o.runId, replay: o.replay, walk: (c) => { at = c },
+      runId: o.runId, script: o.script, args: structuredClone(o.args), argsFile: null, seats, seatMap: o.seatMap, cap: 1, runDir: dir, cwd: o.cwd, extraDirs: [], timeoutMs: 1_000,
+      say: () => {}, strays: stray.strays, follows: o.runId, replay: structuredClone(o.replay), walk: (c) => { at = c },
     })
     const lines = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
     const answered = lines.filter((l) => l.type === 'agent_replayed').map((l) => ({ key: String(l.key), trail: String(l.trail), label: String(l.label) }))

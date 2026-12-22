@@ -3,6 +3,7 @@
 // a vendor's program or pays for anything.
 
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -29,11 +30,14 @@ const ok: Reply = () => ({ output: 'ok' })
 // labels.js: each label as `say <label>`, then one call with no label.
 const said = (label: string, nth = 0): string => keyOf('labels', label, `say ${label}`, nth)
 
+// Ids no other run of these tests has: the walk's folders are looked for in the shared temp folder.
+const RUN = randomBytes(4).toString('hex')
 let made = 0
+const newId = (): string => `en_b${RUN}_${++made}`
 type Ran = { id: string; end: RunEnd; lines: Line[]; dir: string; seat: FakeSeat }
 // One guarded run of labels.js in a throwaway checkout, its args naming no path.
 async function first(r: Repo, labels: string[], reply: Reply = ok, o: Partial<RunSpec> = {}): Promise<Ran> {
-  const id = `en_b${++made}`
+  const id = newId()
   const dir = path.join(r.dir, 'sandbox', 'engine', id)
   const seat = fakeSeat('claude', reply)
   const end = await run({
@@ -217,7 +221,7 @@ test('new args may change the call and what follows, never a call before it', as
   const r = repo()
   const seat = fakeSeat('claude', ok)
   const args = { brief: 'Fix it', writable: false, name: 'n', commit: 'none', answers: ['yes'] }
-  const id = `en_b${++made}`
+  const id = newId()
   const dir = path.join(r.dir, 'sandbox', 'engine', id)
   await run({ runId: id, script: BRIEF_SCRIPT, args, argsFile: null, seats: { claude: seat }, seatMap: {}, cap: 5, runDir: dir, cwd: r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, keep: true, guard: guard(r.data) })
   const lines = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
@@ -350,6 +354,23 @@ const file = (text: string, name = 'f'): string => {
   return at
 }
 const why = (w: World): string => `${w.text()}\n${w.errs.join('\n')}`
+
+// A script of the test's own, and one guarded run of it in the world's checkout, on its seats.
+const script = (name: string, body: string): string => file(`export const meta = {\n  name: '${name}',\n}\n${body}\n`, `${name}.js`)
+async function firstOf(w: World, at: string, args: unknown, o: Partial<RunSpec> = {}): Promise<{ id: string; dir: string; end: RunEnd; lines: Line[] }> {
+  const id = newId()
+  const dir = path.join(w.r.dir, 'sandbox', 'engine', id)
+  const end = await run({
+    runId: id, script: at, args, argsFile: null, seats: { claude: w.claude, codex: w.codex }, seatMap: {}, cap: 50, runDir: dir, cwd: w.r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, keep: true,
+    guard: guard(w.r.data, { codexLimits: () => limits(Date.now(), 10, 10) }), ...o,
+  })
+  w.claude.calls.length = 0
+  w.codex.calls.length = 0
+  return { id, dir, end, lines: journalOf(dir) }
+}
+// Seats that only answer.
+const quietWorld = (): World => world(ok, ok)
+const labelsOf = (seat: FakeSeat): string[] => seat.calls.map((c) => c.label)
 
 // ---------- rule 7: the ask pays for nothing and makes nothing without --go ----------
 test('without --go the ask says what is free, what is paid and where it would work, and makes and pays for nothing', async () => {
@@ -569,7 +590,7 @@ test('refused: a kit script\'s run, with why and that it is slice 2', async () =
   const script = path.join(kit, 'sdd-task.js')
   fs.writeFileSync(script, "export const meta = {\n  name: 'sdd-task',\n}\nreturn await agent('one', { label: 'implementer' })\n")
   fs.writeFileSync(path.join(kit, 'sdd-kit.json'), JSON.stringify({ scriptPaths: { 'sdd-task': script } }))
-  const id = `en_b${++made}`
+  const id = newId()
   const dir = path.join(w.r.dir, 'sandbox', 'engine', id)
   await run({ runId: id, script, args: { repoDir: w.r.dir, branch: 'main' }, argsFile: null, seats: { claude: w.claude }, seatMap: {}, cap: 1, runDir: dir, cwd: w.r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, keep: true, guard: guard(w.r.data) })
   await refused(w, [id, '--at', '1', '--on', 'codex', '--cap', '2', '--go'], /This is one of the kit's scripts.*slice 2/s)
@@ -674,4 +695,28 @@ test('a launch that preflight stops leaves the worktree and the branch, and the 
   assert.match(w.text(), /this branch left no result\.json/)
   assert.match(w.text(), new RegExp(`git -C .* worktree remove .*${id}`))
   assert.match(w.text(), new RegExp(`git -C .* branch -D centimanus/${id}`))
+})
+
+// ---------- a script that changes what it is given ----------
+test('a script that changes its args pays for the calls a plain run would, and the branch keeps the args as they were given', async () => {
+  const w = quietWorld()
+  // Each label taken off the list as it is asked for: the walk takes some, and the paid run must find them all.
+  const shift = await firstOf(w, script('shift', "let l\nwhile ((l = args.labels.shift())) await agent(`say ${l}`, { label: l })\nreturn 'done'"), { labels: ['a', 'b', 'c'] })
+  assert.equal(await branchCommand([shift.id, '--at', 'b', '--on', 'codex', '--cap', '3', '--go']), 0, why(w))
+  assert.deepEqual([labelsOf(w.codex), labelsOf(w.claude)], [['b'], ['c']])
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(ran(w).dir, 'args.json'), 'utf8')), { labels: ['a', 'b', 'c'] })
+
+  const other = quietWorld()
+  const pop = await firstOf(other, script('pop', "args.todo.pop()\nawait agent('plan', { label: 'plan' })\nfor (const t of args.todo) await agent(`do ${t}`, { label: t })\nreturn 'done'"), { todo: ['a', 'b', 'c'] })
+  assert.equal(await branchCommand([pop.id, '--at', 'plan', '--on', 'codex', '--cap', '5', '--go']), 0, why(other))
+  assert.deepEqual([labelsOf(other.codex), labelsOf(other.claude)], [['plan'], ['a', 'b']])
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(ran(other).dir, 'args.json'), 'utf8')), { todo: ['a', 'b', 'c'] })
+})
+
+test('a script that changes a replayed answer is given it whole again by the paid run', async () => {
+  const w = world(() => ({ output: { items: ['x'] } }), ok)
+  const f = await firstOf(w, script('grow', "const r = await agent('read', { label: 'read' })\nr.items.push('and the tests')\nawait agent(`do ${r.items.join(', ')}`, { label: 'do' })\nreturn 'done'"), {})
+  assert.equal(await branchCommand([f.id, '--at', 'do', '--on', 'codex', '--cap', '3', '--go']), 0, why(w))
+  assert.deepEqual([labelsOf(w.codex), labelsOf(w.claude)], [['do'], []])
+  assert.match(w.codex.calls[0]?.prompt ?? '', /^do x, and the tests\n/)
 })
