@@ -18,7 +18,7 @@ import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
 import type { HookEvent, TrailKind } from './types.ts'
-import { buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
+import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 
 export interface AppOptions {
@@ -335,7 +335,9 @@ export function createApp(o: AppOptions): App {
     if (!action) {
       if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
       o.desktop.refresh(now())
-      const detail = buildDetail(state, context(), o.store.trailPage(id, { limit: TRAIL_FIRST, kinds: TRAIL_KEY }).items, o.store.trailCounts(id))
+      const c = context()
+      // A thread's row counts its helpers, which are sessions of their own.
+      const detail = buildDetail(state, { ...c, agents: agentsOf(o.store.all(), c.now) }, o.store.trailPage(id, { limit: TRAIL_FIRST, kinds: TRAIL_KEY }).items, o.store.trailCounts(id))
       return detail ? json(res, 200, detail) : json(res, 404, { error: 'no such session' })
     }
 

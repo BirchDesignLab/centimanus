@@ -177,14 +177,15 @@ export interface Row {
   tokens: number | null
   // Set when the row is a run the engine started.
   engine: RowEngine | null
-  // Set when the row is a Codex lane.
+  // Set when the row is a Codex lane or thread.
   codex?: RowCodex | null
 }
 
 export interface RowCodex {
   model: string | null
   effort: string | null
-  // It never said its task was complete, and it has said nothing for a long while.
+  // It is in a turn (a lane: it never said its task was complete) and has said nothing for a long
+  // while.
   notRunning: boolean
 }
 

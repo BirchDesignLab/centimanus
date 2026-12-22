@@ -319,7 +319,7 @@ test('the loop reads recent rollouts as they grow, journals each fact once, and 
     assert.equal(lanes.tick(), false)
     // A rollout touched longer ago than the quiet window is not looked at.
     const store2 = new Store(':memory:')
-    const old = createCodexLanes({ store: store2, dir: path.join(dir, 'sessions'), now: () => now0 + 49 * 3600_000 })
+    const old = createCodexLanes({ store: store2, dir: path.join(dir, 'sessions'), now: () => now0 + 49 * 3600_000, touchedAt: (f) => fs.statSync(f).mtimeMs })
     old.tick()
     assert.equal(store2.get(ID), undefined)
     // No folder, or reading turned off: nothing known.

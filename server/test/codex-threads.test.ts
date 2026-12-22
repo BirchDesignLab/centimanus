@@ -3,11 +3,22 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import type { AddressInfo } from 'node:net'
+import { CODEX_BYTES, CODEX_FACTS, createCodexLanes } from '../src/codex-lanes.ts'
+import type { CodexLanesOptions } from '../src/codex-lanes.ts'
 import { MAX_WAITING, codexEvent, freshReading, readLine } from '../src/codex.ts'
 import type { CodexFact, Reading } from '../src/codex.ts'
+import { summarize, trailKind } from '../src/describe.ts'
+import { DesktopIndex } from '../src/desktop.ts'
+import { digest } from '../src/digest.ts'
+import { createApp } from '../src/http.ts'
 import { reduce } from '../src/reduce.ts'
 import { Store } from '../src/store.ts'
-import type { SessionState } from '../src/types.ts'
+import { STEP_BYTES, createTail } from '../src/tail.ts'
+import type { Detail, Inbox, SessionState } from '../src/types.ts'
+import { CODEX_GONE_MS, CODEX_NEED_MS, agentsOf, buildDetail, buildInbox, toRow } from '../src/view.ts'
+import type { ViewContext } from '../src/view.ts'
+import { stateOf } from '../../web/src/words.ts'
 
 // Codex threads the developer opens by hand. The rollouts here are made up, in the shapes counted by
 // scripts/probes/codex-threads.mjs, run 12-22-26 over 218 real rollouts (11 threads of Codex Desktop
@@ -475,5 +486,366 @@ test('the store replays a thread to the same state', () => {
     store.close()
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---------- the view ----------
+
+const HOUR = 3600_000
+const ctx = (now: number, over: Partial<ViewContext> = {}): ViewContext => ({ now, desktop: () => null, desktopKnown: true, ...over })
+const rowOf = (s: SessionState, now: number): NonNullable<ReturnType<typeof toRow>> => {
+  const row = toRow(s, ctx(now))
+  assert.ok(row)
+  return row
+}
+const NOTHING_HEARD = 'Nothing heard for a while in the middle of a turn. Codex may be closed, or waiting for your approval.'
+
+test('a thread between turns for hours is never not running', () => {
+  n = 0
+  const done = state(threadA(), 19)
+  for (const later of [CODEX_GONE_MS, 3 * HOUR, 23 * HOUR]) {
+    const row = rowOf(done, at(19) + later)
+    assert.deepEqual([row.group, row.codex?.notRunning, row.headline], ['move', false, 'The parser takes four digit years.'])
+  }
+  const seen = rowOf({ ...done, seenAt: at(30) }, at(19) + 3 * HOUR)
+  assert.deepEqual([seen.group, seen.codex?.notRunning, seen.headline], ['recent', false, 'The parser takes four digit years.'])
+  const quit = rowOf(step(state(begun()), fact('turn_stopped', 20, { reason: 'interrupted', tokens: null })), at(20) + 3 * HOUR)
+  assert.deepEqual([quit.codex?.notRunning, stateOf(quit)], [false, 'Codex gpt-6.3-astra medium · idle'])
+})
+
+test('a thread in a turn says what it ran last, and twenty minutes of silence make it not running', () => {
+  n = 0
+  const s = state(threadA(), 6)
+  const before = rowOf(s, at(6) + CODEX_GONE_MS - 1)
+  assert.deepEqual([before.group, before.headline, before.since], ['working', 'Last ran: edited files', at(1)])
+  const row = rowOf(s, at(6) + CODEX_GONE_MS)
+  assert.deepEqual([row.group, row.codex?.notRunning, row.headline, row.since], ['recent', true, NOTHING_HEARD, at(6)])
+  assert.equal(stateOf(row), 'Codex gpt-6.3-astra medium · not running')
+  // Before a tool, the line under the title is what the developer said; with neither, nothing.
+  n = 0
+  assert.equal(rowOf(state(threadA(), 4), at(10)).headline, 'Fix the date parser.')
+  assert.equal(rowOf(step(undefined, fact('turn_started', 1)), at(10)).headline, '')
+})
+
+test('a question still open stays the headline of a thread gone still', () => {
+  n = 0
+  const row = rowOf(state(threadA(), 12), at(12) + CODEX_GONE_MS)
+  assert.deepEqual([row.group, row.kind, row.headline, row.codex?.notRunning], ['needs', 'question', 'Which year format?', true])
+})
+
+// The state of a thread under an id of its own.
+const stateAs = (id: string, lines: string[]): SessionState => {
+  let s: SessionState | undefined
+  for (const f of facts(lines)) s = reduce(s, codexEvent(id, f), Date.parse(f.t))
+  assert.ok(s)
+  return s
+}
+const then = (s: SessionState, f: CodexFact): SessionState => reduce(s, codexEvent(s.id, f), Date.parse(f.t))
+
+const ONE = '01a2814e-1111-7000-8000-000000000001'
+const TWO = '01a2814e-1111-7000-8000-000000000002'
+const THREE = '01a2814e-1111-7000-8000-000000000003'
+const parentAtWork = (): SessionState => stateAs(PARENT, begun())
+const helper = (id: string): SessionState => {
+  n = 0
+  return stateAs(id, [spawnedMeta(), started(), context(), command('npm test')])
+}
+
+test('a spawned thread has no row; its parent counts it while it works, and its tokens', () => {
+  const parent = parentAtWork()
+  let one = helper(ONE)
+  let two = helper(TWO)
+  const seen = (now: number): Array<[string, number, number | null, string]> => buildInbox([parent, one, two], ctx(now), 1).rows.map((r) => [r.id, r.subagents, r.tokens, stateOf(r)])
+  const words = 'Codex gpt-6.3-astra medium · working'
+  assert.deepEqual(seen(at(10)), [[PARENT, 2, null, `${words} · 2 agents`]])
+  one = then(one, fact('turn_ended', 12, { message: 'Checked.', error: null, tokens: 700 }))
+  assert.deepEqual(seen(at(13)), [[PARENT, 1, 700, `${words} · 1 agent`]])
+  two = then(two, fact('turn_ended', 14, { message: 'Checked.', error: null, tokens: 900 }))
+  assert.deepEqual(seen(at(15)), [[PARENT, 0, 1600, words]])
+  // Its own tokens, and theirs.
+  const counted = then(parent, fact('turn_stopped', 20, { reason: 'interrupted', tokens: 100 }))
+  assert.equal(buildInbox([counted, one, two], ctx(at(21)), 1).rows[0]?.tokens, 1700)
+  assert.equal(buildInbox([counted], ctx(at(21)), 1).rows[0]?.tokens, 100)
+})
+
+test('a helper gone still is not counted, and only its own parent counts it', () => {
+  const parent = then(parentAtWork(), fact('ran', 1500, { tool: 'npm test' }))
+  const stale = helper(ONE)
+  const fresh = then(helper(TWO), fact('ran', 1500, { tool: 'npm test' }))
+  const other = stateAs(THREE, begun())
+  const inbox = buildInbox([parent, stale, fresh, other], ctx(at(1501)), 1)
+  assert.deepEqual(inbox.rows.map((r) => [r.id, r.subagents]).sort(), [[THREE, 0], [PARENT, 1]].sort())
+  assert.deepEqual(agentsOf([parent, stale, fresh, other], at(1501)).get(PARENT), { open: 1, tokens: null })
+})
+
+test('a spawned thread still opens by its address, as it really is', () => {
+  const one = helper(ONE)
+  const open = buildDetail(one, ctx(at(10)), [])
+  assert.deepEqual([open?.row.id, open?.row.title, open?.row.group, open?.row.headline], [ONE, 'parser_check', 'working', 'Last ran: npm test'])
+  assert.equal(buildDetail(one, ctx(at(10) + CODEX_GONE_MS), [])?.row.codex?.notRunning, true)
+  assert.equal(buildDetail({ ...one, forgottenAt: at(11) }, ctx(at(20)), [])?.row.id, ONE)
+  // The count is for a thread. A lane keeps what it had.
+  n = 0
+  const lane = stateAs(ID, [meta({ source: 'exec' }), started()])
+  const row = toRow(lane, ctx(at(10), { agents: new Map([[ID, { open: 3, tokens: 9 }]]) }))
+  assert.deepEqual([row?.subagents, row?.tokens, row?.headline], [0, null, 'Starting'])
+})
+
+test('a need on a thread stops asking after a day; a lane still asks', () => {
+  assert.equal(CODEX_NEED_MS, 24 * HOUR)
+  const needs: CodexFact[] = [
+    fact('asked', 10, { id: 'msg_q', questions: [{ title: 'Which format?', options: null }] }),
+    fact('turn_ended', 10, { message: 'Done.', error: null, tokens: null }),
+    fact('turn_ended', 10, { message: 'Half done.', error: 'boom', tokens: null }),
+  ]
+  for (const f of needs) {
+    const s = step(state(begun()), f)
+    const young = rowOf(s, at(10) + 24 * HOUR - 60_000)
+    assert.equal(young.kind, s.need?.kind, f.kind)
+    assert.ok(young.group === 'needs' || young.group === 'move')
+    const old = rowOf(s, at(10) + 24 * HOUR)
+    assert.deepEqual([old.kind, old.group, old.ask], [null, 'quiet', null], f.kind)
+    assert.equal(buildDetail(s, ctx(at(10) + 24 * HOUR), [])?.need, null)
+    // And leaves two days after the last word.
+    assert.equal(toRow(s, ctx(at(10) + 48 * HOUR)), null)
+  }
+  n = 0
+  const lane = stateAs(ID, [meta({ source: 'exec' }), started(), complete('Half.', { error: 'boom' })])
+  const row = rowOf(lane, at(2) + 25 * HOUR)
+  assert.deepEqual([row.group, row.kind], ['needs', 'failure'])
+})
+
+// ---------- the digest and the trail ----------
+
+test('the digest counts a question as a stop and a turn that ends as a turn, and nothing for a spawned thread', () => {
+  const events = (id: string, list: CodexFact[]) => list.map((f) => ({ at: Date.parse(f.t), session: id, payload: codexEvent(id, f) }))
+  const turn: CodexFact[] = [
+    fact('turn_started', 101),
+    fact('asked', 102, { id: 'msg_q', questions: [{ title: 'Which format?', options: null }] }),
+    fact('ran', 103, { tool: 'npm test' }),
+    fact('turn_ended', 104, { message: 'Done.', error: null, tokens: 9 }),
+  ]
+  const states = new Map([[PARENT, then(parentAtWork(), turn[3] as CodexFact)], [ONE, helper(ONE)]])
+  const now = at(200)
+  const got = digest([...events(PARENT, turn), ...events(ONE, turn)], {
+    since: at(100),
+    now,
+    sessionOf: (id) => {
+      const s = states.get(id)
+      const row = s ? toRow(s, ctx(now)) : null
+      return s && row ? { project: row.project, title: row.title, firstEventAt: s.firstEventAt } : null
+    },
+  })
+  assert.deepEqual([got.totals.stops, got.totals.turnsEnded, got.totals.failures, got.totals.sessions, got.totals.started], [1, 1, 0, 1, 0])
+  assert.equal(got.projects[0]?.sessions[0]?.id, PARENT)
+})
+
+test("the trail says what each of a thread's facts was, and files it", () => {
+  n = 0
+  const got = facts(threadA()).map((f) => codexEvent(ID, f))
+  const of = (event: string): Array<[string, string]> => got.filter((e) => e.hook_event_name === `Codex.${event}`).map((e) => [trailKind(e.hook_event_name, null), summarize(e)])
+  assert.deepEqual(of('opened'), [['turn', 'Codex thread opened']])
+  assert.deepEqual(of('turn_started')[0], ['turn', 'Turn started'])
+  assert.deepEqual(of('said')[0], ['you', 'You: Fix the date parser.'])
+  assert.deepEqual(of('asked'), [['need', 'Asked: Which year format?']])
+  assert.deepEqual(of('answered'), [['need', 'You answered: Four digits']])
+  assert.deepEqual(of('ran')[0], ['tool', 'npm test'])
+  assert.deepEqual(of('agent'), [['agent', 'parser_check started'], ['agent', 'parser_check finished']])
+  assert.deepEqual(of('turn_ended'), [['turn', 'The parser takes four digit years.'], ['turn', 'Done. Shall I commit it?']])
+  const one = (kind: CodexFact['kind'], data: Payload): [string, string] => {
+    const e = codexEvent(ID, fact(kind, 1, data))
+    return [trailKind(e.hook_event_name, null), summarize(e)]
+  }
+  assert.deepEqual(one('turn_stopped', { reason: 'interrupted' }), ['turn', 'Stopped by you'])
+  assert.deepEqual(one('turn_ended', { error: 'boom', message: 'x' }), ['turn', 'Stopped on an error: boom'])
+  assert.deepEqual(one('turn_ended', { error: null, message: null }), ['turn', 'Finished'])
+  assert.deepEqual(one('said', { prompt: '' }), ['you', 'You sent a message with no words'])
+  assert.deepEqual(one('asked', { questions: [] }), ['need', 'Asked you a question'])
+  assert.deepEqual(one('answered', { ids: [], answer: null }), ['need', 'You answered a question'])
+  assert.deepEqual(one('agent', { what: 'started', name: null }), ['agent', 'A helper started'])
+})
+
+test("a thread's detail counts its helpers, and a helper opens by its address", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-web-'))
+  const store = new Store(':memory:')
+  n = 0
+  for (const f of facts(begun())) store.ingestCodex(PARENT, f, at(60))
+  n = 0
+  for (const f of facts([spawnedMeta(), started(), context(), command('npm test')])) store.ingestCodex(ONE, f, at(60))
+  const app = createApp({ store, desktop: new DesktopIndex(null), token: 'test-token-0123456789abcdefghij', webRoot: dir, now: () => at(60) })
+  try {
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve))
+    const get = async <T>(p: string): Promise<T> => (await (await fetch(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}${p}`)).json()) as T
+    assert.deepEqual((await get<Inbox>('/api/inbox')).rows.map((r) => [r.id, r.subagents]), [[PARENT, 1]])
+    assert.equal((await get<Detail>(`/api/sessions/${PARENT}`)).row.subagents, 1)
+    assert.equal((await get<Detail>(`/api/sessions/${ONE}`)).row.title, 'parser_check')
+  } finally {
+    await app.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---------- the loop ----------
+
+const DAY = 24 * HOUR
+const NOW = at(3600)
+const pad = (v: number): string => String(v).padStart(2, '0')
+
+// A sessions folder of made-up rollouts, each under the day its thread was opened, and loops on it.
+function sessions(today = NOW) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-loop-'))
+  return {
+    put(daysAgo: number, id: string, lines: string[]): string {
+      const now = new Date(today)
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo)
+      const folder = path.join(dir, String(day.getFullYear()), pad(day.getMonth() + 1), pad(day.getDate()))
+      fs.mkdirSync(folder, { recursive: true })
+      const file = path.join(folder, `rollout-2026-12-22T00-00-00-${id}.jsonl`)
+      fs.writeFileSync(file, lines.join('\n') + '\n')
+      return file
+    },
+    loop(over: Partial<CodexLanesOptions> = {}) {
+      const store = new Store(':memory:')
+      const tail = createTail()
+      return { store, tail, ...createCodexLanes({ store, dir, tail, now: () => today, touchedAt: () => today, ...over }) }
+    },
+    end: (): void => fs.rmSync(dir, { recursive: true, force: true }),
+  }
+}
+
+test('a thread opened weeks ago and touched now is read; one touched over two days ago is not', () => {
+  const f = sessions()
+  try {
+    n = 0
+    f.put(20, ONE, begun())
+    n = 0
+    f.put(30, TWO, begun())
+    n = 0
+    const stale = f.put(0, THREE, begun())
+    // Further back than the journal keeps: not looked in.
+    n = 0
+    f.put(31, PARENT, begun())
+    const l = f.loop({ touchedAt: (file) => (file === stale ? NOW - 49 * HOUR : NOW) })
+    l.tick()
+    assert.deepEqual([ONE, TWO, THREE, PARENT].map((id) => l.store.get(id)?.status), ['working', 'working', undefined, undefined])
+    // A file that cannot be asked when it was touched is left.
+    const none = f.loop({ touchedAt: () => null })
+    none.tick()
+    assert.equal(none.store.get(ONE), undefined)
+  } finally {
+    f.end()
+  }
+})
+
+test('by itself the loop takes a rollout with an old modified time that was changed now', () => {
+  const now = Date.now()
+  const f = sessions(now)
+  try {
+    n = 0
+    const file = f.put(0, ONE, begun())
+    const long = new Date(now - 10 * DAY)
+    fs.utimesSync(file, long, long)
+    // The later of the modified and the change time, on the real clock. Windows leaves a rollout's
+    // modified time at when it was made.
+    const l = f.loop({ touchedAt: undefined, now: () => Date.now() })
+    l.tick()
+    assert.ok(l.tail.bytes() > 0)
+  } finally {
+    f.end()
+  }
+})
+
+// A thread whose rollout is big: `commands` facts, and `mb` megabytes of lines nothing is taken from.
+const big = (mb: number, commands: number): string[] => {
+  n = 0
+  const out = [meta(), started()]
+  for (let i = 0; i < commands; i++) out.push(command(`echo ${i}`))
+  for (let i = 0; i < mb * 100; i++) out.push(line('response_item', { type: 'reasoning', encrypted_content: 'x'.repeat(10_000) }))
+  out.push(complete('Done.'))
+  return out
+}
+
+// Turns of the loop after the first, until every thread has had its end, with what each turn cost.
+async function carried(l: { store: Store; tail: ReturnType<typeof createTail> }, ids: string[]): Promise<Array<[bytes: number, facts: number]>> {
+  const turns: Array<[number, number]> = []
+  for (let i = 0; i < 50 && !ids.every((id) => l.store.get(id)?.need?.kind === 'turn_end'); i++) {
+    const bytes = l.tail.bytes()
+    const events = l.store.stats().events
+    await new Promise((resolve) => setImmediate(resolve))
+    turns.push([l.tail.bytes() - bytes, l.store.stats().events - events])
+  }
+  return turns
+}
+
+test('one turn reads a bounded amount over all the rollouts, and the rest is carried on', async () => {
+  const f = sessions()
+  try {
+    for (const id of [ONE, TWO, THREE]) f.put(0, id, big(3, 1))
+    let told = 0
+    const l = f.loop({ onChange: () => told++ })
+    l.tick()
+    assert.ok(l.tail.bytes() <= CODEX_BYTES + STEP_BYTES, `first turn read ${l.tail.bytes()}`)
+    assert.ok([ONE, TWO, THREE].some((id) => l.store.get(id)?.need?.kind !== 'turn_end'))
+    const turns = await carried(l, [ONE, TWO, THREE])
+    assert.ok(turns.length > 0 && turns.every(([bytes]) => bytes <= CODEX_BYTES + STEP_BYTES), JSON.stringify(turns))
+    assert.deepEqual([ONE, TWO, THREE].map((id) => l.store.get(id)?.need?.kind), ['turn_end', 'turn_end', 'turn_end'])
+    assert.ok(told > 1)
+  } finally {
+    f.end()
+  }
+})
+
+test('one turn journals a bounded number of facts over all the rollouts, and loses none', async () => {
+  const f = sessions()
+  try {
+    for (const id of [ONE, TWO, THREE]) f.put(0, id, big(0, CODEX_FACTS + 100))
+    const l = f.loop()
+    l.tick()
+    assert.equal(l.store.stats().events, CODEX_FACTS)
+    const turns = await carried(l, [ONE, TWO, THREE])
+    assert.ok(turns.every(([, count]) => count <= CODEX_FACTS), JSON.stringify(turns))
+    // The opening, the turn, every command and the end, of each.
+    assert.equal(l.store.stats().events, 3 * (CODEX_FACTS + 103))
+  } finally {
+    f.end()
+  }
+})
+
+test("Codex's reviewer is stepped once, and not again when it grows", async () => {
+  const f = sessions()
+  try {
+    n = 0
+    const file = f.put(0, ONE, [...threadD(), ...Array.from({ length: 300 }, () => line('response_item', { type: 'reasoning', encrypted_content: 'x'.repeat(10_000) }))])
+    assert.ok(fs.statSync(file).size > 3_000_000)
+    const l = f.loop()
+    assert.equal(l.tick(), false)
+    assert.deepEqual([l.tail.reads(), l.tail.bytes()], [1, STEP_BYTES])
+    fs.appendFileSync(file, complete('More.') + '\n')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(l.tick(), false)
+    assert.deepEqual([l.tail.reads(), l.tail.bytes(), l.store.stats().events], [1, STEP_BYTES, 0])
+  } finally {
+    f.end()
+  }
+})
+
+test('the loop says once that a thread went still in a turn, and nothing of one between turns', () => {
+  const between = sessions()
+  const within = sessions()
+  try {
+    n = 0
+    between.put(0, ONE, [...begun(), complete('Done.')])
+    n = 0
+    within.put(0, TWO, begun())
+    let now = at(60)
+    const done = between.loop({ now: () => now, touchedAt: () => now })
+    const open = within.loop({ now: () => now, touchedAt: () => now })
+    assert.deepEqual([done.tick(), open.tick()], [true, true])
+    now = at(60) + 3 * HOUR
+    assert.deepEqual([done.tick(), open.tick()], [false, true])
+    assert.equal(open.tick(), false)
+  } finally {
+    between.end()
+    within.end()
   }
 })
