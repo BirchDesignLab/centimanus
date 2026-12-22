@@ -61,6 +61,18 @@ The hooks are installed at user scope, so a slow or hung inbox would delay every
 
 The engine's address, `POST /engine/<token>`, is stricter still. It answers an empty 200 for every request: a wrong host, a wrong token (counted in `staleToken` too), a wrong method, an oversized body (over 1 KB), an unlisted id. The first three are answered before the body is read. Its body is a run id and nothing else. The server looks that id up among the runs the engine registered, and nothing from the address or body is joined to a path.
 
+## The wire
+
+The page also shows [the wire](../wire/README.md): who is on it, what each holds, what they say and what they ask. `wire.ts` runs the wire's own command (`wire state --page`) as a child process and keeps the answer. The server imports nothing of the wire, so a slow or broken read cannot hold the hook address.
+
+It reads only while a page is open, at once when one opens and then on a 2.5 second timer:
+
+- With no `<data>/wire/hands` folder the wire is not in use, and nothing is started.
+- It looks at the size and modified time of the records file and its `-wal` file, and at the names in the hands folder. A look that differs from the one taken before the last read brings a read, and so does a last read 30 seconds old.
+- Never two reads at once, never sooner after one than ten times what it took, and after one that failed not for 30 seconds.
+
+A read that fails, hangs past 10 seconds, prints something unreadable or prints more than 4 MB leaves the last good answer, with its time. With none, the answer is that the wire is not known, and why. The number `wire` on `/api/inbox` moves only when the answer differs in more than times of day, and open pages are told then.
+
 ## The reducer
 
 `reduce(prev, event, at)` in `server/src/reduce.ts` is pure: the same journal always gives the same state. It reads no clock, file or network. It is handed the time.
@@ -89,7 +101,7 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/api/inbox` | Every session's row for the page, grouped as the inbox shows them, with the current `revision`. |
+| GET | `/api/inbox` | Every session's row for the page, grouped as the inbox shows them, with the current `revision`, and `wire`, the number that moves when `/api/wire` would answer otherwise. |
 | GET | `/api/sessions/:id` | One session's detail: its state, cost, and the first few trail items (you, turn, need), with counts per trail kind. 404 for an unknown session. |
 | GET | `/api/sessions/:id/trail` | A page of the trail. Query: `kinds` (any of `you,turn,need,agent,tool`; none means all), `before` (an event id), `limit` (default 50). |
 | GET | `/api/sessions/:id/runs` | The session's workflow runs, read through the queue. |
@@ -103,6 +115,7 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 | POST | `/api/looked` | Sets "last looked" to now. Only the page's own post moves it. Returns `{ ok, looked }`. |
 | GET | `/api/room` | The room as the engine says it (`room --json`): `{ known: true, room }` with each vendor's sign-in state and plain step, windows, limits and reserves with their sources, calls out and whether one more call may start; or `{ known: false, reason }` when the engine fails, times out or answers something unreadable, always with a 200. The answer is kept for 30 seconds (5 when not known), and a read already out is shared. The engine is run as a child process (`process.execPath` with `engine/src/main.ts`, `execFile`, no shell, a 30 second timeout, the server's own environment and no secret in the arguments). |
 | POST | `/api/room/set` | Changes one limit or reserve. JSON only (415 otherwise). Body `{ "vendor": "claude" or "codex", "key": "five-hour", "weekly", "reserve" or "weekly-reserve", "value": a whole number 0 to 100, or "default" }`, each checked against that list (400 otherwise, and no child is started); the server builds the spec `<vendor>.<key>=<value>` itself and runs `room --set <spec>`. Answers `{ ok: true, line }` with the engine's result line, or 422 `{ ok: false, error }` with its words (the engine decides the rest, such as a limit of 0). Drops the cached room. Changes go one at a time. |
+| GET | `/api/wire` | What is kept of [the wire](#the-wire), at once, never waiting for a child: `{ known: true, used, at, hands, claims, refusals, asks, answered, messages, more }`, or `{ known: false, reason }`. `used` is false when nothing has joined the wire. The shapes are in `types.ts`. |
 | GET | `/api/stream` | Server-sent events. Sends the `revision` on connect and on each change, and a keep-alive every 20 seconds. |
 | GET | `/api/health` | `{ ok, revision, dropped, staleToken, watching, desktopKnown, data, events, sessions }`. |
 | POST | `/hook/:token` | The hook address. See above. |
@@ -117,6 +130,7 @@ Pages are served with a content security policy of `default-src 'self'`, `nosnif
 |---|---|---|
 | `CENTIMANUS_PORT` | `7717` | The port. Anything that is not a whole number from 1 to 65535 falls back to 7717. |
 | `CENTIMANUS_DATA` | `data/` in the main checkout | The data folder: `journal.db`, `token`, `engine-runs/`. In a linked git worktree the default is the main checkout's `data/`, found by reading the worktree's `.git` file and its `commondir`, so every worktree shares one. `/api/health` reports the folder in use as `data` (`dir` and `why`). |
+| `CENTIMANUS_RECORDS` | `records.db` in the data folder | The records file [the wire](#the-wire) is read from. |
 | `CENTIMANUS_CODEX_DIR` | `<CODEX_HOME>/sessions` | Where Codex's rollouts are read. Set and empty turns the reading off. |
 | `CODEX_HOME` | `~/.codex` | Used for the default above. |
 | `CENTIMANUS_DESKTOP_DIR` | the desktop app's `claude-code-sessions` folder for the platform | Where the desktop app's session records are read. Set and empty turns the reading off. |
@@ -137,6 +151,7 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 - **A page on another site cannot read or act.** `server/test/http.test.ts`.
 - **A hook post made while a 20 MB transcript read is queued is answered before that read finishes.** `server/test/http.test.ts`.
 - **A hook post, the inbox and a session open no transcript.** `server/test/http.test.ts`.
+- **The wire is read by one child at a time, only when something is there to read and only while a page is open, and a hook post and `/api/wire` are answered while that child hangs.** `server/test/wire.test.ts` and `server/test/http.test.ts`.
 - **A burst of notices reaches an open page as one message.** `server/test/http.test.ts`, and `server/test/gather.test.ts` for the page's own batching.
 - **The engine's address answers an empty 200 to a wrong id, a path, a wrong token, a wrong method and an oversized body, and changes nothing.** `server/test/http-engine.test.ts`.
 - **A post from outside cannot journal an engine run's line.** `server/test/http-engine.test.ts`.
@@ -166,6 +181,7 @@ All in `server/src/`.
 | `config.ts` | The port, the data folder (and why it is that one), the hook token and the hook address. |
 | `http.ts` | The hook address, the engine's address, the `/api/` routes, the event stream and the static page. |
 | `room.ts` | Runs the engine's `room --json` and `room --set` as a child process, keeps the answer 30 seconds, and checks a change against the fixed list. It copies none of the engine's rules. |
+| `wire.ts` | Runs the wire's `state --page` as a child process, looks for when to run it again, and keeps the answer. It copies none of the wire's rules. |
 | `store.ts` | The SQLite journal: appends events, keeps each session's state, replays on a reducer version change, prunes at 30 days. |
 | `reduce.ts` | The pure reducer, `REDUCER_VERSION`, and the rules for hook events, the developer's marks, engine runs, Codex lanes and Codex threads. |
 | `types.ts` | The shapes: a hook event, a need, a session's state, rows, details, trail items, runs. |

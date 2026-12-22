@@ -147,8 +147,16 @@ export function createApp(o: AppOptions): App {
 
   // While someone is looking: notice when the desktop app's own records move (a session came on
   // screen, a title changed), and keep idle connections open.
+  const lookAtWire = (): void => {
+    try {
+      wire.tick()
+    } catch (err) {
+      log(`error reading the wire: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   const watch = setInterval(() => {
     if (clients.size === 0) return
+    lookAtWire()
     if (o.desktop.refresh(now(), 2000)) notify()
   }, 2500)
   watch.unref()
@@ -339,6 +347,7 @@ export function createApp(o: AppOptions): App {
       res.write(`retry: 2000\ndata: ${revision}\n\n`)
       clients.add(res)
       req.on('close', () => clients.delete(res))
+      lookAtWire()
       return
     }
     // One journaled event, whole: what a row of the trail opens to.

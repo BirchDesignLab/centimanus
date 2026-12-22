@@ -13,6 +13,7 @@ import { createRoom, engineRoom, ROOM_CACHE_MS, ROOM_UNKNOWN_MS } from '../src/r
 import type { RoomRun, RoomRunner } from '../src/room.ts'
 import type { Reads } from '../src/reads.ts'
 import { Store } from '../src/store.ts'
+import { createWire } from '../src/wire.ts'
 import type { Detail, Digest, Inbox, RunSummary, ServedRun, Wire, WireAnswer } from '../src/types.ts'
 
 const TOKEN = 'test-token-0123456789abcdefghij'
@@ -829,4 +830,51 @@ test('POST /api/wire/answer gives the Wire the three fields: 200 when it is take
     const not = await c.answer(body)
     assert.deepEqual([not.status, JSON.parse(not.text)], [422, { ok: false, error: 'ask 4 is already answered', key: false }])
   })
+})
+
+test('GET /api/wire and a hook post are answered while the child that reads the wire hangs', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-wire-'))
+  fs.mkdirSync(path.join(data, 'wire', 'hands'), { recursive: true })
+  let started = 0
+  const wire = createWire({ data, db: path.join(data, 'records.db'), run: () => (started++, new Promise(() => {})) })
+  try {
+    await inWireApp(wire, async (c) => {
+      const stream = http.get({ host: '127.0.0.1', port: c.port, path: '/api/stream' })
+      await new Promise((resolve) => stream.on('response', resolve))
+      assert.equal(started, 1, 'an open page starts a read at once')
+      const r = await c.get('/api/wire')
+      assert.deepEqual([r.status, (JSON.parse(r.text) as WireAnswer).known], [200, true])
+      const posted = await c.request('POST', `/hook/${TOKEN}`, { body: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'w1', prompt: 'go' }), headers: { 'content-type': 'application/json' } })
+      assert.deepEqual(slim(posted), EMPTY)
+      stream.destroy()
+    })
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test('the wire is looked at only while a page is open, on the 2.5 second timer', async () => {
+  mock.timers.enable({ apis: ['setInterval'] })
+  let ticks = 0
+  try {
+    await inWireApp(madeWire({ tick: () => void ticks++ }), async (c) => {
+      mock.timers.tick(10_000)
+      await c.get('/api/wire')
+      await c.get('/api/inbox')
+      assert.equal(ticks, 0, 'no page is open')
+      const watching = async (): Promise<number> => (JSON.parse((await c.get('/api/health')).text) as { watching: number }).watching
+      const stream = http.get({ host: '127.0.0.1', port: c.port, path: '/api/stream' })
+      stream.on('error', () => {})
+      await new Promise((resolve) => stream.on('response', resolve))
+      assert.equal(ticks, 1, 'at once when one opens')
+      mock.timers.tick(5000)
+      assert.equal(ticks, 3)
+      stream.destroy()
+      while ((await watching()) > 0) await new Promise((resolve) => setImmediate(resolve))
+      mock.timers.tick(10_000)
+      assert.equal(ticks, 3)
+    })
+  } finally {
+    mock.timers.reset()
+  }
 })
