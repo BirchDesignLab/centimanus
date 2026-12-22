@@ -407,14 +407,23 @@ export function laterSeat(rule: SeatRule, was: SeatRule): string {
   return `${seatName(rule)}${left.length ? `, the ${left.join(' and ')} the script asks for` : ''}, was ${seatName(was)}`
 }
 
-// The calls reserved before this one that had not ended when it was: what they were doing to the
-// tree as it began is not on record.
+// The calls before this one that were unfinished as it began: not ended, or with any line of theirs
+// after its first, as one held at a usage window and made again, made again on the fallback, or made
+// again after a start that failed. What such a call answers, and the commit it leaves, may not be what
+// this one started from, so no branch is made here.
 export function outAt(lines: Line[], key: string): Call[] {
-  const cut = lines.findIndex((l) => firstOf(l, key))
-  const before = lines.slice(0, cut)
+  const at = lines.findIndex((l) => firstOf(l, key))
+  const before = lines.slice(0, at)
   const out = new Set(before.filter((l) => l.type === 'agent_reserved').map((l) => l.key))
   for (const l of before) if (l.type === 'agent_end') out.delete(l.key)
+  const had = new Set(before.map((l) => l.key))
+  for (const l of lines.slice(at + 1)) if (typeof l.key === 'string' && l.key !== key && had.has(l.key)) out.add(l.key)
   return callsOf(lines).filter((c) => out.has(c.key))
+}
+// That a call began while others were unfinished, naming each, or null.
+export function unfinishedAt(lines: Line[], key: string): string | null {
+  const out = outAt(lines, key).map((c) => `"${c.label}" (${c.n === null ? 'replayed' : `call ${c.n}`})`)
+  return out.length ? `began while ${out.join(', ')} ${out.length > 1 ? 'were' : 'was'} unfinished, so what it started from is not on record` : null
 }
 
 // A call the script gave no label is journaled under the engine's own, and no replay matches it.
@@ -430,9 +439,11 @@ export function listLines(lines: Line[], refused: string | null): string[] {
     if (c.ended === 'replayed') return `${start}replayed from run ${c.from}: branch from that one`
     let can: string
     const commit = commitAt(lines, c.key)
+    const unfinished = unfinishedAt(lines, c.key)
     if (refused) can = 'cannot be branched at'
     else if (unlabelled(c)) can = 'cannot be branched at: it has no label'
     else if (past) can = 'cannot be branched at: it comes after a call with no label'
+    else if (unfinished) can = `cannot be branched at: it ${unfinished}`
     else if ('commit' in commit) can = `can be branched at, from ${commit.commit.slice(0, 12)}`
     else if ('never' in commit) can = `cannot be branched at: ${commit.never}`
     else can = `commit not known (${commit.unknown}): branch with --from-commit <sha>`
@@ -454,7 +465,6 @@ export type Ask = {
   now: string
   prompt: string
   later: AskCall[]
-  out: string[] // labels of calls out as the changed one began
   unasked: string[] // calls before it the script had not asked for by then
   scriptChanged: boolean
   args: string | null // the --args file
@@ -484,7 +494,6 @@ export function askLines(a: Ask): string[] {
     ...(a.args ? [`args: the ones in ${a.args}, for that call and what follows`] : []),
     `paid for after it: every call the script then makes. That run made ${a.later.length} more; this one may make another number.`,
     ...a.later.map(listed),
-    ...a.out.map((l) => `${l} was out at the same time: what it was doing to the tree is not recorded`),
     ...a.unasked.map((l) => `${l} came before it, but the script had not asked for it by then: it is paid for again`),
     ...(a.scriptChanged ? ['the script has changed since that run: it may act differently after the branch point'] : []),
     `cap: ${a.cap} paid attempts, new for this run`,

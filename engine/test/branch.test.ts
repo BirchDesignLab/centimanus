@@ -534,12 +534,18 @@ test('a prompt file that is empty, or not UTF-8, is not sent', () => {
   assert.match((promptOf(Buffer.from('\uFEFFdo it', 'utf16le').toString('utf8')) as { refused: string }).refused, /not UTF-8/)
 })
 
-test('the calls out as a call began are the ones reserved before it and not yet ended', () => {
+test('the calls unfinished as a call began are those before it that had not ended, or with any line of theirs after it', () => {
   const at = (key: string): [string, Record<string, unknown>] => ['agent_reserved', { key, label: key.toLowerCase() }]
   const end = (key: string): [string, Record<string, unknown>] => ['agent_end', { key, ok: true }]
   const lines = journal(at('A'), at('B'), end('A'), at('C'), end('B'), end('C'))
   assert.deepEqual(outAt(lines, 'C').map((c) => c.label), ['b'])
   assert.deepEqual(outAt(lines, 'A'), [])
+  // Ended before it, and made again after it: held at a window, on the fallback, or after a failed start.
+  const again = journal(at('A'), end('A'), at('B'), ['agent_reserved', { key: 'A', label: 'a', attempt: 2 }], end('A'), end('B'))
+  assert.deepEqual(outAt(again, 'B').map((c) => c.label), ['a'])
+  // What the engine did for it after it ended counts too.
+  const late = journal(at('A'), end('A'), at('B'), ['seat_commit', { key: 'A', ok: true, head: 'x' }], end('B'))
+  assert.deepEqual(outAt(late, 'B').map((c) => c.label), ['a'])
 })
 
 // ---------- the command line ----------
@@ -775,4 +781,24 @@ test('refused with nothing made: --args with which the script no longer asks for
   await refused(w, [...go, file(JSON.stringify({ labels: ['c'] }))], /no longer asks for "a", "b", which came before/)
   assert.equal(await branchCommand([...go, file(JSON.stringify({ labels: ['a', 'b', 'c', 'd'] }))]), 0, why(w))
   assert.deepEqual([labelsOf(w.codex), labelsOf(w.claude)], [['c'], ['d', 'agent-3']])
+})
+
+test('refused with nothing made: a call that began while an earlier one was unfinished, one held at its window included', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a', 'c', 'b'] })
+  // As a call refused for usage and held is written: its first attempt ends, others are made, and it is
+  // made again after them.
+  const mine = (l: Line): boolean => l.key === said('a')
+  const [begun, over] = [f.lines.find((l) => l.type === 'agent_reserved' && mine(l)) as Line, f.lines.find((l) => l.type === 'agent_end' && mine(l)) as Line]
+  const last = f.lines.findIndex((l) => l.type === 'agent_reserved' && l.key === said('b'))
+  const lines = [...f.lines.slice(0, last + 1).map((l) => (l === over ? { ...l, ok: false, output: null, wall: true } : l)), { ...begun, attempt: 2 }, { ...over, attempt: 2 }, ...f.lines.slice(last + 1)]
+  fs.writeFileSync(path.join(f.dir, JOURNAL_FILE), lines.map((l) => `${JSON.stringify(l)}\n`).join(''))
+  const says = /call 3 \("b"\) began while "a" \(call 1\) was unfinished.*branch at an earlier call/
+  await refused(w, [f.id, '--at', 'b', '--on', 'codex', '--cap', '3', '--go'], says)
+  await refused(w, [f.id, '--at', 'b', '--on', 'codex', '--cap', '3'], says)
+  w.quiet()
+  assert.equal(await branchCommand([f.id]), 0, why(w))
+  assert.match(w.text(), /^ {2}1 a .* can be branched at, from /m)
+  assert.match(w.text(), /^ {2}2 c .* cannot be branched at: it began while "a" \(call 1\) was unfinished/m)
+  assert.match(w.text(), /^ {2}3 b .* cannot be branched at: it began while "a" \(call 1\) was unfinished/m)
 })

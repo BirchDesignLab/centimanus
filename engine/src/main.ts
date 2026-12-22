@@ -95,7 +95,8 @@
 //   before each call's tree was kept). --repo: a checkout that holds the commit, when the first run's
 //   is gone.
 //   Refused: a run whose args name its checkout or have a branch or repoDir key, which is every kit
-//   script's. It exits as the script's other commands do.
+//   script's, and a call that began while an earlier one was unfinished. It exits as the script's
+//   other commands do.
 //
 // wave
 //   One command for a wave of a plan's tasks in a repo or a worktree of one. The kit is installed
@@ -193,7 +194,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BRIEF_SCRIPT, BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseBrief, runOptions } from './brief.ts'
 import type { BriefIO } from './brief.ts'
-import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, listLines, makeWorktree, namesCheckout, outAt, parseBranch, placeReasons, promptOf, replayUpTo, samePrompt, sameSeat, seatName, walk } from './branch.ts'
+import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, listLines, makeWorktree, namesCheckout, parseBranch, placeReasons, promptOf, replayUpTo, samePrompt, sameSeat, seatName, unfinishedAt, walk } from './branch.ts'
 import type { AskCall, Call } from './branch.ts'
 import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
@@ -518,6 +519,8 @@ async function branchCommand(argv: string[]): Promise<number> {
 
   // The commit: the journal's when it knows, the developer's word only when it does not.
   const at = `call ${call.n}`
+  const unfinished = unfinishedAt(lines, call.key)
+  if (unfinished) throw new Error(`${at} ("${call.label}") ${unfinished}. It cannot be branched at: branch at an earlier call`)
   const found = commitAt(lines, call.key)
   if ('never' in found) throw new Error(found.never)
   const held = (sha: string): string => {
@@ -602,7 +605,6 @@ async function branchCommand(argv: string[]): Promise<number> {
       ? `prompt: the one in ${b.prompt} (${written.length} characters), sent in place of the script's; it is kept in the new run's seats.json and in its journal's first lines`
       : kept !== undefined ? "prompt: the changed one that run sent, as it was; it is kept in the new run's seats.json and in its journal's first lines" : 'prompt: as it was',
     later,
-    out: outAt(lines, call.key).map((c) => c.label),
     unasked: [...replay.keys()].filter((k) => !asked.has(k)).map((k) => byKey.get(k)?.label ?? k),
     scriptChanged: p.scriptHash !== null && hashOf(fs.readFileSync(p.script)) !== p.scriptHash,
     args: b.args ?? null, cap: o.cap as number, under: branchesDir(repo), commit, how, sub: folder,
