@@ -1,0 +1,237 @@
+// The four operations: pin the start, take the finish and list the units, run the four versions,
+// show the last run. Everything written goes under <data>/compare/<key>/, one folder per worktree.
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { capture, scan } from './capture.ts'
+import type { Between, Left } from './capture.ts'
+import { runCell } from './cell.ts'
+import type { Outcome } from './cell.ts'
+import { openStore, Refused } from './git.ts'
+import type { Store } from './git.ts'
+import { readRecipe } from './recipe.ts'
+import { build, units } from './units.ts'
+import type { Kind, Unit } from './units.ts'
+import { gitFolders, inside, realPath, worktreeKey } from './where.ts'
+import type { Env } from './where.ts'
+
+export type { Outcome, Unit }
+export { Refused }
+
+export type Where = { root: string; data: string; between?: Between }
+export type RunAsk = Where & {
+  a: number[]
+  b: number[]
+  recipe: string
+  twice?: boolean
+  env?: Env
+  // Called after each cell, so a test can save a file while cells run.
+  during?: (cell: string) => void
+}
+
+export type Point = { commit: string; tree: string; at: string }
+export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null }
+export type Held = { id: number; path: string; line: number; kind: Kind; removed: number; added: number; hint: string }
+export type RunRecord = {
+  id: string
+  at: string
+  root: string
+  start: Point
+  finish: Point
+  a: number[]
+  b: number[]
+  held: number
+  units: Held[]
+  // What the recipe left out of the captures, so `show` looks the same way.
+  exclude: string[]
+  twice: boolean
+  cells: Cell[]
+  dir: string
+  ms: { build: number; run: number }
+}
+
+type State = { root: string; pin: Point & { exclude: string[] }; finish: Point | null; last: string | null }
+type Desk = { root: string; dir: string; store: Store }
+
+// A change to one of these means other installed packages, which no cell has.
+const MANIFESTS = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|pyproject\.toml|poetry\.lock|uv\.lock|requirements[^/]*\.txt|Gemfile(\.lock)?)$/
+
+function desk(w: Where): Desk {
+  const root = realPath(w.root)
+  if (!gitFolders(root)) throw new Refused(`${w.root} is not the top of a git worktree (it has no .git)`)
+  const data = realPath(w.data)
+  if (inside(root, data)) {
+    throw new Refused(`the data folder ${data} is inside the worktree ${root}: compare would write where it must only read. Set CENTIMANUS_DATA to a folder outside it`)
+  }
+  const dir = path.join(data, 'compare', worktreeKey(root))
+  return { root, dir, store: openStore(dir) }
+}
+
+const stateFile = (d: Desk): string => path.join(d.dir, 'state.json')
+
+function readState(d: Desk): State {
+  try {
+    return JSON.parse(fs.readFileSync(stateFile(d), 'utf8')) as State
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Refused(`no start for ${d.root}: pin first`)
+    throw e
+  }
+}
+
+// Written aside and renamed, so a reader never sees half of it.
+function writeJson(file: string, value: unknown): void {
+  const aside = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(aside, `${JSON.stringify(value, null, 2)}\n`)
+  fs.renameSync(aside, file)
+}
+
+const point = (c: { commit: string; tree: string }): Point => ({ commit: c.commit, tree: c.tree, at: new Date().toISOString() })
+
+export type Pinned = { start: Point; left: Left[] }
+
+export function pin(w: Where & { recipe?: string }): Pinned {
+  const d = desk(w)
+  const exclude = w.recipe === undefined ? [] : readRecipe(path.resolve(d.root, w.recipe)).exclude
+  const taken = capture(d.store, d.root, exclude, w.between)
+  const start = point(taken)
+  writeJson(stateFile(d), { root: d.root, pin: { ...start, exclude }, finish: null, last: lastRun(d) } satisfies State)
+  return { start, left: taken.left }
+}
+
+function lastRun(d: Desk): string | null {
+  try {
+    return readState(d).last
+  } catch {
+    return null
+  }
+}
+
+export type Listed = { start: Point; finish: Point; units: Unit[]; left: Left[] }
+
+export function now(w: Where): Listed {
+  const d = desk(w)
+  const state = readState(d)
+  const taken = capture(d.store, d.root, state.pin.exclude, w.between)
+  const finish = point(taken)
+  const found = units(d.store, state.pin.tree, finish.tree)
+  writeJson(stateFile(d), { ...state, finish } satisfies State)
+  return { start: state.pin, finish, units: found, left: taken.left }
+}
+
+function choose(found: Unit[], a: number[], b: number[]): { a: Unit[]; b: Unit[]; held: Unit[] } {
+  const take = (ids: number[], name: string): Unit[] => {
+    if (!ids.length) throw new Refused(`${name} names no unit`)
+    return [...new Set(ids)].map((id) => {
+      const u = found.find((u) => u.id === id)
+      if (!u) throw new Refused(`there is no unit ${id}: \`now\` lists ${found.length}`)
+      return u
+    })
+  }
+  const inA = take(a, 'A')
+  const inB = take(b, 'B')
+  for (const u of inA) if (inB.includes(u)) throw new Refused(`unit ${u.id} is in both A and B`)
+  return { a: inA, b: inB, held: found.filter((u) => !inA.includes(u) && !inB.includes(u)) }
+}
+
+export async function run(ask: RunAsk): Promise<RunRecord> {
+  const d = desk(ask)
+  const state = readState(d)
+  if (!state.finish) throw new Refused('no finish since the pin: run `now` first, and name units from its list')
+  const finish = state.finish
+  const recipe = readRecipe(path.resolve(d.root, ask.recipe))
+  if (JSON.stringify([...recipe.exclude].sort()) !== JSON.stringify([...state.pin.exclude].sort())) {
+    throw new Refused('this recipe captures other files than the pin did: pin again with it (`pin --recipe`)')
+  }
+  const found = units(d.store, state.pin.tree, finish.tree)
+  const chosen = choose(found, ask.a, ask.b)
+
+  const all = build(d.store, state.pin.tree, found)
+  if (!('tree' in all) || all.tree !== finish.tree) {
+    throw new Refused(`all ${found.length} units laid on the start do not give the finish tree, so no version can be trusted (${'cannot' in all ? all.cannot : `${all.tree} for ${finish.tree}`})`)
+  }
+
+  const id = `${new Date().toISOString().replace(/[-:.]/g, '')}-${process.pid}`
+  const dir = path.join(d.dir, 'runs', id)
+  fs.mkdirSync(dir, { recursive: true })
+  const cells: Cell[] = []
+  const ms = { build: 0, run: 0 }
+  const four: [string, Unit[]][] = [
+    ['neither', chosen.held],
+    ['A', [...chosen.held, ...chosen.a]],
+    ['B', [...chosen.held, ...chosen.b]],
+    ['both', [...chosen.held, ...chosen.a, ...chosen.b]],
+  ]
+  for (const [name, list] of four) {
+    const none = { name, tree: null, summary: null, trace: null }
+    const manifest = list.find((u) => MANIFESTS.test(u.path))
+    const started = Date.now()
+    const made = manifest ? null : build(d.store, state.pin.tree, [...list].sort((x, y) => x.id - y.id))
+    ms.build += Date.now() - started
+    if (!made) cells.push({ ...none, outcome: 'not available', note: `${manifest?.path} changed, and no cell has other installed packages` })
+    else if ('cannot' in made) cells.push({ ...none, outcome: 'cannot be built', note: made.cannot })
+    else {
+      const ran = Date.now()
+      const once = (): ReturnType<typeof runCell> => runCell(d.store, made.tree, path.join(d.dir, 'cells'), recipe, ask.env ?? process.env)
+      const first = await once()
+      const second = ask.twice ? await once() : null
+      ms.run += Date.now() - ran
+      fs.writeFileSync(path.join(dir, `${name}.stdout`), first.stdout)
+      fs.writeFileSync(path.join(dir, `${name}.stderr`), first.stderr)
+      const trace = traceOf(first.stdout)
+      let file: string | null = null
+      if (trace) {
+        file = path.join(dir, `${name}.trace.json`)
+        writeJson(file, trace)
+      }
+      const differs = second !== null && second.outcome !== first.outcome
+      cells.push({
+        name,
+        tree: made.tree,
+        outcome: differs ? 'differs between runs' : first.outcome,
+        summary: !differs && typeof trace?.summary === 'string' ? trace.summary : null,
+        note: differs ? `${first.outcome}, then ${second.outcome}` : first.note,
+        trace: file,
+      })
+    }
+    ask.during?.(name)
+  }
+
+  const record: RunRecord = {
+    id,
+    at: new Date().toISOString(),
+    root: d.root,
+    start: { commit: state.pin.commit, tree: state.pin.tree, at: state.pin.at },
+    finish,
+    a: chosen.a.map((u) => u.id),
+    b: chosen.b.map((u) => u.id),
+    held: chosen.held.length,
+    units: found.map(({ id, path: p, line, kind, removed, added, hint }) => ({ id, path: p, line, kind, removed, added, hint })),
+    exclude: state.pin.exclude,
+    twice: ask.twice === true,
+    cells,
+    dir,
+    ms,
+  }
+  writeJson(path.join(dir, 'run.json'), record)
+  writeJson(stateFile(d), { ...readState(d), last: id } satisfies State)
+  return record
+}
+
+// Standard output may carry one JSON trace: an object.
+function traceOf(stdout: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(stdout)
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/** The last run, and whether the worktree still holds what that run was made for. */
+export function show(w: Where): { record: RunRecord; moved: boolean } {
+  const d = desk(w)
+  const state = readState(d)
+  if (!state.last) throw new Refused('no run yet for this worktree')
+  const record = JSON.parse(fs.readFileSync(path.join(d.dir, 'runs', state.last, 'run.json'), 'utf8')) as RunRecord
+  return { record, moved: scan(d.store, d.root, record.exclude).tree !== record.finish.tree }
+}

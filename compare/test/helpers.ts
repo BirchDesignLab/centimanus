@@ -1,0 +1,96 @@
+// Shared by the tests: temp repositories with made up files, a data folder of their own outside
+// them, check scripts, and a picture of a folder to hold "nothing changed" to.
+
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after } from 'node:test'
+import type { RunRecord } from '../src/compare.ts'
+
+const made: string[] = []
+
+/** A new empty folder, removed when the test file ends. */
+export function tmp(label = 'compare'): string {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `${label}-`)))
+  made.push(dir)
+  return dir
+}
+
+after(() => {
+  for (const dir of made) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+})
+
+const QUIET = ['-c', 'core.hooksPath=no-hooks', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@localhost']
+
+/** git in a test's own repository. Never takes the optional lock, so reading status writes nothing. */
+export function git(dir: string, ...args: string[]): string {
+  return execFileSync('git', ['--no-optional-locks', ...QUIET, ...args], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] })
+}
+
+export function write(dir: string, name: string, body: string | Buffer): void {
+  const file = path.join(dir, name)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, body)
+}
+
+export const read = (dir: string, name: string): string => fs.readFileSync(path.join(dir, name), 'utf8')
+
+export const lines = (...l: string[]): string => l.map((s) => `${s}\n`).join('')
+
+/** A repository with these files committed, and a data folder beside it, not inside it. */
+export function world(files: Record<string, string | Buffer> = { 'a.txt': 'one\n' }): { root: string; data: string } {
+  const root = tmp('compare-repo')
+  const data = tmp('compare-data')
+  git(root, 'init', '-q')
+  git(root, 'config', 'core.autocrlf', 'false')
+  for (const [name, body] of Object.entries(files)) write(root, name, body)
+  git(root, 'add', '-A')
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'start')
+  return { root, data }
+}
+
+/** A check script in a folder of its own, and a recipe that runs it. */
+export function recipe(script: string, over: Record<string, unknown> = {}): string {
+  const dir = tmp('compare-recipe')
+  write(dir, 'check.mjs', script)
+  write(dir, 'recipe.json', JSON.stringify({ check: ['node', path.join(dir, 'check.mjs')], timeoutMs: 30_000, ...over }))
+  return path.join(dir, 'recipe.json')
+}
+
+export const PASS = 'process.exit(0)\n'
+
+/** A check that says, as its trace, the bytes of each of these files in its cell. null: not there. */
+export function bytesCheck(names: string[]): string {
+  return `import fs from 'node:fs'
+const files = {}
+for (const name of ${JSON.stringify(names)}) files[name] = fs.existsSync(name) ? fs.readFileSync(name).toString('base64') : null
+process.stdout.write(JSON.stringify({ files }))
+`
+}
+
+/** The bytes of those files in the named cell of a run, from the trace its check wrote. */
+export function bytesIn(r: RunRecord, cell: string): Record<string, string | null> {
+  const found = r.cells.find((c) => c.name === cell)
+  assert.equal(found?.outcome, 'pass', found?.note ?? '')
+  const trace = JSON.parse(fs.readFileSync(found?.trace ?? '', 'utf8')) as { files: Record<string, string | null> }
+  return Object.fromEntries(Object.entries(trace.files).map(([name, body]) => [name, body === null ? null : Buffer.from(body, 'base64').toString('utf8')]))
+}
+
+/** Every file under a folder, its `.git` included, by name and content. Links are named, not followed. */
+export function picture(root: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (dir: string): void => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, d.name)
+      const name = path.relative(root, file).split(path.sep).join('/')
+      if (d.isSymbolicLink()) out[name] = `-> ${fs.readlinkSync(file)}`
+      else if (d.isDirectory()) walk(file)
+      else out[name] = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+    }
+  }
+  walk(root)
+  return out
+}

@@ -1,0 +1,74 @@
+// The command line: pin, now, run and show, as the developer types them.
+
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { test } from 'node:test'
+import { main } from '../src/main.ts'
+import { recipe, tmp, world, write } from './helpers.ts'
+
+function cli(cwd: string, data: string) {
+  return async (...argv: string[]) => {
+    let out = ''
+    let err = ''
+    const code = await main(argv, { cwd, env: { ...process.env, CENTIMANUS_DATA: data }, out: (t) => void (out += t), err: (t) => void (err += t) })
+    return { code, out, err }
+  }
+}
+
+const CHECK = `import fs from 'node:fs'
+const both = fs.readFileSync('a.txt', 'utf8') === 'A\\n' && fs.readFileSync('b.txt', 'utf8') === 'B\\n'
+process.stdout.write(JSON.stringify({ summary: both ? 'needs both' : 'fine' }))
+process.exit(both ? 1 : 0)
+`
+
+test('pin, now, run and show print what each did, and run prints the four rows', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+  const c = cli(w.root, tmp('compare-cli-data'))
+  const file = recipe(CHECK)
+
+  const pinned = await c('pin', '--root', w.root)
+  assert.equal(pinned.code, 0, pinned.err)
+  assert.match(pinned.out, /pinned the start: tree [0-9a-f]{12}/)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+
+  const listed = await c('now', '--root', '.')
+  assert.equal(listed.code, 0, listed.err)
+  assert.match(listed.out, /^ *1 +a\.txt:1 +-1 \+1 +A$/m)
+  assert.match(listed.out, /^ *2 +b\.txt:1 +-1 \+1 +B$/m)
+
+  const ran = await c('run', '--root', w.root, '--a', '1', '--b', '2', '--recipe', file)
+  assert.equal(ran.code, 0, ran.err)
+  assert.match(ran.out, /^neither +[0-9a-f]{12} +pass +fine$/m)
+  assert.match(ran.out, /^A +[0-9a-f]{12} +pass +fine$/m)
+  assert.match(ran.out, /^B +[0-9a-f]{12} +pass +fine$/m)
+  assert.match(ran.out, /^both +[0-9a-f]{12} +fail +needs both$/m)
+  assert.match(ran.out, /^A: 1 a\.txt:1$/m)
+  assert.match(ran.out, /held in every cell: 0 units/)
+
+  const shown = await c('show', '--root', w.root)
+  assert.equal(shown.code, 0, shown.err)
+  assert.match(shown.out, /^both +[0-9a-f]{12} +fail +needs both$/m)
+  assert.match(shown.out, /the worktree is as it was at that finish/)
+  write(w.root, 'a.txt', 'again\n')
+  assert.match((await c('show', '--root', w.root)).out, /the worktree has moved on since that finish/)
+})
+
+test('what is refused says why on standard error and exits 2', async () => {
+  const w = world()
+  const c = cli(w.root, tmp('compare-cli-data'))
+  const cases: [string[], RegExp][] = [
+    [[], /compare: /],
+    [['pin'], /--root/],
+    [['pin', '--root', w.root, '--nope'], /--nope/],
+    [['run', '--root', w.root, '--a', 'x', '--b', '2', '--recipe', 'r.json'], /--a/],
+    [['now', '--root', w.root], /pin first/],
+    [['now', '--root', path.join(w.root, 'none')], /not the top of a git worktree/],
+  ]
+  for (const [argv, why] of cases) {
+    const r = await c(...argv)
+    assert.equal(r.code, 2, argv.join(' '))
+    assert.match(r.err, why)
+  }
+  assert.equal((await c('--help')).code, 0)
+})

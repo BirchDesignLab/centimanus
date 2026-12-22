@@ -1,0 +1,45 @@
+// A recipe: a JSON file in the repository being compared that says what to capture, how to build
+// and check a cell, and how long each may take. Unknown keys are refused, so a mistyped one is not
+// quietly nothing.
+
+import fs from 'node:fs'
+import { Refused } from './git.ts'
+
+export type Recipe = { exclude: string[]; build: string[] | null; check: string[]; timeoutMs: number; env: string[] }
+
+const DEFAULT_TIMEOUT_MS = 60_000
+const MAX_TIMEOUT_MS = 30 * 60_000
+
+export function readRecipe(file: string): Recipe {
+  let data: Record<string, unknown>
+  try {
+    data = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
+  } catch (e) {
+    throw new Refused(`cannot read the recipe ${file}: ${(e as Error).message}`)
+  }
+  const wrong = (what: string): never => {
+    throw new Refused(`the recipe ${file}: ${what}`)
+  }
+  const object = (v: unknown, what: string, keys: string[]): Record<string, unknown> => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return wrong(`${what} must be an object`)
+    for (const key of Object.keys(v)) if (!keys.includes(key)) wrong(`${what} has no "${key}" (it has ${keys.join(', ')})`)
+    return v as Record<string, unknown>
+  }
+  const strings = (v: unknown, what: string): string[] => (Array.isArray(v) && v.every((x) => typeof x === 'string' && x) ? (v as string[]) : wrong(`"${what}" must be a list of strings`))
+  const command = (v: unknown, what: string): string[] => {
+    const argv = strings(v, what)
+    return argv.length ? argv : wrong(`"${what}" names no program`)
+  }
+
+  const top = object(data, 'the recipe', ['capture', 'build', 'check', 'timeoutMs', 'env'])
+  const capture = top.capture === undefined ? {} : object(top.capture, '"capture"', ['exclude'])
+  const timeoutMs = top.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  if (typeof timeoutMs !== 'number' || !(timeoutMs > 0) || timeoutMs > MAX_TIMEOUT_MS) wrong(`"timeoutMs" must be from 1 to ${MAX_TIMEOUT_MS}`)
+  return {
+    exclude: capture.exclude === undefined ? [] : strings(capture.exclude, 'capture.exclude'),
+    build: top.build === undefined ? null : command(top.build, 'build'),
+    check: command(top.check, 'check'),
+    timeoutMs: timeoutMs as number,
+    env: top.env === undefined ? [] : strings(top.env, 'env'),
+  }
+}
