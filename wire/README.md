@@ -176,6 +176,15 @@ Claude Code's subagents share their session's id, and the wire cannot tell one f
 
 **A thing** is a path or a name. An absolute path, `.`, `./x`, `..` or anything with a slash that has no `name:` in front is a path: resolved against the hand's folder, slashes forward, and lower-cased on Windows. Anything else is a name, lower-cased: `gpu`, `port:9443`, `host:nas:~/media`. A leading `~` is the home folder, and on Windows `/c/x` (Git Bash) and `/mnt/c/x` (WSL) are `C:/x`. A claim covers what is under it, so a folder and a file in it clash, on this disk or under a `host:` name.
 
+So `dist` and `./dist` are two things, and two hands can hold one each. A claim's answer says so, one line under what it came to, held or not:
+
+```
+`dist` was taken as a shared name, not as the folder here: `./dist` claims the folder.
+claude:7a63 holds the shared name `dist`, which is not C:/git/lab/dist: the two are different things.
+```
+
+The first comes with a bare word (no slash, no colon) that, read as a path in the hand's folder (`in` when it is given), is a file or a folder there, or is a path some claim holds. The second comes with a path directly in that folder whose last part some claim holds as a bare word. Each is a hint: nothing is claimed, released or refused by it. One stat looks for each bare word, 8 in a call, under the rules for [a message's files](#messages): a link is not followed, and a network or device path is not asked about. Five lines at most, then a count.
+
 **A claim stands** while its holder is here, or until the time given with `--for` (`forMinutes` for a tool). A command line claim stands by its time alone.
 
 **A hand is here** when its file was touched in the last 30 seconds. The server touches its hands every 10 seconds, and the Claude session named in its environment from its own start, so a restarted server keeps that hand before the first call. Codex shares one server across threads, so a Codex hand that has made no wire call for `CENTIMANUS_WIRE_IDLE_MIN` minutes (default 120) is left to go quiet. A hand file that is there and cannot be opened (another program holds it) is not a gone hand: its claims stand. No hand's file is deleted.
@@ -244,6 +253,7 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 - A notice is headed as the wire's own, is in no hand's sent messages, and quotes the words a hand chose. A command line with no terminal is never headed as the developer's. Proved in `wire/test/messages.test.ts` and `wire/test/main.test.ts`.
 - A file is recorded as it was when sent and shown as same, changed or gone. One over 2 MB is asked about once and never opened, a link at the end of a path is not followed, one call looks at 8 paths at most and at each once, and a network path is not asked about. Proved in `wire/test/files.test.ts`.
 - Rows written before messages had a state fold as they did, and a new field in a wrong shape skips its row. Proved in `wire/test/fold.test.ts`.
+- A bare word that is also a file, a folder or a claimed path where the hand works is said to have been taken as a name, and a path whose last part is held as a name is said to be another thing. Neither changes who holds what, a link is not followed and a device path is not looked at. Proved in `wire/test/bare.test.ts`.
 - These spellings of one thing come out the same: either slash, a last slash, upper or lower case on Windows, a path written against the hand's folder, a leading `~`, and a Git Bash or WSL drive. Two things clash when either covers the other. Proved in `wire/test/things.test.ts`; [what does not clash](#limits) is under Limits.
 - A claim stands by liveness or by its time, a row that is not an event or cannot be folded is skipped, no hand id in a row reaches what every object has, a release row lets everything go only when `all` is exactly `true`, and the same rows, answers and time give the same state. Proved in `wire/test/fold.test.ts`.
 - A hand is live for 30 seconds after a touch, an idle Codex hand is left to go quiet, and a hand file that is missing or half written is "not here". Proved in `wire/test/hands.test.ts`.
@@ -285,7 +295,7 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 - **A busy records file costs more than two seconds.** Each write waits up to two seconds, and one call can make several. A new records file held by another process can keep the first call up to ten seconds, the records' own wait.
 - **Every operation reads the whole log:** a claim took 8 ms on an empty log, 133 ms at 10,000 rows and 557 ms at 50,000. A claim reads it while it holds the file, so other writers wait that long. Reading from the last seen row is a later change.
 - **A result's own answer is never cut.** A claim of many things with long paths, or `who` on a busy machine, can be longer than 12,000 characters alone; messages then wait for `hear`. `hear` shows one message even when it alone is longer, so that it is not stuck.
-- **A bare word is a name, with `in` too.** `claim package.json` claims the name; write `./package.json` for the file. In `files` a bare word is a file.
+- **A bare word is a name, with `in` too.** `claim package.json` claims the name; write `./package.json` for the file. In `files` a bare word is a file. The line that says so is only a hint. A name is kept with no folder, so the wire goes by the claiming hand's folder alone: a full path to a folder elsewhere gets no line, and a name meant for one checkout is mentioned to a hand that claims the same-named path in another.
 - **A file is read with the wire's own rights.** A session that may not open a file itself can still learn its size and the start of its hash. A mapped network drive cannot be told from a local one and is read as any file, however long it takes. Only a link at the end of a path is refused: a folder on the way that is a link or a junction is followed, to a network path too.
 - **A reply counts wherever it is sent.** One sent with `re` and another `to` still sets the state the first sender sees.
 - **Nothing expires a blocking message.** It is named until it is answered with a state. A message to you is named as not yet heard until your next command at a terminal.
@@ -299,7 +309,7 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 | `wire/src/log.ts` | The events, the fold that turns them into the state, and the one append. |
 | `wire/src/hands.ts` | Who is here: the hand files, liveness and the idle rule. |
 | `wire/src/threads.ts` | The thread at the root of a spawned Codex thread, from its rollouts. |
-| `wire/src/files.ts` | What a file was when a message pointed at it, and what it is now. |
+| `wire/src/files.ts` | What a file was when a message pointed at it, and what it is now. Whether a bare name is also a file or a folder. |
 | `wire/src/wire.ts` | The operations, the claim rule and the words results come back in. |
 | `wire/src/page.ts` | What the inbox page is given, the pairing key and an answer from the page. |
 | `wire/src/mcp.ts` | The MCP server: identity per call, the six tools, the touch timer. |

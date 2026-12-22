@@ -5,6 +5,9 @@
 // device path is not asked about at all (it can take a long time to answer, and asking signs in to
 // whoever it names). One call looks at 8 paths at most, a stat being a look, and remembers what it
 // saw, so a path named many times costs one. Nothing here throws.
+//
+// A claim looks too, to say that a bare name may have been meant as a folder or a file: by the same
+// rules, with 8 looks of its own, and nothing is opened.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -70,6 +73,18 @@ function seenOf(file: string, r: Reads): Seen | null {
   r.left--
   r.seen.set(file, (found = { size: sizeOf(file) }))
   return found
+}
+
+/** Whether a file or a folder is at a full path. Null for anything else, a link among them, and when this call has no look left. */
+export function standsAt(file: string, r: Reads): 'file' | 'folder' | null {
+  if (NETWORK.test(file) || r.left <= 0) return null
+  r.left--
+  try {
+    const s = fs.lstatSync(file)
+    return s.isDirectory() ? 'folder' : s.isFile() ? 'file' : null
+  } catch {
+    return null
+  }
 }
 
 /** What to record for a file, by its full path, as it is now. */

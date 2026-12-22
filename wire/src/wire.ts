@@ -19,6 +19,10 @@
 //
 // A set of things is claimed by the same rule in the same transaction, for the set as a whole: one
 // thing held by another hand, or lost at the second look, and none of it is taken.
+//
+// `dist` is a shared name and `./dist` a folder, and the two never clash. A claim's answer says so when
+// one looks meant for the other. It is worked out after the claim has landed or been refused, and
+// changes neither.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -26,7 +30,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { BUSY_MS } from '../../records/src/db.ts'
 import { transaction } from '../../records/src/records.ts'
 import { projectOf } from '../../records/src/where.ts'
-import { lookAt, MAX_FILES, reads, refOf } from './files.ts'
+import { lookAt, MAX_FILES, reads, refOf, standsAt } from './files.ts'
 import type { Look, Reads } from './files.ts'
 import { called, isLive, keepsClaims, oneLine, readHand, readHands } from './hands.ts'
 import type { Caller, Hand, Vendor } from './hands.ts'
@@ -79,13 +83,17 @@ export type AskView = Ask & { handle: string }
 export type AnsweredView = Answered & { handle: string }
 export type RefusalView = Named & { id: number; thing: string; show: string; at: number; by: Named }
 
+// `bare`: a bare name was taken as a shared name, and as a path it would be the file or folder `at`.
+// `apart`: a path was asked for, and `holder` holds its last part, `name`, as a shared name.
+export type Hint = { hint: 'bare'; name: string; at: 'file' | 'folder' } | { hint: 'apart'; name: string; show: string; holder: Named & { you: boolean } }
+
 export type Outcome =
   | { did: 'who'; hands: HandView[] }
   // `through` is the caller's own wider claim that already covers it; `took` the gone hands whose claims were released for this one.
   // `set` for a claim of `things`; `thing` and `show` are then its first.
-  | { did: 'claimed'; thing: string; show: string; already: boolean; through: string | null; until: number | null; took: Named[]; set?: SetItem[] }
+  | { did: 'claimed'; thing: string; show: string; already: boolean; through: string | null; until: number | null; took: Named[]; set?: SetItem[]; hints?: Hint[] }
   // `clashes` for a claim of `things`: every one. `thing`, `show` and `holder` are then the first.
-  | { did: 'held'; thing: string; show: string; holder: Holder; clashes?: Clash[] }
+  | { did: 'held'; thing: string; show: string; holder: Holder; clashes?: Clash[]; hints?: Hint[] }
   | { did: 'released'; released: (Named & { thing: string; show: string })[]; forced: boolean; still: string[] }
   | { did: 'said'; id: number; to: Named[]; files?: FileRef[] }
   // `again`: messages heard before, newest first. `older`: how many more did not fit.
@@ -380,6 +388,38 @@ function thingsOf(call: Call, ctx: Ctx, named: readonly string[], at: string | u
   return [...found.values()]
 }
 
+// One word: not a path, and not `port:9443` or `host:box:~/web`.
+const oneWord = (s: string): boolean => s !== '' && !/[\\/:]/.test(s)
+
+// What a claim's answer adds about names and paths that look alike. One look at the disk for each bare
+// name, eight in a call. A failure says nothing: the claim is what it is by now.
+function nameHints(call: Call, wanted: readonly Thing[], cwd: string): Hint[] {
+  try {
+    const { claims } = load(call)
+    const among = ids(liveHands(call))
+    const looks = reads()
+    const hints: Hint[] = []
+    for (const t of wanted) {
+      const bare = oneWord(t.thing)
+      const name = bare ? t.show : t.show.slice(t.show.lastIndexOf('/') + 1)
+      if (!oneWord(name)) continue
+      // The path the bare word would be, where this hand works.
+      const here = thingOf(`./${name}`, cwd, process.platform, call.home)
+      if (!here.ok) continue
+      if (bare) {
+        const at = standsAt(here.show, looks)
+        if (at || claims.some((c) => c.thing === here.thing)) hints.push({ hint: 'bare', name, at: at ?? 'folder' })
+      } else if (here.thing === t.thing) {
+        const held = claims.find((c) => c.thing === name.toLowerCase())
+        if (held) hints.push({ hint: 'apart', name: held.show, show: t.show, holder: { ...nameOf(held.hand, among), you: held.hand === call.caller.hand } })
+      }
+    }
+    return hints
+  } catch {
+    return []
+  }
+}
+
 export function claim(call: Call, args: { what?: string; things?: string[]; in?: string; why?: string; forMinutes?: number }): Result {
   return operate(call, (here, ctx) => {
     const me = call.caller.hand
@@ -412,7 +452,7 @@ export function claim(call: Call, args: { what?: string; things?: string[]; in?:
       return { did: 'held', thing, show, holder, ...(set ? { clashes: clashing } : {}) }
     }
 
-    return atomically(call, (): Outcome => {
+    const outcome = atomically(call, (): Outcome => {
       // The wait for the file is over: another hand may have judged and written since `now` was read.
       if (call.clock) call = { ...call, now: call.clock() }
       const until = untilFrom(call.now)
@@ -468,6 +508,9 @@ export function claim(call: Call, args: { what?: string; things?: string[]; in?:
       const took = [...new Set(gone.map((c) => c.hand))].map((hand) => nameOf(hand, among))
       return { did: 'claimed', ...first, already: false, through: null, until: until ?? null, took, ...(set ? { set: judged.map((j) => item(j, has(j))) } : {}) }
     })
+    if (outcome.did !== 'claimed' && outcome.did !== 'held') return outcome
+    const hints = nameHints(call, wanted, folderOf(call, args.in))
+    return hints.length ? { ...outcome, hints } : outcome
   })
 }
 
@@ -716,6 +759,19 @@ function renderSent(m: SentView, now: number): string {
   return `- #${m.id}, ${ago(m.at, now)}${marks}: ${to}\n${indented(oneLine(m.text, 80))}`
 }
 
+function renderHint(h: Hint): string {
+  if (h.hint === 'bare') return `\`${h.name}\` was taken as a shared name, not as the ${h.at} here: \`./${h.name}\` claims the ${h.at}.`
+  const who = h.holder.you ? 'You hold' : `${h.holder.handle} holds`
+  return `${who} the shared name \`${h.name}\`, which is not ${h.show}: the two are different things.`
+}
+
+// A line each, under what a claim came to.
+function renderHints(r: Result): string {
+  if ((r.did !== 'claimed' && r.did !== 'held') || !r.hints) return ''
+  const rest = r.hints.length - NAMED_MAX
+  return [...r.hints.slice(0, NAMED_MAX).map(renderHint), ...(rest > 0 ? [`and ${rest} more like these.`] : [])].join('\n')
+}
+
 function outcome(r: Result): string {
   switch (r.did) {
     case 'who':
@@ -826,6 +882,6 @@ export function renderEnds(r: Pick<Result, 'notHeard' | 'blocking'>): string {
 
 /** A result as the short plain text a model or a person reads. */
 export function render(r: Result): string {
-  const said = [outcome(r), r.note ?? ''].filter(Boolean).join('\n')
+  const said = [outcome(r), renderHints(r), r.note ?? ''].filter(Boolean).join('\n')
   return [said, r.mail.length ? renderMail(r.mail, r.now) : '', r.more ? waits(r.more, r.mail.length > 0) : '', r.unseen ? kept(r.unseen) : '', renderEnds(r), r.forStarter ? renderForStarter(r.forStarter) : ''].filter(Boolean).join('\n\n')
 }
