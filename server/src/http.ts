@@ -17,7 +17,7 @@ import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
-import type { HookEvent, TrailKind, Wire } from './types.ts'
+import type { HookEvent, TrailKind, Wire, WireAnswer } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 import { answerInput } from './wire.ts'
@@ -135,6 +135,14 @@ export function createApp(o: AppOptions): App {
   const engine = o.engine
   const room = o.room ?? createRoom({ run: engineRoom(), now })
   const wire = o.wire ?? NO_WIRE
+  // The wire's answer can be megabytes and every open page fetches it, on the loop the hooks post to:
+  // its text is made once for each answer kept and served from there.
+  let wireText: { of: WireAnswer; text: string } | null = null
+  const textOfWire = (): string => {
+    const view = wire.view()
+    if (wireText?.of !== view) wireText = { of: view, text: JSON.stringify(view) }
+    return wireText.text
+  }
   const repo = repoLookup(now)
   const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id), engineTouch: engine ? (id) => engine.touch(id) : undefined, repo, unread: o.unread?.() })
 
@@ -325,7 +333,7 @@ export function createApp(o: AppOptions): App {
     // what is kept.
     if (p === '/api/wire') {
       if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
-      return json(res, 200, wire.view())
+      return jsonText(res, 200, textOfWire())
     }
     // One open ask answered from the page. The browser has to say the page itself sent it: a header
     // that is missing is refused too, not only a wrong one. That stops no program, which types what it
@@ -484,7 +492,11 @@ function nothing(res: http.ServerResponse): void {
 }
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body)
+  jsonText(res, status, JSON.stringify(body))
+}
+
+// A body that is already JSON.
+function jsonText(res: http.ServerResponse, status: number, text: string): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(text)), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   res.end(text)
 }

@@ -807,6 +807,19 @@ test('GET /api/wire answers from the Wire given, and /api/inbox carries its numb
   })
 })
 
+test('GET /api/wire makes its text once for each answer kept, not for each request', async () => {
+  let made = 0
+  const answer = (reason: string): WireAnswer => ({ known: false, reason, toJSON: () => (made++, { known: false, reason }) }) as WireAnswer
+  let view = answer('one')
+  await inWireApp(madeWire({ view: () => view }), async (c) => {
+    for (let i = 0; i < 5; i++) assert.equal((await c.get('/api/wire')).text, '{"known":false,"reason":"one"}')
+    assert.equal(made, 1)
+    view = answer('two')
+    for (let i = 0; i < 5; i++) assert.equal((await c.get('/api/wire')).text, '{"known":false,"reason":"two"}')
+    assert.equal(made, 2)
+  })
+})
+
 test('with no Wire given, the wire is not in use', async () => {
   await inWireApp(undefined, async (c) => {
     const r = JSON.parse((await c.get('/api/wire')).text) as WireAnswer
