@@ -105,7 +105,7 @@ The inbox server starts the wire as a process to read it and to answer an ask. I
 
 That shape is fixed, so another part can check the same pairing for an act of its own. Pairing again ends the key before. It is refused unless both ends are terminals, and in a Claude Code session's shell, by the installer's own check.
 
-**`answer --page`** reads `{ "key", "ask", "text" }` and nothing else from standard input, so neither the key nor your words are in an argument. The key is compared in constant time before the records file is opened. A right key answers the ask as `human:you`, as `answer` does, and like any command it marks that hand's waiting mail as heard. It prints `{ "ok": true, "ask": 412 }`, or `{ "ok": false, "error": "...", "key": true or false }` with exit 2, where `key` says it was the key that was refused.
+**`answer --page`** reads `{ "key", "ask", "text" }` and nothing else from standard input, so neither the key nor your words are in an argument. The key is compared in constant time before the records file is opened. A right key answers the ask as `human:you`, as `answer` does, but it takes no mail: nothing waiting for you is marked heard, since the page would not show it, and your next `hear` returns it. It prints `{ "ok": true, "ask": 412 }`, or `{ "ok": false, "error": "...", "key": true or false }` with exit 2, where `key` says it was the key that was refused.
 
 ## Install
 
@@ -248,7 +248,7 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 - The command line's exit codes hold, and a wrong command line makes no file. Proved in `wire/test/main.test.ts`.
 - `wire/src` imports only Node's own modules, `records/` and itself. Proved in `wire/test/boundary.test.ts`.
 - The page is given no more than its bounds, unsettled messages before settled ones, how many were left out, and nothing is marked by reading it. Proved in `wire/test/page.test.ts`.
-- `pair` is refused without a terminal on both ends or in a Claude Code session's shell, and then writes nothing; its file holds no key; a second `pair` ends the first key. `answer --page` with no key file, a wrong key or other input writes no row and opens no records file, and with the right key answers once. Proved in `wire/test/page.test.ts`.
+- `pair` is refused without a terminal on both ends or in a Claude Code session's shell, and then writes nothing; its file holds no key; a second `pair` ends the first key. `answer --page` with no key file, a wrong key or other input writes no row and opens no records file, and with the right key answers once and takes no mail. Proved in `wire/test/page.test.ts`.
 - `print` writes and starts nothing; `install` and `uninstall` are refused without a terminal on both ends, in a Claude Code session's shell, and without their own word typed, and `install` from a linked worktree. Proved in `wire/test/install.test.ts`.
 - A config file is copied before it is changed, and replaced by a flushed file renamed over it; a failed write, a shape not understood, or a file seen to have changed meanwhile leaves it as it is. Proved in `wire/test/install.test.ts`.
 - Installing twice leaves one server, one entry and one table; `uninstall` takes out only those, and gives a `config.toml` back byte for byte. Proved in `wire/test/install.test.ts`, on temp files with a stand-in for `claude`.

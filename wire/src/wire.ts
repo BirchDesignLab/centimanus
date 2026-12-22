@@ -623,7 +623,8 @@ export function ask(call: Call, args: { text: string; options?: string[] }): Res
   })
 }
 
-export function answer(call: Call, args: { ask: number; text: string }): Result {
+/** `takes`: false for an answer from the inbox page, which shows the result's mail to nobody. */
+export function answer(call: Call, args: { ask: number; text: string }, takes = true): Result {
   return operate(call, () => {
     if (call.caller.vendor !== 'human') return refuse('only the developer answers an ask')
     const w = words(args.text)
@@ -633,7 +634,7 @@ export function answer(call: Call, args: { ask: number; text: string }): Result 
     if (!open) return refuse(s.answered.some((a) => a.id === args.ask) ? `ask ${args.ask} is already answered` : `there is no ask ${args.ask}`)
     write(call, { t: 'answer', ask: open.id, text: w.text, who: call.caller.hand, ...(noTerminal(call.caller) ? { noTerminal: true as const } : {}) })
     return { did: 'answered', ask: open.id, to: nameOf(open.hand, ids(liveHands(call))) }
-  })
+  }, takes)
 }
 
 /** Everything, for the page. It reads only: no hand is marked here and no mail is taken. */

@@ -215,7 +215,9 @@ export function answerFromPage(input: string | null, o: PageCaller): PageAnswere
     const db = open(o.file)
     try {
       const caller = { hand: 'human:you', vendor: 'human' as const, session: 'you', pid: o.pid, cwd: o.cwd, terminal: true }
-      const r = answer({ db, data: o.data, home: o.home, now: o.now(), clock: o.now, caller }, { ask: fields.ask, text: fields.text })
+      // It takes no mail: the page is told only whether the ask was answered, so mail marked heard here
+      // would be seen by nobody while its sender is told the developer has it.
+      const r = answer({ db, data: o.data, home: o.home, now: o.now(), clock: o.now, caller }, { ask: fields.ask, text: fields.text }, false)
       if (r.did === 'answered') return { ok: true, ask: r.ask }
       return no(r.did === 'refused' ? r.refused : 'the ask was not answered')
     } finally {

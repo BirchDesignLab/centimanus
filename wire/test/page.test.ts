@@ -301,3 +301,17 @@ test('answer --page takes no words on the command line, and answer without it st
   assert.match(why, /developer's voice.*terminal/)
   assert.equal(w.events().length, n)
 })
+
+test('answer --page takes no mail: what waits for the developer stays open and the next hear shows it', async () => {
+  const w = three()
+  const asked = ask(w.call(A), { text: 'drop it?' })
+  assert.ok(asked.did === 'asked')
+  const mail = w.row(say(B, [YOU], 'STOP: the backup failed', { blocking: true }))
+  const key = keyIn(pairIn(w, w.data).out)
+  const done = await answerIn(w, JSON.stringify({ key, ask: asked.id, text: 'keep it' }))
+  assert.deepEqual(done.said, { ok: true, ask: asked.id })
+  assert.deepEqual(w.page(1000).messages.find((m) => m.id === mail)?.to.map((t) => t.state), ['open'])
+  assert.deepEqual(w.events().filter((e) => e.t === 'heard' && e.hand === YOU), [])
+  const next = hear(w.call(YOU, 2000))
+  assert.deepEqual(next.mail.map((m) => m.id), [mail])
+})
