@@ -1,4 +1,5 @@
-import type { Detail, Digest, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage } from '../../server/src/types.ts'
+import type { Detail, Digest, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage, WireAnswer } from '../../server/src/types.ts'
+import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
 export async function getTrail(id: string, o: { kinds: readonly TrailKind[] | null; limit: number }, signal?: AbortSignal): Promise<TrailPage> {
@@ -72,6 +73,80 @@ export async function setRoom(vendor: 'claude' | 'codex', key: 'five-hour' | 'we
   try {
     const body = (await res.json()) as { ok?: unknown; line?: unknown; error?: unknown }
     if (body.ok === true && typeof body.line === 'string') return { ok: true, line: body.line }
+    return { ok: false, error: typeof body.error === 'string' ? body.error : `the inbox answered ${res.status}` }
+  } catch {
+    return { ok: false, error: `the inbox answered ${res.status}` }
+  }
+}
+
+// What is on the wire, as the server last read it. A wire that is not known is an answer.
+export async function getWire(signal?: AbortSignal): Promise<WireAnswer> {
+  const res = await fetch('/api/wire', { signal })
+  if (!res.ok) throw new Error(`wire ${res.status}`)
+  return (await res.json()) as WireAnswer
+}
+
+// ---------- the pairing key ----------
+
+// The key this browser was paired with. It is kept here, sent only in the body of an answer, and
+// never shown. Where storage is blocked it lasts for the visit.
+const PAIRING = 'inbox.pairing'
+let visitKey: string | null = null
+const listeners = new Set<() => void>()
+
+function pairedKey(): string | null {
+  try {
+    const kept = localStorage.getItem(PAIRING)
+    if (kept && KEY_SHAPE.test(kept)) return kept
+    // Something else under this name is not a key: it is forgotten, and never sent.
+    if (kept) localStorage.removeItem(PAIRING)
+  } catch {
+    // blocked storage: the visit's key, if there is one
+  }
+  return visitKey
+}
+
+export const isPaired = (): boolean => pairedKey() !== null
+
+function keepKey(key: string | null): void {
+  visitKey = key
+  try {
+    if (key) localStorage.setItem(PAIRING, key)
+    else localStorage.removeItem(PAIRING)
+  } catch {
+    // kept for this visit
+  }
+  for (const changed of listeners) changed()
+}
+
+/** Keeps what was pasted when it has a key's shape, and says whether it did. */
+export function pairWith(pasted: string): boolean {
+  const key = pasted.trim()
+  if (!KEY_SHAPE.test(key)) return false
+  keepKey(key)
+  return true
+}
+
+// Says when this browser is paired or forgets its key, in this tab or another.
+export function onPairing(changed: () => void): () => void {
+  listeners.add(changed)
+  window.addEventListener('storage', changed)
+  return () => {
+    listeners.delete(changed)
+    window.removeEventListener('storage', changed)
+  }
+}
+
+// Answers an ask with the kept key. A refused key is forgotten.
+export async function answerAsk(ask: number, text: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const key = pairedKey()
+  if (!key) return { ok: false, error: 'this browser is not paired' }
+  const res = await fetch('/api/wire/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, ask, text }) })
+  try {
+    const body = (await res.json()) as { ok?: unknown; error?: unknown; key?: unknown }
+    if (body.ok === true) return { ok: true }
+    // Unless another tab has paired again since this was sent.
+    if (body.key === true && pairedKey() === key) keepKey(null)
     return { ok: false, error: typeof body.error === 'string' ? body.error : `the inbox answered ${res.status}` }
   } catch {
     return { ok: false, error: `the inbox answered ${res.status}` }

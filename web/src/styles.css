@@ -1849,6 +1849,180 @@ html[data-face='day'] .run__plot--m3 {
   overflow-wrap: anywhere;
 }
 
+/* ---------- the wire ---------- */
+
+/* A long ask or claim is cut with an ellipsis, never widening the list. */
+.line__top,
+.line__wire {
+  min-width: 0;
+}
+
+/* A row's quiet line: what its session holds, what it has not heard, who it waits for. */
+.line__wire {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wire__warm,
+.wire__sub.wire__warm {
+  color: var(--warm);
+}
+
+.wire a {
+  color: inherit;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line);
+}
+
+.wire a:hover {
+  text-decoration-color: currentColor;
+}
+
+.wire a:focus-visible,
+.wire__input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Every word a session wrote, as it wrote it. */
+.wire__text,
+.wire__said,
+.wire__sub,
+.wire__who,
+.wire__head,
+.wire__error {
+  overflow-wrap: anywhere;
+}
+
+.wire__text,
+.wire__said {
+  white-space: pre-wrap;
+}
+
+.wire__asks .part__label {
+  color: var(--warm);
+}
+
+.wire__ask + .wire__ask {
+  margin-top: 12px;
+}
+
+.wire__who {
+  margin: 0 0 6px;
+}
+
+.wire__text {
+  margin: 0 0 12px;
+}
+
+.wire__said {
+  margin: 2px 0;
+  color: var(--soft);
+}
+
+.wire__sub {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.wire__error {
+  margin: 8px 0;
+  font-size: 14px;
+  color: var(--clay);
+}
+
+.wire__gone {
+  margin: -4px 0 12px;
+}
+
+.wire__list {
+  margin: 0;
+  font-size: 15px;
+}
+
+.wire__item,
+.wire__list li.wire__item {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hair);
+}
+
+.wire__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin: 0;
+}
+
+.wire__title {
+  font-weight: 500;
+}
+
+.wire__earlier {
+  margin: 18px 0 0;
+}
+
+.wire__options,
+.wire__answer,
+.wire__command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* An option is a session's own words, which may be long. */
+.wire__options .btn {
+  max-width: 100%;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.wire__input {
+  box-sizing: border-box;
+  flex: 1 1 16em;
+  min-width: 0;
+  padding: 8px 10px;
+  font: 400 15px/1.45 var(--serif);
+  color: var(--ink);
+  background: var(--sunk);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  resize: vertical;
+}
+
+.wire__input--key {
+  flex: 0 1 22em;
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.wire__command {
+  align-items: center;
+}
+
+.wire__command code {
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--soft);
+  background: var(--sunk);
+  border: 1px solid var(--hair);
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+}
+
+.wire__more {
+  display: inline-block;
+  margin-top: 12px;
+}
+
 /* ---------- narrow: the list, or one session, never both ---------- */
 
 @media (max-width: 900px) {
@@ -1955,6 +2129,17 @@ html[data-face='day'] .run__plot--m3 {
 
   .line {
     padding-right: 20px;
+  }
+
+  .wire__input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .wire .btn {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
   }
 
   .sheet {

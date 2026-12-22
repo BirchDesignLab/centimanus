@@ -9,7 +9,7 @@ import { run } from '../src/main.ts'
 import type { Io } from '../src/main.ts'
 import { claim, hear, render, say } from '../src/wire.ts'
 import { LIVE_MS } from '../src/hands.ts'
-import { A, T0, world } from './helpers.ts'
+import { A, B, T0, world } from './helpers.ts'
 
 type Ran = { code: number; out: string; err: string }
 
@@ -295,4 +295,13 @@ test('mail is shown and marked heard from the command line only at a terminal on
   assert.equal(d.raw(['claim', 'gpu', '--for', '1', ...on], {}, new PassThrough(), none).code, 0)
   assert.equal(d.events().length, n + 1, 'the claim alone')
   assert.match(d.wire('hear').out, /need you/)
+})
+
+test('state is as it was, plus refusals', () => {
+  const d = desk()
+  claim(d.call(A), { what: 'gpu' })
+  claim(d.call(B), { what: 'gpu' })
+  const state = JSON.parse(d.wire('state').out) as Record<string, unknown> & { refusals: { hand: string; handle: string; thing: string; show: string; at: number; by: { hand: string; handle: string } }[] }
+  assert.deepEqual(Object.keys(state).sort(), ['answered', 'asks', 'claims', 'hands', 'now', 'ok', 'refusals', 'unheard'])
+  assert.deepEqual(state.refusals.map((r) => [r.hand, r.handle, r.thing, r.show, r.at, r.by]), [[B, 'codex:abcd', 'gpu', 'gpu', T0, { hand: A, handle: 'claude:7a63' }]])
 })

@@ -209,6 +209,8 @@ export interface Inbox {
   desktopKnown: boolean
   counts: Record<Group, number> & { unseen: number }
   rows: Row[]
+  // Moves when what `/api/wire` answers does: the page fetches it again then.
+  wire?: number
 }
 
 // What a journaled event is, for the trail's filters. Taken from the event's name and whether a
@@ -530,3 +532,115 @@ export interface RoomReport {
 export type RoomAnswer = { known: true; room: RoomReport } | { known: false; reason: string }
 // `POST /api/room/set`: the engine's result line, or why not.
 export type RoomSetAnswer = { ok: true; line: string } | { ok: false; error: string }
+
+// ---------- the wire ----------
+// What the page is shown of the wire (`wire/README.md`). The wire's own command computes all of it
+// (`wire state --page`); the server keeps the answer and copies none of the wire's rules.
+
+// A hand (`claude:<session id>`, `codex:<thread id>`, `human:<name>`) and the short name shown for
+// it. The wire's own notices are from hand `wire:wire`, with the handle `the wire`.
+export interface Named {
+  hand: string
+  handle: string
+}
+
+export interface WireClaim extends Named {
+  id: number
+  thing: string
+  show: string
+  why: string | null
+  since: number
+  until: number | null
+}
+
+// A hand that is here now. `human:` hands are left out: each command makes one for half a minute.
+export interface WireHand extends Named {
+  vendor: 'claude' | 'codex' | 'human' | 'other'
+  project: string | null
+  worktree: string | null
+  doing: string | null
+  claims: WireClaim[]
+}
+
+// Turned away: who was, from what, by whom, when last and how often.
+export interface WireRefusal extends Named {
+  thing: string
+  show: string
+  by: Named
+  at: number
+  times: number
+  // The claim that caused it, while it stands.
+  claim: number | null
+}
+
+// An open question to the developer. `here`: the asker is here now.
+export interface WireAsk extends Named {
+  id: number
+  at: number
+  text: string
+  options: string[]
+  here: boolean
+}
+
+// An answered question. Named is who asked, `at` when it was answered, `heard` whether the asker has
+// been shown the answer. `noTerminal`: the answer is not shown to be the developer's.
+export interface WireReply extends Named {
+  ask: number
+  question: string
+  text: string
+  at: number
+  heard: boolean
+  noTerminal?: true
+}
+
+export type WireStanding = 'open' | 'heard' | 'answered' | 'done' | 'refused' | 'gone'
+
+export interface WireMessage {
+  id: number
+  at: number
+  from: Named
+  // What the sender wrote as the receiver: a handle, `all`, `project:<name>`.
+  said: string
+  text: string
+  blocking: boolean
+  re: number | null
+  // How many files it points at.
+  files: number
+  to: (Named & { state: WireStanding; reply: number | null })[]
+  // From a command line with no terminal: not shown to be the developer.
+  noTerminal?: true
+}
+
+// How many of each were left out of the answer for room.
+export interface WireMore {
+  messages: number
+  refusals: number
+  asks: number
+  answered: number
+}
+
+// `GET /api/wire`. `used` false: nothing on this machine has joined the wire, and the page draws
+// nothing of it. `at`: when it was read; a kept answer keeps its time while later reads fail.
+export type WireAnswer =
+  | { known: true; used: boolean; at: number; hands: WireHand[]; claims: WireClaim[]; refusals: WireRefusal[]; asks: WireAsk[]; answered: WireReply[]; messages: WireMessage[]; more: WireMore }
+  | { known: false; reason: string }
+
+// The body of `POST /api/wire/answer`.
+export interface WireAnswerInput {
+  key: string
+  ask: number
+  text: string
+}
+
+// `key`: it was the pairing key that was refused, so the page forgets the one it keeps.
+export type WireAnswerResult = { ok: true } | { ok: false; error: string; key: boolean }
+
+export interface Wire {
+  // Moves when `view` would say something other than it did, times of day aside.
+  version(): number
+  // What is kept, at once.
+  view(): WireAnswer
+  // Called while a page is open: reads again when there is something to read.
+  tick(): void
+  answer(input: WireAnswerInput): Promise<WireAnswerResult>
+}

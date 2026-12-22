@@ -13,7 +13,8 @@ import { createRoom, engineRoom, ROOM_CACHE_MS, ROOM_UNKNOWN_MS } from '../src/r
 import type { RoomRun, RoomRunner } from '../src/room.ts'
 import type { Reads } from '../src/reads.ts'
 import { Store } from '../src/store.ts'
-import type { Detail, Digest, Inbox, RunSummary, ServedRun } from '../src/types.ts'
+import { createWire } from '../src/wire.ts'
+import type { Detail, Digest, Inbox, RunSummary, ServedRun, Wire, WireAnswer } from '../src/types.ts'
 
 const TOKEN = 'test-token-0123456789abcdefghij'
 let app: App
@@ -766,4 +767,183 @@ test('the real runner: one engine child, started without a shell, that answers "
   const run = await engineRoom(1)(['--json'])
   assert.equal(run.ok, false)
   assert.equal(run.ok === false && run.timedOut, true)
+})
+
+// ---------- the wire ----------
+// A made-up Wire stands where the reader would be: the routes only pass on what it says.
+const NOT_IN_USE: WireAnswer = { known: true, used: false, at: 1, hands: [], claims: [], refusals: [], asks: [], answered: [], messages: [], more: { messages: 0, refusals: 0, asks: 0, answered: 0 } }
+
+function madeWire(over: Partial<Wire> = {}): Wire {
+  return { version: () => 0, view: () => NOT_IN_USE, tick: () => {}, answer: async () => ({ ok: true }), ...over }
+}
+
+// The headers a browser sends with a post from the page itself.
+const OWN = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
+
+async function inWireApp(wire: Wire | undefined, fn: (c: { app: App; port: number; get: (p: string, headers?: Record<string, string>) => Promise<Reply>; answer: (body: unknown, headers?: Record<string, string>) => Promise<Reply>; request: typeof request }) => Promise<void>, o: { log?: (line: string) => void } = {}): Promise<void> {
+  const wireApp = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => clock, reads, wire, ...o })
+  await new Promise<void>((resolve) => wireApp.server.listen(0, '127.0.0.1', resolve))
+  const p = (wireApp.server.address() as AddressInfo).port
+  try {
+    await fn({
+      app: wireApp,
+      port: p,
+      get: (u, headers = {}) => request('GET', u, { port: p, headers }),
+      answer: (body, headers = OWN) => request('POST', '/api/wire/answer', { port: p, body: typeof body === 'string' ? body : JSON.stringify(body), headers }),
+      request: (m, u, opts = {}) => request(m, u, { ...opts, port: p }),
+    })
+  } finally {
+    await wireApp.close()
+  }
+}
+
+test('GET /api/wire answers from the Wire given, and /api/inbox carries its number', async () => {
+  const view: WireAnswer = { known: false, reason: 'made up' }
+  await inWireApp(madeWire({ view: () => view, version: () => 7 }), async (c) => {
+    const r = await c.get('/api/wire')
+    assert.deepEqual([r.status, JSON.parse(r.text)], [200, view])
+    assert.equal((JSON.parse((await c.get('/api/inbox')).text) as Inbox).wire, 7)
+    assert.equal((await c.request('POST', '/api/wire', { body: '{}', headers: OWN })).status, 405)
+  })
+})
+
+test('GET /api/wire makes its text once for each answer kept, not for each request', async () => {
+  let made = 0
+  const answer = (reason: string): WireAnswer => ({ known: false, reason, toJSON: () => (made++, { known: false, reason }) }) as WireAnswer
+  let view = answer('one')
+  await inWireApp(madeWire({ view: () => view }), async (c) => {
+    for (let i = 0; i < 5; i++) assert.equal((await c.get('/api/wire')).text, '{"known":false,"reason":"one"}')
+    assert.equal(made, 1)
+    view = answer('two')
+    for (let i = 0; i < 5; i++) assert.equal((await c.get('/api/wire')).text, '{"known":false,"reason":"two"}')
+    assert.equal(made, 2)
+  })
+})
+
+test('with no Wire given, the wire is not in use', async () => {
+  await inWireApp(undefined, async (c) => {
+    const r = JSON.parse((await c.get('/api/wire')).text) as WireAnswer
+    assert.ok(r.known && !r.used && r.hands.length === 0)
+    assert.equal((JSON.parse((await c.get('/api/inbox')).text) as Inbox).wire, 0)
+    const done = await c.answer({ key: 'k', ask: 1, text: 'yes' })
+    assert.deepEqual([done.status, (JSON.parse(done.text) as { ok: boolean; key: boolean }).key], [422, false])
+  })
+})
+
+test('POST /api/wire/answer gives the Wire the three fields: 200 when it is taken, 422 with its words when refused', async () => {
+  const given: unknown[] = []
+  let refusing = false
+  const wire = madeWire({ answer: async (body) => (given.push(body), refusing ? { ok: false, error: 'ask 4 is already answered', key: false } : { ok: true }) })
+  await inWireApp(wire, async (c) => {
+    const body = { key: 'k', ask: 4, text: 'keep it' }
+    const done = await c.answer(body)
+    assert.deepEqual([done.status, JSON.parse(done.text)], [200, { ok: true }])
+    assert.deepEqual(given, [body])
+    refusing = true
+    const not = await c.answer(body)
+    assert.deepEqual([not.status, JSON.parse(not.text)], [422, { ok: false, error: 'ask 4 is already answered', key: false }])
+  })
+})
+
+test('GET /api/wire and a hook post are answered while the child that reads the wire hangs', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-wire-'))
+  fs.mkdirSync(path.join(data, 'wire', 'hands'), { recursive: true })
+  let started = 0
+  const wire = createWire({ data, db: path.join(data, 'records.db'), run: () => (started++, new Promise(() => {})) })
+  try {
+    await inWireApp(wire, async (c) => {
+      const stream = http.get({ host: '127.0.0.1', port: c.port, path: '/api/stream' })
+      await new Promise((resolve) => stream.on('response', resolve))
+      assert.equal(started, 1, 'an open page starts a read at once')
+      const r = await c.get('/api/wire')
+      assert.deepEqual([r.status, JSON.parse(r.text)], [200, { known: false, reason: 'not read yet' }])
+      const posted = await c.request('POST', `/hook/${TOKEN}`, { body: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'w1', prompt: 'go' }), headers: { 'content-type': 'application/json' } })
+      assert.deepEqual(slim(posted), EMPTY)
+      stream.destroy()
+    })
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test('the wire is looked at only while a page is open, on the 2.5 second timer', async () => {
+  mock.timers.enable({ apis: ['setInterval'] })
+  let ticks = 0
+  try {
+    await inWireApp(madeWire({ tick: () => void ticks++ }), async (c) => {
+      mock.timers.tick(10_000)
+      await c.get('/api/wire')
+      await c.get('/api/inbox')
+      assert.equal(ticks, 0, 'no page is open')
+      const watching = async (): Promise<number> => (JSON.parse((await c.get('/api/health')).text) as { watching: number }).watching
+      const stream = http.get({ host: '127.0.0.1', port: c.port, path: '/api/stream' })
+      stream.on('error', () => {})
+      await new Promise((resolve) => stream.on('response', resolve))
+      assert.equal(ticks, 1, 'at once when one opens')
+      mock.timers.tick(5000)
+      assert.equal(ticks, 3)
+      stream.destroy()
+      while ((await watching()) > 0) await new Promise((resolve) => setImmediate(resolve))
+      mock.timers.tick(10_000)
+      assert.equal(ticks, 3)
+    })
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+test('POST /api/wire/answer: another method, type, size, body or site is refused, and the wire is not asked', async () => {
+  const given: unknown[] = []
+  const good = { key: 'k', ask: 4, text: 'keep it' }
+  await inWireApp(madeWire({ answer: async (body) => (given.push(body), { ok: true }) }), async (c) => {
+    assert.equal((await c.request('GET', '/api/wire/answer', { headers: OWN })).status, 405)
+    const json = { 'sec-fetch-site': 'same-origin' }
+    assert.equal((await c.answer(good, { ...json, 'content-type': 'text/plain' })).status, 415)
+    assert.equal((await c.answer(good, json)).status, 415, 'no content type')
+    // The header has to be there: a program sends none, and that is not "same origin".
+    assert.equal((await c.answer(good, { 'content-type': 'application/json' })).status, 403)
+    for (const site of ['none', 'same-site', 'cross-site', '']) assert.equal((await c.answer(good, { ...OWN, 'sec-fetch-site': site })).status, 403, site)
+    assert.equal((await c.answer(good, { ...OWN, origin: 'https://evil.example' })).status, 403)
+    assert.equal((await c.answer(good, { ...OWN, host: 'evil.example' })).status, 403)
+    assert.equal((await c.answer({ ...good, text: 'x'.repeat(70_000) })).status, 413)
+    for (const body of ['{nope', 'null', '[]', '"yes"']) assert.equal((await c.answer(body)).status, 400, body)
+    for (const body of [{}, { ...good, key: '' }, { ...good, key: 7 }, { ...good, ask: '4' }, { ...good, ask: 0 }, { ...good, ask: 1.5 }, { ...good, text: ' ' }, { ...good, text: ['x'] }]) assert.equal((await c.answer(body)).status, 400, JSON.stringify(body))
+    assert.deepEqual(given, [])
+    assert.equal((await c.answer({ ...good, extra: '--force' })).status, 200)
+    assert.deepEqual(given, [good], 'the three fields and no other reach the wire')
+  })
+})
+
+test('the key and your words are in no log line and the key in no answer, whatever fails', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-wire-'))
+  fs.mkdirSync(path.join(data, 'wire', 'hands'), { recursive: true })
+  const body = { key: 'the-secret-key-of-this-test', ask: 4, text: 'words of my own' }
+  const lines: string[] = []
+  const args: string[] = []
+  const wire = createWire({
+    data,
+    db: path.join(data, 'records.db'),
+    run: async (a) => {
+      args.push(...a)
+      return { ok: false, stdout: '', error: `${body.key} ${body.text}`, timedOut: false }
+    },
+  })
+  const thrower = madeWire({ answer: () => Promise.reject(new Error(`${body.key} ${body.text}`)) })
+  try {
+    for (const w of [wire, thrower]) {
+      await inWireApp(
+        w,
+        async (c) => {
+          const r = await c.answer(body)
+          assert.equal(r.status, 422)
+          assert.ok(!r.text.includes(body.key) && !r.text.includes(body.text), r.text)
+        },
+        { log: (line) => void lines.push(line) },
+      )
+    }
+    assert.ok(args.length > 0 && !args.join(' ').includes(body.key) && !args.join(' ').includes(body.text))
+    assert.deepEqual(lines.filter((l) => l.includes(body.key) || l.includes(body.text)), [])
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true })
+  }
 })
