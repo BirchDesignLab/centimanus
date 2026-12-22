@@ -669,3 +669,26 @@ test('a changed call is checked as any seat is: signed out, with no program, no 
   refused(await check(r, { seatMap: { calls: { k1: { seat: 'gemini', model: 'm' } } } }, room), /"the changed call k1" names a seat that does not exist: "gemini"/)
   refused(await check(r, { seatMap }, { codexLimits: () => limits(NOW, 95, 10) }), /five-hour window is at 95 percent/)
 })
+
+test('a branch starts exactly at its commit, on a clean tree: another HEAD or a changed file is refused, where a run that continues only notes both', async () => {
+  const r = repo()
+  const at = r.head
+  assert.deepEqual((await check(r, { at })).reasons, [])
+  // The commit takes the place of the base the args name: that was the first run's.
+  const based = { ...r.args, base: 'a'.repeat(40) }
+  assert.deepEqual((await check(r, { at, args: based })).reasons, [])
+  // A shorter name for the commit is not taken: the caller resolves it.
+  refused(await check(r, { at: at.slice(0, 12) }), /starts at commit [0-9a-f]{12} and the checkout is at [0-9a-f]{40}/)
+  fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'x')
+  refused(await check(r, { at }), /the tree is not clean: 1 path.*stray\.txt/)
+  refused(await check(r, { at, continues: true }), /the tree is not clean: 1 path.*stray\.txt/)
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'one more')
+  const now = sh(r.dir, 'rev-parse', 'HEAD')
+  const off = new RegExp(`the branch starts at commit ${at} and the checkout is at ${now}`)
+  refused(await check(r, { at }), off)
+  refused(await check(r, { at, continues: true }), off)
+  fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'y')
+  const plain = await check(r, { continues: true, args: { ...r.args, base: at } })
+  assert.deepEqual([plain.reasons, plain.notes.length], [[], 2], 'a plain continue is as it was')
+})

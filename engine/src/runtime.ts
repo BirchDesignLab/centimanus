@@ -52,7 +52,7 @@ export type Walked = { key: string | null; trail: string; label: string | null; 
 // What a branch changed of the run it follows, kept in its first line as it is given. `n`: the call's
 // number in that run. `commit`: where the branch starts, a full sha; `how`: worked out from that run's
 // journal, or named by the developer. `was` and `now`: the call's seat before and after. `prompt`:
-// whether its prompt was changed; the words are in the kept seat map alone.
+// whether its prompt was changed; the words are in the seat map (`calls`).
 export type Branch = { n: number; label: string; key: string; commit: string; how: 'journal' | 'named'; was: SeatRule; now: SeatRule; prompt: boolean }
 
 export type RunSpec = {
@@ -358,7 +358,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       meter.look('codex', l)
       return l
     } }
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch, ...(o.branch ? { at: o.branch.commit } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
     if (checked.reasons.length) {
       // A vendor's window that refused the launch is signalled before the refusal's own lines.
       const at = now()

@@ -418,6 +418,39 @@ test('a branch is read as any run: its record names the run and the call it came
   assert.equal('branch' in (third.lines[0] as Line), false)
 })
 
+test('a branch is refused where its checkout is not at its commit or is not clean, though it follows a run; nothing is paid for', async () => {
+  const r = repo()
+  const codex = fakeSeat('codex', ok)
+  const claude = fakeSeat('claude', ok)
+  const first = await launch(r, ['b'], ok)
+  const branch: Branch = { n: 1, label: 'b', key: said('b'), commit: r.head, how: 'named', was: { seat: 'claude' }, now: { seat: 'codex', model: 'gpt-x' }, prompt: false }
+  const o: Partial<RunSpec> = { follows: first.id, replay: new Map(), branch, seats: { claude, codex }, seatMap: moved('b') }
+  fs.writeFileSync(path.join(r.dir, 'left.txt'), 'left\n')
+  const dirty = await launch(r, ['b'], ok, o, roomy)
+  assert.equal(dirty.end.how, 'precondition')
+  assert.match(String(dirty.of('preflight_failed')[0]?.reasons), /^the tree is not clean/)
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'one more')
+  const off = await launch(r, ['b'], ok, o, roomy)
+  assert.equal(off.end.how, 'precondition')
+  assert.match(String(off.of('preflight_failed')[0]?.reasons), /^the branch starts at commit/)
+  assert.equal(codex.calls.length + claude.calls.length, 0)
+  const there = await launch(r, ['b'], ok, { ...o, branch: { ...branch, commit: sh(r.dir, 'rev-parse', 'HEAD') } }, roomy)
+  assert.deepEqual(there.end, { how: 'returned', result: ['ok', 'ok'] })
+})
+
+test('a branch refused for its run folder is on record in the data folder with the run and the call it came from', async () => {
+  const r = repo()
+  const branch: Branch = { n: 1, label: 'b', key: said('b'), commit: r.head, how: 'journal', was: { seat: 'claude' }, now: { seat: 'codex', model: 'gpt-x' }, prompt: true }
+  const end = await run({
+    runId: 'en_refused', script: fixture('labels.js'), args: { labels: ['b'] }, argsFile: null, seats: { claude: fakeSeat('claude', ok), codex: fakeSeat('codex', ok) }, seatMap: moved('b'), cap: 2,
+    runDir: path.join(r.data, 'outside'), cwd: r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, guard: guard(r.data, roomy), follows: 'en_first', replay: new Map(), branch,
+  })
+  assert.equal(end.how, 'precondition')
+  const start = readJournal(fs.readFileSync(path.join(r.data, 'engine-refused', 'en_refused', JOURNAL_FILE), 'utf8'))[0]
+  assert.deepEqual([start?.follows, start?.branch], ['en_first', branch])
+})
+
 // ---------- the command ----------
 // The kept seat map names a seat the engine does not have, so the run it starts stops at
 // precondition: nothing is paid for, whatever is installed on the machine.

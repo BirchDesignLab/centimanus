@@ -43,6 +43,10 @@ export type Guard = {
 // stopped build seat leaves its work uncommitted, and the kit's own checks rule on it), and HEAD
 // is not held to the args' base, which the earlier run's commits have moved past. Both are said.
 export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; extraDirs?: string[]; seatNames: string[]; continues?: boolean
+  // The commit a branch starts from, a full sha: HEAD must be it and the tree clean, whatever
+  // `continues` says, or the call it changes would find another tree than the first run's did. It
+  // stands in place of the head or base the args name.
+  at?: string
   // --wait: the longest a launch with no Codex or Claude room may wait for its reset, ms. The run starts,
   // and its first call on that vendor waits at the room check as any call does (#55, #101). Absent:
   // such a launch is refused.
@@ -442,7 +446,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (!tree.ok) reasons.push(`git status failed: ${tree.out}`)
     else if (tree.paths.length) {
       const dirty = `the tree is not clean: ${tree.paths.length} path(s) changed or untracked, the first "${tree.paths[0]}"`
-      if (o.continues) notes.push(`${dirty}. It is taken as the run before left it`)
+      if (o.continues && o.at === undefined) notes.push(`${dirty}. It is taken as the run before left it`)
       else reasons.push(dirty)
     }
     const h = git(top, ['rev-parse', 'HEAD'])
@@ -459,7 +463,9 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     // A head a task was built at is read as the kit reads it (sdd-task's verifyHead): trimmed and
     // lowercased, at least seven characters, a prefix of git's HEAD. A shorter one the kit refuses
     // only after a paid head check, so it is refused here.
-    if (o.continues) {
+    if (o.at !== undefined) {
+      if (head !== o.at) reasons.push(`the branch starts at commit ${o.at} and the checkout is at ${head ?? 'no commit that can be read'}`)
+    } else if (o.continues) {
       if (expected && head && !head.startsWith(expected) && !expected.startsWith(head)) notes.push(`HEAD is ${head.slice(0, 12)}, past the args' ${expected.slice(0, 12)}: the run before, or the controller, committed since`)
     } else if (str(built)) {
       const named = built.trim().toLowerCase()
