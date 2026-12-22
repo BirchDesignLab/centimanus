@@ -85,6 +85,10 @@ flowchart LR
   N --> H
 ```
 
+## Which change made a check fail?
+
+[Compare](../compare/README.md) takes a worktree's working bytes into a private git store, builds the versions with neither change, one, the other and both, and runs one check on each. It only reads the worktree. It runs from the command line and the inbox does not read it yet.
+
 ## What makes a step ready?
 
 The [conductor](../conductor/README.md) can import [records](../records/README.md). It reads the engine's files independently and uses `gh` for merge facts. If a fact is unavailable, a dependent step can remain unknown. A human ruling, a human completion and a merged pull request satisfy different dependencies. [Try the release lab](programs.md) to see why.
