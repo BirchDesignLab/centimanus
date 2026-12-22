@@ -1,5 +1,6 @@
-// The wire's command line: the developer's hand on the wire, and the way the MCP server is started.
-// Run it as `npm run wire -- <command>`. Nothing here decides anything about the wire; wire.ts does.
+// The wire's command line: the developer's hand on the wire, the way the MCP server is started and
+// the way it is installed. Run it as `npm run wire -- <command>`. Nothing here decides anything
+// about the wire; wire.ts does, and install.ts does what touches a vendor's config.
 //
 // Exit codes: 0 done, 2 refused or wrong usage (the reason on stderr), 3 the thing is held.
 //
@@ -11,8 +12,10 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { Readable } from 'node:stream'
 import { open } from '../../records/src/db.ts'
 import { envVar } from '../../records/src/env.ts'
-import { dataFolder } from '../../records/src/where.ts'
+import { dataFolder, ROOT } from '../../records/src/where.ts'
 import { oneLine } from './hands.ts'
+import { confirmed, installer, startProgram } from './install.ts'
+import type { Install, Start, Vendor } from './install.ts'
 import { readRows } from './log.ts'
 import type { LogRow } from './log.ts'
 import { serve } from './mcp.ts'
@@ -33,18 +36,25 @@ const USAGE = `wire: who is on this machine, what each holds, and what they say 
   log [--since <id>]
   state                    everything, as JSON
   mcp                      the MCP server, on standard input and output
+  print | status | install | uninstall [--vendor claude|codex]
+                           register the MCP server with Claude Code and Codex
 
 --as <name> says which person you are (default: you). --json prints a result as JSON.
 --db <file> and --data <dir> name the records file and the data folder; else CENTIMANUS_RECORDS
 and CENTIMANUS_DATA, else the machine's own. --force releases another hand's claim.
 A claim from here has no process to keep it, so it needs --for. say, answer and release --force
-are yours: they are refused unless standard input and standard output are both terminals.`
+are yours, as install and uninstall are: they are refused unless standard input and standard output
+are both terminals. install and uninstall are refused in a Claude Code session's shell, and ask you
+to type the command's name. --claude-settings <file> and --codex-config <file> name other config
+files; with --claude-settings, claude is not started.`
 
 // ---------- the arguments ----------
 
-const VALUE_FLAGS = new Set(['as', 'db', 'data', 'why', 'for', 'since'])
+const VALUE_FLAGS = new Set(['as', 'db', 'data', 'why', 'for', 'since', 'vendor', 'claude-settings', 'codex-config'])
 const BOOL_FLAGS = new Set(['json', 'all', 'force', 'help'])
 const EVERY = ['as', 'db', 'data', 'json']
+const INSTALL = ['vendor', 'claude-settings', 'codex-config']
+const INSTALLER = new Set(['print', 'status', 'install', 'uninstall'])
 
 // How many words each command takes after its name, and the options that are its own.
 const COMMANDS: Record<string, { shape: string; min: number; max: number; own: string[] }> = {
@@ -60,6 +70,10 @@ const COMMANDS: Record<string, { shape: string; min: number; max: number; own: s
   log: { shape: '[--since <id>]', min: 0, max: 0, own: ['since'] },
   state: { shape: '', min: 0, max: 0, own: [] },
   mcp: { shape: '', min: 0, max: 0, own: [] },
+  print: { shape: '[--vendor claude|codex]', min: 0, max: 0, own: INSTALL },
+  status: { shape: '[--vendor claude|codex]', min: 0, max: 0, own: INSTALL },
+  install: { shape: '[--vendor claude|codex]', min: 0, max: 0, own: INSTALL },
+  uninstall: { shape: '[--vendor claude|codex]', min: 0, max: 0, own: INSTALL },
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
@@ -103,12 +117,17 @@ export type Io = {
   now: () => number
   env: Record<string, string | undefined>
   pid: number
-  // Read by `mcp` only.
+  // Read by `mcp`, and by install and uninstall for the typed word.
   input: Readable
   // Whether standard input and standard output are terminals.
   tty: { input: boolean; output: boolean }
   out: (text: string) => void
   err: (text: string) => void
+  // For the installer. `start` runs the vendor's program: without it none is started. The
+  // checkout and node that get registered are this code's and this process's unless given.
+  start?: Start
+  checkout?: string
+  node?: string
 }
 
 // --data moves the records file with it, as CENTIMANUS_DATA does, unless a file is named.
@@ -131,8 +150,35 @@ function printed(io: Io, r: Result, json: boolean): number {
   return code
 }
 
-/** Runs one command line. Returns the exit code; `mcp` returns 0 at once and serves until its input ends. */
-export function run(argv: string[], io: Io): number {
+// The installer opens no records file and no data folder. install and uninstall answer once a line
+// has been typed.
+function install(p: Parsed, io: Io, command: Install['command']): number | Promise<number> {
+  const vendor = p.value.vendor
+  if (vendor !== undefined && vendor !== 'claude' && vendor !== 'codex') refuse('--vendor takes claude or codex')
+  const vendors: Vendor[] = vendor === undefined ? ['claude', 'codex'] : [vendor]
+  const file = (named: string | undefined, otherwise: string): string => (named === undefined ? otherwise : path.resolve(io.cwd, named))
+  const options: Install = {
+    command,
+    vendors,
+    claudeSettings: file(p.value['claude-settings'], path.join(io.env.CLAUDE_CONFIG_DIR || path.join(io.home, '.claude'), 'settings.json')),
+    settingsNamed: p.value['claude-settings'] !== undefined,
+    codexConfig: file(p.value['codex-config'], path.join(io.env.CODEX_HOME || path.join(io.home, '.codex'), 'config.toml')),
+    checkout: io.checkout ?? ROOT,
+    node: io.node ?? process.execPath,
+    env: io.env,
+    start: io.start,
+    out: io.out,
+    err: io.err,
+  }
+  if (command === 'print' || command === 'status') return installer(options)
+  return confirmed(options, io.input).then((yes) => (yes ? installer(options) : 2))
+}
+
+/**
+ * Runs one command line. Returns the exit code, or for install and uninstall a promise of it;
+ * `mcp` returns 0 at once and serves until its input ends.
+ */
+export function run(argv: string[], io: Io): number | Promise<number> {
   let db: DatabaseSync | null = null
   try {
     const p = parse(argv)
@@ -147,7 +193,7 @@ export function run(argv: string[], io: Io): number {
     }
     const shape = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined
     if (!shape) return refuse(`unknown command ${command}. Commands: ${Object.keys(COMMANDS).join(', ')}`)
-    const allowed = command === 'mcp' ? ['db', 'data'] : [...EVERY, ...shape.own]
+    const allowed = command === 'mcp' ? ['db', 'data'] : INSTALLER.has(command) ? shape.own : [...EVERY, ...shape.own]
     for (const key of [...Object.keys(p.value), ...p.flag]) if (!allowed.includes(key)) refuse(`${command} takes no --${key}`)
     if (p.pos.length < shape.min || p.pos.length > shape.max) refuse(`usage: wire ${command} ${shape.shape}`.trimEnd())
 
@@ -160,9 +206,12 @@ export function run(argv: string[], io: Io): number {
     if (!Number.isSafeInteger(since) || since < 0) refuse('--since takes a row id')
     const [first = '', ...others] = p.pos
     if (command === 'answer' && !/^[1-9][0-9]*$/.test(first)) refuse('answer takes the number of the ask, then the text')
-    // What goes out as the developer's own is typed at a terminal.
-    const voice = command === 'say' || command === 'answer' ? command : p.flag.has('force') ? 'release --force' : null
+    // What goes out as the developer's own is typed at a terminal, and so is what changes what
+    // every session on the machine may do.
+    const voice = ['say', 'answer', 'install', 'uninstall'].includes(command) ? command : p.flag.has('force') ? 'release --force' : null
     if (voice && !(io.tty.input && io.tty.output)) refuse(`${voice} is the developer's voice: run it in a terminal. Standard input and standard output both have to be one, and here they are not`)
+
+    if (INSTALLER.has(command)) return install(p, io, command as Install['command'])
 
     const { file, data } = places(p, io)
     if (command === 'mcp') {
@@ -234,17 +283,20 @@ if (import.meta.main) {
   // A reader that has gone is not an error: the MCP server ends when its input does.
   process.stdout.on('error', () => {})
   process.stderr.on('error', () => {})
-  const code = run(process.argv.slice(2), {
+  const ran = run(process.argv.slice(2), {
     cwd: process.cwd(),
     home: os.homedir(),
     now: Date.now,
     env: process.env,
     pid: process.pid,
     input: process.stdin,
+    start: startProgram,
     tty: { input: process.stdin.isTTY === true, output: process.stdout.isTTY === true },
     out: (t) => process.stdout.write(t),
     err: (t) => process.stderr.write(t),
   })
   // Left to end by itself so what was written to a pipe is not cut off.
-  process.exitCode = code
+  void Promise.resolve(ran).then((code) => {
+    process.exitCode = code
+  })
 }

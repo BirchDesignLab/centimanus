@@ -4,7 +4,7 @@
 
 A Claude Code session and a Codex session open in one repository cannot see each other. Neither can see that the other is training on the GPU. The wire is one local bus both join. A session claims a thing before it uses it, is told when another holds it, and can send that one a message or put a question to you.
 
-[Commands](#commands) · [The MCP server](#the-mcp-server) · [The model](#the-model) · [Proofs](#guarantees) · [Limits](#limits)
+[Commands](#commands) · [Install](#install) · [The MCP server](#the-mcp-server) · [The model](#the-model) · [Proofs](#guarantees) · [Limits](#limits)
 
 A **hand** is one session of either vendor, its subagents included ([how far that holds for Codex](#limits)). You are a hand too, from the command line. The wire stops nothing: it tells.
 
@@ -21,7 +21,7 @@ A **hand** is one session of either vendor, its subagents included ([how far tha
 
 The wire may import `records/`. It never imports `engine/` or `server/`. Needs Node 24. No dependencies.
 
-Nothing installs it into a client yet. Until that lands, no session has the tools unless you add the server to its client's settings yourself.
+A session has the tools once you [install](#install) the server into its client.
 
 ## Commands
 
@@ -81,6 +81,40 @@ HELD: C:/work/shop/web/app.ts is not yours. claude:7a63 holds C:/work/shop/web, 
 They are doing: the checkout redesign
 Do not go on there. Say something to claude:7a63, or ask the developer.
 ```
+
+## Install
+
+```
+npm run wire -- print     [--vendor claude|codex]   what install would do, exactly; writes nothing
+npm run wire -- status    [--vendor claude|codex]   whether each vendor has it, and which checkout it points at
+npm run wire -- install   [--vendor claude|codex]   yours: a terminal on both ends, and you type the word
+npm run wire -- uninstall [--vendor claude|codex]   the same
+```
+
+No `--vendor` means both. The server is named `centimanus`, so a session's tools are `mcp__centimanus__claim` and the rest. What is registered is `<node> --disable-warning=ExperimentalWarning <main checkout>/wire/src/main.ts mcp`, with the node that ran the command. From a linked worktree `install` is refused, since a worktree goes away.
+
+`install` and `uninstall` first show what `print` shows, then ask you to type `install` or `uninstall`; anything else changes nothing, and no flag skips it. They are refused in a shell that has `CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` set, as a Claude Code session's does (if your own terminal has one set, use a terminal that does not). No marker of a Codex session is proved by a capture, so none is checked: the typed word covers the rest. See [the limit](#limits).
+
+`install` changes what every session of both vendors may do without asking, on the whole machine. Run it from the main checkout:
+
+| vendor | what changes | what `uninstall` does |
+| --- | --- | --- |
+| Claude Code | the server at user scope, by `claude mcp add`; `mcp__centimanus` in `permissions.allow` of `settings.json` under `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `claude mcp remove`, and takes that one entry out |
+| Codex | the table `[mcp_servers.centimanus]` at the end of `config.toml` under `$CODEX_HOME`, else `~/.codex`, with `default_tools_approval_mode = "approve"` | removes that table and any table under it |
+
+- `~/.claude.json` is never edited here: the vendor's command does that. `claude` has to be a program on `PATH`; a `.cmd` or `.ps1` shim does not count, and a `node_modules/.bin` folder is passed over (`npm run` puts those first). `print`, `install` and `uninstall` show the full path of the one they start.
+- A server already at user scope with the same command and args is left as it is. Another one under this name is shown (scope, command, args), then removed; it is shown again if the add then fails. Its environment variables are not shown.
+- Only Claude Code's own "No MCP server named" answer is read as "not there". Any other failure of `claude mcp get` stops with nothing changed. A call that does not answer is followed by another `get`, and what is said is what that found, or that it is not known.
+- `claude mcp get` shows one scope: when a local or project server of this name answers in the folder, a user-scope one cannot be seen from there. `install` then adds one if there is none, and otherwise changes nothing and says so.
+- Before a file is changed it is copied to `<file>.before-wire-<time>`, and the new one is written beside it, flushed to disk and renamed over it. To undo by hand, put the copy back. The copies are not cleaned up, and they can hold keys and tokens. A write that does not happen leaves none.
+- The settings file is rewritten as JSON: every key and entry is kept, with its indent and line endings; other spacing and string escapes may change. A file that is not plain JSON, has a key twice, or holds a number or a key order that a rewrite would change is refused untouched.
+- `uninstall` writes nothing when the entry is not there. It takes the entry out whoever wrote it, one you wrote before any `install` too, and drops an `allow` or `permissions` that this leaves empty.
+- Everything in `config.toml` outside our table is kept byte for byte. A table written by hand under that name is replaced by `install`; comments above the next table stay. A file that has the table twice, or has it as an inline table or a dotted key, is refused untouched. A file with no last newline gets one, noted in a comment on our table's header, and `uninstall` takes that one back and no other.
+- `status` passes on Claude Code's own status and issue lines, says when the registered node or script is not there, when `mcp__centimanus` is also in `permissions.deny`, and when the Codex table has `enabled = false`. It exits 2 when it could not tell.
+- A vendor with no config folder, or no `claude` on `PATH`, is said and skipped.
+- Sessions already open keep working without the wire; a new session has it.
+
+`--claude-settings <file>` and `--codex-config <file>` name other files. With `--claude-settings`, no command starts `claude`: only the named file is read or written, and the server itself is neither asked about nor changed.
 
 ## The MCP server
 
@@ -145,11 +179,16 @@ A claim made over the claim of a hand that has gone releases it in the log and t
 - A Claude call and a Codex call are each told apart as above. Proved in `wire/test/mcp.test.ts`, in the shape a probe captured.
 - The command line's exit codes hold, and a wrong command line makes no file. Proved in `wire/test/main.test.ts`.
 - `wire/src` imports only Node's own modules, `records/` and itself. Proved in `wire/test/boundary.test.ts`.
+- `print` writes and starts nothing; `install` and `uninstall` are refused without a terminal on both ends, in a Claude Code session's shell, and without their own word typed, and `install` from a linked worktree. Proved in `wire/test/install.test.ts`.
+- A config file is copied before it is changed, and replaced by a flushed file renamed over it; a failed write, a shape not understood, or a file seen to have changed meanwhile leaves it as it is. Proved in `wire/test/install.test.ts`.
+- Installing twice leaves one server, one entry and one table; `uninstall` takes out only those, and gives a `config.toml` back byte for byte. Proved in `wire/test/install.test.ts`, on temp files with a stand-in for `claude`.
 
 ## Limits
 
+- **The installer was not run against a real `claude` by its tests.** They use a stand-in that says what Claude Code 2.1.331 said on Windows ([the probe](../scripts/probes/README.md#wire-install-probemjs)). Another version may word it otherwise: a `get` that is not understood stops `install` and `uninstall`.
+- **A write by another program in the instant between the last look and the rename is lost.** The file is read again before every try, which narrows the gap and cannot close it.
 - **It is advice.** Nothing stops a session that does not call it, or that goes on after `HELD`.
-- **It cannot always tell you from an agent with a shell.** `say`, `answer` and `release --force` need a terminal on standard input and output, so a command run through pipes is refused. An agent that can type into a real terminal is not stopped by this. The MCP tools have no `answer` and no force.
+- **It cannot always tell you from an agent with a shell.** `say`, `answer`, `release --force`, `install` and `uninstall` need a terminal on standard input and output, so a command run through pipes is refused. An agent that can type into a real terminal is not stopped by this. `install` and `uninstall` also refuse a Claude Code session's shell and ask for a typed word; a session that sets out to get around that can (it can clear the variable, open its own console, edit the code or edit the files itself). The guards stop the plain case. The MCP tools have no `answer`, no force and no install.
 - **Some spellings of one thing do not clash:** `\\?\C:\...`, `file:///C:/...`, a trailing dot (`web.`), a glob (`web/*` against `web/a.ts`), `gpu` against `gpu:0`, a space after a prefix's colon (`port: 9443` against `port:9443`), `..` inside a `host:` name, and 8.3 short names. Name a thing the plain way.
 - **A spawned Codex thread is found only through recent rollouts.** A rollout is read only from the three newest day folders, by local date, with a first line under 1 MB. A thread whose own rollout cannot be read is a hand of its own, and its parent's claim is held against it. When a parent's rollout cannot be read, that parent is taken as the root, so a thread two or more levels under an old one can still be another hand. Only five levels up are followed.
 - **After the machine wakes, every hand looks gone for up to 10 seconds**, until the servers touch again. A claim made in that window releases the sleeper's.
@@ -170,4 +209,5 @@ A claim made over the claim of a hand that has gone releases it in the log and t
 | `wire/src/threads.ts` | The thread at the root of a spawned Codex thread, from its rollouts. |
 | `wire/src/wire.ts` | The operations, the claim rule and the words results come back in. |
 | `wire/src/mcp.ts` | The MCP server: identity per call, the six tools, the touch timer. |
+| `wire/src/install.ts` | Registering the server with each vendor, and taking it out. |
 | `wire/src/main.ts` | The command line. |

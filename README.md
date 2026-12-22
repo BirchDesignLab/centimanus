@@ -68,7 +68,7 @@ With the demo running, open [the waiting push](http://127.0.0.1:7718/#/checkout)
 | Pick up a stopped run | [Continue with an answer](docs/runs.md#answer-a-stop). A new run can reuse matching successful calls from the previous journal. |
 | Keep two agents from overwriting each other's decisions | [Try a concurrent edit](docs/programs.md#let-two-writers-disagree). Both versions survive in SQLite. |
 | See which step can start | [Check a program](docs/programs.md). The conductor reads merges, runs and decisions, then prints the next command for you to review. |
-| Keep two sessions off the same folder, port or GPU | [Join the wire](wire/README.md). Claim before you use it, message the holder, ask you a question. No installer yet. |
+| Keep two sessions off the same folder, port or GPU | [Join the wire](wire/README.md). Claim before you use it, message the holder, ask you a question. [You install it](wire/README.md#install) in a terminal. |
 
 ## What you control
 
