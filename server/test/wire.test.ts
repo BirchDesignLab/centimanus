@@ -7,9 +7,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
+import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { open } from '../../records/src/db.ts'
+import { run } from '../../wire/src/main.ts'
+import { ask, claim } from '../../wire/src/wire.ts'
 import { createWire, recordsFile, wireChild, wireLook, WIRE_MAX_OUTPUT, WIRE_STALE_MS } from '../src/wire.ts'
 import type { WireRun } from '../src/wire.ts'
 import type { WireAnswer } from '../src/types.ts'
@@ -301,4 +305,120 @@ test('the real runner: a child that cannot finish in time is ended and said so',
   const f = folder(t)
   const run = await wireChild(1)(['state', '--page', '--data', f.data, '--db', f.db])
   assert.deepEqual([run.ok, run.timedOut], [false, true])
+})
+
+// ---------- rules 13 and 14 ----------
+
+const TAKEN = ran(JSON.stringify({ ok: true, ask: 4 }))
+const INPUT = { key: 'a-key-that-is-long-enough', ask: 4, text: 'keep it, please' }
+const kinds = (b: ReturnType<typeof bench>): string[] => b.calls.map((c) => c.args[0] as string)
+
+test('answers go one at a time, the key and the words on standard input only', async (t) => {
+  const b = bench(t)
+  const first = b.wire.answer(INPUT)
+  const second = b.wire.answer({ ...INPUT, ask: 5 })
+  await settle()
+  assert.deepEqual(kinds(b), ['answer'])
+  assert.deepEqual(b.calls[0]?.args, ['answer', '--page', '--data', b.data, '--db', b.db])
+  assert.deepEqual(JSON.parse(b.calls[0]?.input ?? ''), INPUT)
+  b.calls[0]?.done(failed({ stdout: JSON.stringify({ ok: false, error: 'ask 4 is already answered', key: false }) }))
+  assert.deepEqual(await first, { ok: false, error: 'ask 4 is already answered', key: false })
+  await settle()
+  assert.deepEqual(kinds(b), ['answer', 'answer'], 'a refused answer brings no read')
+  b.calls[1]?.done(failed({ stdout: JSON.stringify({ ok: false, error: `no, ${INPUT.key}`, key: true }) }))
+  const not = await second
+  assert.ok(!not.ok && not.key && !not.error.includes(INPUT.key))
+})
+
+test("a child that fails or hangs on an answer is a refusal in the server's own words", async (t) => {
+  const cases: [WireRun, RegExp][] = [
+    [failed({ error: `trace: ${INPUT.key} ${INPUT.text}` }), /could not answer/],
+    [failed({ timedOut: true }), /did not answer in time/],
+    [ran('nonsense'), /could not answer/],
+    [failed({ stdout: JSON.stringify({ ok: true }) }), /could not answer/],
+  ]
+  for (const [result, why] of cases) {
+    const b = bench(t)
+    const answered = b.wire.answer(INPUT)
+    await settle()
+    b.calls[0]?.done(result)
+    const not = await answered
+    assert.ok(!not.ok && !not.key, String(why))
+    assert.match(not.error, why)
+    assert.ok(!not.error.includes(INPUT.key) && !not.error.includes(INPUT.text))
+  }
+})
+
+test('with no hands folder no child is started for an answer either', async (t) => {
+  const b = bench(t, { hands: false })
+  assert.deepEqual(await b.wire.answer(INPUT), { ok: false, error: 'the wire is not in use', key: false })
+  assert.equal(b.calls.length, 0)
+})
+
+test('a good answer brings a read at once, whatever the pace says', async (t) => {
+  const b = bench(t)
+  await b.tick()
+  await b.reply(undefined, 5000)
+  const answered = b.wire.answer(INPUT)
+  await settle()
+  b.calls[1]?.done(TAKEN)
+  assert.deepEqual(await answered, { ok: true })
+  await settle()
+  assert.deepEqual(kinds(b), ['state', 'answer', 'state'])
+})
+
+test('a good answer while a read is out brings one more after it, never two at once', async (t) => {
+  const b = bench(t)
+  await b.tick()
+  const answered = b.wire.answer(INPUT)
+  await settle()
+  b.calls[1]?.done(TAKEN)
+  await answered
+  await settle()
+  assert.deepEqual(kinds(b), ['state', 'answer'], 'the read that is out may have begun before the answer')
+  b.later(5000)
+  b.calls[0]?.done(ran(JSON.stringify(pageSays())))
+  await settle()
+  assert.deepEqual(kinds(b), ['state', 'answer', 'state'])
+})
+
+// ---------- rule 15 ----------
+
+test('the real thing: a claim, a refusal and an ask answered with a paired key', async (t) => {
+  const f = folder(t)
+  const A = 'claude:aaaa1111-0000-4000-8000-000000000001'
+  const B = 'codex:019b0000-0000-7000-8000-00000000bbbb'
+  const db = open(f.db)
+  const call = (hand: string) => ({ db, data: f.data, home: f.data, now: Date.now(), caller: { hand, vendor: hand.startsWith('codex') ? ('codex' as const) : ('claude' as const), session: hand, pid: 1, cwd: f.data } })
+  claim(call(A), { what: 'gpu', why: 'train' })
+  claim(call(B), { what: 'gpu' })
+  const asked = ask(call(A), { text: 'drop the old table?', options: ['yes', 'no'] })
+  db.close()
+  assert.ok(asked.did === 'asked')
+
+  // The developer pairs a browser, in a terminal.
+  let said = ''
+  run(['pair', '--data', f.data], { cwd: f.data, home: f.data, now: Date.now, env: {}, pid: 1, input: new PassThrough(), tty: { input: true, output: true }, out: (text) => void (said += text), err: () => {} })
+  const key = /#\/pair\/([\w-]+)/.exec(said)?.[1] as string
+  assert.ok(key)
+
+  const wire = createWire({ data: f.data, db: f.db })
+  const until = async (ready: () => boolean): Promise<void> => {
+    for (let i = 0; i < 600 && !ready(); i++) await new Promise((resolve) => setTimeout(resolve, 25))
+    assert.ok(ready(), JSON.stringify(wire.view()))
+  }
+  wire.tick()
+  await until(() => wire.version() > 0)
+  const before = known(wire.view())
+  assert.deepEqual([before.hands.length, before.claims.map((c) => c.thing), before.asks.map((a) => a.text)], [2, ['gpu'], ['drop the old table?']])
+  assert.deepEqual(before.refusals.map((r) => [r.hand, r.by.hand, r.times, r.claim]), [[B, A, 1, before.claims[0]?.id]])
+
+  const wrong = await wire.answer({ key: `${key}x`, ask: asked.id, text: 'yes' })
+  assert.ok(!wrong.ok && wrong.key, JSON.stringify(wrong))
+  assert.deepEqual(await wire.answer({ key, ask: asked.id, text: 'no, keep it' }), { ok: true })
+  await until(() => known(wire.view()).answered.length === 1)
+  const after = known(wire.view())
+  assert.deepEqual([after.asks, after.answered.map((a) => [a.ask, a.text, a.heard])], [[], [[asked.id, 'no, keep it', false]]])
+  const twice = await wire.answer({ key, ask: asked.id, text: 'yes' })
+  assert.deepEqual(twice, { ok: false, error: `ask ${asked.id} is already answered`, key: false })
 })

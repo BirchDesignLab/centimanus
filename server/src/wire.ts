@@ -12,13 +12,18 @@
 // The child is `process.execPath` with the wire's entry, started with `execFile` (never a shell) and
 // a timeout. A read that fails keeps the last good answer and its time; with none, the answer is
 // "not known" and why. Nothing here throws.
+//
+// AN ANSWER from the page goes to `wire answer --page`, the key and the words on standard input and
+// in no argument, one at a time. This file holds no secret and decides nothing about the key: it
+// passes on what the wire said, and only what the wire said. A child that says nothing readable is
+// refused in this file's words, since its standard error could hold what it was given.
 
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ROOT } from './config.ts'
 import { envVar } from './env.ts'
-import type { Wire, WireAnswer } from './types.ts'
+import type { Wire, WireAnswer, WireAnswerInput, WireAnswerResult } from './types.ts'
 
 // What running the wire came to. `error`: the first line it said on standard error.
 export type WireRun = { ok: boolean; stdout: string; error: string; timedOut: boolean }
@@ -136,6 +141,26 @@ function readOf(run: WireRun): { read: Read } | { reason: string } {
   return { read: { hands, claims, refusals, asks, answered, messages, more } }
 }
 
+/** The three fields of an answer from a body the page posted, or why the body is refused. */
+export function answerInput(body: unknown): { input: WireAnswerInput } | { error: string } {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return { error: 'the body is { "key", "ask", "text" }' }
+  const { key, ask, text } = body as Record<string, unknown>
+  if (typeof key !== 'string' || !key) return { error: '"key" is the pairing key' }
+  if (typeof ask !== 'number' || !Number.isSafeInteger(ask) || ask < 1) return { error: '"ask" is the number of the ask' }
+  if (typeof text !== 'string' || !text.trim()) return { error: '"text" is your answer' }
+  return { input: { key, ask, text } }
+}
+
+// What `answer --page` said. Standard error is never passed on.
+function answeredOf(result: WireRun, key: string): WireAnswerResult {
+  const no = (error: string): WireAnswerResult => ({ ok: false, error, key: false })
+  if (result.timedOut) return no('the wire did not answer in time: see whether the ask still waits before you send it again')
+  const j = parsed(result.stdout)
+  if (result.ok && j?.ok === true) return { ok: true }
+  if (j?.ok !== false || typeof j.error !== 'string') return no('the wire could not answer')
+  return { ok: false, error: j.error.split(key).join('(the key)').slice(0, 400), key: j.key === true }
+}
+
 export function createWire(o: { data: string; db: string; run?: WireRunner; now?: () => number; onChange?: () => void }): Wire {
   const run = o.run ?? wireChild()
   const now = o.now ?? (() => Date.now())
@@ -146,6 +171,9 @@ export function createWire(o: { data: string; db: string; run?: WireRunner; now?
   let marked = mark(kept)
   let version = 0
   let reading = false
+  // An answer landed while a read was out, which may have begun before it.
+  let again = false
+  let queue: Promise<unknown> = Promise.resolve()
   // The last read: the look taken before it started, when it ended and how long it took.
   let last: { look: string; end: number; took: number; failed: boolean } | null = null
 
@@ -186,7 +214,20 @@ export function createWire(o: { data: string; db: string; run?: WireRunner; now?
       })
       .finally(() => {
         reading = false
+        if (!again) return
+        again = false
+        readNow()
       })
+  }
+
+  // After a good answer, whatever the pace says.
+  const readNow = (): void => {
+    if (reading) {
+      again = true
+      return
+    }
+    const look = wireLook(o.data, o.db)
+    if (look !== null) read(look)
   }
 
   return {
@@ -200,6 +241,16 @@ export function createWire(o: { data: string; db: string; run?: WireRunner; now?
         keep(unused(now()))
       } else if (!reading && due(look)) read(look)
     },
-    answer: async () => ({ ok: false, error: 'answering from the page is not built yet', key: false }),
+    answer({ key, ask, text }) {
+      const next = queue.then(async (): Promise<WireAnswerResult> => {
+        if (wireLook(o.data, o.db) === null) return { ok: false, error: 'the wire is not in use', key: false }
+        const result = await run(['answer', '--page', ...where], JSON.stringify({ key, ask, text })).catch(() => notRun)
+        const said = answeredOf(result, key)
+        if (said.ok) readNow()
+        return said
+      })
+      queue = next.catch(() => {})
+      return next
+    },
   }
 }

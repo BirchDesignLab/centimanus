@@ -17,9 +17,10 @@ import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
-import type { HookEvent, TrailKind, Wire, WireAnswerInput } from './types.ts'
+import type { HookEvent, TrailKind, Wire } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
+import { answerInput } from './wire.ts'
 
 export interface AppOptions {
   store: Store
@@ -326,17 +327,24 @@ export function createApp(o: AppOptions): App {
       if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
       return json(res, 200, wire.view())
     }
-    // One open ask answered from the page.
+    // One open ask answered from the page. The browser has to say the page itself sent it: a header
+    // that is missing is refused too, not only a wrong one. That stops no program, which types what it
+    // likes: the pairing key does, and the wire checks it. Nothing of the body is logged.
     if (p === '/api/wire/answer') {
       if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
+      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
+      if (req.headers['sec-fetch-site'] !== 'same-origin') return json(res, 403, { error: 'only the page itself answers' })
       const raw = await readBody(req, MAX_API_BYTES)
+      if (raw === null) return json(res, 413, { error: 'too large' })
       let body: unknown
       try {
-        body = JSON.parse(raw ?? '')
+        body = JSON.parse(raw)
       } catch {
         return json(res, 400, { error: 'unreadable json' })
       }
-      const done = await wire.answer(body as WireAnswerInput)
+      const asked = answerInput(body)
+      if ('error' in asked) return json(res, 400, { error: asked.error })
+      const done = await wire.answer(asked.input).catch(() => ({ ok: false as const, error: 'the wire could not answer', key: false }))
       return json(res, done.ok ? 200 : 422, done)
     }
     if (p === '/api/health' && req.method === 'GET') {

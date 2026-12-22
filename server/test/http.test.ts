@@ -878,3 +878,59 @@ test('the wire is looked at only while a page is open, on the 2.5 second timer',
     mock.timers.reset()
   }
 })
+
+test('POST /api/wire/answer: another method, type, size, body or site is refused, and the wire is not asked', async () => {
+  const given: unknown[] = []
+  const good = { key: 'k', ask: 4, text: 'keep it' }
+  await inWireApp(madeWire({ answer: async (body) => (given.push(body), { ok: true }) }), async (c) => {
+    assert.equal((await c.request('GET', '/api/wire/answer', { headers: OWN })).status, 405)
+    const json = { 'sec-fetch-site': 'same-origin' }
+    assert.equal((await c.answer(good, { ...json, 'content-type': 'text/plain' })).status, 415)
+    assert.equal((await c.answer(good, json)).status, 415, 'no content type')
+    // The header has to be there: a program sends none, and that is not "same origin".
+    assert.equal((await c.answer(good, { 'content-type': 'application/json' })).status, 403)
+    for (const site of ['none', 'same-site', 'cross-site', '']) assert.equal((await c.answer(good, { ...OWN, 'sec-fetch-site': site })).status, 403, site)
+    assert.equal((await c.answer(good, { ...OWN, origin: 'https://evil.example' })).status, 403)
+    assert.equal((await c.answer(good, { ...OWN, host: 'evil.example' })).status, 403)
+    assert.equal((await c.answer({ ...good, text: 'x'.repeat(70_000) })).status, 413)
+    for (const body of ['{nope', 'null', '[]', '"yes"']) assert.equal((await c.answer(body)).status, 400, body)
+    for (const body of [{}, { ...good, key: '' }, { ...good, key: 7 }, { ...good, ask: '4' }, { ...good, ask: 0 }, { ...good, ask: 1.5 }, { ...good, text: ' ' }, { ...good, text: ['x'] }]) assert.equal((await c.answer(body)).status, 400, JSON.stringify(body))
+    assert.deepEqual(given, [])
+    assert.equal((await c.answer({ ...good, extra: '--force' })).status, 200)
+    assert.deepEqual(given, [good], 'the three fields and no other reach the wire')
+  })
+})
+
+test('the key and your words are in no log line and the key in no answer, whatever fails', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-wire-'))
+  fs.mkdirSync(path.join(data, 'wire', 'hands'), { recursive: true })
+  const body = { key: 'the-secret-key-of-this-test', ask: 4, text: 'words of my own' }
+  const lines: string[] = []
+  const args: string[] = []
+  const wire = createWire({
+    data,
+    db: path.join(data, 'records.db'),
+    run: async (a) => {
+      args.push(...a)
+      return { ok: false, stdout: '', error: `${body.key} ${body.text}`, timedOut: false }
+    },
+  })
+  const thrower = madeWire({ answer: () => Promise.reject(new Error(`${body.key} ${body.text}`)) })
+  try {
+    for (const w of [wire, thrower]) {
+      await inWireApp(
+        w,
+        async (c) => {
+          const r = await c.answer(body)
+          assert.equal(r.status, 422)
+          assert.ok(!r.text.includes(body.key) && !r.text.includes(body.text), r.text)
+        },
+        { log: (line) => void lines.push(line) },
+      )
+    }
+    assert.ok(args.length > 0 && !args.join(' ').includes(body.key) && !args.join(' ').includes(body.text))
+    assert.deepEqual(lines.filter((l) => l.includes(body.key) || l.includes(body.text)), [])
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true })
+  }
+})
