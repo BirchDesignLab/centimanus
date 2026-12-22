@@ -1,6 +1,7 @@
 import type { SessionCost } from '../../server/src/cost.ts'
 import type { Detail } from '../../server/src/types.ts'
 import { useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { Action } from './api.ts'
 import { Prose } from './Prose.tsx'
 import { momentNow, RunList, RunView, useRun } from './Run.tsx'
@@ -16,10 +17,12 @@ interface Props {
   revision: number | undefined
   onAct: (action: Action, body?: Record<string, unknown>) => void
   onBack: () => void
+  // What the session has to do with the others on the wire, when it has anything.
+  wireSection: ReactNode
 }
 
 // One session, opened: what it needs, then the evidence, newest first.
-export function Sheet({ detail, now, revision, onAct, onBack }: Props) {
+export function Sheet({ detail, now, revision, onAct, onBack, wireSection }: Props) {
   const { row, need } = detail
   const open = need && (row.group === 'needs' || row.group === 'move') ? need : null
   // A run still running is shown opened, right after the need. The rest are a line each.
@@ -90,6 +93,8 @@ export function Sheet({ detail, now, revision, onAct, onBack }: Props) {
           <p className="part__note">{row.link ? 'Answer it in the session. This page only watches.' : 'Answer it where the session runs. This page only watches.'}</p>
         </section>
       )}
+
+      {wireSection}
 
       {live && (
         <section className="part part--run">

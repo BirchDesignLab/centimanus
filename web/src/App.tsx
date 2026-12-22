@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Detail, Digest, Group, Inbox, Row } from '../../server/src/types.ts'
-import { act, getDetail, getInbox, getSince, postLooked } from './api.ts'
+import type { Detail, Digest, Group, Inbox, Row, WireAnswer } from '../../server/src/types.ts'
+import { act, getDetail, getInbox, getSince, getWire, pairWith, postLooked } from './api.ts'
 import type { Action } from './api.ts'
 import { gather } from './gather.ts'
 import { Room } from './Room.tsx'
 import { Sheet } from './Sheet.tsx'
 import { Since } from './Since.tsx'
 import { ago } from './time.ts'
+import { AsksGroup, OnTheWire, WireSheet, WireStrip } from './Wire.tsx'
+import { countingAsks, freshAsks, pairKeyOf, routeOf, rowNote, rowOfHand, waiting, wireRoute } from './wireWords.ts'
 import { GROUPS, place, stateOf, tally, tokenCount } from './words.ts'
 
 type Face = 'night' | 'day'
@@ -41,7 +43,15 @@ function keep(key: string, value: string): void {
 
 const cx = (...names: Array<string | false | null | undefined>): string => names.filter(Boolean).join(' ')
 
-const fromHash = (): string | null => /^#\/([\w-]+)$/.exec(location.hash)?.[1] ?? null
+// What the address opens. A pairing address is not a place: its key is kept and the address cleared.
+function fromHash(): string | null {
+  const key = pairKeyOf(location.hash)
+  if (key !== null) {
+    history.replaceState(null, '', location.pathname + location.search)
+    pairWith(key)
+  }
+  return routeOf(location.hash)
+}
 
 // The tab icon: three ruled lines, and a dot when something is unseen (warm for a stopped agent).
 function icon(dot: 'stop' | 'move' | null): string {
@@ -71,9 +81,31 @@ export function App() {
     return out
   })
 
+  // The wire is fetched when the inbox says its number moved, on the slow poll (so its time stays
+  // fresh) and after an answer, not on every notice. Only the newest fetch is kept.
+  const [wire, setWire] = useState<WireAnswer | null>(null)
+  const wireAsked = useRef(0)
+  const loadWire = useCallback(async (): Promise<void> => {
+    const mine = ++wireAsked.current
+    try {
+      const next = await getWire()
+      if (mine === wireAsked.current) setWire(next)
+    } catch {
+      // what was last read stays: the inbox's own fetch says when the server is not reached
+    }
+  }, [])
+  // The server's time of the first fetch: an ask older than it raises no alert.
+  const openedAt = useRef<number | null>(null)
+  const [asksFolded, setAsksFolded] = useState(() => recall('inbox.fold.asks', FOLDS, 'open') === 'folded')
+  const foldAsks = (): void => {
+    keep('inbox.fold.asks', asksFolded ? 'open' : 'folded')
+    setAsksFolded(!asksFolded)
+  }
+
   const load = useCallback(async (): Promise<void> => {
     try {
       const next = await getInbox()
+      openedAt.current ??= next.now
       setInbox(next)
       setLost(false)
       setNow(Date.now())
@@ -90,10 +122,15 @@ export function App() {
     const source = new EventSource('/api/stream')
     source.onmessage = changed
     source.onerror = () => setLost(true)
-    const poll = setInterval(() => void load(), 10_000)
+    const poll = setInterval(() => {
+      void load()
+      void loadWire()
+    }, 10_000)
     const tick = setInterval(() => setNow(Date.now()), 5000)
     const onShow = (): void => {
-      if (!document.hidden) void load()
+      if (document.hidden) return
+      void load()
+      void loadWire()
     }
     document.addEventListener('visibilitychange', onShow)
     return () => {
@@ -103,7 +140,12 @@ export function App() {
       clearInterval(tick)
       document.removeEventListener('visibilitychange', onShow)
     }
-  }, [load])
+  }, [load, loadWire])
+
+  const wireMoved = inbox?.wire
+  useEffect(() => {
+    void loadWire()
+  }, [wireMoved, loadWire])
 
   // "Since you looked" is a record of the time away. It is fetched when the page loads and each time
   // it comes back to the front, never on stream messages or the poll. In front is the test the alerts
@@ -173,6 +215,9 @@ export function App() {
   }, [])
 
   const rows = useMemo(() => inbox?.rows ?? [], [inbox])
+  // The wire's sheet, or else a session's.
+  const onWire = wireRoute(selected)
+  const session = onWire ? null : selected
   const rowsNow = useRef<Row[]>(rows)
   rowsNow.current = rows
   const current = useMemo(() => rows.find((r) => r.id === selected) ?? null, [rows, selected])
@@ -180,21 +225,21 @@ export function App() {
   // The opened session, refreshed whenever anything changes.
   const revision = inbox?.revision
   useEffect(() => {
-    if (!selected) {
+    if (!session) {
       setDetail(null)
       setGone(false)
       return
     }
-    setDetail((d) => (d && d.row.id === selected ? d : null))
+    setDetail((d) => (d && d.row.id === session ? d : null))
     const abort = new AbortController()
-    getDetail(selected, abort.signal)
+    getDetail(session, abort.signal)
       .then((d) => {
         setDetail(d)
         setGone(d === null)
       })
       .catch(() => {})
     return () => abort.abort()
-  }, [selected, revision])
+  }, [session, revision])
 
   // A finished turn counts as seen once it has been opened and left. Marking it while it is
   // still open would move the row out from under the reader.
@@ -224,8 +269,9 @@ export function App() {
   }, [face])
 
   // The tab says how many are unseen, so the count shows while the page is behind other windows.
-  const unseen = inbox?.counts.unseen ?? 0
-  const stops = rows.filter((r) => r.group === 'needs' && !r.seen).length
+  // Asks count with the rows that stopped: only the developer can answer one.
+  const serverNow = inbox?.now ?? now
+  const { stops, unseen } = waiting(rows, inbox?.counts.unseen ?? 0, wire, serverNow)
   useEffect(() => {
     document.title = unseen ? `(${unseen}) Inbox` : 'Inbox'
     const link = document.getElementById('icon')
@@ -255,6 +301,24 @@ export function App() {
       }
     }
   }, [inbox, alerts, select])
+
+  // An ask alerts once, and not when it was made before this page opened.
+  const toldAsks = useRef<Set<number>>(new Set())
+  useEffect(() => {
+    if (openedAt.current === null) return
+    for (const a of freshAsks(countingAsks(wire, serverNow), openedAt.current, toldAsks.current)) {
+      toldAsks.current.add(a.id)
+      if (alerts === 'off' || typeof Notification === 'undefined' || Notification.permission !== 'granted') continue
+      if (!document.hidden && document.hasFocus()) continue
+      const row = rowOfHand(a.hand, rowsNow.current)
+      const note = new Notification(row?.title ?? a.handle, { body: `Asks you: ${a.text}`, tag: `ask-${a.id}` })
+      note.onclick = () => {
+        window.focus()
+        select(`wire/${a.id}`)
+        note.close()
+      }
+    }
+  }, [wire, serverNow, alerts, select])
 
   const cycleAlerts = useCallback(async (): Promise<void> => {
     const next = ALERTS[(ALERTS.indexOf(alerts) + 1) % ALERTS.length] ?? 'off'
@@ -325,6 +389,16 @@ export function App() {
         <nav className="ledger" aria-label="Sessions">
           {digest && <Since digest={digest} now={now} onSelect={select} onClear={clearSince} />}
           <Room now={now} open={roomOpen} onFold={foldRoom} />
+          <WireStrip answer={wire} selected={onWire !== null} onOpen={() => select('wire')} />
+          <AsksGroup
+            asks={wire?.known ? wire.asks : []}
+            rows={rows}
+            now={now}
+            selected={onWire?.ask ?? null}
+            folded={asksFolded}
+            onFold={foldAsks}
+            onSelect={(ask) => select(`wire/${ask}`)}
+          />
           {inbox && rows.length === 0 && <p className="ledger__blank">No session has reported yet.</p>}
           {GROUPS.map((g) => {
             const list = rows.filter((r) => r.group === g.key)
@@ -340,7 +414,7 @@ export function App() {
                 {!isFolded && (
                   <ul>
                     {list.map((r) => (
-                      <Line key={r.id} row={r} now={now} selected={r.id === selected} onSelect={select} />
+                      <Line key={r.id} row={r} wire={rowNote(wire, r.id, serverNow)} now={now} selected={r.id === selected} onSelect={select} />
                     ))}
                   </ul>
                 )}
@@ -350,8 +424,18 @@ export function App() {
         </nav>
 
         <div className="reading">
-          {detail ? (
-            <Sheet key={detail.row.id} detail={detail} now={now} revision={revision} onAct={(action, body) => doAct(detail.row.id, action, body)} onBack={() => select(null)} />
+          {onWire ? (
+            <WireSheet answer={wire} rows={rows} now={now} serverNow={serverNow} ask={onWire.ask} onBack={() => select(null)} onSent={() => void loadWire()} />
+          ) : detail ? (
+            <Sheet
+              key={detail.row.id}
+              detail={detail}
+              now={now}
+              revision={revision}
+              onAct={(action, body) => doAct(detail.row.id, action, body)}
+              onBack={() => select(null)}
+              wireSection={<OnTheWire answer={wire} row={detail.row} rows={rows} now={now} onSent={() => void loadWire()} />}
+            />
           ) : selected ? (
             <p className="reading__note">{gone ? 'That session is no longer in the journal.' : 'Opening.'}</p>
           ) : (
@@ -390,7 +474,7 @@ function Tally({ inbox, stops }: { inbox: Inbox | null; stops: number }) {
   )
 }
 
-function Line({ row, now, selected, onSelect }: { row: Row; now: number; selected: boolean; onSelect: (id: string) => void }) {
+function Line({ row, wire, now, selected, onSelect }: { row: Row; wire: ReturnType<typeof rowNote>; now: number; selected: boolean; onSelect: (id: string) => void }) {
   const waiting = row.group === 'needs' || row.group === 'move'
   return (
     <li>
@@ -414,6 +498,13 @@ function Line({ row, now, selected, onSelect }: { row: Row; now: number; selecte
         </span>
         {row.headline && <span className={cx('line__what', row.kind === 'permission' && waiting && 'mono')}>{row.headline}</span>}
         {row.ask && <span className="line__ask">{row.ask}</span>}
+        {wire && (
+          <span className="line__wire">
+            {wire.waits && <span className="wire__warm">{wire.waits}</span>}
+            {wire.waits && wire.rest ? ' · ' : ''}
+            {wire.rest}
+          </span>
+        )}
       </button>
     </li>
   )
