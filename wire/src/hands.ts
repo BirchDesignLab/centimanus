@@ -20,8 +20,9 @@ export type Vendor = 'claude' | 'codex' | 'human' | 'other'
 
 // Who is calling. `hand` is `claude:<session id>`, `codex:<thread id>`, `human:<name>` or
 // `other:<client name>:<pid>`. `terminal`: for `human`, whether the command had one on standard input
-// and standard output. Unsaid is no.
-export type Caller = { hand: string; vendor: Vendor; session: string; pid: number; cwd: string; doing?: string; terminal?: boolean }
+// and standard output. Unsaid is no. `helper`: the call is from a thread the hand's session spawned,
+// which acts for the hand and is shown none of its mail.
+export type Caller = { hand: string; vendor: Vendor; session: string; pid: number; cwd: string; doing?: string; terminal?: boolean; helper?: boolean }
 
 export type Hand = {
   hand: string
@@ -118,9 +119,13 @@ export function writeHand(data: string, hand: Hand): boolean {
   }
 }
 
-/** The hand's file after a wire call: made on the first one, and `doing` kept until another is said. */
+/**
+ * The hand's file after a wire call: made on the first one, and `doing` kept until another is said.
+ * A helper's call on a hand that has a file says it is still here and changes nothing else in it.
+ */
 export function called(data: string, caller: Caller, now: number): boolean {
   const old = readHand(data, caller.hand)
+  if (caller.helper && old) return writeHand(data, { ...old, touchedAt: now, calledAt: now })
   const place = projectOf(caller.cwd)
   return writeHand(data, {
     hand: caller.hand,
