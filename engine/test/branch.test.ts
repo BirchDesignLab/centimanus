@@ -272,7 +272,10 @@ test('args are refused for any string or key that names the first checkout, or a
   assert.match(why({ tasks: [{ repoDir: '.' }] }) as string, /the args have a "repoDir" key/)
   assert.match(why({ workDir: 'sandbox/w' }) as string, /the args' workDir is relative \("sandbox\/w"\)/)
   assert.match(why({ scratchRoot: 'sandbox\\s' }) as string, /the args' scratchRoot is relative/)
-  assert.equal(why({ workDir: 'D:\\w', scratchRoot: '', task: { workDir: 'mine' } }), null, 'only the two the launch reads, when they name a folder')
+  assert.match(why({ workDir: 'D:\\w' }) as string, /the args' workDir names a folder outside the first checkout \("D:\\\\w"\), so it is no folder of the branch's own worktree/)
+  assert.match(why({ scratchRoot: 'C:\\git\\app-2' }) as string, /the args' scratchRoot names a folder outside the first checkout/)
+  assert.match(why({ workDir: 'C:\\git\\app\\sandbox\\w' }) as string, /the args name the first checkout/)
+  assert.equal(why({ scratchRoot: '', task: { workDir: 'D:\\w' } }), null, 'only the two the launch reads, when they name a folder')
   assert.match(why({ repoDir: 'C:\\git\\app' }, true) as string, /one of the kit's scripts.*slice 2/s)
 })
 
@@ -890,14 +893,15 @@ test('a branch of an edited-prompt branch with --args that reword the call: the 
   const b = ran(w)
   w.quiet()
   const args = JSON.parse(fs.readFileSync(path.join(b.dir, 'args.json'), 'utf8')) as Record<string, unknown>
-  const other = file(JSON.stringify({ ...args, brief: 'A wholly new brief' }))
+  const other = file(JSON.stringify({ ...args, brief: 'A wholly new brief\nwith a second line' }))
   const dropped = /^the edited prompt that run sent for this call is dropped: the new args change what the script asks here$/m
   assert.equal(await branchCommand([b.id, '--at', '1', '--args', other, '--show-prompt']), 0, why(w))
   assert.match(w.text(), /^A wholly new brief/)
   w.quiet()
   assert.equal(await branchCommand([b.id, '--at', '1', '--args', other, '--cap', '2', '--go']), 0, why(w))
   assert.match(w.text(), dropped)
-  assert.doesNotMatch(w.text(), /the changed one that run sent/)
+  assert.doesNotMatch(w.text(), /the changed one that run sent|prompt: as it was/)
+  assert.match(w.text(), /^ +prompt: as the script words it with the new args:\n +A wholly new brief\n +with a second line$/m)
   assert.match(w.codex.calls[2]?.prompt ?? '', /^A wholly new brief/)
   const map = JSON.parse(fs.readFileSync(path.join(ran(w).dir, 'seats.json'), 'utf8')) as SeatMap
   assert.deepEqual(Object.values(map.calls ?? {}).map((r) => 'prompt' in r), [false], 'the old key and its prompt are gone from the kept seats')
@@ -916,6 +920,16 @@ test('refused with nothing made: args with a relative work folder', async () => 
   for (const key of ['workDir', 'scratchRoot']) {
     await refused(w, [f.id, '--at', 'a', '--on', 'codex', '--cap', '3', '--go', '--args', file(JSON.stringify({ labels: ['a'], [key]: 'sandbox/w' }))], new RegExp(`the args' ${key} is relative`))
   }
+})
+
+test('refused with nothing made: --args whose work or scratch folder is outside the first checkout', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a'] })
+  for (const key of ['workDir', 'scratchRoot']) {
+    const args = file(JSON.stringify({ labels: ['a'], [key]: tmp('engine-apart-') }))
+    await refused(w, [f.id, '--at', 'a', '--on', 'codex', '--cap', '3', '--go', '--args', args], new RegExp(`the args' ${key} names a folder outside the first checkout`))
+  }
+  assert.equal(fs.existsSync(path.join(w.r.dir, 'sandbox', 'engine', 'branches')), false)
 })
 
 test('a folder that is in the first checkout, or holds it, is not given to the seats; the ask lists those given and those left out', async () => {

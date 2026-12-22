@@ -615,7 +615,9 @@ async function branchCommand(argv: string[]): Promise<number> {
     was: seatName(was), now,
     prompt: written !== undefined
       ? `prompt: the one in ${b.prompt} (${written.length} characters), sent in place of the script's; it is kept in the new run's seats.json and in its journal's first lines`
-      : kept !== undefined ? "prompt: the changed one that run sent, as it was; it is kept in the new run's seats.json and in its journal's first lines" : 'prompt: as it was',
+      : kept !== undefined ? "prompt: the changed one that run sent, as it was; it is kept in the new run's seats.json and in its journal's first lines"
+      // Another key: the new args reword what the script asks here.
+      : w.key !== call.key ? `prompt: as the script words it with the new args:\n${w.asked.replace(/^/gm, ' '.repeat(21))}` : 'prompt: as it was',
     later,
     unasked: [...replay.keys()].filter((k) => !asked.has(k)).map((k) => byKey.get(k)?.label ?? k),
     scriptChanged: p.scriptHash !== null && hashOf(fs.readFileSync(p.script)) !== p.scriptHash,

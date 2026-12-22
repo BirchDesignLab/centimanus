@@ -247,15 +247,18 @@ const KIT_ARGS = ". This is one of the kit's scripts: it writes the checkout's p
 const cut = (s: string): string => (s.length > 100 ? `${s.slice(0, 100)}...` : s)
 
 // Why these args cannot be run in another worktree, or null: a string or a key that names the first
-// checkout, or a `branch` or `repoDir` key, at any depth; or a relative `workDir` or `scratchRoot`, the
-// folders a launch makes, which would be read from the launcher's own folder. Pure.
+// checkout, or a `branch` or `repoDir` key, at any depth; or a `workDir` or `scratchRoot`, the folders
+// a launch makes and requires inside the worktree, that is relative (it would be read from the
+// launcher's own folder) or outside the checkouts. One inside them is refused by its name. Pure.
 export function argsReason(args: unknown, tops: string[], kit: boolean, win = WIN): string | null {
   const stack: unknown[] = [args]
   const seen = new Set<unknown>()
   let why: string | null = null
   for (const k of ['workDir', 'scratchRoot']) {
     const v = obj(args)?.[k]
-    if (typeof v === 'string' && v && !(win ? path.win32 : path.posix).isAbsolute(v)) why ??= `the args' ${k} is relative (${JSON.stringify(cut(v))}), so it is no folder of the branch's own worktree`
+    if (typeof v !== 'string' || !v) continue
+    const not = !(win ? path.win32 : path.posix).isAbsolute(v) ? 'is relative' : namesCheckout(v, tops, win) === null ? 'names a folder outside the first checkout' : null
+    if (not) why ??= `the args' ${k} ${not} (${JSON.stringify(cut(v))}), so it is no folder of the branch's own worktree`
   }
   const look = (s: string): void => {
     const found = namesCheckout(s, tops, win)
