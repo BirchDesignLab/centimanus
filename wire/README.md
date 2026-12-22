@@ -6,7 +6,7 @@ A Claude Code session and a Codex session open in one repository cannot see each
 
 [Commands](#commands) · [Install](#install) · [The MCP server](#the-mcp-server) · [The model](#the-model) · [Proofs](#guarantees) · [Limits](#limits)
 
-A **hand** is one session of either vendor, its subagents included ([how far that holds for Codex](#limits)). You are a hand too, from the command line. The wire stops nothing: it tells.
+A **hand** is one session of either vendor, its subagents included ([how far that holds for Codex](#limits), and [what a subagent hears](#helpers)). You are a hand too, from the command line. The wire stops nothing: it tells.
 
 ## At a glance
 
@@ -162,6 +162,16 @@ The Codex mark is read first, so a Codex server that was handed a Claude session
 
 A thread Codex spawned is the hand of the thread at the root. The server reads this from the rollouts Codex writes, under `CENTIMANUS_CODEX_DIR` if set (empty turns this off), else `$CODEX_HOME/sessions`, else `~/.codex/sessions`. It reads them and writes nothing there.
 
+### Helpers
+
+A spawned Codex thread is a **helper**. It claims, releases, says and asks as that hand, and it is shown none of the hand's mail: its calls mark nothing heard, `hear` among them. When mail waits, its result ends with one line, and a blocking message is said to be one:
+
+```
+2 messages, 1 of them blocking, wait for the session that started you. A helper is not shown them: tell that session to call `hear`.
+```
+
+Claude Code's subagents share their session's id, and the wire cannot tell one from the session. It is shown the session's mail, which is marked heard. So the server's instructions tell a helper or subagent that is shown wire mail to copy it word for word, with the message numbers, into its report to the session that started it: that mail is not shown as new again.
+
 ## The model
 
 **A thing** is a path or a name. An absolute path, `.`, `./x`, `..` or anything with a slash that has no `name:` in front is a path: resolved against the hand's folder, slashes forward, and lower-cased on Windows. Anything else is a name, lower-cased: `gpu`, `port:9443`, `host:nas:~/media`. A leading `~` is the home folder, and on Windows `/c/x` (Git Bash) and `/mnt/c/x` (WSL) are `C:/x`. A claim covers what is under it, so a folder and a file in it clash, on this disk or under a `host:` name.
@@ -222,7 +232,7 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 
 **The log** holds one JSON event per entry: `claim`, `release`, `refused`, `say`, `heard`, `ask`, `answer`. The row's id is the order. The state is a pure fold over it. A row that is not an event is skipped. `say` may carry `re`, `state`, `blocking` and `files`; `heard` marks everything up to `upto`, and `ids` names more above it, since a blocking message goes first.
 
-**Messages** are pull only. A hand hears on its next wire call, and that result carries them.
+**Messages** are pull only. A hand hears on its next wire call, and that result carries them. A [helper](#helpers)'s call is not one.
 
 ## Guarantees
 
@@ -243,6 +253,7 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 - From the command line, a message is shown and marked heard only with a terminal on both ends. Proved in `wire/test/main.test.ts`.
 - `say`, `answer` and `release --force` are refused without a terminal on both ends. Proved in `wire/test/main.test.ts`.
 - A spawned Codex thread is the hand of the thread at the root, within [the limit below](#limits). Proved in `wire/test/threads.test.ts` and `wire/test/mcp.test.ts`, on made-up rollouts in the shape of real ones.
+- A spawned Codex thread's call takes no mail: nothing is marked heard, it is told how many wait and how many are blocking, and the session that started it is shown them on its next call. Proved in `wire/test/helper-mail.test.ts`.
 - A records file that is busy or unreadable is a refusal, never a throw. Proved in `wire/test/operations.test.ts`.
 - The MCP server answers every request at once, skips a line that is not JSON, answers a batch with one error, gives a write to a busy records file two seconds before it says so, lives through an unreadable one, writes nothing but protocol lines to standard output and ends when its input ends. Nothing it imports starts a program. Proved in `wire/test/mcp.test.ts`.
 - A Claude call and a Codex call are each told apart as above. Proved in `wire/test/mcp.test.ts`, in the shape a probe captured.
@@ -265,7 +276,8 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 - **"Asks you" and the tally can differ.** An ask over a day old whose asker is gone is listed there and not counted.
 - **It cannot always tell you from an agent with a shell.** `say`, `answer`, `release --force`, `pair`, `install` and `uninstall` need a terminal on standard input and output, so a command run through pipes is refused. An agent that can type into a real terminal is not stopped by this. `install`, `uninstall` and `pair` also refuse a Claude Code session's shell and ask for a typed word; a session that sets out to get around that can (it can clear the variable, open its own console, edit the code or edit the files itself). The guards stop the plain case. The MCP tools have no `answer`, no force and no install. Without a terminal a command still claims, asks and releases its own, and `hear --again`, `state` and `log` show what was already there to read.
 - **Some spellings of one thing do not clash:** `\\?\C:\...`, `file:///C:/...`, a trailing dot (`web.`), a glob (`web/*` against `web/a.ts`), `gpu` against `gpu:0`, a space after a prefix's colon (`port: 9443` against `port:9443`), `..` inside a `host:` name, and 8.3 short names. Name a thing the plain way.
-- **A spawned Codex thread is found only through recent rollouts.** A rollout is read only from the three newest day folders, by local date, with a first line under 1 MB. A thread whose own rollout cannot be read is a hand of its own, and its parent's claim is held against it. When a parent's rollout cannot be read, that parent is taken as the root, so a thread two or more levels under an old one can still be another hand. Only five levels up are followed.
+- **A spawned Codex thread is found only through recent rollouts.** A rollout is read only from the three newest day folders, by local date, with a first line under 1 MB. A thread whose own rollout cannot be read is a hand of its own, and its parent's claim is held against it. When a parent's rollout cannot be read, that parent is taken as the root, so a thread two or more levels under an old one can still be another hand. Only five levels up are followed. A thread taken for a hand of its own is shown that hand's mail, not its parent's.
+- **A Claude Code subagent can be shown its session's mail.** The two have one session id. Handing it back is asked of the subagent and not enforced.
 - **After the machine wakes, every hand looks gone for up to 10 seconds**, until the servers touch again. A claim made in that window releases the sleeper's.
 - **`who` lists live hands only**, and only a live hand can be sent a message. A person at the command line is live for 30 seconds after a command: a session reaches you with `ask`.
 - **Links and junctions are not followed.** A link to a folder is a thing of its own.

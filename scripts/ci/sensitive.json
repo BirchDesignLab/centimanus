@@ -48,7 +48,7 @@
       "title": "The wire",
       "why": "Two hands told they hold one thing overwrite each other, which is what the claim rule exists to stop; an MCP server that stalls or dies stalls the session that started it; the wire writes only under the data folder and to the records file, except its installer; and a bad write to a vendor's settings by the installer breaks every session on the machine. The answer key is what says an act from the inbox page is the developer's: a wrong check lets any program on the machine answer in their name.",
       "files": ["wire/src/wire.ts", "wire/src/log.ts", "wire/src/hands.ts", "wire/src/things.ts", "wire/src/mcp.ts", "wire/src/threads.ts", "wire/src/files.ts", "wire/src/install.ts", "wire/src/page.ts"],
-      "proofs": ["wire/test/claim.test.ts", "wire/test/fold.test.ts", "wire/test/operations.test.ts", "wire/test/hands.test.ts", "wire/test/things.test.ts", "wire/test/mcp.test.ts", "wire/test/threads.test.ts", "wire/test/boundary.test.ts", "wire/test/install.test.ts", "wire/test/messages.test.ts", "wire/test/sets.test.ts", "wire/test/files.test.ts", "wire/test/page.test.ts"]
+      "proofs": ["wire/test/claim.test.ts", "wire/test/fold.test.ts", "wire/test/operations.test.ts", "wire/test/hands.test.ts", "wire/test/things.test.ts", "wire/test/mcp.test.ts", "wire/test/threads.test.ts", "wire/test/boundary.test.ts", "wire/test/install.test.ts", "wire/test/messages.test.ts", "wire/test/sets.test.ts", "wire/test/files.test.ts", "wire/test/page.test.ts", "wire/test/helper-mail.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**"],

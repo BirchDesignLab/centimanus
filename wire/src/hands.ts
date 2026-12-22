@@ -20,8 +20,9 @@ export type Vendor = 'claude' | 'codex' | 'human' | 'other'
 
 // Who is calling. `hand` is `claude:<session id>`, `codex:<thread id>`, `human:<name>` or
 // `other:<client name>:<pid>`. `terminal`: for `human`, whether the command had one on standard input
-// and standard output. Unsaid is no.
-export type Caller = { hand: string; vendor: Vendor; session: string; pid: number; cwd: string; doing?: string; terminal?: boolean }
+// and standard output. Unsaid is no. `helper`: the call is from a thread the hand's session spawned,
+// which acts for the hand and is shown none of its mail.
+export type Caller = { hand: string; vendor: Vendor; session: string; pid: number; cwd: string; doing?: string; terminal?: boolean; helper?: boolean }
 
 export type Hand = {
   hand: string

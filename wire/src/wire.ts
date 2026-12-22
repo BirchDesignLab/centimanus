@@ -98,7 +98,11 @@ export type Outcome =
 // `more` counts the messages that wait for the next call, `unseen` those kept for a terminal. `note`
 // is the line about worktrees.
 // `notHeard`: the caller's sent messages still open. `blocking`: blocking ones it has not settled.
-export type Result = Outcome & { mail: MailView[]; more?: number; unseen?: number; note?: string; notHeard?: (Named & { id: number; waited: number })[]; blocking?: (Named & { id: number })[]; now: number }
+// `forStarter`: the caller is a helper, and this many messages wait for the session that started it.
+export type Result = Outcome & { mail: MailView[]; more?: number; unseen?: number; note?: string; notHeard?: (Named & { id: number; waited: number })[]; blocking?: (Named & { id: number })[]; forStarter?: Waiting; now: number }
+
+// How many messages wait, and how many of them are blocking.
+export type Waiting = { waiting: number; blocking: number }
 
 export type StateView =
   | { ok: true; now: number; hands: HandView[]; claims: ClaimView[]; asks: AskView[]; answered: AnsweredView[]; unheard: Record<string, Mail[]>; refusals: RefusalView[] }
@@ -294,7 +298,9 @@ type Ctx = { reads: Reads; relative: boolean; past?: Heard[] }
 
 // `takes`: whether the result carries the caller's unheard mail. `hear sent` takes none, and nor does
 // a command line with no terminal, which is told how many wait: whoever ran it may not be the
-// developer, and a message marked heard says to its sender that the developer has it.
+// developer, and a message marked heard says to its sender that the developer has it. A helper takes
+// none either, whatever `takes` says, and is told how many wait: a message marked heard by a helper
+// is one the session that started it never sees.
 function operate(call: Call, f: (here: boolean, ctx: Ctx) => Outcome, takes = true): Result {
   const ctx: Ctx = { reads: reads(), relative: false }
   let outcome: Outcome
@@ -306,19 +312,24 @@ function operate(call: Call, f: (here: boolean, ctx: Ctx) => Outcome, takes = tr
   const note = ctx.relative ? worktreeNote(call.caller.cwd) : null
   let taken = nothing()
   let unseen = 0
+  let forStarter: Waiting | undefined
   let last: Pick<Result, 'notHeard' | 'blocking'> = {}
   try {
     const state = load(call)
     const waiting = inbox(state.unheard, call.caller.hand)
     // The two closing lines at their longest: as if every waiting message were marked now.
-    const closing = renderEnds(ends(call, state, new Set(waiting.map((m) => m.id)))).length
+    let closing = renderEnds(ends(call, state, new Set(waiting.map((m) => m.id)))).length
+    if (call.caller.helper && waiting.length) {
+      forStarter = { waiting: waiting.length, blocking: waiting.filter(isBlocking).length }
+      closing += renderForStarter(forStarter).length
+    }
     if (outcome.did === 'sent') {
       const sent = fit(outcome.sent, (m) => renderSent(m, call.now).length + 1, MAX_MAIL - HEADS - closing - (note?.length ?? 0), true)
       outcome = { did: 'sent', sent, ...(outcome.sent.length > sent.length ? { older: outcome.sent.length - sent.length } : {}) }
     }
     // All the result says besides its messages comes off the room for them.
     const used = HEADS + closing + render({ ...outcome, mail: [], ...(note ? { note } : {}), now: call.now }).length
-    if (takes) {
+    if (takes && !call.caller.helper) {
       if (noTerminal(call.caller)) unseen = waiting.length
       else taken = takeMail(call, ctx.reads, waiting, MAX_MAIL - used, outcome.did === 'heard')
     }
@@ -334,7 +345,7 @@ function operate(call: Call, f: (here: boolean, ctx: Ctx) => Outcome, takes = tr
     // a log that cannot be read is what the outcome already says
   }
   const { mail, more } = taken
-  return { ...outcome, mail, ...(more ? { more } : {}), ...(unseen ? { unseen } : {}), ...(note ? { note } : {}), ...last, now: call.now }
+  return { ...outcome, mail, ...(more ? { more } : {}), ...(unseen ? { unseen } : {}), ...(note ? { note } : {}), ...last, ...(forStarter ? { forStarter } : {}), now: call.now }
 }
 
 // The folder relative paths are read against: `in`, itself read against the hand's folder.
@@ -606,7 +617,7 @@ export function hear(call: Call, args: { again?: boolean; sent?: boolean } = {})
       }
       // Read before this call takes its mail, so what is new now is not given twice. By when it was
       // heard: what was sent long ago and shown just now is just now heard.
-      if (args.again) ctx.past = inbox(s.heard, me).filter((m) => recent(m.heardAt)).reverse()
+      if (args.again && !call.caller.helper) ctx.past = inbox(s.heard, me).filter((m) => recent(m.heardAt)).reverse()
       return { did: 'heard' }
     },
     !args.sent,
@@ -748,7 +759,7 @@ function outcome(r: Result): string {
       return [`Said #${r.id} to ${r.to.map((t) => t.handle).join(', ')}. They hear it on their next wire call.`, ...(r.files ?? []).map(renderFile)].join('\n')
     case 'heard': {
       // New ones that are not in this result are said on their own line.
-      const fresh = r.mail.length || r.more || r.unseen
+      const fresh = r.mail.length || r.more || r.unseen || r.forStarter
       if (!r.again) return fresh ? '' : 'No new messages.'
       const older = r.older ? sinceThen(r.older) : ''
       if (r.again.length) return [`Heard before, newest first (${r.again.length}):`, ...r.again.map((m) => renderOne(m, r.now)), older].filter(Boolean).join('\n')
@@ -796,6 +807,16 @@ function named<T>(list: readonly T[], one: (item: T) => string): string {
   return `${list.slice(0, NAMED_MAX).map(one).join(', ')}${more > 0 ? `, and ${more} more` : ''}`
 }
 
+// The line a helper's result ends with when mail waits.
+function renderForStarter({ waiting, blocking }: Waiting): string {
+  const one = waiting === 1
+  let count: string
+  if (blocking === waiting) count = `${waiting} blocking ${one ? 'message waits' : 'messages wait'}`
+  else if (blocking) count = `${waiting} messages, ${blocking} of them blocking, wait`
+  else count = `${waiting} ${one ? 'message waits' : 'messages wait'}`
+  return `${count} for the session that started you. A helper is not shown ${one ? 'it' : 'them'}: tell that session to call \`hear\`.`
+}
+
 /** The two lines a result ends with, or nothing. */
 export function renderEnds(r: Pick<Result, 'notHeard' | 'blocking'>): string {
   const open = r.notHeard ? `Not yet heard: ${named(r.notHeard, (m) => `#${m.id} by ${m.handle} (${span(m.waited)})`)}` : ''
@@ -806,5 +827,5 @@ export function renderEnds(r: Pick<Result, 'notHeard' | 'blocking'>): string {
 /** A result as the short plain text a model or a person reads. */
 export function render(r: Result): string {
   const said = [outcome(r), r.note ?? ''].filter(Boolean).join('\n')
-  return [said, r.mail.length ? renderMail(r.mail, r.now) : '', r.more ? waits(r.more, r.mail.length > 0) : '', r.unseen ? kept(r.unseen) : '', renderEnds(r)].filter(Boolean).join('\n\n')
+  return [said, r.mail.length ? renderMail(r.mail, r.now) : '', r.more ? waits(r.more, r.mail.length > 0) : '', r.unseen ? kept(r.unseen) : '', renderEnds(r), r.forStarter ? renderForStarter(r.forStarter) : ''].filter(Boolean).join('\n\n')
 }
