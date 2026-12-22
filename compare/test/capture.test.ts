@@ -394,3 +394,18 @@ test('no hook of the developer\'s runs, not even when the store is made', async 
     assert.equal(fs.existsSync(mark), false, fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8') : '')
   })
 })
+
+// A clone that has no trees fetches the ones it lacks when they are asked for, into its own objects.
+test('listing what a partial clone tracks fetches nothing into it', () => {
+  const from = world({ 'in/a.txt': 'a\n', 'out/deep/b.txt': 'b\n' })
+  git(from.root, 'config', 'uploadpack.allowFilter', 'true')
+  const root = path.join(tmp('compare-partial'), 'clone')
+  git(from.root, 'clone', '-q', '--sparse', '--filter=tree:0', `file://${from.root.split(path.sep).join('/')}`, root)
+  git(root, 'sparse-checkout', 'set', '--cone', '--sparse-index', 'in')
+  // What the checkout fetched is gone again, so the index names a tree this clone does not have.
+  const pack = path.join(root, '.git', 'objects', 'pack')
+  for (const name of fs.readdirSync(pack)) fs.rmSync(path.join(pack, name), { force: true })
+  const before = picture(root)
+  assert.throws(() => pin({ root, data: from.data }), /git ls-files failed/)
+  assert.deepEqual(picture(root), before)
+})

@@ -57,26 +57,30 @@ function ids(text: string, flag: string): number[] {
   })
 }
 
+// A file's line or a check's words may hold characters that move the cursor or colour the screen.
+const plain = (text: string): string => text.replace(/[\t\r\n]+/g, ' ').replace(/\p{Cc}/gu, '')
+const widest = (texts: string[]): number => texts.reduce((most, t) => Math.max(most, t.length), 0)
+
 const short = (tree: string): string => tree.slice(0, 12)
-const leftOut = (left: Left[]): string => (left.length ? `left out: ${left.map((l) => `${l.path} (${l.why})`).join(', ')}\n` : '')
-const place = (u: Held): string => `${u.path}:${u.line}`
+const leftOut = (left: Left[]): string => (left.length ? `left out: ${left.map((l) => `${plain(l.path)} (${l.why})`).join(', ')}\n` : '')
+const place = (u: Held): string => plain(`${u.path}:${u.line}`)
 
 function unitLines(found: Held[]): string {
   if (!found.length) return 'nothing has changed since the start\n'
-  const wide = Math.max(...found.map((u) => place(u).length))
+  const wide = widest(found.map(place))
   return found
     .map((u) => {
-      const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind === 'moved' ? `moved from ${u.from}` : u.kind
-      return `${String(u.id).padStart(3)}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${u.hint}`.trimEnd() + '\n'
+      const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind === 'moved' ? `moved from ${plain(u.from ?? '')}` : u.kind
+      return `${String(u.id).padStart(3)}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd() + '\n'
     })
     .join('')
 }
 
 function table(r: RunRecord): string {
   const named = (list: number[]): string => list.map((id) => `${id} ${place(r.units.find((u) => u.id === id) as Held)}`).join(', ')
-  const wide = Math.max(...r.cells.map((c) => c.outcome.length))
+  const wide = widest(r.cells.map((c) => c.outcome))
   const rows = r.cells.map((c) => {
-    const says = c.summary ?? c.note ?? ''
+    const says = plain([c.summary, c.note].filter((s) => s !== null).join('; '))
     return `${c.name.padEnd(7)}  ${(c.tree ? short(c.tree) : '-').padEnd(12)}  ${c.outcome.padEnd(wide)}  ${says}`.trimEnd()
   })
   return [
@@ -88,6 +92,7 @@ function table(r: RunRecord): string {
     '',
     'cell     tree          outcome',
     ...rows,
+    ...(r.stopped ? [`stopped ${plain(r.stopped)}`] : []),
     '',
     `built in ${r.ms.build} ms, ran in ${r.ms.run} ms${r.twice ? ', each cell twice' : ''}`,
     `traces: ${r.dir}`,

@@ -10,7 +10,7 @@ import { git, gitLine, gitStarts, openStore } from '../src/git.ts'
 import type { Store } from '../src/git.ts'
 import { build, checkRanges, units } from '../src/units.ts'
 import type { Limits, Unit } from '../src/units.ts'
-import { lines, tmp } from './helpers.ts'
+import { lines, tmp, withGlobal } from './helpers.ts'
 
 type Files = Record<string, string | Buffer | [mode: string, body: string]>
 
@@ -265,4 +265,22 @@ test('a changed file over the limit at either end is one unit whole, said as too
   assert.equal(b.holds(b.built([b.found[0] as Unit])).grew, `100644 ${big}`)
   assert.equal(b.holds(b.built([b.found[0] as Unit])).shrank, `100644 ${big}`)
   assert.equal(b.built(b.found), b.to)
+})
+
+test('no diff setting of the machine changes the units', async () => {
+  const start: Files = { 'b.txt': lines('a', 'm', 'z'), 'a.txt': 'x\n' }
+  const finish: Files = { 'b.txt': lines('A', 'm', 'Z'), 'a.txt': 'X\n' }
+  const plain = between(start, finish).found
+  assert.equal(plain.length, 3)
+  const attributes = path.join(tmp('compare-config'), 'attributes')
+  fs.writeFileSync(attributes, '* -diff\n')
+  const slashes = (p: string): string => p.split(path.sep).join('/')
+  for (const config of [
+    `[diff]\n\torderFile = ${slashes(path.join(tmp('compare-config'), 'none'))}\n`,
+    '[core]\n\tbigFileThreshold = 1\n',
+    `[core]\n\tattributesFile = ${slashes(attributes)}\n`,
+    '[diff]\n\talgorithm = patience\n\tcontext = 5\n\tinterHunkContext = 9\n\tnoprefix = true\n\texternal = false\n[color]\n\tui = always\n',
+  ]) {
+    await withGlobal(config, () => assert.deepEqual(between(start, finish).found, plain, config))
+  }
 })

@@ -33,10 +33,13 @@ export function readRecipe(file: string): Recipe {
 
   const top = object(data, 'the recipe', ['capture', 'build', 'check', 'timeoutMs', 'env'])
   const capture = top.capture === undefined ? {} : object(top.capture, '"capture"', ['exclude'])
+  const exclude = capture.exclude === undefined ? [] : strings(capture.exclude, 'capture.exclude')
+  const back = exclude.find((p) => p.startsWith('!'))
+  if (back !== undefined) wrong(`"${back}" would bring ignored files in, and "capture.exclude" only leaves files out`)
   const timeoutMs = top.timeoutMs ?? DEFAULT_TIMEOUT_MS
   if (typeof timeoutMs !== 'number' || !(timeoutMs > 0) || timeoutMs > MAX_TIMEOUT_MS) wrong(`"timeoutMs" must be from 1 to ${MAX_TIMEOUT_MS}`)
   return {
-    exclude: capture.exclude === undefined ? [] : strings(capture.exclude, 'capture.exclude'),
+    exclude,
     build: top.build === undefined ? null : command(top.build, 'build'),
     check: command(top.check, 'check'),
     timeoutMs: timeoutMs as number,

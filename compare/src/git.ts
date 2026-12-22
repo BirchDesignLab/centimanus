@@ -74,11 +74,13 @@ export function gitInto(store: Store, args: string[], file: string, ask: GitAsk 
 
 /**
  * The paths the compared repository tracks: the one command that reads that repository. It only
- * reads: no optional lock, so its index is never refreshed, and no file system monitor is started.
+ * reads: no optional lock, so its index is never refreshed, no file system monitor is started, and a
+ * partial clone fetches nothing into itself.
  */
 export function trackedPaths(store: Store, root: string): string[] {
   const env = environment()
   env.GIT_OPTIONAL_LOCKS = '0'
+  env.GIT_NO_LAZY_FETCH = '1'
   const { out } = start(store.dir, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '-z'], env)
   return out.toString('latin1').split('\0').filter(Boolean)
 }
@@ -100,7 +102,7 @@ export const withScratch = <T>(store: Store, job: (index: string) => T): T => wi
 
 // The settings a store must have. Raise the number when they change: a store marked with another
 // gets them again, and the last word on a setting is the one that counts.
-const SETTINGS = '2'
+const SETTINGS = '3'
 
 function settings(store: Store): string {
   return [
@@ -113,6 +115,8 @@ function settings(store: Store): string {
     '\tuntrackedCache = false',
     // An index in two files whose hash was not written reads back as empty.
     '\tsplitIndex = false',
+    // Git's own default. A lower one makes text files binary.
+    '\tbigFileThreshold = 512m',
     `\thooksPath = ${JSON.stringify(noHooks(store.dir))}`,
     '[index]',
     '\tskipHash = false',
@@ -142,8 +146,9 @@ export function openStore(dir: string): Store {
   // hook, leave a program running or repack behind our back.
   fs.appendFileSync(path.join(store.git, 'config'), settings(store))
   fs.mkdirSync(path.join(store.git, 'info'), { recursive: true })
-  // Outranks the tree's own .gitattributes: the bytes on disk go in and come out as they are.
-  fs.writeFileSync(path.join(store.git, 'info', 'attributes'), '* -text -filter -ident -working-tree-encoding\n')
+  // Outranks the tree's own .gitattributes and the machine's: the bytes on disk go in and come out as
+  // they are, and git judges by its own look whether a file is text.
+  fs.writeFileSync(path.join(store.git, 'info', 'attributes'), '* -text -filter -ident -working-tree-encoding !diff\n')
   fs.writeFileSync(ready, SETTINGS)
   return store
 }

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { capture, scan } from './capture.ts'
 import type { Between, Left } from './capture.ts'
 import { runCell } from './cell.ts'
-import type { Outcome } from './cell.ts'
+import type { Outcome, Ran } from './cell.ts'
 import { openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import { readRecipe } from './recipe.ts'
@@ -46,6 +46,8 @@ export type RunRecord = {
   exclude: string[]
   twice: boolean
   cells: Cell[]
+  // Where the run stopped short and why; null: all four cells are here.
+  stopped: string | null
   dir: string
   ms: { build: number; run: number }
 }
@@ -136,6 +138,36 @@ function choose(found: Unit[], a: number[], b: number[]): { a: Unit[]; b: Unit[]
   return { a: inA, b: inB, held: found.filter((u) => !inA.includes(u) && !inB.includes(u)) }
 }
 
+// Two attempts are the same when they came to the same outcome and said the same.
+const verdictOf = (r: Ran): string => JSON.stringify([r.outcome, r.said?.verdict, r.said?.summary])
+const shown = (r: Ran, more: boolean): string => (more && typeof r.said?.summary === 'string' ? `${r.outcome} (${r.said.summary})` : r.outcome)
+
+// What the attempts at one cell come to, their output kept beside the run.
+function told(dir: string, name: string, tree: string, first: Ran, second: Ran | null): Cell {
+  const keep = (r: Ran, label: string): string | null => {
+    fs.writeFileSync(path.join(dir, `${label}.stdout`), r.stdout)
+    fs.writeFileSync(path.join(dir, `${label}.stderr`), r.stderr)
+    if (!r.said) return null
+    const file = path.join(dir, `${label}.trace.json`)
+    writeJson(file, r.said)
+    return file
+  }
+  const trace = keep(first, name)
+  if (second) keep(second, `${name}-2`)
+  const differs = second !== null && verdictOf(first) !== verdictOf(second)
+  const why = differs ? `${shown(first, first.outcome === second.outcome)}, then ${shown(second, first.outcome === second.outcome)}` : first.note
+  const notes = [why, ...new Set([...first.beside, ...(second?.beside ?? [])])].filter((n) => n !== null)
+  return {
+    name,
+    tree,
+    outcome: differs ? 'differs between runs' : first.outcome,
+    // Only a verdict that stood is quoted: anything else says why in its note.
+    summary: !differs && first.note === null && typeof first.said?.summary === 'string' ? first.said.summary : null,
+    note: notes.length ? notes.join('; ') : null,
+    trace,
+  }
+}
+
 export async function run(ask: RunAsk): Promise<RunRecord> {
   const d = desk(ask)
   const state = readState(d)
@@ -164,45 +196,37 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
     ['B', [...chosen.held, ...chosen.b]],
     ['both', [...chosen.held, ...chosen.a, ...chosen.b]],
   ]
-  for (const [name, list] of four) {
+  const cellsOfRun = path.join(d.dir, 'cells', id)
+  const cell = async (name: string, list: Unit[]): Promise<Cell> => {
     const none = { name, tree: null, summary: null, trace: null }
     const manifest = list.flatMap((u) => u.files).find((f) => MANIFESTS.test(f.path))
+    if (manifest) return { ...none, outcome: 'not available', note: `${manifest.path} changed, and no cell has other installed packages` }
     const started = Date.now()
-    const made = manifest ? null : build(d.store, state.pin.tree, [...list].sort((x, y) => x.id - y.id))
+    const made = build(d.store, state.pin.tree, list)
     ms.build += Date.now() - started
-    if (!made) cells.push({ ...none, outcome: 'not available', note: `${manifest?.path} changed, and no cell has other installed packages` })
-    else if ('cannot' in made) cells.push({ ...none, outcome: 'cannot be built', note: made.cannot })
-    else {
-      const ran = Date.now()
-      const cellsOfRun = path.join(d.dir, 'cells', id)
-      // Every attempt has a folder of its own, so nothing one leaves can reach another.
-      const attempt = (n: number): ReturnType<typeof runCell> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, ask.env ?? process.env)
-      const first = await attempt(1)
-      const second = ask.twice ? await attempt(2) : null
-      ms.run += Date.now() - ran
-      fs.writeFileSync(path.join(dir, `${name}.stdout`), first.stdout)
-      fs.writeFileSync(path.join(dir, `${name}.stderr`), first.stderr)
-      let file: string | null = null
-      if (first.said) {
-        file = path.join(dir, `${name}.trace.json`)
-        writeJson(file, first.said)
-      }
-      const differs = second !== null && second.outcome !== first.outcome
-      cells.push({
-        name,
-        tree: made.tree,
-        outcome: differs ? 'differs between runs' : first.outcome,
-        // Only a verdict that stood is quoted: anything else says why in its note.
-        summary: !differs && first.note === null && typeof first.said?.summary === 'string' ? first.said.summary : null,
-        note: differs ? `${first.outcome}, then ${second.outcome}` : first.note,
-        trace: file,
-      })
+    if ('cannot' in made) return { ...none, outcome: 'cannot be built', note: made.cannot }
+    const ran = Date.now()
+    // Every attempt has a folder of its own, so nothing one leaves can reach another.
+    const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, ask.env ?? process.env)
+    const first = await attempt(1)
+    const second = ask.twice ? await attempt(2) : null
+    ms.run += Date.now() - ran
+    return told(dir, name, made.tree, first, second)
+  }
+  // Trouble that is no outcome of a cell ends the run there. The cells before it stand.
+  let stopped: string | null = null
+  for (const [name, list] of four) {
+    try {
+      cells.push(await cell(name, list))
+    } catch (e) {
+      stopped = `at ${name}: ${(e as Error).message}`
+      break
     }
     ask.during?.(name)
   }
 
   try {
-    fs.rmdirSync(path.join(d.dir, 'cells', id))
+    fs.rmdirSync(cellsOfRun)
   } catch {
     // never made, or a folder a program still holds
   }
@@ -220,11 +244,13 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
     exclude: state.pin.exclude,
     twice: ask.twice === true,
     cells,
+    stopped,
     dir,
     ms,
   }
   writeJson(path.join(dir, 'run.json'), record)
   writeJson(stateFile(d), { ...readState(d), last: id } satisfies State)
+  if (stopped !== null) throw new Error(`the run stopped ${stopped}. The ${cells.length} cells before it are kept in ${dir}`)
   return record
 }
 

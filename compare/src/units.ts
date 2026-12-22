@@ -167,7 +167,7 @@ const pairOf = (from: string | null, to: string | null): string => `${from}..${t
 function rangesOf(store: Store, start: string, finish: string, limits: Limits): Map<string, Range[] | null> {
   const found = new Map<string, Range[] | null>()
   // Git calls a file over the threshold binary, unread.
-  const args = ['-c', `core.bigFileThreshold=${limits.split}`, 'diff-tree', '-r', '-p', '-U0', '--diff-filter=M', '--full-index', '--inter-hunk-context=0', '--diff-algorithm=myers', '--indent-heuristic', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', start, finish]
+  const args = ['-c', `core.bigFileThreshold=${limits.split}`, 'diff-tree', '-r', '-p', '-U0', '--diff-filter=M', '--full-index', '--inter-hunk-context=0', '--diff-algorithm=myers', '--indent-heuristic', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '-O/dev/null', start, finish]
   withFolder(store, (dir) => {
     const file = path.join(dir, 'diff')
     gitInto(store, args, file)

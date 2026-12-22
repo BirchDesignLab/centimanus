@@ -6,7 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { now, pin, run, show } from '../src/compare.ts'
 import type { Outcome, RunAsk } from '../src/compare.ts'
-import { PASS, picture, read, recipe, says, tmp, world, write } from './helpers.ts'
+import { PASS, picture, read, recipe, says, storeDir, tmp, world, write } from './helpers.ts'
 
 function two(): { root: string; data: string } {
   const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
@@ -239,4 +239,93 @@ test('ending a check that timed out never takes a taskkill from the current fold
   for (const pid of alive) process.kill(pid)
   assert.match(fs.readFileSync(pids, 'utf8'), /\d/, 'the check started one')
   assert.deepEqual(alive, [], 'nothing the check started is left')
+})
+
+test('under --twice two attempts are the same only with the same verdict and summary, and both outputs are kept', async () => {
+  const w = two()
+  const seen = path.join(tmp('compare-seen'), 'seen')
+  const counts = `import fs from 'node:fs'
+fs.appendFileSync(process.env.SEEN, 'x')
+const n = fs.readFileSync(process.env.SEEN, 'utf8').length
+process.stdout.write('attempt ' + n + '\\n' + JSON.stringify({ verdict: 'fail', summary: n > 2 ? 'settled' : 'reason ' + n }))
+process.exitCode = 1
+`
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(counts, { env: ['SEEN'] }), env: { ...process.env, SEEN: seen }, twice: true })
+  assert.deepEqual(
+    r.cells.map((c) => [c.outcome, c.summary, c.note]),
+    [
+      ['differs between runs', null, 'fail (reason 1), then fail (reason 2)'],
+      ['fail', 'settled', null],
+      ['fail', 'settled', null],
+      ['fail', 'settled', null],
+    ],
+  )
+  assert.match(fs.readFileSync(path.join(r.dir, 'neither.stdout'), 'utf8'), /^attempt 1\n/)
+  assert.match(fs.readFileSync(path.join(r.dir, 'neither-2.stdout'), 'utf8'), /^attempt 2\n/)
+  assert.equal(fs.existsSync(path.join(r.dir, 'neither-2.stderr')), true)
+})
+
+test('output over the limit is said to have been cut, beside a verdict that stood and one that was lost', async () => {
+  const w = two()
+  const fill = "process.stdout.write('x'.repeat(5 * 1024 * 1024) + '\\n')\n"
+  const stood = (await run({ ...w, a: [1], b: [2], recipe: recipe(`${fill}${says('pass', "{ summary: 'fine' }")}`) })).cells[0]
+  assert.deepEqual([stood?.outcome, stood?.summary], ['pass', 'fine'])
+  assert.match(stood?.note ?? '', /standard output was over 4 MB and only its end was kept/)
+  const lost = (await run({ ...w, a: [1], b: [2], recipe: recipe(says('fail', "{ more: 'x'.repeat(5 * 1024 * 1024) }")) })).cells[0]
+  assert.equal(lost?.outcome, 'crashed')
+  assert.match(lost?.note ?? '', /no verdict line.*over 4 MB and only its end was kept/)
+})
+
+// Only Windows keeps a folder that is some program's working folder.
+test('a cell folder that could not be removed is named in its row', { skip: process.platform !== 'win32' }, async () => {
+  const w = two()
+  const seen = path.join(tmp('compare-seen'), 'pid')
+  const stays = `import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+if (fs.readFileSync('a.txt', 'utf8') === 'a\\n' && fs.readFileSync('b.txt', 'utf8') === 'b\\n') {
+  const left = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 40000)'], { detached: true, stdio: 'ignore' })
+  left.unref()
+  fs.writeFileSync(process.env.SEEN, String(left.pid))
+}
+${PASS}`
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(stays, { env: ['SEEN'] }), env: { ...process.env, SEEN: seen } })
+  process.kill(Number(fs.readFileSync(seen, 'utf8')))
+  const folder = path.join(storeDir(w.data), 'cells', r.id, 'neither-1')
+  assert.equal(fs.existsSync(folder), true)
+  assert.deepEqual(
+    r.cells.map((c) => [c.outcome, c.note]),
+    [
+      ['pass', `its folder could not be removed: ${folder}`],
+      ['pass', null],
+      ['pass', null],
+      ['pass', null],
+    ],
+  )
+})
+
+test('a cell that cannot be checked out stops the run: the cells before it are kept, and show has them', async () => {
+  const w = two()
+  const cells = path.join(storeDir(w.data), 'cells')
+  const blocked = run({
+    ...w,
+    a: [1],
+    b: [2],
+    recipe: recipe(NEEDS_BOTH),
+    during: (cell) => {
+      if (cell === 'neither') for (const id of fs.readdirSync(cells)) fs.mkdirSync(path.join(cells, id, 'A-1'))
+    },
+  })
+  await assert.rejects(blocked, /the run stopped at A: .*EEXIST.*kept in/s)
+  const { record } = show(w)
+  assert.match(record.stopped ?? '', /^at A: .*EEXIST/)
+  assert.deepEqual(
+    record.cells.map((c) => [c.name, c.outcome, c.summary]),
+    [['neither', 'pass', 'not both']],
+  )
+  assert.deepEqual(fs.readdirSync(cells), [], 'no folder is left')
+})
+
+test('a recipe that would bring ignored files in is refused', () => {
+  const w = world()
+  assert.throws(() => pin({ ...w, recipe: recipe(PASS, { capture: { exclude: ['logs/', '!.env'] } }) }), /"!\.env".*only leaves files out/)
 })

@@ -14,13 +14,15 @@ import type { Env } from './where.ts'
 
 export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available'
 
-export type Ran = { outcome: Outcome; note: string | null; said: Record<string, unknown> | null; stdout: string; stderr: string }
+// `note` is why there is no verdict. `beside` is what else the developer should know of the attempt.
+export type Ran = { outcome: Outcome; note: string | null; beside: string[]; said: Record<string, unknown> | null; stdout: string; stderr: string }
 
-const MAX_OUTPUT = 4 * 1024 * 1024
+const MAX_OUTPUT_MB = 4
+const MAX_OUTPUT = MAX_OUTPUT_MB * 1024 * 1024
 // How long the pipes may stay open after the process ended: a program it left behind can hold them.
 const PIPE_GRACE_MS = 2000
 
-type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string }
+type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string; cut: string[] }
 
 // By its full path: a bare name is looked for in the current folder first.
 const TASKKILL = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
@@ -39,6 +41,7 @@ function command(argv: string[], cwd: string, env: Env, timeoutMs: number): Prom
     const [program, ...args] = argv as [string, ...string[]]
     const out: Buffer[] = []
     const err: Buffer[] = []
+    const cut = new Set<string>()
     let timedOut = false
     let done = false
     let grace: NodeJS.Timeout | undefined
@@ -48,15 +51,18 @@ function command(argv: string[], cwd: string, env: Env, timeoutMs: number): Prom
       done = true
       clearTimeout(timer)
       clearTimeout(grace)
-      resolve({ code, timedOut, error, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') })
+      resolve({ code, timedOut, error, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), cut: [...cut] })
     }
     // The end is what is kept: the verdict is the last line.
-    const take = (into: Buffer[]) => {
+    const take = (into: Buffer[], name: string) => {
       let size = 0
       return (d: Buffer): void => {
         into.push(d)
         size += d.length
-        while (into.length > 1 && size > MAX_OUTPUT) size -= (into.shift() as Buffer).length
+        while (into.length > 1 && size > MAX_OUTPUT) {
+          size -= (into.shift() as Buffer).length
+          cut.add(name)
+        }
       }
     }
     // "node" is the node compare runs on, whatever PATH the cell is left with.
@@ -68,8 +74,8 @@ function command(argv: string[], cwd: string, env: Env, timeoutMs: number): Prom
       finish(null, (e as Error).message)
       return
     }
-    child.stdout?.on('data', take(out))
-    child.stderr?.on('data', take(err))
+    child.stdout?.on('data', take(out, 'standard output'))
+    child.stderr?.on('data', take(err, 'standard error'))
     child.on('error', (e) => finish(null, e.message))
     child.on('exit', (code, signal) => {
       // It ended in time, whatever is still holding its pipes.
@@ -114,7 +120,7 @@ function saidBy(stdout: string): (Record<string, unknown> & { verdict: 'pass' | 
 
 function judged(checked: Exit): Ran {
   const said = saidBy(checked.stdout)
-  const ran = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, said, stdout: checked.stdout, stderr: checked.stderr })
+  const ran = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, beside: checked.cut.map((name) => `its ${name} was over ${MAX_OUTPUT_MB} MB and only its end was kept`), said, stdout: checked.stdout, stderr: checked.stderr })
   if (checked.timedOut) return ran('timed out', 'the check')
   if (checked.code === 0 && said?.verdict === 'pass') return ran('pass', null)
   if (checked.code === 1 && said?.verdict === 'fail') return ran('fail', null)
@@ -123,26 +129,39 @@ function judged(checked: Exit): Ran {
   return ran('crashed', `exit ${checked.code}${said ? ` with the verdict "${said.verdict}"` : ' and no verdict line'}${error ? `: ${error}` : ''}`)
 }
 
+async function attempt(folder: string, recipe: Recipe, given: Env): Promise<Ran> {
+  if (recipe.build) {
+    const built = await command(recipe.build, folder, given, recipe.timeoutMs)
+    const ran = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, beside: [], said: null, stdout: built.stdout, stderr: built.stderr })
+    if (built.timedOut) return ran('timed out', 'the build')
+    if (built.code === null) return ran('crashed', `the build: ${built.error}`)
+    if (built.code !== 0) return ran('does not build', lastLine(built.stderr))
+  }
+  return judged(await command(recipe.check, folder, given, recipe.timeoutMs))
+}
+
+// Whether the folder is gone. A program the check left behind can hold a file in it.
+function removed(folder: string): boolean {
+  try {
+    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function runCell(store: Store, tree: string, folder: string, recipe: Recipe, env: Env): Promise<Ran> {
-  checkout(store, tree, folder)
   const given: Env = {}
   for (const name of recipe.env) if (env[name] !== undefined) given[name] = env[name]
   // git run by a check stops here, and does not find a repository above the cells.
   given.GIT_CEILING_DIRECTORIES = path.dirname(folder)
+  let ran: Ran
   try {
-    if (recipe.build) {
-      const built = await command(recipe.build, folder, given, recipe.timeoutMs)
-      const ran = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, said: null, stdout: built.stdout, stderr: built.stderr })
-      if (built.timedOut) return ran('timed out', 'the build')
-      if (built.code === null) return ran('crashed', `the build: ${built.error}`)
-      if (built.code !== 0) return ran('does not build', lastLine(built.stderr))
-    }
-    return judged(await command(recipe.check, folder, given, recipe.timeoutMs))
-  } finally {
-    try {
-      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-    } catch {
-      // A program the check left behind holds a file. The folder stays, under the data folder.
-    }
+    checkout(store, tree, folder)
+    ran = await attempt(folder, recipe, given)
+  } catch (e) {
+    removed(folder)
+    throw e
   }
+  return removed(folder) ? ran : { ...ran, beside: [...ran.beside, `its folder could not be removed: ${folder}`] }
 }

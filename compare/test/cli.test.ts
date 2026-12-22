@@ -72,3 +72,16 @@ test('what is refused says why on standard error and exits 2', async () => {
   }
   assert.equal((await c('--help')).code, 0)
 })
+
+test('no control character of a file or a check reaches the screen', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+  const c = cli(w.root, tmp('compare-cli-data'))
+  await c('pin', '--root', w.root)
+  write(w.root, 'a.txt', '\x1b]0;title\x07\x1b[2Jplain\u009b1m\n')
+  write(w.root, 'b.txt', 'B\n')
+  const listed = await c('now', '--root', w.root)
+  assert.match(listed.out, /a\.txt:1 .*\]0;title\[2Jplain1m$/m)
+  const ran = await c('run', '--root', w.root, '--a', '1', '--b', '2', '--recipe', recipe(`process.stdout.write(JSON.stringify({ verdict: 'pass', summary: 'one\\n\\u001b[31mtwo' }))`))
+  assert.match(ran.out, /^neither .* one \[31mtwo$/m)
+  for (const { out } of [listed, ran]) assert.doesNotMatch(out, /(?!\n)\p{Cc}/u)
+})
