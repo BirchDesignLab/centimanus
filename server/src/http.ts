@@ -17,7 +17,7 @@ import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
-import type { HookEvent, TrailKind } from './types.ts'
+import type { HookEvent, TrailKind, Wire, WireAnswerInput } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 
@@ -40,6 +40,9 @@ export interface AppOptions {
   room?: Room
   // The Codex threads not yet read whole, from the loop that reads them. Absent: none.
   unread?: () => ReadonlySet<string>
+  // The wire on the page: read and answered through its own command as a child process. Absent: none
+  // is read and the page draws nothing of it.
+  wire?: Wire
 }
 
 export interface App {
@@ -59,6 +62,14 @@ const TRAIL_KEY: readonly TrailKind[] = ['you', 'turn', 'need']
 const TRAIL_FIRST = 8
 // Notices that a read changed an answer reach open pages at most this often.
 export const READ_NOTICE_MS = 250
+
+// The wire when none is given: not in use.
+const NO_WIRE: Wire = {
+  version: () => 0,
+  view: () => ({ known: true, used: false, at: 0, hands: [], claims: [], refusals: [], asks: [], answered: [], messages: [], more: { messages: 0, refusals: 0, asks: 0, answered: 0 } }),
+  tick: () => {},
+  answer: async () => ({ ok: false, error: 'this server reads no wire', key: false }),
+}
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -122,6 +133,7 @@ export function createApp(o: AppOptions): App {
   const cost = createCost(PRICES, reads)
   const engine = o.engine
   const room = o.room ?? createRoom({ run: engineRoom(), now })
+  const wire = o.wire ?? NO_WIRE
   const repo = repoLookup(now)
   const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id), engineTouch: engine ? (id) => engine.touch(id) : undefined, repo, unread: o.unread?.() })
 
@@ -250,7 +262,7 @@ export function createApp(o: AppOptions): App {
   async function api(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
     if (p === '/api/inbox' && req.method === 'GET') {
       o.desktop.refresh(now())
-      return json(res, 200, buildInbox(o.store.all(), context(), revision))
+      return json(res, 200, { ...buildInbox(o.store.all(), context(), revision), wire: wire.version() })
     }
     // What happened since the page was last in front. Only the page's own post moves "last looked".
     if (p === '/api/since') {
@@ -298,6 +310,25 @@ export function createApp(o: AppOptions): App {
       const spec = setSpec(body)
       if ('error' in spec) return json(res, 400, { error: spec.error })
       const done = await room.set(spec.spec)
+      return json(res, done.ok ? 200 : 422, done)
+    }
+    // The wire: who is on it, what each holds, what they say and what they ask. Answered at once from
+    // what is kept.
+    if (p === '/api/wire') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      return json(res, 200, wire.view())
+    }
+    // One open ask answered from the page.
+    if (p === '/api/wire/answer') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
+      const raw = await readBody(req, MAX_API_BYTES)
+      let body: unknown
+      try {
+        body = JSON.parse(raw ?? '')
+      } catch {
+        return json(res, 400, { error: 'unreadable json' })
+      }
+      const done = await wire.answer(body as WireAnswerInput)
       return json(res, done.ok ? 200 : 422, done)
     }
     if (p === '/api/health' && req.method === 'GET') {

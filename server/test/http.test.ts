@@ -13,7 +13,7 @@ import { createRoom, engineRoom, ROOM_CACHE_MS, ROOM_UNKNOWN_MS } from '../src/r
 import type { RoomRun, RoomRunner } from '../src/room.ts'
 import type { Reads } from '../src/reads.ts'
 import { Store } from '../src/store.ts'
-import type { Detail, Digest, Inbox, RunSummary, ServedRun } from '../src/types.ts'
+import type { Detail, Digest, Inbox, RunSummary, ServedRun, Wire, WireAnswer } from '../src/types.ts'
 
 const TOKEN = 'test-token-0123456789abcdefghij'
 let app: App
@@ -766,4 +766,67 @@ test('the real runner: one engine child, started without a shell, that answers "
   const run = await engineRoom(1)(['--json'])
   assert.equal(run.ok, false)
   assert.equal(run.ok === false && run.timedOut, true)
+})
+
+// ---------- the wire ----------
+// A made-up Wire stands where the reader would be: the routes only pass on what it says.
+const NOT_IN_USE: WireAnswer = { known: true, used: false, at: 1, hands: [], claims: [], refusals: [], asks: [], answered: [], messages: [], more: { messages: 0, refusals: 0, asks: 0, answered: 0 } }
+
+function madeWire(over: Partial<Wire> = {}): Wire {
+  return { version: () => 0, view: () => NOT_IN_USE, tick: () => {}, answer: async () => ({ ok: true }), ...over }
+}
+
+// The headers a browser sends with a post from the page itself.
+const OWN = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
+
+async function inWireApp(wire: Wire | undefined, fn: (c: { app: App; port: number; get: (p: string, headers?: Record<string, string>) => Promise<Reply>; answer: (body: unknown, headers?: Record<string, string>) => Promise<Reply>; request: typeof request }) => Promise<void>, o: { log?: (line: string) => void } = {}): Promise<void> {
+  const wireApp = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => clock, reads, wire, ...o })
+  await new Promise<void>((resolve) => wireApp.server.listen(0, '127.0.0.1', resolve))
+  const p = (wireApp.server.address() as AddressInfo).port
+  try {
+    await fn({
+      app: wireApp,
+      port: p,
+      get: (u, headers = {}) => request('GET', u, { port: p, headers }),
+      answer: (body, headers = OWN) => request('POST', '/api/wire/answer', { port: p, body: typeof body === 'string' ? body : JSON.stringify(body), headers }),
+      request: (m, u, opts = {}) => request(m, u, { ...opts, port: p }),
+    })
+  } finally {
+    await wireApp.close()
+  }
+}
+
+test('GET /api/wire answers from the Wire given, and /api/inbox carries its number', async () => {
+  const view: WireAnswer = { known: false, reason: 'made up' }
+  await inWireApp(madeWire({ view: () => view, version: () => 7 }), async (c) => {
+    const r = await c.get('/api/wire')
+    assert.deepEqual([r.status, JSON.parse(r.text)], [200, view])
+    assert.equal((JSON.parse((await c.get('/api/inbox')).text) as Inbox).wire, 7)
+    assert.equal((await c.request('POST', '/api/wire', { body: '{}', headers: OWN })).status, 405)
+  })
+})
+
+test('with no Wire given, the wire is not in use', async () => {
+  await inWireApp(undefined, async (c) => {
+    const r = JSON.parse((await c.get('/api/wire')).text) as WireAnswer
+    assert.ok(r.known && !r.used && r.hands.length === 0)
+    assert.equal((JSON.parse((await c.get('/api/inbox')).text) as Inbox).wire, 0)
+    const done = await c.answer({ key: 'k', ask: 1, text: 'yes' })
+    assert.deepEqual([done.status, (JSON.parse(done.text) as { ok: boolean; key: boolean }).key], [422, false])
+  })
+})
+
+test('POST /api/wire/answer gives the Wire the three fields: 200 when it is taken, 422 with its words when refused', async () => {
+  const given: unknown[] = []
+  let refusing = false
+  const wire = madeWire({ answer: async (body) => (given.push(body), refusing ? { ok: false, error: 'ask 4 is already answered', key: false } : { ok: true }) })
+  await inWireApp(wire, async (c) => {
+    const body = { key: 'k', ask: 4, text: 'keep it' }
+    const done = await c.answer(body)
+    assert.deepEqual([done.status, JSON.parse(done.text)], [200, { ok: true }])
+    assert.deepEqual(given, [body])
+    refusing = true
+    const not = await c.answer(body)
+    assert.deepEqual([not.status, JSON.parse(not.text)], [422, { ok: false, error: 'ask 4 is already answered', key: false }])
+  })
 })
