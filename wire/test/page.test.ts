@@ -184,7 +184,8 @@ async function pairIn(w: World, data: string, o: Parameters<typeof io>[1] & { ty
   return { code, out: out.join(''), err: err.join('') }
 }
 
-const keyIn = (out: string): string => /#\/pair\/([\w-]+)/.exec(out)?.[1] as string
+// The key on a line of its own, to paste.
+const keyIn = (out: string): string => /^  ([\w-]+)$/m.exec(out)?.[1] as string
 
 test('pair is refused without a terminal on both ends or in a Claude Code shell, and writes nothing', async () => {
   const w = world()
@@ -208,21 +209,24 @@ test('pair reads the same shell markers the installer does', () => {
   assert.equal(markers('page.ts'), markers('install.ts'))
 })
 
-test('pair prints a new key and the address that pairs with it; the file holds only its hash', async () => {
+test('pair prints a new key to paste and no address that holds it; the file holds only its hash', async () => {
   const w = world()
   const r = await pairIn(w, w.data, { env: { CENTIMANUS_PORT: '7799' } })
   assert.equal(r.code, 0, r.err)
   const key = keyIn(r.out)
   assert.equal(Buffer.from(key, 'base64url').length, 24)
-  assert.ok(r.out.includes(`http://127.0.0.1:7799/#/pair/${key}\n`), r.out)
-  assert.ok(r.out.includes(`  ${key}\n`), 'and the key alone, to paste')
+  assert.equal(r.out.split(key).length, 2, 'the key is said once')
+  assert.ok(r.out.includes(`\n  ${key}\n`), 'alone, to paste')
+  assert.match(r.out, /paste/)
+  assert.ok(r.out.includes('http://127.0.0.1:7799/#/wire'), r.out)
+  for (const address of r.out.match(/https?:\/\/\S+/g) ?? []) assert.ok(!address.includes(key) && !address.includes('pair/'), address)
   const file = path.join(w.data, 'page-key.json')
   const text = fs.readFileSync(file, 'utf8')
   assert.ok(!text.includes(key))
   assert.deepEqual(JSON.parse(text), { sha256: crypto.createHash('sha256').update(key).digest('hex'), made: T0 })
   assert.deepEqual(fs.readdirSync(w.data), ['page-key.json'], 'no records file, and no temp file left')
 
-  assert.match((await pairIn(w, w.data)).out, /http:\/\/127\.0\.0\.1:7717\/#\/pair\//)
+  assert.match((await pairIn(w, w.data)).out, /http:\/\/127\.0\.0\.1:7717\/#\/wire/)
   assert.notEqual((JSON.parse(fs.readFileSync(file, 'utf8')) as { sha256: string }).sha256, (JSON.parse(text) as { sha256: string }).sha256)
 })
 

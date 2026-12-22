@@ -402,7 +402,7 @@ test('the real thing: a claim, a refusal and an ask answered with a paired key',
   const paired = run(['pair', '--data', f.data], { cwd: f.data, home: f.data, now: Date.now, env: {}, pid: 1, input: typed, tty: { input: true, output: true }, out: (text) => void (said += text), err: () => {} })
   typed.end('pair\n')
   assert.equal(await paired, 0)
-  const key = /#\/pair\/([\w-]+)/.exec(said)?.[1] as string
+  const key = /^  ([\w-]+)$/m.exec(said)?.[1] as string
   assert.ok(key)
 
   const wire = createWire({ data: f.data, db: f.db })

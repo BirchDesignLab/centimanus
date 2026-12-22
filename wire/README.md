@@ -97,7 +97,7 @@ The inbox server starts the wire as a process to read it and to answer an ask. I
 
 **`state --page`** is `state` cut to what a page can hold, as one line of JSON: the hands that are here (no `human:` hand: each command makes one for 30 seconds, though its claims and messages show), every standing claim, and of the last 24 hours at most 100 messages, 50 refusals and 20 answered asks, with at most 50 open asks. `more` says how many of each were left out. Messages that still wait on somebody come first (not heard, left before hearing, or blocking with no done or refused; blocking ones before the rest), then the newest. Refusals are one line per hand, thing and holder, with a count, and the claim that caused it while that stands. An open ask older than a day whose asker is gone is the first left out. It takes no mail and marks no hand.
 
-**`pair`** makes a key that says a browser is yours. It prints the key once, and the address `http://127.0.0.1:<port>/#/pair/<key>` (the port is `CENTIMANUS_PORT`, else 7717), which pairs the browser that opens it. Only the key's hash is kept, in `<data>/page-key.json`:
+**`pair`** makes a key that says a browser is yours. It prints the key once, to paste into the page: the pairing field is on the wire's sheet, `http://127.0.0.1:<port>/#/wire` (the port is `CENTIMANUS_PORT`, else 7717), for as long as the browser is unpaired. Pasting is the only way to pair: no address holds the key, so it is not left in a browser's history. Only the key's hash is kept, in `<data>/page-key.json`:
 
 ```json
 { "sha256": "<hex>", "made": 1797940800000 }

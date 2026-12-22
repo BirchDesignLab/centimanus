@@ -187,9 +187,9 @@ function install(p: Parsed, io: Io, command: Install['command']): number | Promi
   return confirmed(options, io.input).then((yes) => (yes ? installer(options) : 2))
 }
 
-// A new key for the inbox page, with the address that pairs a browser in one click. The key is after
-// the `#`, which a browser does not send.
-// Nothing is written until the word has been typed, after it is said what that ends.
+// A new key for the inbox page, to paste into it. No address holds it: a browser keeps every address
+// it is given in its history. Nothing is written until the word has been typed, after it is said what
+// that ends.
 function paired(p: Parsed, io: Io): Promise<number> {
   const why = pairRefusal(io.tty, io.env)
   if (why) return refuse(why)
@@ -209,7 +209,7 @@ function paired(p: Parsed, io: Io): Promise<number> {
     }
     const n = Number(envVar('CENTIMANUS_PORT', io.env) ?? 7717)
     const port = Number.isInteger(n) && n > 0 && n < 65536 ? n : 7717
-    io.out(`A new key for the inbox page, shown once:\n\n  ${key}\n\nOpen this in the browser to pair it, or paste the key into the page:\nhttp://127.0.0.1:${port}/#/pair/${key}\n\nPairing again ends this key, in every browser that has it.\n`)
+    io.out(`A new key for the inbox page, shown once:\n\n  ${key}\n\nTo pair a browser, open http://127.0.0.1:${port}/#/wire and paste the key into the pairing field.\n\nPairing again ends this key, in every browser that has it.\n`)
     return 0
   })
 }

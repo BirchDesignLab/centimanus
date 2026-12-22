@@ -93,7 +93,12 @@ function Label({ name, figure }: { name: string; figure?: string | number }) {
 
 // ---------- an ask ----------
 
-function PairingForm({ ask }: { ask: number }) {
+// What a key was refused for is no longer so once another is pasted.
+function clearRefusals(): void {
+  for (const ask of boxes.keys()) setBox(ask, { error: null })
+}
+
+function PairingForm() {
   const [key, setKey] = useState('')
   return (
     <form
@@ -101,8 +106,7 @@ function PairingForm({ ask }: { ask: number }) {
       onSubmit={(e) => {
         e.preventDefault()
         pairWith(key)
-        // What the last key was refused for is no longer so.
-        setBox(ask, { error: null })
+        clearRefusals()
         setKey('')
       }}
     >
@@ -144,10 +148,18 @@ function Unpaired({ ask, box }: { ask: WireAsk; box: Box }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
+      <Pairing />
+    </>
+  )
+}
+
+function Pairing() {
+  return (
+    <>
       <p className="part__note">
         To answer here, run <code>npm run wire -- pair</code> in a terminal and paste the key.
       </p>
-      <PairingForm ask={ask.id} />
+      <PairingForm />
     </>
   )
 }
@@ -380,6 +392,7 @@ interface SheetProps {
 
 export function WireSheet({ answer, rows, now, serverNow, ask, onBack, onSent }: SheetProps) {
   const wire = wireIn(answer)
+  const paired = useSyncExternalStore(onPairing, isPaired, isPaired)
   // Opening at an ask brings it into view once, not again at every refetch.
   const shown = useRef<number | null>(null)
   useEffect(() => {
@@ -405,6 +418,13 @@ export function WireSheet({ answer, rows, now, serverNow, ask, onBack, onSent }:
         {wire && <p className="caps">{[stripWords(wire), old].filter(Boolean).join(' · ')}</p>}
         {quiet && <p className="part__note">{quiet}</p>}
       </header>
+
+      {!paired && (
+        <section className="part">
+          <Label name="Pairing" />
+          <Pairing />
+        </section>
+      )}
 
       {!answer && <p className="part__note">Reading.</p>}
       {answer && !answer.known && <p className="part__note">Not known: {answer.reason}</p>}

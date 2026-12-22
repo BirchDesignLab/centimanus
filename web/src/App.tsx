@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Detail, Digest, Group, Inbox, Row, WireAnswer } from '../../server/src/types.ts'
-import { act, getDetail, getInbox, getSince, getWire, pairWith, postLooked } from './api.ts'
+import { act, getDetail, getInbox, getSince, getWire, postLooked } from './api.ts'
 import type { Action } from './api.ts'
 import { gather } from './gather.ts'
 import { Room } from './Room.tsx'
@@ -8,7 +8,7 @@ import { Sheet } from './Sheet.tsx'
 import { Since } from './Since.tsx'
 import { ago } from './time.ts'
 import { AsksGroup, OnTheWire, WireSheet, WireStrip } from './Wire.tsx'
-import { countingAsks, freshAsks, pairKeyOf, routeOf, rowNote, rowOfHand, waiting, wireRoute } from './wireWords.ts'
+import { countingAsks, freshAsks, routeOf, rowNote, rowOfHand, waiting, wireRoute } from './wireWords.ts'
 import { GROUPS, place, stateOf, tally, tokenCount } from './words.ts'
 
 type Face = 'night' | 'day'
@@ -43,15 +43,8 @@ function keep(key: string, value: string): void {
 
 const cx = (...names: Array<string | false | null | undefined>): string => names.filter(Boolean).join(' ')
 
-// What the address opens. A pairing address is not a place: its key is kept and the address cleared.
-function fromHash(): string | null {
-  const key = pairKeyOf(location.hash)
-  if (key !== null) {
-    history.replaceState(null, '', location.pathname + location.search)
-    pairWith(key)
-  }
-  return routeOf(location.hash)
-}
+// What the address opens. It never carries a pairing key: that is pasted into the page.
+const fromHash = (): string | null => routeOf(location.hash)
 
 // The tab icon: three ruled lines, and a dot when something is unseen (warm for a stopped agent).
 function icon(dot: 'stop' | 'move' | null): string {

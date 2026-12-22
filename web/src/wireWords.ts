@@ -39,9 +39,6 @@ export function wireRoute(selected: string | null): { ask: number | null } | nul
   return m ? { ask: m[1] ? Number(m[1]) : null } : null
 }
 
-// The key in a pairing address. Null when the address is not one.
-export const pairKeyOf = (hash: string): string | null => /^#\/pair\/(.*)$/.exec(hash)?.[1] ?? null
-
 export const answerCommand = (ask: number): string => `npm run wire -- answer ${ask} "..."`
 
 // ---------- the join ----------

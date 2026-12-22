@@ -15,11 +15,11 @@ import {
   messageWords,
   messagesOf,
   orderMessages,
-  pairKeyOf,
   quietWords,
   replyWords,
   restWords,
   rowIdOf,
+  routeOf,
   rowNote,
   stripWords,
   unsettled,
@@ -296,14 +296,12 @@ test('rule 18: what was left out for room is said', () => {
   assert.deepEqual(leftOut({ messages: 12, refusals: 1, asks: 0, answered: 0 }), ['12 more messages', '1 more refusal'])
 })
 
-test('the address: the wire sheet, an ask on it, and a pairing key', () => {
+test('the address: the wire sheet and an ask on it, and no place for a pairing key', () => {
   assert.deepEqual(wireRoute('wire'), { ask: null })
   assert.deepEqual(wireRoute('wire/41'), { ask: 41 })
   assert.equal(wireRoute('checkout'), null)
   assert.equal(wireRoute(null), null)
-  assert.equal(pairKeyOf('#/pair/abc_DEF-1'), 'abc_DEF-1')
-  assert.equal(pairKeyOf('#/pair/'), '')
-  assert.equal(pairKeyOf('#/wire'), null)
+  assert.equal(routeOf('#/pair/abc_DEF-1'), null)
   assert.equal(answerCommand(412), 'npm run wire -- answer 412 "..."')
 })
 
