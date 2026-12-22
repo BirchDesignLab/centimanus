@@ -819,7 +819,7 @@ test('continue --args of a branch: refused when the script no longer asks for th
   w.quiet()
   const args = JSON.parse(fs.readFileSync(path.join(b.dir, 'args.json'), 'utf8')) as Record<string, unknown>
   const same = untouched(w)
-  await assert.rejects(continueCommand([b.id, '--args', file(JSON.stringify({ ...args, brief: `${args.brief}\nAnd a test.` }))]), /no longer asks for the call this run changes \("implementer"\).*the change no longer applies: branch again/)
+  await assert.rejects(continueCommand([b.id, '--args', file(JSON.stringify({ ...args, brief: `${args.brief}\nAnd a test.` }))]), /no longer asks for the call this run changes \("implementer"\): it comes to "implementer" in other words, so the change no longer applies: branch again/)
   same()
   assert.equal(await continueCommand([b.id, '--args', file(JSON.stringify(args))]), 0, why(w))
   assert.deepEqual([w.claude.calls.length, w.codex.calls.length], [2, 1])

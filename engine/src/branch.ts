@@ -205,7 +205,7 @@ export function changeLost(w: Walk, map: SeatMap, lines: Line[]): string | null 
   const stop = calls.findIndex((c) => c.key === w.at?.key)
   const lost = (stop < 0 ? calls : calls.slice(0, stop)).find((c) => map.calls?.[c.key] && !seen.has(c.key))
   if (!lost) return null
-  const comes = w.at ? `it comes to ${w.at.label === null ? 'a call with no label' : `"${w.at.label}"`} instead` : `it ${w.end.how === 'threw' ? 'throws' : 'ends'} before it`
+  const comes = w.at ? `it comes to ${w.at.label === null ? 'a call with no label' : `"${w.at.label}"`} ${w.at.label === lost.label ? 'in other words' : 'instead'}` : `it ${w.end.how === 'threw' ? 'throws' : 'ends'} before it`
   return `with these args the script no longer asks for the call this run changes ("${lost.label}"): ${comes}, so the change no longer applies: branch again, with these args`
 }
 
