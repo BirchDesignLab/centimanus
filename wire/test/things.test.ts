@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { clashes, covers, MAX_THING, thingOf } from '../src/things.ts'
+import { clashes, covers, MAX_THING, pathOf, thingOf } from '../src/things.ts'
 
 const CWD = 'C:\\Git\\Lab\\Web'
 
@@ -106,4 +106,11 @@ test('a folder covers what is under it, and two things clash when either covers 
   assert.equal(clashes('c:/git/lab', 'c:/git/lab/web/a.ts'), true)
   assert.equal(clashes('c:/git/lab/web', 'c:/git/lab/api'), false)
   assert.equal(clashes('gpu', 'port:9443'), false)
+})
+
+test('a drive root stays a full path for a folder to read against', () => {
+  for (const root of ['C:/', 'C:\\', '/c', '/mnt/c']) {
+    assert.deepEqual(pathOf(root, 'D:/work', 'win32'), { ok: true, path: 'C:/' }, root)
+    assert.deepEqual(thingOf('./x', 'C:/', 'win32'), { ok: true, thing: 'c:/x', show: 'C:/x' })
+  }
 })

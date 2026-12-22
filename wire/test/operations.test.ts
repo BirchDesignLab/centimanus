@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { test } from 'node:test'
 import { open } from '../../records/src/db.ts'
 import { handFile, LIVE_MS, touch } from '../src/hands.ts'
+import { append } from '../src/log.ts'
 import { answer, ask, claim, handleOf, hear, MAX_TEXT, release, render, renderAsks, renderClaims, say, state, who } from '../src/wire.ts'
 import type { Result, StateView } from '../src/wire.ts'
 import { A, B, C, T0, world, YOU } from './helpers.ts'
@@ -154,7 +155,7 @@ test('only the developer releases another hand\'s claim, and the hand is told', 
   assert.deepEqual(forced.did === 'released' && forced.released.map((c) => c.hand), [A])
   assert.match(render(forced), /on the developer's word: gpu \(claude:7a63\)/)
   assert.deepEqual(w.events().find((e) => e.t === 'release'), { t: 'release', hand: A, thing: 'gpu', by: 'developer' })
-  assert.match(texts(hear(w.call(A)))[0] ?? '', /developer released your claim on gpu/)
+  assert.match(texts(hear(w.call(A)))[0] ?? '', /developer released your claim on "gpu\"/)
   const all = release(w.call(YOU), { all: true, force: true })
   assert.equal(all.did === 'released' && all.released.length, 1)
   assert.deepEqual(claims(state(w.call(YOU))), [])
@@ -186,8 +187,8 @@ test('say reaches a handle, an id, every other hand, or a project', () => {
   assert.deepEqual(to(say(w.call(A), { to: 'project:lab', text: 'five' })), [C])
   const got = hear(w.call(B, 1000, { cwd: w.shop }))
   assert.deepEqual(texts(got), ['one', 'two', 'three', 'four'])
-  assert.match(render(got), /^New for you \(4\):\n- from another agent, not the developer \(claude:7a63\), 1 s ago:\n {4}one\n/)
-  assert.match(render(got), /- from another agent, not the developer \(claude:7a63\) \(to project:Shop\)/)
+  assert.match(render(got), /^New for you \(4\):\n- #\d+ from claude:7a63 \(another agent, not the developer\), 1 s ago:\n {4}one\n/)
+  assert.match(render(got), /- #\d+ from claude:7a63 \(another agent, not the developer\) \(to project:Shop\)/)
 })
 
 test('a handle taken from one Codex thread does not name a later one', () => {
@@ -236,9 +237,9 @@ test('a message is headed by whose voice it is', () => {
   say(w.call(A), { to: B, text: 'from a session' })
   say(w.call('other:cursor:12'), { to: B, text: 'from a client' })
   const words = render(hear(w.call(B)))
-  assert.match(words, /- from the developer's command line \(human:you\), .*\n {4}from the desk/)
-  assert.match(words, /- from another agent, not the developer \(claude:7a63\), .*\n {4}from a session/)
-  assert.match(words, /- from another agent, not the developer \(other:12\), .*\n {4}from a client/)
+  assert.match(words, /- #\d+ from human:you \(the developer's command line\), .*\n {4}from the desk/)
+  assert.match(words, /- #\d+ from claude:7a63 \(another agent, not the developer\), .*\n {4}from a session/)
+  assert.match(words, /- #\d+ from other:12 \(another agent, not the developer\), .*\n {4}from a client/)
 })
 
 test('one result carries about 12,000 characters of mail, and the rest waits', () => {
@@ -323,4 +324,13 @@ test('a records file that is busy or unreadable is a refusal, never a throw', ()
   }
   const s = state({ ...w.call(A), db: shut })
   assert.match(s.ok ? '' : s.refused, /could not be read/)
+})
+
+test('a row addressed to a name every object has leaves the wire working for everyone', () => {
+  const w = world()
+  claim(w.call(A), { what: 'gpu' })
+  assert.equal(append(w.db, { t: 'say', from: 'claude:x', to: ['constructor', '__proto__', 'toString'], said: 'x', text: 'x' }, T0).ok, true)
+  assert.equal(who(w.call(B)).did, 'who')
+  assert.equal(claim(w.call(B), { what: 'port:1' }).did, 'claimed')
+  assert.equal(hear(w.call(B), { again: true }).did, 'heard')
 })
