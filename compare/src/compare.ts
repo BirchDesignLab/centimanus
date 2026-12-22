@@ -58,10 +58,13 @@ const MANIFESTS = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|
 
 function desk(w: Where): Desk {
   const root = realPath(w.root)
-  if (!gitFolders(root)) throw new Refused(`${w.root} is not the top of a git worktree (it has no .git)`)
+  const folders = gitFolders(root)
+  if (!folders) throw new Refused(`${w.root} is not the top of a git worktree (it has no .git)`)
   const data = realPath(w.data)
-  if (inside(root, data)) {
-    throw new Refused(`the data folder ${data} is inside the worktree ${root}: compare would write where it must only read. Set CENTIMANUS_DATA to a folder outside it`)
+  // A linked worktree's git folders are outside it, in the repository it was made from.
+  const within = [root, realPath(folders.own), realPath(folders.common)].find((folder) => inside(folder, data))
+  if (within !== undefined) {
+    throw new Refused(`the data folder ${data} is inside ${within === root ? 'the worktree' : 'the git folder'} ${within}: compare would write where it must only read. Set CENTIMANUS_DATA to a folder outside it`)
   }
   const dir = path.join(data, 'compare', worktreeKey(root))
   return { root, dir, store: openStore(dir) }

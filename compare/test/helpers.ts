@@ -52,6 +52,27 @@ export function world(files: Record<string, string | Buffer> = { 'a.txt': 'one\n
   return { root, data }
 }
 
+/** The folder compare keeps for the one worktree this data folder has seen. */
+export function storeDir(data: string): string {
+  const [key, ...more] = fs.readdirSync(path.join(data, 'compare'))
+  assert.ok(key !== undefined && !more.length)
+  return path.join(data, 'compare', key)
+}
+
+/** Runs a job with this text as git's global configuration. The developer's own is never touched. */
+export async function withGlobal<T>(config: string, job: () => T | Promise<T>): Promise<T> {
+  const file = path.join(tmp('compare-config'), 'config')
+  fs.writeFileSync(file, config)
+  const before = process.env.GIT_CONFIG_GLOBAL
+  process.env.GIT_CONFIG_GLOBAL = file
+  try {
+    return await job()
+  } finally {
+    if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL
+    else process.env.GIT_CONFIG_GLOBAL = before
+  }
+}
+
 /** A check script in a folder of its own, and a recipe that runs it. */
 export function recipe(script: string, over: Record<string, unknown> = {}): string {
   const dir = tmp('compare-recipe')

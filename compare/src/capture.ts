@@ -8,7 +8,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { git, gitLine, Refused, trackedPaths, withScratch } from './git.ts'
+import { git, gitLine, gitSaid, Refused, trackedPaths, withScratch } from './git.ts'
 import type { Store } from './git.ts'
 import { gitFolders } from './where.ts'
 
@@ -99,13 +99,15 @@ export function oneSpelling(files: string[]): void {
 // Everything that goes into the next tree, and what is left out.
 function listing(store: Store, root: string, exclude: string[]): { files: string[]; left: Left[] } {
   const left = new Map<string, string>()
-  const untracked = withScratch(store, (empty) => {
+  const said = withScratch(store, (empty) => {
     // Against an empty index every file the ignore rules let through is "others".
     const args = ['ls-files', '-z', '-o', '--exclude-standard', ...exclude.map((p) => `--exclude=${p}`)]
-    return nulList(git(store, args, { workTree: root, index: empty }))
+    return gitSaid(store, args, { workTree: root, index: empty })
   })
+  // Git goes on past a folder it may not list, and only warns.
+  for (const m of said.err.toString('latin1').matchAll(/^warning: could not open directory '(.*?)\/?': /gm)) left.set(textOf(m[1] as string), 'its files cannot be listed')
   const names: string[] = []
-  for (const name of untracked) {
+  for (const name of nulList(said.out)) {
     if (name.endsWith('/')) left.set(textOf(name.slice(0, -1)), 'a repository of its own')
     else names.push(name)
   }
@@ -118,7 +120,7 @@ function listing(store: Store, root: string, exclude: string[]): { files: string
     if (file !== null) files.add(file)
   }
   oneSpelling([...files])
-  return { files: [...files], left: [...left].map(([p, why]) => ({ path: p, why })).sort((a, b) => a.path.localeCompare(b.path)) }
+  return { files: [...files], left: [...left].map(([p, why]) => ({ path: p, why })) }
 }
 
 // The repository's own exclude file is part of its ignore rules, and the store cannot see it.
@@ -131,6 +133,17 @@ function followExcludes(store: Store, root: string): void {
     // none
   }
   fs.writeFileSync(path.join(store.git, 'info', 'exclude'), body)
+}
+
+// Is there a file anywhere under this folder, its own .git aside?
+function holdsFiles(folder: string, top = true): boolean {
+  let entries: fs.Dirent[] = []
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true })
+  } catch {
+    // not to be listed, and named as such already
+  }
+  return entries.some((e) => !(top && e.name === '.git') && (e.isFile() || (e.isDirectory() && holdsFiles(path.join(folder, e.name), false))))
 }
 
 // Git writes each new content as a file of its own, which on Windows costs several milliseconds a
@@ -161,9 +174,15 @@ export function scan(store: Store, root: string, exclude: string[]): Scan {
     // Plumbing, so the ignore rules are not asked again and each name is taken as it is given.
     if (files.length) git(store, [...asOnePack(store), 'update-index', '--add', '--remove', '-z', '--stdin'], { ...ask, input: nul(files) })
     const wanted = new Set(files)
-    const stale = nulList(git(store, ['ls-files', '-z'], ask)).find((name) => !wanted.has(name))
+    const held = new Set(nulList(git(store, ['ls-files', '-z'], ask)))
+    const stale = [...held].find((name) => !wanted.has(name))
     if (stale !== undefined) throw new Refused(`the store spells ${textOf(stale)} other than the folder does, so nothing was captured`)
-    return { tree: gitLine(store, ['write-tree'], ask), left }
+    // Git passes over a name it will not take, such as `nul`, and says so only as a warning.
+    for (const name of files) if (!held.has(name) && lookAt(path.join(root, textOf(name))) === 'file') left.push({ path: textOf(name), why: 'git will not take this name' })
+    if (!held.size && holdsFiles(root)) {
+      throw new Refused(`${root} holds files, but none of them would be in the capture${left.length ? ` (${left.map((l) => `${l.path}: ${l.why}`).join(', ')})` : ': its ignore rules leave out every one'}`)
+    }
+    return { tree: gitLine(store, ['write-tree'], ask), left: left.sort((a, b) => (a.path < b.path ? -1 : 1)) }
   })
 }
 

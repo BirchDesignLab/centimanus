@@ -2,13 +2,14 @@
 // made up and lives in a temp folder.
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { oneSpelling } from '../src/capture.ts'
 import { now, pin, run, show } from '../src/compare.ts'
 import { gitStarts } from '../src/git.ts'
-import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, tmp, world, write } from './helpers.ts'
+import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, storeDir, tmp, withGlobal, world, write } from './helpers.ts'
 
 test('rule 1: pin, now, run and show leave every byte, the index, the refs and status as they were', async () => {
   const w = world({ 'a.txt': 'one\ntwo\n', 'b.txt': 'three\n', '.gitignore': 'out/\n' })
@@ -281,8 +282,7 @@ test('a capture starts as many git processes for 150 new files as for one, and w
     const w = world(Object.fromEntries(Array.from({ length: count }, (_, i) => [`f${i}.txt`, `file ${i}\n`])))
     const before = gitStarts()
     pin(w)
-    const [key] = fs.readdirSync(path.join(w.data, 'compare'))
-    const objects = path.join(w.data, 'compare', key as string, 'store.git', 'objects')
+    const objects = path.join(storeDir(w.data), 'store.git', 'objects')
     const loose = fs.readdirSync(objects).filter((d) => /^[0-9a-f]{2}$/.test(d)).flatMap((d) => fs.readdirSync(path.join(objects, d)))
     return { starts: gitStarts() - before, loose: loose.length }
   }
@@ -290,4 +290,87 @@ test('a capture starts as many git processes for 150 new files as for one, and w
   const many = cost(150)
   assert.equal(many.starts, one.starts)
   assert.ok(many.loose <= 3, `${many.loose} loose objects`)
+})
+
+test('a data folder inside the git folder of a linked worktree, its own or the shared one, is refused', () => {
+  const w = world()
+  const linked = path.join(tmp('compare-linked'), 'wt')
+  git(w.root, 'worktree', 'add', '-q', linked)
+  const shared = path.join(w.root, '.git')
+  const alias = path.join(tmp('compare-alias'), 'to-git')
+  fs.symlinkSync(shared, alias, 'junction')
+  const before = picture(shared)
+  for (const data of [path.join(shared, 'cmp'), path.join(shared, 'worktrees', 'wt', 'cmp'), path.join(alias, 'cmp')]) {
+    assert.throws(() => pin({ root: linked, data }), /CENTIMANUS_DATA/, data)
+  }
+  assert.deepEqual(picture(shared), before)
+})
+
+// Windows takes these names only when asked in its long form.
+const long = (file: string): string => (process.platform === 'win32' ? `\\\\?\\${file}` : file)
+
+test('a file git will not take is left out and named', () => {
+  const w = world()
+  const odd = process.platform === 'win32' ? ['.git.', 'aux.ts', 'nul'] : ['.git.']
+  try {
+    for (const name of odd) fs.writeFileSync(long(path.join(w.root, name)), 'odd\n')
+    const p = pin(w)
+    assert.deepEqual(p.left, odd.map((name) => ({ path: name, why: 'git will not take this name' })))
+    write(w.root, 'a.txt', 'two\n')
+    const n = now(w)
+    assert.equal(n.units.length, 1)
+    assert.deepEqual(n.left, p.left)
+  } finally {
+    for (const name of odd) fs.rmSync(long(path.join(w.root, name)), { force: true })
+  }
+})
+
+test('a folder that cannot be listed is left out and named', { skip: process.getuid?.() === 0 }, () => {
+  const w = world()
+  write(w.root, 'sub/priv/x.txt', 'x\n')
+  const folder = path.join(w.root, 'sub', 'priv')
+  const tool = (name: string, ...args: string[]): string => execFileSync(path.join(process.env.SystemRoot ?? '', 'System32', name), args, { encoding: 'utf8' }).trim()
+  const windows = process.platform === 'win32'
+  const me = windows ? tool('whoami.exe') : ''
+  if (windows) tool('icacls.exe', folder, '/deny', `${me}:(RD)`)
+  else fs.chmodSync(folder, 0)
+  try {
+    assert.deepEqual(pin(w).left, [{ path: 'sub/priv', why: 'its files cannot be listed' }])
+  } finally {
+    if (windows) tool('icacls.exe', folder, '/remove:d', me)
+    else fs.chmodSync(folder, 0o755)
+  }
+})
+
+test('a capture of nothing is refused where there are files, and taken where there are none', () => {
+  const w = world({})
+  write(w.root, '.git/info/exclude', '*\n')
+  pin(w)
+  write(w.root, 'deep/a.txt', 'ignored\n')
+  assert.throws(() => now(w), /holds files, but none of them/)
+})
+
+const INDEX_CONFIG = '[core]\n\tsplitIndex = true\n[splitIndex]\n\tsharedIndexExpire = now\n[index]\n\tskipHash = true\n'
+
+test('a split index and unhashed indexes in the global configuration change no capture', async () => {
+  const w = world({ 'a.txt': 'one\n', 'b.txt': 'b\n' })
+  const plain = pin({ ...w, data: tmp('compare-data') }).start.tree
+  await withGlobal(INDEX_CONFIG, () => {
+    assert.equal(pin(w).start.tree, plain)
+    write(w.root, 'a.txt', 'two\n')
+    assert.equal(now(w).units.length, 1)
+  })
+})
+
+test('a store made before a setting was pinned gets it', async () => {
+  const w = world({ 'a.txt': 'one\n', 'b.txt': 'b\n' })
+  const { tree } = pin(w).start
+  const store = path.join(storeDir(w.data), 'store.git')
+  const config = path.join(store, 'config')
+  fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace(/^\t(splitIndex|skipHash) = .*\n/gm, ''))
+  fs.writeFileSync(path.join(store, 'compare-ready'), '')
+  await withGlobal(INDEX_CONFIG, () => assert.equal(pin(w).start.tree, tree))
+  const size = fs.statSync(config).size
+  pin(w)
+  assert.equal(fs.statSync(config).size, size, 'written once')
 })
