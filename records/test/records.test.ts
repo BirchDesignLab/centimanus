@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { BUSY_MS, SCHEMA_VERSION, mustBeWal, open } from '../src/db.ts'
-import { MAX_BODY_BYTES, add, drop, get, getById, history, list, projects, put, search } from '../src/records.ts'
+import { MAX_BODY_BYTES, add, drop, get, getById, history, list, projects, put, search, transaction } from '../src/records.ts'
 import type { Written } from '../src/records.ts'
 import { clock, fresh, tmp } from './helpers.ts'
 import path from 'node:path'
@@ -359,4 +359,35 @@ test('search stays in step with versions: old ones only with all, dropped ones n
   assert.deepEqual(search(db, { words: 'beta' }).map((f) => f.id), [2])
   drop(db, { project: P, kind: 'plan', name: 'engine', over: [2], now: now() })
   assert.deepEqual(search(db, { words: 'beta' }), [])
+})
+
+test('several adds inside one transaction land together or not at all, and no other writer gets between them', () => {
+  const { db, file } = fresh()
+  const other = open(file)
+  const now = clock()
+  const line = (body: string, wait?: number) => ({ project: P, kind: 'ledger', name: 'l', body, now: now(), ...(wait === undefined ? {} : { wait }) })
+  const kept = (): string[] => {
+    const got = get(db, { project: P, kind: 'ledger', name: 'l' })
+    return got?.form === 'list' ? got.entries.map((e) => e.body) : []
+  }
+
+  const both = transaction(db, BUSY_MS, () => {
+    add(db, line('one'))
+    assert.throws(() => add(other, line('between', 30)), /locked|busy/i)
+    return add(db, line('two'))
+  })
+  assert.equal(both.ok, true)
+  assert.deepEqual(kept(), ['one', 'two'])
+
+  assert.throws(
+    () =>
+      transaction(db, BUSY_MS, () => {
+        add(db, line('three'))
+        throw new Error('stop')
+      }),
+    /stop/,
+  )
+  assert.deepEqual(kept(), ['one', 'two'])
+  assert.equal(add(other, line('after')).ok, true, 'the lock is let go')
+  other.close()
 })

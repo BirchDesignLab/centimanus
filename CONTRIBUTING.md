@@ -15,7 +15,7 @@ Use Node 24 and `npm ci` from the root. Read the [architecture](docs/architectur
 
 CI runs on Windows with Node 24, one job per check, side by side. The job named `Gate (Windows, Node 24)` waits for them all and is the check the ruleset requires; do not rename it.
 
-- Typecheck: `npm run typecheck`, server, engine, records, conductor and interface. Errors are annotated on their lines.
+- Typecheck: `npm run typecheck`, server, engine, records, conductor, wire and interface. Errors are annotated on their lines.
 - Tests: `npm test`, with a report in the job summary (counts, the slowest ten, each failure with its place).
 - Tests on a short-named TEMP: `npm run test:short-temp`, the suite again with TEMP on an 8.3 name, as the runner has it.
 - Build: `npm run build`, the interface into `web/dist`.
@@ -29,7 +29,7 @@ CI uses `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` a
 
 ## Sensitive paths
 
-`scripts/ci/sensitive.json` lists the areas where review goes deep and every fix is proved by a test that failed first (money, where runs write, the hook address, a run's record, hangs, flakes and the records store). Each area has `files` and `proofs`. The house rules check three things: a new file under a watched path is placed in an area or in `notSensitive`; no glob in the file matches nothing; and a pull request that changes a file of an area also changes one of that area's proof tests. If a change needs no proof test, say so in the pull request body, one line per area: `No proof test for S2: <reason>`. Editing the body reruns the check.
+`scripts/ci/sensitive.json` lists the areas where review goes deep and every fix is proved by a test that failed first (money, where runs write, the hook address, a run's record, hangs, flakes, the records store and the wire). Each area has `files` and `proofs`. The house rules check three things: a new file under a watched path is placed in an area or in `notSensitive`; no glob in the file matches nothing; and a pull request that changes a file of an area also changes one of that area's proof tests. If a change needs no proof test, say so in the pull request body, one line per area: `No proof test for S2: <reason>`. Editing the body reruns the check.
 
 ## Rules that hold everywhere
 

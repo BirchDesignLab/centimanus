@@ -14,7 +14,7 @@ From the root on Node 24, run a focused set without a vendor login.
 node --test engine/test/continue.test.ts server/test/reduce.test.ts records/test/records.test.ts
 ```
 
-## Six areas with mandatory review evidence
+## Seven areas with mandatory review evidence
 
 The [sensitive path map](../scripts/ci/sensitive.json) is authoritative. Each row below links to one place to look for a regression test.
 
@@ -26,6 +26,7 @@ The [sensitive path map](../scripts/ci/sensitive.json) is authoritative. Each ro
 | S4 · Run history | A partial write obscures the next journal record | [Journal](../engine/test/journal.test.ts) |
 | S5 · Hangs and flaky checks | A failed process holds the checkout or a CI job never returns | [Checkout](../engine/test/checkout.test.ts) and [CI](../scripts/ci/check.test.mjs) |
 | S6 · Records | Concurrent writes silently lose one author's version | [Writers](../records/test/writers.test.ts) |
+| S7 · Wire | Two sessions are both told they hold one thing | [Claim](../wire/test/claim.test.ts) |
 
 The [rules check](../scripts/ci/rules.mjs) requires coverage for newly watched files and rejects stale patterns. A change in an area needs a proof test in that area or a specific explanation in the PR body. See [contributing](../CONTRIBUTING.md#sensitive-paths).
 
@@ -41,7 +42,7 @@ The [reducer](../server/src/reduce.ts) maps events to state. A test that exercis
 
 The [Windows workflow](../.github/workflows/ci.yml) runs jobs in parallel. `npm run ci` runs typechecking, the full suite, another pass with a short Windows temp path, the web build and house rules in sequence. Mutants run when the reducer changes. The first local failure stops the sequence. Look in `ci-results/` for the relevant log.
 
-The server, engine, records and conductor use Node's built-in modules and erasable TypeScript. The browser build has its own [package manifest](../web/package.json). Test counts and timings change with the revision. Consult [the run for your commit](https://github.com/BirchDesignLab/centimanus/actions) for the measured result.
+The server, engine, records, conductor and wire use Node's built-in modules and erasable TypeScript. The browser build has its own [package manifest](../web/package.json). Test counts and timings change with the revision. Consult [the run for your commit](https://github.com/BirchDesignLab/centimanus/actions) for the measured result.
 
 ## What the demo cannot tell you
 
