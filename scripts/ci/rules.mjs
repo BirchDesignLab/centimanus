@@ -5,7 +5,7 @@
 //      text file. Fixtures (captured data) and the lockfile are not prose and are left out.
 //   2. No dependencies in server/ or engine/: they take none. The root package.json is the
 //      server's own, so it takes none either. `web/` is a separate package and may.
-//   3. A relative import in server/src, engine/src, records/src and conductor/src (and their tests) ends in `.ts`: Node runs
+//   3. A relative import in server/src, engine/src, records/src, conductor/src and wire/src (and their tests) ends in `.ts`: Node runs
 //      the TypeScript directly and does not guess an extension.
 //   4. The sensitive paths (scripts/ci/sensitive.json): a new file under a watched path is placed
 //      in an area or in notSensitive; no glob in the file is stale; a change to an area's files
@@ -27,7 +27,7 @@ import { annotate, cell, root, writeSummary } from './lib.mjs'
 const EM_DASH = String.fromCodePoint(0x2014)
 const BINARY = /\.(woff2?|ttf|png|jpe?g|gif|ico|db|zip|gz|pdf)$/i
 const NOT_PROSE = (file) => /(^|\/)fixtures\//.test(file) || file === 'package-lock.json' || BINARY.test(file)
-const IMPORT_DIRS = ['server/src', 'engine/src', 'server/test', 'engine/test', 'records/src', 'records/test', 'conductor/src', 'conductor/test']
+export const IMPORT_DIRS = ['server/src', 'engine/src', 'server/test', 'engine/test', 'records/src', 'records/test', 'conductor/src', 'conductor/test', 'wire/src', 'wire/test']
 
 function git(args, { allowFail = false } = {}) {
   const r = spawnSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })

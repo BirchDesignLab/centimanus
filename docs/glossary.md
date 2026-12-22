@@ -46,3 +46,11 @@
 | Ruling | A recorded human decision that can satisfy a `ruled:` dependency. |
 | Probe | A script that captures vendor behavior to check an assumption. |
 | Mutant | A deliberate change to a reducer rule that a test should detect. |
+
+## Between sessions
+
+| Term | Meaning |
+| --- | --- |
+| The wire | The [local bus](../wire/README.md) sessions of both vendors join to see each other, claim shared things and pass messages. |
+| Hand | One session of either vendor on the wire, its subagents included. A person at the command line is one too. |
+| Claim | A hand's word that a folder, a file or a shared thing is in its use. Another hand that claims it is told it is held. It stops nothing. |

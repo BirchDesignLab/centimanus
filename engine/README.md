@@ -177,6 +177,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 
 - **The cap bounds reserved seat attempts.** A cap met inside `parallel` starts nothing past it, and a call waiting for a slot is not reserved. Proved by `runtime.test.ts`, `guarded.test.ts` and `continue.test.ts` (a call answered from a journal does not count against the cap).
 - **A seat attempt is written down before it starts.** A call whose reservation cannot be written is not started. Proved by `runtime.test.ts` and `lifecycle.test.ts`.
+- **Each call's tree is on record.** Each reservation of a checked run says where HEAD stood and how many paths were changed as that attempt began. A read that fails or takes too long is `tree: null` and ends nothing. Proved by `runtime.test.ts`, `seatcommit.test.ts` and `continue.test.ts`.
 - **A known reading above its limit blocks a seat call.** The default is 90 percent of either window, and it is a setting. Proved by `budget.test.ts`, `room.test.ts` and `guarded.test.ts`.
 - **A refusal names the knob that changes it.** It says the window, the limit, where the limit came from (default, `limits.json` or the run's seat map) and the command that changes it. A refusal a per-call reserve causes does the same for the reserve, with the largest figure that lets the call past. Proved by `budget.test.ts` and `room.test.ts`.
 - **Launch checks precede the optional paid ping.** The tree must be clean, on the branch and HEAD the args name, with each seat's program found and Codex and Claude with room, or `--wait` and a reset within the longest hold. A continued run takes the tree as the run before left it. Proved by `preflight.test.ts` and `continue.test.ts`.
@@ -218,6 +219,8 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
 ```
 
 Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. A run that is continued names the one it follows in `run_start`.
+
+In a checked run, every `agent_reserved` carries `tree`: `{ head, changed }`, HEAD's sha and the count of changed or untracked paths in the run's working folder, read just before the reservation with `git --no-optional-locks`. It is `null` when git cannot say within three seconds, which is said once per run and stops nothing. A later attempt of the same call carries its own, since an attempt made after a hold may find another tree. A call answered from a journal (`agent_replayed`) carries none. Nothing reads it yet.
 
 Under the data folder the engine keeps what the inbox and other runs share. The folder is `CENTIMANUS_DATA` when that is set, else `data/` in the main checkout. A linked worktree (how lanes run) finds its main checkout by reading its `.git` file and the `commondir` it points to, with no process started, so every worktree of a repo shares one folder. If that cannot be read, the checkout's own `data/` is used. `room` prints which folder it is using and why on one line. The server and the records package follow the same rule.
 

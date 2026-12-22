@@ -8,7 +8,7 @@ import { resultsOf } from '../src/continue.ts'
 import { ROOT } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { BUILD_LABEL, MESSAGE_FILE, READER_LABEL, commitForSeat, commitModeOf, engineCommits, headOf, readOnlyBrief, readOnlyCall, webBrief, webCall } from '../src/seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, READER_LABEL, commitForSeat, commitModeOf, engineCommits, headOf, readOnlyBrief, readOnlyCall, treeAt, webBrief, webCall } from '../src/seatcommit.ts'
 import { readerRefusal } from '../src/seats/types.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Seat, SeatRequest, SeatResult } from '../src/seats/types.ts'
@@ -112,6 +112,29 @@ test('a commit git refuses is said and not thrown', () => {
   const got = commitForSeat(wt, { before: headOf(wt), label: 'implementer', messageFile: msg })
   assert.equal(got.committed, false)
   assert.match(got.committed ? '' : got.why, /git commit failed/)
+})
+
+test('the tree is HEAD and the count of changed or untracked paths, without ignored files; a folder git cannot read is null', () => {
+  const { wt } = worktree()
+  const head = headOf(wt) as string
+  assert.deepEqual(treeAt(wt), { head, changed: 0 })
+  fs.writeFileSync(path.join(wt, '.gitignore'), 'sandbox/\nmore/\n')
+  fs.mkdirSync(path.join(wt, 'sub'))
+  fs.writeFileSync(path.join(wt, 'sub', 'a.txt'), 'a\n')
+  fs.writeFileSync(path.join(wt, 'sandbox', 'ignored.txt'), 'x\n')
+  sh(wt, 'config', 'status.showUntrackedFiles', 'no')
+  assert.deepEqual(treeAt(wt), { head, changed: 2 }, 'a setting that hides untracked files does not hide them here')
+  assert.equal(treeAt(tmp('engine-nogit-')), null)
+})
+
+test('a git that takes too long is given up on at the bound, and the tree is null', () => {
+  const { main } = worktree()
+  // git status asks this hook what changed, and waits for it.
+  fs.writeFileSync(path.join(main, '.git', 'slow.sh'), '#!/bin/sh\nsleep 6\n', { mode: 0o755 })
+  sh(main, 'config', 'core.fsmonitor', '.git/slow.sh')
+  const t0 = Date.now()
+  assert.equal(treeAt(main, 1000), null)
+  assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`)
 })
 
 // ---------- in a run ----------

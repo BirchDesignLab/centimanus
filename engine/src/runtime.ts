@@ -18,7 +18,7 @@ import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
-import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, webCall, worktreeNote } from './seatcommit.ts'
+import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { beatLine } from './seats/heartbeat.ts'
 import type { Beat } from './seats/heartbeat.ts'
@@ -214,6 +214,7 @@ type State = {
   finish: Finish // what a brief's calls came to in the tree; empty for every other run
   meter: Meter // each vendor's readings of its windows and its calls, for each call's points and the run's totals (#91)
   signals: Writer | null // the run's feedback signals (signals.ts): a checked run's only
+  treeUnread: boolean // a call's tree could not be read, and that has been said
 }
 
 // A call or a child workflow is over as far as the run's count goes.
@@ -359,7 +360,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals,
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -862,8 +863,18 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
       let res: SeatResult
       for (let attempt = 1; ; attempt++) {
+        // Each reservation of a checked run says where the tree stood as that attempt began
+        // (seatcommit.ts, treeAt): an attempt made after a hold may find another tree than the first
+        // did. A read that fails is null and holds nothing up.
+        const tree = o.guard ? treeAt(o.cwd) : undefined
+        if (tree === null && !st.treeUnread) {
+          st.treeUnread = true
+          const m = `the tree could not be read before "${label}": its journal line has tree: null, as will any other call's that cannot be read. This is said once`
+          if (!write('log', { trail: here, message: m })) return hang()
+          o.say(`${pad}  ${m}`)
+        }
         // A paid call is written down before it is started; one that cannot be is not started.
-        if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir, ...(web ? { web: true } : {}) })) return hang()
+        if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir, ...(web ? { web: true } : {}), ...(tree === undefined ? {} : { tree }) })) return hang()
         flight = isVendor(seat.name) ? st.meter.begin(seat.name) : null
         // From the terminal a working seat must not look like a hung one (#112).
         const t0 = Date.now()
