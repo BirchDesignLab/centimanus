@@ -843,7 +843,7 @@ test('GET /api/wire and a hook post are answered while the child that reads the 
       await new Promise((resolve) => stream.on('response', resolve))
       assert.equal(started, 1, 'an open page starts a read at once')
       const r = await c.get('/api/wire')
-      assert.deepEqual([r.status, (JSON.parse(r.text) as WireAnswer).known], [200, true])
+      assert.deepEqual([r.status, JSON.parse(r.text)], [200, { known: false, reason: 'not read yet' }])
       const posted = await c.request('POST', `/hook/${TOKEN}`, { body: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'w1', prompt: 'go' }), headers: { 'content-type': 'application/json' } })
       assert.deepEqual(slim(posted), EMPTY)
       stream.destroy()

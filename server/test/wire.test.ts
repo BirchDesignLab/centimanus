@@ -87,6 +87,26 @@ test('with no hands folder no child is ever started, and the wire is not in use'
   assert.equal(known(b.wire.view()).used, false)
 })
 
+test('until the first read ends the wire is not known, never "nothing has joined"', async (t) => {
+  const unread = { known: false, reason: 'not read yet' }
+  const b = bench(t)
+  assert.deepEqual(b.wire.view(), unread, 'before any look')
+  await b.tick()
+  assert.deepEqual(b.wire.view(), unread, 'while the first read is out')
+  await b.reply()
+  assert.equal(known(b.wire.view()).used, true)
+
+  // The first hand arrives while nobody looks, or with the look.
+  const later = bench(t, { hands: false })
+  assert.equal(known(later.wire.view()).used, false)
+  fs.mkdirSync(later.hands, { recursive: true })
+  assert.deepEqual(later.wire.view(), unread)
+  await later.tick()
+  assert.deepEqual(later.wire.view(), unread)
+  await later.reply()
+  assert.equal(known(later.wire.view()).used, true)
+})
+
 // ---------- rule 8 ----------
 
 test('a changed look starts one read, the same look none until 30 seconds, never two at once', async (t) => {

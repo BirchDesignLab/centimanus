@@ -73,7 +73,7 @@ It reads only while a page is open, at once when one opens and then on a 2.5 sec
 
 An answer from the page goes the other way, to `wire answer --page`. The server holds no secret and decides nothing about the key: [the wire checks it](../wire/README.md#the-inbox-page).
 
-A read that fails, hangs past 10 seconds, prints something unreadable or prints more than 4 MB leaves the last good answer, with its time. With none, the answer is that the wire is not known, and why. The number `wire` on `/api/inbox` moves only when the answer differs in more than times of day, and open pages are told then.
+A read that fails, hangs past 10 seconds, prints something unreadable or prints more than 4 MB leaves the last good answer, with its time. With none, the answer is that the wire is not known, and why. Until the first read ends it is not known, "not read yet": "nothing has joined" is said only while there is no hands folder. The number `wire` on `/api/inbox` moves only when the answer differs in more than times of day, and open pages are told then.
 
 ## The reducer
 

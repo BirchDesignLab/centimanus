@@ -132,6 +132,9 @@ const parsed = (text: string): Record<string, unknown> | null => {
   }
 }
 
+// With a wire in use, nothing is said of it until a read has ended.
+const NOT_READ: WireAnswer = { known: false, reason: 'not read yet' }
+
 // The page's state as the child said it, or why there is none.
 function readOf(run: WireRun): { read: Read } | { reason: string } {
   if (run.timedOut) return { reason: 'the wire did not answer in time' }
@@ -237,7 +240,9 @@ export function createWire(o: { data: string; db: string; run?: WireRunner; now?
 
   return {
     version: () => version,
-    view: () => kept,
+    // Before a read has given an answer, the one kept that says it is known is "nothing has joined",
+    // which is only so while there is no hands folder.
+    view: () => (!good && kept.known && wireLook(o.data, o.db) !== null ? NOT_READ : kept),
     tick() {
       const look = wireLook(o.data, o.db)
       if (look === null) {
