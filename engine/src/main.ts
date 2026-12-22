@@ -193,8 +193,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BRIEF_SCRIPT, BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseBrief, runOptions } from './brief.ts'
 import type { BriefIO } from './brief.ts'
-import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, listLines, makeWorktree, namesCheckout, outAt, parseBranch, placeReasons, promptOf, replayUpTo, samePrompt, sameSeat, seatName, walk } from './branch.ts'
-import type { AskCall } from './branch.ts'
+import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, listLines, makeWorktree, namesCheckout, outAt, parseBranch, placeReasons, promptOf, replayUpTo, samePrompt, sameSeat, seatName, walk } from './branch.ts'
+import type { AskCall, Call } from './branch.ts'
 import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
 import { planOf, readPrior } from './continue.ts'
@@ -208,7 +208,7 @@ import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, realOf, within } from './paths.ts'
 import { pathsOf, rulesOf } from './preflight.ts'
 import { lookNow } from './post.ts'
-import { run } from './runtime.ts'
+import { ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, SeatMap, SeatRule } from './runtime.ts'
 import { commitModeOf, isBriefScript, readOnlyBrief, webBrief } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
@@ -589,8 +589,10 @@ async function branchCommand(argv: string[]): Promise<number> {
     const c = byKey.get(key)
     return { n: c?.n ?? null, label, seat: c?.was ? `${seatName(c.was)}${c.ended === 'failed' ? ' (it failed there, and stays failed)' : ''}` : `replayed there from run ${c?.from}` }
   }
+  // A later call is paid for on the seat the kept map gives it, whatever became of it there.
+  const again = (c: Call): AskCall => ({ n: c.n, label: c.label, seat: `${c.was ? laterSeat(ruleFor(seatMap, c.label, c.key), c.was) : `replayed there from run ${c.from}`}${c.ended === 'failed' ? ' (it failed there: it is asked again, and paid for)' : ''}` })
   const asked = new Set(w.answered.map((c) => c.key))
-  const later = calls.slice(calls.findIndex((c) => c.key === call.key) + 1).map((c) => listed(c.key, c.label))
+  const later = calls.slice(calls.findIndex((c) => c.key === call.key) + 1).map(again)
   for (const line of limits.problems) say(line)
   for (const line of askLines({
     runId: b.runId, named: script, ended: endedAs(p), n: call.n as number, label: call.label,

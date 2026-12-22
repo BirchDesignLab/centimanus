@@ -170,7 +170,8 @@ export async function walk(o: { runId: string; script: string; args: unknown; cw
 
 // Whether the walk arrived at the call asked for: null, or why not. The same key; or, with new args,
 // the same trail and label, once every call of that trail and label that came before it in the run
-// has been answered: else the args changed a call before the one named.
+// has been answered: else the args changed a call before the one named. New args with which the script
+// no longer asks for a call the replay holds changed one too.
 export function arrives(w: Walk, target: Call, lines: Line[], newArgs: boolean): string | null {
   const not = `the replay does not arrive at call ${target.n} ("${target.label}")`
   const at = w.at
@@ -180,14 +181,17 @@ export function arrives(w: Walk, target: Call, lines: Line[], newArgs: boolean):
     return `${not}: the script ${how} before it${why}`
   }
   if (at.key === null || at.label === null) return `${not}: it stops at a call with no label, which is never matched`
-  if (at.key === target.key) return null
-  if (newArgs && at.trail === target.trail && at.label === target.label) {
+  const calls = callsOf(lines)
+  if (at.key !== target.key) {
     const alike = (c: { trail: string; label: string }) => c.trail === target.trail && c.label === target.label
-    const calls = callsOf(lines)
     const before = calls.slice(0, calls.findIndex((c) => c.key === target.key)).filter(alike).length
-    if (w.answered.filter(alike).length === before) return null
+    if (!newArgs || !alike({ trail: at.trail, label: at.label }) || w.answered.filter(alike).length !== before) return `${not}: it stops at "${at.label}", which that run's journal does not answer`
   }
-  return `${not}: it stops at "${at.label}", which that run's journal does not answer`
+  if (!newArgs) return null
+  const replay = replayUpTo(lines, target.key)
+  const answered = new Set(w.answered.map((c) => c.key))
+  const gone = calls.filter((c) => replay.has(c.key) && !answered.has(c.key)).map((c) => `"${c.label}"`)
+  return gone.length ? `with these args the script no longer asks for ${gone.join(', ')}, which came before call ${target.n} ("${target.label}"): new args may change that call and what follows, never a call before it` : null
 }
 
 // ---------- the first checkout is not to be named ----------
@@ -393,6 +397,15 @@ export function promptOf(text: string): { prompt: string } | { refused: string }
 
 // ---------- what is said ----------
 export const seatName = (r: SeatRule): string => `${r.seat}${r.model ? ` ${r.model}` : ''}${r.effort ? `/${r.effort}` : ''}`
+
+// The seat a later call is sent to by the kept map, and the seat it had when that was another (the
+// first run's Codex seats may have gone to its fallback). A model or effort the rule leaves to the
+// script is known only from a call that ran by that rule.
+export function laterSeat(rule: SeatRule, was: SeatRule): string {
+  if (rule.seat === was.seat && (rule.model === undefined || rule.model === was.model) && (rule.effort === undefined || rule.effort === was.effort)) return seatName(was)
+  const left = [...(rule.model || rule.seat !== 'claude' ? [] : ['model']), ...(rule.effort ? [] : ['effort'])]
+  return `${seatName(rule)}${left.length ? `, the ${left.join(' and ')} the script asks for` : ''}, was ${seatName(was)}`
+}
 
 // The calls reserved before this one that had not ended when it was: what they were doing to the
 // tree as it began is not on record.

@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { argsReason, arrives, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, makeWorktree, namesCheckout, outAt, parseBranch, promptOf, replayUpTo, sameSeat, walk } from '../src/branch.ts'
+import { argsReason, arrives, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, makeWorktree, namesCheckout, outAt, parseBranch, promptOf, replayUpTo, sameSeat, walk } from '../src/branch.ts'
 import type { Call } from '../src/branch.ts'
 import { readPrior } from '../src/continue.ts'
 import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
@@ -16,7 +16,7 @@ import type { Line } from '../src/journal.ts'
 import { branchCommand, briefCommand, continueCommand, seams } from '../src/main.ts'
 import { realOf } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
-import type { RunEnd, RunSpec } from '../src/runtime.ts'
+import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
 import { BRIEF_SCRIPT } from '../src/seatcommit.ts'
 import { CODEX_MODEL } from '../src/seats/tiers.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
@@ -742,4 +742,37 @@ test('refused with nothing made: a prompt that carries a replayed answer as JSON
   seams.seats = { claude: w.claude, codex: w.codex }
   const f = await firstOf(w, script('json', "const r = await agent('read', { label: 'read' })\nreturn await agent(`Fix what this names: ${JSON.stringify(r)}`, { label: 'fix' })"), {})
   await refused(w, [f.id, '--at', 'fix', '--on', 'codex', '--cap', '3', '--go'], /the prompt for call 2 names the first checkout/)
+})
+
+// ---------- what the ask says of the calls after ----------
+test('a later call is listed on the seat it will be sent to, with the seat it had when that was another', async () => {
+  const w = quietWorld()
+  // Codex had no room as the first run began, so its seats went to the fallback; the kept map is the one before that.
+  const seatMap: SeatMap = { default: { seat: 'codex', model: 'gpt-x', effort: 'high' }, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a', 'b'] }, { seatMap, guard: guard(w.r.data, { codexLimits: () => limits(Date.now(), 99, 99) }) })
+  assert.equal(await branchCommand([f.id, '--at', 'a', '--model', 'haiku', '--cap', '4', '--go']), 0, why(w))
+  assert.match(w.text(), /^ {2}2 b +codex gpt-x\/high, was claude opus\/high$/m)
+  assert.ok(labelsOf(w.codex).includes('b'))
+  // By the rule it ran on, the seat is said once, with the model and effort the script asked for.
+  assert.equal(laterSeat({ seat: 'claude' }, { seat: 'claude', model: 'opus', effort: 'low' }), 'claude opus/low')
+  assert.equal(laterSeat({ seat: 'codex', model: 'gpt-x' }, { seat: 'claude', model: 'opus', effort: 'low' }), 'codex gpt-x, the effort the script asks for, was claude opus/low')
+})
+
+test('a later call that failed there is said to be asked again and paid for; only a free one stays failed', async () => {
+  const w = world((req) => (['a', 'c'].includes(req.label) ? { fail: 'broke' } : { output: 'ok' }), ok)
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a', 'b', 'c'] })
+  assert.equal(await branchCommand([f.id, '--at', 'b', '--on', 'codex', '--cap', '4', '--go']), 0, why(w))
+  assert.match(w.text(), /^ {2}1 a +claude opus\/high \(it failed there, and stays failed\)$/m)
+  assert.match(w.text(), /^ {2}3 c +claude opus\/high \(it failed there: it is asked again, and paid for\)$/m)
+  assert.deepEqual(labelsOf(w.claude), ['c', 'agent-3'])
+})
+
+test('refused with nothing made: --args with which the script no longer asks for a call before the one named', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a', 'b', 'c'] })
+  const go = [f.id, '--at', 'c', '--on', 'codex', '--cap', '3', '--go', '--args']
+  await refused(w, [...go, file(JSON.stringify({ labels: ['a', 'c'] }))], /with these args the script no longer asks for "b", which came before call 3 \("c"\)/)
+  await refused(w, [...go, file(JSON.stringify({ labels: ['c'] }))], /no longer asks for "a", "b", which came before/)
+  assert.equal(await branchCommand([...go, file(JSON.stringify({ labels: ['a', 'b', 'c', 'd'] }))]), 0, why(w))
+  assert.deepEqual([labelsOf(w.codex), labelsOf(w.claude)], [['c'], ['d', 'agent-3']])
 })
