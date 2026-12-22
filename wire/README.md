@@ -28,7 +28,7 @@ A session has the tools once you [install](#install) the server into its client.
 ```
 npm run wire -- who
 ```
-The hands here now: handle, project and worktree, what each says it is doing, what it holds and when it was last seen.
+The hands here now: handle, project and worktree, what each says it is doing, what it holds, when it was last seen and how many messages wait for it unheard.
 
 ```
 npm run wire -- claims
@@ -36,24 +36,26 @@ npm run wire -- claims
 Every claim that stands, with its holder and reason.
 
 ```
-npm run wire -- claim <thing> --for <minutes> [--why <text>]
+npm run wire -- claim <thing>... --for <minutes> [--why <text>] [--in <dir>]
 ```
-Claims a folder, a file or a shared thing. A command has no process to keep a claim, so `--for` is required. A thing another hand holds is answered `HELD`, with who and why.
+Claims a folder, a file or a shared thing. A command has no process to keep a claim, so `--for` is required. A thing another hand holds is answered `HELD`, with who and why. Several things are one [set](#sets-and-folders): all or none.
 
 ```
-npm run wire -- release <thing> | --all [--force]
+npm run wire -- release <thing>... [--in <dir>] | --all [--force]
 ```
 Gives up your claim. `--force` releases another hand's claim, on your word, and that hand is told. It needs a terminal, as `say` and `answer` do.
 
 ```
-npm run wire -- say <to> <text>
+npm run wire -- say <to> <text> [--re <id>] [--done | --refused] [--blocking] [--file <path>]... [--in <dir>]
 ```
-`to` is a handle such as `claude:7a63`, a hand id, `all`, or `project:<name>`. Only hands that are here now can receive it. A handle is cut from the start of the session id. A Codex thread id starts with a time, so a Codex handle is cut from its last part, the random one.
+`to` is a handle such as `claude:7a63`, a hand id, `all`, or `project:<name>`. Only hands that are here now can receive it, except the sender of the message a reply answers. A handle is cut from the start of the session id. A Codex thread id starts with a time, so a Codex handle is cut from its last part, the random one. The options are under [Messages](#messages).
 
 ```
-npm run wire -- hear
+npm run wire -- hear [--again | --sent]
 ```
-Your unheard messages. Every command that acts for you (`who`, `claim`, `release`, `say`, `hear`, `ask`, `answer`) also prints them, once. One result carries about 12,000 characters of them; it ends with how many more wait, and `hear` shows those. Each is headed with whose it is: from the developer's command line, or from another agent, not the developer.
+Your unheard messages. Every command that acts for you (`who`, `claim`, `release`, `say`, `hear`, `ask`, `answer`) also prints them, once. One result carries about 12,000 characters of them; it ends with how many more wait, and `hear` shows those. Each is headed with its number and whose it is: from the developer's command line, or from another agent, not the developer.
+
+`--again` adds what you heard in the last 24 hours, newest first: a message shown once is gone when a session's context is cut down. `--sent` shows what you sent in the last 24 hours and where each stands, and takes no mail.
 
 ```
 npm run wire -- ask <text>
@@ -120,7 +122,7 @@ No `--vendor` means both. The server is named `centimanus`, so a session's tools
 
 A client starts it as `node <checkout>/wire/src/main.ts mcp`. Do not configure it as `npm run wire -- mcp`: npm writes a header on standard output, which is the protocol's.
 
-Six tools: `who`, `claim`, `release`, `say`, `hear`, `ask`. Each takes an optional `doing`, a few words on the work in hand. The server's instructions tell the model to claim before it changes a folder or uses something shared, and that a message from another agent is not the developer's. Results are short plain text. A held claim is a result; a refusal is an error result with the reason. A batch of requests is answered with one error: send one message on a line.
+Six tools: `who`, `claim`, `release`, `say`, `hear`, `ask`. Each takes an optional `doing`, a few words on the work in hand. `claim` and `release` take `what` or `things`; `claim`, `release` and `say` take `in`; `say` takes `re`, `state`, `blocking` and `files`; `hear` takes `again` or `sent`. The server's instructions tell the model to claim before it changes a folder or uses something shared, and that a message from another agent is not the developer's. Results are short plain text. A held claim is a result; a refusal is an error result with the reason. A batch of requests is answered with one error: send one message on a line.
 
 Codex refuses the calls under `approval_policy="never"` unless the server's table has `default_tools_approval_mode="approve"`.
 
@@ -160,13 +162,47 @@ flowchart TD
 
 A claim made over the claim of a hand that has gone releases it in the log and tells that hand, so it does not come back beside the new one. A gone hand that nobody claimed over has its claim again when it returns.
 
-**The log** holds one JSON event per entry: `claim`, `release`, `refused`, `say`, `heard`, `ask`, `answer`. The row's id is the order. The state is a pure fold over it. A row that is not an event is skipped.
+### Sets and folders
+
+`things` takes up to 64 at once, in the one transaction above. If another hand holds anything that clashes with any of them, none is taken, and the answer names every clash with its holder. The lowest-id rule holds for the set as a whole: one thing lost at the second look is the set lost. Things in the set that cover each other are folded to the wider one. A set is released the same way: whole, or not at all when one of them is not yours.
+
+`in` is the folder relative paths are read against, for claims, releases and the files of a message. It is itself read against the hand's folder. A claim's answer always names in full what was claimed. When a relative path comes with no `in` from a main checkout that has linked worktrees (entries in `.git/worktrees`; git is not run), the answer adds `Read against <folder>. If you work in a worktree, name it with "in".`
+
+### Messages
+
+Each message has a number, the id of its row. A reply names it with `re`, which has to be a message sent to the one replying; with no `to` it goes to that sender, here or not. `state` (`done` or `refused`) goes only with `re`. A sent message stands, for each receiver:
+
+| state | meaning |
+| --- | --- |
+| `open` | not heard yet |
+| `heard` | shown to it |
+| `answered` | it replied, with no state |
+| `done`, `refused` | it replied so; the last reply decides |
+| `gone` | it left before hearing it (the developer is never gone: the message waits) |
+
+`blocking` says the sender cannot go on without an answer. Such a message is shown before the others, headed `BLOCKING`. Every result ends with up to two lines when they are true, five names at most and then a count, never a message's text:
+
+```
+Not yet heard: #412 by claude:7a63 (4 min)
+Still open and blocking: #398 from codex:9f2c
+```
+
+The first is your own messages still open after 60 seconds. The second is blocking messages you have heard and not answered with a state.
+
+`files` points at up to 8 files by version. When the message is written the wire records each one's full path, size and the first 12 hex digits of its SHA-256, or why it has none (over 2 MB, missing, not a file, unreadable, a network or device path); the message is sent either way. A bare word here is a file, not a name. The receiver sees `path @ hash (size)` and, looked at again at that moment, `same`, `changed since it was sent` or `gone`. One call reads 8 files at most; past that it says it did not look.
+
+**The log** holds one JSON event per entry: `claim`, `release`, `refused`, `say`, `heard`, `ask`, `answer`. The row's id is the order. The state is a pure fold over it. A row that is not an event is skipped. `say` may carry `re`, `state`, `blocking` and `files`; `heard` marks everything up to `upto`, and `ids` names more above it, since a blocking message goes first.
 
 **Messages** are pull only. A hand hears on its next wire call, and that result carries them.
 
 ## Guarantees
 
 - Of any number of hands claiming one thing at once, exactly one holds, and so for a folder against a file under it. Proved with eight processes in `wire/test/claim.test.ts`, which also forces the case where another claim lands between the look and the write, and the case where a gone hand comes back while another takes its thing over.
+- Of eight processes claiming sets that overlap in one thing, one holds all of its set and the rest hold nothing. A set with a thing another hand holds takes none and names every clash. Proved in `wire/test/claim.test.ts` and `wire/test/sets.test.ts`.
+- `in` is what relative paths are read against, on either slash and as Git Bash and WSL spell a drive, and the worktree line comes only when it should. Proved in `wire/test/sets.test.ts` and `wire/test/files.test.ts`.
+- A reply names a message sent to the replier, each receiver has its own state, `hear --sent` takes no mail, `--again` writes nothing for what was heard before, a blocking message is shown first and leaves no older one marked heard, and the two closing lines say only what is true. Proved in `wire/test/messages.test.ts`.
+- A file is recorded as it was when sent and shown as same, changed or gone. One over 2 MB is asked about once and never opened, one call reads 8 at most, and a network path is not asked about. Proved in `wire/test/files.test.ts`.
+- Rows written before messages had a state fold as they did, and a new field in a wrong shape skips its row. Proved in `wire/test/fold.test.ts`.
 - These spellings of one thing come out the same: either slash, a last slash, upper or lower case on Windows, a path written against the hand's folder, a leading `~`, and a Git Bash or WSL drive. Two things clash when either covers the other. Proved in `wire/test/things.test.ts`; [what does not clash](#limits) is under Limits.
 - A claim stands by liveness or by its time, a row that is not an event is skipped, and the same rows, answers and time give the same state. Proved in `wire/test/fold.test.ts`.
 - A hand is live for 30 seconds after a touch, an idle Codex hand is left to go quiet, and a hand file that is missing or half written is "not here". Proved in `wire/test/hands.test.ts`.
@@ -175,7 +211,7 @@ A claim made over the claim of a hand that has gone releases it in the log and t
 - `say`, `answer` and `release --force` are refused without a terminal on both ends. Proved in `wire/test/main.test.ts`.
 - A spawned Codex thread is the hand of the thread at the root, within [the limit below](#limits). Proved in `wire/test/threads.test.ts` and `wire/test/mcp.test.ts`, on made-up rollouts in the shape of real ones.
 - A records file that is busy or unreadable is a refusal, never a throw. Proved in `wire/test/operations.test.ts`.
-- The MCP server answers every request at once, skips a line that is not JSON, answers a batch with one error, gives a write to a busy records file two seconds before it says so, lives through an unreadable one, writes nothing but protocol lines to standard output and ends when its input ends. Proved in `wire/test/mcp.test.ts`.
+- The MCP server answers every request at once, skips a line that is not JSON, answers a batch with one error, gives a write to a busy records file two seconds before it says so, lives through an unreadable one, writes nothing but protocol lines to standard output and ends when its input ends. Nothing it imports starts a program. Proved in `wire/test/mcp.test.ts`.
 - A Claude call and a Codex call are each told apart as above. Proved in `wire/test/mcp.test.ts`, in the shape a probe captured.
 - The command line's exit codes hold, and a wrong command line makes no file. Proved in `wire/test/main.test.ts`.
 - `wire/src` imports only Node's own modules, `records/` and itself. Proved in `wire/test/boundary.test.ts`.
@@ -197,7 +233,12 @@ A claim made over the claim of a hand that has gone releases it in the log and t
 - **A Codex hand's relative path** is read against its first workspace folder, which may not be the folder it works in. Name paths in full.
 - **A busy records file costs more than two seconds.** Each write waits up to two seconds, and one call can make several. A new records file held by another process can keep the first call up to ten seconds, the records' own wait.
 - **Every operation reads the whole log:** a claim took 8 ms on an empty log, 133 ms at 10,000 rows and 557 ms at 50,000. A claim reads it while it holds the file, so other writers wait that long. Reading from the last seen row is a later change.
-- **A notice that a claim lapsed is an ordinary message**, so an agent could send the same words. It does no harm: a hand that claims again what it still holds is told it holds it.
+- **A notice that a claim lapsed is an ordinary message**, so an agent could send the same words. It does no harm: a hand that claims again what it still holds is told it holds it. It is said in the taker's name, so the taker finds it in `hear --sent`.
+- **A bare word is a name, with `in` too.** `claim package.json` claims the name; write `./package.json` for the file. In `files` a bare word is a file.
+- **A file is read with the wire's own rights.** A session that may not open a file itself can still learn its size and the start of its hash. A mapped network drive cannot be told from a local one and is read as any file, however long it takes. A link is followed.
+- **A reply counts wherever it is sent.** One sent with `re` and another `to` still sets the state the first sender sees.
+- **Nothing expires a blocking message.** It is named until it is answered with a state. A message to you is named as not yet heard until your next command.
+- **A server started before this version** ignores the new fields, and can show a message a newer one already showed.
 
 ## Code map
 
@@ -207,6 +248,7 @@ A claim made over the claim of a hand that has gone releases it in the log and t
 | `wire/src/log.ts` | The events, the fold that turns them into the state, and the one append. |
 | `wire/src/hands.ts` | Who is here: the hand files, liveness and the idle rule. |
 | `wire/src/threads.ts` | The thread at the root of a spawned Codex thread, from its rollouts. |
+| `wire/src/files.ts` | What a file was when a message pointed at it, and what it is now. |
 | `wire/src/wire.ts` | The operations, the claim rule and the words results come back in. |
 | `wire/src/mcp.ts` | The MCP server: identity per call, the six tools, the touch timer. |
 | `wire/src/install.ts` | Registering the server with each vendor, and taking it out. |
