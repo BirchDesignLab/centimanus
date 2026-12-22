@@ -15,10 +15,10 @@ desktop.refresh()
 
 // The engine's runs are read from their own folders: at start, on a post, and every 15 seconds.
 const engine = createEngineRuns({ store, dir: dataDir(), onChange: () => app.notify() })
-// Codex lanes are read from the rollouts Codex writes: at start and every 15 seconds.
+// Codex lanes and threads are read from the rollouts Codex writes: at start and every 15 seconds.
 const codexDir = defaultCodexDir()
 const codex = createCodexLanes({ store, dir: codexDir, onChange: () => app.notify() })
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine })
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread() })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)
@@ -35,7 +35,7 @@ app.server.listen(port(), '127.0.0.1', () => {
   console.log(`hooks    ${hookUrl(secret).replace(secret, '<token>')}   (npm run hooks -- status)`)
   // After the page can be told: a run that finished while the inbox was off is read now.
   engine.start()
-  console.log(`codex    ${codexDir ? `lanes read from ${codexDir}` : 'lanes not read (CENTIMANUS_CODEX_DIR is empty)'}`)
+  console.log(`codex    ${codexDir ? `lanes and threads read from ${codexDir}` : 'lanes and threads not read (CENTIMANUS_CODEX_DIR is empty)'}`)
   codex.start()
 })
 

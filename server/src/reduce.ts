@@ -555,7 +555,7 @@ function thread(s: SessionState, lane: CodexLane, e: HookEvent, at: number): voi
       const more = questions.length > 1 ? ` (and ${questions.length - 1} more)` : ''
       const blocks = questions.map((q) => [text(q.title), ...(Array.isArray(q.options) ? q.options.map((o) => `- ${text(o)}`) : [])].join('\n'))
       lane.asked = { id: text(e.id), title }
-      s.need = { kind: 'question', since: at, headline: title ? `${title}${more}` : 'Asked you a question', detail: clip([...blocks, 'Codex goes on working while this waits.'].join('\n\n'), 12000), agent: null }
+      s.need = { kind: 'question', since: at, headline: title ? `${title}${more}` : 'Asked you a question', detail: clip(blocks.join('\n\n'), 12000), agent: null }
       s.status = 'waiting'
       break
     }
@@ -601,7 +601,7 @@ function thread(s: SessionState, lane: CodexLane, e: HookEvent, at: number): voi
 
 // What a thread is called: the first line of what the developer said. The app puts attached files
 // first, under its own heading, and the developer's words after them under "## My request".
-function threadTitle(prompt: string): string | null {
+export function threadTitle(prompt: string, max = 64): string | null {
   const request = prompt.startsWith('# Files mentioned by the user') ? /^## My request.*$/m.exec(prompt) : null
-  return firstLine(request ? prompt.slice(request.index + request[0].length) : prompt, 64) || null
+  return firstLine(request ? prompt.slice(request.index + request[0].length) : prompt, max) || null
 }

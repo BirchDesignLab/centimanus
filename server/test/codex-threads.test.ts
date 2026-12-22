@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import type { AddressInfo } from 'node:net'
-import { CODEX_BYTES, CODEX_FACTS, createCodexLanes } from '../src/codex-lanes.ts'
+import { CODEX_BYTES, CODEX_FACTS, CODEX_OPENS, createCodexLanes } from '../src/codex-lanes.ts'
 import type { CodexLanesOptions } from '../src/codex-lanes.ts'
 import { MAX_WAITING, codexEvent, freshReading, readLine } from '../src/codex.ts'
 import type { CodexFact, Reading } from '../src/codex.ts'
@@ -15,17 +17,18 @@ import { createApp } from '../src/http.ts'
 import { reduce } from '../src/reduce.ts'
 import { Store } from '../src/store.ts'
 import { STEP_BYTES, createTail } from '../src/tail.ts'
+import type { Fold, Tail } from '../src/tail.ts'
 import type { Detail, Inbox, SessionState } from '../src/types.ts'
-import { CODEX_GONE_MS, CODEX_NEED_MS, agentsOf, buildDetail, buildInbox, toRow } from '../src/view.ts'
+import { CODEX_GONE_MS, CODEX_LANE_NEED_MS, CODEX_NEED_MS, agentsOf, buildDetail, buildInbox, toRow } from '../src/view.ts'
 import type { ViewContext } from '../src/view.ts'
-import { stateOf } from '../../web/src/words.ts'
+import { GROUPS, stateOf } from '../../web/src/words.ts'
 
 // Codex threads the developer opens by hand. The rollouts here are made up, in the shapes counted by
 // scripts/probes/codex-threads.mjs, run 12-22-26 over 218 real rollouts (11 threads of Codex Desktop
 // 0.173.0 to 0.179.0, 6 spawned threads, 58 guardians, 143 lanes): each line has timestamp, ordinal,
 // type and payload, and only what the reading uses is filled, beside a few things it must not take.
-const ID = '01a2814e-c261-7a22-b553-530ea745332e'
-const PARENT = '01a2814e-aaaa-7a22-b553-530ea745332e'
+const ID = '00000000-0000-7000-8000-00000000000a'
+const PARENT = '00000000-0000-7000-8000-00000000000b'
 const T = (s: number): string => new Date(Date.UTC(2026, 11, 22, 0, 0, s)).toISOString()
 const at = (s: number): number => Date.parse(T(s))
 
@@ -63,7 +66,7 @@ function meta(over: Payload = {}): string {
     thread_source: 'user',
     creator_account_id: 'never-taken account',
     base_instructions: { text: 'You are Codex' },
-    git: { commit_hash: '6b734ec', branch: 'main', repository_url: 'https://example.invalid/r.git' },
+    git: { commit_hash: '0000000', branch: 'main', repository_url: 'https://example.invalid/r.git' },
     ...over,
   }, 0)
 }
@@ -353,16 +356,16 @@ test('a new turn starts clean, with its own clock', () => {
   assert.deepEqual([s.status, s.need, s.codex?.asked, s.codex?.tool, s.turnStartedAt, s.codex?.open], ['working', null, null, null, at(40), true])
 })
 
-test('a question asks the developer, in words that say Codex goes on', () => {
+test('a question asks the developer, with its options', () => {
   let s = state(begun())
   s = step(s, fact('asked', 10, { id: 'msg_q', questions: [{ title: 'Which format?', options: ['ISO', 'Local'] }] }))
   assert.equal(s.status, 'waiting')
-  assert.deepEqual(s.need, { kind: 'question', since: at(10), headline: 'Which format?', detail: 'Which format?\n- ISO\n- Local\n\nCodex goes on working while this waits.', agent: null })
+  assert.deepEqual(s.need, { kind: 'question', since: at(10), headline: 'Which format?', detail: 'Which format?\n- ISO\n- Local', agent: null })
   assert.deepEqual(s.codex?.asked, { id: 'msg_q', title: 'Which format?' })
   // A newer one replaces it.
   s = step(s, fact('asked', 11, { id: 'msg_r', questions: [{ title: 'Which name?', options: null }, { title: 'Which place?', options: null }] }))
   assert.deepEqual([s.need?.headline, s.need?.since, s.codex?.asked?.id], ['Which name? (and 1 more)', at(11), 'msg_r'])
-  assert.equal(s.need?.detail, 'Which name?\n\nWhich place?\n\nCodex goes on working while this waits.')
+  assert.equal(s.need?.detail, 'Which name?\n\nWhich place?')
   assert.equal(step(s, fact('asked', 12, { id: 'msg_s', questions: [{ title: '', options: null }] })).need?.headline, 'Asked you a question')
 })
 
@@ -542,9 +545,9 @@ const stateAs = (id: string, lines: string[]): SessionState => {
 }
 const then = (s: SessionState, f: CodexFact): SessionState => reduce(s, codexEvent(s.id, f), Date.parse(f.t))
 
-const ONE = '01a2814e-1111-7000-8000-000000000001'
-const TWO = '01a2814e-1111-7000-8000-000000000002'
-const THREE = '01a2814e-1111-7000-8000-000000000003'
+const ONE = '00000000-1111-7000-8000-000000000001'
+const TWO = '00000000-1111-7000-8000-000000000002'
+const THREE = '00000000-1111-7000-8000-000000000003'
 const parentAtWork = (): SessionState => stateAs(PARENT, begun())
 const helper = (id: string): SessionState => {
   n = 0
@@ -613,6 +616,84 @@ test('a need on a thread stops asking after a day; a lane still asks', () => {
   const lane = stateAs(ID, [meta({ source: 'exec' }), started(), complete('Half.', { error: 'boom' })])
   const row = rowOf(lane, at(2) + 25 * HOUR)
   assert.deepEqual([row.group, row.kind], ['needs', 'failure'])
+  // Three days, which is what looking in three day folders came to.
+  assert.equal(CODEX_LANE_NEED_MS, 72 * HOUR)
+  assert.equal(rowOf(lane, at(2) + CODEX_LANE_NEED_MS - 1).group, 'needs')
+  assert.equal(toRow(lane, ctx(at(2) + CODEX_LANE_NEED_MS)), null)
+  assert.equal(buildDetail(lane, ctx(at(2) + CODEX_LANE_NEED_MS), [])?.need, null)
+})
+
+const FILES = '# Files mentioned by the user:\n\n## shot.png: C:/x/shot.png\n\n## My request:\nMake the header smaller.'
+
+test('a thread at work on a message with attached files shows the request, not the files heading', () => {
+  let s = step(step(undefined, fact('turn_started', 1)), fact('said', 2, { prompt: FILES }))
+  assert.equal(rowOf(s, at(3)).headline, 'Make the header smaller.')
+  // Stopped before anything was said back: the same words.
+  s = step(s, fact('turn_stopped', 4, { reason: 'interrupted', tokens: null }))
+  assert.equal(rowOf(s, at(5)).headline, 'Make the header smaller.')
+})
+
+test('a question says Codex goes on only while its turn is open and it is heard from', () => {
+  const s = step(state(begun()), fact('asked', 10, { id: 'msg_q', questions: [{ title: 'Which format?', options: null }] }))
+  const detail = (now: number, of = s): string | undefined => buildDetail(of, ctx(now), [])?.need?.detail
+  assert.equal(detail(at(11)), 'Which format?\n\nCodex goes on working while this waits.')
+  assert.equal(detail(at(10) + CODEX_GONE_MS), 'Which format?')
+  assert.ok(s.codex)
+  assert.equal(detail(at(11), { ...s, codex: { ...s.codex, open: false } }), 'Which format?')
+  // The state is not written to.
+  assert.equal(s.need?.detail, 'Which format?')
+})
+
+test('the words for what needs the developer are true of an agent that goes on working', () => {
+  assert.equal(GROUPS.find((g) => g.key === 'needs')?.blurb, 'An agent needs you: a permission, a question, a plan, an error.')
+  const app = fs.readFileSync(new URL('../../web/src/App.tsx', import.meta.url), 'utf8')
+  const help = /const ALERT_HELP[^}]*}/.exec(app)?.[0]
+  assert.ok(help)
+  assert.doesNotMatch(help, /stopped/)
+})
+
+test('an error with no message is not journaled whole', () => {
+  const errorOf = (error: unknown, source = 'vscode'): unknown => {
+    n = 0
+    return facts([meta({ source }), started(), complete(null, { error })]).at(-1)?.error
+  }
+  const secret = 'never-taken'
+  assert.equal(errorOf({ kind: 'usage_limit', code: 429, account_id: secret, type: { nested: secret } }), '{"kind":"usage_limit","code":429}')
+  assert.equal(errorOf({ message: { text: secret }, codex_error_info: 'other' }), '{"codex_error_info":"other"}')
+  assert.equal(errorOf({ account_id: secret }), 'an error with no message')
+  assert.equal(errorOf({ message: '', detail: secret }, 'exec'), 'an error with no message')
+  assert.equal(errorOf([secret]), 'an error with no message')
+  assert.equal(errorOf('boom'), 'boom')
+})
+
+test('what is not read whole is left out of the inbox, the counts and the digest, and opens by its address', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-web-'))
+  const store = new Store(':memory:')
+  store.setLooked(at(0))
+  n = 0
+  for (const f of facts([...begun(), asked('msg_q', [{ title: 'Which format?', options: null }])])) store.ingestCodex(PARENT, f, at(60))
+  n = 0
+  for (const f of facts([spawnedMeta(), started(), context(), command('npm test'), tokens(700), command('git status')])) store.ingestCodex(ONE, f, at(60))
+  let unread = new Set([ONE])
+  const app = createApp({ store, desktop: new DesktopIndex(null), token: 'test-token-0123456789abcdefghij', webRoot: dir, now: () => at(60), unread: () => unread })
+  try {
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve))
+    const get = async <T>(p: string): Promise<T> => (await (await fetch(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}${p}`)).json()) as T
+    const rows = async (): Promise<Array<[string, number]>> => (await get<Inbox>('/api/inbox')).rows.map((r) => [r.id, r.subagents])
+    assert.deepEqual(await rows(), [[PARENT, 0]])
+    assert.equal((await get<Detail>(`/api/sessions/${PARENT}`)).row.subagents, 0)
+    assert.equal((await get<Detail>(`/api/sessions/${ONE}`)).row.title, 'parser_check')
+    assert.equal((await get<{ totals: { sessions: number } }>('/api/since')).totals.sessions, 1)
+    unread = new Set([PARENT])
+    const inbox = await get<Inbox>('/api/inbox')
+    assert.deepEqual([inbox.rows, Object.values(inbox.counts).filter(Boolean)], [[], []])
+    assert.equal((await get<{ totals: { sessions: number } }>('/api/since')).totals.sessions, 0)
+    const open = await get<Detail>(`/api/sessions/${PARENT}`)
+    assert.deepEqual([open.row.id, open.row.group, open.need?.kind], [PARENT, 'needs', 'question'])
+  } finally {
+    await app.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 // ---------- the digest and the trail ----------
@@ -847,5 +928,210 @@ test('the loop says once that a thread went still in a turn, and nothing of one 
   } finally {
     between.end()
     within.end()
+  }
+})
+
+// Lines nothing is taken from, ten thousand bytes each.
+const noise = (mb: number): string[] => Array.from({ length: mb * 100 }, () => line('response_item', { type: 'reasoning', encrypted_content: 'x'.repeat(10_000) }))
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+test('after a start, a rollout is not shown until it has been read to its end', async () => {
+  const f = sessions()
+  try {
+    // A question and its reply further down than one turn reads, then the turn's end.
+    n = 0
+    f.put(0, ONE, [meta(), started(), context(), said('Fix the date parser.'), asked('msg_q', [{ title: 'Which format?', options: null }]), ...noise(5), reply('msg_q', 'ISO'), ...noise(1), complete('Done.')])
+    let told = 0
+    const l = f.loop({ onChange: () => told++ })
+    const groups = (loop: typeof l): string[] => buildInbox(l.store.all(), ctx(NOW, { unread: loop.unread() }), 1).rows.map((r) => r.group)
+    l.tick()
+    assert.equal(l.store.get(ONE)?.need?.kind, 'question')
+    for (let i = 0; i < 50 && l.store.get(ONE)?.need?.kind !== 'turn_end'; i++) {
+      assert.deepEqual([groups(l), told, [...l.unread()]], [[], 0, [ONE]])
+      await turn()
+    }
+    assert.deepEqual([groups(l), told, l.unread().size], [['move'], 1, 0])
+    // Started again, with every fact already journaled: still not shown until whole, and then told.
+    let again = 0
+    const second = f.loop({ store: l.store, onChange: () => again++ })
+    assert.equal(second.tick(), false)
+    assert.deepEqual([groups(second), again], [[], 0])
+    for (let i = 0; i < 50 && second.unread().size; i++) await turn()
+    assert.deepEqual([groups(second), again], [['move'], 1])
+  } finally {
+    f.end()
+  }
+})
+
+const many = (i: number): string => `00000000-2222-7000-8000-${String(i).padStart(12, '0')}`
+
+test('one turn opens a bounded number of rollouts, and the rest are carried on', async () => {
+  const f = sessions()
+  try {
+    assert.equal(CODEX_OPENS, 50)
+    const count = 3 * CODEX_OPENS
+    for (let i = 0; i < count; i++) {
+      n = 0
+      f.put(0, many(i), begun())
+    }
+    const l = f.loop()
+    l.tick()
+    const opens = [l.tail.reads()]
+    for (let i = 0; i < 20 && l.store.stats().sessions < count; i++) {
+      const before = l.tail.reads()
+      await turn()
+      opens.push(l.tail.reads() - before)
+    }
+    assert.ok(opens.every((o) => o <= CODEX_OPENS), JSON.stringify(opens))
+    assert.deepEqual([l.store.stats().sessions, l.unread().size], [count, 0])
+  } finally {
+    f.end()
+  }
+})
+
+test("a step that reads nothing where there is said to be more ends the file's turn", async () => {
+  const f = sessions()
+  try {
+    n = 0
+    f.put(0, ONE, begun())
+    let stuck = true
+    let steps = 0
+    const tail: Tail = {
+      ...createTail(),
+      step: () => {
+        if (++steps > 100) throw new Error('the turn did not end')
+        return { more: stuck, changed: false }
+      },
+    }
+    f.loop({ tail }).tick()
+    assert.equal(steps, 1)
+    stuck = false
+    await turn()
+  } finally {
+    f.end()
+  }
+})
+
+test('a rollout not to be read is not asked again when it was touched', () => {
+  const f = sessions()
+  try {
+    n = 0
+    const file = f.put(0, ONE, threadD())
+    let asks = 0
+    const l = f.loop({
+      touchedAt: (asked) => {
+        if (asked === file) asks++
+        return NOW
+      },
+    })
+    l.tick()
+    l.tick()
+    assert.equal(asks, 1)
+  } finally {
+    f.end()
+  }
+})
+
+test('a rollout that leaves the listing while it waits to be read on is let go, and the loop goes quiet', async () => {
+  const f = sessions()
+  try {
+    n = 0
+    const gone = f.put(0, ONE, big(6, 1))
+    f.put(0, TWO, big(6, 1))
+    const real = createTail()
+    // Every turn of the loop asks the tail how much it has read.
+    let turns = 0
+    const tail: Tail = {
+      ...real,
+      bytes: () => {
+        turns++
+        return real.bytes()
+      },
+      follow: <S, R>(file: string, fold: Fold<S, R>) => real.follow(file, fold),
+    }
+    const l = f.loop({ tail })
+    l.tick()
+    fs.rmSync(gone)
+    l.tick()
+    for (let i = 0; i < 50 && l.store.get(TWO)?.need?.kind !== 'turn_end'; i++) await turn()
+    assert.equal(l.store.get(TWO)?.need?.kind, 'turn_end')
+    await turn()
+    turns = 0
+    for (let i = 0; i < 5; i++) await turn()
+    assert.equal(turns, 0)
+  } finally {
+    f.end()
+  }
+})
+
+test('a file is not read further than the turn can journal, so a dense one loses no command', async () => {
+  const f = sessions()
+  try {
+    const commands = 4000
+    n = 0
+    const lines = [meta(), started()]
+    for (let i = 0; i < commands; i++) lines.push(command(`echo ${i}`), line('response_item', { type: 'reasoning', encrypted_content: 'x'.repeat(1000) }))
+    lines.push(complete('Done.'))
+    const file = f.put(0, ONE, lines)
+    assert.ok(fs.statSync(file).size > CODEX_BYTES)
+    const l = f.loop()
+    l.tick()
+    await carried(l, [ONE])
+    // The opening, the turn, every command and the end.
+    assert.equal(l.store.stats().events, commands + 3)
+  } finally {
+    f.end()
+  }
+})
+
+test('a rollout whose modified time alone is recent is read', () => {
+  // Fifty hours on, the change time (when the file was written here) is past the quiet window.
+  const now = Date.now() + 50 * HOUR
+  const f = sessions(now)
+  try {
+    n = 0
+    const file = f.put(0, ONE, begun())
+    const later = new Date(now - HOUR)
+    fs.utimesSync(file, later, later)
+    const l = f.loop({ touchedAt: undefined })
+    l.tick()
+    assert.ok(l.tail.bytes() > 0)
+  } finally {
+    f.end()
+  }
+})
+
+// The server started on a throwaway data folder, up to the line that says what it reads of Codex.
+// A port that is taken ends it, and the next is tried.
+async function codexLine(codexDir: string, data: string): Promise<string> {
+  const main = fileURLToPath(new URL('../src/main.ts', import.meta.url))
+  for (let port = 7750; port < 7760; port++) {
+    const env = { ...process.env, CENTIMANUS_DATA: data, CENTIMANUS_PORT: String(port), CENTIMANUS_CODEX_DIR: codexDir, CENTIMANUS_DESKTOP_DIR: '' }
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+    const closed = new Promise<void>((resolve) => child.on('close', () => resolve()))
+    let out = ''
+    const found = await new Promise<string | null>((resolve) => {
+      child.stdout.on('data', (chunk) => {
+        out += String(chunk)
+        const m = /^codex +(.*)$/m.exec(out)
+        if (m?.[1]) resolve(m[1].trim())
+      })
+      void closed.then(() => resolve(null))
+    })
+    child.kill()
+    await closed
+    if (found !== null) return found
+  }
+  throw new Error('no port from 7750 to 7759 was free')
+}
+
+test('the server says at start that it reads lanes and threads', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-start-'))
+  try {
+    const rollouts = path.join(dir, 'sessions')
+    assert.equal(await codexLine(rollouts, path.join(dir, 'data')), `lanes and threads read from ${rollouts}`)
+    assert.equal(await codexLine('', path.join(dir, 'data')), 'lanes and threads not read (CENTIMANUS_CODEX_DIR is empty)')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
   }
 })

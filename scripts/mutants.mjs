@@ -211,7 +211,6 @@ const MUTANTS = [
   ['thread-asked-id', 'The open question is remembered', 'lane.asked = { id: text(e.id), title }', 'void 0'],
   ['thread-asked-more', 'Further questions are counted in the headline', 'questions.length > 1 ?', 'false ?'],
   ['thread-asked-options', 'The options are listed', 'q.options.map((o) => `- ${text(o)}`)', '[]'],
-  ['thread-asked-goes-on', 'It says Codex goes on working', "'Codex goes on working while this waits.'", "''"],
   ['thread-answer-by-id', 'Only a reply to the open question answers it', '&& e.ids.includes(lane.asked.id)) answered()', ') answered()'],
   ['thread-answer-time', 'A reply moves when the developer last wrote', "case 'answered':\n      s.lastPromptAt = at", "case 'answered':"],
   ['thread-answer-forgets', 'An answered question is no longer open', 'lane.asked = null\n    s.need = null', 's.need = null'],

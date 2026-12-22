@@ -10,9 +10,10 @@
 //
 // Two kinds are read, told apart by the first line. A lane is what `codex exec` started by itself:
 // `session_meta.source` is "exec". A thread is one the developer opened in the desktop app (source
-// "vscode"), or one such a thread started as its helper (a `thread_spawn`); its shapes are from
-// scripts/probes/codex-threads.mjs, 12-22-26. Each has its own facts. Everything else is left out:
-// Codex's own approval reviewer, a review, a subagent of a lane, and a session in the terminal,
+// "vscode"), or a helper that another session started (a `thread_spawn` with a parent); its shapes
+// are from scripts/probes/codex-threads.mjs, 12-22-26. Each has its own facts. A helper is read as a
+// thread whatever started it: a lane's helper is journaled and gets no row. Everything else is left
+// out: Codex's own approval reviewer, a review, any other subagent, and a session in the terminal,
 // whose shapes no capture holds yet.
 
 import type { HookEvent } from './types.ts'
@@ -124,9 +125,23 @@ function firstLineOf(r: Reading, p: Record<string, unknown>, fact: Add): void {
 // A helper's name is the last part of its path: "/root/parser_check" is "parser_check".
 const agentName = (agentPath: string): string | null => agentPath.split('/').filter(Boolean).pop() ?? null
 
-// What a turn's end says. An error that is an object with a message is that message.
+// What is kept of an error object with no message. Nothing else of it is: any other field may name
+// an account or hold what a model was sent.
+const ERROR_KEYS = ['kind', 'type', 'code', 'codex_error_info']
+
+// An error as words: an object's message, else the few of its keys that say what kind it was.
+function errorText(error: unknown): string {
+  if (error === undefined || error === null) return ''
+  if (typeof error === 'string') return error
+  if (typeof error !== 'object') return JSON.stringify(error)
+  const o = bag(error)
+  const kept = ERROR_KEYS.filter((k) => typeof o[k] === 'string' || typeof o[k] === 'number').map((k) => [k, o[k]])
+  return str(o.message) || (kept.length ? JSON.stringify(Object.fromEntries(kept)) : 'an error with no message')
+}
+
+// What a turn's end says.
 function completed(p: Record<string, unknown>): Record<string, unknown> {
-  const raw = p.error === undefined || p.error === null ? '' : typeof p.error === 'string' ? p.error : str(bag(p.error).message) || JSON.stringify(p.error)
+  const raw = errorText(p.error)
   return { message: str(p.last_agent_message) || null, error: raw || null, durationMs: typeof p.duration_ms === 'number' ? p.duration_ms : null }
 }
 

@@ -7,8 +7,13 @@
 // QUIET_WINDOW are followed; a missing or damaged folder or file is "nothing known", never an error.
 // A lane the engine started is journaled too, and shown under its run (view.ts, claimedBy).
 //
-// The server answers hooks on the same thread, so a turn of the loop is bounded over all the files
-// together. What is left is taken on the turns right after.
+// The server answers hooks on the same thread, so what a turn of the loop reads is bounded over all
+// the files together: the files it opens, the bytes it reads and the facts it journals. What is left
+// is taken on the turns right after. Listing the day folders and asking each rollout when it was
+// touched is not bounded.
+//
+// Until a rollout has been read to its end once since the start, what is known of it is old or half
+// of it, and the view is told to leave it out (unread).
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -28,6 +33,8 @@ export const CODEX_DAYS = 31
 // The most read in one turn, over all rollouts. No step of the tail starts past it, and a step is at
 // most a megabyte.
 export const CODEX_BYTES = 4 * STEP_BYTES
+// The most files opened in one turn: many small rollouts hardly spend the bytes.
+export const CODEX_OPENS = 50
 // The most facts journaled in one turn, over all rollouts.
 export const CODEX_FACTS = 500
 
@@ -42,6 +49,8 @@ export function defaultCodexDir(): string | null {
 export interface CodexLanes {
   // Reads what is new of every recent rollout. True when something changed, a lane going quiet included.
   tick(): boolean
+  // The thread ids of the rollouts not yet read to their end since the start.
+  unread(): ReadonlySet<string>
   // The loop on its timer. Returns a stop.
   start(): () => void
 }
@@ -83,6 +92,7 @@ interface Rollout {
 // What one turn of the loop has left: where its reading stops, and the facts it may still journal.
 interface Turn {
   until: number
+  opens: number
   facts: number
 }
 
@@ -99,6 +109,10 @@ export function createCodexLanes(o: CodexLanesOptions): CodexLanes {
   // The rollouts whose first line says they are not to be read (Codex's own reviewer, most of them).
   // Never stepped again.
   const dropped = new Set<string>()
+  // The rollouts read to their end once, and the others seen, by path, with their thread ids. One
+  // that leaves the listing before its end stays among the others.
+  const whole = new Set<string>()
+  const behind = new Map<string, string>()
   let listing: Rollout[] = []
   let again: NodeJS.Immediate | null = null
 
@@ -130,19 +144,23 @@ export function createCodexLanes(o: CodexLanesOptions): CodexLanes {
     return out
   }
 
-  const freshTurn = (): Turn => ({ until: tail.bytes() + CODEX_BYTES, facts: CODEX_FACTS })
+  const freshTurn = (): Turn => ({ until: tail.bytes() + CODEX_BYTES, opens: tail.reads() + CODEX_OPENS, facts: CODEX_FACTS })
 
   const read = ({ file, id }: Rollout, turn: Turn): boolean => {
+    if (!whole.has(file)) behind.set(file, id)
     tail.follow(file, reading)
     let left = true
     let r = tail.answer(file, reading).value
     // No further into a file than this turn can journal: what waits is capped, and lost past it.
-    while (left && tail.bytes() < turn.until && (r?.facts.length ?? 0) < turn.facts) {
+    while (left && tail.bytes() < turn.until && tail.reads() < turn.opens && (r?.facts.length ?? 0) < turn.facts) {
+      const had = tail.bytes()
       left = tail.step(file).more
       r = tail.answer(file, reading).value
-      if (r?.skip) break
+      // Nothing read where there is said to be more: the file has had its turn.
+      if (r?.skip || (left && tail.bytes() === had)) break
     }
     if (r?.skip) {
+      behind.delete(file)
       dropped.add(file)
       return false
     }
@@ -168,8 +186,14 @@ export function createCodexLanes(o: CodexLanesOptions): CodexLanes {
       turn.facts -= batch.length
     }
     heldAt.set(id, at)
-    if (left || r.facts.length) more.add(file)
-    return changed
+    const rest = left || r.facts.length > 0
+    if (rest) more.add(file)
+    if (!behind.has(file)) return changed
+    // Nothing is told of a rollout that is not shown. One just read whole is shown from now on.
+    if (rest) return false
+    behind.delete(file)
+    whole.add(file)
+    return o.store.get(id) !== undefined
   }
 
   // The turns right after one that left work, over the files of the last listing.
@@ -197,7 +221,7 @@ export function createCodexLanes(o: CodexLanesOptions): CodexLanes {
       if (read(rollout, turn)) changed = true
       // A turn that was never ended and has gone still: the page hears once, when it does.
       const s = o.store.get(rollout.id)
-      if (!s?.codex) continue
+      if (!s?.codex || behind.has(rollout.file)) continue
       const isQuiet = codexGone(s, { now: now() })
       if (isQuiet !== (quiet.get(rollout.id) ?? false)) changed = true
       quiet.set(rollout.id, isQuiet)
@@ -209,6 +233,7 @@ export function createCodexLanes(o: CodexLanesOptions): CodexLanes {
 
   return {
     tick,
+    unread: () => new Set(behind.values()),
     start(): () => void {
       tick()
       const timer = setInterval(tick, CODEX_PERIOD_MS)
