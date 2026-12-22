@@ -422,3 +422,21 @@ test('--wait is taken by run, and by wave and brief through it', () => {
 test('the usage names wait, with its one option', () => {
   assert.match(USAGE, /^ {7}npm run engine -- wait <run id> \[--timeout-min <n>\]$/m)
 })
+
+test('a changed call is shown with its own seat, and Codex counts as used when only that call is on it', () => {
+  const calls = { 'k1k1k1k1k1k1': { ...codex, prompt: 'the edited prompt' } }
+  const only = describeSeats({ calls }, { cap: 2, lean: true, from: 'file' }).join('\n')
+  assert.match(only, /limits in force: Claude .*; Codex /)
+  assert.match(only, /the changed call k1k1k1k1: codex \S+, .*sandbox workspace-write.*, with a prompt of its own; it never goes to a fallback$/m)
+  assert.doesNotMatch(only, /the edited prompt/)
+  assert.match(only, /every other label: claude, the model and effort the script asks for/)
+  // With a fallback named, a launch with no Codex room is still refused: it is said, and the other seats' map is shown.
+  const fb = describeSeats({ rules: { review: codex }, calls, codex: { fallback: claude('opus') } }, { cap: 2, lean: true, from: 'file' }).join('\n')
+  assert.match(fb, /the changed call is on Codex: a run where Codex has no room, or figures too old, stops at precondition/)
+  assert.match(fb, /if Codex has no room later in the run, the other calls go to the fallback/)
+  assert.doesNotMatch(fb, /with the fallback, when Codex has no room/)
+  // On Claude, the other calls' seats fall back as they did.
+  const cl = describeSeats({ rules: { review: codex }, calls: { k1: claude('opus') }, codex: { fallback: claude('opus') } }, { cap: 2, lean: true, from: 'file' }).join('\n')
+  assert.match(cl, /with the fallback, when Codex has no room/)
+  assert.match(cl, /the changed call k1: claude opus/)
+})

@@ -22,6 +22,7 @@ Run a single brief or a workflow with roles assigned to Claude Code and Codex. T
 | One checkout, one owner | `engine/src/checkout.ts` |
 | The journal, one file per run | `engine/src/journal.ts` |
 | Going on from a run that ended | `engine/src/continue.ts` |
+| A run paid for again from one of its calls | `engine/src/branch.ts` |
 | One brief on either vendor | `engine/src/brief.ts`, `engine/workflows/brief.js` |
 | A wave of a plan's tasks | `engine/src/wave.ts`, `engine/src/kit.ts` |
 | Commits made for a seat | `engine/src/seatcommit.ts` |
@@ -85,6 +86,29 @@ npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap 
 ```
 
 Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. `--answer` goes to a kit task's or wave's stop, or to a brief whose seat stopped on `STOP:`. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch. `run` and `continue` exit 0 when the script returned, but 3 when a reader knew it (a kit task, wave or review, or a brief) and it came out stopped or parked.
+
+### branch (paid with --go)
+
+```
+npm run engine -- branch <run id>
+npm run engine -- branch <run id> --at <n | label> --show-prompt
+npm run engine -- branch <run id> --at <n | label> --cap <n> [--on claude|codex] [--model <m>] [--effort <e>] [--prompt <file>] [--args <file>] [--from-commit <sha>] [--repo <dir>] [--go] [--timeout-min <n>] [--at-once <n>] [--permission-mode <mode>] [--hold-max-min <n>] [--wait]
+```
+
+Takes a run that ended and pays for it again from one of its calls, with that one call changed: another vendor, model, effort or prompt. The calls before it are answered from the run's journal and cost nothing. That call and every call after it are paid for, on a cap of the branch's own. It works in a new git worktree at the commit the changed call found, so the first checkout's HEAD, branch and tree stay as they are. It is a command of its own because `continue` means this tree, from where the run stopped, on what is left of its cap.
+
+- **Without `--at`** it lists the calls: number, label, seat, how each ended, and the commit it found or why that is not known. Free.
+- **`--at`** takes a call's number, as in `agents/03-review`, or a label only one call has. A call the run only replayed is branched from the run that made it.
+- **`--show-prompt`** prints the prompt of that call, to edit and give back with `--prompt`. Free. To write it to a file use `npm run -s engine -- ...`, which leaves npm's own lines out, and keep the file UTF-8 (Windows PowerShell 5 writes UTF-16 with `>`, which is refused).
+- **Without `--go`** it prints what is free, what is changed and paid for, the cap and the commit, makes nothing and exits 0. With `--go` it says the same and starts.
+- **`--on`, `--model`, `--effort`** change this call's seat. What is not named stays as the call really ran, except that `--on` another vendor without `--model` takes that vendor's brief default (`seats/tiers.ts`), and its effort too when the call had none. **`--prompt`** is the whole prompt for this call; the engine's own notes are still added. **`--args`** are other args, whole: they may change this call and what follows, never a call before it. Every other call keeps the first run's seat map.
+- **`--add-dir` folders** the first run had are given to the seats again, except one in the first checkout or holding it. The ask lists both.
+
+**Refused, before anything is made or paid for:** a run `continue` would not take, or one with no kept args or seats; no `--cap`; `--then`, `--seats`, `--cwd`, `--answer`, `--run-dir`, `--add-dir`, `--fallback`, `--builds`; a change equal to what ran (the same call is not paid for again as a control, and `--args` that leave this call's prompt as it was need a change of seat or prompt with them); args in which a string or key names the first checkout (either slash, any case on Windows, at a path boundary), or that have a `branch` or `repoDir` key at any depth, or a `workDir` or `scratchRoot` that is relative or outside the first checkout; a prompt for this call that names the first checkout; a call that began while an earlier one was unfinished, which is named; a replay that does not arrive at the call; `--args` with which the script no longer asks for a call that came before it, which is named; a commit the journal cannot vouch for; a place for the worktree that is outside the checkout where it lands, or not ignored by git.
+
+**Where it works.** The worktree is `<checkout>/sandbox/engine/branches/<run id>`, on a new branch `centimanus/<run id>`, and the run works in the same folder of it as the first run did of its own. The commit is the one the call found, from `tree` in the journal: taken when nothing was changed, refused when something was. A run made before trees were kept has its commit worked out only when it is certain: it follows no other run, and every call reserved before this one ended with a commit the engine made or with nothing changed. When it is not known, `--from-commit <sha>` names it, and the ask and the journal say so; it never overrides what the journal knows. `--repo <dir>` names a checkout that holds the commit, when the first run's is gone. The engine removes neither the worktree nor the branch, even when a check then stops the run; its last lines give both results, the `git diff` between the two trees and the two commands that remove them.
+
+It exits as the other commands do on the same script: 0 complete, 3 when a reader of the script (a brief's, or the kit's) says it came out stopped or parked, or a brief's call failed, and 1 when the run did not return.
 
 ### room
 
@@ -178,6 +202,19 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **The cap bounds reserved seat attempts.** A cap met inside `parallel` starts nothing past it, and a call waiting for a slot is not reserved. Proved by `runtime.test.ts`, `guarded.test.ts` and `continue.test.ts` (a call answered from a journal does not count against the cap).
 - **A seat attempt is written down before it starts.** A call whose reservation cannot be written is not started. Proved by `runtime.test.ts` and `lifecycle.test.ts`.
 - **Each call's tree is on record.** Each reservation of a checked run says where HEAD stood and how many paths were changed as that attempt began. A read that fails or takes too long is `tree: null` and ends nothing. Proved by `runtime.test.ts`, `seatcommit.test.ts` and `continue.test.ts`.
+- **The replay of a branch stops before the changed call.** It holds only the calls whose first line comes before that call's. An earlier call that had failed and ended by then is null, which is what the script was given, and is not paid for. Proved by `branch.test.ts`.
+- **No branch is made at a call that began while an earlier one was unfinished.** An earlier call is unfinished when any line of it in the journal comes after this call's first: still out, or held at a usage window, sent to the fallback or not started at first, and made again. Its answer and its commit may not be what this call started from, so the branch is refused and each such call named; the list says so too. Proved by `branch.test.ts`.
+- **A free walk finds the changed call before anything is paid for.** The script runs to the first call the replay does not answer, with no seat, no reservation, no registration and a temporary folder that is removed. It must be the call named; with `--args`, the same trail and label, with every earlier call answered. A script that returns before it is refused here: the runtime alone would end such a run `returned` with nothing paid. A walk takes no guard. Proved by `branch.test.ts` and `runtime.test.ts`.
+- **The paid run of a branch is held to the walk.** A first unanswered call with another key, or a seat map that names no seat for it, ends the run before anything is reserved. Proved by `runtime.test.ts`.
+- **A branch changes one call, and the change is kept.** It is in the seat map's `calls`, by the call's key, so `seats.json` has it and a continue of the branch still sends that call to the new seat. An edited prompt is kept there and in the journal's first lines. `continue --args` on a branch, and a plain `continue` of one whose script was edited since, walk the script first, free: when the new args or the edit reword or leave out the changed call, or change a call before it, the change no longer applies and the continue is refused. A branch of that branch whose `--args` reword the call drops the edited prompt, and the ask says so and prints the new words. Proved by `runtime.test.ts`, `continue.test.ts` and `branch.test.ts`.
+- **The changed call never falls back.** Its answer comes from the vendor asked for. A launch with that call on Codex and no Codex room is refused, a fallback named or not, even when a continue would answer the call from the journal. Refused for usage and not to be made again (the reset past the longest wait or not known, or refused three times), it ends the run on either vendor before any later call is reserved. Proved by `preflight.test.ts` and `continue.test.ts`.
+- **Checks and the ask see the changed seat.** Sign-in, a named model and room count it, and the ask prints it on a line of its own. Proved by `preflight.test.ts`, `runtime.test.ts` and `launch.test.ts`.
+- **The ask of a branch pays for nothing and makes nothing.** Without `--go`: no seat call, no ping, no worktree, no branch, no registration. Proved by `branch.test.ts`.
+- **The ask lists each later call on the seat it will be sent to.** That is the kept map's, with the seat it had when that was another. One that failed there is said to be asked again and paid for. Proved by `branch.test.ts`.
+- **A branch's commit is the journal's, certain, or refused.** It is read from the call's first attempt. Proved by `branch.test.ts`.
+- **A branch starts exactly at its commit.** Its HEAD must be that commit and its tree clean, though it follows a run; a continue still only notes both. Proved by `preflight.test.ts` and `continue.test.ts`.
+- **A branch works only in its own worktree.** The place is checked before it is made, and args or a prompt that name the first checkout are refused. Proved by `branch.test.ts`.
+- **A branch's record says what it is.** Its first line names the run it follows and, in `branch`, the call, the commit and how it was known, and the seat before and after. Proved by `runtime.test.ts`, `continue.test.ts` and `branch.test.ts`.
 - **A known reading above its limit blocks a seat call.** The default is 90 percent of either window, and it is a setting. Proved by `budget.test.ts`, `room.test.ts` and `guarded.test.ts`.
 - **A refusal names the knob that changes it.** It says the window, the limit, where the limit came from (default, `limits.json` or the run's seat map) and the command that changes it. A refusal a per-call reserve causes does the same for the reserve, with the largest figure that lets the call past. Proved by `budget.test.ts` and `room.test.ts`.
 - **Launch checks precede the optional paid ping.** The tree must be clean, on the branch and HEAD the args name, with each seat's program found and Codex and Claude with room, or `--wait` and a reset within the longest hold. A continued run takes the tree as the run before left it. Proved by `preflight.test.ts` and `continue.test.ts`.
@@ -187,7 +224,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **Matching successful calls replay until the first difference.** A continued run answers a call from the journal when its label, prompt and place match, and from the first call that differs every call runs. A failed call is made again. Proved by `continue.test.ts`.
 - **The engine's own failure ends the run, not the script.** A journal that will not take a line ends the run as broke, the seats are ended, and the checkout is given back or left held with a reason. Proved by `lifecycle.test.ts`.
 - **Codex never waits on an approval nobody can give.** Proved by `seats.test.ts`, which also proves a seat's environment holds none of the launching session's agent variables, and that Claude keeps `CLAUDE_CODE_OAUTH_TOKEN` and nothing else of them.
-- **A usage refusal is handled, not failed.** From Codex, known by its words: with a fallback named, its seats go to it for the rest of the run; with none, the call is held until the window resets, within `--hold-max-min`. From Claude, known by a `rate_limit_event` whose status is `rejected` (the shape is from Claude Code's documentation; no refusal has been captured): the call is held until the reset it names, within `--hold-max-min`. A rejection that asks for usage credits is not held. Proved by `continue.test.ts`, `room.test.ts` and `seats.test.ts`.
+- **A usage refusal is handled, not failed.** From Codex, known by its words: with a fallback named, its seats go to it for the rest of the run; with none, the call is held until the window resets, within `--hold-max-min`. From Claude, known by a `rate_limit_event` whose status is `rejected` (the shape is from Claude Code's documentation; no refusal has been captured): the call is held until the reset it names, within `--hold-max-min`; a reset that has passed by the time it is read is not waited for, and the call is made again at once, one more paid attempt, once for a call. A rejection that asks for usage credits is not held. Proved by `continue.test.ts`, `room.test.ts` and `seats.test.ts`.
 - **A finished run's record outlives its worktree.** Its folder is copied to `<data>/engine-runs/<run id>/` when the run ends, or by `clear` when it died, and the inbox, `wait`, `continue` and `conduct status` read the copy once the run folder is gone. The copy never follows a link or junction, and one that fails fails nothing. Proved by `runfolder.test.ts`, `wait.test.ts`, `continue.test.ts`, `server/test/http-engine.test.ts` and `conductor/test/runs.test.ts`.
 - **The post to the inbox carries a run id and nothing else.** A lost post breaks nothing. Proved by `guarded.test.ts`.
 - **A brief's commits are the engine's.** A read-only brief commits nothing, and what it left changed is kept as `left.diff` and reported. Proved by `seatcommit.test.ts` and `brief.test.ts`.
@@ -218,9 +255,9 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
       left.diff           what a failed or read-only call left changed in the tree
 ```
 
-Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. A run that is continued names the one it follows in `run_start`.
+Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. A run that is continued names the one it follows in `run_start`. A branch's `run_start` also has `branch`: `{ n, label, key, commit, how, was, now, prompt }`, `how` being `journal` or `named` and `prompt` whether the call's prompt was changed.
 
-In a checked run, every `agent_reserved` carries `tree`: `{ head, changed }`, HEAD's sha and the count of changed or untracked paths in the run's working folder, read just before the reservation with `git --no-optional-locks`. It is `null` when git cannot say within three seconds, which is said once per run and stops nothing. A later attempt of the same call carries its own, since an attempt made after a hold may find another tree. A call answered from a journal (`agent_replayed`) carries none. Nothing reads it yet.
+In a checked run, every `agent_reserved` carries `tree`: `{ head, changed }`, HEAD's sha and the count of changed or untracked paths in the run's working folder, read just before the reservation with `git --no-optional-locks`. It is `null` when git cannot say within three seconds, which is said once per run and stops nothing. A later attempt of the same call carries its own, since an attempt made after a hold may find another tree. A call answered from a journal (`agent_replayed`) carries none. `branch` reads a call's first attempt: `changed` 0 gives the commit the call found, more than 0 means no commit holds what it saw, and `null` is not known.
 
 Under the data folder the engine keeps what the inbox and other runs share. The folder is `CENTIMANUS_DATA` when that is set, else `data/` in the main checkout. A linked worktree (how lanes run) finds its main checkout by reading its `.git` file and the `commondir` it points to, with no process started, so every worktree of a repo shares one folder. If that cannot be read, the checkout's own `data/` is used. `room` prints which folder it is using and why on one line. The server and the records package follow the same rule.
 
@@ -264,13 +301,32 @@ Privacy: `text` is one of the engine's own sentences with numbers put in, and `d
 
 Automatic fallback is directional, from Codex to Claude. Claude's launch check and usage hold match Codex's, but Claude's seats have no fallback ([#102](https://github.com/BirchDesignLab/centimanus/issues/102)), and the Claude usage refusal is read from the documented event shape, not from a capture. See [vendor coverage](../docs/roadmap.md#vendor-coverage) before assuming two configurations are interchangeable.
 
+**What a branch cannot do.**
+
+- The kit's runs (`sdd-task`, `sdd-wave`, `branch-review`) are refused. The kit writes the checkout's path, branch and work folder into its prompts, which differ in another worktree, and its reviewers read report files no commit holds.
+- It does not start inside a call: a call is one vendor session.
+- It does not start on work that was never committed, such as after a call that failed with changes left, or between the kit's builder and committer.
+- Files git ignores are absent, or are the present's. The worktree sits inside the checkout, so Node finds the checkout's installed packages as they are now, and services, databases and web pages are as they are now.
+- A seat may also be given the outer checkout's instruction files (`CLAUDE.md`), since its worktree is inside it. This has not been checked for a lean headless seat.
+- One branch is one sample. Two answers from one model differ on their own: it shows what happened, not which vendor is better. The calls after the changed one are new, so their number and cost can be compared afterwards, not promised before.
+- A call held at a usage window when its run ended counts as failed when a branch replays it.
+- A `continue` of a branch cannot always tell that the changed call is still asked for. When the free walk stops at a call the run made before it, the continue goes on, and a change the script no longer asks for is lost without a word. A child workflow edited on its own is not walked for at all.
+- A call with no label is never matched, so no branch goes past one. A script reworded since cannot reach its old calls; a first call, too, must be asked in the same words unless `--args` changes it.
+- A call that is paid for again though it came before the changed one (the ask names it) may find its first work already in the tree: what it had committed by then is in the commit the branch starts from.
+- Later calls keep the first run's seat map, as it was before any fallback: only the one call is changed. An edited prompt is kept as text in the run's `seats.json` and its journal.
+- The check for the first checkout's path does not see a relative path out of the worktree, a path with `.` or `..` parts, a UNC or short (8.3) name, or a junction that leads there.
+- The repository's own `post-checkout` hook runs when the worktree is made, and may write anywhere, the first checkout included.
+- "The script has changed" is said of the run's own script only, not of a child workflow it calls.
+- Of calls side by side, only one that began with every earlier call finished can be branched at. Those asked for after it are paid for again, even if they did not depend on it.
+- A replayed answer may mention the first checkout's paths. The changed call's prompt is checked for them; later prompts are not.
+
 ## Code map
 
 `engine/src/`
 
 | File | What it does |
 | --- | --- |
-| `main.ts` | The command line: `run`, `continue`, `wave`, `brief`, `seats`, `room`, `clear`. Launches a run and says what it came to. |
+| `main.ts` | The command line: `run`, `continue`, `branch`, `wave`, `brief`, `seats`, `room`, `clear`. Launches a run and says what it came to. |
 | `launch.ts` | Parses a launch's options, picks the seat map, and describes the seats before anything is paid for. |
 | `preflight.ts` | The free checks before the first paid call, and the run folder's claim and checks. |
 | `runtime.ts` | Runs a script: `agent`, `parallel`, `pipeline`, `phase`, `log`, `workflow`. Reserves, calls, journals, caps, ends. |
@@ -278,6 +334,7 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 | `checkout.ts` | One owner per checkout: the pipe, the lock, the marker, and `clear`. |
 | `wait.ts` | `wait`: polls a run's journal and its owner until it ends, then says what it came to. |
 | `continue.ts` | Works out how to go on from a run that ended, from what it left. |
+| `branch.ts` | A run paid for again from one of its calls: the journal's calls, the replay, the commit, the refusals, the ask, the free walk and the worktree. |
 | `keep.ts` | Keeps a finished run's folder in the data folder, and says where a run's records are read from now. |
 | `signals.ts` | A run's feedback signals: the mapper from journal lines, and the writer of its file under `feedback/`. |
 | `budget.ts` | Claude's windows as last heard, and the calls out on each vendor across all runs. |

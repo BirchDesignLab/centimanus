@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { Guard } from '../src/preflight.ts'
 import type { Limits, SignInOptions } from '../src/seats/room.ts'
@@ -12,7 +13,26 @@ import type { Limits, SignInOptions } from '../src/seats/room.ts'
 export const FIXTURES = path.join(import.meta.dirname, 'fixtures')
 export const fixture = (name: string): string => path.join(FIXTURES, name)
 
-export const tmp = (name = 'engine-'): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), name)))
+// Every folder made here is removed when the test file ends, as far as it can be: one still held, by a
+// process on its way out, is left and fails nothing. The hook is only for a test file's own process:
+// fixtures/alone.ts imports this too, and a hook there would write a test report into its answer.
+const made: string[] = []
+if (/\.test\.ts$/.test(process.argv[1] ?? '')) {
+  after(() => {
+    for (const dir of made) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        // Held or refused: left for the system to clear.
+      }
+    }
+  })
+}
+export const tmp = (name = 'engine-'): string => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), name)))
+  made.push(dir)
+  return dir
+}
 
 export function sh(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }).trim()
