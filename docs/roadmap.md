@@ -32,13 +32,13 @@ Both vendors support free-form briefs, opt-in web research for a brief, structur
 | A brief can pause for an answer | [#80](https://github.com/BirchDesignLab/centimanus/pull/80) · [Continue](runs.md#answer-a-stop) |
 | Run replay with attempt-level accounting | [#68](https://github.com/BirchDesignLab/centimanus/pull/68) · [Guided tour](tour.md) |
 
-The inbox also has a return digest, desktop alerts, day and night themes and two views of a run. The conductor prints eligible commands. It does not launch them. The public repository has a name. It is MIT licensed.
+The inbox also has a return digest, desktop alerts, day and night themes and two views of a run. Since 22 December it also shows the wire (claims, messages, questions) and answers a question from a paired browser. The conductor prints eligible commands. It does not launch them. The public repository has a name. It is MIT licensed.
 
 ## Open directions
 
 - **Finish a run from the page.** [#12](https://github.com/BirchDesignLab/centimanus/issues/12) tracks answering stops. Today's hook endpoint carries no decisions.
 - **Independent review.** [#13](https://github.com/BirchDesignLab/centimanus/issues/13) tracks blind pairing. Today's second brief can see the working tree.
-- **Coordinate longer jobs.** [#14](https://github.com/BirchDesignLab/centimanus/issues/14) covers holds and messages. A Codex window wait is one specific shipped case.
+- **Coordinate longer jobs.** [#14](https://github.com/BirchDesignLab/centimanus/issues/14) covers holds and messages. A Codex window wait is one specific shipped case, and the [wire](../wire/README.md) covers claims and messages between sessions. Waking a finished session and passing work to the other vendor are still open.
 - **Carry context across worktrees.** [#52](https://github.com/BirchDesignLab/centimanus/issues/52) and [#53](https://github.com/BirchDesignLab/centimanus/issues/53) cover ignored context and linked directories.
 - **Research across a batch.** [#56](https://github.com/BirchDesignLab/centimanus/issues/56) goes beyond a single web-enabled brief with a repo.
 

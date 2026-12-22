@@ -5,6 +5,7 @@ import { DesktopIndex } from './desktop.ts'
 import { createEngineRuns } from './engine-runs.ts'
 import { createApp } from './http.ts'
 import { Store } from './store.ts'
+import { createWire, recordsFile } from './wire.ts'
 
 const secret = token(true)
 if (!secret) throw new Error('could not create the hook token')
@@ -18,7 +19,9 @@ const engine = createEngineRuns({ store, dir: dataDir(), onChange: () => app.not
 // Codex lanes and threads are read from the rollouts Codex writes: at start and every 15 seconds.
 const codexDir = defaultCodexDir()
 const codex = createCodexLanes({ store, dir: codexDir, onChange: () => app.notify() })
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread() })
+// The wire is read through its own command, only while a page is open.
+const wire = createWire({ data: dataDir(), db: recordsFile(dataDir()), onChange: () => app.notify() })
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)

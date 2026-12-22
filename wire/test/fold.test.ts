@@ -202,3 +202,28 @@ test('when a message was heard is the time of the row that first says so', () =>
   const s = fold(rows(...said, { t: 'heard', hand: A, upto: 0, ids: [3] }, { t: 'heard', hand: A, upto: 1 }, { t: 'heard', hand: A, upto: 3, ids: [3] }), live(A), T0)
   assert.deepEqual(s.heard[A]?.map((m) => [m.text, m.heardAt - T0]), [['one', 4], ['two', 5], ['three', 3]])
 })
+
+test('the fold keeps refusals: who was turned away, from what, by whom and when', () => {
+  const s = fold(
+    rows(
+      claim(A, 'gpu'),
+      { t: 'refused', hand: B, thing: 'gpu', show: 'GPU', by: A },
+      { t: 'refused', hand: C, thing: 'gpu', show: 'gpu', by: A },
+      JSON.stringify({ t: 'refused', hand: C, thing: 'gpu' }),
+      { t: 'refused', hand: B, thing: 'gpu', show: 'gpu', by: A },
+    ),
+    live(A),
+    T0,
+  )
+  assert.deepStrictEqual(s.refusals, [
+    { id: 2, at: T0 + 1, hand: B, thing: 'gpu', show: 'GPU', by: A },
+    { id: 3, at: T0 + 2, hand: C, thing: 'gpu', show: 'gpu', by: A },
+    { id: 5, at: T0 + 4, hand: B, thing: 'gpu', show: 'gpu', by: A },
+  ])
+  assert.deepEqual(s.claims.map((c) => c.id), [1], 'a refusal changes no claim')
+})
+
+test('a sent message keeps what the sender wrote as the receiver', () => {
+  const s = fold(rows({ t: 'say', from: A, to: [B, C], said: 'project:lab', text: 'x' }), live(B), T0)
+  assert.equal(s.sent[0]?.said, 'project:lab')
+})

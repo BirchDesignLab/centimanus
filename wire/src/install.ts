@@ -801,7 +801,8 @@ function refusedHere(o: Install): boolean {
   return true
 }
 
-const lineFrom = (input: Readable): Promise<string | null> =>
+/** One line typed, or null when the input ends first. `pair` asks for its word through it too. */
+export const lineFrom = (input: Readable): Promise<string | null> =>
   new Promise((done) => {
     const reader = readline.createInterface({ input, terminal: false })
     reader.once('line', (line) => {
