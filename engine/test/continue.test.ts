@@ -369,13 +369,9 @@ test('a changed call that finds Codex full past the longest wait ends the run, a
   assert.equal(codex.calls.length, 0)
 })
 
-test('a changed call Codex refuses for usage waits for the reset, or fails when that is too far: it never goes to the fallback', async () => {
+test('a changed call Codex refuses for usage waits for the reset and is made again on Codex, never on the fallback', async () => {
   const r = repo()
   const claude = fakeSeat('claude', ok)
-  const codex = fakeSeat('codex', () => ({ fail: WALL }))
-  const far = await launch(r, ['b'], ok, { seats: { claude, codex }, seatMap: moved('b', FALLBACK), holdMaxMs: 0 }, roomy)
-  assert.deepEqual(far.of('agent_reserved').map((l) => [l.label, l.seat]), [['b', 'codex'], ['agent-2', 'claude']])
-  assert.deepEqual(far.end, { how: 'returned', result: [null, 'ok'] })
   const again = fakeSeat('codex', (_req, nth) => (nth === 1 ? { fail: WALL } : { output: 'late' }))
   let resets = 0
   let asked = 0
@@ -388,6 +384,38 @@ test('a changed call Codex refuses for usage waits for the reset, or fails when 
   const held = await launch(r, ['b'], ok, { seats: { claude, codex: again }, seatMap: moved('b', FALLBACK), holdSpareMs: 10 }, { codexLimits: near })
   assert.deepEqual(held.end, { how: 'returned', result: ['late', 'ok'] })
   assert.deepEqual(held.of('agent_reserved').filter((l) => l.label === 'b').map((l) => l.seat), ['codex', 'codex'])
+})
+
+// A branch exists for its one changed call: without it, what follows is not paid for.
+test('a changed call refused for usage that cannot be made again ends the run there, naming the call and the reset, before anything more is reserved', async () => {
+  const at = '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z'
+  // Codex, its reset past the longest wait, with a fallback named and without one.
+  for (const [n, over] of [FALLBACK, {}].entries()) {
+    const r = repo()
+    const claude = fakeSeat('claude', ok)
+    const codex = fakeSeat('codex', () => ({ fail: WALL }))
+    const far = await launch(r, ['b', 'c'], ok, { seats: { claude, codex }, seatMap: moved('b', over), holdMaxMs: 0 }, roomy)
+    assert.equal(far.end.how, 'interrupted', `${n}: ${JSON.stringify(far.end)}`)
+    assert.match((far.end as { reason: string }).reason, new RegExp(`^"b", the call this run changes, was refused for usage by Codex, and its reset at ${at} is past the longest wait`))
+    assert.deepEqual(far.of('agent_reserved').map((l) => [l.label, l.seat]), [['b', 'codex']])
+    assert.deepEqual([claude.calls.length, codex.calls.length], [0, 1])
+  }
+  // Claude, the same.
+  const r = repo()
+  const claude = fakeSeat('claude', () => ({ fail: 'refused', wall: { until: Date.now() + 3_600_000 } }))
+  const onClaude: SeatMap = { calls: { [said('b')]: { seat: 'claude', model: 'opus', effort: 'high' } } }
+  const got = await launch(r, ['b', 'c'], ok, { seats: { claude }, seatMap: onClaude, holdMaxMs: 60_000 })
+  assert.equal(got.end.how, 'interrupted', JSON.stringify(got.end))
+  assert.match((got.end as { reason: string }).reason, new RegExp(`^"b", the call this run changes, was refused for usage by Claude, and its reset at ${at} is past the longest wait`))
+  assert.deepEqual(got.of('agent_reserved').map((l) => l.label), ['b'])
+  // Refused each time it was made: it is held twice at most, and then the run ends too.
+  const often = repo()
+  let tries = 0
+  const stubborn = fakeSeat('claude', () => (++tries <= 3 ? { fail: 'refused', wall: { until: Date.now() + 20 } } : { output: 'ok' }))
+  const held = await launch(often, ['b', 'c'], ok, { seats: { claude: stubborn }, seatMap: onClaude, holdSpareMs: 5 })
+  assert.equal(held.end.how, 'interrupted', JSON.stringify(held.end))
+  assert.match((held.end as { reason: string }).reason, /^"b", the call this run changes, was refused for usage by Claude each of the 3 times it was made/)
+  assert.deepEqual(held.of('agent_reserved').map((l) => l.label), ['b', 'b', 'b'])
 })
 
 test('another call that sends Codex to the fallback for the rest of the run does not take the changed call with it', async () => {

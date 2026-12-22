@@ -39,7 +39,8 @@ export type SeatRule = { seat: string; model?: string; effort?: string }
 // `calls`: the rule for one call, by its key (journal.ts, keyOf), looked at before any label. A
 // branch changes one call this way (`engine branch`), and as it is part of the map it is in the kept
 // `seats.json`, so a run that continues the branch still carries it. `prompt` is sent in place of the
-// script's own; the key is still made from the script's. Such a call never falls back.
+// script's own; the key is still made from the script's. Such a call never falls back, and one refused
+// for usage that cannot be made again ends the run.
 export type CallRule = SeatRule & { prompt?: string }
 export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; calls?: Record<string, CallRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: SeatRule }; claude?: Partial<Budget> }
 
@@ -998,8 +999,12 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         // Claude has no fallback yet (#102): its call only waits. Either way the call is made again,
         // as one more paid attempt. Twice at most for one call.
         const walled = isVendor(seat.name) ? seat.name : null
+        const who = walled === 'codex' ? 'Codex' : 'Claude'
+        // A branch exists for its one changed call: refused for usage and not to be made again, it ends
+        // the run, on either vendor, before anything after it is reserved.
+        const gone = (why: string): void => st.interrupt(`"${label}", the call this run changes, was refused for usage by ${who}${why}: nothing more is started. Go on from this run once there is room`)
+        if (wall && changed && !st.ending && holds >= 2) gone(` each of the ${holds + 1} times it was made`)
         if (wall && walled && !st.ending && st.reserved < o.cap && holds < 2) {
-          const who = walled === 'codex' ? 'Codex' : 'Claude'
           const to = walled === 'codex' && !changed ? st.seatMap.codex?.fallback : undefined
           let m: string
           if (to && to.seat !== 'codex' && o.seats[to.seat]) {
@@ -1016,7 +1021,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             // Claude's windows as its refusal's own stream gave them, else as last kept.
             const figures = walled === 'codex' ? seeCodex() : (limits ?? (data ? readClaudeLimits(data) : null))
             const until = wallUntil(walled, res, figures, at, o.holdSpareMs)
-            if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) break
+            if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) {
+              if (changed) gone(until === null ? ', and when its window resets is not known' : `, and its reset at ${new Date(until).toISOString()} is past the longest wait`)
+              break
+            }
             m = `${who} refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
