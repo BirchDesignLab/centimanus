@@ -7,7 +7,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { readHands } from '../src/hands.ts'
 import { append, readRows } from '../src/log.ts'
 import type { Event } from '../src/log.ts'
@@ -281,13 +281,44 @@ test('answer --page with no key file, a wrong key or other input writes no row a
     assert.deepEqual([r.code, r.said.ok, r.said.key], [2, false, false], input.slice(0, 60))
     assert.ok(!r.out.includes(key) && !r.err.includes(key))
   }
-  // A key file that cannot be read as one is no pairing.
-  for (const text of ['{', '{"sha256":7}', '{"sha256":"abc","made":1}']) {
+  // A key file that is there and holds no hash: an error, and nothing that tells the page its key is wrong.
+  for (const text of ['{', 'null', '{"sha256":7}', '{"sha256":"abc","made":1}']) {
     fs.writeFileSync(path.join(data, 'page-key.json'), text)
-    assert.equal((await answerIn(w, withKey(key), at)).said.key, true, text)
+    const damaged = await answerIn(w, withKey(key), at)
+    assert.deepEqual([damaged.code, damaged.said.ok, damaged.said.key], [2, false, false], text)
+    assert.match(damaged.said.error ?? '', /damaged.*npm run wire -- pair/, text)
   }
   assert.equal(fs.existsSync(db), false, 'the records file was never opened')
   assert.equal(fs.existsSync(path.join(data, 'wire')), false, 'no hand was made')
+})
+
+test('a key file that cannot be read is an error that does not say the key is wrong; only a missing one is no pairing', async () => {
+  const w = world()
+  const file = path.join(w.data, 'page-key.json')
+  // A folder where the file should be: there, and not to be read.
+  fs.mkdirSync(file, { recursive: true })
+  const r = await answerIn(w, JSON.stringify({ key: 'a'.repeat(32), ask: 1, text: 'yes' }))
+  assert.deepEqual([r.code, r.said.ok, r.said.key], [2, false, false])
+  assert.match(r.said.error ?? '', /could not be read/)
+  assert.equal(fs.existsSync(w.file) && w.events().length > 0, false)
+  fs.rmdirSync(file)
+  assert.equal((await answerIn(w, JSON.stringify({ key: 'a'.repeat(32), ask: 1, text: 'yes' }))).said.key, true)
+})
+
+test('a key file held for a moment by another program is read again', async (t) => {
+  const w = three()
+  const asked = ask(w.call(A), { text: 'drop it?' })
+  assert.ok(asked.did === 'asked')
+  const key = keyIn((await pairIn(w, w.data)).out)
+  const real = fs.readFileSync
+  let held = 2
+  const read = mock.method(fs, 'readFileSync', ((file: fs.PathOrFileDescriptor, ...rest: []) => {
+    if (String(file).endsWith('page-key.json') && held-- > 0) throw Object.assign(new Error('held'), { code: 'EBUSY' })
+    return real(file, ...rest)
+  }) as typeof fs.readFileSync)
+  t.after(() => read.mock.restore())
+  assert.deepEqual((await answerIn(w, JSON.stringify({ key, ask: asked.id, text: 'keep it' }))).said, { ok: true, ask: asked.id })
+  assert.ok(held < 0, 'it was held, and then read')
 })
 
 test('answer --page with the right key answers once, as the developer', async () => {

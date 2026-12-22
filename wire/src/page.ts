@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { open } from '../../records/src/db.ts'
+import { passing, pause } from './hands.ts'
 import { inbox, WIRE } from './log.ts'
 import type { Sent, Standing } from './log.ts'
 import { clashes } from './things.ts'
@@ -28,6 +29,7 @@ export const MAX_ANSWERED = 20
 export const MAX_ASKS = 50
 const DAY_MS = 24 * 60 * 60_000
 const MAX_INPUT = 1024 * 1024
+const TRIES = 5
 // The installer's own mark of a Claude Code session's shell (install.ts). A test holds the two the same.
 const MARKERS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']
 
@@ -153,15 +155,29 @@ export function pair(data: string, now: number): string {
   return key
 }
 
-// `unpaired`: there is no key file, or it is not one.
-function keyCheck(data: string, key: string): 'right' | 'wrong' | 'unpaired' {
+// `unpaired`: there is no key file, and only that. A file that is there and cannot be read, or holds no
+// hash, says nothing of the key in the browser: it is an `error`, and the page keeps its key.
+function keyCheck(data: string, key: string): 'right' | 'wrong' | 'unpaired' | { error: string } {
+  let text = ''
+  for (let i = 0; ; i++) {
+    try {
+      text = fs.readFileSync(keyFile(data), 'utf8')
+      break
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code
+      if (code === 'ENOENT') return 'unpaired'
+      // What another program holds for a moment is tried again, as a hand's file is.
+      if (!passing(e) || i + 1 >= TRIES) return { error: `the pairing key file could not be read (${code ?? 'no code'}): nothing was answered` }
+      pause(2 + i * 3)
+    }
+  }
   let hex: unknown
   try {
-    hex = (JSON.parse(fs.readFileSync(keyFile(data), 'utf8')) as { sha256?: unknown } | null)?.sha256
+    hex = (JSON.parse(text) as { sha256?: unknown } | null)?.sha256
   } catch {
-    return 'unpaired'
+    hex = undefined
   }
-  if (typeof hex !== 'string' || !/^[0-9a-f]{64}$/.test(hex)) return 'unpaired'
+  if (typeof hex !== 'string' || !/^[0-9a-f]{64}$/.test(hex)) return { error: 'the pairing key file is damaged: run npm run wire -- pair in a terminal' }
   return crypto.timingSafeEqual(sha256(key), Buffer.from(hex, 'hex')) ? 'right' : 'wrong'
 }
 
@@ -211,6 +227,7 @@ export function answerFromPage(input: string | null, o: PageCaller): PageAnswere
   const checked = keyCheck(o.data, fields.key)
   if (checked === 'unpaired') return no('no browser is paired with this machine: run npm run wire -- pair in a terminal', true)
   if (checked === 'wrong') return no('that is not the key this machine was last paired with: run npm run wire -- pair in a terminal', true)
+  if (checked !== 'right') return no(checked.error)
   try {
     const db = open(o.file)
     try {
