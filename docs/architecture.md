@@ -66,8 +66,24 @@ The default data folder is `data/` in the main Centimanus checkout. Linked workt
 | Engine | Registrations and locks under the data folder, and each run's [feedback signals](../engine/README.md#feedback-signals) under `feedback/`: no prompt, path or branch, only the worked repo's name in `project`. Journals, arguments, raw streams and diffs under the [worked checkout](../engine/README.md#files-a-run-leaves). | Vendor CLIs use their accounts. Tools, web access and explicitly requested publishing can reach external services. Signals leave the machine only as issues the developer approves in tare's digest. |
 | Records | `records.db` or `CENTIMANUS_RECORDS`. Versions and retired records persist. | Local SQLite. The inbox's retention policy does not apply. |
 | Conductor | Programs, human decisions and run evidence | `gh` reads pull requests. Status and forecast print information without starting the engine. |
+| Wire | Claims, messages and questions in the records file, and each session's folder and what it says it is doing, in hand files under the data folder | Nothing. It opens no network connection. |
 
 Treat the machine and other local processes as part of the trust boundary. Keep the live inbox on loopback. Review recordings and logs before sharing. Ignored files can still contain sensitive material. Never include `data/token` or a full hook URL in a report.
+
+## How two sessions stay off each other
+
+A session calls the [wire](../wire/README.md) through an MCP server its client starts. A claim looks at an append-only list in the records file and writes to it in one transaction: of two claims made at once, the one that goes first wins. A message waits in the same list until its hand next calls. The wire shares no process with the inbox and stops nothing.
+
+```mermaid
+flowchart LR
+  A["Claude Code session"] -->|MCP| M["wire server"]
+  B["Codex thread"] -->|MCP| N["wire server"]
+  C["You"] -->|npm run wire| L
+  M --> L[("records: the wire log")]
+  N --> L
+  M --> H["hand files"]
+  N --> H
+```
 
 ## What makes a step ready?
 

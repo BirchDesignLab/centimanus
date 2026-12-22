@@ -397,3 +397,37 @@ What Codex says when its sandbox refuses a command: one lean `codex exec --json`
 - **Lean, before the fix:** both the write and `git status` were rejected before they started ("blocked by policy"), and the `--json` stream had no tool item at all. `--ignore-user-config` had dropped the config's `[windows] sandbox = "elevated"`, and without it Codex on Windows runs no command. Output kept in `sandbox/codex-refusal/lean-nosandbox/` and `lean-read-nosandbox/`.
 - **Default, and lean after carrying `windows.sandbox` over:** `git status` ran (`command_execution`, completed, exit 0). The write ran and Windows denied it: `command_execution`, `failed`, exit 1, "Access to the path ... is denied".
 - **For #106:** neither the stream nor the rollout marks a sandbox refusal apart from any command that exits non-zero. The rollout gives only the error text. So Codex's refused count stays null, and the books say "not reported".
+
+## wire-probe.mjs
+
+Run 12-22-26 on Windows 11 with Claude Code 2.1.331 and Codex 0.177.4. It asks what each vendor tells a local MCP server about the session that calls it, and how a message from outside reaches a session. The [wire](../../wire/README.md) leans on the answers.
+
+| Run | Paid | What it does |
+|---|---|---|
+| `claude` | one Haiku turn | An MCP tool call in a throwaway project, with http hooks that answer two events with context |
+| `codex` | one gpt-6-luna turn at low effort, maybe a second | An MCP tool call under `codex exec`, a project `.codex/hooks.json`, then `codex queue` to that thread |
+
+Claude Code:
+
+- **C1.** A stdio MCP server's own environment has `CLAUDE_CODE_SESSION_ID`, the value hooks carry as `session_id`. The server's working folder is the session's.
+- **C2.** Every `tools/call` carries `params._meta["claudecode/toolUseId"]`. The `PreToolUse` hook for that call carries the same `tool_use_id`, plus `session_id` and `mcp_server`.
+- **C3.** The server's `instructions` (from `initialize`) reach the model.
+- **C4.** An http hook's reply `{"hookSpecificOutput":{"hookEventName":...,"additionalContext":"..."}}` reaches the model on `UserPromptSubmit` and on `PostToolUse`.
+
+Codex:
+
+- **X1.** The server's environment has nothing that names the thread. Every `tools/call` carries `params._meta["x-codex-turn-metadata"]` with `thread_id`, `session_id`, `turn_id`, `model`, `thread_source`, `turn_trigger` and `workspaces` (an object keyed by folder). `params._meta.threadId` is the same id.
+- **X2.** The server's `instructions` reach the model.
+- **X3.** Under `approval_policy="never"` a call is refused ("MCP tool call requires approval, but approval policy is never") unless the server has `default_tools_approval_mode="approve"` in its `mcp_servers.<name>` table.
+- **X4.** `codex queue --thread <id> --message <text>` stores a message for a thread and prints its id. `--resume` needs a local daemon. With none, nothing runs and the message waits.
+- **X5.** A project `.codex/hooks.json` in Claude Code's shape did not fire under `codex exec`, even with `--dangerously-bypass-hook-trust`. Codex hooks stay with [#104](https://github.com/BirchDesignLab/centimanus/issues/104).
+
+The tests in `wire/test/mcp.test.ts` use the `_meta` shapes of C2 and X1 with made-up ids. Raw output goes under `sandbox/wire-probe/`.
+
+## wire-live.mjs
+
+`node scripts/probes/wire-live.mjs`. **Paid:** one Haiku turn of about a dozen small steps and one gpt-6-luna turn at low effort.
+
+It runs the [wire](../../wire/README.md) with both vendors' real clients at once. Each starts the wire's own MCP server with a records file and a data folder under `sandbox/wire-live/`, so the machine's own are not written. The Claude Code session claims a folder, the Codex session asks for the same one, and each sends the other a message. It prints what both answered and the wire's log. Raw output goes under `sandbox/wire-live/`.
+
+The run of 12-22-26: a Claude Code session on Haiku claimed a folder, a Codex session on gpt-6-luna was told who held it, each said one thing to the other and heard the other, and both exited 0 in 30 seconds with six rows in the log. It was made before the review's fixes to the wire and has not been run since.
