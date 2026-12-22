@@ -74,7 +74,7 @@ npm run engine -- branch RUN_ID
 npm run engine -- branch RUN_ID --at 1 --on claude --cap 2
 ```
 
-Both commands are free. The second says what would be paid for, on which seat, from which commit, and where. The same command with `--go` is a **paid launch**: it makes a new worktree under `sandbox/engine/branches/` on a new branch, leaves your checkout as it is, and leaves the worktree for you to compare and remove. The kit's runs cannot be branched yet. The [engine reference](../engine/README.md#branch-paid-with---go) has the options, refusals and limits.
+Both commands are free. The second says what would be paid for, on which seat, from which commit, and where. The same command with `--go` is a **paid launch**: it makes a new worktree under `sandbox/engine/branches/` on a new branch, leaves your checkout as it is (unless the repository's own `post-checkout` hook, which runs then, writes there), and leaves the worktree for you to compare and remove. Later calls keep the first run's seats. An edited prompt is kept in the new run's folder. The kit's runs cannot be branched yet. The [engine reference](../engine/README.md#branch-paid-with---go) has the options, refusals and limits.
 
 ## Change a limit deliberately
 

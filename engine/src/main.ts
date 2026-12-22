@@ -571,18 +571,17 @@ async function branchCommand(argv: string[]): Promise<number> {
   const seatMap: SeatMap = { ...map, calls: { ...others, [w.key]: { ...rule, ...(prompt === undefined ? {} : { prompt }) } } }
 
   // The options the run before was started with, then the ones named here, which win. A folder its
-  // seats were given inside its own checkout is not carried: it is the wrong tree.
+  // seats were given in its own checkout, or holding it, is not carried: it is the wrong tree.
   const runId = newRunId()
   const place = placeReasons(repo, runId, data)
   if (place.length) throw new Error(place.join('; '))
   const dir = path.join(branchesDir(repo), runId)
   const l = p.launch ?? {}
-  const carried: string[] = []
-  const left: string[] = []
-  for (const d of Array.isArray(l.addDirs) ? l.addDirs.map(String) : []) {
-    if (inWrong.some((t) => within(realOf(t), realOf(d)))) left.push(`not given to the seats, as it is inside the first checkout: --add-dir ${d}`)
-    else carried.push('--add-dir', d)
-  }
+  const dirs = Array.isArray(l.addDirs) ? l.addDirs.map(String) : []
+  const wrong = (d: string): boolean => inWrong.some((t) => within(realOf(t), realOf(d)) || within(realOf(d), realOf(t)))
+  const left = dirs.filter(wrong)
+  const given = dirs.filter((d) => !wrong(d))
+  const carried = given.flatMap((d) => ['--add-dir', d])
   for (const [flag, v] of [['--timeout-min', l.timeoutMin], ['--at-once', l.atOnce], ['--permission-mode', l.permissionMode], ['--hold-max-min', l.holdMaxMin]] as const) {
     if (typeof v === 'number' || typeof v === 'string') carried.push(flag, String(v))
   }
@@ -593,11 +592,12 @@ async function branchCommand(argv: string[]): Promise<number> {
   const launched = await launchOf(o, { args, seatMap })
   const isBrief = isBriefScript(launched.script)
   const limits = readLimits(limitsFile(data))
-  const shown = { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from: launched.from, readOnly: readOnlyBrief(args, isBrief), web: webBrief(args, isBrief), limits }
-  const changedLine = `  the changed call ${w.key.slice(0, 8)}: `
-  const now = describeSeats({ calls: { [w.key]: rule } }, shown).find((x) => x.startsWith(changedLine))?.slice(changedLine.length).replace(/; it never goes to a fallback$/, '') ?? seatName(rule)
   const calls = callsOf(lines)
   const byKey = new Map(calls.map((c) => [c.key, c]))
+  const labels = { ...Object.fromEntries(calls.map((c) => [c.key, c.label])), [w.key]: call.label }
+  const shown = { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from: 'branch' as SeatsFrom, labels, readOnly: readOnlyBrief(args, isBrief), web: webBrief(args, isBrief), limits }
+  const changedLine = `  the changed call ${w.key.slice(0, 8)}: `
+  const now = describeSeats({ calls: { [w.key]: rule } }, shown).find((x) => x.startsWith(changedLine))?.slice(changedLine.length).replace(/; it never goes to a fallback$/, '') ?? seatName(rule)
   const listed = (key: string, label: string): AskCall => {
     const c = byKey.get(key)
     return { n: c?.n ?? null, label, seat: c?.was ? `${seatName(c.was)}${c.ended === 'failed' ? ' (it failed there, and stays failed)' : ''}` : `replayed there from run ${c?.from}` }
@@ -618,7 +618,7 @@ async function branchCommand(argv: string[]): Promise<number> {
     unasked: [...replay.keys()].filter((k) => !asked.has(k)).map((k) => byKey.get(k)?.label ?? k),
     scriptChanged: p.scriptHash !== null && hashOf(fs.readFileSync(p.script)) !== p.scriptHash,
     dropped: before?.prompt !== undefined && kept === undefined && written === undefined,
-    args: b.args ?? null, cap: o.cap as number, under: branchesDir(repo), commit, how, sub: folder,
+    args: b.args ?? null, cap: o.cap as number, under: branchesDir(repo), commit, how, sub: folder, carried: given, left,
     seats: describeSeats(seatMap, { ...shown, dispatched: launched.dispatched }),
     claude: rulesOf(seatMap).some(([, r]) => r.seat === 'claude'),
   })) say(line)
@@ -639,7 +639,7 @@ async function branchCommand(argv: string[]): Promise<number> {
   say('')
   let got: Launched
   try {
-    got = await launch(o, { runId: b.runId, kept: { args, seatMap }, replay, branch, says: [`branches run ${b.runId} at ${at}, ${call.label}: ${w.answered.length} call(s) answered from its journal`, ...left] }, {}, { runId, name: `${name ?? path.basename(p.script)}, from ${call.label}` })
+    got = await launch(o, { runId: b.runId, kept: { args, seatMap }, replay, branch, says: [`branches run ${b.runId} at ${at}, ${call.label}: ${w.answered.length} call(s) answered from its journal`] }, {}, { runId, asked: true, name: `${name ?? path.basename(p.script)}, from ${call.label}` })
   } finally {
     // Said however the run went, a launch that threw included.
     for (const line of ends()) say(line)
@@ -650,8 +650,9 @@ async function branchCommand(argv: string[]): Promise<number> {
 }
 
 // `own`: the run's id, when the command needed it before the launch (a branch names its worktree by
-// it), and the row's name in the inbox, when it is not the brief's.
-async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { runId?: string; name?: string } = {}): Promise<Launched> {
+// it), and the row's name in the inbox, when it is not the brief's. `asked`: the limits and seats were
+// just said, by the ask of a branch, and are not said again.
+async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { runId?: string; name?: string; asked?: boolean } = {}): Promise<Launched> {
   const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = await launchOf(o, follows?.kept, built)
   const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
   const isBrief = isBriefScript(script)
@@ -696,8 +697,10 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { ru
   }
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
   const limits = readLimits(limitsFile(dataDir()))
-  for (const problem of limits.problems) say(problem)
-  for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits })) say(line)
+  if (!own.asked) {
+    for (const problem of limits.problems) say(problem)
+    for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits })) say(line)
+  }
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({

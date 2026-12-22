@@ -201,6 +201,9 @@ test('the walk calls no seat, reserves nothing, registers no run and leaves no f
   // A map that names a seat this machine has no adapter for still walks: the walk calls none.
   const odd = await walk({ runId: f.id, script: fixture('labels.js'), args: { labels: ['a'] }, cwd: r.dir, seatMap: { rules: { a: { seat: 'codex', model: 'gpt-x' } } }, replay: new Map() })
   assert.equal(odd.at?.label, 'a')
+  // One that cannot be read throws, and leaves no folder either.
+  await assert.rejects(walk({ runId: f.id, script: fixture('labels.js'), args: { labels: ['a'] }, cwd: r.dir, seatMap: { calls: { k: null } } as never, replay: new Map() }), TypeError)
+  assert.deepEqual(tempLeft(f.id), [])
 })
 
 test('refused: a script that returns, or throws, before it comes to the call', async () => {
@@ -266,6 +269,9 @@ test('args are refused for any string or key that names the first checkout, or a
   assert.match(why({ files: { 'C:\\git\\app\\a.ts': 1 } }) as string, /the args name the first checkout/)
   assert.match(why({ branch: 'main' }) as string, /the args have a "branch" key/)
   assert.match(why({ tasks: [{ repoDir: '.' }] }) as string, /the args have a "repoDir" key/)
+  assert.match(why({ workDir: 'sandbox/w' }) as string, /the args' workDir is relative \("sandbox\/w"\)/)
+  assert.match(why({ scratchRoot: 'sandbox\\s' }) as string, /the args' scratchRoot is relative/)
+  assert.equal(why({ workDir: 'D:\\w', scratchRoot: '', task: { workDir: 'mine' } }), null, 'only the two the launch reads, when they name a folder')
   assert.match(why({ repoDir: 'C:\\git\\app' }, true) as string, /one of the kit's scripts.*slice 2/s)
 })
 
@@ -867,4 +873,55 @@ test('a branch of an edited-prompt branch with --args that reword the call: the 
   assert.match(w.text(), /prompt: the changed one that run sent, as it was/)
   assert.doesNotMatch(w.text(), dropped)
   assert.match(w.codex.calls[3]?.prompt ?? '', /^Edited by hand\./)
+})
+
+// ---------- folders, and the seats as they are said ----------
+test('refused with nothing made: args with a relative work folder', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a'] })
+  for (const key of ['workDir', 'scratchRoot']) {
+    await refused(w, [f.id, '--at', 'a', '--on', 'codex', '--cap', '3', '--go', '--args', file(JSON.stringify({ labels: ['a'], [key]: 'sandbox/w' }))], new RegExp(`the args' ${key} is relative`))
+  }
+})
+
+test('a folder that is in the first checkout, or holds it, is not given to the seats; the ask lists those given and those left out', async () => {
+  const w = quietWorld()
+  const [up, inside, apart] = [path.dirname(w.r.dir), path.join(w.r.dir, 'web'), realOf(tmp('engine-apart-'))]
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a'] }, { launch: { addDirs: [up, inside, apart] } })
+  const go = [f.id, '--at', 'a', '--on', 'codex', '--cap', '3']
+  assert.equal(await branchCommand(go), 0, why(w))
+  const lines = (says: string) => w.said.filter((l) => l.includes(says))
+  assert.deepEqual(lines('also given to the seats, as in that run: '), [`      also given to the seats, as in that run: ${apart}`])
+  assert.deepEqual(lines('not given to the seats'), [up, inside].map((d) => `      not given to the seats, as it is in the first checkout or holds it: ${d}`))
+  assert.equal(await branchCommand([...go, '--go']), 0, why(w))
+  const got = w.codex.calls[0]?.extraDirs ?? []
+  assert.deepEqual([up, inside, apart].map((d) => got.includes(d)), [false, false, true])
+})
+
+test('the seats of a branch are said once, with --go too, as the first run\'s map with the call changed', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a'] })
+  for (const go of [[], ['--go']]) {
+    w.quiet()
+    assert.equal(await branchCommand([f.id, '--at', 'a', '--on', 'codex', '--cap', '3', ...go]), 0, why(w))
+    assert.deepEqual(w.said.filter((l) => /^seats: /.test(l)), ["seats: that run's seat map, with the one call changed; cap: 3 paid attempts"])
+    assert.equal(w.said.filter((l) => /the changed call \w{8}: /.test(l)).length, 1)
+    assert.equal(w.said.filter((l) => /^limits in force: /.test(l)).length, 1)
+  }
+})
+
+test('the changed call of a web brief is shown with the tools it gets: the reader the web, the writer not', async () => {
+  const found = (): FakeReply => ({ output: 'found\nLEFT: nothing' })
+  const w = world(found, found)
+  const f = await briefRun(w, '--read-only', '--web')
+  assert.equal(await branchCommand([f.id, '--at', 'reader', '--on', 'claude', '--cap', '2']), 0, why(w))
+  assert.match(w.text(), /^ +now claude sonnet\/high, permission mode auto, tools Read,Glob,Grep,WebFetch,WebSearch, lean context$/m)
+  assert.match(w.text(), /^ {2}the changed call \w{8}: claude .*tools Read,Glob,Grep,WebFetch,WebSearch, /m)
+  assert.doesNotMatch(w.text(), /if it is the reader/)
+
+  const v = world(found, (req, nth) => (req.label === 'reader' ? found() : writes('built.txt')(req, nth)))
+  const g = await briefRun(v, '--web')
+  assert.equal(await branchCommand([g.id, '--at', 'implementer', '--on', 'claude', '--cap', '2']), 0, why(v))
+  assert.match(v.text(), /^ {2}the changed call \w{8}: claude .*tools Bash,Read,Edit,Write,Glob,Grep, /m)
+  assert.doesNotMatch(v.text(), /if it is the reader/)
 })

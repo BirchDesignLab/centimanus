@@ -148,13 +148,13 @@ export type Walk = { at: Walked | null; answered: Array<{ key: string; trail: st
 // otherwise change what the paid run after it is given.
 export async function walk(o: { runId: string; script: string; args: unknown; cwd: string; seatMap: SeatMap; replay: Map<string, unknown> }): Promise<Walk> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `centimanus-walk-${o.runId}-`))
-  const seats: Record<string, Seat> = {}
-  for (const name of ['claude', ...rulesOf(o.seatMap).map(([, r]) => r.seat)]) {
-    seats[name] = { name, run: () => { throw new Error('a walk calls no seat') } }
-  }
   const stray = catchStrays()
   let at: Walked | null = null
   try {
+    const seats: Record<string, Seat> = {}
+    for (const name of ['claude', ...rulesOf(o.seatMap).map(([, r]) => r.seat)]) {
+      seats[name] = { name, run: () => { throw new Error('a walk calls no seat') } }
+    }
     const end = await run({
       runId: o.runId, script: o.script, args: structuredClone(o.args), argsFile: null, seats, seatMap: o.seatMap, cap: 1, runDir: dir, cwd: o.cwd, extraDirs: [], timeoutMs: 1_000,
       say: () => {}, strays: stray.strays, follows: o.runId, replay: structuredClone(o.replay), walk: (c) => { at = c },
@@ -245,11 +245,16 @@ const KIT_ARGS = ". This is one of the kit's scripts: it writes the checkout's p
 const cut = (s: string): string => (s.length > 100 ? `${s.slice(0, 100)}...` : s)
 
 // Why these args cannot be run in another worktree, or null: a string or a key that names the first
-// checkout, or a `branch` or `repoDir` key, at any depth. Pure.
+// checkout, or a `branch` or `repoDir` key, at any depth; or a relative `workDir` or `scratchRoot`, the
+// folders a launch makes, which would be read from the launcher's own folder. Pure.
 export function argsReason(args: unknown, tops: string[], kit: boolean, win = WIN): string | null {
   const stack: unknown[] = [args]
   const seen = new Set<unknown>()
   let why: string | null = null
+  for (const k of ['workDir', 'scratchRoot']) {
+    const v = obj(args)?.[k]
+    if (typeof v === 'string' && v && !(win ? path.win32 : path.posix).isAbsolute(v)) why ??= `the args' ${k} is relative (${JSON.stringify(cut(v))}), so it is no folder of the branch's own worktree`
+  }
   const look = (s: string): void => {
     const found = namesCheckout(s, tops, win)
     if (found !== null) why ??= `the args name the first checkout (${JSON.stringify(cut(found))}), so a seat would work in the wrong tree`
@@ -326,7 +331,7 @@ const NOT_TAKEN: Record<string, string> = {
   '--cwd': 'a branch works in its own worktree, and --repo names the checkout to make it in',
   '--answer': 'a branch answers no stop: continue the run, or the branch',
   '--run-dir': 'the run folder is the usual one in the new worktree',
-  '--add-dir': "the first run's folders are carried, those inside its checkout left out",
+  '--add-dir': "the first run's folders are carried, those in its checkout or holding it left out",
   '--fallback': "the changed call never falls back, and the first run's seat map is kept",
   '--builds': "the first run's seat map is kept",
 }
@@ -489,6 +494,8 @@ export type Ask = {
   commit: string
   how: 'journal' | 'named'
   sub: string
+  carried: string[] // the first run's --add-dir folders the seats are given again
+  left: string[] // and those they are not: in the first checkout, or holding it
   seats: string[] // launch.ts describeSeats
   claude: boolean // a seat of the run is Claude
 }
@@ -517,6 +524,8 @@ export function askLines(a: Ask): string[] {
     `tree: a new worktree under ${a.under}${path.sep}, on a new branch ${branchName('<run id>')},`,
     `      from ${a.commit.slice(0, 12)}, ${where}`,
     ...(a.sub ? [`      it works in its ${a.sub} folder, as that run did`] : []),
+    ...a.carried.map((d) => `      also given to the seats, as in that run: ${d}`),
+    ...a.left.map((d) => `      not given to the seats, as it is in the first checkout or holds it: ${d}`),
     '      not in it: files git ignores (installed packages, builds, work folders)',
     ...a.seats,
     ...(a.claude ? ['Claude may be pinged once for its window (a paid Haiku call, outside the cap) if its figures are old'] : []),
