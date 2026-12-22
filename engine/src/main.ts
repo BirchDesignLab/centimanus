@@ -413,10 +413,13 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
   const given = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
   const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
   if ('refused' in plan) throw new Error(plan.refused)
-  // A branch's change is kept by its call's key: other args that reword that call would lose it.
-  if (o.args && p.seatMap?.calls && fs.existsSync(p.script)) {
-    const w = await walk({ runId, script: p.script, args: launchArgs(given, p.cwd).args, cwd: p.cwd, seatMap: p.seatMap, replay: p.results })
-    const lost = changeLost(w, p.seatMap, readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8')))
+  const now = fs.existsSync(p.script) ? hashOf(fs.readFileSync(p.script)) : null
+  const edited = Boolean(p.scriptHash && now && now !== p.scriptHash)
+  // A branch's change is kept by its call's key: other args, or a script edited since, that reword
+  // that call would lose it.
+  if ((o.args || edited) && p.seatMap?.calls && fs.existsSync(p.script)) {
+    const w = await walk({ runId, script: p.script, args: launchArgs(plan.args, p.cwd).args, cwd: p.cwd, seatMap: p.seatMap, replay: p.results })
+    const lost = changeLost(w, p.seatMap, readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8')), Boolean(o.args))
     if (lost) throw new Error(lost)
   }
   delete o.args
@@ -425,8 +428,7 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
   if (plan.replay) says.push(`${p.results.size} call(s) of that run can be answered from it, up to the first call that differs`)
   if (!p.launch) says.push('that run kept no options (it was made before they were kept): --add-dir, --timeout-min and the like are as named here, or the defaults')
   if (!rest.includes('--cap')) says.push(`cap: ${left} paid attempt(s), what is left of that run's ${p.cap}`)
-  const now = fs.existsSync(p.script) ? hashOf(fs.readFileSync(p.script)) : null
-  if (p.scriptHash && now && now !== p.scriptHash) says.push('the script has changed since that run: a call it now words differently is made again, and every call after it')
+  if (edited) says.push('the script has changed since that run: a call it now words differently is made again, and every call after it')
   return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says, ...(retry ? { retry } : {}) })
 }
 

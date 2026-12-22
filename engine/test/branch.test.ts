@@ -837,6 +837,39 @@ test('continue --args of a branch: refused when the script no longer asks for th
   assert.deepEqual(labelsOf(o.codex), ['b', 'b'])
 })
 
+test('continue of a branch whose script was edited: refused when it no longer asks for the changed call, else the change is kept', async () => {
+  const w = quietWorld()
+  const body = (b: string, c = 'three'): string => `await agent('one', { label: 'a' })\n${b}await agent('${c}', { label: 'c' })\nreturn 'done'`
+  const asked = "await agent('two', { label: 'b' })\n"
+  const at = script('edit', body(asked))
+  const write = (text: string): void => fs.writeFileSync(at, `export const meta = {\n  name: 'edit',\n}\n${text}\n`)
+  const f = await firstOf(w, at, {})
+  assert.equal(await branchCommand([f.id, '--at', 'b', '--on', 'codex', '--cap', '9', '--go']), 0, why(w))
+  const b = ran(w)
+  w.quiet()
+  const gone = (how: string) => new RegExp(`^Error: the script has changed since that run and no longer asks for the call this run changes \\("b"\\): ${how}, so the change no longer applies: branch again$`)
+  const same = untouched(w)
+  write(body("await agent('two, in other words', { label: 'b' })\n"))
+  await assert.rejects(continueCommand([b.id]), gone('it comes to "b" in other words'))
+  write(body(''))
+  await assert.rejects(continueCommand([b.id]), gone('it ends before it'))
+  write(body('', 'three, edited'))
+  await assert.rejects(continueCommand([b.id]), gone('it comes to "c" instead'))
+  write("await agent('one', { label: 'a' })\nreturn 'done'")
+  await assert.rejects(continueCommand([b.id]), gone('it ends before it'))
+  write("await agent('one', { label: 'a' })\nthrow new Error('broken')")
+  await assert.rejects(continueCommand([b.id]), gone('it throws before it'))
+  same()
+  // Edited after the changed call only: the change still applies, and the call is answered from the journal.
+  write(body(asked, 'three, edited'))
+  w.quiet()
+  assert.equal(await continueCommand([b.id]), 0, why(w))
+  assert.match(w.text(), /^the script has changed since that run: /m)
+  assert.deepEqual([w.codex.calls.length, w.claude.calls.length], [1, 2])
+  const map = JSON.parse(fs.readFileSync(path.join(ran(w).dir, 'seats.json'), 'utf8')) as SeatMap
+  assert.deepEqual(Object.values(map.calls ?? {}).map((r) => r.seat), ['codex'])
+})
+
 test('a changed call is lost when the walk stops, without it, at a call that came after it; one still to come is not known, and is let go on', () => {
   const at = (key: string): [string, Record<string, unknown>] => ['agent_reserved', { key, label: key.toLowerCase(), trail: 't' }]
   const lines = journal(at('A'), at('B'), at('C'))
