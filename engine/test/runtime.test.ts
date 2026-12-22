@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
+import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import { ruleFor, run } from '../src/runtime.ts'
 import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
@@ -262,4 +262,39 @@ test('a run with no guard writes no tree', async () => {
   const got = await go('labels.js', { args: { labels: ['a'] }, cwd: r.dir, runDir: r.runDir })
   assert.equal(got.of('agent_reserved').length, 2)
   assert.ok(got.of('agent_reserved').every((l) => !('tree' in l)))
+})
+
+// ---------- one call changed (a branch) ----------
+// labels.js asks the same words twice under one label: two calls, told apart by their key alone.
+const keyA = (nth: number): string => keyOf('labels', 'a', 'say a', nth)
+
+test('a rule for one call, by its key, is looked at before the labels; a call with another key, or none, is ruled by label', () => {
+  const map: SeatMap = { default: { seat: 'claude' }, rules: { a: { seat: 'claude', model: 'opus' } }, calls: { k1: { seat: 'codex', model: 'gpt-x' } } }
+  assert.deepEqual(ruleFor(map, 'a', 'k1'), { seat: 'codex', model: 'gpt-x' })
+  assert.deepEqual(ruleFor(map, 'a', 'k2'), { seat: 'claude', model: 'opus' })
+  assert.deepEqual(ruleFor(map, 'a'), { seat: 'claude', model: 'opus' })
+})
+
+test('two calls with one label: only the one whose key is named moves to the other vendor', async () => {
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const codex = fakeSeat('codex', () => ({ output: 'x' }))
+  const r = await go('labels.js', { args: { labels: ['a', 'a'] }, seats: { claude, codex }, seatMap: { calls: { [keyA(1)]: { seat: 'codex', model: 'gpt-x', effort: 'low' } } } })
+  assert.deepEqual(r.end, { how: 'returned', result: ['c', 'x', 'c'] })
+  assert.deepEqual(r.of('agent_reserved').map((l) => [l.label, l.seat, l.model, l.effort]).slice(0, 2), [['a', 'claude', 'opus', 'high'], ['a', 'codex', 'gpt-x', 'low']])
+})
+
+test("a prompt named for one call is what its seat is sent, with the engine's own notes after it; the journal's key stays the script's", async () => {
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const r = await go('labels.js', { args: { labels: ['a', 'a'] }, seats: { claude }, seatMap: { calls: { [keyA(1)]: { seat: 'claude', prompt: 'say it another way' } } } })
+  assert.deepEqual(claude.calls.map((c) => c.prompt.split('\n')[0]), ['say a', 'say it another way', 'no label'])
+  assert.match(claude.calls[1]?.prompt ?? '', /never encode, split or disguise a value/)
+  assert.deepEqual(r.of('agent_reserved').map((l) => l.key).slice(0, 2), [keyA(0), keyA(1)])
+})
+
+test('a changed call on a seat that does not exist stops at precondition though no guard looks, and nothing is reserved', async () => {
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const r = await go('labels.js', { args: { labels: ['a'] }, seats: { claude }, seatMap: { calls: { [keyA(0)]: { seat: 'codex', model: 'gpt-x' } } } })
+  assert.equal(r.end.how, 'precondition')
+  assert.equal(r.of('agent_reserved').length, 0)
+  assert.match(String((r.of('preflight_failed')[0]?.reasons as string[])[0]), /changed call.*"codex"/)
 })

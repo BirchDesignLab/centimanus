@@ -15,7 +15,7 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
+import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -36,7 +36,12 @@ export type SeatRule = { seat: string; model?: string; effort?: string }
 // when it has none.
 // `claude`, and the same names under `codex`: how far each vendor's windows may be filled and what
 // one call is allowed (seats/room.ts, Budget).
-export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: SeatRule }; claude?: Partial<Budget> }
+// `calls`: the rule for one call, by its key (journal.ts, keyOf), looked at before any label. A
+// branch changes one call this way (`engine branch`), and as it is part of the map it is in the kept
+// `seats.json`, so a run that continues the branch still carries it. `prompt` is sent in place of the
+// script's own; the key is still made from the script's. Such a call never falls back.
+export type CallRule = SeatRule & { prompt?: string }
+export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; calls?: Record<string, CallRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: SeatRule }; claude?: Partial<Budget> }
 
 export type AgentOpts = { label?: string; model?: string; effort?: string; schema?: unknown; phase?: string; [k: string]: unknown }
 
@@ -146,7 +151,9 @@ export type RunEnd =
   | { how: 'capped' }
   | { how: 'interrupted'; reason?: string }
 
-export function ruleFor(map: SeatMap, label: string): SeatRule {
+export function ruleFor(map: SeatMap, label: string, key?: string): SeatRule {
+  const call = key === undefined ? undefined : map.calls?.[key]
+  if (call) return call
   const rules = map.rules ?? {}
   const exact = rules[label]
   if (exact) return exact
@@ -161,8 +168,7 @@ export function launchReasons(o: Pick<RunSpec, 'seats' | 'seatMap' | 'cap' | 'sc
   const reasons: string[] = []
   if (!fs.existsSync(o.script)) reasons.push(`the script does not exist: ${o.script}`)
   if (!Number.isInteger(o.cap) || o.cap < 1) reasons.push('the cap on paid attempts must be a whole number of 1 or more')
-  const rules: Array<[string, SeatRule]> = [['default', o.seatMap.default ?? { seat: 'claude' }], ...Object.entries(o.seatMap.rules ?? {})]
-  for (const [name, rule] of rules) if (!o.seats[rule.seat]) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${rule.seat}"`)
+  for (const [name, rule] of rulesOf(o.seatMap)) if (!o.seats[rule.seat]) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${rule.seat}"`)
   return reasons
 }
 
@@ -776,7 +782,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const nth = seen.get(same) ?? 0
       seen.set(same, nth + 1)
       const key = keyOf(here, label, String(prompt), nth)
-      let rule = ruleFor(st.seatMap, label)
+      // The rule for this call alone, when a branch changed it. It never goes to the fallback, at either
+      // place below: the room loop would swap and ask again for ever, and its answer must come from
+      // the vendor asked for.
+      const changed = st.seatMap.calls?.[key]
+      let rule = ruleFor(st.seatMap, label, key)
       let seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
       let model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
       let effort = rule.effort ?? opts.effort
@@ -812,10 +822,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           heldEnds(at)
           st.signals?.held({ at: new Date(at).toISOString(), vendor, minutes: ((a.until as number) - at) / 60_000, refused: true })
         }
-        const to = st.seatMap.codex?.fallback
+        const to = changed ? undefined : st.seatMap.codex?.fallback
         if (far && vendor === 'codex' && to && to.seat !== 'codex' && o.seats[to.seat]) {
           st.seatMap = swapCodex(st.seatMap, to)
-          rule = ruleFor(st.seatMap, label)
+          rule = ruleFor(st.seatMap, label, key)
           seat = o.seats[rule.seat] as Seat
           model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
           effort = rule.effort ?? opts.effort
@@ -856,7 +866,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const web = webCall(args, brief, label)
       const messageFile = path.join(outDir, MESSAGE_FILE)
       const instructions = 'If a check refuses something, leave it out and report it; never encode, split or disguise a value to pass a check.'
-      const sent = [String(prompt), instructions]
+      const sent = [changed?.prompt ?? String(prompt), instructions]
       if (commitsFor) sent.push((engineMode ? engineNote(messageFile) : worktreeNote(messageFile, label)))
       // A read-only seat's HEAD is taken too: it must not have moved.
       const headBefore = commitsFor || readOnly ? headOf(o.cwd) : null
@@ -948,11 +958,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         const walled = isVendor(seat.name) ? seat.name : null
         if (wall && walled && !st.ending && st.reserved < o.cap && holds < 2) {
           const who = walled === 'codex' ? 'Codex' : 'Claude'
-          const to = walled === 'codex' ? st.seatMap.codex?.fallback : undefined
+          const to = walled === 'codex' && !changed ? st.seatMap.codex?.fallback : undefined
           let m: string
           if (to && to.seat !== 'codex' && o.seats[to.seat]) {
             st.seatMap = swapCodex(st.seatMap, to)
-            rule = ruleFor(st.seatMap, label)
+            rule = ruleFor(st.seatMap, label, key)
             seat = o.seats[rule.seat] as Seat
             model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
             effort = rule.effort ?? opts.effort

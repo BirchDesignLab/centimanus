@@ -4,7 +4,7 @@
 import path from 'node:path'
 import type { Dispatched, Tier } from './kit.ts'
 import { git, realOf, within } from './paths.ts'
-import { swapCodex } from './preflight.ts'
+import { changedOnCodex, rulesOf, swapCodex } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { READER_TOOLS } from './seats/claude.ts'
@@ -170,8 +170,15 @@ function mapLines(map: SeatMap, o: Shown): string[] {
   const rest: Shown = { ...o, web: false }
   const rules = Object.entries(map.rules ?? {}).filter(([label]) => !(o.web && label === READER_LABEL))
   const lines = rules.map(([label, r]) => `  ${label}: ${seatText(r, rest)}`)
-  lines.push(`  ${rules.length || reader.length ? 'every other label' : 'every label'}: ${seatText(map.default ?? { seat: 'claude' }, rest)}`)
+  lines.push(`  ${rules.length || reader.length || Object.keys(map.calls ?? {}).length ? 'every other label' : 'every label'}: ${seatText(map.default ?? { seat: 'claude' }, rest)}`)
   return [...reader, ...lines]
+}
+
+// Each changed call (`calls`), with its own seat. The map holds its key and not its label, so a web
+// brief's, which may be its reader, is not said to be the writer.
+function callLines(map: SeatMap, o: Shown): string[] {
+  return Object.entries(map.calls ?? {}).map(([key, r]) =>
+    `  the changed call ${key.slice(0, 8)}: ${seatText(r, { ...o, web: false })}${o.web ? ' (if it is the reader, the web and read-only instead)' : ''}${r.prompt === undefined ? '' : ', with a prompt of its own'}; it never goes to a fallback`)
 }
 
 // Each role the kit will dispatch, under each label, as this map seats it: labels one role sends
@@ -208,14 +215,14 @@ function dispatchLines(map: SeatMap, dispatched: Dispatched, o: Shown): string[]
 export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: SeatsFrom; dispatched?: Dispatched | null; limits?: LimitsRead }): string[] {
   const whose = o.from === 'brief' ? "the brief's own seat map" : o.from === 'file' ? 'the seat map given with --seats' : o.from === 'kit default' ? "the kit's default seat map" : 'no seat map: every seat is Claude'
   const out = [`seats: ${whose}; cap: ${o.cap} paid attempts`]
-  const usesCodex = [map.default, ...Object.values(map.rules ?? {})].some((r) => r?.seat === 'codex')
+  const usesCodex = rulesOf(map).some(([, r]) => r.seat === 'codex')
   // The limits in force: the default, then limits.json, then this seat map. Said before the run so a
   // developer who wants other limits finds how to set them before a window is what refuses a call.
   const read = o.limits ?? noLimits()
   const claude = inForce(read.claude, map.claude)
   const codex = inForce(read.codex, map.codex)
   out.push(`limits in force: Claude ${figuresText(claude)}${usesCodex ? `; Codex ${figuresText(codex)}` : ''}; change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>`)
-  const lines = (m: SeatMap): string[] => (o.dispatched ? dispatchLines(m, o.dispatched, o) : mapLines(m, o))
+  const lines = (m: SeatMap): string[] => [...callLines(m, o), ...(o.dispatched ? dispatchLines(m, o.dispatched, o) : mapLines(m, o))]
   if (!usesCodex) return [...out, ...lines(map)]
   const s = map.codex ?? {}
   const five = codex.budget.fiveHourMax
@@ -223,6 +230,7 @@ export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: Seat
   const age = s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours
   out.push(`with Codex, when it has room (five-hour window at or below ${five} percent, weekly at or below ${week} percent, figures at most ${age} hours old):`, ...lines(map))
   if (s.fallback?.seat === 'codex') out.push("the seat map names Codex as Codex's own fallback: such a run stops at precondition")
+  else if (s.fallback && changedOnCodex(map)) out.push('the changed call is on Codex: a run where Codex has no room, or figures too old, stops at precondition', 'if Codex has no room later in the run, the other calls go to the fallback, so its checks may be same-vendor from there', ...lines(swapCodex(map, s.fallback)))
   else if (s.fallback) out.push('with the fallback, when Codex has no room or its figures are too old: same-vendor checks', ...lines(swapCodex(map, s.fallback)))
   else out.push(`no fallback is named: a run where Codex has no room, or figures too old, stops at precondition${o.from === 'kit default' || o.from === 'brief' ? ' (--fallback names Claude Opus high)' : ''}`)
   return out

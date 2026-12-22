@@ -134,9 +134,17 @@ const creatable = (dir: string): boolean => {
   return n !== null && fs.statSync(n).isDirectory()
 }
 
-const rulesOf = (map: SeatMap): Array<[string, SeatRule]> => [['default', map.default ?? { seat: 'claude' }], ...Object.entries(map.rules ?? {})]
+// Every rule of a map with its name: the default, each label's, and each changed call's, whose key is
+// cut to its first eight characters.
+export const rulesOf = (map: SeatMap): Array<[string, SeatRule]> => [
+  ['default', map.default ?? { seat: 'claude' }], ...Object.entries(map.rules ?? {}),
+  ...Object.entries(map.calls ?? {}).map(([k, r]): [string, SeatRule] => [`the changed call ${k.slice(0, 8)}`, r]),
+]
+// A changed call on Codex: its answer must come from Codex, so nothing sends it to the fallback.
+export const changedOnCodex = (map: SeatMap): boolean => Object.values(map.calls ?? {}).some((r) => r.seat === 'codex')
 
-// The map with every Codex seat given to the fallback, for the whole run.
+// The map with every Codex seat given to the fallback, for the whole run. A changed call (`calls`)
+// stays where it is: its answer must come from the vendor asked for.
 export function swapCodex(map: SeatMap, to: SeatRule): SeatMap {
   const swap = (r: SeatRule): SeatRule => (r.seat === 'codex' ? to : r)
   return { ...map, default: map.default ? swap(map.default) : undefined, rules: Object.fromEntries(Object.entries(map.rules ?? {}).map(([k, r]) => [k, swap(r)])) }
@@ -361,10 +369,11 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     codex = codexRoom(g.codexLimits(), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, { vendor: 'codex', from: f.from })
     if (!codex.ok && !ownFallback) {
       const to = s.fallback
-      const said = noRoom('Codex', codex, o.waitMs, now, "the seat map names no fallback for Codex's seats")
+      const stays = changedOnCodex(seatMap)
+      const said = noRoom('Codex', codex, o.waitMs, now, stays ? 'the call this run changes is on Codex, which never goes to a fallback' : "the seat map names no fallback for Codex's seats")
       // The developer chose to wait for Codex: its seats stay, a fallback named or not.
       if (said.waits) notes.push(said.line)
-      else if (to) {
+      else if (to && !stays) {
         fallback = true
         seatMap = swapCodex(seatMap, to)
       } else {
