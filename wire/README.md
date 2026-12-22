@@ -164,7 +164,7 @@ A thread Codex spawned is the hand of the thread at the root. The server reads t
 
 ### Helpers
 
-A spawned Codex thread is a **helper**. It claims, releases, says and asks as that hand, and it is shown none of the hand's mail: its calls mark nothing heard, `hear` among them. When mail waits, its result ends with one line, and a blocking message is said to be one:
+A spawned Codex thread is a **helper**. It claims, releases, says and asks as that hand, and it is shown none of the hand's mail: its calls mark nothing heard, `hear` among them. Its call keeps the hand here and leaves its folder and `doing` as the session said them. Answering with `re` a message it was not shown is refused, and it is told to tell the session that started it. When mail waits, its result ends with one line, and a blocking message is said to be one:
 
 ```
 2 messages, 1 of them blocking, wait for the session that started you. A helper is not shown them: tell that session to call `hear`.

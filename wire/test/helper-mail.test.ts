@@ -7,6 +7,7 @@ import { mk } from '../../records/test/helpers.ts'
 import { open } from '../../records/src/db.ts'
 import { parseEvent, readRows } from '../src/log.ts'
 import type { Event } from '../src/log.ts'
+import { readHand } from '../src/hands.ts'
 import { INSTRUCTIONS } from '../src/mcp.ts'
 import { rollout, threadId } from './rollouts.ts'
 import { start, world } from './server.ts'
@@ -22,6 +23,14 @@ function events(w: World): Event[] {
   const db = open(w.file)
   try {
     return readRows(db).map((r) => parseEvent(r.body) as Event)
+  } finally {
+    db.close()
+  }
+}
+function readIds(w: World): number[] {
+  const db = open(w.file)
+  try {
+    return readRows(db).map((r) => r.id)
   } finally {
     db.close()
   }
@@ -46,7 +55,8 @@ async function pair() {
     await claude.end()
     await codex.end()
   }
-  return { w, claude, root, child: as(CHILD), grandchild: as(GRANDCHILD), tell, end }
+  const childIn = (folder: string) => (name: string, args: object = {}) => codex.call(name, args, meta(CHILD, folder))
+  return { w, claude, root, childIn, child: as(CHILD), grandchild: as(GRANDCHILD), tell, end }
 }
 
 const line = (count: string, them: 'it' | 'them'): string => `${count} for the session that started you. A helper is not shown ${them}: tell that session to call \`hear\`.`
@@ -136,4 +146,33 @@ test('a session that started no helper is shown its mail as before', async () =>
 
 test('the instructions tell a helper that is shown mail to hand it back to the session that started it', () => {
   assert.match(INSTRUCTIONS, /helper or subagent.*shown wire mail.*word for word.*message numbers.*report to the session that started you.*marked heard/)
+})
+
+test("a helper's call keeps the hand here and changes nothing else it says of itself", async () => {
+  const p = await pair()
+  const other = p.w.shop
+  await p.root('who', { doing: 'doing-a' })
+  const before = readHand(p.w.data, `codex:${ROOT}`)
+  assert.ok(before)
+  await new Promise((r) => setTimeout(r, 20))
+  await p.childIn(other)('who', { doing: 'doing-b' })
+  const after = readHand(p.w.data, `codex:${ROOT}`)
+  assert.ok(after && after.touchedAt > before.touchedAt && after.calledAt > before.calledAt, 'the hand is kept alive')
+  assert.deepEqual({ ...after, touchedAt: 0, calledAt: 0 }, { ...before, touchedAt: 0, calledAt: 0 })
+  const shown = (await p.claude.call('who')).text
+  assert.match(shown, /doing-a/)
+  assert.doesNotMatch(shown, /doing-b|shop/)
+  await p.end()
+})
+
+test('a helper answering a message it was not shown is told to tell the session that started it', async () => {
+  const p = await pair()
+  await p.tell('MAILTEXT')
+  const id = readIds(p.w).at(-1)
+  const r = await p.child('say', { re: id, text: 'yes' })
+  assert.equal(r.isError, true)
+  assert.ok(r.text.startsWith(`Refused: #${id} was not shown to you, and a helper is shown none of the mail: tell the session that started you.`), r.text)
+  assert.doesNotMatch(r.text, /then answer/)
+  assert.match((await p.root('say', { re: id, text: 'yes' })).text, /call `hear`, then answer/)
+  await p.end()
 })

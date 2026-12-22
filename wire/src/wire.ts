@@ -593,7 +593,7 @@ export function say(call: Call, args: { to?: string; text: string; re?: number; 
       const s = load(call)
       const answers = s.sent.find((m) => m.id === re && m.to.some((t) => t.hand === me))
       if (!answers) return refuse(`no message #${re} was sent to you: \`re\` names one you were shown`)
-      if (!inbox(s.heard, me).some((m) => m.id === re)) return refuse(`you have not been shown #${re}: call \`hear\`, then answer`)
+      if (!inbox(s.heard, me).some((m) => m.id === re)) return refuse(call.caller.helper ? `#${re} was not shown to you, and a helper is shown none of the mail: tell the session that started you.` : `you have not been shown #${re}: call \`hear\`, then answer`)
       if (answers.from === WIRE && (!said || said === WIRE)) return refuse(`#${re} is a notice from the wire: there is nobody to answer. To reach a hand it names, give \`to\``)
       sender = answers.from
     }
