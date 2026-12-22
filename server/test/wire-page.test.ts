@@ -2,8 +2,13 @@
 // markup, with a stand-in for the browser's storage and address. No browser, no server, no network.
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { after, before, test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { run } from '../../wire/src/main.ts'
 import type { WireAnswer } from '../src/types.ts'
 
 const WEB = path.resolve(import.meta.dirname, '..', '..', 'web')
@@ -63,4 +68,80 @@ test("the wire's sheet shows the pairing field while this browser is unpaired, w
   }
   const paired = await browser({ kept: 'k'.repeat(32) })
   assert.doesNotMatch(await paired.draw('/src/Wire.tsx', 'WireSheet', sheet(EMPTY)), /Pairing key/)
+})
+
+// ---------- what the page keeps as a key ----------
+
+const KEY = 'Ab3-_'.repeat(6) + 'zZ'
+const NOT_KEYS = ['', '   ', 'x', 'EVILKEY', KEY.slice(1), `${KEY}x`, `${KEY.slice(1)}!`, `${KEY.slice(0, 16)} ${KEY.slice(17)}`, `http://127.0.0.1:7717/#/pair/${KEY}`, 'k'.repeat(70_000)]
+
+test('the key pair prints has the shape the page takes', async (t) => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-wire-page-'))
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }))
+  const input = new PassThrough()
+  let said = ''
+  const ran = run(['pair', '--data', data], { cwd: data, home: data, now: Date.now, env: {}, pid: 1, input, tty: { input: true, output: true }, out: (text) => void (said += text), err: () => {} })
+  input.end('pair\n')
+  assert.equal(await ran, 0)
+  const key = /^  (\S+)$/m.exec(said)?.[1] as string
+  const b = await browser()
+  const { KEY_SHAPE, notAKey } = await b.module('/src/wireWords.ts')
+  assert.match(key, KEY_SHAPE)
+  assert.equal(notAKey(key), null)
+  assert.equal(notAKey(`  ${key}\n`), null)
+})
+
+test('only something of the shape of a key is kept, and the page says when what was pasted is not one', async () => {
+  for (const pasted of NOT_KEYS) {
+    const b = await browser({ kept: KEY })
+    const api = await b.module('/src/api.ts')
+    const { notAKey } = await b.module('/src/wireWords.ts')
+    assert.equal(api.pairWith(pasted), false, pasted.slice(0, 60))
+    assert.equal(b.storage.get(PAIRING), KEY, 'the kept key is as it was')
+    assert.match(notAKey(pasted), /not a pairing key/)
+  }
+  const b = await browser()
+  const api = await b.module('/src/api.ts')
+  assert.equal(api.pairWith(` ${KEY}\n`), true)
+  assert.deepEqual([b.storage.get(PAIRING), api.isPaired()], [KEY, true])
+})
+
+// The server's answer to an answer, standing where it would be.
+function answers(t: TestContext, body: object, status = 422): string[] {
+  const sent: string[] = []
+  const real = globalThis.fetch
+  t.after(() => void (globalThis.fetch = real))
+  globalThis.fetch = (async (_: unknown, o: { body: string }) => {
+    sent.push(o.body)
+    return new Response(JSON.stringify(body), { status })
+  }) as typeof fetch
+  return sent
+}
+
+test('a kept value that is not a key, an over-long one too, is never sent: it is forgotten and the field is offered', async (t) => {
+  const sent = answers(t, { error: 'too large' }, 413)
+  for (const kept of ['EVILKEY', 'k'.repeat(70_000)]) {
+    const b = await browser({ kept })
+    assert.match(await b.draw('/src/Wire.tsx', 'WireSheet', sheet(EMPTY)), /aria-label="Pairing key"/, 'the field is offered')
+    const api = await b.module('/src/api.ts')
+    assert.equal(api.isPaired(), false)
+    assert.deepEqual(await api.answerAsk(1, 'yes'), { ok: false, error: 'this browser is not paired' })
+    assert.deepEqual([sent, b.storage.has(PAIRING)], [[], false])
+  }
+})
+
+test('a refusal that means the key is wrong forgets it and offers the field again; another keeps it', async (t) => {
+  answers(t, { ok: false, error: 'that is not the key', key: true })
+  const wrong = await browser({ kept: KEY })
+  const api = await wrong.module('/src/api.ts')
+  assert.deepEqual(await api.answerAsk(1, 'yes'), { ok: false, error: 'that is not the key' })
+  assert.deepEqual([wrong.storage.has(PAIRING), api.isPaired()], [false, false])
+  assert.match(await wrong.draw('/src/Wire.tsx', 'WireSheet', sheet(EMPTY)), /aria-label="Pairing key"/)
+})
+
+test('a refusal that does not mean the key is wrong keeps it', async (t) => {
+  answers(t, { ok: false, error: 'ask 1 is already answered', key: false })
+  const other = await browser({ kept: KEY })
+  await (await other.module('/src/api.ts')).answerAsk(1, 'yes')
+  assert.equal(other.storage.get(PAIRING), KEY)
 })

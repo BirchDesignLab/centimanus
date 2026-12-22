@@ -1,7 +1,7 @@
 // The demo's wire: made up and kept in memory, in the shape the server's own gives the page
 // (server/src/types.ts, `Wire`). No records file, no child process, nothing read from this machine.
-// Its hands are the demo's sessions, joined to their rows by id, and one that has no row. Any key
-// pairs; an answer is "not heard yet" and, eight seconds later, "heard".
+// Its hands are the demo's sessions, joined to their rows by id, and one that has no row. Anything of a key's
+// shape pairs; an answer is "not heard yet" and, eight seconds later, "heard".
 
 const MIN = 60_000
 const HEARD_AFTER_MS = 8000

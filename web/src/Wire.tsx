@@ -11,6 +11,7 @@ import {
   leftOut,
   messageWords,
   messagesOf,
+  notAKey,
   orderMessages,
   quietWords,
   replyWords,
@@ -100,21 +101,38 @@ function clearRefusals(): void {
 
 function PairingForm() {
   const [key, setKey] = useState('')
+  const [why, setWhy] = useState<string | null>(null)
   return (
-    <form
-      className="wire__answer"
-      onSubmit={(e) => {
-        e.preventDefault()
-        pairWith(key)
-        clearRefusals()
-        setKey('')
-      }}
-    >
-      <input className="wire__input wire__input--key" type="password" autoComplete="off" spellCheck={false} aria-label="Pairing key" placeholder="pairing key" value={key} onChange={(e) => setKey(e.target.value)} />
-      <button type="submit" className="btn" disabled={!key.trim()}>
-        Pair
-      </button>
-    </form>
+    <>
+      <form
+        className="wire__answer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setWhy(notAKey(key))
+          if (!pairWith(key)) return
+          clearRefusals()
+          setKey('')
+        }}
+      >
+        <input
+          className="wire__input wire__input--key"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="Pairing key"
+          placeholder="pairing key"
+          value={key}
+          onChange={(e) => {
+            setKey(e.target.value)
+            setWhy(null)
+          }}
+        />
+        <button type="submit" className="btn" disabled={!key.trim()}>
+          Pair
+        </button>
+      </form>
+      {why && <p className="wire__error">{why}</p>}
+    </>
   )
 }
 

@@ -1,4 +1,5 @@
 import type { Detail, Digest, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage, WireAnswer } from '../../server/src/types.ts'
+import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
 export async function getTrail(id: string, o: { kinds: readonly TrailKind[] | null; limit: number }, signal?: AbortSignal): Promise<TrailPage> {
@@ -95,10 +96,14 @@ const listeners = new Set<() => void>()
 
 function pairedKey(): string | null {
   try {
-    return localStorage.getItem(PAIRING) || visitKey
+    const kept = localStorage.getItem(PAIRING)
+    if (kept && KEY_SHAPE.test(kept)) return kept
+    // Something else under this name is not a key: it is forgotten, and never sent.
+    if (kept) localStorage.removeItem(PAIRING)
   } catch {
-    return visitKey
+    // blocked storage: the visit's key, if there is one
   }
+  return visitKey
 }
 
 export const isPaired = (): boolean => pairedKey() !== null
@@ -114,8 +119,12 @@ function keepKey(key: string | null): void {
   for (const changed of listeners) changed()
 }
 
-export function pairWith(key: string): void {
-  if (key.trim()) keepKey(key.trim())
+/** Keeps what was pasted when it has a key's shape, and says whether it did. */
+export function pairWith(pasted: string): boolean {
+  const key = pasted.trim()
+  if (!KEY_SHAPE.test(key)) return false
+  keepKey(key)
+  return true
 }
 
 // Says when this browser is paired or forgets its key, in this tab or another.

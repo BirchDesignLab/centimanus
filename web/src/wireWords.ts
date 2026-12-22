@@ -39,6 +39,13 @@ export function wireRoute(selected: string | null): { ask: number | null } | nul
   return m ? { ask: m[1] ? Number(m[1]) : null } : null
 }
 
+// The shape of the key `npm run wire -- pair` prints: 24 random bytes as base64url. Nothing else is
+// kept as a key or sent as one.
+export const KEY_SHAPE = /^[\w-]{32}$/
+
+// Why what was pasted cannot be the key, or null when it has a key's shape.
+export const notAKey = (pasted: string): string | null => (KEY_SHAPE.test(pasted.trim()) ? null : 'That is not a pairing key: paste the 32 characters that npm run wire -- pair printed.')
+
 export const answerCommand = (ask: number): string => `npm run wire -- answer ${ask} "..."`
 
 // ---------- the join ----------

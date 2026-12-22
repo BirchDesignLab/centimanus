@@ -68,6 +68,6 @@ For the calculation, follow [the engine journal reader](../server/src/engine-run
 
 The demo's sessions are on a made-up [wire](../wire/README.md). Open [the wire](http://127.0.0.1:7718/#/wire). The rate limiter session asks whether to drop an old table. A Codex thread was turned away from `web/checkout` twice and has sent the checkout session a blocking message it has not heard. A blocking message to the docs session says why it sits: that turn is over.
 
-The ask shows a command to copy, since this browser is not paired. In the demo any key pairs, so type one. Choose an option, which only fills the box, and press **Answer**. The ask reads "not heard yet", and eight seconds later "heard". On a real machine the key comes from `npm run wire -- pair`, and the answer is heard on the session's next call to the wire.
+The ask shows a command to copy, since this browser is not paired. In the demo any 32 letters or digits pair, and it prints a set to paste when it starts. Choose an option, which only fills the box, and press **Answer**. The ask reads "not heard yet", and eight seconds later "heard". On a real machine the key comes from `npm run wire -- pair`, and the answer is heard on the session's next call to the wire.
 
 **Next** · [Connect your first session](start.md) · [Explore the interface](../web/README.md) · [Run a brief](runs.md)

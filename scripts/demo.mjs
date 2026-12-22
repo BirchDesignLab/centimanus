@@ -251,7 +251,7 @@ setInterval(() => app.notify(), 1000).unref()
 app.server.listen(port, '127.0.0.1', () => {
   console.log(`demo inbox  http://127.0.0.1:${port}/`)
   console.log('one session ("Live example") changes every few seconds; two show a workflow run; one is an engine run; the rest stand still')
-  console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; any key pairs this browser)`)
+  console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; to pair this browser paste ${'demo'.repeat(8)})`)
 })
 
 // One session that keeps moving, through the real hook address, so the page is seen to update.
