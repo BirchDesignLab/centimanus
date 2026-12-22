@@ -46,9 +46,9 @@ export function oneLine(text: string, max = MAX_LINE): string {
 export const handsDir = (data: string): string => path.join(data, 'wire', 'hands')
 export const handFile = (data: string, hand: string): string => path.join(handsDir(data), `${crypto.createHash('sha256').update(hand).digest('hex').slice(0, 20)}.json`)
 
-const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+export const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 // What Windows answers for a moment while a file is being renamed over.
-const passing = (e: unknown): boolean => ['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException)?.code ?? '')
+export const passing = (e: unknown): boolean => ['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException)?.code ?? '')
 
 function isHand(v: unknown): v is Hand {
   const h = v as Partial<Hand> | null

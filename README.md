@@ -57,7 +57,7 @@ npm run demo
 
 The demo uses sample sessions and a recorded workflow. It needs no vendor login, installs no hooks and makes no paid calls. Room shows read-only sample figures.
 
-With the demo running, open [the waiting push](http://127.0.0.1:7718/#/checkout), [the 90-second replay](http://127.0.0.1:7718/#/replay) or [the two-task run](http://127.0.0.1:7718/#/en_demowave1). Press **Ctrl+C** to stop. You can also [walk through the evidence on GitHub](docs/tour.md).
+With the demo running, open [the waiting push](http://127.0.0.1:7718/#/checkout), [the 90-second replay](http://127.0.0.1:7718/#/replay), [the two-task run](http://127.0.0.1:7718/#/en_demowave1) or [a question on the wire](http://127.0.0.1:7718/#/wire). Press **Ctrl+C** to stop. You can also [walk through the evidence on GitHub](docs/tour.md).
 
 ## Bring your own work
 
@@ -70,10 +70,11 @@ With the demo running, open [the waiting push](http://127.0.0.1:7718/#/checkout)
 | Find which changes, together, made a check fail | [Compare the versions](compare/README.md). Two sessions and you edit one folder; compare builds neither, A, B and both, and only reads the folder. |
 | See which step can start | [Check a program](docs/programs.md). The conductor reads merges, runs and decisions, then prints the next command for you to review. |
 | Keep two sessions off the same folder, port or GPU | [Join the wire](wire/README.md). Claim before you use it, message the holder, ask you a question. [You install it](wire/README.md#install) in a terminal. |
+| See what sessions hold and say, and answer their questions | [The inbox shows the wire](web/README.md#the-wire). Answering there needs the browser paired once, with a key you make in a terminal. |
 
 ## What you control
 
-**Observation and execution are separate.** The inbox listens on `127.0.0.1`. Its hook response carries no approval or refusal. The engine starts vendor CLIs on your machine using your logins. A run cap counts reserved attempts. Dollar costs vary, and a Claude freshness check can cost extra.
+**Observation and execution are separate.** The inbox listens on `127.0.0.1`. Its hook response carries no approval or refusal. Its one word to a session is your answer to a question on the wire, from a browser you paired. The engine starts vendor CLIs on your machine using your logins. A run cap counts reserved attempts. Dollar costs vary, and a Claude freshness check can cost extra.
 
 **A local journal can contain private work.** Prompts, paths, commands and replies can be on disk. The real Room panel checks account status and can change shared limits. [See what gets stored and what goes online](docs/architecture.md#where-the-data-goes) before connecting client work.
 

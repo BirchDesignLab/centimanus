@@ -66,13 +66,13 @@ The default data folder is `data/` in the main Centimanus checkout. Linked workt
 | Engine | Registrations and locks under the data folder, and each run's [feedback signals](../engine/README.md#feedback-signals) under `feedback/`: no prompt, path or branch, only the worked repo's name in `project`. Journals, arguments, raw streams and diffs under the [worked checkout](../engine/README.md#files-a-run-leaves). | Vendor CLIs use their accounts. Tools, web access and explicitly requested publishing can reach external services. Signals leave the machine only as issues the developer approves in tare's digest. |
 | Records | `records.db` or `CENTIMANUS_RECORDS`. Versions and retired records persist. | Local SQLite. The inbox's retention policy does not apply. |
 | Conductor | Programs, human decisions and run evidence | `gh` reads pull requests. Status and forecast print information without starting the engine. |
-| Wire | Claims, messages and questions in the records file, and each session's folder and what it says it is doing, in hand files under the data folder | Nothing. It opens no network connection. |
+| Wire | Claims, messages and questions in the records file, and each session's folder and what it says it is doing, in hand files under the data folder. Pairing adds `page-key.json`, the key's hash, and the key itself in the paired browser's storage | Nothing. It opens no network connection. |
 
 Treat the machine and other local processes as part of the trust boundary. Keep the live inbox on loopback. Review recordings and logs before sharing. Ignored files can still contain sensitive material. Never include `data/token` or a full hook URL in a report.
 
 ## How two sessions stay off each other
 
-A session calls the [wire](../wire/README.md) through an MCP server its client starts. A claim looks at an append-only list in the records file and writes to it in one transaction: of two claims made at once, the one that goes first wins. A message waits in the same list until its hand next calls. The wire shares no process with the inbox and stops nothing.
+A session calls the [wire](../wire/README.md) through an MCP server its client starts. A claim looks at an append-only list in the records file and writes to it in one transaction: of two claims made at once, the one that goes first wins. A message waits in the same list until its hand next calls. The wire stops nothing.
 
 ```mermaid
 flowchart LR
@@ -84,6 +84,27 @@ flowchart LR
   M --> H["hand files"]
   N --> H
 ```
+
+The inbox shows the wire and imports none of it. While a page is open, the [server](../server/src/wire.ts) starts the wire's command as a child process (`state --page`) when the records file or the hand files have changed, and keeps the answer. The browser joins the wire's hands to its rows by session id. A slow or broken read cannot hold the address the hooks post to.
+
+An answer from the page takes one more step, a proof that the browser is yours.
+
+```mermaid
+sequenceDiagram
+  participant Y as You, in a terminal
+  participant B as Browser
+  participant I as Inbox server
+  participant W as wire answer
+  Y->>Y: npm run wire -- pair
+  Y->>B: Paste the key, once
+  B->>I: key, ask and words
+  I->>W: The same three, on standard input
+  W->>W: Check the key, then open the records
+  W-->>I: Answered, or why not
+  I-->>B: The same
+```
+
+The wire keeps only the key's hash, in `page-key.json` in the data folder. The server holds no secret and decides nothing. This stops another web site, and a program or agent that only finds the address. It does not stop an agent that drives your own paired browser, or a program run as you that reads the browser's storage or writes the records file itself.
 
 ## Which change made a check fail?
 

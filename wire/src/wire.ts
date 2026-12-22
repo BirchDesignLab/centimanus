@@ -77,6 +77,7 @@ export type SetItem = { thing: string; show: string; already: boolean; through: 
 export type Clash = { thing: string; show: string; holder: Holder }
 export type AskView = Ask & { handle: string }
 export type AnsweredView = Answered & { handle: string }
+export type RefusalView = Named & { id: number; thing: string; show: string; at: number; by: Named }
 
 export type Outcome =
   | { did: 'who'; hands: HandView[] }
@@ -100,7 +101,7 @@ export type Outcome =
 export type Result = Outcome & { mail: MailView[]; more?: number; unseen?: number; note?: string; notHeard?: (Named & { id: number; waited: number })[]; blocking?: (Named & { id: number })[]; now: number }
 
 export type StateView =
-  | { ok: true; now: number; hands: HandView[]; claims: ClaimView[]; asks: AskView[]; answered: AnsweredView[]; unheard: Record<string, Mail[]> }
+  | { ok: true; now: number; hands: HandView[]; claims: ClaimView[]; asks: AskView[]; answered: AnsweredView[]; unheard: Record<string, Mail[]>; refusals: RefusalView[] }
   | { ok: false; refused: string }
 
 // ---------- names ----------
@@ -146,18 +147,18 @@ function namedBy(to: string, live: readonly Hand[]): Hand[] {
 // Without this, any command would bring an expired one back for half a minute.
 const keeps = (at: At) => (hand: string): boolean => vendorOf(hand) !== 'human' && keepsClaims(at.data, hand, at.now)
 
-const load = (at: At): State => fold(readRows(at.db), keeps(at), at.now)
+export const load = (at: At): State => fold(readRows(at.db), keeps(at), at.now)
 
-const liveHands = (at: At): Hand[] =>
+export const liveHands = (at: At): Hand[] =>
   readHands(at.data)
     .filter((h) => isLive(h, at.now))
     .sort((a, b) => a.startedAt - b.startedAt || a.hand.localeCompare(b.hand))
 
 const ids = (hands: readonly Hand[]): string[] => hands.map((h) => h.hand)
-const nameOf = (hand: string, among: readonly string[]): Named => ({ hand, handle: handleOf(hand, among) })
-const claimView = (c: Claim, among: readonly string[]): ClaimView => ({ ...nameOf(c.hand, among), id: c.id, thing: c.thing, show: c.show, why: c.why, since: c.at, until: c.until })
+export const nameOf = (hand: string, among: readonly string[]): Named => ({ hand, handle: handleOf(hand, among) })
+export const claimView = (c: Claim, among: readonly string[]): ClaimView => ({ ...nameOf(c.hand, among), id: c.id, thing: c.thing, show: c.show, why: c.why, since: c.at, until: c.until })
 
-function handViews(live: readonly Hand[], { claims, unheard }: State, me: string | null): HandView[] {
+export function handViews(live: readonly Hand[], { claims, unheard }: State, me: string | null): HandView[] {
   const among = ids(live)
   return live.map((h) => ({
     ...nameOf(h.hand, among),
@@ -622,17 +623,22 @@ export function ask(call: Call, args: { text: string; options?: string[] }): Res
   })
 }
 
-export function answer(call: Call, args: { ask: number; text: string }): Result {
+/** `takes`: false for an answer from the inbox page, which shows the result's mail to nobody. */
+export function answer(call: Call, args: { ask: number; text: string }, takes = true): Result {
   return operate(call, () => {
     if (call.caller.vendor !== 'human') return refuse('only the developer answers an ask')
     const w = words(args.text)
     if (!w.ok) return refuse(w.refused)
-    const s = load(call)
-    const open = s.asks.find((a) => a.id === args.ask)
-    if (!open) return refuse(s.answered.some((a) => a.id === args.ask) ? `ask ${args.ask} is already answered` : `there is no ask ${args.ask}`)
-    write(call, { t: 'answer', ask: open.id, text: w.text, who: call.caller.hand, ...(noTerminal(call.caller) ? { noTerminal: true as const } : {}) })
-    return { did: 'answered', ask: open.id, to: nameOf(open.hand, ids(liveHands(call))) }
-  })
+    // One transaction, so the ask read as open is still open when the answer lands: the page and a
+    // terminal may answer the same ask at once.
+    return atomically(call, (): Outcome => {
+      const s = load(call)
+      const open = s.asks.find((a) => a.id === args.ask)
+      if (!open) return refuse(s.answered.some((a) => a.id === args.ask) ? `ask ${args.ask} is already answered` : `there is no ask ${args.ask}`)
+      write(call, { t: 'answer', ask: open.id, text: w.text, who: call.caller.hand, ...(noTerminal(call.caller) ? { noTerminal: true as const } : {}) })
+      return { did: 'answered', ask: open.id, to: nameOf(open.hand, ids(liveHands(call))) }
+    })
+  }, takes)
 }
 
 /** Everything, for the page. It reads only: no hand is marked here and no mail is taken. */
@@ -642,7 +648,8 @@ export function state(at: At): StateView {
     const live = liveHands(at)
     const among = ids(live)
     const withHandle = <T extends Ask>(a: T): T & { handle: string } => ({ ...a, handle: handleOf(a.hand, among) })
-    return { ok: true, now: at.now, hands: handViews(live, s, null), claims: s.claims.map((c) => claimView(c, among)), asks: s.asks.map(withHandle), answered: s.answered.map(withHandle), unheard: s.unheard }
+    const refusals = s.refusals.map(({ id, at: when, hand, thing, show, by }) => ({ ...nameOf(hand, among), id, thing, show, at: when, by: nameOf(by, among) }))
+    return { ok: true, now: at.now, hands: handViews(live, s, null), claims: s.claims.map((c) => claimView(c, among)), asks: s.asks.map(withHandle), answered: s.answered.map(withHandle), unheard: s.unheard, refusals }
   } catch (e) {
     return { ok: false, refused: `the wire log could not be read: ${message(e)}` }
   }

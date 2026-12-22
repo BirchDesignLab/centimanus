@@ -17,9 +17,10 @@ import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
-import type { HookEvent, TrailKind } from './types.ts'
+import type { HookEvent, TrailKind, Wire, WireAnswer } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
+import { answerInput } from './wire.ts'
 
 export interface AppOptions {
   store: Store
@@ -40,6 +41,9 @@ export interface AppOptions {
   room?: Room
   // The Codex threads not yet read whole, from the loop that reads them. Absent: none.
   unread?: () => ReadonlySet<string>
+  // The wire on the page: read and answered through its own command as a child process. Absent: none
+  // is read and the page draws nothing of it.
+  wire?: Wire
 }
 
 export interface App {
@@ -59,6 +63,14 @@ const TRAIL_KEY: readonly TrailKind[] = ['you', 'turn', 'need']
 const TRAIL_FIRST = 8
 // Notices that a read changed an answer reach open pages at most this often.
 export const READ_NOTICE_MS = 250
+
+// The wire when none is given: not in use.
+const NO_WIRE: Wire = {
+  version: () => 0,
+  view: () => ({ known: true, used: false, at: 0, hands: [], claims: [], refusals: [], asks: [], answered: [], messages: [], more: { messages: 0, refusals: 0, asks: 0, answered: 0 } }),
+  tick: () => {},
+  answer: async () => ({ ok: false, error: 'this server reads no wire', key: false }),
+}
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -122,6 +134,15 @@ export function createApp(o: AppOptions): App {
   const cost = createCost(PRICES, reads)
   const engine = o.engine
   const room = o.room ?? createRoom({ run: engineRoom(), now })
+  const wire = o.wire ?? NO_WIRE
+  // The wire's answer can be megabytes and every open page fetches it, on the loop the hooks post to:
+  // its text is made once for each answer kept and served from there.
+  let wireText: { of: WireAnswer; text: string } | null = null
+  const textOfWire = (): string => {
+    const view = wire.view()
+    if (wireText?.of !== view) wireText = { of: view, text: JSON.stringify(view) }
+    return wireText.text
+  }
   const repo = repoLookup(now)
   const context = (): ViewContext => ({ now: now(), desktop: (id) => o.desktop.lookup(id), desktopKnown: o.desktop.known, cost, runs: (id) => runs.list(id), engineTouch: engine ? (id) => engine.touch(id) : undefined, repo, unread: o.unread?.() })
 
@@ -135,8 +156,16 @@ export function createApp(o: AppOptions): App {
 
   // While someone is looking: notice when the desktop app's own records move (a session came on
   // screen, a title changed), and keep idle connections open.
+  const lookAtWire = (): void => {
+    try {
+      wire.tick()
+    } catch (err) {
+      log(`error reading the wire: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   const watch = setInterval(() => {
     if (clients.size === 0) return
+    lookAtWire()
     if (o.desktop.refresh(now(), 2000)) notify()
   }, 2500)
   watch.unref()
@@ -250,7 +279,7 @@ export function createApp(o: AppOptions): App {
   async function api(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
     if (p === '/api/inbox' && req.method === 'GET') {
       o.desktop.refresh(now())
-      return json(res, 200, buildInbox(o.store.all(), context(), revision))
+      return json(res, 200, { ...buildInbox(o.store.all(), context(), revision), wire: wire.version() })
     }
     // What happened since the page was last in front. Only the page's own post moves "last looked".
     if (p === '/api/since') {
@@ -300,6 +329,32 @@ export function createApp(o: AppOptions): App {
       const done = await room.set(spec.spec)
       return json(res, done.ok ? 200 : 422, done)
     }
+    // The wire: who is on it, what each holds, what they say and what they ask. Answered at once from
+    // what is kept.
+    if (p === '/api/wire') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      return jsonText(res, 200, textOfWire())
+    }
+    // One open ask answered from the page. The browser has to say the page itself sent it: a header
+    // that is missing is refused too, not only a wrong one. That stops no program, which types what it
+    // likes: the pairing key does, and the wire checks it. Nothing of the body is logged.
+    if (p === '/api/wire/answer') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
+      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
+      if (req.headers['sec-fetch-site'] !== 'same-origin') return json(res, 403, { error: 'only the page itself answers' })
+      const raw = await readBody(req, MAX_API_BYTES)
+      if (raw === null) return json(res, 413, { error: 'too large' })
+      let body: unknown
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        return json(res, 400, { error: 'unreadable json' })
+      }
+      const asked = answerInput(body)
+      if ('error' in asked) return json(res, 400, { error: asked.error })
+      const done = await wire.answer(asked.input).catch(() => ({ ok: false as const, error: 'the wire could not answer', key: false }))
+      return json(res, done.ok ? 200 : 422, done)
+    }
     if (p === '/api/health' && req.method === 'GET') {
       return json(res, 200, { ok: true, revision, dropped, staleToken, watching: clients.size, desktopKnown: o.desktop.known, data: o.data ?? null, ...o.store.stats() })
     }
@@ -308,6 +363,7 @@ export function createApp(o: AppOptions): App {
       res.write(`retry: 2000\ndata: ${revision}\n\n`)
       clients.add(res)
       req.on('close', () => clients.delete(res))
+      lookAtWire()
       return
     }
     // One journaled event, whole: what a row of the trail opens to.
@@ -436,7 +492,11 @@ function nothing(res: http.ServerResponse): void {
 }
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body)
+  jsonText(res, status, JSON.stringify(body))
+}
+
+// A body that is already JSON.
+function jsonText(res: http.ServerResponse, status: number, text: string): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(text)), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   res.end(text)
 }
