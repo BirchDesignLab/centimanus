@@ -116,6 +116,20 @@ test('rule 7: a cell that cannot be built is said so and not run, and the others
   assert.equal(r.cells[1]?.trace, null)
 })
 
+test('a file renamed only in letter case and edited: the cell that would hold both names is not run, the others are', async () => {
+  const w = world({ 'Foo.txt': 'old\n' })
+  pin(w)
+  fs.rmSync(path.join(w.root, 'Foo.txt'))
+  write(w.root, 'foo.txt', 'new\n')
+  const found = now(w).units
+  const id = (kind: string): number => found.find((u) => u.kind === kind)?.id ?? 0
+  const r = await run({ ...w, a: [id('added')], b: [id('deleted')], recipe: recipe(PASS) })
+  assert.deepEqual(
+    r.cells.map((c) => c.outcome),
+    ['pass', 'cannot be built', 'pass', 'pass'],
+  )
+})
+
 test('a change to a manifest or lockfile makes the cells that hold it not available', async () => {
   const w = world({ 'package.json': '{}\n', 'a.txt': 'a\n' })
   pin(w)

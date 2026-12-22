@@ -21,7 +21,7 @@ const TRIES = 3
 const HEAD = 'refs/captures/head'
 
 export const textOf = (raw: string): string => Buffer.from(raw, 'latin1').toString('utf8')
-const rawOf = (text: string): string => Buffer.from(text, 'utf8').toString('latin1')
+export const rawOf = (text: string): string => Buffer.from(text, 'utf8').toString('latin1')
 export const nulList = (out: Buffer): string[] => out.toString('latin1').split('\0').filter(Boolean)
 const nul = (items: string[]): Buffer => Buffer.from(items.map((i) => `${i}\0`).join(''), 'latin1')
 
@@ -85,15 +85,25 @@ function plain(root: string, raw: string, seen: Seen, left: Map<string, string>)
   return respelled ? rawOf(shown) : raw
 }
 
-/** Refuses a list holding two paths that differ only by letter case: no cell on Windows can hold both. */
-export function oneSpelling(files: string[]): void {
-  const seen = new Map<string, string>()
+/**
+ * Why no folder on Windows can hold all of these at once, or null: two paths, or two folders on the
+ * way to them, that differ only by letter case, or a file where another path needs a folder.
+ */
+export function clash(files: string[]): string | null {
+  const seen = new Map<string, { path: string; file: boolean }>()
   for (const file of files) {
-    const lower = textOf(file).toLowerCase()
-    const other = seen.get(lower)
-    if (other !== undefined && other !== file) throw new Refused(`two paths differ only by letter case: ${textOf(other)} and ${textOf(file)}`)
-    seen.set(lower, file)
+    for (let slash = file.indexOf('/'); ; slash = file.indexOf('/', slash + 1)) {
+      const whole = slash < 0
+      const at = whole ? file : file.slice(0, slash)
+      const lower = textOf(at).toLowerCase()
+      const other = seen.get(lower)
+      if (!other) seen.set(lower, { path: at, file: whole })
+      else if (other.path !== at) return `two paths differ only by letter case: ${textOf(other.path)} and ${textOf(at)}`
+      else if (other.file !== whole) return `${textOf(at)} is a file in one of these and a folder in another`
+      if (whole) break
+    }
   }
+  return null
 }
 
 // Everything that goes into the next tree, and what is left out.
@@ -119,7 +129,8 @@ function listing(store: Store, root: string, exclude: string[]): { files: string
     const file = plain(root, name, seen, left)
     if (file !== null) files.add(file)
   }
-  oneSpelling([...files])
+  const why = clash([...files])
+  if (why) throw new Refused(why)
   return { files: [...files], left: [...left].map(([p, why]) => ({ path: p, why })) }
 }
 

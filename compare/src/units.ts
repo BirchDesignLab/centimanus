@@ -6,10 +6,11 @@
 // is put together here from the two files' own lines: the start's, with each chosen range replaced
 // by the finish's lines for it. A cell is a tree id, made in a scratch index with no working folder.
 
+import fs from 'node:fs'
 import path from 'node:path'
-import { git, gitLine, Refused, withScratch } from './git.ts'
+import { clash, nulList, rawOf, textOf } from './capture.ts'
+import { git, gitInto, gitLine, Refused, withFolder } from './git.ts'
 import type { Store } from './git.ts'
-import { nulList, textOf } from './capture.ts'
 
 export type Kind = 'hunk' | 'added' | 'deleted' | 'binary' | 'mode' | 'moved'
 
@@ -35,72 +36,152 @@ export type Unit = {
 
 const HINT = 72
 
-/** The lines of a file as bytes, split after each LF. A CR stays in its line. */
-function linesOf(bytes: Buffer): Buffer[] {
-  const out: Buffer[] = []
-  for (let at = 0; at < bytes.length; ) {
-    const lf = bytes.indexOf(10, at)
-    const end = lf < 0 ? bytes.length : lf + 1
-    out.push(bytes.subarray(at, end))
-    at = end
-  }
-  return out
+// A file's lines, split after each LF; a CR stays in its line. Kept as where each line starts, one
+// number a line and the end after the last, so a file may have any number of them.
+type Lines = { bytes: Buffer; at: Uint32Array; count: number }
+
+function linesOf(bytes: Buffer): Lines {
+  let count = bytes.length && bytes[bytes.length - 1] !== 10 ? 1 : 0
+  for (let lf = bytes.indexOf(10); lf >= 0; lf = bytes.indexOf(10, lf + 1)) count++
+  const at = new Uint32Array(count + 1)
+  for (let line = 1; line < count; line++) at[line] = bytes.indexOf(10, at[line - 1]) + 1
+  at[count] = bytes.length
+  return { bytes, at, count }
 }
 
+const slice = (f: Lines, from: number, to: number): Buffer => f.bytes.subarray(f.at[from], f.at[to])
+
 // The start's lines with these ranges, in the file's order, replaced by the finish's.
-function splice(start: Buffer[], finish: Buffer[], ranges: Range[]): Buffer {
+function splice(start: Lines, finish: Lines, ranges: Range[]): Buffer {
   const out: Buffer[] = []
   let at = 0
   for (const r of ranges) {
-    out.push(...start.slice(at, r.oldAt), ...finish.slice(r.newAt, r.newAt + r.newCount))
+    out.push(slice(start, at, r.oldAt), slice(finish, r.newAt, r.newAt + r.newCount))
     at = r.oldAt + r.oldCount
   }
-  out.push(...start.slice(at))
+  out.push(slice(start, at, start.count))
   return Buffer.concat(out)
 }
 
-/** Refuses ranges that are out of order or overlap, or do not give each end back exactly. */
+/** Refuses ranges that are out of order, overlap or leave the file, or do not give each end back exactly. */
 export function checkRanges(file: string, start: Buffer, finish: Buffer, ranges: Range[]): void {
   const wrong = (what: string): never => {
     throw new Refused(`${file}: its changed ranges ${what}, so no version of it can be trusted`)
   }
+  const from = linesOf(start)
+  const to = linesOf(finish)
   let oldEnd = 0
   let newEnd = 0
   for (const r of ranges) {
     if (r.oldAt < oldEnd || r.newAt < newEnd) wrong('are out of order or overlap')
     oldEnd = r.oldAt + r.oldCount
     newEnd = r.newAt + r.newCount
+    if (oldEnd > from.count || newEnd > to.count) wrong('end past the last line')
   }
-  const from = linesOf(start)
-  const to = linesOf(finish)
   if (!splice(from, to, ranges).equals(finish)) wrong('do not give the finish back')
   if (!splice(from, to, []).equals(start)) wrong('do not give the start back')
 }
 
-const blob = (store: Store, oid: string): Buffer => git(store, ['cat-file', 'blob', oid])
-
-// The line ranges git sees between two files. Only the `@@` headers are read; null: binary.
-function rangesOf(store: Store, from: string, to: string): Range[] | null {
-  const out = git(store, ['diff', '-U0', '--inter-hunk-context=0', '--no-ext-diff', '--no-textconv', '--no-color', from, to]).toString('latin1')
-  if (/^Binary files /m.test(out)) return null
-  const ranges: Range[] = []
-  for (const m of out.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
-    const oldCount = m[2] === undefined ? 1 : Number(m[2])
-    const newCount = m[4] === undefined ? 1 : Number(m[4])
-    // With no lines on one side, the number is the line the other side's lines follow.
-    ranges.push({ oldAt: oldCount ? Number(m[1]) - 1 : Number(m[1]), oldCount, newAt: newCount ? Number(m[3]) - 1 : Number(m[3]), newCount })
-  }
-  return ranges
+// Reads these contents from the store, in this order, and hands each over. One git process.
+function readBlobs(store: Store, oids: string[], take: (bytes: Buffer, i: number) => void): void {
+  if (!oids.length) return
+  withFolder(store, (dir) => {
+    const file = path.join(dir, 'contents')
+    gitInto(store, ['cat-file', '--batch'], file, { input: oids.map((o) => `${o}\n`).join('') })
+    const fd = fs.openSync(file, 'r')
+    try {
+      const read = (at: number, length: number): Buffer => {
+        const into = Buffer.alloc(length)
+        let got = 0
+        for (let n = 1; n > 0 && got < length; got += n) n = fs.readSync(fd, into, got, length - got, at + got)
+        return into.subarray(0, got)
+      }
+      let at = 0
+      oids.forEach((oid, i) => {
+        // Each is a line, "<oid> blob <size>", then the bytes, then LF.
+        const head = read(at, 256)
+        const lf = head.indexOf(10)
+        const said = head.subarray(0, Math.max(lf, 0)).toString('latin1')
+        const size = /^[0-9a-f]+ blob (\d+)$/.exec(said)?.[1]
+        if (size === undefined) throw new Error(`the store cannot give the content ${oid}: ${said || 'nothing was said'}`)
+        const bytes = read(at + lf + 1, Number(size))
+        if (bytes.length !== Number(size)) throw new Error(`the store gave only part of the content ${oid}`)
+        take(bytes, i)
+        at += lf + 1 + bytes.length + 1
+      })
+    } finally {
+      fs.closeSync(fd)
+    }
+  })
 }
 
-const clipped = (line: Buffer | undefined): string => {
-  const text = (line?.toString('utf8') ?? '').trim().replace(/\s+/g, ' ')
+const HEAD_BYTES = 256
+
+// The first bytes of each line of a file. A line ends at LF and nowhere else.
+function eachLine(file: string, take: (head: string) => void): void {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const chunk = Buffer.alloc(1024 * 1024)
+    let head = ''
+    for (let n = fs.readSync(fd, chunk); n > 0; n = fs.readSync(fd, chunk)) {
+      for (let at = 0; at < n; ) {
+        const found = chunk.subarray(0, n).indexOf(10, at)
+        const end = found < 0 ? n : found
+        if (head.length < HEAD_BYTES) head += chunk.toString('latin1', at, Math.min(end, at + HEAD_BYTES))
+        if (found >= 0) {
+          take(head)
+          head = ''
+        }
+        at = end + 1
+      }
+    }
+    if (head) take(head)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+const pairOf = (from: string | null, to: string | null): string => `${from}..${to}`
+
+// The line ranges git sees in each changed file, by the pair of contents. null: binary. Only the
+// headers are read. In a diff each line of a file has +, - or a backslash before it, so a line that
+// starts with a header's word is a header.
+function rangesOf(store: Store, start: string, finish: string): Map<string, Range[] | null> {
+  const found = new Map<string, Range[] | null>()
+  const args = ['diff-tree', '-r', '-p', '-U0', '--diff-filter=M', '--full-index', '--inter-hunk-context=0', '--diff-algorithm=myers', '--indent-heuristic', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', start, finish]
+  withFolder(store, (dir) => {
+    const file = path.join(dir, 'diff')
+    gitInto(store, args, file)
+    let pair = ''
+    let ranges: Range[] = []
+    eachLine(file, (line) => {
+      const index = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/.exec(line)
+      if (index) {
+        pair = pairOf(index[1] as string, index[2] as string)
+        ranges = []
+        found.set(pair, ranges)
+        return
+      }
+      if (line.startsWith('Binary files ')) found.set(pair, null)
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line)
+      if (!m) return
+      const oldCount = m[2] === undefined ? 1 : Number(m[2])
+      const newCount = m[4] === undefined ? 1 : Number(m[4])
+      // With no lines on one side, the number is the line the other side's lines follow.
+      ranges.push({ oldAt: oldCount ? Number(m[1]) - 1 : Number(m[1]), oldCount, newAt: newCount ? Number(m[3]) - 1 : Number(m[3]), newCount })
+    })
+  })
+  return found
+}
+
+function clipped(line: Buffer): string {
+  const text = line.subarray(0, 16 * HINT).toString('utf8').trim().replace(/\s+/g, ' ')
   return text.length > HINT ? `${text.slice(0, HINT - 3)}...` : text
 }
 
-const hintOfFile = (store: Store, oid: string): string => {
-  const bytes = blob(store, oid)
-  return bytes.includes(0) ? '' : clipped(linesOf(bytes)[0])
+const hintOfFile = (bytes: Buffer): string => {
+  const lf = bytes.indexOf(10)
+  return bytes.includes(0) ? '' : clipped(lf < 0 ? bytes : bytes.subarray(0, lf))
 }
 
 export function units(store: Store, start: string, finish: string): Unit[] {
@@ -118,6 +199,37 @@ export function units(store: Store, start: string, finish: string): Unit[] {
   const moved = new Set(entries.filter((e) => e.status === 'A' && left.has(e.oid)).map((e) => e.oid))
   const done = new Set<string>()
 
+  // What must be read, in one go: a file that came or went for its first line, a changed one whole,
+  // both its ends one after the other.
+  const isHunks = (e: Entry & { status: string }): boolean => e.status !== 'A' && e.status !== 'D' && e.fromMode === e.mode
+  const ranges = entries.some(isHunks) ? rangesOf(store, start, finish) : new Map<string, Range[] | null>()
+  const hints = new Map<string, string>()
+  const wanted: { oid: string; take: (bytes: Buffer) => void }[] = []
+  for (const e of entries) {
+    if (e.status === 'A' || e.status === 'D') {
+      const oid = (e.oid ?? e.fromOid) as string
+      wanted.push({ oid, take: (bytes) => void hints.set(oid, hintOfFile(bytes)) })
+    } else if (isHunks(e)) {
+      const pair = pairOf(e.fromOid, e.oid)
+      const found = ranges.get(pair)
+      if (found === undefined) throw new Refused(`git named ${e.path} as changed and then showed no change in it, so no version of it can be trusted`)
+      if (!found) continue
+      let before: Buffer = Buffer.alloc(0)
+      wanted.push({ oid: e.fromOid as string, take: (bytes) => void (before = bytes) })
+      wanted.push({
+        oid: e.oid as string,
+        take: (after) => {
+          checkRanges(e.path, before, after, found)
+          const oldLines = linesOf(before)
+          const newLines = linesOf(after)
+          found.forEach((r, i) => hints.set(`${pair} ${i}`, clipped(r.newCount ? slice(newLines, r.newAt, r.newAt + 1) : slice(oldLines, r.oldAt, r.oldAt + 1))))
+          before = Buffer.alloc(0)
+        },
+      })
+    }
+  }
+  readBlobs(store, wanted.map((w) => w.oid), (bytes, i) => wanted[i]?.take(bytes))
+
   const out: Unit[] = []
   const add = (u: Omit<Unit, 'id'>): void => void out.push({ id: out.length + 1, ...u })
   const whole = (kind: Kind, files: Entry[], name: string, hint: string, from: string | null = null): void =>
@@ -131,29 +243,22 @@ export function units(store: Store, start: string, finish: string): Unit[] {
       const all = entries.filter((o) => (o.status === 'D' && o.fromOid === oid) || (o.status === 'A' && o.oid === oid))
       const came = all.find((o) => o.status === 'A') as Entry
       const went = all.find((o) => o.status === 'D') as Entry
-      whole('moved', all.map(({ status: _, ...o }) => o), came.path, hintOfFile(store, oid), went.path)
+      whole('moved', all.map(({ status: _, ...o }) => o), came.path, hints.get(oid) ?? '', went.path)
       continue
     }
-    if (status === 'A') whole('added', [e], e.path, hintOfFile(store, e.oid as string))
-    else if (status === 'D') whole('deleted', [e], e.path, hintOfFile(store, e.fromOid as string))
+    if (status === 'A') whole('added', [e], e.path, hints.get(e.oid as string) ?? '')
+    else if (status === 'D') whole('deleted', [e], e.path, hints.get(e.fromOid as string) ?? '')
     else if (e.fromMode !== e.mode) whole('mode', [e], e.path, `${e.fromMode} to ${e.mode}`)
     else {
-      const from = e.fromOid as string
-      const to = e.oid as string
-      const ranges = rangesOf(store, from, to)
-      if (!ranges) {
+      const pair = pairOf(e.fromOid, e.oid)
+      const found = ranges.get(pair)
+      if (!found) {
         whole('binary', [e], e.path, '')
         continue
       }
-      const before = blob(store, from)
-      const after = blob(store, to)
-      checkRanges(e.path, before, after, ranges)
-      const oldLines = linesOf(before)
-      const newLines = linesOf(after)
-      for (const r of ranges) {
-        const first = r.newCount ? newLines[r.newAt] : oldLines[r.oldAt]
-        add({ path: e.path, from: null, kind: 'hunk', line: r.newCount ? r.newAt + 1 : Math.max(r.newAt, 1), removed: r.oldCount, added: r.newCount, hint: clipped(first), files: [e], range: r })
-      }
+      found.forEach((r, i) =>
+        add({ path: e.path, from: null, kind: 'hunk', line: r.newCount ? r.newAt + 1 : Math.max(r.newAt, 1), removed: r.oldCount, added: r.newCount, hint: hints.get(`${pair} ${i}`) ?? '', files: [e], range: r }),
+      )
     }
   }
   return out
@@ -161,34 +266,52 @@ export function units(store: Store, start: string, finish: string): Unit[] {
 
 export type Built = { tree: string } | { cannot: string }
 
-/** The start with these units laid on it, as a tree; or why that cannot be. Nothing is forced. */
+/**
+ * The start with these units laid on it, as a tree; or why that cannot be: the paths would clash,
+ * so these units need others. Nothing is forced. Any other trouble is thrown.
+ */
 export function build(store: Store, start: string, chosen: Unit[]): Built {
-  return withScratch(store, (index): Built => {
-    // update-index insists on a work tree though it reads nothing from it here: the empty scratch folder.
-    const ask = { index, workTree: path.dirname(index) }
-    git(store, ['read-tree', start], ask)
-    const put = (mode: string, oid: string, file: string): Buffer => git(store, ['update-index', '--add', '--cacheinfo', `${mode},${oid},${file}`], ask)
-    try {
-      // Removals first: a file may have to go before a folder of its name can come.
-      const whole = chosen.filter((u) => !u.range).flatMap((u) => u.files)
-      for (const e of whole) if (e.oid === null) git(store, ['update-index', '--force-remove', '--', e.path], ask)
-      for (const e of whole) if (e.oid !== null) put(e.mode as string, e.oid, e.path)
+  // The whole list of the tree is worked out here, path by path in git's own bytes, and given to
+  // git once.
+  const held = new Map<string, { mode: string; oid: string }>()
+  for (const line of nulList(git(store, ['ls-tree', '-r', '-z', '--full-tree', start]))) {
+    const tab = line.indexOf('\t')
+    const [mode, , oid] = line.slice(0, tab).split(' ') as [string, string, string]
+    held.set(line.slice(tab + 1), { mode, oid })
+  }
+  const whole = chosen.filter((u) => !u.range).flatMap((u) => u.files)
+  for (const e of whole) if (e.oid === null) held.delete(rawOf(e.path))
+  for (const e of whole) if (e.oid !== null) held.set(rawOf(e.path), { mode: e.mode as string, oid: e.oid })
+  const why = clash([...held.keys()])
+  if (why) return { cannot: why }
 
-      const files = new Map<string, { entry: Entry; ranges: Range[] }>()
-      for (const u of chosen) {
-        if (!u.range) continue
-        const file = files.get(u.path) ?? { entry: u.files[0] as Entry, ranges: [] }
-        file.ranges.push(u.range)
-        files.set(u.path, file)
-      }
-      for (const { entry, ranges } of files.values()) {
+  const files = new Map<string, { entry: Entry; ranges: Range[] }>()
+  for (const u of chosen) {
+    if (!u.range) continue
+    const file = files.get(u.path) ?? { entry: u.files[0] as Entry, ranges: [] }
+    file.ranges.push(u.range)
+    files.set(u.path, file)
+  }
+  return withFolder(store, (dir): Built => {
+    const spliced = [...files.values()]
+    if (spliced.length) {
+      let before: Buffer = Buffer.alloc(0)
+      readBlobs(store, spliced.flatMap((f) => [f.entry.fromOid as string, f.entry.oid as string]), (bytes, i) => {
+        if (i % 2 === 0) {
+          before = bytes
+          return
+        }
+        const { ranges } = spliced[(i - 1) / 2] as { ranges: Range[] }
         ranges.sort((a, b) => a.oldAt - b.oldAt)
-        const bytes = splice(linesOf(blob(store, entry.fromOid as string)), linesOf(blob(store, entry.oid as string)), ranges)
-        put(entry.mode as string, gitLine(store, ['hash-object', '-w', '--stdin'], { input: bytes }), entry.path)
-      }
-      return { tree: gitLine(store, ['write-tree'], ask) }
-    } catch (e) {
-      return { cannot: (e as Error).message.split('\n')[0] as string }
+        fs.writeFileSync(path.join(dir, String((i - 1) / 2)), splice(linesOf(before), linesOf(bytes), ranges))
+      })
+      const names = spliced.map((_, i) => `${path.basename(dir)}/${i}\n`).join('')
+      const oids = gitLine(store, ['hash-object', '-w', '--no-filters', '--stdin-paths'], { input: names }).split('\n')
+      spliced.forEach((f, i) => held.set(rawOf(f.entry.path), { mode: f.entry.mode as string, oid: oids[i] as string }))
     }
+    // update-index insists on a work tree though it reads nothing from it here: the scratch folder.
+    const ask = { index: path.join(dir, 'index'), workTree: dir }
+    git(store, ['update-index', '-z', '--index-info'], { ...ask, input: Buffer.from([...held].map(([name, e]) => `${e.mode} ${e.oid}\t${name}\0`).join(''), 'latin1') })
+    return { tree: gitLine(store, ['write-tree'], ask) }
   })
 }

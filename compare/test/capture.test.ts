@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { oneSpelling } from '../src/capture.ts'
+import { clash } from '../src/capture.ts'
 import { now, pin, run, show } from '../src/compare.ts'
 import { gitStarts } from '../src/git.ts'
 import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, storeDir, tmp, withGlobal, world, write } from './helpers.ts'
@@ -162,9 +162,11 @@ test('a tracked file renamed only in letter case, or its folder, is captured und
   )
 })
 
-test('two paths that differ only by letter case are refused, both named', () => {
-  assert.throws(() => oneSpelling(['a/Foo.ts', 'b.ts', 'a/foo.ts']), /a\/Foo\.ts.*a\/foo\.ts/)
-  oneSpelling(['a/Foo.ts', 'b/foo.ts'])
+test('two paths that differ only by letter case, or their folders, are no list a folder can hold, both named', () => {
+  assert.match(clash(['a/Foo.ts', 'b.ts', 'a/foo.ts']) ?? '', /a\/Foo\.ts and a\/foo\.ts/)
+  assert.match(clash(['a/b/x.ts', 'a/B/y.ts']) ?? '', /a\/b and a\/B/)
+  assert.match(clash(['a/b/x.ts', 'a/b']) ?? '', /a\/b is a file .* and a folder/)
+  assert.equal(clash(['a/Foo.ts', 'b/foo.ts', 'a/bar.ts']), null)
 })
 
 test('a data folder inside the worktree is refused and the knob named, and so is a folder that is no worktree', () => {

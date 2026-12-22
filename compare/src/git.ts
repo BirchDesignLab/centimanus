@@ -33,9 +33,9 @@ export const gitStarts = (): number => starts
 
 type Said = { out: Buffer; err: Buffer }
 
-function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, input: Buffer | string = ''): Said {
+function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, input: Buffer | string = '', into: number | 'pipe' = 'pipe'): Said {
   starts++
-  const r = spawnSync('git', args, { cwd, env, input, timeout: TIMEOUT_MS, maxBuffer: MAX_BYTES, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  const r = spawnSync('git', args, { cwd, env, input, timeout: TIMEOUT_MS, maxBuffer: MAX_BYTES, windowsHide: true, stdio: ['pipe', into, 'pipe'] })
   if (r.error || r.status !== 0) {
     const said = r.stderr?.toString('utf8').trim()
     throw new Error(`git ${args.find((a) => /^[a-z]/.test(a) && !a.includes('=') && !a.includes(path.sep))} failed: ${said || r.error?.message || `it ended with ${r.status ?? r.signal}`}`)
@@ -44,18 +44,28 @@ function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, input: Buffe
 }
 
 /** Runs git on the store and gives what it wrote, as bytes: its output, and its warnings. */
-export function gitSaid(store: Store, args: string[], ask: GitAsk = {}): Said {
+export function gitSaid(store: Store, args: string[], ask: GitAsk = {}, into?: number): Said {
   const env = environment()
   env.GIT_DIR = store.git
   if (ask.workTree) env.GIT_WORK_TREE = ask.workTree
   if (ask.index) env.GIT_INDEX_FILE = ask.index
   env.GIT_AUTHOR_NAME = env.GIT_COMMITTER_NAME = 'compare'
   env.GIT_AUTHOR_EMAIL = env.GIT_COMMITTER_EMAIL = 'compare@localhost'
-  return start(store.dir, args, env, ask.input)
+  return start(store.dir, args, env, ask.input, into)
 }
 
 /** Runs git on the store and gives its standard output as bytes. */
 export const git = (store: Store, args: string[], ask: GitAsk = {}): Buffer => gitSaid(store, args, ask).out
+
+/** Runs git on the store with its output going to a file: it may be more than is good to hold at once. */
+export function gitInto(store: Store, args: string[], file: string, ask: GitAsk = {}): void {
+  const fd = fs.openSync(file, 'w')
+  try {
+    gitSaid(store, args, ask, fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
 
 /**
  * The paths the compared repository tracks: the one command that reads that repository. It only
@@ -70,15 +80,18 @@ export function trackedPaths(store: Store, root: string): string[] {
 
 export const gitLine = (store: Store, args: string[], ask: GitAsk = {}): string => git(store, args, ask).toString('utf8').trim()
 
-/** A scratch index of its own for one job, removed afterwards. */
-export function withScratch<T>(store: Store, job: (index: string) => T): T {
+/** A scratch folder of its own for one job, removed afterwards. */
+export function withFolder<T>(store: Store, job: (folder: string) => T): T {
   const dir = fs.mkdtempSync(path.join(store.dir, 'scratch-'))
   try {
-    return job(path.join(dir, 'index'))
+    return job(dir)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 }
+
+/** A scratch index for one job, in such a folder. */
+export const withScratch = <T>(store: Store, job: (index: string) => T): T => withFolder(store, (dir) => job(path.join(dir, 'index')))
 
 // The settings a store must have. Raise the number when they change: a store marked with another
 // gets them again, and the last word on a setting is the one that counts.

@@ -51,7 +51,7 @@ A check says its verdict. The last line of its standard output is one JSON objec
 | timed out | the build or the check outlasted `timeoutMs` |
 | crashed | the check gave no verdict, its exit code and verdict disagree, it exited with another number or was ended, or a command could not start |
 | differs between runs | under `--twice`, the two attempts at one cell came to different outcomes |
-| cannot be built | these units cannot be laid on the start without the others; not run |
+| cannot be built | these units cannot be laid on the start without the others: a file would stand where a folder must, or two names would differ only by letter case; not run |
 | not available | a manifest or lockfile changed in this cell, and no cell has other installed packages; not run |
 
 ## What it does
