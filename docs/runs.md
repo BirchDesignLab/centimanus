@@ -65,6 +65,17 @@ npm run engine -- continue RUN_ID --answer "Keep the existing draft and report t
 
 This is a **new paid launch**. Matching successful calls replay from the journal. Failed calls need another attempt. Once a call differs, subsequent calls run again. An omitted cap uses the remaining allowance. A new cap grants a new allowance. `--then` does not carry over.
 
+## Try one call another way
+
+A finished brief, or a script whose args name no checkout, can be run again from one of its calls with that call changed. The calls before it cost nothing. List them, then ask.
+
+```sh
+npm run engine -- branch RUN_ID
+npm run engine -- branch RUN_ID --at 1 --on claude --cap 2
+```
+
+Both commands are free. The second says what would be paid for, on which seat, from which commit, and where. The same command with `--go` is a **paid launch**: it makes a new worktree under `sandbox/engine/branches/` on a new branch, leaves your checkout as it is (unless the repository's own `post-checkout` hook, which runs then, writes there), and leaves the worktree for you to compare and remove. Later calls keep the first run's seats. An edited prompt is kept in the new run's folder. The kit's runs cannot be branched yet. The [engine reference](../engine/README.md#branch-paid-with---go) has the options, refusals and limits.
+
 ## Change a limit deliberately
 
 The live Room controls and `room --set` write shared settings, including for linked worktrees. A run's seat map overrides them. To change just one workflow, copy its existing seat map, edit the relevant vendor's `weeklyMax`, and inspect the map with `seats` before using the same `--seats` file with `run`. Preserve all routing rules.

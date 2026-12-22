@@ -12,12 +12,12 @@ import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import type { Guard } from '../src/preflight.ts'
 import { run } from '../src/runtime.ts'
-import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
+import type { Branch, RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
 import type { Limits } from '../src/seats/room.ts'
-import type { SeatRequest } from '../src/seats/types.ts'
-import { fixture, guard, limits, repo, sh } from './helpers.ts'
+import type { Seat, SeatRequest } from '../src/seats/types.ts'
+import { fixture, guard, limits, repo, sh, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 
 type Reply = (req: SeatRequest, nth: number) => FakeReply
@@ -298,13 +298,85 @@ test('any other failure of a Codex seat is a failed call, as before', async () =
 // The seat's `wall` is read from a documented rejected `rate_limit_event` (seats.test.ts says which).
 test('Claude refused for usage: the call is held until the reset its refusal named, then made again; Claude has no fallback yet (#102)', async () => {
   const r = repo()
-  let until = 0
-  const claude = fakeSeat('claude', (_req, nth) => (nth === 1 ? { fail: 'refused', wall: { until: (until = Date.now() + 40) } } : { output: 'late' }))
-  const got = await launch(r, ['a'], ok, { seats: { claude }, holdSpareMs: 10 })
+  // The run's clock stands still: a reset is only waited for while it is ahead, and on a slow machine
+  // a real one 40 ms off had passed before the refusal was read, which made this a failed call.
+  const clock = Date.now()
+  const until = clock + 40
+  const claude = fakeSeat('claude', (_req, nth) => (nth === 1 ? { fail: 'refused', wall: { until } } : { output: 'late' }))
+  const got = await launch(r, ['a'], ok, { seats: { claude }, holdSpareMs: 10 }, { now: () => clock })
   assert.deepEqual(got.end, { how: 'returned', result: ['late', 'late'] })
   assert.equal(claude.calls.length, 3)
   assert.deepEqual(got.of('agent_reserved').filter((l) => l.label === 'a').map((l) => [l.seat, l.attempt]), [['claude', 1], ['claude', 2]], 'the second try is one more paid attempt')
   assert.ok(got.logs.some((m) => m === `Claude refused "a" for usage: the call is held until ${new Date(until + 10).toISOString()}, then made again`), JSON.stringify(got.logs))
+})
+
+// A fake seat whose refused calls give the windows their own stream showed.
+const refusedWith = (seat: FakeSeat, limits: Limits): Seat => ({
+  name: seat.name,
+  run: async (req) => {
+    const r = await seat.run(req)
+    return r.ok ? r : { ...r, limits }
+  },
+})
+
+// A reset that passed between the vendor saying it and the engine reading it is no reason to fail.
+test('Claude refused for usage with a named reset already past: the call is made again at once, one more paid attempt, and once only', async () => {
+  const clock = Date.now()
+  const passed = { fail: 'refused', wall: { until: clock - 1 } }
+  // The refusal's own stream may still show a window that is not full, resetting days from now.
+  const week: Limits = { at: clock, windows: [{ usedPercent: 40, windowMinutes: 10080, resetsAt: clock + 48 * 3_600_000 }] }
+  for (const limits of [undefined, week]) {
+    const claude = fakeSeat('claude', (_req, nth) => (nth === 1 ? passed : { output: 'late' }))
+    const got = await launch(repo(), [], ok, { seats: { claude: limits ? refusedWith(claude, limits) : claude } }, { now: () => clock })
+    assert.deepEqual(got.end, { how: 'returned', result: ['late'] })
+    assert.deepEqual(got.of('agent_reserved').map((l) => l.attempt), [1, 2])
+    assert.ok(got.logs.includes('Claude refused "agent-1" for usage, and the reset it named has passed: it is made again at once'), JSON.stringify(got.logs))
+    assert.equal(got.logs.filter((m) => /held until/.test(m)).length, 0)
+  }
+  const twice = fakeSeat('claude', (_req, nth) => (nth <= 2 ? passed : { output: 'ok' }))
+  const failed = await launch(repo(), [], ok, { seats: { claude: twice } }, { now: () => clock })
+  assert.deepEqual(failed.end, { how: 'returned', result: [null] })
+  assert.equal(twice.calls.length, 2)
+  // At the cap it is not made again.
+  const one = fakeSeat('claude', () => passed)
+  const capped = await launch(repo(), [], ok, { seats: { claude: one }, cap: 1 }, { now: () => clock })
+  assert.deepEqual([capped.of('agent_reserved').length, one.calls.length], [1, 1])
+  // A window the figures show full until later is still waited for.
+  const full: Limits = { at: clock, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: clock + 20 }] }
+  const waits = fakeSeat('claude', (_req, nth) => (nth === 1 ? passed : { output: 'late' }))
+  const held = await launch(repo(), [], ok, { seats: { claude: refusedWith(waits, full) }, holdSpareMs: 5 }, { now: () => clock })
+  assert.ok(held.logs.some((m) => m.endsWith(`the call is held until ${new Date(clock + 25).toISOString()}, then made again`)), JSON.stringify(held.logs))
+  // The call a branch changes ends the run when it cannot be made again.
+  const stubborn = fakeSeat('claude', () => passed)
+  const branched = await launch(repo(), ['b'], ok, { seats: { claude: stubborn }, seatMap: { calls: { [said('b')]: { seat: 'claude', model: 'opus', effort: 'high' } } } }, { now: () => clock })
+  assert.equal(branched.end.how, 'interrupted', JSON.stringify(branched.end))
+  assert.match((branched.end as { reason: string }).reason, /^"b", the call this run changes, was refused for usage by Claude/)
+  assert.deepEqual(branched.of('agent_reserved').map((l) => l.label), ['b', 'b'])
+})
+
+// The cap is a hard number: what was reserved while a call waited for its window counts.
+test('calls held at a usage window are not made again past the cap: the run ends capped, and no script hears a null for them', async () => {
+  const script = (body: string): string => {
+    const at = path.join(tmp('engine-script-'), 'held.js')
+    fs.writeFileSync(at, `export const meta = {\n  name: 'held',\n}\nconst ask = async (l) => log(\`\${l}: \${await agent(l, { label: l })}\`)\n${body}\nreturn 'done'\n`)
+    return at
+  }
+  const clock = Date.now()
+  const wall = { fail: 'refused', wall: { until: clock + 300 } }
+  // One call held while the others take the rest of the cap.
+  let a = 0
+  const one = fakeSeat('claude', (req) => (req.label === 'a' && ++a === 1 ? wall : { output: 'ok' }))
+  const r = await launch(repo(), [], ok, { script: script("await parallel([() => ask('a'), async () => { await ask('c'); await ask('b') }])"), seats: { claude: one }, cap: 3, holdSpareMs: 10 }, { now: () => clock })
+  assert.deepEqual(r.end, { how: 'capped' })
+  assert.deepEqual([r.of('agent_reserved').length, one.calls.length, r.of('capped').length], [3, 3, 1])
+  assert.deepEqual([r.logs.filter((m) => /^[abc]: ok$/.test(m)).length, r.logs.filter((m) => /: null$/.test(m)).length], [2, 0])
+  // Four held together at one window: one place is left, and one of them takes it.
+  const four = fakeSeat('claude', (_req, nth) => (nth <= 4 ? wall : { output: 'ok' }))
+  const s = await launch(repo(), [], ok, { script: script("await parallel(['a', 'b', 'c', 'd'].map((l) => () => ask(l)))"), seats: { claude: four }, cap: 5, holdSpareMs: 10 }, { now: () => clock })
+  assert.deepEqual(s.end, { how: 'capped' })
+  assert.deepEqual([s.of('agent_reserved').length, four.calls.length, s.of('capped').length], [5, 5, 1])
+  assert.equal(s.logs.filter((m) => /^[abcd]: ok$/.test(m)).length, 1)
+  assert.equal(s.logs.filter((m) => /: null$/.test(m)).length, 0)
 })
 
 test('a Claude refusal whose reset is past the longest wait, or any other Claude failure, is a failed call', async () => {
@@ -329,6 +401,155 @@ test('a journal with a tree on its reservations replays as before, and a replaye
   assert.deepEqual(second.of('agent_replayed').map((l) => [l.label, l.output, 'tree' in l]), [['a', 'ok', false], ['b', 'ok', false]])
   assert.deepEqual(second.of('agent_reserved').map((l) => 'tree' in l), [true], 'only the call that was paid for')
   assert.deepEqual([...prior(r, second.id).results.keys()].slice(0, 2), [...prior(r, first.id).results.keys()].slice(0, 2))
+})
+
+// ---------- a branch: one call changed ----------
+const said = (label: string, nth = 0): string => keyOf('labels', label, `say ${label}`, nth)
+// A map that sends one call to Codex and leaves the rest where they were.
+const moved = (label: string, over: Partial<SeatMap> = {}): SeatMap => ({ ...over, calls: { [said(label)]: { seat: 'codex', model: 'gpt-x', effort: 'high' } } })
+const roomy = { codexLimits: () => limits(Date.now(), 10, 10) }
+
+test('a changed call that failed is sent to its new seat again by the run that continues: the change is in the kept seats', async () => {
+  const r = repo()
+  const claude = fakeSeat('claude', ok)
+  const codex = fakeSeat('codex', (_req, nth) => (nth === 1 ? { fail: 'broke' } : { output: 'x' }))
+  const first = await launch(r, ['a', 'b'], ok, { seats: { claude, codex }, seatMap: moved('b') }, roomy)
+  assert.deepEqual(first.end, { how: 'returned', result: ['ok', null, 'ok'] })
+  const kept = prior(r, first.id).seatMap as SeatMap
+  assert.deepEqual(kept, moved('b'))
+  const second = await launch(r, ['a', 'b'], ok, { ...on(r, first.id), seats: { claude, codex }, seatMap: kept }, roomy)
+  assert.deepEqual(second.end, { how: 'returned', result: ['ok', 'x', 'ok'] })
+  assert.deepEqual(second.of('agent_reserved').map((l) => [l.label, l.seat])[0], ['b', 'codex'])
+})
+
+const FALLBACK = { codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
+
+test('a changed call that finds Codex full past the longest wait ends the run, and never goes to the fallback', async () => {
+  const r = repo()
+  const claude = fakeSeat('claude', ok)
+  const codex = fakeSeat('codex', ok)
+  let reads = 0
+  const full = (): Limits => {
+    // Room at the launch check; none when the call is let start. A run that asked for ever would not end.
+    if (++reads > 20) throw new Error('the windows were read for ever')
+    return limits(Date.now(), reads === 1 ? 10 : 95, 10)
+  }
+  const got = await launch(r, ['a', 'b', 'c'], ok, { seats: { claude, codex }, seatMap: moved('b', toCodex(true)), holdMaxMs: 60_000 }, { codexLimits: full })
+  assert.equal(got.end.how, 'interrupted', JSON.stringify(got.end))
+  assert.match((got.end as { reason: string }).reason, /Codex's five-hour window is at 95 percent/)
+  assert.deepEqual(claude.calls.map((c) => c.label), ['a'], 'the changed call was not made on Claude')
+  assert.equal(codex.calls.length, 0)
+})
+
+test('a changed call Codex refuses for usage waits for the reset and is made again on Codex, never on the fallback', async () => {
+  const r = repo()
+  const claude = fakeSeat('claude', ok)
+  const again = fakeSeat('codex', (_req, nth) => (nth === 1 ? { fail: WALL } : { output: 'late' }))
+  let resets = 0
+  let asked = 0
+  const near = (): Limits => {
+    const now = Date.now()
+    if (asked++ < 2) return limits(now, 10, 10)
+    resets ||= now + 40
+    return { at: now, windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: resets }, { usedPercent: 10, windowMinutes: 10080, resetsAt: now + 48 * 3_600_000 }] }
+  }
+  const held = await launch(r, ['b'], ok, { seats: { claude, codex: again }, seatMap: moved('b', FALLBACK), holdSpareMs: 10 }, { codexLimits: near })
+  assert.deepEqual(held.end, { how: 'returned', result: ['late', 'ok'] })
+  assert.deepEqual(held.of('agent_reserved').filter((l) => l.label === 'b').map((l) => l.seat), ['codex', 'codex'])
+})
+
+// A branch exists for its one changed call: without it, what follows is not paid for.
+test('a changed call refused for usage that cannot be made again ends the run there, naming the call and the reset, before anything more is reserved', async () => {
+  const at = '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z'
+  // Codex, its reset past the longest wait, with a fallback named and without one.
+  for (const [n, over] of [FALLBACK, {}].entries()) {
+    const r = repo()
+    const claude = fakeSeat('claude', ok)
+    const codex = fakeSeat('codex', () => ({ fail: WALL }))
+    const far = await launch(r, ['b', 'c'], ok, { seats: { claude, codex }, seatMap: moved('b', over), holdMaxMs: 0 }, roomy)
+    assert.equal(far.end.how, 'interrupted', `${n}: ${JSON.stringify(far.end)}`)
+    assert.match((far.end as { reason: string }).reason, new RegExp(`^"b", the call this run changes, was refused for usage by Codex, and its reset at ${at} is past the longest wait`))
+    assert.deepEqual(far.of('agent_reserved').map((l) => [l.label, l.seat]), [['b', 'codex']])
+    assert.deepEqual([claude.calls.length, codex.calls.length], [0, 1])
+  }
+  // Claude, the same.
+  const r = repo()
+  const claude = fakeSeat('claude', () => ({ fail: 'refused', wall: { until: Date.now() + 3_600_000 } }))
+  const onClaude: SeatMap = { calls: { [said('b')]: { seat: 'claude', model: 'opus', effort: 'high' } } }
+  const got = await launch(r, ['b', 'c'], ok, { seats: { claude }, seatMap: onClaude, holdMaxMs: 60_000 })
+  assert.equal(got.end.how, 'interrupted', JSON.stringify(got.end))
+  assert.match((got.end as { reason: string }).reason, new RegExp(`^"b", the call this run changes, was refused for usage by Claude, and its reset at ${at} is past the longest wait`))
+  assert.deepEqual(got.of('agent_reserved').map((l) => l.label), ['b'])
+  // Refused each time it was made: it is held twice at most, and then the run ends too.
+  const often = repo()
+  let tries = 0
+  const clock = Date.now() // stands still, so each reset is still ahead when its refusal is read
+  const stubborn = fakeSeat('claude', () => (++tries <= 3 ? { fail: 'refused', wall: { until: clock + 20 } } : { output: 'ok' }))
+  const held = await launch(often, ['b', 'c'], ok, { seats: { claude: stubborn }, seatMap: onClaude, holdSpareMs: 5 }, { now: () => clock })
+  assert.equal(held.end.how, 'interrupted', JSON.stringify(held.end))
+  assert.match((held.end as { reason: string }).reason, /^"b", the call this run changes, was refused for usage by Claude each of the 3 times it was made/)
+  assert.deepEqual(held.of('agent_reserved').map((l) => l.label), ['b', 'b', 'b'])
+})
+
+test('another call that sends Codex to the fallback for the rest of the run does not take the changed call with it', async () => {
+  const r = repo()
+  const claude = fakeSeat('claude', () => ({ output: 'c' }))
+  const codex = fakeSeat('codex', (req) => (req.label === 'r1' ? { fail: WALL } : { output: 'x' }))
+  const got = await launch(r, ['r1', 'b', 'r2'], ok, { seats: { claude, codex }, seatMap: moved('b', toCodex(true)) }, roomy)
+  assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.seat]).slice(0, 4), [['r1', 'codex'], ['r1', 'claude'], ['b', 'codex'], ['r2', 'claude']])
+  assert.deepEqual(got.end, { how: 'returned', result: ['c', 'x', 'c', 'c'] })
+})
+
+test('a branch is read as any run: its record names the run and the call it came from, and a continue of it takes what both made', async () => {
+  const r = repo()
+  const seats = { claude: fakeSeat('claude', ok), codex: fakeSeat('codex', () => ({ output: 'x' })) }
+  const first = await launch(r, ['a', 'b', 'c'], ok)
+  const replay = new Map([[said('a'), prior(r, first.id).results.get(said('a'))]])
+  const branch: Branch = { n: 2, label: 'b', key: said('b'), commit: r.head, how: 'journal', was: { seat: 'claude', model: 'opus', effort: 'high' }, now: { seat: 'codex', model: 'gpt-x', effort: 'high' }, prompt: false }
+  const second = await launch(r, ['a', 'b', 'c'], ok, { follows: first.id, replay, branch, seats, seatMap: moved('b'), cap: 2 }, roomy)
+  assert.deepEqual(second.end, { how: 'capped' })
+  assert.equal(second.lines[0]?.type, 'run_start')
+  assert.deepEqual([second.lines[0]?.follows, second.lines[0]?.branch], [first.id, branch])
+  const p = prior(r, second.id)
+  assert.deepEqual([p.how, p.paid, p.cap, [...p.results.values()]], ['capped', 2, 2, ['ok', 'x', 'ok']])
+  assert.deepEqual(p.seatMap, moved('b'))
+  const third = await launch(r, ['a', 'b', 'c'], ok, { ...on(r, second.id), seats, seatMap: moved('b') }, roomy)
+  assert.equal(third.end.how, 'returned')
+  assert.deepEqual(third.of('agent_replayed').map((l) => [l.label, l.output]), [['a', 'ok'], ['b', 'x'], ['c', 'ok']])
+  assert.equal('branch' in (third.lines[0] as Line), false)
+})
+
+test('a branch is refused where its checkout is not at its commit or is not clean, though it follows a run; nothing is paid for', async () => {
+  const r = repo()
+  const codex = fakeSeat('codex', ok)
+  const claude = fakeSeat('claude', ok)
+  const first = await launch(r, ['b'], ok)
+  const branch: Branch = { n: 1, label: 'b', key: said('b'), commit: r.head, how: 'named', was: { seat: 'claude' }, now: { seat: 'codex', model: 'gpt-x' }, prompt: false }
+  const o: Partial<RunSpec> = { follows: first.id, replay: new Map(), branch, seats: { claude, codex }, seatMap: moved('b') }
+  fs.writeFileSync(path.join(r.dir, 'left.txt'), 'left\n')
+  const dirty = await launch(r, ['b'], ok, o, roomy)
+  assert.equal(dirty.end.how, 'precondition')
+  assert.match(String(dirty.of('preflight_failed')[0]?.reasons), /^the tree is not clean/)
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', 'one more')
+  const off = await launch(r, ['b'], ok, o, roomy)
+  assert.equal(off.end.how, 'precondition')
+  assert.match(String(off.of('preflight_failed')[0]?.reasons), /^the branch starts at commit/)
+  assert.equal(codex.calls.length + claude.calls.length, 0)
+  const there = await launch(r, ['b'], ok, { ...o, branch: { ...branch, commit: sh(r.dir, 'rev-parse', 'HEAD') } }, roomy)
+  assert.deepEqual(there.end, { how: 'returned', result: ['ok', 'ok'] })
+})
+
+test('a branch refused for its run folder is on record in the data folder with the run and the call it came from', async () => {
+  const r = repo()
+  const branch: Branch = { n: 1, label: 'b', key: said('b'), commit: r.head, how: 'journal', was: { seat: 'claude' }, now: { seat: 'codex', model: 'gpt-x' }, prompt: true }
+  const end = await run({
+    runId: 'en_refused', script: fixture('labels.js'), args: { labels: ['b'] }, argsFile: null, seats: { claude: fakeSeat('claude', ok), codex: fakeSeat('codex', ok) }, seatMap: moved('b'), cap: 2,
+    runDir: path.join(r.data, 'outside'), cwd: r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, guard: guard(r.data, roomy), follows: 'en_first', replay: new Map(), branch,
+  })
+  assert.equal(end.how, 'precondition')
+  const start = readJournal(fs.readFileSync(path.join(r.data, 'engine-refused', 'en_refused', JOURNAL_FILE), 'utf8'))[0]
+  assert.deepEqual([start?.follows, start?.branch], ['en_first', branch])
 })
 
 // ---------- the command ----------

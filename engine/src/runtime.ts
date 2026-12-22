@@ -15,7 +15,7 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, runFolder, swapCodex } from './preflight.ts'
+import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
 import { readResult } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -36,9 +36,25 @@ export type SeatRule = { seat: string; model?: string; effort?: string }
 // when it has none.
 // `claude`, and the same names under `codex`: how far each vendor's windows may be filled and what
 // one call is allowed (seats/room.ts, Budget).
-export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: SeatRule }; claude?: Partial<Budget> }
+// `calls`: the rule for one call, by its key (journal.ts, keyOf), looked at before any label. A
+// branch changes one call this way (`engine branch`), and as it is part of the map it is in the kept
+// `seats.json`, so a run that continues the branch still carries it. `prompt` is sent in place of the
+// script's own; the key is still made from the script's. Such a call never falls back, and one refused
+// for usage that cannot be made again ends the run.
+export type CallRule = SeatRule & { prompt?: string }
+export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; calls?: Record<string, CallRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: SeatRule }; claude?: Partial<Budget> }
 
 export type AgentOpts = { label?: string; model?: string; effort?: string; schema?: unknown; phase?: string; [k: string]: unknown }
+
+// The first call of a script that the run before does not answer, as a walk is handed it. `key` and
+// `label` are null for a call with no label, which is never matched.
+export type Walked = { key: string | null; trail: string; label: string | null; prompt: string }
+
+// What a branch changed of the run it follows, kept in its first line as it is given. `n`: the call's
+// number in that run. `commit`: where the branch starts, a full sha; `how`: worked out from that run's
+// journal, or named by the developer. `was` and `now`: the call's seat before and after. `prompt`:
+// whether its prompt was changed; the words are in the seat map (`calls`).
+export type Branch = { n: number; label: string; key: string; commit: string; how: 'journal' | 'named'; was: SeatRule; now: SeatRule; prompt: boolean }
 
 export type RunSpec = {
   runId: string
@@ -83,6 +99,14 @@ export type RunSpec = {
   // paid for, until the first call that is not, as the vendor's own resume does. From then on
   // every call runs: what comes after a call that ran again cannot be taken from before it.
   replay?: Map<string, unknown>
+  // The run is a branch of the one `follows` names, from one of its calls (`branch.key`). The first
+  // call it must pay for has to be that one, and the seat map has to name its seat (`calls`): any
+  // other ends the run before anything is reserved. A checked branch starts exactly at `branch.commit`.
+  branch?: Branch
+  // A free walk to the first call `replay` does not answer: it is handed over and the run ends,
+  // interrupted, before a slot, a room check or a reservation. No seat is called. Without `replay`
+  // that is the first call. It takes no guard, as a checked launch may ping and registers its run.
+  walk?: (call: Walked) => void
   // What the launch was given beyond its args and seats, kept in the run's first line, so a run
   // that continues this one is started the same way.
   launch?: Record<string, unknown>
@@ -146,7 +170,9 @@ export type RunEnd =
   | { how: 'capped' }
   | { how: 'interrupted'; reason?: string }
 
-export function ruleFor(map: SeatMap, label: string): SeatRule {
+export function ruleFor(map: SeatMap, label: string, key?: string): SeatRule {
+  const call = key === undefined ? undefined : map.calls?.[key]
+  if (call) return call
   const rules = map.rules ?? {}
   const exact = rules[label]
   if (exact) return exact
@@ -161,8 +187,7 @@ export function launchReasons(o: Pick<RunSpec, 'seats' | 'seatMap' | 'cap' | 'sc
   const reasons: string[] = []
   if (!fs.existsSync(o.script)) reasons.push(`the script does not exist: ${o.script}`)
   if (!Number.isInteger(o.cap) || o.cap < 1) reasons.push('the cap on paid attempts must be a whole number of 1 or more')
-  const rules: Array<[string, SeatRule]> = [['default', o.seatMap.default ?? { seat: 'claude' }], ...Object.entries(o.seatMap.rules ?? {})]
-  for (const [name, rule] of rules) if (!o.seats[rule.seat]) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${rule.seat}"`)
+  for (const [name, rule] of rulesOf(o.seatMap)) if (!o.seats[rule.seat]) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${rule.seat}"`)
   return reasons
 }
 
@@ -226,6 +251,7 @@ function settle(st: State): void {
 // Runs the script, and once the run is over, however it ended, keeps a copy of its folder under
 // the data folder (keep.ts), so a worktree removed later takes nothing of its record with it.
 export async function run(o: RunSpec): Promise<RunEnd> {
+  if (o.walk && o.guard) throw new Error('a walk takes no guard: a checked launch may ping, which is paid, and registers its run')
   try {
     return await runOnce(o)
   } finally {
@@ -297,7 +323,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       }
       const j = new Journal(o.runDir)
       if (signals) j.onWrite = (line) => signals.line(line)
-      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, ...(o.follows ? { follows: o.follows } : {}), ...(o.launch ? { launch: o.launch } : {}), ...(o.name ? { name: o.name } : {}) })
+      j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, ...(o.follows ? { follows: o.follows } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.launch ? { launch: o.launch } : {}), ...(o.name ? { name: o.name } : {}) })
       return j
     } finally {
       claim?.drop()
@@ -333,7 +359,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       meter.look('codex', l)
       return l
     } }
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch, ...(o.branch ? { at: o.branch.commit } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
     if (checked.reasons.length) {
       // A vendor's window that refused the launch is signalled before the refusal's own lines.
       const at = now()
@@ -360,7 +386,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? null, interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -612,7 +638,7 @@ function recordRefusal(data: string, o: RunSpec, scriptHash: string | null, reas
   try {
     if (fs.existsSync(path.join(dir, JOURNAL_FILE))) return null
     const j = new Journal(dir)
-    j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile: o.argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, runDir: o.runDir })
+    j.write('run_start', { runId: o.runId, script: o.script, scriptHash, cwd: o.cwd, argsFile: o.argsFile, seatMap: o.seatMap, cap: o.cap, pid: process.pid, runDir: o.runDir, ...(o.follows ? { follows: o.follows } : {}), ...(o.branch ? { branch: o.branch } : {}) })
     j.write('preflight_failed', { reasons })
     j.write('run_end', { how: 'precondition', reasons })
     register(data, o.runId, dir, top ?? o.cwd, null)
@@ -739,7 +765,30 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         return st.replay.get(key)
       }
       st.replay = null
-      const m = `from "${label ?? 'a call with no label'}" on, every call runs: run ${o.follows} did not make this call, or it failed there`
+      // The run is ended first, so nothing the walk's own function does can let a call be made.
+      if (o.walk) {
+        st.interrupt('the walk is at the first call that is not answered, and nothing was paid for')
+        try {
+          o.walk({ key, trail: here, label, prompt: String(prompt) })
+        } catch (e) {
+          st.fail(e)
+        }
+        return hang()
+      }
+      const b = o.branch
+      if (b) {
+        const at = `this run branches at "${b.label}", call ${b.n} of run ${o.follows}`
+        const wrong = key !== b.key
+          ? `${at}, and the first call it would pay for is ${label === null ? 'one with no label' : `"${label}"${label === b.label ? ', asked in other words or in another place' : ''}`}`
+          : st.seatMap.calls?.[b.key] ? null : `${at}, and the seat map names no seat for that call`
+        if (wrong) {
+          st.interrupt(`${wrong}: it is ended, and nothing was paid for`)
+          return hang()
+        }
+      }
+      const m = b
+        ? `branched at "${b.label}", call ${b.n} of run ${o.follows}: from here on every call runs, and is paid for`
+        : `from "${label ?? 'a call with no label'}" on, every call runs: run ${o.follows} did not make this call, or it failed there`
       write('log', { trail: here, message: m })
       o.say(`${pad}  ${m}`)
     }
@@ -776,11 +825,16 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const nth = seen.get(same) ?? 0
       seen.set(same, nth + 1)
       const key = keyOf(here, label, String(prompt), nth)
-      let rule = ruleFor(st.seatMap, label)
+      // The rule for this call alone, when a branch changed it. It never goes to the fallback, at either
+      // place below: the room loop would swap and ask again for ever, and its answer must come from
+      // the vendor asked for.
+      const changed = st.seatMap.calls?.[key]
+      let rule = ruleFor(st.seatMap, label, key)
       let seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
       let model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
       let effort = rule.effort ?? opts.effort
       let holds = 0
+      let atOnce = false // whether it was already made again at once, its named reset having passed
       // When this call began to wait on a vendor's window, and which: said as room:held when the wait ends.
       let heldFrom: { at: number; vendor: 'claude' | 'codex' } | null = null
       const heldEnds = (at: number): void => {
@@ -812,10 +866,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           heldEnds(at)
           st.signals?.held({ at: new Date(at).toISOString(), vendor, minutes: ((a.until as number) - at) / 60_000, refused: true })
         }
-        const to = st.seatMap.codex?.fallback
+        const to = changed ? undefined : st.seatMap.codex?.fallback
         if (far && vendor === 'codex' && to && to.seat !== 'codex' && o.seats[to.seat]) {
           st.seatMap = swapCodex(st.seatMap, to)
-          rule = ruleFor(st.seatMap, label)
+          rule = ruleFor(st.seatMap, label, key)
           seat = o.seats[rule.seat] as Seat
           model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
           effort = rule.effort ?? opts.effort
@@ -856,7 +910,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const web = webCall(args, brief, label)
       const messageFile = path.join(outDir, MESSAGE_FILE)
       const instructions = 'If a check refuses something, leave it out and report it; never encode, split or disguise a value to pass a check.'
-      const sent = [String(prompt), instructions]
+      const sent = [changed?.prompt ?? String(prompt), instructions]
       if (commitsFor) sent.push((engineMode ? engineNote(messageFile) : worktreeNote(messageFile, label)))
       // A read-only seat's HEAD is taken too: it must not have moved.
       const headBefore = commitsFor || readOnly ? headOf(o.cwd) : null
@@ -946,13 +1000,17 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         // Claude has no fallback yet (#102): its call only waits. Either way the call is made again,
         // as one more paid attempt. Twice at most for one call.
         const walled = isVendor(seat.name) ? seat.name : null
+        const who = walled === 'codex' ? 'Codex' : 'Claude'
+        // A branch exists for its one changed call: refused for usage and not to be made again, it ends
+        // the run, on either vendor, before anything after it is reserved.
+        const gone = (why: string): void => st.interrupt(`"${label}", the call this run changes, was refused for usage by ${who}${why}: nothing more is started. Go on from this run once there is room`)
+        if (wall && changed && !st.ending && holds >= 2) gone(` each of the ${holds + 1} times it was made`)
         if (wall && walled && !st.ending && st.reserved < o.cap && holds < 2) {
-          const who = walled === 'codex' ? 'Codex' : 'Claude'
-          const to = walled === 'codex' ? st.seatMap.codex?.fallback : undefined
+          const to = walled === 'codex' && !changed ? st.seatMap.codex?.fallback : undefined
           let m: string
           if (to && to.seat !== 'codex' && o.seats[to.seat]) {
             st.seatMap = swapCodex(st.seatMap, to)
-            rule = ruleFor(st.seatMap, label)
+            rule = ruleFor(st.seatMap, label, key)
             seat = o.seats[rule.seat] as Seat
             model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
             effort = rule.effort ?? opts.effort
@@ -963,13 +1021,29 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             const at = (o.guard?.now ?? Date.now)()
             // Claude's windows as its refusal's own stream gave them, else as last kept.
             const figures = walled === 'codex' ? seeCodex() : (limits ?? (data ? readClaudeLimits(data) : null))
-            const until = wallUntil(walled, res, figures, at, o.holdSpareMs)
-            if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) break
-            m = `${who} refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
+            // A reset the refusal named that has passed by now, with no window full until later: it
+            // is made again at once, this one time. Passed again, and the call has failed.
+            const named = walled === 'claude' ? res.wall?.until : undefined
+            const passed = typeof named === 'number' && named <= at && !figures?.windows.some((w) => w.usedPercent >= 99 && w.resetsAt > at)
+            const until = !passed ? wallUntil(walled, res, figures, at, o.holdSpareMs) : atOnce ? null : at
+            if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) {
+              if (changed) gone(until === null ? ', and when its window resets is not known' : `, and its reset at ${new Date(until).toISOString()} is past the longest wait`)
+              break
+            }
+            m = passed
+              ? `${who} refused "${label}" for usage, and the reset it named has passed: it is made again at once`
+              : `${who} refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
-            await sleep(until - at, st.stop.signal)
-            if (st.ending) break
+            if (passed) atOnce = true
+            else await sleep(until - at, st.stop.signal)
+            if (st.ending && st.ending !== 'capped') break
+            // Others may have been reserved while it waited: past the cap it is not made again, and
+            // ends as any call at the cap does. No await from here to the count.
+            if (st.reserved >= o.cap) {
+              cap()
+              return hang()
+            }
           }
           holds += 1
           st.reserved += 1
