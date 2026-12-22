@@ -4,7 +4,7 @@
 
 Start with **Needs you** for a blocked session. Check **Your move** for a finished turn you haven't read. When a run looks expensive, follow it down to the individual attempts in **The books**.
 
-[Walk through the demo](../docs/tour.md) · [Session details](#a-sessions-sheet) · [Run charts](#a-run) · [Room](#the-room) · [Components](#components)
+[Walk through the demo](../docs/tour.md) · [Session details](#a-sessions-sheet) · [Run charts](#a-run) · [Room](#the-room) · [Wire](#the-wire) · [Components](#components)
 
 ![Illustrated demo. A request to push a branch appears alongside the instruction to stop before publishing.](../docs/img/inbox.svg)
 
@@ -18,7 +18,7 @@ Start with **Needs you** for a blocked session. Check **Your move** for a finish
 | `Esc` | Close the sheet |
 | Arrow keys / Space | Explore a focused run or play and pause a replay |
 
-Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. The live Room panel can change engine settings.
+Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. The live Room panel can change engine settings, and a paired browser can answer a question a session put to you on [the wire](#the-wire).
 
 ## Run it
 
@@ -34,7 +34,7 @@ npm run typecheck    # includes the interface
 
 `dev:web` needs an inbox running. It proxies to port 7717, or to `CENTIMANUS_PORT` when that is set. The inbox refuses a request that names another origin, so the proxy drops the `Origin` header. To look at a change with something on the page, run `npm run demo` and point `CENTIMANUS_PORT=7718` at it.
 
-The page keeps its choices in `localStorage` under `inbox.*`: the face, the alert level, which groups are folded, the trail's filter, and whether a run is shown. Where storage is blocked, a choice lasts for the visit.
+The page keeps its choices in `localStorage` under `inbox.*`: the face, the alert level, which groups are folded, the trail's filter, and whether a run is shown. A paired browser keeps its key there too, as `inbox.pairing`. Where storage is blocked, a choice lasts for the visit.
 
 ## What is on the page
 
@@ -42,7 +42,7 @@ One screen in two parts. On the left, the list of sessions, in groups. On the ri
 
 ### The masthead
 
-The masthead shows a tally, an alert control and a theme switch. The tally says how many sessions need the developer, how many are the developer's move, and how many are working. When none is waiting it says "Nothing needs you." The alerts button cycles off, stops, all: a desktop notification for an agent that needs the developer, and for a finished turn at "all". It never notifies for what was already on the page when it opened, nor while the page is in front. The other button swaps the night and day faces. The tab title carries the unseen count, and the tab icon gains a dot when something is unseen (warm for an agent that needs the developer).
+The masthead shows a tally, an alert control and a theme switch. The tally says how many sessions need the developer (open [asks](#the-wire) among them), how many are the developer's move, and how many are working. When none is waiting it says "Nothing needs you." The alerts button cycles off, stops, all: a desktop notification for an agent that needs the developer, and for a finished turn at "all". It never notifies for what was already on the page when it opened, nor while the page is in front. The other button swaps the night and day faces. The tab title carries the unseen count, and the tab icon gains a dot when something is unseen (warm for an agent that needs the developer).
 
 ### The groups
 
@@ -61,13 +61,14 @@ A group with no sessions is not drawn. With no sessions at all, the right side s
 
 ### A row
 
-Two lines and a quiet third. The title and how long it has waited (or run, or been still). Then the project and branch, a state in a few words ("asks permission", "working", "idle", "snoozed until 14:10"), and the session's token count. A Codex lane or thread says so first, with its model and effort. Under that, a headline of what it wants or last said, and the ask when there is one. A permission's headline is set in the monospace face.
+Two lines and a quiet third. The title and how long it has waited (or run, or been still). Then the project and branch, a state in a few words ("asks permission", "working", "idle", "snoozed until 14:10"), and the session's token count. A Codex lane or thread says so first, with its model and effort. Under that, a headline of what it wants or last said, and the ask when there is one. A permission's headline is set in the monospace face. A session on [the wire](#the-wire) adds one quiet line when there is something to say: what it holds and how many messages it has not heard, and in warm who it waits for.
 
 ### A session's sheet
 
 Opening a row opens its sheet on the right, and the address gains `#/<session id>` so the sheet can be linked. The head has the title, a line of facts (project, state, permission mode, turns) and the actions: Open in Claude, Mark seen or unseen, Snooze an hour or Wake now, and Forget. Below it, in this order, only the parts that exist:
 
 - What the session needs (a permission, a question, a plan, what went wrong), with how long it has waited.
+- On the wire: its asks, what it holds, and the messages it still has open.
 - A workflow run that is still running, opened.
 - What it said last, set as plain reading matter.
 - What it left running.
@@ -121,6 +122,16 @@ At the top of the list, under the "since you looked" strip, a part called Room. 
 - The four settings, each with its figure and where it came from (the default, set here in `limits.json`, or a run's seat map): a number field with Set, and Default, which takes the setting away. A run's own seat map still wins for that run.
 
 The figures come from `GET /api/room`, which asks the engine (`room --json`) and keeps the answer about thirty seconds. The page asks when it opens, every half minute while it is in front, and when it comes back to the front. A first read takes a few seconds, because the sign-in checks do. When the engine does not answer, the part says the room is not known and why, with a Try again. A change is posted to `/api/room/set`, and the part reads the room again. At phone width the figures stack and the fields and buttons are 44 pixels high.
+
+### The wire
+
+Drawn only when a session on this machine has joined [the wire](../wire/README.md). The server reads it through the wire's own command; the page fetches `GET /api/wire` when `/api/inbox` says it moved, and every ten seconds so that its time stays fresh.
+
+**In the list.** A strip under Room says how many sessions are here, how many claims stand and how many messages are not heard, or `Not known` and why. "open" shows the wire's sheet, at `#/wire`. Above Needs you, **Asks you** has a line for each open question. An ask counts in the tally, the tab and the alerts, once; one made before the page opened raises no alert, and one over a day old whose asker is gone is listed and not counted.
+
+**The sheet.** Who is here, joined to their rows by session id: the row's title and state, what each says it is doing, what it holds, who it waits for. A session with no row says so and is not guessed to be working or finished. With more than five that hold nothing and are neither working nor waiting, they fold into one line. The head says how many working sessions have never used the wire, since it knows nothing of what they use. Then the claims, with who was turned away from each, and the messages, the unsettled ones first. A message not heard by a session that finished its turn says so, in warm when it blocks; it is not counted. Every word a session wrote is set as plain text.
+
+**Answering.** A browser answers only once it is paired. Until then an ask shows the command to copy (`npm run wire -- answer 41 "..."`) and a field for the key. `npm run wire -- pair`, run by you in a terminal, prints the key and an address with the key after `#/pair/`: paste the one, or open the other, and the page keeps the key and clears the address. The key is sent only in the body of an answer. An option fills the box and sends nothing; Answer sends. The ask then reads `Answered 12:09, not heard yet`, and later `heard`. A refused answer keeps your words and says why, and a refused key is forgotten. Pairing is per browser and per address: `127.0.0.1`, `localhost` and the dev server pair apart.
 
 ### Since you looked
 
@@ -178,14 +189,16 @@ Design conventions follow [the stylesheet](src/styles.css).
 | `Trail.tsx` | A session's events, filtered by kind, paged, each opening to the raw event. |
 | `Since.tsx` | The "since you looked" strip and its project and session lines. |
 | `Room.tsx` | The room: each vendor's sign-in and step, windows, calls out, whether a call may start, and the limits and reserves with a way to change each. |
+| `Wire.tsx` | The wire: the strip, the asks, the wire's sheet, an ask with its box or its pairing, and the part of a session's sheet. |
 | `Run.tsx` | One run: fetch, the line, the replay, the switch of faces, and the list of a session's other runs. |
 | `RunSection.tsx` | The cost face's drawing, its keys, and the shared words set on a picture. |
 | `RunFold.tsx` | The animation that folds ridges into plots, and back. |
 | `Books.tsx` | An engine run's books: every attempt of every seat, as a table. |
 | `Prose.tsx` | Sets an agent's message as paragraphs, headings, lists, code and tables. Nothing is run or linked. |
-| `api.ts` | The calls to the server: inbox, session, trail, event, run, since, looked, room, and the actions. |
+| `api.ts` | The calls to the server: inbox, session, trail, event, run, since, looked, room, wire, the actions, and the kept pairing key. |
 | `words.ts` | The groups and their blurbs, and the few words for a state, a count, a duration, a cost and a digest. |
 | `roomWords.ts` | The room in words: the four settings and their help, a window's figure and reset, how old figures are, the closed heading, and whether a typed number may be sent. |
+| `wireWords.ts` | The wire in words: the join of its hands to rows, a row's line, the standings, the order, what is counted, and the wire's addresses. |
 | `time.ts` | How long ago, a clock time, and a day-aware stamp. |
 | `gather.ts` | Joins calls that arrive close together into one. |
 | `styles.css` | Every token and every rule. |

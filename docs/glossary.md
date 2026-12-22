@@ -54,3 +54,6 @@
 | The wire | The [local bus](../wire/README.md) sessions of both vendors join to see each other, claim shared things and pass messages. |
 | Hand | One session of either vendor on the wire, its subagents included. A person at the command line is one too. |
 | Claim | A hand's word that a folder, a file or a shared thing is in its use. Another hand that claims it is told it is held. It stops nothing. |
+| Refusal | A claim that was turned away because another hand holds the thing. The wire keeps who, from what, by whom and when. |
+| Ask | A question a hand puts to the developer. It stays open until it is answered, and the answer waits for the hand's next call. |
+| Pairing | Proving once that a browser is the developer's, with a key made by `npm run wire -- pair` in a terminal, so that the inbox page can answer an ask. |
