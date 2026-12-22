@@ -28,7 +28,7 @@ export function world() {
   const call = (hand: string, after = 0, extra: { cwd?: string; doing?: string; wait?: number } = {}): Call => {
     const vendor = hand.slice(0, hand.indexOf(':')) as Vendor
     const { wait, cwd = lab, doing } = extra
-    const caller = { hand, vendor, session: hand.slice(hand.indexOf(':') + 1), pid: 100, cwd, ...(doing === undefined ? {} : { doing }) }
+    const caller = { hand, vendor, session: hand.slice(hand.indexOf(':') + 1), pid: 100, cwd, ...(doing === undefined ? {} : { doing }), ...(vendor === 'human' ? { terminal: true } : {}) }
     return { db, data, home, now: T0 + after, caller, ...(wait === undefined ? {} : { wait }) }
   }
   const events = (): Event[] => readRows(db).map((r) => parseEvent(r.body) as Event)

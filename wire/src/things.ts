@@ -61,7 +61,8 @@ export function pathOf(what: string, cwd: string, platform: NodeJS.Platform = pr
   const spelled = isPath(said) || HOME.test(said)
   if (!spelled && PREFIXED.test(said)) return { ok: false, refused: `"${said.slice(0, MAX_THING)}" is not a path on this machine` }
   const t = thingOf(spelled ? said : `./${said}`, cwd, platform, home)
-  return t.ok ? { ok: true, path: t.show } : t
+  // A drive's own root keeps its slash: `C:` alone is not a full folder to read against.
+  return t.ok ? { ok: true, path: /^[a-z]:$/i.test(t.show) ? `${t.show}/` : t.show } : t
 }
 
 /** Whether `a` is `b` or a folder over it. */

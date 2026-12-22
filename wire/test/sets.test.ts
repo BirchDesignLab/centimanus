@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { called, LIVE_MS } from '../src/hands.ts'
-import { claim, hear, MAX_SET, release, render, say, state } from '../src/wire.ts'
+import { claim, hear, MAX_MAIL, MAX_SET, release, render, say, state } from '../src/wire.ts'
 import type { Result, StateView } from '../src/wire.ts'
 import { A, B, C, T0, world, YOU } from './helpers.ts'
 
@@ -67,8 +67,8 @@ test('a set over gone hands releases their claims and tells each', () => {
   claim(w.call(C), { what: 'gpu' })
   const r = claim(w.call(B, MIN), { things: ['./web/a.ts', 'gpu'] })
   assert.deepEqual(r.did === 'claimed' && r.took.map((t) => t.hand).sort(), [A, C].sort())
-  assert.match(hear(w.call(A, MIN)).mail[0]?.text ?? '', /claims .*web\/a\.ts now/)
-  assert.match(hear(w.call(C, MIN)).mail[0]?.text ?? '', /claims gpu now/)
+  assert.match(hear(w.call(A, MIN)).mail[0]?.text ?? '', /claims, in its own words: "[^"]*web\/a\.ts"/)
+  assert.match(hear(w.call(C, MIN)).mail[0]?.text ?? '', /claims, in its own words: "gpu"/)
 })
 
 test('a set is 64 at most, is not empty, takes `what` or `things` and not both, and one bad thing refuses it', () => {
@@ -182,4 +182,87 @@ test('a claim made as a set stands by its time like any other', () => {
   claim(w.call(YOU), { things: ['gpu', 'port:1'], forMinutes: 1 })
   assert.equal(claim(w.call(A, LIVE_MS), { things: ['port:1', 'port:2'] }).did, 'held')
   assert.equal(claim(w.call(A, 2 * MIN), { things: ['port:1', 'port:2'] }).did, 'claimed')
+})
+
+test('a release does not fold: each thing named that is held is let go', () => {
+  const w = world()
+  const lab = slashes(w.lab)
+  claim(w.call(A), { what: './web/a.ts' })
+  claim(w.call(A), { what: './web' })
+  const both = release(w.call(A), { things: ['./web', './web/a.ts'] })
+  assert.equal(both.did, 'released', refused(both))
+  assert.deepEqual(held(state(w.call(A))), [])
+
+  // The wider one named alone leaves the narrower claim, and says so.
+  claim(w.call(A), { what: './web/a.ts' })
+  claim(w.call(A), { what: './web' })
+  assert.match(render(release(w.call(A), { what: './web' })), /You still hold: .*web\/a\.ts\.$/)
+  assert.deepEqual(held(state(w.call(A))), [[`${lab}/web/a.ts`, A]])
+  release(w.call(A), { all: true })
+
+  // Claimed as a set that folded to one row, released by the same list.
+  claim(w.call(A), { things: ['./api', './api/x.ts'] })
+  assert.match(render(release(w.call(A), { things: ['./api/x.ts', './api'] })), /^Released: .*api\.$/)
+  assert.deepEqual(held(state(w.call(A))), [])
+
+  // One of another hand's: none of them.
+  claim(w.call(A), { what: './web/a.ts' })
+  claim(w.call(A), { what: './web' })
+  claim(w.call(B), { what: 'gpu' })
+  assert.match(refused(release(w.call(A), { things: ['./web', './web/a.ts', 'gpu'] })), /nothing was released: .*gpu/)
+  assert.equal(held(state(w.call(A))).length, 3)
+})
+
+test('a held set names 12 clashes and then a count, and the whole result keeps to the limit', () => {
+  const w = world()
+  const things = Array.from({ length: MAX_SET }, (_, i) => `./some/folder/number/${i}/x.ts`)
+  claim(w.call(A, 0, { doing: 'd'.repeat(200) }), { things, why: 'y'.repeat(200) })
+  called(w.data, w.call(B).caller, T0)
+  say(w.call(A), { to: B, text: 'MAILTEXT' })
+  const r = claim(w.call(B), { things })
+  const words = render(r)
+  assert.equal(r.did === 'held' && r.clashes?.length, MAX_SET, 'the result keeps them all')
+  assert.equal(words.match(/^- .* holds /gm)?.length, 12)
+  assert.match(words, /\nand 52 more clashes\.\n/)
+  assert.ok(words.length <= MAX_MAIL, String(words.length))
+  assert.match(words, /MAILTEXT/)
+})
+
+test("mail that does not fit beside a claim's answer is not shown and not marked heard", () => {
+  const w = world()
+  called(w.data, w.call(B).caller, T0)
+  say(w.call(A), { to: B, text: 'MAILTEXT' })
+  const r = claim(w.call(B), { things: Array.from({ length: MAX_SET }, (_, i) => `./${'p'.repeat(200)}/${i}`) })
+  assert.equal(r.did, 'claimed')
+  assert.ok(render(r).length > MAX_MAIL, 'the answer alone is over the limit, and names everything claimed')
+  assert.deepEqual([r.mail, r.more], [[], 1])
+  assert.match(render(r), /\n\n1 message waits: `hear` shows it\./)
+  assert.equal(w.events().some((e) => e.t === 'heard'), false)
+  assert.match(render(hear(w.call(B))), /MAILTEXT/)
+})
+
+test('the answer of a claim is taken off the room for mail', () => {
+  const w = world()
+  called(w.data, w.call(B).caller, T0)
+  for (let i = 0; i < 3; i++) say(w.call(A), { to: B, text: `${i} ${'m'.repeat(3800)}` })
+  const r = claim(w.call(B), { things: Array.from({ length: 20 }, (_, i) => `./${'p'.repeat(150)}/${i}`) })
+  assert.ok(render(r).length <= MAX_MAIL, String(render(r).length))
+  assert.deepEqual([r.mail.length, r.more], [1, 2])
+})
+
+test('one message longer than the whole limit is still heard, by `hear`', () => {
+  const w = world()
+  called(w.data, w.call(B).caller, T0)
+  say(w.call(A), { to: B, text: `x${'\n'.repeat(3990)}y` })
+  assert.deepEqual(claim(w.call(B), { what: 'gpu' }).mail, [])
+  assert.equal(hear(w.call(B)).mail.length, 1)
+})
+
+test('`in` may be a drive root, on either slash', { skip: process.platform !== 'win32' }, () => {
+  for (const root of ['C:/', 'C:\\', 'c:/', '/c']) {
+    const w = world()
+    const r = claim(w.call(A), { what: './made-up.txt', in: root })
+    assert.equal(r.did, 'claimed', `${root}: ${refused(r)}`)
+    assert.deepEqual(held(state(w.call(A))).map(([show, hand]) => [show.toLowerCase(), hand]), [['c:/made-up.txt', A]])
+  }
 })

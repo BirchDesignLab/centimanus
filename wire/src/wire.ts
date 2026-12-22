@@ -15,7 +15,7 @@
 // stops nothing; it tells.
 //
 // A claim of a hand that has gone does not stand. Whoever claims over it releases it in the log, so
-// it does not come back beside the new one when that hand returns, and tells the old holder.
+// it does not come back beside the new one when that hand returns, and the wire tells the old holder.
 //
 // A set of things is claimed by the same rule in the same transaction, for the set as a whole: one
 // thing held by another hand, or lost at the second look, and none of it is taken.
@@ -30,17 +30,22 @@ import { lookAt, MAX_FILES, reads, refOf } from './files.ts'
 import type { Look, Reads } from './files.ts'
 import { called, isLive, keepsClaims, oneLine, readHand, readHands } from './hands.ts'
 import type { Caller, Hand, Vendor } from './hands.ts'
-import { append, fold, readRows } from './log.ts'
-import type { Answered, Ask, Claim, Event, FileRef, Mail, Reply, Sent, Standing, State } from './log.ts'
+import { append, fold, inbox, readRows, WIRE } from './log.ts'
+import type { Answered, Ask, Claim, Event, FileRef, Heard, Mail, Reply, Sent, Standing, State } from './log.ts'
 import { clashes, covers, isRelative, pathOf, thingOf } from './things.ts'
 import type { Thing } from './things.ts'
 
 export type { Caller, Vendor }
 
 export const MAX_TEXT = 4000
-// About the most characters of mail one result carries. A client may cut a long result, and what was
-// cut off would be marked heard and lost to that hand.
+// About the most characters one result holds, mail and all. A client may cut a long result, and what
+// was cut off would be marked heard and lost to that hand. What an operation answers is not cut here,
+// so mail that does not fit beside it waits; `hear` shows one message even when it alone is longer.
 export const MAX_MAIL = 12_000
+// Room kept for the headings and blank lines of a result.
+const HEADS = 150
+// The most clashes a held set names.
+const MAX_CLASHES = 12
 const MAX_OPTIONS = 10
 export const MAX_SET = 64
 // How far back `hear` looks, again and sent.
@@ -89,9 +94,10 @@ export type Outcome =
   | { did: 'answered'; ask: number; to: Named }
   | { did: 'refused'; refused: string }
 
-// `more` counts the messages that wait for the next call. `note` is the line about worktrees.
+// `more` counts the messages that wait for the next call, `unseen` those kept for a terminal. `note`
+// is the line about worktrees.
 // `notHeard`: the caller's sent messages still open. `blocking`: blocking ones it has not settled.
-export type Result = Outcome & { mail: MailView[]; more?: number; note?: string; notHeard?: (Named & { id: number; waited: number })[]; blocking?: (Named & { id: number })[]; now: number }
+export type Result = Outcome & { mail: MailView[]; more?: number; unseen?: number; note?: string; notHeard?: (Named & { id: number; waited: number })[]; blocking?: (Named & { id: number })[]; now: number }
 
 export type StateView =
   | { ok: true; now: number; hands: HandView[]; claims: ClaimView[]; asks: AskView[]; answered: AnsweredView[]; unheard: Record<string, Mail[]> }
@@ -101,6 +107,10 @@ export type StateView =
 
 const vendorOf = (hand: string): string => hand.slice(0, Math.max(0, hand.indexOf(':')))
 const lastOf = (hand: string): string => hand.slice(hand.lastIndexOf(':') + 1)
+
+// The developer's hand is the developer's only from a terminal: anything with a shell can run a command.
+const noTerminal = (c: Caller): boolean => c.vendor === 'human' && c.terminal !== true
+const unproved = (hand: string): string => `a command line with no terminal, as ${lastOf(hand)}`
 
 // What a handle is cut from: the id's last part. A Codex thread id starts with a time, which threads
 // opened weeks apart share, so only its last hyphen part (random) tells them apart.
@@ -159,7 +169,7 @@ function handViews(live: readonly Hand[], { claims, unheard }: State, me: string
     seen: h.touchedAt,
     calledAt: h.calledAt,
     claims: claims.filter((c) => c.hand === h.hand).map((c) => claimView(c, among)),
-    waiting: unheard[h.hand]?.length ?? 0,
+    waiting: inbox(unheard, h.hand).length,
   }))
 }
 
@@ -185,12 +195,16 @@ function atomically<T>(call: Call, f: () => T): T {
   }
 }
 
-// Says to a hand that lost a claim. The release is written by then, so a note that fails changes nothing.
-const tell = (call: Call, to: string, text: string): void => void append(call.db, { t: 'say', from: call.caller.hand, to: [to], said: to, text }, call.now, call.wait)
+// The wire's own notice to a hand that lost a claim. The release is written by then, so a note that
+// fails changes nothing. Words a hand chose are quoted in it, and said to be that hand's.
+const tell = (call: Call, to: string, text: string): void => void append(call.db, { t: 'say', from: WIRE, to: [to], said: to, text }, call.now, call.wait)
+const quoted = (words: string): string => JSON.stringify(words)
+// Who did it, as a notice names them.
+const doer = (call: Call, otherwise: string): string => (noTerminal(call.caller) ? `A command line with no terminal, as ${lastOf(call.caller.hand)} (not shown to be the developer),` : otherwise)
 
 const viewOf = (m: Mail, among: readonly string[]): MailView => {
   const from = m.kind === 'say' ? m.from : m.who
-  return { ...m, handle: from === null ? null : handleOf(from, among) }
+  return { ...m, handle: from === null || from === WIRE ? null : handleOf(from, among) }
 }
 const hashed = (f: FileView): f is FileView & { hash: string; bytes: number } => 'hash' in f
 // A view takes its room in a result as if its files had the longest thing said of them: they are
@@ -212,31 +226,29 @@ function fit<T>(messages: readonly T[], size: (m: T) => number, room: number, on
 
 const isBlocking = (m: Mail): boolean => m.kind === 'say' && m.blocking === true
 
-type Taken = { mail: MailView[]; more: number; marked: Set<number>; state: State | null }
+type Taken = { mail: MailView[]; more: number; marked: Set<number> }
+const nothing = (): Taken => ({ mail: [], more: 0, marked: new Set() })
 
-// The caller's unheard mail, blocking first and then oldest first, as much as one result carries,
-// and only that marked heard. A mark that cannot be written shows the mail again later.
-function takeMail(call: Call, r: Reads): Taken {
-  const none: Taken = { mail: [], more: 0, marked: new Set(), state: null }
+// The caller's unheard mail (`waiting`, oldest first), blocking first and then oldest first, as much
+// as `room` holds (one at least when `one`), and only that marked heard. A mark that cannot be
+// written shows the mail again later.
+function takeMail(call: Call, r: Reads, waiting: readonly Mail[], room: number, one: boolean): Taken {
+  if (!waiting.length) return nothing()
   try {
-    const state = load(call)
-    none.state = state
-    const waiting = state.unheard[call.caller.hand] ?? []
-    if (!waiting.length) return none
     const among = ids(liveHands(call))
     const order = [...waiting.filter(isBlocking), ...waiting.filter((m) => !isBlocking(m))]
-    const chosen = fit(order.map((m) => viewOf(m, among)), (m) => sizeOf(m, call.now), MAX_MAIL, true)
+    const chosen = fit(order.map((m) => viewOf(m, among)), (m) => sizeOf(m, call.now), room, one)
+    if (!chosen.length) return { ...nothing(), more: waiting.length }
     const mail = chosen.map((m) => looked(m, r))
     const shown = new Set(mail.map((m) => m.id))
     // Everything below the oldest one left waiting is heard; what was shown above it is named.
-    // `waiting` is oldest first.
     const low = waiting.find((m) => !shown.has(m.id))?.id ?? Infinity
     const upto = Math.max(0, ...[...shown].filter((id) => id < low))
     const above = [...shown].filter((id) => id > low).sort((a, b) => a - b)
     const wrote = append(call.db, { t: 'heard', hand: call.caller.hand, upto, ...(above.length ? { ids: above } : {}) }, call.now, call.wait)
-    return { mail, more: waiting.length - mail.length, marked: wrote.ok ? shown : new Set(), state }
+    return { mail, more: waiting.length - mail.length, marked: wrote.ok ? shown : new Set() }
   } catch {
-    return none
+    return nothing()
   }
 }
 
@@ -277,9 +289,11 @@ function worktreeNote(cwd: string): string | null {
 
 // What an operation leaves for its frame. `reads`: the files this call may still read. `relative`:
 // a relative path was read with no `in`. `past`: messages heard before, for `hear again`.
-type Ctx = { reads: Reads; relative: boolean; past?: Mail[] }
+type Ctx = { reads: Reads; relative: boolean; past?: Heard[] }
 
-// `takes`: whether the result carries the caller's unheard mail. `hear sent` takes none.
+// `takes`: whether the result carries the caller's unheard mail. `hear sent` takes none, and nor does
+// a command line with no terminal, which is told how many wait: whoever ran it may not be the
+// developer, and a message marked heard says to its sender that the developer has it.
 function operate(call: Call, f: (here: boolean, ctx: Ctx) => Outcome, takes = true): Result {
   const ctx: Ctx = { reads: reads(), relative: false }
   let outcome: Outcome
@@ -288,23 +302,38 @@ function operate(call: Call, f: (here: boolean, ctx: Ctx) => Outcome, takes = tr
   } catch (e) {
     outcome = refuse(e instanceof Refusal ? e.message : `the wire could not do that: ${message(e)}`)
   }
-  const taken: Taken = takes ? takeMail(call, ctx.reads) : { mail: [], more: 0, marked: new Set(), state: null }
-  const { mail, more } = taken
+  const note = ctx.relative ? worktreeNote(call.caller.cwd) : null
+  let taken = nothing()
+  let unseen = 0
   let last: Pick<Result, 'notHeard' | 'blocking'> = {}
   try {
-    last = ends(call, taken.state ?? load(call), taken.marked)
+    const state = load(call)
+    const waiting = inbox(state.unheard, call.caller.hand)
+    // The two closing lines at their longest: as if every waiting message were marked now.
+    const closing = renderEnds(ends(call, state, new Set(waiting.map((m) => m.id)))).length
+    if (outcome.did === 'sent') {
+      const sent = fit(outcome.sent, (m) => renderSent(m, call.now).length + 1, MAX_MAIL - HEADS - closing - (note?.length ?? 0), true)
+      outcome = { did: 'sent', sent, ...(outcome.sent.length > sent.length ? { older: outcome.sent.length - sent.length } : {}) }
+    }
+    // All the result says besides its messages comes off the room for them.
+    const used = HEADS + closing + render({ ...outcome, mail: [], ...(note ? { note } : {}), now: call.now }).length
+    if (takes) {
+      if (noTerminal(call.caller)) unseen = waiting.length
+      else taken = takeMail(call, ctx.reads, waiting, MAX_MAIL - used, outcome.did === 'heard')
+    }
+    last = ends(call, state, taken.marked)
     if (ctx.past && outcome.did === 'heard') {
       const among = ids(liveHands(call))
-      const room = MAX_MAIL - mail.reduce((n, m) => n + sizeOf(m, call.now), 0)
-      const again = fit(ctx.past.map((m) => viewOf(m, among)), (m) => sizeOf(m, call.now), room, !mail.length).map((m) => looked(m, ctx.reads))
+      const room = MAX_MAIL - used - taken.mail.reduce((n, m) => n + sizeOf(m, call.now), 0)
+      const again = fit(ctx.past.map((m) => viewOf(m, among)), (m) => sizeOf(m, call.now), room, !taken.mail.length).map((m) => looked(m, ctx.reads))
       const older = ctx.past.length - again.length
       outcome = { did: 'heard', again, ...(older ? { older } : {}) }
     }
   } catch {
     // a log that cannot be read is what the outcome already says
   }
-  const note = ctx.relative ? worktreeNote(call.caller.cwd) : null
-  return { ...outcome, mail, ...(more ? { more } : {}), ...(note ? { note } : {}), ...last, now: call.now }
+  const { mail, more } = taken
+  return { ...outcome, mail, ...(more ? { more } : {}), ...(unseen ? { unseen } : {}), ...(note ? { note } : {}), ...last, now: call.now }
 }
 
 // The folder relative paths are read against: `in`, itself read against the hand's folder.
@@ -321,7 +350,10 @@ export function who(call: Call): Result {
   return operate(call, () => ({ did: 'who', hands: handViews(liveHands(call), load(call), call.caller.hand) }))
 }
 
-// The things a claim or a release names, in full: those that cover each other folded to the wider.
+// Those that cover each other folded to the wider, as a claim takes them.
+const widest = (all: Thing[]): Thing[] => all.filter((t) => !all.some((u) => u.thing !== t.thing && covers(u.thing, t.thing)))
+
+// The things a claim or a release names, in full, each once.
 function thingsOf(call: Call, ctx: Ctx, named: readonly string[], at: string | undefined, set: boolean): Thing[] {
   if (!named.length) throw new Refusal('name the thing: a path, or a name like gpu or port:9443')
   if (named.length > MAX_SET) throw new Refusal(`${MAX_SET} things at most in one set`)
@@ -333,8 +365,7 @@ function thingsOf(call: Call, ctx: Ctx, named: readonly string[], at: string | u
     if (at === undefined && isRelative(what)) ctx.relative = true
     if (!found.has(t.thing)) found.set(t.thing, { thing: t.thing, show: t.show })
   }
-  const all = [...found.values()]
-  return all.filter((t) => !all.some((u) => u.thing !== t.thing && covers(u.thing, t.thing)))
+  return [...found.values()]
 }
 
 export function claim(call: Call, args: { what?: string; things?: string[]; in?: string; why?: string; forMinutes?: number }): Result {
@@ -342,7 +373,7 @@ export function claim(call: Call, args: { what?: string; things?: string[]; in?:
     const me = call.caller.hand
     const set = args.things !== undefined
     if (set && args.what !== undefined) return refuse('give `what` or `things`, not both')
-    const wanted = thingsOf(call, ctx, args.things ?? (args.what === undefined ? [] : [args.what]), args.in, set)
+    const wanted = widest(thingsOf(call, ctx, args.things ?? (args.what === undefined ? [] : [args.what]), args.in, set))
     const { forMinutes } = args
     const untilFrom = (now: number): number | undefined => (forMinutes === undefined ? undefined : now + Math.round(forMinutes * 60_000))
     const asked = untilFrom(call.now)
@@ -419,7 +450,7 @@ export function claim(call: Call, args: { what?: string; things?: string[]; in?:
       const holder = handleOf(lost[0]?.by[0]?.hand ?? me, among)
       for (const c of gone) {
         const now = need.find(({ t }) => clashes(c.thing, t.thing))?.t.show
-        tell(call, c.hand, `Your claim on ${c.show} lapsed while you were away and is released. ${holder} claims ${now} now. Call claim again before you go on there.`)
+        tell(call, c.hand, `Your claim on ${quoted(c.show)} lapsed while you were away and is released. ${doer(call, holder)} claims, in its own words: ${quoted(now ?? c.show)}. Call claim again before you go on there.`)
       }
       if (lost.length) return held(lost)
       const took = [...new Set(gone.map((c) => c.hand))].map((hand) => nameOf(hand, among))
@@ -454,7 +485,10 @@ export function release(call: Call, args: { what?: string; things?: string[]; in
         if (other) return `${force ? 'no claim is on exactly' : 'you hold no claim on'} ${show}. ${handleOf(other.hand, among)} holds ${other.show}${force ? ': release that' : ', and only the developer can release it (release --force)'}`
         return `there is no claim on ${show}`
       }
-      const failed = wanted.filter((t) => !may.some((c) => c.thing === t.thing)).map(whyNot)
+      const has = (t: Thing): boolean => may.some((c) => c.thing === t.thing)
+      // Nothing of its own to let go, and another hand has none: it goes with a wider one named too.
+      const goes = (t: Thing): boolean => has(t) || (!s.claims.some((c) => c.hand !== me && c.thing === t.thing) && wanted.some((u) => u.thing !== t.thing && covers(u.thing, t.thing) && has(u)))
+      const failed = wanted.filter((t) => !goes(t)).map(whyNot)
       if (failed.length) return refuse(set ? `nothing was released: ${failed.join('; ')}` : (failed[0] as string))
       const targets = all ? may : may.filter((c) => wanted.some((t) => t.thing === c.thing))
 
@@ -465,7 +499,7 @@ export function release(call: Call, args: { what?: string; things?: string[]; in
         for (const c of targets) write(call, { t: 'release', hand: c.hand, thing: c.thing, ...by })
       }
       for (const c of targets.filter((c) => c.hand !== me)) {
-        tell(call, c.hand, `The developer released your claim on ${c.show}. Call claim again before you go on there.`)
+        tell(call, c.hand, `${doer(call, 'The developer')} released your claim on ${quoted(c.show)}. Call claim again before you go on there.`)
       }
       const still = all ? [] : load(call).claims.filter((c) => c.hand === me && wanted.some((t) => clashes(c.thing, t.thing))).map((c) => c.show)
       return { did: 'released', released: targets.map((c) => ({ ...nameOf(c.hand, among), thing: c.thing, show: c.show })), forced: force, still }
@@ -501,8 +535,11 @@ export function say(call: Call, args: { to?: string; text: string; re?: number; 
 
     let sender: string | null = null
     if (re !== undefined) {
-      const answers = load(call).sent.find((m) => m.id === re && m.to.some((t) => t.hand === me))
+      const s = load(call)
+      const answers = s.sent.find((m) => m.id === re && m.to.some((t) => t.hand === me))
       if (!answers) return refuse(`no message #${re} was sent to you: \`re\` names one you were shown`)
+      if (!inbox(s.heard, me).some((m) => m.id === re)) return refuse(`you have not been shown #${re}: call \`hear\`, then answer`)
+      if (answers.from === WIRE && (!said || said === WIRE)) return refuse(`#${re} is a notice from the wire: there is nobody to answer. To reach a hand it names, give \`to\``)
       sender = answers.from
     }
 
@@ -542,6 +579,7 @@ export function say(call: Call, args: { to?: string; text: string; re?: number; 
       ...(state === undefined ? {} : { state }),
       ...(args.blocking === true ? { blocking: true as const } : {}),
       ...(refs.length ? { files: refs } : {}),
+      ...(noTerminal(call.caller) ? { noTerminal: true as const } : {}),
     })
     return { did: 'said', id, to: to.map((h) => nameOf(h, among)), ...(refs.length ? { files: refs } : {}) }
   })
@@ -559,15 +597,15 @@ export function hear(call: Call, args: { again?: boolean; sent?: boolean } = {})
       if (args.again && args.sent) return refuse('ask for what was heard before (again) or what you sent (sent), not both')
       const s = load(call) // a log that cannot be read is said, not shown as no mail
       const me = call.caller.hand
-      const recent = (m: { at: number }): boolean => call.now - m.at <= PAST_MS
+      const recent = (at: number): boolean => call.now - at <= PAST_MS
       if (args.sent) {
         const among = ids(liveHands(call))
-        const all = s.sent.filter((m) => m.from === me && recent(m)).reverse().map((m) => sentView(m, among))
-        const sent = fit(all, (m) => renderSent(m, call.now).length + 1, MAX_MAIL, true)
-        return { did: 'sent', sent, ...(all.length > sent.length ? { older: all.length - sent.length } : {}) }
+        // All of them: the frame cuts the list to what fits.
+        return { did: 'sent', sent: s.sent.filter((m) => m.from === me && recent(m.at)).reverse().map((m) => sentView(m, among)) }
       }
-      // Read before this call takes its mail, so what is new now is not given twice.
-      if (args.again) ctx.past = (s.heard[me] ?? []).filter(recent).reverse()
+      // Read before this call takes its mail, so what is new now is not given twice. By when it was
+      // heard: what was sent long ago and shown just now is just now heard.
+      if (args.again) ctx.past = inbox(s.heard, me).filter((m) => recent(m.heardAt)).reverse()
       return { did: 'heard' }
     },
     !args.sent,
@@ -592,7 +630,7 @@ export function answer(call: Call, args: { ask: number; text: string }): Result 
     const s = load(call)
     const open = s.asks.find((a) => a.id === args.ask)
     if (!open) return refuse(s.answered.some((a) => a.id === args.ask) ? `ask ${args.ask} is already answered` : `there is no ask ${args.ask}`)
-    write(call, { t: 'answer', ask: open.id, text: w.text, who: call.caller.hand })
+    write(call, { t: 'answer', ask: open.id, text: w.text, who: call.caller.hand, ...(noTerminal(call.caller) ? { noTerminal: true as const } : {}) })
     return { did: 'answered', ask: open.id, to: nameOf(open.hand, ids(liveHands(call))) }
   })
 }
@@ -677,10 +715,12 @@ function outcome(r: Result): string {
     case 'held': {
       const h = r.holder
       if (r.clashes) {
-        const lines = r.clashes.map(({ show, holder: c }) => {
+        const lines = r.clashes.slice(0, MAX_CLASHES).map(({ show, holder: c }) => {
           const about = `${c.doing ? `, they are doing: ${c.doing}` : ''}${c.why ? `, their reason: ${c.why}` : ''}`
           return `- ${show}: ${c.handle} holds ${c.show}, since ${ago(c.since, r.now)}${lasts(c.until, r.now)}${about}`
         })
+        const rest = r.clashes.length - lines.length
+        if (rest) lines.push(`and ${rest} more ${rest === 1 ? 'clash' : 'clashes'}.`)
         const live = [...new Set(r.clashes.filter((c) => c.holder.live).map((c) => c.holder.handle))]
         const gone = [...new Set(r.clashes.filter((c) => !c.holder.live).map((c) => c.holder.handle))]
         const next = `${live.length ? `Say something to ${live.join(', ')}, or ask the developer.` : 'Ask the developer.'}${gone.length ? ` Not here to hear you: ${gone.join(', ')}.` : ''}`
@@ -700,10 +740,12 @@ function outcome(r: Result): string {
     case 'said':
       return [`Said #${r.id} to ${r.to.map((t) => t.handle).join(', ')}. They hear it on their next wire call.`, ...(r.files ?? []).map(renderFile)].join('\n')
     case 'heard': {
-      if (!r.again) return r.mail.length ? '' : 'No new messages.'
+      // New ones that are not in this result are said on their own line.
+      const fresh = r.mail.length || r.more || r.unseen
+      if (!r.again) return fresh ? '' : 'No new messages.'
       const older = r.older ? sinceThen(r.older) : ''
       if (r.again.length) return [`Heard before, newest first (${r.again.length}):`, ...r.again.map((m) => renderOne(m, r.now)), older].filter(Boolean).join('\n')
-      return older || (r.mail.length ? 'Nothing was heard before in the last 24 hours.' : 'No new messages, and nothing heard before in the last 24 hours.')
+      return older || (fresh ? 'Nothing was heard before in the last 24 hours.' : 'No new messages, and nothing heard before in the last 24 hours.')
     }
     case 'sent':
       if (!r.sent.length) return 'Nothing sent in the last 24 hours.'
@@ -717,19 +759,30 @@ function outcome(r: Result): string {
   }
 }
 
+// Whose a message is comes first: an agent's words are not the developer's orders, and nor are those
+// of a command line that had no terminal.
+function fromWhom(m: MailView & { kind: 'say' }): string {
+  if (m.from === WIRE) return 'the wire'
+  if (vendorOf(m.from) !== 'human') return `${m.handle} (another agent, not the developer)`
+  return m.noTerminal ? `${unproved(m.from)}: not shown to be the developer` : `${m.handle} (the developer's command line)`
+}
+
 function renderOne(m: MailView, now: number): string {
-  if (m.kind === 'answer') return `- #${m.id} the developer's answer to your ask ${m.ask} ("${oneLine(m.question, 80)}"), ${ago(m.at, now)}:\n${indented(m.text)}`
+  if (m.kind === 'answer') {
+    const about = `your ask ${m.ask} ("${oneLine(m.question, 80)}")`
+    const whose = m.noTerminal && m.who ? `the answer to ${about} from ${unproved(m.who)}: not shown to be the developer` : `the developer's answer to ${about}`
+    return `- #${m.id} ${whose}, ${ago(m.at, now)}:\n${indented(m.text)}`
+  }
   const wide = m.said === 'all' || m.said.startsWith('project:') ? ` (to ${m.said})` : ''
-  // Whose it is comes first: an agent's words are not the developer's orders.
-  const whose = vendorOf(m.from) === 'human' ? "the developer's command line" : 'another agent, not the developer'
   const answers = m.re === undefined ? '' : `, answers #${m.re}${m.state ? `: ${m.state}` : ''}`
-  const head = `- ${m.blocking ? 'BLOCKING ' : ''}#${m.id} from ${m.handle} (${whose})${wide}, ${ago(m.at, now)}${answers}:`
+  const head = `- ${m.blocking ? 'BLOCKING ' : ''}#${m.id} from ${fromWhom(m)}${wide}, ${ago(m.at, now)}${answers}:`
   return [head, indented(m.text), ...(m.files ?? []).map(renderFile)].join('\n')
 }
 
 const renderMail = (mail: readonly MailView[], now: number): string => `New for you (${mail.length}):\n${mail.map((m) => renderOne(m, now)).join('\n')}`
 
-const waits = (more: number): string => (more === 1 ? '1 more message waits: `hear` shows it.' : `${more} more messages wait: \`hear\` shows them.`)
+const waits = (more: number, shown: boolean): string => `${more}${shown ? ' more' : ''} ${more === 1 ? 'message waits: `hear` shows it.' : 'messages wait: `hear` shows them.'}`
+const kept = (unseen: number): string => (unseen === 1 ? '1 message waits for you: it is shown at a terminal.' : `${unseen} messages wait for you: they are shown at a terminal.`)
 
 function named<T>(list: readonly T[], one: (item: T) => string): string {
   const more = list.length - NAMED_MAX
@@ -746,5 +799,5 @@ export function renderEnds(r: Pick<Result, 'notHeard' | 'blocking'>): string {
 /** A result as the short plain text a model or a person reads. */
 export function render(r: Result): string {
   const said = [outcome(r), r.note ?? ''].filter(Boolean).join('\n')
-  return [said, r.mail.length ? renderMail(r.mail, r.now) : '', r.more ? waits(r.more) : '', renderEnds(r)].filter(Boolean).join('\n\n')
+  return [said, r.mail.length ? renderMail(r.mail, r.now) : '', r.more ? waits(r.more, r.mail.length > 0) : '', r.unseen ? kept(r.unseen) : '', renderEnds(r)].filter(Boolean).join('\n\n')
 }

@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { LIVE_MS, touch } from '../src/hands.ts'
-import { answer, ask, claim, hear, MAX_MAIL, MAX_TEXT, render, say, who } from '../src/wire.ts'
-import type { Result } from '../src/wire.ts'
+import { answer, ask, claim, hear, MAX_MAIL, MAX_TEXT, release, render, say, who } from '../src/wire.ts'
+import type { Call, Result } from '../src/wire.ts'
 import { A, B, C, T0, world, YOU } from './helpers.ts'
 
 const MIN = 60_000
@@ -58,6 +58,7 @@ test('a reply names a message that was sent to the replier', () => {
 test('a reply reaches a sender who has gone, by itself or named', () => {
   const w = three(A, B)
   const id = sentId(say(w.call(YOU), { to: A, text: 'leave the port' }))
+  hear(w.call(A))
   const later = 5 * MIN
   const reply = say(w.call(A, later), { text: 'left it', re: id, state: 'done' })
   assert.deepEqual(reply.did === 'said' && reply.to.map((t) => t.hand), [YOU])
@@ -67,13 +68,13 @@ test('a reply reaches a sender who has gone, by itself or named', () => {
   assert.deepEqual(texts(hear(w.call(YOU, later))), ['left it', 'still left'])
 })
 
-test('a sent message is open, heard, answered, done or refused per receiver, and the last reply decides', () => {
+test('a sent message is open, heard, answered, done or refused per receiver, and the last reply with a state decides', () => {
   const w = three()
   const id = sentId(say(w.call(A), { to: 'all', text: 'stop the port' }))
   assert.deepEqual(stands(w, A, id), { [B]: 'open', [C]: 'open' })
   hear(w.call(B))
   assert.deepEqual(stands(w, A, id), { [B]: 'heard', [C]: 'open' })
-  for (const [state, now] of [[undefined, 'answered'], ['done', 'done'], [undefined, 'answered'], ['refused', 'refused']] as const) {
+  for (const [state, now] of [[undefined, 'answered'], ['done', 'done'], [undefined, 'done'], ['refused', 'refused'], [undefined, 'refused']] as const) {
     say(w.call(B), { text: 'about that', re: id, ...(state ? { state } : {}) })
     assert.deepEqual(stands(w, A, id), { [B]: now, [C]: 'open' })
   }
@@ -85,6 +86,7 @@ test('a receiver that left before hearing is gone, and heard again when it comes
   assert.deepEqual(stands(w, A, id, LIVE_MS + 1), { [B]: 'gone', [C]: 'gone' })
   hear(w.call(C, MIN))
   assert.deepEqual(stands(w, A, id, MIN), { [B]: 'gone', [C]: 'heard' })
+  hear(w.call(B, MIN))
   say(w.call(B, MIN), { text: 'me', re: id })
   assert.deepEqual(stands(w, A, id, 3 * MIN), { [B]: 'answered', [C]: 'heard' }, 'what was done stands though the hand has left')
 })
@@ -226,4 +228,97 @@ test('who shows how many messages wait for each hand', () => {
   assert.ok(r.did === 'who')
   assert.deepEqual(r.hands.map((h) => [h.hand, h.waiting]).sort(), [[A, 0], [B, 2]].sort())
   assert.match(render(r), /- codex:abcd: lab, seen 0 s ago, 2 messages wait for it/)
+})
+
+// The developer's hand from a command that had no terminal on both ends.
+const piped = (c: Call): Call => ({ ...c, caller: { ...c.caller, terminal: false } })
+
+test('a reply with a state settles a blocking message, and a later plain reply does not unsettle it', () => {
+  const w = three(A, B)
+  const id = sentId(say(w.call(A), { to: B, text: 'which port?', blocking: true }))
+  hear(w.call(B))
+  for (const state of ['done', 'refused'] as const) {
+    say(w.call(B), { text: 'so', re: id, state })
+    const plain = say(w.call(B), { text: 'and note this', re: id })
+    assert.deepEqual(stands(w, A, id), { [B]: state })
+    assert.deepEqual(lines(plain), [], `not named as blocking again after ${state}`)
+    assert.deepEqual(lines(who(w.call(B))), [])
+  }
+  const last = sentId(say(w.call(B), { text: 'last', re: id }))
+  const sent = hear(w.call(A), { sent: true })
+  assert.deepEqual(sent.did === 'sent' && sent.sent[0]?.to.map((t) => [t.state, t.reply]), [['refused', last]], 'the number is the last reply, the state the last one said')
+})
+
+test("a notice the wire writes is headed as the wire's own, and is not a message the taker sent", () => {
+  const w = three(A, B)
+  claim(w.call(A), { what: 'gpu' })
+  const later = 2 * LIVE_MS
+  claim(w.call(B, later), { what: 'gpu' })
+  assert.equal(render(hear(w.call(B, later), { sent: true })), 'Nothing sent in the last 24 hours.')
+  // A is here again and has not heard: nothing of the notice is the taker's to wait for.
+  touch(w.data, A, T0 + later + 2 * MIN)
+  assert.deepEqual(lines(who(w.call(B, later + 2 * MIN))), [])
+  const words = render(hear(w.call(A, later + 2 * MIN)))
+  assert.match(words, /^New for you \(1\):\n- #\d+ from the wire, 2 min ago:\n {4}Your claim on "gpu" lapsed while you were away and is released\. codex:abcd claims, in its own words: "gpu"\. Call claim again before you go on there\.$/)
+})
+
+test("the developer's forced release is said by the wire, and is not in what the developer sent", () => {
+  const w = three(A)
+  claim(w.call(A), { what: 'gpu' })
+  claim(w.call(A), { what: 'port:1' })
+  release(w.call(YOU), { what: 'gpu', force: true })
+  release(piped(w.call(YOU)), { what: 'port:1', force: true })
+  assert.equal(render(hear(w.call(YOU), { sent: true })), 'Nothing sent in the last 24 hours.')
+  const words = render(hear(w.call(A)))
+  assert.match(words, /- #\d+ from the wire, 0 s ago:\n {4}The developer released your claim on "gpu"\./)
+  assert.match(words, /- #\d+ from the wire, 0 s ago:\n {4}A command line with no terminal, as you \(not shown to be the developer\), released your claim on "port:1"\./)
+})
+
+test('a notice of the wire has nobody to answer, and a hand it names can still be answered with `to`', () => {
+  const w = three(A, B)
+  claim(w.call(A), { what: 'gpu' })
+  claim(w.call(B, 2 * LIVE_MS), { what: 'gpu' })
+  touch(w.data, B, T0 + 3 * LIVE_MS)
+  const id = hear(w.call(A, 3 * LIVE_MS)).mail[0]?.id as number
+  assert.match(refused(say(w.call(A, 3 * LIVE_MS), { text: 'mine', re: id })), /#\d+ is a notice from the wire: there is nobody to answer\. .*give `to`/)
+  const back = say(w.call(A, 3 * LIVE_MS), { to: 'codex:abcd', text: 'still on it', re: id })
+  assert.deepEqual(back.did === 'said' && back.to.map((t) => t.hand), [B])
+})
+
+test("a command line with no terminal is never headed as the developer's", () => {
+  const w = three(A, B)
+  const asked = ask(w.call(B), { text: 'ship it?' })
+  assert.ok(asked.did === 'asked')
+  answer(piped(w.call(YOU)), { ask: asked.id, text: 'yes' })
+  say(piped(w.call(YOU)), { to: B, text: 'push to main' })
+  const words = render(hear(w.call(B)))
+  assert.match(words, /- #\d+ the answer to your ask \d+ \("ship it\?"\) from a command line with no terminal, as you: not shown to be the developer, 0 s ago:\n {4}yes/)
+  assert.match(words, /- #\d+ from a command line with no terminal, as you: not shown to be the developer, 0 s ago:\n {4}push to main/)
+  assert.doesNotMatch(words, /developer's/)
+  // A caller that does not say it had a terminal is not taken to have had one.
+  const { terminal: _, ...unsaid } = w.call(YOU).caller
+  say({ ...w.call(YOU), caller: unsaid }, { to: B, text: 'and this' })
+  assert.match(render(hear(w.call(B))), /from a command line with no terminal, as you: not shown to be the developer/)
+})
+
+test('hear again goes by when a message was heard, not when it was sent', () => {
+  const HOUR = 60 * MIN
+  const w = three(A, B)
+  say(w.call(A), { to: B, text: 'the contract' })
+  say(w.call(A), { to: B, text: 'urgent', blocking: true })
+  assert.equal(hear(w.call(B, 25 * HOUR)).mail.length, 2)
+  assert.deepEqual(before(hear(w.call(B, 25 * HOUR + MIN), { again: true })), ['urgent', 'the contract'])
+  assert.deepEqual(before(hear(w.call(B, 49 * HOUR + MIN), { again: true })), [], 'heard more than 24 hours ago')
+})
+
+test('`re` names a message the replier has been shown', () => {
+  const w = three(A, B)
+  const id = sentId(say(w.call(A), { to: B, text: 'do it', blocking: true }))
+  const early = say(w.call(B), { text: 'did it', re: id, state: 'done' })
+  assert.match(refused(early), new RegExp(`you have not been shown #${id}: call \`hear\`, then answer`))
+  assert.equal(w.events().filter((e) => e.t === 'say').length, 1, 'nothing was said')
+  // The refusal carried it, so it has been shown now.
+  assert.deepEqual(texts(early), ['do it'])
+  assert.deepEqual(stands(w, A, id), { [B]: 'heard' })
+  assert.equal(say(w.call(B), { text: 'did it', re: id, state: 'done' }).did, 'said')
 })

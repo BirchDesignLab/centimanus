@@ -46,7 +46,7 @@ and CENTIMANUS_DATA, else the machine's own. --force releases another hand's cla
 --in <dir> is the folder relative paths are read against, else the one you are in.
 A claim from here has no process to keep it, so it needs --for. say, answer and release --force
 are yours, as install and uninstall are: they are refused unless standard input and standard output
-are both terminals. install and uninstall are refused in a Claude Code session's shell, and ask you
+are both terminals. Without both, no command shows you new messages or marks them heard. install and uninstall are refused in a Claude Code session's shell, and ask you
 to type the command's name. --claude-settings <file> and --codex-config <file> name other config
 files; with --claude-settings, claude is not started.`
 
@@ -150,9 +150,9 @@ function printed(io: Io, r: Result, json: boolean): number {
   else {
     // The reason on stderr. Messages that came with it, and the lines a result ends with, are not
     // part of the reason.
-    const { notHeard, blocking, ...own } = r
+    const { notHeard, blocking, unseen, ...own } = r
     io.err(`${render({ ...own, mail: [], more: 0 })}\n`)
-    const mail = r.mail.length ? render({ did: 'heard', mail: r.mail, more: r.more ?? 0, now: r.now }) : ''
+    const mail = r.mail.length || r.more || unseen ? render({ did: 'heard', mail: r.mail, more: r.more ?? 0, ...(unseen ? { unseen } : {}), now: r.now }) : ''
     const rest = [mail, renderEnds({ notHeard, blocking })].filter(Boolean).join('\n\n')
     if (rest) io.out(`${rest}\n`)
   }
@@ -241,7 +241,8 @@ export function run(argv: string[], io: Io): number | Promise<number> {
     }
     const json = p.flag.has('json')
     const now = io.now()
-    const call: Call = { db, data, home: io.home, now, clock: io.now, caller: { hand: `human:${as}`, vendor: 'human', session: as, pid: io.pid, cwd: io.cwd } }
+    const terminal = io.tty.input && io.tty.output
+    const call: Call = { db, data, home: io.home, now, clock: io.now, caller: { hand: `human:${as}`, vendor: 'human', session: as, pid: io.pid, cwd: io.cwd, terminal } }
     const print = (r: Result): number => printed(io, r, json)
 
     switch (command) {

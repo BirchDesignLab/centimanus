@@ -19,8 +19,9 @@ const TRIES = 5
 export type Vendor = 'claude' | 'codex' | 'human' | 'other'
 
 // Who is calling. `hand` is `claude:<session id>`, `codex:<thread id>`, `human:<name>` or
-// `other:<client name>:<pid>`.
-export type Caller = { hand: string; vendor: Vendor; session: string; pid: number; cwd: string; doing?: string }
+// `other:<client name>:<pid>`. `terminal`: for `human`, whether the command had one on standard input
+// and standard output. Unsaid is no.
+export type Caller = { hand: string; vendor: Vendor; session: string; pid: number; cwd: string; doing?: string; terminal?: boolean }
 
 export type Hand = {
   hand: string

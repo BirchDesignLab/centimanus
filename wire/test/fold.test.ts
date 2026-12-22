@@ -117,6 +117,7 @@ test('old rows fold to the same state as before', () => {
 test('a new field in a wrong shape skips the row, and the right shapes are taken', () => {
   const say = (extra: object): string => JSON.stringify({ t: 'say', from: B, to: [A], said: A, text: 'x', ...extra })
   const wrong = [
+    { noTerminal: false },
     { re: '1' },
     { state: 'ok' },
     { blocking: 'yes' },
@@ -128,7 +129,7 @@ test('a new field in a wrong shape skips the row, and the right shapes are taken
   ].map(say)
   const right = [{ re: 1, state: 'done' }, { re: 1, state: 'refused' }, { blocking: true }, { files: [{ path: 'a', bytes: 1, hash: 'ab' }, { path: 'b', why: 'missing' }] }].map(say)
   const s = fold(rows(...wrong, ...right, JSON.stringify({ t: 'heard', hand: A, upto: 0, ids: 'all' })), live(A), T0)
-  assert.deepEqual(s.unheard[A]?.map((m) => m.id), [9, 10, 11, 12])
+  assert.deepEqual(s.unheard[A]?.map((m) => m.id), [10, 11, 12, 13])
 })
 
 test('ids heard above `upto` are heard, and the others still wait', () => {
@@ -148,4 +149,56 @@ test('whether a receiver is still here is asked only when its state is read', ()
 test('a reply from a hand the message was not sent to changes nothing', () => {
   const s = fold(rows({ t: 'say', from: A, to: [B], said: B, text: 'do it' }, { t: 'say', from: C, to: [A], said: A, text: 'done', re: 1, state: 'done' }), live(A, B, C), T0)
   assert.deepEqual(s.sent[0]?.to, [{ hand: B, state: 'open', reply: null }])
+})
+
+test('a later reply with no state leaves the state a reply said', () => {
+  const said: Event[] = [
+    { t: 'say', from: A, to: [B], said: B, text: 'do it', blocking: true },
+    { t: 'say', from: B, to: [A], said: A, text: 'done', re: 1, state: 'done' },
+    { t: 'say', from: B, to: [A], said: A, text: 'also', re: 1 },
+  ]
+  assert.deepEqual(fold(rows(...said), live(A, B), T0).sent[0]?.to.map((t) => [t.state, t.reply]), [['done', 3]])
+})
+
+test('no hand id in a row reaches what every object has, and the fold does not throw', () => {
+  const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty']
+  const said: Event[] = [
+    ...names.map((n): Event => ({ t: 'say', from: n, to: [n], said: n, text: n })),
+    { t: 'ask', hand: 'constructor', text: 'q' },
+    { t: 'answer', ask: 5, text: 'a' },
+    { t: 'heard', hand: '__proto__', upto: 1 },
+    claim('__proto__', 'constructor'),
+  ]
+  const s = fold(rows(...said), live('constructor'), T0)
+  assert.equal(Object.getPrototypeOf(s.unheard), Object.prototype)
+  assert.deepEqual(Object.keys(s.unheard).sort(), ['constructor', 'hasOwnProperty', 'toString'])
+  assert.deepEqual(Object.keys(s.heard), ['__proto__'])
+  assert.deepEqual(s.unheard['constructor']?.map((m) => m.text), ['constructor', 'a'])
+  assert.deepEqual(s.sent.map((m) => m.to.map((t) => t.state)), [['heard'], ['open'], ['gone'], ['gone']])
+})
+
+test('a row that cannot be folded is skipped, and the rest are folded', () => {
+  const good = rows(claim(A, 'gpu'))[0] as LogRow
+  const bad = {
+    id: 2,
+    get at(): number {
+      throw new Error('made to fail')
+    },
+    body: JSON.stringify(claim(A, 'port:1')),
+  }
+  const s = fold([good, bad, { ...good, id: 3, body: JSON.stringify(claim(A, 'port:2')) }], live(A), T0)
+  assert.deepEqual(s.claims.map((c) => c.thing), ['gpu', 'port:2'])
+})
+
+test('a release row lets everything go only when `all` is exactly true', () => {
+  for (const all of [false, 1, 'true', null]) {
+    const r = rows(claim(A, 'gpu'), claim(A, 'port:1'), JSON.stringify({ t: 'release', hand: A, thing: 'gpu', all }))
+    assert.deepEqual(standing(r, live(A)), ['2 port:1'], String(all))
+  }
+})
+
+test('when a message was heard is the time of the row that first says so', () => {
+  const said: Event[] = ['one', 'two', 'three'].map((text) => ({ t: 'say', from: B, to: [A], said: A, text }))
+  const s = fold(rows(...said, { t: 'heard', hand: A, upto: 0, ids: [3] }, { t: 'heard', hand: A, upto: 1 }, { t: 'heard', hand: A, upto: 3, ids: [3] }), live(A), T0)
+  assert.deepEqual(s.heard[A]?.map((m) => [m.text, m.heardAt - T0]), [['one', 4], ['two', 5], ['three', 3]])
 })

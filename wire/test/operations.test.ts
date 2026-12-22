@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { test } from 'node:test'
 import { open } from '../../records/src/db.ts'
 import { handFile, LIVE_MS, touch } from '../src/hands.ts'
+import { append } from '../src/log.ts'
 import { answer, ask, claim, handleOf, hear, MAX_TEXT, release, render, renderAsks, renderClaims, say, state, who } from '../src/wire.ts'
 import type { Result, StateView } from '../src/wire.ts'
 import { A, B, C, T0, world, YOU } from './helpers.ts'
@@ -154,7 +155,7 @@ test('only the developer releases another hand\'s claim, and the hand is told', 
   assert.deepEqual(forced.did === 'released' && forced.released.map((c) => c.hand), [A])
   assert.match(render(forced), /on the developer's word: gpu \(claude:7a63\)/)
   assert.deepEqual(w.events().find((e) => e.t === 'release'), { t: 'release', hand: A, thing: 'gpu', by: 'developer' })
-  assert.match(texts(hear(w.call(A)))[0] ?? '', /developer released your claim on gpu/)
+  assert.match(texts(hear(w.call(A)))[0] ?? '', /developer released your claim on "gpu\"/)
   const all = release(w.call(YOU), { all: true, force: true })
   assert.equal(all.did === 'released' && all.released.length, 1)
   assert.deepEqual(claims(state(w.call(YOU))), [])
@@ -323,4 +324,13 @@ test('a records file that is busy or unreadable is a refusal, never a throw', ()
   }
   const s = state({ ...w.call(A), db: shut })
   assert.match(s.ok ? '' : s.refused, /could not be read/)
+})
+
+test('a row addressed to a name every object has leaves the wire working for everyone', () => {
+  const w = world()
+  claim(w.call(A), { what: 'gpu' })
+  assert.equal(append(w.db, { t: 'say', from: 'claude:x', to: ['constructor', '__proto__', 'toString'], said: 'x', text: 'x' }, T0).ok, true)
+  assert.equal(who(w.call(B)).did, 'who')
+  assert.equal(claim(w.call(B), { what: 'port:1' }).did, 'claimed')
+  assert.equal(hear(w.call(B), { again: true }).did, 'heard')
 })
