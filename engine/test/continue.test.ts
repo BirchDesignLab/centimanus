@@ -318,6 +318,19 @@ test('a Claude refusal whose reset is past the longest wait, or any other Claude
   assert.deepEqual(b.end, { how: 'returned', result: [null, 'ok'] }, "Codex's words are not Claude's wall")
 })
 
+// The journal's `tree` on a reservation (seatcommit.ts, treeAt) is not part of a call's key or of
+// what it returned.
+test('a journal with a tree on its reservations replays as before, and a replayed call writes none', async () => {
+  const r = repo()
+  const first = await launch(r, ['a', 'b'], ok)
+  assert.ok(first.of('agent_reserved').every((l) => (l.tree as { head: string }).head === r.head))
+  const second = await launch(r, ['a', 'b'], () => ({ output: 'new' }), on(r, first.id))
+  assert.deepEqual(second.end, { how: 'returned', result: ['ok', 'ok', 'new'] })
+  assert.deepEqual(second.of('agent_replayed').map((l) => [l.label, l.output, 'tree' in l]), [['a', 'ok', false], ['b', 'ok', false]])
+  assert.deepEqual(second.of('agent_reserved').map((l) => 'tree' in l), [true], 'only the call that was paid for')
+  assert.deepEqual([...prior(r, second.id).results.keys()].slice(0, 2), [...prior(r, first.id).results.keys()].slice(0, 2))
+})
+
 // ---------- the command ----------
 // The kept seat map names a seat the engine does not have, so the run it starts stops at
 // precondition: nothing is paid for, whatever is installed on the machine.
