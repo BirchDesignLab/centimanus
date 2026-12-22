@@ -194,6 +194,21 @@ export function arrives(w: Walk, target: Call, lines: Line[], newArgs: boolean):
   return gone.length ? `with these args the script no longer asks for ${gone.join(', ')}, which came before call ${target.n} ("${target.label}"): new args may change that call and what follows, never a call before it` : null
 }
 
+// Why a run whose seat map changes calls cannot be gone on from with new args, or null. `lines`: that
+// run's journal. `w`: the script walked with the new args over what that run answers. A changed call that
+// run asked for must be asked for again, by the same key: under another it would go to its first seat with
+// nothing said. When the walk stops at a call that run made too, only the changed calls that came before
+// it there are held to this: what follows is not known before it is paid for.
+export function changeLost(w: Walk, map: SeatMap, lines: Line[]): string | null {
+  const calls = callsOf(lines)
+  const seen = new Set([...w.answered.map((c) => c.key), w.at?.key])
+  const stop = calls.findIndex((c) => c.key === w.at?.key)
+  const lost = (stop < 0 ? calls : calls.slice(0, stop)).find((c) => map.calls?.[c.key] && !seen.has(c.key))
+  if (!lost) return null
+  const comes = w.at ? `it comes to ${w.at.label === null ? 'a call with no label' : `"${w.at.label}"`} instead` : `it ${w.end.how === 'threw' ? 'throws' : 'ends'} before it`
+  return `with these args the script no longer asks for the call this run changes ("${lost.label}"): ${comes}, so the change no longer applies: branch again, with these args`
+}
+
 // ---------- the first checkout is not to be named ----------
 const WIN = process.platform === 'win32'
 const spelled = (s: string, win: boolean): string => {
@@ -467,6 +482,7 @@ export type Ask = {
   later: AskCall[]
   unasked: string[] // calls before it the script had not asked for by then
   scriptChanged: boolean
+  dropped: boolean // the run's own edited prompt for this call is not sent: new args reword the call
   args: string | null // the --args file
   cap: number
   under: string // the folder the worktree is made in
@@ -491,6 +507,7 @@ export function askLines(a: Ask): string[] {
     `${row(a.n, a.label)} was ${a.was}`,
     `${under}now ${a.now}`,
     `${under}${a.prompt}`,
+    ...(a.dropped ? ['the edited prompt that run sent for this call is dropped: the new args change what the script asks here'] : []),
     ...(a.args ? [`args: the ones in ${a.args}, for that call and what follows`] : []),
     `paid for after it: every call the script then makes. That run made ${a.later.length} more; this one may make another number.`,
     ...a.later.map(listed),

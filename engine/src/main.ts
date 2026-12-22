@@ -194,7 +194,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BRIEF_SCRIPT, BRIEF_USAGE, briefArgs, briefOutcome, briefSeatMap, finishLines, parseBrief, runOptions } from './brief.ts'
 import type { BriefIO } from './brief.ts'
-import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, listLines, makeWorktree, namesCheckout, parseBranch, placeReasons, promptOf, replayUpTo, samePrompt, sameSeat, seatName, unfinishedAt, walk } from './branch.ts'
+import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, changeLost, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, listLines, makeWorktree, namesCheckout, parseBranch, placeReasons, promptOf, replayUpTo, samePrompt, sameSeat, seatName, unfinishedAt, walk } from './branch.ts'
 import type { AskCall, Call } from './branch.ts'
 import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
@@ -413,6 +413,12 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
   const given = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
   const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
   if ('refused' in plan) throw new Error(plan.refused)
+  // A branch's change is kept by its call's key: other args that reword that call would lose it.
+  if (o.args && p.seatMap?.calls && fs.existsSync(p.script)) {
+    const w = await walk({ runId, script: p.script, args: launchArgs(given, p.cwd).args, cwd: p.cwd, seatMap: p.seatMap, replay: p.results })
+    const lost = changeLost(w, p.seatMap, readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8')))
+    if (lost) throw new Error(lost)
+  }
   delete o.args
 
   const says = [`continues run ${runId}, which ${endedAs(p)}`, ...plan.says]
@@ -498,10 +504,12 @@ async function branchCommand(argv: string[]): Promise<number> {
     if (not) throw new Error(not)
     return { ...w, key: w.at?.key as string, asked: w.at?.prompt as string }
   }
-  const kept = map.calls?.[call.key]?.prompt
+  // The edited prompt a branch sent for this call stands for the script's own words there: once new args
+  // change those, it is dropped.
+  const keptFor = (key: string): string | undefined => (key === call.key ? map.calls?.[key]?.prompt : undefined)
   if (b.showPrompt) {
     const w = await walked()
-    say(kept ?? w.asked)
+    say(keptFor(w.key) ?? w.asked)
     return 0
   }
 
@@ -544,6 +552,7 @@ async function branchCommand(argv: string[]): Promise<number> {
 
   // The changed call: its seat and its prompt, which must differ from what ran.
   const w = await walked()
+  const kept = keptFor(w.key)
   const was = call.was as SeatRule
   const rule = changedRule(was, b)
   if (rule.seat === 'codex' && !rule.model) throw new Error(`${at} has no model on record: name one with --model`)
@@ -558,7 +567,8 @@ async function branchCommand(argv: string[]): Promise<number> {
   }
   if (namesCheckout(written ?? kept ?? w.asked, inWrong) !== null) throw new Error(`the prompt for ${at} names the first checkout, so its seat would work in the wrong tree: edit it with --prompt <file> (--show-prompt prints it)`)
   const prompt = written ?? kept
-  const seatMap: SeatMap = { ...map, calls: { ...map.calls, [w.key]: { ...rule, ...(prompt === undefined ? {} : { prompt }) } } }
+  const { [call.key]: before, ...others } = map.calls ?? {}
+  const seatMap: SeatMap = { ...map, calls: { ...others, [w.key]: { ...rule, ...(prompt === undefined ? {} : { prompt }) } } }
 
   // The options the run before was started with, then the ones named here, which win. A folder its
   // seats were given inside its own checkout is not carried: it is the wrong tree.
@@ -607,6 +617,7 @@ async function branchCommand(argv: string[]): Promise<number> {
     later,
     unasked: [...replay.keys()].filter((k) => !asked.has(k)).map((k) => byKey.get(k)?.label ?? k),
     scriptChanged: p.scriptHash !== null && hashOf(fs.readFileSync(p.script)) !== p.scriptHash,
+    dropped: before?.prompt !== undefined && kept === undefined && written === undefined,
     args: b.args ?? null, cap: o.cap as number, under: branchesDir(repo), commit, how, sub: folder,
     seats: describeSeats(seatMap, { ...shown, dispatched: launched.dispatched }),
     claude: rulesOf(seatMap).some(([, r]) => r.seat === 'claude'),

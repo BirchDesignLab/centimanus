@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { argsReason, arrives, callsOf, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, makeWorktree, namesCheckout, outAt, parseBranch, promptOf, replayUpTo, sameSeat, walk } from '../src/branch.ts'
+import { argsReason, arrives, callsOf, changeLost, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, makeWorktree, namesCheckout, outAt, parseBranch, promptOf, replayUpTo, sameSeat, walk } from '../src/branch.ts'
 import type { Call } from '../src/branch.ts'
 import { readPrior } from '../src/continue.ts'
 import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
@@ -801,4 +801,70 @@ test('refused with nothing made: a call that began while an earlier one was unfi
   assert.match(w.text(), /^ {2}1 a .* can be branched at, from /m)
   assert.match(w.text(), /^ {2}2 c .* cannot be branched at: it began while "a" \(call 1\) was unfinished/m)
   assert.match(w.text(), /^ {2}3 b .* cannot be branched at: it began while "a" \(call 1\) was unfinished/m)
+})
+
+// ---------- the change is kept, or said to be gone ----------
+test('continue --args of a branch: refused when the script no longer asks for the changed call, else the change is kept', async () => {
+  let n = 0
+  const w = world((req, nth) => (++n === 1 ? { fail: 'the seat fell over' } : writes('other.txt')(req, nth)))
+  const f = await briefRun(w)
+  assert.equal(await branchCommand([f.id, '--at', '1', '--on', 'claude', '--cap', '3', '--go']), 3, why(w))
+  const b = ran(w)
+  w.quiet()
+  const args = JSON.parse(fs.readFileSync(path.join(b.dir, 'args.json'), 'utf8')) as Record<string, unknown>
+  const same = untouched(w)
+  await assert.rejects(continueCommand([b.id, '--args', file(JSON.stringify({ ...args, brief: `${args.brief}\nAnd a test.` }))]), /no longer asks for the call this run changes \("implementer"\).*the change no longer applies: branch again/)
+  same()
+  assert.equal(await continueCommand([b.id, '--args', file(JSON.stringify(args))]), 0, why(w))
+  assert.deepEqual([w.claude.calls.length, w.codex.calls.length], [2, 1])
+
+  // Other args for what comes after the changed call leave it as it is; for what comes before it, they do not.
+  const o = world(ok, (_req, nth) => (nth === 1 ? { fail: 'broke' } : { output: 'x' }))
+  const g = await firstOf(o, fixture('labels.js'), { labels: ['a', 'b'] })
+  assert.equal(await branchCommand([g.id, '--at', 'b', '--on', 'codex', '--cap', '9', '--go']), 0, why(o))
+  const c = ran(o)
+  o.quiet()
+  await assert.rejects(continueCommand([c.id, '--args', file(JSON.stringify({ labels: ['z', 'b'] }))]), /no longer asks for the call this run changes \("b"\): it comes to "z" instead/)
+  await assert.rejects(continueCommand([c.id, '--args', file(JSON.stringify({ labels: ['a'] }))]), /no longer asks for the call this run changes \("b"\): it comes to a call with no label instead/)
+  assert.equal(await continueCommand([c.id, '--args', file(JSON.stringify({ labels: ['a', 'b', 'z'] }))]), 0, why(o))
+  assert.deepEqual(labelsOf(o.codex), ['b', 'b'])
+})
+
+test('a changed call is lost when the walk stops, without it, at a call that came after it; one still to come is not known, and is let go on', () => {
+  const at = (key: string): [string, Record<string, unknown>] => ['agent_reserved', { key, label: key.toLowerCase(), trail: 't' }]
+  const lines = journal(at('A'), at('B'), at('C'))
+  const map = (key: string): SeatMap => ({ calls: { [key]: { seat: 'codex', model: 'gpt-x' } } })
+  const stops = (key: string, ...answered: string[]) => ({ at: { key, trail: 't', label: key.toLowerCase(), prompt: '' }, answered: answered.map((k) => ({ key: k, trail: 't', label: k.toLowerCase() })), reserved: 0, end: { how: 'interrupted' as const } })
+  assert.match(changeLost(stops('C', 'A'), map('B'), lines) as string, /the call this run changes \("b"\): it comes to "c" instead/)
+  assert.equal(changeLost(stops('C', 'A', 'B'), map('B'), lines), null)
+  assert.equal(changeLost(stops('B', 'A'), map('B'), lines), null)
+  assert.equal(changeLost(stops('A'), map('B'), lines), null)
+  // A branch of a branch keeps a change to a later call this run never came to: nothing is known of it.
+  assert.equal(changeLost(stops('X', 'A'), map('Z'), lines), null)
+})
+
+test('a branch of an edited-prompt branch with --args that reword the call: the seat gets the new words, and the ask says the edit is dropped', async () => {
+  const w = world()
+  const f = await briefRun(w)
+  assert.equal(await branchCommand([f.id, '--at', '1', '--prompt', file('Edited by hand.'), '--cap', '2', '--go']), 0, why(w))
+  const b = ran(w)
+  w.quiet()
+  const args = JSON.parse(fs.readFileSync(path.join(b.dir, 'args.json'), 'utf8')) as Record<string, unknown>
+  const other = file(JSON.stringify({ ...args, brief: 'A wholly new brief' }))
+  const dropped = /^the edited prompt that run sent for this call is dropped: the new args change what the script asks here$/m
+  assert.equal(await branchCommand([b.id, '--at', '1', '--args', other, '--show-prompt']), 0, why(w))
+  assert.match(w.text(), /^A wholly new brief/)
+  w.quiet()
+  assert.equal(await branchCommand([b.id, '--at', '1', '--args', other, '--cap', '2', '--go']), 0, why(w))
+  assert.match(w.text(), dropped)
+  assert.doesNotMatch(w.text(), /the changed one that run sent/)
+  assert.match(w.codex.calls[2]?.prompt ?? '', /^A wholly new brief/)
+  const map = JSON.parse(fs.readFileSync(path.join(ran(w).dir, 'seats.json'), 'utf8')) as SeatMap
+  assert.deepEqual(Object.values(map.calls ?? {}).map((r) => 'prompt' in r), [false], 'the old key and its prompt are gone from the kept seats')
+  // Without new words for the call the edit is kept, and nothing is said to be dropped.
+  w.quiet()
+  assert.equal(await branchCommand([b.id, '--at', '1', '--effort', 'low', '--cap', '2', '--go']), 0, why(w))
+  assert.match(w.text(), /prompt: the changed one that run sent, as it was/)
+  assert.doesNotMatch(w.text(), dropped)
+  assert.match(w.codex.calls[3]?.prompt ?? '', /^Edited by hand\./)
 })
