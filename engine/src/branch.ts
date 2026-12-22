@@ -196,11 +196,16 @@ const spelled = (s: string, win: boolean): string => {
   const t = s.replace(/\\/g, '/').replace(/\/{2,}/g, '/')
   return win ? t.toLowerCase() : t
 }
+// The letter of a JSON escape right before a path: in `"See:\nC:\\git"` the n is no part of a name.
+const ESCAPE = /\\[nrt](?=[A-Za-z]:[\\/]|\/)/g
 const NAME_CHAR = /[\p{L}\p{N}_\-~]/u
 // The string, when it names one of the folders `tops` at a path boundary: either slash, and on
-// Windows any case and the /c/ spelling a shell there uses. Else null. Pure.
+// Windows any case and the /c/ and /mnt/c/ spellings a shell there uses. A path right after an escaped
+// newline or tab counts. Else null. Pure.
 export function namesCheckout(text: string, tops: string[], win = WIN): string | null {
-  const s = spelled(text, win)
+  return [text, text.replace(ESCAPE, ' ')].some((s) => names(spelled(s, win), tops, win)) ? text : null
+}
+function names(s: string, tops: string[], win: boolean): boolean {
   for (const top of tops) {
     const t = spelled(top, win).replace(/\/$/, '')
     if (!t) continue
@@ -210,11 +215,11 @@ export function namesCheckout(text: string, tops: string[], win = WIN): string |
         const before = s[i - 1] ?? ''
         const after = s[i + form.length] ?? ''
         const goesOn = NAME_CHAR.test(after) || (after === '.' && NAME_CHAR.test(s[i + form.length + 1] ?? ''))
-        if (!/[\p{L}\p{N}_]/u.test(before) && !goesOn) return text
+        if (!/[\p{L}\p{N}_]/u.test(before) && !goesOn) return true
       }
     }
   }
-  return null
+  return false
 }
 
 const KIT_ARGS = ". This is one of the kit's scripts: it writes the checkout's path, branch and work folder into its prompts, which differ in another worktree, so it cannot be branched yet (that is slice 2)"

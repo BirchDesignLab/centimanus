@@ -242,6 +242,21 @@ test('a string that names the first checkout is found in either slash and any ca
   for (const s of ['/srv/home/dev/app', '/home/dev/APP', '/home/dev/app2']) assert.equal(found(s, '/home/dev/app', false), false, s)
 })
 
+test('a path is found right after an escaped newline or tab, as JSON text in a prompt has it, and in the /mnt/c/ spelling', () => {
+  const found = (s: string, top = 'C:\\git\\app', win = true) => namesCheckout(s, [top], win) !== null
+  for (const lead of ['\n', '\r', '\r\n', '\t']) {
+    for (const at of ['C:\\git\\app\\a.ts', 'c:/git/app/a.ts', '/c/git/app/a.ts', '/mnt/c/git/app/a.ts']) {
+      assert.equal(found(JSON.stringify({ found: `See:${lead}${at}` })), true, JSON.stringify(`${lead}${at}`))
+      assert.equal(found(JSON.stringify(JSON.stringify(`See:${lead}${at}`))), true, `twice: ${JSON.stringify(`${lead}${at}`)}`)
+    }
+    assert.equal(found(JSON.stringify(`See:${lead}C:\\git\\app-2\\a.ts`)), false)
+    assert.equal(found(JSON.stringify(`See:${lead}/home/dev/app/x`), '/home/dev/app', false), true)
+  }
+  assert.equal(found('cd /mnt/c/git/app && ls'), true)
+  // A checkout whose own folder is a letter an escape uses is still found.
+  assert.equal(found('C:\\git\\n/app/x', 'C:\\git\\n\\app'), true)
+})
+
 test('args are refused for any string or key that names the first checkout, or a branch or repoDir key, at any depth', () => {
   const tops = ['C:\\git\\app']
   const why = (args: unknown, kit = false) => argsReason(args, tops, kit, true)
@@ -719,4 +734,12 @@ test('a script that changes a replayed answer is given it whole again by the pai
   assert.equal(await branchCommand([f.id, '--at', 'do', '--on', 'codex', '--cap', '3', '--go']), 0, why(w))
   assert.deepEqual([labelsOf(w.codex), labelsOf(w.claude)], [['do'], []])
   assert.match(w.codex.calls[0]?.prompt ?? '', /^do x, and the tests\n/)
+})
+
+test('refused with nothing made: a prompt that carries a replayed answer as JSON, with the first checkout after a newline in it', async () => {
+  const w = quietWorld()
+  w.claude = fakeSeat('claude', () => ({ output: { found: `The bug is in:\n${path.join(w.r.dir, 'web', 'a.txt')}` } }))
+  seams.seats = { claude: w.claude, codex: w.codex }
+  const f = await firstOf(w, script('json', "const r = await agent('read', { label: 'read' })\nreturn await agent(`Fix what this names: ${JSON.stringify(r)}`, { label: 'fix' })"), {})
+  await refused(w, [f.id, '--at', 'fix', '--on', 'codex', '--cap', '3', '--go'], /the prompt for call 2 names the first checkout/)
 })
