@@ -1,0 +1,77 @@
+// The fold: what stands, what a hand has not heard, what the developer is asked. Pure, so the rows
+// are written out here and liveness is a list.
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { fold } from '../src/log.ts'
+import type { Event, LogRow } from '../src/log.ts'
+import { A, B, T0 } from './helpers.ts'
+
+const rows = (...events: (Event | string)[]): LogRow[] => events.map((e, i) => ({ id: i + 1, at: T0 + i, body: typeof e === 'string' ? e : JSON.stringify(e) }))
+const claim = (hand: string, thing: string, extra: { why?: string; until?: number } = {}): Event => ({ t: 'claim', hand, thing, show: thing, ...extra })
+const live =
+  (...hands: string[]) =>
+  (hand: string): boolean =>
+    hands.includes(hand)
+const standing = (r: LogRow[], alive: (h: string) => boolean, now = T0 + 100) => fold(r, alive, now).claims.map((c) => `${c.id} ${c.thing}`)
+
+test('a claim stands while its holder is live, or until its time', () => {
+  const r = rows(claim(A, 'gpu'), claim(B, 'port:1', { until: T0 + 1000 }))
+  assert.deepEqual(standing(r, live(A, B)), ['1 gpu', '2 port:1'])
+  assert.deepEqual(standing(r, live()), ['2 port:1'])
+  assert.deepEqual(standing(r, live(), T0 + 1000), [], 'its time is over at `until`')
+  assert.deepEqual(standing(r, live(B), T0 + 5000), ['2 port:1'], 'a live holder outlasts its time')
+  assert.deepEqual(fold(r, live(), T0 + 100).lapsed.map((c) => c.thing), ['gpu'])
+})
+
+test('a release takes the thing, or all the hand holds, and nothing of another hand', () => {
+  const held = [claim(A, 'gpu'), claim(A, 'port:1'), claim(B, 'port:2')]
+  const all = live(A, B)
+  assert.deepEqual(standing(rows(...held, { t: 'release', hand: A, thing: 'gpu' }), all), ['2 port:1', '3 port:2'])
+  assert.deepEqual(standing(rows(...held, { t: 'release', hand: A, all: true }), all), ['3 port:2'])
+  assert.deepEqual(standing(rows(...held, { t: 'release', hand: B, thing: 'gpu' }), all), ['1 gpu', '2 port:1', '3 port:2'])
+  assert.deepEqual(standing(rows(...held, { t: 'release', hand: A, all: true }, claim(A, 'gpu')), all), ['3 port:2', '5 gpu'], 'a claim after a release is a new one')
+})
+
+test('a hand claiming what it has keeps one claim and its first id; one that had run out is new', () => {
+  const [kept] = fold(rows(claim(A, 'gpu', { why: 'train' }), claim(A, 'gpu', { until: T0 + 50 }), claim(A, 'gpu', { until: T0 + 20 })), live(A), T0).claims
+  assert.deepEqual([kept?.id, kept?.why, kept?.until], [1, 'train', T0 + 50])
+  const again = fold(rows(claim(A, 'gpu', { until: T0 }), claim(A, 'gpu', { until: T0 + 50 })), live(), T0 + 10).claims
+  assert.deepEqual(again.map((c) => c.id), [2])
+})
+
+test('a row that is not an event is skipped', () => {
+  const r = rows('not json', '7', 'null', '{"t":"nonsense"}', '{"t":"claim","hand":"x"}', '{"t":"say","from":"a","to":"b","said":"b","text":"hi"}', '{"t":"release","hand":"x"}', claim(A, 'gpu'))
+  const s = fold(r, live(A), T0)
+  assert.deepEqual(s.claims.map((c) => c.id), [8])
+  assert.deepEqual([s.unheard, s.asks, s.answered], [{}, [], []])
+})
+
+test('mail is what was said to a hand, and answers to its asks, above the last it heard', () => {
+  const said: Event[] = [
+    { t: 'say', from: B, to: [A], said: A, text: 'one' },
+    { t: 'ask', hand: A, text: 'which?', options: ['x', 'y'] },
+    { t: 'answer', ask: 2, text: 'x', who: 'human:you' },
+    { t: 'say', from: B, to: [A], said: 'all', text: 'two' },
+  ]
+  const s = fold(rows(...said), live(A), T0)
+  assert.deepEqual(s.unheard[A]?.map((m) => [m.kind, m.id, m.text]), [['say', 1, 'one'], ['answer', 3, 'x'], ['say', 4, 'two']])
+  assert.equal(s.unheard[B], undefined)
+  const heard = fold(rows(...said, { t: 'heard', hand: A, upto: 3 }), live(A), T0)
+  assert.deepEqual(heard.unheard[A]?.map((m) => m.text), ['two'])
+})
+
+test('an ask is open until it is answered, and an answer to no ask is nothing', () => {
+  const open = fold(rows({ t: 'ask', hand: A, text: 'which?' }, { t: 'ask', hand: B, text: 'when?' }, { t: 'answer', ask: 2, text: 'now' }, { t: 'answer', ask: 99, text: 'lost' }), live(), T0)
+  assert.deepEqual(open.asks.map((a) => [a.id, a.text, a.options]), [[1, 'which?', []]])
+  assert.deepEqual(open.answered.map((a) => [a.id, a.answer.text, a.answer.who]), [[2, 'now', null]])
+  assert.deepEqual(Object.keys(open.unheard), [B])
+})
+
+test('the same rows, answers and time give the same state, and the rows are left as they were', () => {
+  const r = rows(claim(A, 'gpu', { until: T0 + 5 }), { t: 'say', from: A, to: [B], said: B, text: 'hi' }, { t: 'ask', hand: B, text: '?' })
+  const before = JSON.stringify(r)
+  assert.deepEqual(fold(r, live(A), T0), fold(r, live(A), T0))
+  assert.deepEqual(fold([...r].reverse(), live(A), T0), fold(r, live(A), T0), 'the ids are the order')
+  assert.equal(JSON.stringify(r), before)
+})

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addedLines, dependencyBreaks, emDashBreaks, importBreaks, lockBreaks, sensitiveBreaks, tokenize } from './rules.mjs'
+import { addedLines, dependencyBreaks, emDashBreaks, IMPORT_DIRS, importBreaks, lockBreaks, sensitiveBreaks, tokenize } from './rules.mjs'
 
 const DASH = String.fromCodePoint(0x2014)
 
@@ -204,5 +204,11 @@ test('a malformed or misshapen sensitive.json is one break, not a crash', () => 
     assert.equal(found.length, 1, String(text))
     assert.equal(found[0]?.file, 'scripts/ci/sensitive.json')
     assert.match(found[0]?.message ?? '', /sensitive\.json/)
+  }
+})
+
+test('imports are read in the source and the tests of every back end package', () => {
+  for (const name of ['server', 'engine', 'records', 'conductor', 'wire']) {
+    for (const dir of [`${name}/src`, `${name}/test`]) assert.ok(IMPORT_DIRS.includes(dir), dir)
   }
 })

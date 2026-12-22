@@ -144,7 +144,11 @@ function lock(db: DatabaseSync, wait: number): void {
   }
 }
 
-function transaction<T>(db: DatabaseSync, wait: number, f: () => T): T {
+// Runs `f` as one write: all it writes lands or none of it, and no other writer gets between. Called
+// while this database is in a transaction already, `f` just runs as part of that one, so several adds
+// can be made as one write.
+export function transaction<T>(db: DatabaseSync, wait: number, f: () => T): T {
+  if (db.isTransaction) return f()
   lock(db, wait)
   try {
     const r = f()
