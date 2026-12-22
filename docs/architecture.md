@@ -10,7 +10,7 @@ A terminal can print “waiting for approval” while explaining a test. A vendo
 flowchart TD
   A["Claude Code"] -->|HTTP hook| H["Loopback handler"]
   H -->|accepted events| J[("SQLite journal")]
-  B["Codex exec"] -->|rollout files| C["Lane reader"]
+  B["Codex exec and desktop threads"] -->|rollout files| C["Rollout reader"]
   C -->|selected facts| J
   D["Engine"] -->|journal and registration| E["Run reader"]
   D -.->|run ID hint| E
@@ -61,7 +61,7 @@ The default data folder is `data/` in the main Centimanus checkout. Linked workt
 | --- | --- | --- |
 | Demo | Recreates `sandbox/demo-data/` at startup. Sample Room is read-only. | Loopback traffic. No vendor model call. |
 | Inbox | `journal.db` can include prompts, paths, commands, replies and user marks. Old events and sessions are pruned at startup on a 30-day policy. | Browser on `127.0.0.1`. Optional hooks add token-bearing URLs to Claude settings. |
-| Standalone Codex | Selected facts from recent exec rollouts. The lane reader omits reasoning, tool output and account IDs. | Reads local files. Room has a separate account check. |
+| Standalone Codex | Selected facts from recent exec and desktop thread rollouts, a thread's messages, questions and answers included. The reader omits reasoning, tool output and account IDs. | Reads local files. Room has a separate account check. |
 | Live Room | `limits.json`, last known windows and active calls | Engine subprocess checks sign-ins and can request live Codex usage. Claude freshness can involve a paid call. |
 | Engine | Registrations and locks under the data folder, and each run's [feedback signals](../engine/README.md#feedback-signals) under `feedback/`: no prompt, path or branch, only the worked repo's name in `project`. Journals, arguments, raw streams and diffs under the [worked checkout](../engine/README.md#files-a-run-leaves). | Vendor CLIs use their accounts. Tools, web access and explicitly requested publishing can reach external services. Signals leave the machine only as issues the developer approves in tare's digest. |
 | Records | `records.db` or `CENTIMANUS_RECORDS`. Versions and retired records persist. | Local SQLite. The inbox's retention policy does not apply. |

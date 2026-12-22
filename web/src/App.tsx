@@ -428,7 +428,7 @@ function Rest({ inbox }: { inbox: Inbox | null }) {
         <h1>Nothing is reporting yet</h1>
         <p>This page lists what needs you across every Claude Code session on this machine. Sessions report through Claude Code hooks, which are added once:</p>
         <pre>npm run hooks -- install</pre>
-        <p>Then carry on as usual. A session appears here the next time it does anything.</p>
+        <p>Then carry on as usual. A session appears here the next time it does anything. Codex threads you open in its desktop app appear too, with nothing to install.</p>
       </div>
     )
   }

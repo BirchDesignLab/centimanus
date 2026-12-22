@@ -8,6 +8,7 @@
 | --- | --- |
 | Session | A conversation or execution in a vendor's tool. The [supported sources](roadmap.md#vendor-coverage) differ by vendor. |
 | Lane | A separate piece of work, often a manually launched `codex exec`. |
+| Thread | A conversation opened in the Codex desktop app. One it starts as its helper is counted on its row. |
 | Need | Why a row asks for attention, such as a permission, question, plan, failure or finished turn. |
 | Sheet | The detail opened by selecting a row. |
 | Trail | The session's events, with filters and access to the journaled payload. |

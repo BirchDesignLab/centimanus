@@ -61,7 +61,7 @@ A group with no sessions is not drawn. With no sessions at all, the right side s
 
 ### A row
 
-Two lines and a quiet third. The title and how long it has waited (or run, or been still). Then the project and branch, a state in a few words ("asks permission", "working", "idle", "snoozed until 14:10"), and the session's token count. A Codex lane says so first, with its model and effort. Under that, a headline of what it wants or last said, and the ask when there is one. A permission's headline is set in the monospace face.
+Two lines and a quiet third. The title and how long it has waited (or run, or been still). Then the project and branch, a state in a few words ("asks permission", "working", "idle", "snoozed until 14:10"), and the session's token count. A Codex lane or thread says so first, with its model and effort. Under that, a headline of what it wants or last said, and the ask when there is one. A permission's headline is set in the monospace face.
 
 ### A session's sheet
 

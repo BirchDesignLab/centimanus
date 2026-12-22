@@ -36,7 +36,9 @@ flowchart TD
 
 Claude Code posts each hook event to the hook address. The server answers, then journals the event and runs it through the reducer. The new state is saved, and open pages are told over the event stream that something changed. The page then asks for the inbox again.
 
-Codex needs nothing installed. `codex-lanes.ts` reads the rollout files Codex writes for each `codex exec`, at start and every 15 seconds. It journals a few facts per line (start, context, prompt, task started, task complete, tool). Reasoning, tool output, token counts, the instructions and account ids are never journaled.
+Codex needs nothing installed. `codex-lanes.ts` reads the rollout files Codex writes, at start and every 15 seconds: those of `codex exec` runs (lanes), of threads opened in the desktop app, and of the helpers those threads start. It journals at most one fact per line. Reasoning, tool output, the instructions and account ids are never journaled, and of a thread's token counts only the last total, on the end of its turn.
+
+The day folder is the day a session was opened, so it looks back 31 days, and takes a file as recent by the later of its modified and change times (on Windows the modified time is often when the file was made). One turn of the loop reads at most about 4 MB and journals at most 500 facts, counted across all the files, and what is left is taken on the turns right after. A file whose first line says it is not one to read (Codex's approval reviewer, a review, a terminal session) is stepped once and left alone.
 
 The engine writes a small registration file for each run under `<data>/engine-runs/`, and a `journal.jsonl` in the run's own folder. When a run ends the engine copies that folder to `<data>/engine-runs/<run id>/`; once the run folder has no journal (its worktree was removed), the inbox reads the copy instead, found by the listed registration's run id, never by a path from a post. `engine-runs.ts` reads the new lines of each registered run that has no end yet, on a post that says "look now" and every 15 seconds. It journals each line once, by run id and line number. One turn of the loop reads at most 4 MB and journals at most 500 lines, counted across all the runs it looks at, so the first look at many runs is not all their work at once; what is left is taken on the turns right after. A run's owner is found alive by its lock's touch, read only from the inbox's own `engine-locks` folder, which is compared by the folder the disk names (case, short names and junctions resolved), not by how either side spelled it.
 
@@ -71,6 +73,7 @@ Events it reads:
 - **The developer's marks:** `Inbox.Seen`, `Inbox.Unseen`, `Inbox.Snooze`, `Inbox.Forget`. These say nothing about the session itself.
 - **An engine run's journal:** `Engine.run_start`, `preflight_ok`, `preflight_failed`, `workflow_start`, `workflow_end`, `agent_reserved`, `agent_start`, `agent_end`, `agent_session`, `run_end`. A run is one row.
 - **A Codex lane's facts:** `Codex.start`, `context`, `prompt`, `task_started`, `tool`, `task_complete`.
+- **A Codex thread's facts:** `Codex.opened`, `context`, `turn_started`, `said`, `asked`, `answered`, `turn_ended`, `turn_stopped`, `ran`, `agent`.
 
 The shapes it relies on come from real captures (`scripts/probes/`) or the docs, and the test that relies on one says which.
 
@@ -78,7 +81,7 @@ The shapes it relies on come from real captures (`scripts/probes/`) or the docs,
 
 `npm run mutants` copies the server to `sandbox/mutants/work-<i>` (one copy per worker, up to 4, `--jobs <n>`) and breaks `reduce.ts` one rule at a time, with one find-and-replace each. There are more than 120 mutants. Every one must fail a test. A mutant runs only the server test files that reach the reducer by import (`--full` runs them all), and the baseline runs them all. A mutant that survives is a rule no test holds, unless it carries an `accept` saying why the change makes no difference. A mutant whose `find` no longer matches exactly once is stale and fails the run. Run it after any change to `reduce.ts`. A new rule gets a mutant. A survivor gets a test, or an `accept`.
 
-Tests of the reducer: `server/test/reduce.test.ts` (Claude Code hooks, against real captures in `server/test/fixtures/`), `server/test/reduce-engine.test.ts` (engine runs), `server/test/codex.test.ts` (Codex lanes), `server/test/digest.test.ts` (the digest replays events through the reducer).
+Tests of the reducer: `server/test/reduce.test.ts` (Claude Code hooks, against real captures in `server/test/fixtures/`), `server/test/reduce-engine.test.ts` (engine runs), `server/test/codex.test.ts` (Codex lanes), `server/test/codex-threads.test.ts` (Codex threads, their view and the read loop), `server/test/digest.test.ts` (the digest replays events through the reducer).
 
 ## The API
 
@@ -142,6 +145,7 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 - **The first look at many runs, and every turn after, reads and journals a bounded amount across all of them.** `server/test/engine.test.ts`.
 - **The reducer is pure and held by its mutants.** `server/test/reduce.test.ts` and `npm run mutants`.
 - **A Codex lane journals each fact once and replays to the same state, and leaves out the instructions and account.** `server/test/codex.test.ts`.
+- **A Codex thread replays to the same state, and one turn of the Codex loop reads and journals a bounded amount across all rollouts.** `server/test/codex-threads.test.ts`.
 - **A followed file is read once, read again only from where it grew, and a half-written line is counted once it is finished.** `server/test/tail.test.ts`.
 - **A missing or unknown desktop record is "nothing known", not an error.** `server/test/desktop.test.ts`.
 - **A folder in a worktree is shown under its repository.** `server/test/repo.test.ts`.
@@ -150,7 +154,7 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 
 ## Scope
 
-The inbox observes recent standalone `codex exec` lanes. Interactive Codex conversations, richer token evidence and links back to Codex are tracked in [#104](https://github.com/BirchDesignLab/centimanus/issues/104). Desktop alerts already run in [the browser](../web/README.md#the-masthead). The demo injects a read-only Room fixture so that polling it cannot reach real accounts or change shared limits.
+The inbox observes recent `codex exec` lanes and Codex desktop app threads, from their rollouts alone. Terminal sessions, approval waits, lane token evidence and links back to Codex are tracked in [#104](https://github.com/BirchDesignLab/centimanus/issues/104). Desktop alerts already run in [the browser](../web/README.md#the-masthead). The demo injects a read-only Room fixture so that polling it cannot reach real accounts or change shared limits.
 
 ## Code map
 
@@ -163,16 +167,16 @@ All in `server/src/`.
 | `http.ts` | The hook address, the engine's address, the `/api/` routes, the event stream and the static page. |
 | `room.ts` | Runs the engine's `room --json` and `room --set` as a child process, keeps the answer 30 seconds, and checks a change against the fixed list. It copies none of the engine's rules. |
 | `store.ts` | The SQLite journal: appends events, keeps each session's state, replays on a reducer version change, prunes at 30 days. |
-| `reduce.ts` | The pure reducer, `REDUCER_VERSION`, and the rules for hook events, the developer's marks, engine runs and Codex lanes. |
+| `reduce.ts` | The pure reducer, `REDUCER_VERSION`, and the rules for hook events, the developer's marks, engine runs, Codex lanes and Codex threads. |
 | `types.ts` | The shapes: a hook event, a need, a session's state, rows, details, trail items, runs. |
-| `view.ts` | Turns state into the inbox and a session's detail: grace periods, which rows are first class, which run or lane is shown under which row. |
+| `view.ts` | Turns state into the inbox and a session's detail: grace periods, which rows are first class, which run, lane or helper thread is shown under which row. |
 | `describe.ts` | One line for what a tool call would do, and reads of a stop's background tasks and of a wake prompt. |
 | `text.ts` | Clipping and one-line summaries of text. |
 | `digest.ts` | The "since you last looked" counts, from replaying journal events through the reducer. |
 | `engine.ts` | Reads the engine's `journal.jsonl` text into lines, tolerant of damage and gaps. Does not import the engine. |
 | `engine-runs.ts` | The loop that reads registered engine runs from their folders and journals new lines. |
 | `engine-run.ts` | One engine run as a run, with its billing over time. Pure. |
-| `codex.ts` | Reads a Codex rollout's text into facts. Pure. Only `codex exec` lanes. |
+| `codex.ts` | Reads a Codex rollout's text into facts. Pure. `codex exec` lanes, desktop app threads and their helpers. |
 | `codex-lanes.ts` | The loop that follows recent rollout files and journals their facts. |
 | `desktop.ts` | Reads the desktop app's session records for title, link and last on screen. Read only, optional. |
 | `repo.ts` | Finds a folder's repository and worktree from its `.git` entry, without running git. |
