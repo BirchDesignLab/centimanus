@@ -107,7 +107,7 @@ test('a thread whose rollout could not be read is looked at again, and is then a
   assert.equal(looks, 3, 'what was read is remembered')
 })
 
-test('a thread is looked at once a second at most, and not after 30 seconds', () => {
+test('a thread is looked at once a second at most, and after 30 seconds once more and never again', () => {
   let t = NOW
   const looked: string[] = []
   const root = rootCache(
@@ -124,6 +124,19 @@ test('a thread is looked at once a second at most, and not after 30 seconds', ()
   assert.equal(at(1000), 2)
   assert.equal(at(1500, LONE), 1, 'each thread on its own')
   assert.equal(at(29_999), 3)
-  assert.equal(at(31_000), 3)
-  assert.equal(at(90_000), 3)
+  assert.equal(at(31_000), 4, 'one last look')
+  assert.equal(at(90_000), 4)
+})
+
+test('a thread that next calls long after its first is given that one last look, and its root is found', () => {
+  let t = NOW
+  let readable = false
+  const root = rootCache(
+    (thread) => (readable ? { root: LONE, read: true } : { root: thread, read: false }),
+    () => t,
+  )
+  assert.equal(root(CHILD), CHILD, 'not readable yet: a hand of its own for this call')
+  readable = true
+  t = NOW + 45_000
+  assert.equal(root(CHILD), LONE, 'the late call looks once more')
 })

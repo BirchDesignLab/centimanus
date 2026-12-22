@@ -97,8 +97,8 @@ export const LOOK_FOR_MS = 30_000
 
 /**
  * A thread's root, looked for until it has been read and then remembered. Until then a call gets what
- * the last look said, with one look a second at most for a thread, and after 30 seconds from the
- * first that answer is remembered as it is.
+ * the last look said, with one look a second at most for a thread. The first call 30 seconds or more
+ * after the first look takes one last look, and that answer is remembered as it is.
  */
 export function rootCache(look: (thread: string, now: number) => Looked, clock: () => number): (thread: string) => string {
   const known = new Map<string, string>()
@@ -109,7 +109,9 @@ export function rootCache(look: (thread: string, now: number) => Looked, clock: 
     const now = clock()
     const old = waiting.get(thread)
     if (old && now - old.first < LOOK_FOR_MS && now - old.last < LOOK_MS) return old.root
-    const found = old && now - old.first >= LOOK_FOR_MS ? { root: old.root, read: true } : look(thread, now)
+    // Past the limit there is one last look, and what it says is kept whether it was read or not.
+    const last = old !== undefined && now - old.first >= LOOK_FOR_MS
+    const found = last ? { root: look(thread, now).root, read: true } : look(thread, now)
     if (found.read) {
       known.set(thread, found.root)
       waiting.delete(thread)
