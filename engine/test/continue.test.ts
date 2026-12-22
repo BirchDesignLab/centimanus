@@ -298,9 +298,12 @@ test('any other failure of a Codex seat is a failed call, as before', async () =
 // The seat's `wall` is read from a documented rejected `rate_limit_event` (seats.test.ts says which).
 test('Claude refused for usage: the call is held until the reset its refusal named, then made again; Claude has no fallback yet (#102)', async () => {
   const r = repo()
-  let until = 0
-  const claude = fakeSeat('claude', (_req, nth) => (nth === 1 ? { fail: 'refused', wall: { until: (until = Date.now() + 40) } } : { output: 'late' }))
-  const got = await launch(r, ['a'], ok, { seats: { claude }, holdSpareMs: 10 })
+  // The run's clock stands still: a reset is only waited for while it is ahead, and on a slow machine
+  // a real one 40 ms off had passed before the refusal was read, which made this a failed call.
+  const clock = Date.now()
+  const until = clock + 40
+  const claude = fakeSeat('claude', (_req, nth) => (nth === 1 ? { fail: 'refused', wall: { until } } : { output: 'late' }))
+  const got = await launch(r, ['a'], ok, { seats: { claude }, holdSpareMs: 10 }, { now: () => clock })
   assert.deepEqual(got.end, { how: 'returned', result: ['late', 'late'] })
   assert.equal(claude.calls.length, 3)
   assert.deepEqual(got.of('agent_reserved').filter((l) => l.label === 'a').map((l) => [l.seat, l.attempt]), [['claude', 1], ['claude', 2]], 'the second try is one more paid attempt')
@@ -436,8 +439,9 @@ test('a changed call refused for usage that cannot be made again ends the run th
   // Refused each time it was made: it is held twice at most, and then the run ends too.
   const often = repo()
   let tries = 0
-  const stubborn = fakeSeat('claude', () => (++tries <= 3 ? { fail: 'refused', wall: { until: Date.now() + 20 } } : { output: 'ok' }))
-  const held = await launch(often, ['b', 'c'], ok, { seats: { claude: stubborn }, seatMap: onClaude, holdSpareMs: 5 })
+  const clock = Date.now() // stands still, so each reset is still ahead when its refusal is read
+  const stubborn = fakeSeat('claude', () => (++tries <= 3 ? { fail: 'refused', wall: { until: clock + 20 } } : { output: 'ok' }))
+  const held = await launch(often, ['b', 'c'], ok, { seats: { claude: stubborn }, seatMap: onClaude, holdSpareMs: 5 }, { now: () => clock })
   assert.equal(held.end.how, 'interrupted', JSON.stringify(held.end))
   assert.match((held.end as { reason: string }).reason, /^"b", the call this run changes, was refused for usage by Claude each of the 3 times it was made/)
   assert.deepEqual(held.of('agent_reserved').map((l) => l.label), ['b', 'b', 'b'])
