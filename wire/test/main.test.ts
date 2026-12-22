@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { run } from '../src/main.ts'
 import type { Io } from '../src/main.ts'
-import { claim } from '../src/wire.ts'
+import { claim, say } from '../src/wire.ts'
 import { A, T0, world } from './helpers.ts'
 
 type Ran = { code: number; out: string; err: string }
@@ -69,7 +69,8 @@ test('the developer talks to a hand, sees its ask and answers it', () => {
   const hand = d.call(A)
   claim(hand, { what: 'gpu' })
   const said = d.wire('say', 'claude:7a63', 'leave', 'the', 'port', 'alone')
-  assert.deepEqual([said.code, said.out], [0, 'Said to claude:7a63. They hear it on their next wire call.\n'])
+  assert.equal(said.code, 0)
+  assert.match(said.out, /^Said #\d+ to claude:7a63\. They hear it on their next wire call\.\n$/)
   assert.equal(d.wire('say', 'claude:dead', 'x').code, 2)
 
   const asked = d.wire('ask', 'ship', 'it?', '--as', 'me')
@@ -132,7 +133,7 @@ test('mail that comes with a refusal is printed apart from the reason', () => {
   const r = d.wire('release', 'nothing-here')
   assert.equal(r.code, 2)
   assert.equal(r.err, 'Refused: there is no claim on nothing-here\n')
-  assert.match(r.out, /^New for you \(1\):\n- from another agent, not the developer \(claude:7a63\), .*\n {4}done with the port\n$/)
+  assert.match(r.out, /^New for you \(1\):\n- #\d+ from claude:7a63 \(another agent, not the developer\), .*\n {4}done with the port\n$/)
 })
 
 test('a wrong command line says so, exits 2 and makes no file', () => {
@@ -142,7 +143,13 @@ test('a wrong command line says so, exits 2 and makes no file', () => {
     [['grab', 'gpu'], /unknown command grab/],
     [['constructor'], /unknown command constructor/],
     [['claim'], /^usage: wire claim <thing>/],
-    [['claim', 'a', 'b'], /^usage: wire claim/],
+    [['claim', 'gpu', '--in'], /--in needs a value/],
+    [['who', '--in', 'x'], /who takes no --in/],
+    [['hear', '--file', 'x'], /hear takes no --file/],
+    [['say', 'all', 'x', '--re', 'one'], /--re takes the number of a message/],
+    [['say', 'all', 'x', '--re', '1', '--done', '--refused'], /--done or --refused/],
+    [['say', 'all', 'x', '--blocking=1'], /--blocking takes no value/],
+    [['claim', 'gpu', '--again'], /claim takes no --again/],
     [['who', 'x'], /^usage: wire who\n$/],
     [['say', 'all'], /^usage: wire say/],
     [['claim', 'gpu', '--for', 'soon'], /--for takes a number/],
@@ -164,7 +171,7 @@ test('a wrong command line says so, exits 2 and makes no file', () => {
   assert.equal(fs.existsSync(d.data), false)
   const help = d.raw(['--help'])
   assert.deepEqual([help.code, help.err], [0, ''])
-  assert.match(help.out, /release <thing> \| --all/)
+  assert.match(help.out, /release <thing>\.\.\. \[--in <dir>\] \| --all/)
 })
 
 test('the records file and the data folder come from the options, then the environment', () => {
@@ -200,4 +207,49 @@ test('mcp serves on the input it is given and leaves standard output to the prot
   input.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`)
   await new Promise((resolve) => input.on('end', resolve))
   assert.equal(r.out, `${JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} })}\n`)
+})
+
+test('the command line claims and releases a set, in a folder', () => {
+  const d = desk()
+  const got = d.wire('claim', './a.ts', 'gpu', '--for', '5', '--in', 'trees/one')
+  assert.equal(got.code, 0, got.err)
+  assert.match(got.out, /^You hold:\n- .*lab\/trees\/one\/a\.ts\n- gpu\nRelease them when you are done\./)
+  const held = d.wire('claim', 'port:1', 'gpu', '--for', '5', '--as', 'me')
+  assert.equal(held.code, 3)
+  assert.match(held.out, /^HELD: none of the set was claimed\./)
+  const out = d.wire('release', 'gpu', './a.ts', '--in', 'trees/one')
+  assert.equal(out.code, 0, out.err)
+  assert.equal(d.wire('claims').out, 'Nothing is claimed.\n')
+})
+
+test('the command line says with a reply, a state, blocking and files, and hears again and sent', () => {
+  const d = desk()
+  claim(d.call(A), { what: 'port:1' })
+  fs.writeFileSync(path.join(d.lab, 'a.md'), 'a')
+  fs.writeFileSync(path.join(d.lab, 'b.md'), 'b')
+  const said = d.wire('say', 'claude:7a63', 'read', 'both', '--file', 'a.md', '--file=b.md', '--blocking')
+  assert.equal(said.code, 0, said.err)
+  assert.match(said.out, /a\.md @ [0-9a-f]{12} \(1 byte\)\n.*b\.md @ /s)
+  const id = /^Said #(\d+)/.exec(said.out)?.[1] as string
+  const e = d.events().at(-1)
+  assert.ok(e?.t === 'say' && e.blocking === true && e.files?.length === 2)
+
+  const theirs = say(d.call(A), { to: 'human:you', text: 'which one?' })
+  assert.ok(theirs.did === 'said')
+  const back = d.wire('say', 'claude:7a63', 'the', 'first', '--re', String(theirs.id), '--done')
+  assert.equal(back.code, 0, back.err)
+  assert.deepEqual(d.events().findLast((x) => x.t === 'say'), { t: 'say', from: 'human:you', to: [A], said: 'claude:7a63', text: 'the first', re: theirs.id, state: 'done' })
+  const no = d.wire('say', 'claude:7a63', 'no', '--re', id, '--refused')
+  assert.equal(no.code, 2)
+  assert.match(no.err, /was not sent to you|no message #\d+ was sent to you/)
+
+  assert.match(d.wire('hear', '--again').out, /Heard before, newest first \(1\):\n- #/)
+  assert.match(d.wire('hear', '--sent').out, new RegExp(`- #${id}, .*BLOCKING, 2 files: claude:7a63 heard`))
+
+  // The new options do not get round the terminal.
+  const n = d.events().length
+  const piped = d.raw(['say', 'claude:7a63', 'x', '--file', 'a.md', '--blocking', '--re', id, '--db', d.file, '--data', d.data], {}, new PassThrough(), { input: false, output: true })
+  assert.equal(piped.code, 2)
+  assert.match(piped.err, /terminal/)
+  assert.equal(d.events().length, n)
 })

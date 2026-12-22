@@ -19,17 +19,18 @@ import type { Install, Start, Vendor } from './install.ts'
 import { readRows } from './log.ts'
 import type { LogRow } from './log.ts'
 import { serve } from './mcp.ts'
-import { answer, ask, claim, hear, release, render, renderAsks, renderClaims, say, state, who } from './wire.ts'
+import { answer, ask, claim, hear, release, render, renderAsks, renderClaims, renderEnds, say, state as stateOf, who } from './wire.ts'
 import type { Call, Result } from './wire.ts'
 
 const USAGE = `wire: who is on this machine, what each holds, and what they say to each other
 
   who
   claims
-  claim <thing> --for <minutes> [--why <text>]
-  release <thing> | --all [--force]
-  say <to> <text>          to a handle, all, or project:<name>
-  hear
+  claim <thing>... --for <minutes> [--why <text>] [--in <dir>]
+  release <thing>... [--in <dir>] | --all [--force]
+  say <to> <text> [--re <id>] [--done | --refused] [--blocking] [--file <path>]... [--in <dir>]
+                           to a handle, all, or project:<name>
+  hear [--again | --sent]  --again adds what was heard before; --sent is what you sent
   ask <text>
   asks
   answer <id> <text>
@@ -42,6 +43,7 @@ const USAGE = `wire: who is on this machine, what each holds, and what they say 
 --as <name> says which person you are (default: you). --json prints a result as JSON.
 --db <file> and --data <dir> name the records file and the data folder; else CENTIMANUS_RECORDS
 and CENTIMANUS_DATA, else the machine's own. --force releases another hand's claim.
+--in <dir> is the folder relative paths are read against, else the one you are in.
 A claim from here has no process to keep it, so it needs --for. say, answer and release --force
 are yours, as install and uninstall are: they are refused unless standard input and standard output
 are both terminals. install and uninstall are refused in a Claude Code session's shell, and ask you
@@ -50,8 +52,8 @@ files; with --claude-settings, claude is not started.`
 
 // ---------- the arguments ----------
 
-const VALUE_FLAGS = new Set(['as', 'db', 'data', 'why', 'for', 'since', 'vendor', 'claude-settings', 'codex-config'])
-const BOOL_FLAGS = new Set(['json', 'all', 'force', 'help'])
+const VALUE_FLAGS = new Set(['as', 'db', 'data', 'why', 'for', 'since', 'in', 're', 'file', 'vendor', 'claude-settings', 'codex-config'])
+const BOOL_FLAGS = new Set(['json', 'all', 'force', 'help', 'done', 'refused', 'blocking', 'again', 'sent'])
 const EVERY = ['as', 'db', 'data', 'json']
 const INSTALL = ['vendor', 'claude-settings', 'codex-config']
 const INSTALLER = new Set(['print', 'status', 'install', 'uninstall'])
@@ -60,10 +62,10 @@ const INSTALLER = new Set(['print', 'status', 'install', 'uninstall'])
 const COMMANDS: Record<string, { shape: string; min: number; max: number; own: string[] }> = {
   who: { shape: '', min: 0, max: 0, own: [] },
   claims: { shape: '', min: 0, max: 0, own: [] },
-  claim: { shape: '<thing> --for <minutes> [--why <text>]', min: 1, max: 1, own: ['why', 'for'] },
-  release: { shape: '<thing> | --all [--force]', min: 0, max: 1, own: ['all', 'force'] },
-  say: { shape: '<to> <text>', min: 2, max: Infinity, own: [] },
-  hear: { shape: '', min: 0, max: 0, own: [] },
+  claim: { shape: '<thing>... --for <minutes> [--why <text>] [--in <dir>]', min: 1, max: Infinity, own: ['why', 'for', 'in'] },
+  release: { shape: '<thing>... [--in <dir>] | --all [--force]', min: 0, max: Infinity, own: ['all', 'force', 'in'] },
+  say: { shape: '<to> <text> [--re <id>] [--done | --refused] [--blocking] [--file <path>]...', min: 2, max: Infinity, own: ['re', 'done', 'refused', 'blocking', 'file', 'in'] },
+  hear: { shape: '[--again | --sent]', min: 0, max: 0, own: ['again', 'sent'] },
   ask: { shape: '<text>', min: 1, max: Infinity, own: [] },
   asks: { shape: '', min: 0, max: 0, own: [] },
   answer: { shape: '<id> <text>', min: 2, max: Infinity, own: [] },
@@ -83,12 +85,14 @@ function refuse(message: string): never {
   throw new Usage(message)
 }
 
-type Parsed = { command: string | null; pos: string[]; value: Record<string, string>; flag: Set<string> }
+// `files`: every --file, which may be given more than once.
+type Parsed = { command: string | null; pos: string[]; value: Record<string, string>; flag: Set<string>; files: string[] }
 
 function parse(argv: string[]): Parsed {
   const pos: string[] = []
   const value: Record<string, string> = {}
   const flag = new Set<string>()
+  const files: string[] = []
   let rest = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
@@ -102,11 +106,12 @@ function parse(argv: string[]): Parsed {
         flag.add(key)
       } else if (VALUE_FLAGS.has(key)) {
         value[key] = (eq >= 0 ? a.slice(eq + 1) : argv[++i]) ?? refuse(`--${key} needs a value`)
+        if (key === 'file') files.push(value[key] as string)
       } else refuse(`unknown option --${key}`)
     }
   }
   const command = pos.shift() ?? null
-  return { command, pos, value, flag }
+  return { command, pos, value, flag, files }
 }
 
 // ---------- what the command line is given ----------
@@ -143,9 +148,13 @@ function printed(io: Io, r: Result, json: boolean): number {
   if (json) io.out(`${JSON.stringify(r, null, 2)}\n`)
   else if (r.did !== 'refused') io.out(`${render(r)}\n`)
   else {
-    // The reason on stderr. Messages that came with it are not part of the reason.
-    io.err(`${render({ ...r, mail: [], more: 0 })}\n`)
-    if (r.mail.length) io.out(`${render({ did: 'heard', mail: r.mail, more: r.more ?? 0, now: r.now })}\n`)
+    // The reason on stderr. Messages that came with it, and the lines a result ends with, are not
+    // part of the reason.
+    const { notHeard, blocking, ...own } = r
+    io.err(`${render({ ...own, mail: [], more: 0 })}\n`)
+    const mail = r.mail.length ? render({ did: 'heard', mail: r.mail, more: r.more ?? 0, now: r.now }) : ''
+    const rest = [mail, renderEnds({ notHeard, blocking })].filter(Boolean).join('\n\n')
+    if (rest) io.out(`${rest}\n`)
   }
   return code
 }
@@ -206,6 +215,13 @@ export function run(argv: string[], io: Io): number | Promise<number> {
     if (!Number.isSafeInteger(since) || since < 0) refuse('--since takes a row id')
     const [first = '', ...others] = p.pos
     if (command === 'answer' && !/^[1-9][0-9]*$/.test(first)) refuse('answer takes the number of the ask, then the text')
+    const { re, in: folder } = p.value
+    if (re !== undefined && !/^[1-9][0-9]*$/.test(re)) refuse('--re takes the number of a message')
+    if (p.flag.has('done') && p.flag.has('refused')) refuse('a reply is --done or --refused, not both')
+    const state = p.flag.has('done') ? 'done' : p.flag.has('refused') ? 'refused' : undefined
+    const at = folder === undefined ? {} : { in: folder }
+    // One word is `what`, more are a set.
+    const things = p.pos.length > 1 ? { things: p.pos } : p.pos.length ? { what: first } : {}
     // What goes out as the developer's own is typed at a terminal, and so is what changes what
     // every session on the machine may do.
     const voice = ['say', 'answer', 'install', 'uninstall'].includes(command) ? command : p.flag.has('force') ? 'release --force' : null
@@ -232,13 +248,23 @@ export function run(argv: string[], io: Io): number | Promise<number> {
       case 'who':
         return print(who(call))
       case 'claim':
-        return print(claim(call, { what: first, ...(p.value.why === undefined ? {} : { why: p.value.why }), ...(forMinutes === undefined ? {} : { forMinutes }) }))
+        return print(claim(call, { ...things, ...at, ...(p.value.why === undefined ? {} : { why: p.value.why }), ...(forMinutes === undefined ? {} : { forMinutes }) }))
       case 'release':
-        return print(release(call, { ...(p.pos.length ? { what: first } : {}), all: p.flag.has('all'), force: p.flag.has('force') }))
+        return print(release(call, { ...things, ...at, all: p.flag.has('all'), force: p.flag.has('force') }))
       case 'say':
-        return print(say(call, { to: first, text: others.join(' ') }))
+        return print(
+          say(call, {
+            to: first,
+            text: others.join(' '),
+            ...at,
+            ...(re === undefined ? {} : { re: Number(re) }),
+            ...(state === undefined ? {} : { state }),
+            ...(p.flag.has('blocking') ? { blocking: true } : {}),
+            ...(p.files.length ? { files: p.files } : {}),
+          }),
+        )
       case 'hear':
-        return print(hear(call))
+        return print(hear(call, { again: p.flag.has('again'), sent: p.flag.has('sent') }))
       case 'ask':
         return print(ask(call, { text: p.pos.join(' ') }))
       case 'answer':
@@ -257,7 +283,7 @@ export function run(argv: string[], io: Io): number | Promise<number> {
       }
       default: {
         // claims, asks and state read only: no hand is marked and no mail is taken.
-        const s = state({ db, data, now })
+        const s = stateOf({ db, data, now })
         if (command === 'state') {
           io.out(`${JSON.stringify(s, null, 2)}\n`)
           return s.ok ? 0 : 2

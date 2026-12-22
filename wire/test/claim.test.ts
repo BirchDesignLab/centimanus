@@ -29,9 +29,9 @@ function start(args: string[]): Promise<Said> {
   })
 }
 
-async function race(whatOf: (n: number) => string): Promise<{ said: Said[]; holders: string[] }> {
+async function race(whatOf: (n: number) => string | string[]): Promise<{ said: Said[]; holders: string[]; held: string[] }> {
   const { file, data } = world()
-  const running = Array.from({ length: HANDS }, (_, n) => start([file, data, String(n), whatOf(n)]))
+  const running = Array.from({ length: HANDS }, (_, n) => start([file, data, String(n), ...[whatOf(n)].flat()]))
   const failed = Promise.all(running).then(
     () => new Promise<never>(() => {}),
     (e: unknown) => Promise.reject(e),
@@ -46,7 +46,7 @@ async function race(whatOf: (n: number) => string): Promise<{ said: Said[]; hold
   const s = state({ db, data, now: Date.now() })
   db.close()
   assert.ok(s.ok)
-  return { said, holders: s.ok ? s.claims.map((c) => c.hand) : [] }
+  return { said, holders: s.ok ? s.claims.map((c) => c.hand) : [], held: s.ok ? s.claims.map((c) => c.thing) : [] }
 }
 
 function oneHolds({ said, holders }: { said: Said[]; holders: string[] }): void {
@@ -63,6 +63,20 @@ test('eight processes claim one thing at once and exactly one holds', { timeout:
 
 test('eight processes claim a folder and a file under it at once and exactly one holds', { timeout: 60_000 }, async () => {
   oneHolds(await race((n) => (n % 2 ? './web/app.ts' : './web')))
+})
+
+test('eight processes claim sets that overlap in one thing and exactly one holds all of its set, the rest nothing', { timeout: 60_000 }, async () => {
+  for (let round = 0; round < 2; round++) {
+    // The shared thing is first in some sets and last in others.
+    const { said, holders, held } = await race((n) => (n % 2 ? [`own:${n}`, 'gpu'] : ['gpu', `own:${n}`]))
+    const all = JSON.stringify(said)
+    const won = said.filter((s) => s.did === 'claimed')
+    assert.equal(won.length, 1, `exactly one was told it holds: ${all}`)
+    assert.equal(said.filter((s) => s.did === 'held').length, HANDS - 1, `every other was told it is held: ${all}`)
+    const winner = won[0]?.hand as string
+    assert.deepEqual(holders, [winner, winner], "two claims stand, both the winner's")
+    assert.deepEqual(held.sort(), ['gpu', `own:${winner.slice('claude:hand'.length)}`])
+  }
 })
 
 // The other hand's claim is written by a trigger as ours is being written, so it has the lower id and

@@ -48,6 +48,22 @@ export function thingOf(what: string, cwd: string, platform: NodeJS.Platform = p
   return { ok: true, thing: platform === 'win32' ? show.toLowerCase() : show, show }
 }
 
+/** Whether what was said is a path that is read against a folder. `file`: it is meant as a path, so a bare word is one. */
+export function isRelative(what: string, file = false): boolean {
+  const said = what.trim()
+  return !HOME.test(said) && !DRIVE.test(said) && !/^[\\/]/.test(said) && (file || isPath(said))
+}
+
+/** The full path `what` names, for a file or a folder: as `thingOf`, but a bare word is a path too, and a name is refused. */
+export function pathOf(what: string, cwd: string, platform: NodeJS.Platform = process.platform, home?: string): { ok: true; path: string } | { ok: false; refused: string } {
+  const said = what.trim()
+  if (!said) return { ok: false, refused: 'name the file or folder by its path' }
+  const spelled = isPath(said) || HOME.test(said)
+  if (!spelled && PREFIXED.test(said)) return { ok: false, refused: `"${said.slice(0, MAX_THING)}" is not a path on this machine` }
+  const t = thingOf(spelled ? said : `./${said}`, cwd, platform, home)
+  return t.ok ? { ok: true, path: t.show } : t
+}
+
 /** Whether `a` is `b` or a folder over it. */
 export const covers = (a: string, b: string): boolean => a === b || b.startsWith(a.endsWith('/') ? a : `${a}/`)
 

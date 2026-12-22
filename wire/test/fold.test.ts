@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fold } from '../src/log.ts'
 import type { Event, LogRow } from '../src/log.ts'
-import { A, B, T0 } from './helpers.ts'
+import { A, B, C, T0 } from './helpers.ts'
 
 const rows = (...events: (Event | string)[]): LogRow[] => events.map((e, i) => ({ id: i + 1, at: T0 + i, body: typeof e === 'string' ? e : JSON.stringify(e) }))
 const claim = (hand: string, thing: string, extra: { why?: string; until?: number } = {}): Event => ({ t: 'claim', hand, thing, show: thing, ...extra })
@@ -74,4 +74,78 @@ test('the same rows, answers and time give the same state, and the rows are left
   assert.deepEqual(fold(r, live(A), T0), fold(r, live(A), T0))
   assert.deepEqual(fold([...r].reverse(), live(A), T0), fold(r, live(A), T0), 'the ids are the order')
   assert.equal(JSON.stringify(r), before)
+})
+
+// Rows as the wire wrote them before messages had a state, and the state the fold of that day gave
+// for them (printed by that code, then pasted here).
+test('old rows fold to the same state as before', () => {
+  const old: Event[] = [
+    claim(A, 'gpu', { why: 'train', until: T0 + 100000 }),
+    claim(B, 'port:1'),
+    claim(C, 'port:2'),
+    claim(B, 'port:3'),
+    { t: 'release', hand: B, thing: 'port:3' },
+    claim(B, 'port:4'),
+    { t: 'release', hand: B, all: true, by: 'developer' },
+    { t: 'refused', hand: B, thing: 'gpu', show: 'gpu', by: A },
+    { t: 'say', from: B, to: [A, C], said: 'all', text: 'one' },
+    { t: 'ask', hand: A, text: 'which?', options: ['x', 'y'] },
+    { t: 'ask', hand: C, text: 'when?' },
+    { t: 'answer', ask: 10, text: 'x', who: 'human:you' },
+    { t: 'heard', hand: C, upto: 9 },
+    { t: 'say', from: A, to: [B], said: B, text: 'two' },
+  ]
+  const s = fold(rows(...old), live(A), T0 + 50)
+  assert.deepStrictEqual(
+    { claims: s.claims, lapsed: s.lapsed, unheard: s.unheard, asks: s.asks, answered: s.answered },
+    {
+      claims: [{ id: 1, at: T0, hand: A, thing: 'gpu', show: 'gpu', why: 'train', until: T0 + 100000 }],
+      lapsed: [{ id: 3, at: T0 + 2, hand: C, thing: 'port:2', show: 'port:2', why: null, until: null }],
+      unheard: {
+        [A]: [
+          { kind: 'say', id: 9, at: T0 + 8, from: B, said: 'all', text: 'one' },
+          { kind: 'answer', id: 12, at: T0 + 11, ask: 10, question: 'which?', text: 'x', who: 'human:you' },
+        ],
+        [B]: [{ kind: 'say', id: 14, at: T0 + 13, from: A, said: B, text: 'two' }],
+      },
+      asks: [{ id: 11, at: T0 + 10, hand: C, text: 'when?', options: [] }],
+      answered: [{ id: 10, at: T0 + 9, hand: A, text: 'which?', options: ['x', 'y'], answer: { id: 12, at: T0 + 11, text: 'x', who: 'human:you' } }],
+    },
+  )
+})
+
+test('a new field in a wrong shape skips the row, and the right shapes are taken', () => {
+  const say = (extra: object): string => JSON.stringify({ t: 'say', from: B, to: [A], said: A, text: 'x', ...extra })
+  const wrong = [
+    { re: '1' },
+    { state: 'ok' },
+    { blocking: 'yes' },
+    { blocking: false },
+    { files: 'a' },
+    { files: [{}] },
+    { files: [{ path: 'a', bytes: '1', hash: 'ab' }] },
+    { files: [{ path: 'a' }] },
+  ].map(say)
+  const right = [{ re: 1, state: 'done' }, { re: 1, state: 'refused' }, { blocking: true }, { files: [{ path: 'a', bytes: 1, hash: 'ab' }, { path: 'b', why: 'missing' }] }].map(say)
+  const s = fold(rows(...wrong, ...right, JSON.stringify({ t: 'heard', hand: A, upto: 0, ids: 'all' })), live(A), T0)
+  assert.deepEqual(s.unheard[A]?.map((m) => m.id), [9, 10, 11, 12])
+})
+
+test('ids heard above `upto` are heard, and the others still wait', () => {
+  const said: Event[] = ['one', 'two', 'three'].map((text) => ({ t: 'say', from: B, to: [A], said: A, text }))
+  const s = fold(rows(...said, { t: 'heard', hand: A, upto: 0, ids: [3] }, { t: 'heard', hand: A, upto: 1 }), live(A), T0)
+  assert.deepEqual(s.unheard[A]?.map((m) => m.text), ['two'])
+})
+
+test('whether a receiver is still here is asked only when its state is read', () => {
+  const asked: string[] = []
+  const s = fold(rows({ t: 'say', from: A, to: [B, C], said: 'all', text: 'x' }), (hand) => (asked.push(hand), false), T0)
+  assert.deepEqual(asked, [])
+  assert.deepEqual(s.sent[0]?.to.map((t) => t.state), ['gone', 'gone'])
+  assert.deepEqual(asked, [B, C])
+})
+
+test('a reply from a hand the message was not sent to changes nothing', () => {
+  const s = fold(rows({ t: 'say', from: A, to: [B], said: B, text: 'do it' }, { t: 'say', from: C, to: [A], said: A, text: 'done', re: 1, state: 'done' }), live(A, B, C), T0)
+  assert.deepEqual(s.sent[0]?.to, [{ hand: B, state: 'open', reply: null }])
 })

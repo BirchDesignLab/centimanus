@@ -256,9 +256,9 @@ test('two vendors talk: a message and an answer to an ask come back on a later c
   const claude = start(w, { CLAUDE_CODE_SESSION_ID: SESSION })
   const codex = start(w)
   await codex.call('hear', {}, codexMeta(THREAD, w.shop))
-  assert.match((await claude.call('say', { to: 'codex:abcd', text: 'the port is mine until lunch' })).text, /^Said to codex:abcd\./)
+  assert.match((await claude.call('say', { to: 'codex:abcd', text: 'the port is mine until lunch' })).text, /^Said #\d+ to codex:abcd\./)
   const heard = await codex.call('who', {}, codexMeta(THREAD, w.shop))
-  assert.match(heard.text, /New for you \(1\):\n- from another agent, not the developer \(claude:7a63\), .*\n {4}the port is mine until lunch$/)
+  assert.match(heard.text, /New for you \(1\):\n- #\d+ from claude:7a63 \(another agent, not the developer\), .*\n {4}the port is mine until lunch$/)
   assert.equal((await codex.call('hear', {}, codexMeta(THREAD, w.shop))).text, 'No new messages.')
   assert.match((await claude.call('ask', { text: 'ship it?', options: ['yes', 'no'] })).text, /^Asked the developer \(ask \d+\)/)
   const nobody = await claude.call('say', { to: 'project:none', text: 'x' })
@@ -388,4 +388,76 @@ test('a Codex server that was handed a Claude session does not keep that session
     assert.equal(s.touched(), T - 20_000, message.method)
     await s.end()
   }
+})
+
+test('the tools refuse unknown fields, take the new ones, and the instructions name them', async () => {
+  const w = world()
+  const s = start(w)
+  const tools = (await s.request('tools/list')).result.tools as { name: string; inputSchema: any }[]
+  assert.equal(tools.length, 6)
+  const fields = (name: string): string[] => Object.keys(tools.find((t) => t.name === name)?.inputSchema.properties ?? {}).sort()
+  for (const t of tools) assert.equal(t.inputSchema.additionalProperties, false, t.name)
+  assert.deepEqual(fields('claim'), ['doing', 'forMinutes', 'in', 'things', 'what', 'why'])
+  assert.deepEqual(fields('release'), ['all', 'doing', 'in', 'things', 'what'])
+  assert.deepEqual(fields('say'), ['blocking', 'doing', 'files', 'in', 're', 'state', 'text', 'to'])
+  assert.deepEqual(fields('hear'), ['again', 'doing', 'sent'])
+  for (const word of ['`re`', '`state`', '`files`', '`things`', '`in`']) assert.ok(INSTRUCTIONS.includes(word), word)
+  assert.ok(INSTRUCTIONS.length < 1200, String(INSTRUCTIONS.length))
+
+  for (const [name, args, said] of [
+    ['claim', { things: 'gpu' }, /`things` is a list of texts/],
+    ['claim', { what: 'gpu', in: 7 }, /`in` is text/],
+    ['release', { things: [1] }, /`things` is a list of texts/],
+    ['say', { text: 'x' }, /`to` is needed/],
+    ['say', { text: 'x', re: 'one' }, /`re` is the number of a message/],
+    ['say', { to: 'all', text: 'x', state: 'ok' }, /`state` is done or refused/],
+    ['say', { to: 'all', text: 'x', blocking: 'yes' }, /`blocking` is true or false/],
+    ['say', { to: 'all', text: 'x', files: 'a.md' }, /`files` is a list of texts/],
+    ['hear', { again: 'yes' }, /`again` is true or false/],
+    ['hear', { sent: 1 }, /`sent` is true or false/],
+  ] as const) {
+    const r = await s.call(name, args)
+    assert.equal(r.isError, true, name)
+    assert.match(r.text, said)
+  }
+  assert.equal(fs.existsSync(w.file), false, 'nothing was opened for any of that')
+  await s.end()
+})
+
+test('the new calls are answered over the pipes: a set, files by version, a reply, hear again and sent', async () => {
+  const w = world()
+  fs.writeFileSync(path.join(w.lab, 'plan.md'), 'the plan')
+  const claude = start(w, { CLAUDE_CODE_SESSION_ID: SESSION })
+  const codex = start(w)
+  await codex.call('hear', {}, codexMeta(THREAD, w.lab))
+  assert.match((await claude.call('claim', { things: ['./web', 'gpu'] })).text, /^You hold:\n- .*web\n- gpu\n/)
+  assert.match((await claude.call('release', { things: ['gpu'] })).text, /^Released: gpu\./)
+  const said = await claude.call('say', { to: 'codex:abcd', text: 'read it', files: ['plan.md'], blocking: true })
+  const id = Number(/^Said #(\d+)/.exec(said.text)?.[1])
+  const heard = await codex.call('hear', {}, codexMeta(THREAD, w.lab))
+  assert.match(heard.text, new RegExp(`- BLOCKING #${id} from claude:7a63 `))
+  assert.match(heard.text, /\n {2}file: .*plan\.md @ [0-9a-f]{12} \(8 bytes\): same\n/)
+  assert.match(heard.text, new RegExp(`\nStill open and blocking: #${id} from claude:7a63$`))
+  const reply = await codex.call('say', { re: id, state: 'done', text: 'read' }, codexMeta(THREAD, w.lab))
+  assert.equal(reply.isError, false, reply.text)
+  assert.match((await claude.call('hear', { sent: true })).text, new RegExp(`- #${id}, .*codex:abcd done`))
+  assert.match((await codex.call('hear', { again: true }, codexMeta(THREAD, w.lab))).text, /^Heard before, newest first \(1\):/)
+  await claude.end()
+  await codex.end()
+})
+
+// The server answers every call at once: nothing it is made of starts a program. The installer and
+// the command line that leads to it are not part of the server.
+test('nothing the server imports starts a program', () => {
+  const src = path.resolve(import.meta.dirname, '..', 'src')
+  const seen = new Set<string>()
+  const walk = (file: string): void => {
+    if (seen.has(file)) return
+    seen.add(file)
+    const code = fs.readFileSync(file, 'utf8')
+    assert.doesNotMatch(code, /node:child_process|node:worker_threads|node:cluster/, file)
+    for (const m of code.matchAll(/\bfrom\s+'(\.[^']+)'/g)) walk(path.resolve(path.dirname(file), m[1] as string))
+  }
+  walk(path.join(src, 'mcp.ts'))
+  assert.ok([...seen].some((f) => f.endsWith('files.ts')), 'the files are read by the server')
 })

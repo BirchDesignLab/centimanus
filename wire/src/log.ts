@@ -8,14 +8,22 @@ import { add, entries } from '../../records/src/records.ts'
 
 export const LOG = { project: 'machine', kind: 'wire', name: 'log' } as const
 
+// A file a message points at, as it was when the message was written: its size and the start of its
+// SHA-256, or why it has neither.
+export type FileRef = { path: string; bytes: number; hash: string } | { path: string; why: string }
+export type Reply = 'done' | 'refused'
+
 export type Event =
   | { t: 'claim'; hand: string; thing: string; show: string; why?: string; until?: number }
   // by: `developer` when forced; `lapsed` when another hand took a claim whose holder was gone.
   | { t: 'release'; hand: string; thing: string; by?: 'developer' | 'lapsed' }
   | { t: 'release'; hand: string; all: true; by?: 'developer' | 'lapsed' }
   | { t: 'refused'; hand: string; thing: string; show: string; by: string }
-  | { t: 'say'; from: string; to: string[]; said: string; text: string }
-  | { t: 'heard'; hand: string; upto: number }
+  // re: the message this one answers. state goes with it: what became of what was asked.
+  | { t: 'say'; from: string; to: string[]; said: string; text: string; re?: number; state?: Reply; blocking?: true; files?: FileRef[] }
+  // Every say and answer to this hand at or below `upto` is heard, and those in `ids` above it: a
+  // blocking message goes first, so an older one can still wait.
+  | { t: 'heard'; hand: string; upto: number; ids?: number[] }
   | { t: 'ask'; hand: string; text: string; options?: string[] }
   | { t: 'answer'; ask: number; text: string; who?: string }
 
@@ -23,18 +31,24 @@ export type LogRow = { id: number; at: number; body: string }
 
 export type Claim = { id: number; at: number; hand: string; thing: string; show: string; why: string | null; until: number | null }
 export type Mail =
-  | { kind: 'say'; id: number; at: number; from: string; said: string; text: string }
+  | { kind: 'say'; id: number; at: number; from: string; said: string; text: string; re?: number; state?: Reply; blocking?: true; files?: FileRef[] }
   | { kind: 'answer'; id: number; at: number; ask: number; question: string; text: string; who: string | null }
 export type Ask = { id: number; at: number; hand: string; text: string; options: string[] }
 export type Answered = Ask & { answer: { id: number; at: number; text: string; who: string | null } }
+// Where a sent message stands with one receiver. `gone`: it left before hearing it.
+export type Standing = 'open' | 'heard' | 'answered' | Reply | 'gone'
+// A say, and per receiver where it stands. `reply` is the id of that receiver's last reply.
+export type Sent = { id: number; at: number; from: string; text: string; blocking: boolean; re: number | null; files: number; to: { hand: string; state: Standing; reply: number | null }[] }
 
 export type State = {
   // The claims that stand: not released, and the holder live or `until` still ahead.
   claims: Claim[]
   // Not released, and not standing. One comes back if its holder does, unless it is taken first.
   lapsed: Claim[]
-  // Per hand, the says to it and the answers to its asks it has not been shown.
+  // Per hand, the says to it and the answers to its asks it has not been shown, and those it has.
   unheard: Record<string, Mail[]>
+  heard: Record<string, Mail[]>
+  sent: Sent[]
   asks: Ask[]
   answered: Answered[]
 }
@@ -43,6 +57,13 @@ const text = (v: unknown): v is string => typeof v === 'string'
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const texts = (v: unknown): v is string[] => Array.isArray(v) && v.every(text)
 const maybe = (v: unknown, is: (x: unknown) => boolean): boolean => v === undefined || is(v)
+const nums = (v: unknown): boolean => Array.isArray(v) && v.every(num)
+const reply = (v: unknown): boolean => v === 'done' || v === 'refused'
+const fileRef = (v: unknown): boolean => {
+  const f = v as { path?: unknown; bytes?: unknown; hash?: unknown; why?: unknown } | null
+  return !!f && typeof f === 'object' && text(f.path) && (text(f.why) || (num(f.bytes) && text(f.hash)))
+}
+const fileRefs = (v: unknown): boolean => Array.isArray(v) && v.every(fileRef)
 
 /** The event a row's body holds, or null. */
 export function parseEvent(body: string): Event | null {
@@ -63,9 +84,9 @@ export function parseEvent(body: string): Event | null {
       case 'refused':
         return text(e.hand) && text(e.thing) && text(e.show) && text(e.by)
       case 'say':
-        return text(e.from) && texts(e.to) && text(e.said) && text(e.text)
+        return text(e.from) && texts(e.to) && text(e.said) && text(e.text) && maybe(e.re, num) && maybe(e.state, reply) && maybe(e.blocking, (b) => b === true) && maybe(e.files, fileRefs)
       case 'heard':
-        return text(e.hand) && num(e.upto)
+        return text(e.hand) && num(e.upto) && maybe(e.ids, nums)
       case 'ask':
         return text(e.hand) && text(e.text) && maybe(e.options, texts)
       case 'answer':
@@ -81,8 +102,10 @@ const later = (a: number | null, b: number | null): number | null => (a === null
 
 export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, now: number): State {
   let held: Claim[] = []
-  const heard = new Map<string, number>()
-  const sent: { to: string[]; mail: Mail }[] = []
+  const upto = new Map<string, number>()
+  const beyond = new Map<string, Set<number>>()
+  const mail: { to: string[]; mail: Mail }[] = []
+  const says = new Map<number, { row: LogRow; e: Extract<Event, { t: 'say' }>; replies: Map<string, { id: number; state?: Reply }> }>()
   const asks = new Map<number, Ask & { answer?: Answered['answer'] }>()
 
   for (const row of [...rows].sort((a, b) => a.id - b.id)) {
@@ -106,12 +129,25 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
       case 'release':
         held = held.filter((c) => !(c.hand === e.hand && ('all' in e || c.thing === e.thing)))
         break
-      case 'say':
-        sent.push({ to: e.to, mail: { kind: 'say', id, at, from: e.from, said: e.said, text: e.text } })
+      case 'say': {
+        const { re, state, blocking, files } = e
+        // Only the new fields a row has: an old row folds as it did.
+        const more = { ...(re === undefined ? {} : { re }), ...(state === undefined ? {} : { state }), ...(blocking ? { blocking } : {}), ...(files ? { files } : {}) }
+        mail.push({ to: e.to, mail: { kind: 'say', id, at, from: e.from, said: e.said, text: e.text, ...more } })
+        says.set(id, { row, e, replies: new Map() })
+        // A reply counts when it is from a hand the message was sent to. The last one decides.
+        const answers = re === undefined ? undefined : says.get(re)
+        if (answers && answers.e.to.includes(e.from)) answers.replies.set(e.from, { id, ...(state === undefined ? {} : { state }) })
         break
-      case 'heard':
-        heard.set(e.hand, Math.max(e.upto, heard.get(e.hand) ?? 0))
+      }
+      case 'heard': {
+        upto.set(e.hand, Math.max(e.upto, upto.get(e.hand) ?? 0))
+        if (!e.ids) break
+        const ids = beyond.get(e.hand) ?? new Set<number>()
+        for (const n of e.ids) ids.add(n)
+        beyond.set(e.hand, ids)
         break
+      }
       case 'ask':
         asks.set(id, { id, at, hand: e.hand, text: e.text, options: e.options ?? [] })
         break
@@ -119,7 +155,7 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
         const ask = asks.get(e.ask)
         if (!ask) break
         ask.answer = { id, at, text: e.text, who: e.who ?? null }
-        sent.push({ to: [ask.hand], mail: { kind: 'answer', id, at, ask: ask.id, question: ask.text, text: e.text, who: e.who ?? null } })
+        mail.push({ to: [ask.hand], mail: { kind: 'answer', id, at, ask: ask.id, question: ask.text, text: e.text, who: e.who ?? null } })
         break
       }
     }
@@ -135,12 +171,36 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
   const lapsed: Claim[] = []
   for (const c of held) (alive(c.hand) || (c.until !== null && c.until > now) ? claims : lapsed).push(c)
 
+  const isHeard = (hand: string, id: number): boolean => id <= (upto.get(hand) ?? 0) || (beyond.get(hand)?.has(id) ?? false)
   const unheard: Record<string, Mail[]> = {}
-  for (const s of sent) {
-    for (const hand of s.to) {
-      if (s.mail.id > (heard.get(hand) ?? 0)) (unheard[hand] ??= []).push(s.mail)
-    }
+  const heard: Record<string, Mail[]> = {}
+  for (const m of mail) {
+    for (const hand of m.to) ((isHeard(hand, m.mail.id) ? heard : unheard)[hand] ??= []).push(m.mail)
   }
+
+  // The developer is not a process that leaves: a message to a `human:` hand waits for the next command.
+  const standing = (hand: string, id: number): Standing => (isHeard(hand, id) ? 'heard' : hand.startsWith('human:') || alive(hand) ? 'open' : 'gone')
+  const sent: Sent[] = [...says.values()].map(({ row, e, replies }) => ({
+    id: row.id,
+    at: row.at,
+    from: e.from,
+    text: e.text,
+    blocking: e.blocking === true,
+    re: e.re ?? null,
+    files: e.files?.length ?? 0,
+    to: e.to.map((hand) => {
+      const last = replies.get(hand)
+      // Asked only when read: every operation folds the whole log, and to tell open from gone is to
+      // read a hand's file.
+      return {
+        hand,
+        get state(): Standing {
+          return last ? (last.state ?? 'answered') : standing(hand, row.id)
+        },
+        reply: last?.id ?? null,
+      }
+    }),
+  }))
 
   const open: Ask[] = []
   const answered: Answered[] = []
@@ -148,7 +208,7 @@ export function fold(rows: readonly LogRow[], live: (hand: string) => boolean, n
     if (a.answer) answered.push(a as Answered)
     else open.push(a)
   }
-  return { claims, lapsed, unheard, asks: open, answered }
+  return { claims, lapsed, unheard, heard, sent, asks: open, answered }
 }
 
 /** Every row of the log, oldest first. Throws when the records file cannot be read. */

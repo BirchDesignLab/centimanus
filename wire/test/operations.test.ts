@@ -186,8 +186,8 @@ test('say reaches a handle, an id, every other hand, or a project', () => {
   assert.deepEqual(to(say(w.call(A), { to: 'project:lab', text: 'five' })), [C])
   const got = hear(w.call(B, 1000, { cwd: w.shop }))
   assert.deepEqual(texts(got), ['one', 'two', 'three', 'four'])
-  assert.match(render(got), /^New for you \(4\):\n- from another agent, not the developer \(claude:7a63\), 1 s ago:\n {4}one\n/)
-  assert.match(render(got), /- from another agent, not the developer \(claude:7a63\) \(to project:Shop\)/)
+  assert.match(render(got), /^New for you \(4\):\n- #\d+ from claude:7a63 \(another agent, not the developer\), 1 s ago:\n {4}one\n/)
+  assert.match(render(got), /- #\d+ from claude:7a63 \(another agent, not the developer\) \(to project:Shop\)/)
 })
 
 test('a handle taken from one Codex thread does not name a later one', () => {
@@ -236,9 +236,9 @@ test('a message is headed by whose voice it is', () => {
   say(w.call(A), { to: B, text: 'from a session' })
   say(w.call('other:cursor:12'), { to: B, text: 'from a client' })
   const words = render(hear(w.call(B)))
-  assert.match(words, /- from the developer's command line \(human:you\), .*\n {4}from the desk/)
-  assert.match(words, /- from another agent, not the developer \(claude:7a63\), .*\n {4}from a session/)
-  assert.match(words, /- from another agent, not the developer \(other:12\), .*\n {4}from a client/)
+  assert.match(words, /- #\d+ from human:you \(the developer's command line\), .*\n {4}from the desk/)
+  assert.match(words, /- #\d+ from claude:7a63 \(another agent, not the developer\), .*\n {4}from a session/)
+  assert.match(words, /- #\d+ from other:12 \(another agent, not the developer\), .*\n {4}from a client/)
 })
 
 test('one result carries about 12,000 characters of mail, and the rest waits', () => {
