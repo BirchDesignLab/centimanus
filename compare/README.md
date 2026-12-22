@@ -17,9 +17,9 @@ npm run compare -- run  --root <dir> --a <units> --b <units> --recipe <file> [--
 npm run compare -- show --root <dir>
 ```
 
-`pin` is the start: capture now. `now` is the finish: capture again and list the units changed since the start, each with a number. `run` takes those numbers, comma separated, as A and B, and prints the four rows. `show` prints the last run again, says where its traces are and whether the worktree has moved on since. A relative `--recipe` is read from `--root`. Exit 0 whatever the cells came to; 2 when refused, with the reason.
+`pin` is the start: capture now. `now` is the finish: capture again and list the units changed since the start, each with a number and a name of six characters. `run` takes numbers or names, comma separated, as A and B, and prints the four rows. A number belongs to one `now`: after another save the next `now` may give it to another unit. A name is made of the start, the finish and the unit itself, so one the last `now` did not list is refused. `show` prints the last run again, says where its traces are and whether the worktree has moved on since. A relative `--recipe` is read from `--root`. Exit 0 whatever the cells came to; 2 when refused, with the reason.
 
-Units in neither A nor B are held: they are in every cell, so "both" with everything else is the finish exactly. The table says how many are held.
+Units in neither A nor B are held: they are in every cell, so "both" with everything else is the finish exactly. The table says how many are held. When a unit of one side lies between two of the other side in one file, the table warns that this side alone may run somewhere it was not written for: a line changed inside a function that the other side put around it runs, alone, outside any function.
 
 To see it on this repository's own source, run `node scripts/probes/compare-inbox-permission.mjs`. It works in a throwaway copy of what is committed.
 

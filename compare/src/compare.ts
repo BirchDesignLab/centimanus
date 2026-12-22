@@ -21,9 +21,11 @@ export { Refused }
 
 // `say` is told what the developer should know of beside the result.
 export type Where = { root: string; data: string; between?: Between; say?: (line: string) => void }
+// A unit as the developer names it: its number in the last `now`, or its name.
+export type Pick = number | string
 export type RunAsk = Where & {
-  a: number[]
-  b: number[]
+  a: Pick[]
+  b: Pick[]
   recipe: string
   twice?: boolean
   env?: Env
@@ -33,7 +35,7 @@ export type RunAsk = Where & {
 
 export type Point = { commit: string; tree: string; at: string }
 export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null }
-export type Held = { id: number; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string }
+export type Held = { id: number; name: string; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string }
 export type RunRecord = {
   id: string
   at: string
@@ -141,14 +143,16 @@ export function now(w: Where): Listed {
   }
 }
 
-function choose(found: Unit[], a: number[], b: number[]): { a: Unit[]; b: Unit[]; held: Unit[] } {
-  const take = (ids: number[], name: string): Unit[] => {
-    if (!ids.length) throw new Refused(`${name} names no unit`)
-    return [...new Set(ids)].map((id) => {
-      const u = found.find((u) => u.id === id)
-      if (!u) throw new Refused(`there is no unit ${id}: \`now\` lists ${found.length}`)
-      return u
-    })
+function choose(found: Unit[], a: Pick[], b: Pick[]): { a: Unit[]; b: Unit[]; held: Unit[] } {
+  const one = (pick: Pick): Unit => {
+    const [u, ...more] = found.filter((u) => (typeof pick === 'number' ? u.id : u.name) === pick)
+    if (more.length) throw new Refused(`${more.length + 1} units are named ${pick}: use their numbers`)
+    if (u) return u
+    throw new Refused(typeof pick === 'number' ? `there is no unit ${pick}: \`now\` lists ${found.length}` : `there is no unit named ${pick} in the last \`now\`: a name holds for one start and one finish, so list again and choose from that`)
+  }
+  const take = (picks: Pick[], name: string): Unit[] => {
+    if (!picks.length) throw new Refused(`${name} names no unit`)
+    return [...new Set(picks.map(one))]
   }
   const inA = take(a, 'A')
   const inB = take(b, 'B')
@@ -282,7 +286,7 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
     a: chosen.a.map((u) => u.id),
     b: chosen.b.map((u) => u.id),
     held: chosen.held.length,
-    units: found.map(({ id, path: p, from, line, kind, removed, added, hint }) => ({ id, path: p, from, line, kind, removed, added, hint })),
+    units: found.map(({ id, name, path: p, from, line, kind, removed, added, hint }) => ({ id, name, path: p, from, line, kind, removed, added, hint })),
     exclude: state.pin.exclude,
     twice: ask.twice === true,
     cells,
@@ -294,6 +298,23 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
   writeJson(stateFile(d), { ...readState(d), last: id } satisfies State)
   if (stopped !== null) throw new Error(`the run stopped ${stopped}. The ${cells.length} cells before it are kept in ${dir}`)
   return record
+}
+
+/**
+ * The sides with a unit between two units of the other side, in one file. Such a side alone may run
+ * where it was not written to: a line changed inside a function the other side put around it.
+ */
+export function inner(r: { units: Held[]; a: number[]; b: number[] }): { side: 'A' | 'B'; path: string }[] {
+  const of = (ids: number[]): Map<string, number[]> => {
+    const files = new Map<string, number[]>()
+    for (const u of r.units) if (ids.includes(u.id)) files.set(u.path, [...(files.get(u.path) ?? []), u.id])
+    return files
+  }
+  const [a, b] = [of(r.a), of(r.b)]
+  // The units of one file are numbered from its top.
+  const between = (mine: Map<string, number[]>, other: Map<string, number[]>): string[] =>
+    [...mine].filter(([file, ids]) => ids.some((id) => other.get(file)?.some((o) => o < id) && other.get(file)?.some((o) => o > id))).map(([file]) => file)
+  return [...between(a, b).map((p) => ({ side: 'A' as const, path: p })), ...between(b, a).map((p) => ({ side: 'B' as const, path: p }))]
 }
 
 /** The last run, and whether the worktree still holds what that run was made for. */

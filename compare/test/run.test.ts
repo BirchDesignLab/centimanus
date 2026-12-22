@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { now, pin, run, show } from '../src/compare.ts'
+import { inner, now, pin, run, show } from '../src/compare.ts'
 import type { Outcome, RunAsk } from '../src/compare.ts'
 import { PASS, picture, read, recipe, says, storeDir, tmp, world, write } from './helpers.ts'
 
@@ -361,4 +361,49 @@ test('a pinned path is one inside the tree', () => {
   for (const pinned of ['../x.mjs', path.join(w.root, 'a.txt'), '.']) {
     assert.throws(() => pin({ ...w, recipe: recipe(PASS, { pinned: [pinned] }) }), /"pinned".*from the top of the tree/, pinned)
   }
+})
+
+test('a unit is chosen by its number or its name, and by neither once another now has moved it', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n' })
+  pin(w)
+  write(w.root, 'b.txt', 'B\n')
+  write(w.root, 'c.txt', 'C\n')
+  const [b, c] = now(w).units
+  assert.deepEqual([b?.id, b?.path, c?.id, c?.path], [1, 'b.txt', 2, 'c.txt'])
+  const file = recipe(PASS)
+  const mixed = await run({ ...w, a: [b?.name ?? ''], b: [2], recipe: file })
+  assert.deepEqual([mixed.a, mixed.b, mixed.held], [[1], [2], 0])
+  await assert.rejects(run({ ...w, a: [1], b: [b?.name ?? ''], recipe: file }), /unit 1 is in both A and B/)
+
+  write(w.root, 'a.txt', 'A\n')
+  const again = now(w).units
+  assert.deepEqual([again[0]?.id, again[0]?.path], [1, 'a.txt'], 'the number means another file now')
+  await assert.rejects(run({ ...w, a: [b?.name ?? ''], b: [2], recipe: file }), new RegExp(`no unit named ${b?.name}`))
+  const named = await run({ ...w, a: [again[1]?.name ?? ''], b: [again[2]?.name ?? ''], recipe: file })
+  assert.deepEqual([named.a, named.b, named.held], [[2], [3], 1])
+})
+
+test('a side whose unit lies between two of the other side in one file is warned of, and still run', async () => {
+  const w = world({ 'f.mjs': 'prep()\npay(1)\ndone()\n', 'g.mjs': '1\n\n2\n\n3\n\n4\n' })
+  pin(w)
+  // A wraps the lines in a function. B changes the one in the middle: alone, it runs as the file loads.
+  write(w.root, 'f.mjs', 'function f() {\nprep()\npay(2)\ndone()\n}\n')
+  write(w.root, 'g.mjs', '1a\n\n2a\n\n3a\n\n4a\n')
+  const found = now(w).units
+  assert.deepEqual(
+    found.map((u) => [u.id, u.path, u.line]),
+    [[1, 'f.mjs', 1], [2, 'f.mjs', 3], [3, 'f.mjs', 5], [4, 'g.mjs', 1], [5, 'g.mjs', 3], [6, 'g.mjs', 5], [7, 'g.mjs', 7]],
+  )
+  const wrapped = await run({ ...w, a: [1, 3], b: [2], recipe: recipe(PASS) })
+  assert.deepEqual(inner(wrapped), [{ side: 'B', path: 'f.mjs' }])
+  assert.deepEqual(
+    wrapped.cells.map((c) => c.outcome),
+    four('pass'),
+  )
+  const sides = (a: number[], b: number[]) => inner({ ...wrapped, a, b })
+  assert.deepEqual(sides([2], [1, 3]), [{ side: 'A', path: 'f.mjs' }])
+  assert.deepEqual(sides([4, 6], [5, 7]), [{ side: 'A', path: 'g.mjs' }, { side: 'B', path: 'g.mjs' }])
+  // Side by side, or between units of two files, is not between.
+  assert.deepEqual(sides([1], [2, 3]), [])
+  assert.deepEqual(sides([3, 5], [4]), [])
 })

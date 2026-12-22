@@ -6,6 +6,7 @@
 // is put together here from the two files' own lines: the start's, with each chosen range replaced
 // by the finish's lines for it. A cell is a tree id, made in a scratch index with no working folder.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { clash, nulList, rawOf, textOf } from './capture.ts'
@@ -21,7 +22,10 @@ export type Range = { oldAt: number; oldCount: number; newAt: number; newCount: 
 export type Entry = { path: string; fromMode: string | null; fromOid: string | null; mode: string | null; oid: string | null }
 
 export type Unit = {
+  // Its place in one list. The next list may give the number to another unit.
   id: number
+  // Made of what the unit is, so a name from one list never means another unit in the next.
+  name: string
   path: string
   // Where a moved file was.
   from: string | null
@@ -265,7 +269,12 @@ export function units(store: Store, start: string, finish: string, limits: Limit
   readBlobs(store, wanted.map((w) => w.oid), (bytes, i) => wanted[i]?.take(bytes))
 
   const out: Unit[] = []
-  const add = (u: Omit<Unit, 'id'>): void => void out.push({ id: out.length + 1, ...u })
+  const add = (u: Omit<Unit, 'id' | 'name'>): void => {
+    const ends = u.files.map((f) => [f.path, f.fromMode, f.mode])
+    const what = u.range ? [u.range.oldAt, u.range.oldCount, u.range.newAt, u.range.newCount] : u.files.map((f) => [f.fromOid, f.oid])
+    const name = crypto.createHash('sha256').update(JSON.stringify([start, finish, ends, what])).digest('hex').slice(0, 6)
+    out.push({ id: out.length + 1, name, ...u })
+  }
   const whole = (kind: Kind, files: Entry[], name: string, hint: string, from: string | null = null): void =>
     add({ path: name, from, kind, line: 1, removed: 0, added: 0, hint, files, range: null })
 

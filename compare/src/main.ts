@@ -6,8 +6,8 @@
 
 import path from 'node:path'
 import type { Left } from './capture.ts'
-import { now, pin, Refused, run, show } from './compare.ts'
-import type { Held, RunRecord } from './compare.ts'
+import { inner, now, pin, Refused, run, show } from './compare.ts'
+import type { Held, Pick, RunRecord } from './compare.ts'
 import { dataFolder } from './where.ts'
 import type { Env } from './where.ts'
 
@@ -18,7 +18,8 @@ const USAGE = `compare: which changes, together, made a check fail
   run  --root <dir> --a <units> --b <units> --recipe <file> [--twice]
   show --root <dir>                                  the last run's table and where its traces are
 
-<units> are numbers from \`now\`, comma separated. A recipe's path is read from --root.
+<units> are numbers or names from the last \`now\`, comma separated. The next \`now\` may give a
+number to another unit; a name it does not know is refused. A recipe's path is read from --root.
 What compare writes goes under CENTIMANUS_DATA, else data/ in the main checkout.`
 
 const OPTIONS: Record<string, { values: string[]; flags: string[]; need: string[] }> = {
@@ -50,10 +51,13 @@ function parse(argv: string[]): { command: string; value: Record<string, string>
   return { command, value, flags }
 }
 
-function ids(text: string, flag: string): number[] {
+function picks(text: string, flag: string): Pick[] {
   return text.split(',').map((part) => {
-    if (!/^\s*[1-9]\d*\s*$/.test(part)) throw new Refused(`--${flag} is unit numbers from \`now\`, comma separated: not "${text}"`)
-    return Number(part)
+    const given = part.trim().toLowerCase()
+    // Six digits are a name: that many units would be numbered only in a list of 100,000.
+    if (/^[0-9a-f]{6}$/.test(given)) return given
+    if (!/^[1-9]\d*$/.test(given)) throw new Refused(`--${flag} is unit numbers or names from \`now\`, comma separated: not "${text}"`)
+    return Number(given)
   })
 }
 
@@ -71,7 +75,7 @@ function unitLines(found: Held[]): string {
   return found
     .map((u) => {
       const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind === 'moved' ? `moved from ${plain(u.from ?? '')}` : u.kind
-      return `${String(u.id).padStart(3)}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd() + '\n'
+      return `${String(u.id).padStart(3)}  ${u.name}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd() + '\n'
     })
     .join('')
 }
@@ -92,6 +96,7 @@ function table(r: RunRecord): string {
     '',
     'cell     tree          outcome',
     ...rows,
+    ...inner(r).map(({ side, path: file }) => `${side} alone may run somewhere it was not written for: ${plain(file)} has a unit of ${side} between two of ${side === 'A' ? 'B' : 'A'}`),
     ...(r.stopped ? [`stopped ${plain(r.stopped)}`] : []),
     '',
     `built in ${r.ms.build} ms, ran in ${r.ms.run} ms${r.twice ? ', each cell twice' : ''}`,
@@ -116,7 +121,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       const n = now(where)
       io.out(`start tree ${short(n.start.tree)}, finish tree ${short(n.finish.tree)}\n${unitLines(n.units)}${leftOut(n.left)}`)
     } else if (command === 'run') {
-      const r = await run({ ...where, a: ids(value.a as string, 'a'), b: ids(value.b as string, 'b'), recipe: value.recipe as string, twice: flags.has('twice'), env: io.env })
+      const r = await run({ ...where, a: picks(value.a as string, 'a'), b: picks(value.b as string, 'b'), recipe: value.recipe as string, twice: flags.has('twice'), env: io.env })
       io.out(table(r))
     } else {
       const s = show(where)

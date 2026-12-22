@@ -294,3 +294,33 @@ test('no diff setting of the machine changes the units', async () => {
     await withGlobal(config, () => assert.deepEqual(between(start, finish).found, plain, config))
   }
 })
+
+// Each edit and its reverse: a header counts from 1, but for a side with no lines, where it names the
+// line before, 0 at the top of a file.
+test('a line put before the first while the last gains its newline, and the reverse', () => {
+  assert.deepEqual(everySubset('a\nz', 'P\na\nz\n'), { '': 'a\nz', 1: 'P\na\nz', 2: 'a\nz\n', '1+2': 'P\na\nz\n' })
+  assert.deepEqual(everySubset('P\na\nz\n', 'a\nz'), { '': 'P\na\nz\n', 1: 'a\nz\n', 2: 'P\na\nz', '1+2': 'a\nz' })
+})
+
+test('a line inserted after line 2, and the reverse', () => {
+  assert.deepEqual(everySubset('a\nb\nc\n', 'a\nb\nX\nc\n'), { '': 'a\nb\nc\n', 1: 'a\nb\nX\nc\n' })
+  assert.deepEqual(everySubset('a\nb\nX\nc\n', 'a\nb\nc\n'), { '': 'a\nb\nX\nc\n', 1: 'a\nb\nc\n' })
+})
+
+test('a file that gains its last newline while its first line changes, and the reverse', () => {
+  assert.deepEqual(everySubset('a\nm\nz', 'A\nm\nz\n'), { '': 'a\nm\nz', 1: 'A\nm\nz', 2: 'a\nm\nz\n', '1+2': 'A\nm\nz\n' })
+  assert.deepEqual(everySubset('A\nm\nz\n', 'a\nm\nz'), { '': 'A\nm\nz\n', 1: 'a\nm\nz\n', 2: 'A\nm\nz', '1+2': 'a\nm\nz' })
+})
+
+test('a unit is named by what it is: the two trees, the path, the modes, and the range or the contents', () => {
+  const names = (start: Files, finish: Files): string[] => between(start, finish).found.map((u) => u.name)
+  const start: Files = { 'f.txt': lines('a', 'm', 'z'), 'g.txt': lines('a', 'm', 'z'), 'p.bin': Buffer.from([0, 1]), 'old.txt': 'moves\n' }
+  const finish: Files = { 'f.txt': lines('A', 'm', 'Z'), 'g.txt': lines('A', 'm', 'Z'), 'p.bin': Buffer.from([0, 2]), 'new.txt': 'moves\n' }
+  const first = names(start, finish)
+  assert.equal(first.length, 6)
+  assert.equal(new Set(first).size, 6)
+  for (const name of first) assert.match(name, /^[0-9a-f]{6}$/)
+  assert.deepEqual(names(start, finish), first, 'the same two trees give the same names')
+  const other = names({ ...start, k: 'k\n' }, { ...finish, k: 'k\n' })
+  assert.ok(other.every((name) => !first.includes(name)), 'and two others give others')
+})

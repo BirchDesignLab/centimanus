@@ -34,8 +34,8 @@ test('pin, now, run and show print what each did, and run prints the four rows',
 
   const listed = await c('now', '--root', '.')
   assert.equal(listed.code, 0, listed.err)
-  assert.match(listed.out, /^ *1 +a\.txt:1 +-1 \+1 +A$/m)
-  assert.match(listed.out, /^ *2 +b\.txt:1 +-1 \+1 +B$/m)
+  assert.match(listed.out, /^ *1 +[0-9a-f]{6} +a\.txt:1 +-1 \+1 +A$/m)
+  assert.match(listed.out, /^ *2 +[0-9a-f]{6} +b\.txt:1 +-1 \+1 +B$/m)
 
   const ran = await c('run', '--root', w.root, '--a', '1', '--b', '2', '--recipe', file)
   assert.equal(ran.code, 0, ran.err)
@@ -45,6 +45,16 @@ test('pin, now, run and show print what each did, and run prints the four rows',
   assert.match(ran.out, /^both +[0-9a-f]{12} +fail +needs both$/m)
   assert.match(ran.out, /^A: 1 a\.txt:1$/m)
   assert.match(ran.out, /held in every cell: 0 units/)
+
+  const names = [...listed.out.matchAll(/^ *\d+ +([0-9a-f]{6}) /gm)].map((m) => m[1] as string)
+  assert.equal(names.length, 2)
+  const byName = await c('run', '--root', w.root, '--a', names[0] as string, '--b', '2', '--recipe', file)
+  assert.equal(byName.code, 0, byName.err)
+  assert.match(byName.out, /^A: 1 a\.txt:1$/m)
+  assert.doesNotMatch(byName.out, /not written for/)
+  const wrong = await c('run', '--root', w.root, '--a', '000000', '--b', '2', '--recipe', file)
+  assert.equal(wrong.code, 2)
+  assert.match(wrong.err, /no unit named 000000/)
 
   const shown = await c('show', '--root', w.root)
   assert.equal(shown.code, 0, shown.err)
@@ -84,4 +94,16 @@ test('no control character of a file or a check reaches the screen', async () =>
   const ran = await c('run', '--root', w.root, '--a', '1', '--b', '2', '--recipe', recipe(`process.stdout.write(JSON.stringify({ verdict: 'pass', summary: 'one\\n\\u001b[31mtwo' }))`))
   assert.match(ran.out, /^neither .* one \[31mtwo$/m)
   for (const { out } of [listed, ran]) assert.doesNotMatch(out, /(?!\n)\p{Cc}/u)
+})
+
+test('the table warns when one side alone may run somewhere it was not written for, and names the file', async () => {
+  const w = world({ 'f.mjs': 'prep()\npay(1)\ndone()\n' })
+  const c = cli(w.root, tmp('compare-cli-data'))
+  await c('pin', '--root', w.root)
+  write(w.root, 'f.mjs', 'function f() {\nprep()\npay(2)\ndone()\n}\n')
+  await c('now', '--root', w.root)
+  const ran = await c('run', '--root', w.root, '--a', '1,3', '--b', '2', '--recipe', recipe('process.stdout.write(\'{"verdict":"pass"}\')\n'))
+  assert.equal(ran.code, 0, ran.err)
+  assert.match(ran.out, /^B alone may run somewhere it was not written for: f\.mjs has a unit of B between two of A$/m)
+  assert.match((await c('show', '--root', w.root)).out, /^B alone may run somewhere/m)
 })
