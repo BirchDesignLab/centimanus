@@ -186,7 +186,7 @@ All in `server/src/`.
 | `config.ts` | The port, the data folder (and why it is that one), the hook token and the hook address. |
 | `http.ts` | The hook address, the engine's address, the `/api/` routes, the event stream and the static page. |
 | `room.ts` | Runs the engine's `room --json` and `room --set` as a child process, keeps the answer 30 seconds, and checks a change against the fixed list. It copies none of the engine's rules. |
-| `wire.ts` | Runs the wire's `state --page` as a child process, looks for when to run it again, and keeps the answer. It copies none of the wire's rules. |
+| `wire.ts` | Runs the wire's `state --page` as a child process, looks for when to run it again and keeps the answer, and passes an answer from the page to `answer --page`. It copies none of the wire's rules. |
 | `store.ts` | The SQLite journal: appends events, keeps each session's state, replays on a reducer version change, prunes at 30 days. |
 | `reduce.ts` | The pure reducer, `REDUCER_VERSION`, and the rules for hook events, the developer's marks, engine runs, Codex lanes and Codex threads. |
 | `types.ts` | The shapes: a hook event, a need, a session's state, rows, details, trail items, runs. |
