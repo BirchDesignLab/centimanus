@@ -17,8 +17,8 @@ function cli(cwd: string, data: string) {
 
 const CHECK = `import fs from 'node:fs'
 const both = fs.readFileSync('a.txt', 'utf8') === 'A\\n' && fs.readFileSync('b.txt', 'utf8') === 'B\\n'
-process.stdout.write(JSON.stringify({ summary: both ? 'needs both' : 'fine' }))
-process.exit(both ? 1 : 0)
+process.stdout.write(JSON.stringify({ verdict: both ? 'fail' : 'pass', summary: both ? 'needs both' : 'fine' }))
+process.exitCode = both ? 1 : 0
 `
 
 test('pin, now, run and show print what each did, and run prints the four rows', async () => {

@@ -1,12 +1,15 @@
 // Do the inbox's two readings of a permission request agree? One session: a prompt, then a
 // provisional Bash permission request, nothing after. At each whole millisecond of its age, the row
-// (`toRow`) shows it as needing the developer exactly when the digest counts it as a stop.
+// (`toRow`) shows it as needing the developer exactly when the digest counts it as a stop. Two
+// readings could agree and both be wrong, so two anchors hold as well: at 6,000 ms it is hidden and
+// not counted, at 8,000 ms it is visible and counted.
 //
 // Runs inside a cell, on that cell's own reduce, digest and toRow. No sleeps: the time is made up.
 // The event shapes are those of server/test/view.test.ts and server/test/digest.test.ts.
 //
-// Exit 0: they agree at every age. Exit 1: they differ somewhere (the trace says where). Exit 2:
-// the check could not decide, which is not a failure of the code.
+// Its last line says the verdict, with the rules that failed and the ages where the two differ.
+// Exit 0: pass. Exit 1: fail. Exit 2, and no verdict: the check could not decide, which is not a
+// failure of the code.
 
 const FROM = 6000
 const TO = 8000
@@ -28,19 +31,31 @@ try {
   const since = state.need.since
 
   const known = { project: 'lab', title: 'Known', firstEventAt: T0 - 5000 }
-  const differ = []
-  for (let age = FROM; age <= TO; age++) {
+  const at = (age) => {
     const now = since + age
-    const visible = toRow(state, { now, desktop: () => null, desktopKnown: false })?.group === 'needs'
-    const counted = digest(events, { since: T0 - 1, now, sessionOf: () => known }).totals.stops === 1
-    if (visible !== counted) differ.push({ age, visible, counted })
+    return {
+      age,
+      visible: toRow(state, { now, desktop: () => null, desktopKnown: false })?.group === 'needs',
+      counted: digest(events, { since: T0 - 1, now, sessionOf: () => known }).totals.stops === 1,
+    }
   }
+  const samples = Array.from({ length: TO - FROM + 1 }, (_, i) => at(FROM + i))
+  const differ = samples.filter((s) => s.visible !== s.counted)
+  const [first, last] = [samples[0], samples.at(-1)]
+  const saw = (s) => `${s.visible ? 'visible' : 'hidden'}, ${s.counted ? 'counted' : 'not counted'}`
 
-  const summary = differ.length
-    ? `visible and counted differ at ${differ.length} of ${TO - FROM + 1} ages, first ${differ[0].age} ms, last ${differ.at(-1).age} ms`
-    : `visible and counted agree at all ${TO - FROM + 1} ages from ${FROM} to ${TO} ms`
-  process.stdout.write(JSON.stringify({ summary, differ }))
-  process.exitCode = differ.length ? 1 : 0
+  // Each rule that does not hold, with what was seen.
+  const broken = []
+  if (differ.length) broken.push(['visible == counted', `differ at ${differ.length} of ${samples.length} ages, first ${differ[0].age} ms, last ${differ.at(-1).age} ms`])
+  if (first.visible || first.counted) broken.push([`at ${FROM} ms hidden and not counted`, `was ${saw(first)}`])
+  if (!last.visible || !last.counted) broken.push([`at ${TO} ms visible and counted`, `was ${saw(last)}`])
+
+  const verdict = broken.length ? 'fail' : 'pass'
+  const summary = broken.length
+    ? `broken: ${broken.map(([rule, seen]) => `${rule} (${seen})`).join('; ')}`
+    : `visible and counted agree at all ${samples.length} ages from ${FROM} to ${TO} ms, both anchors hold`
+  process.stdout.write(`${JSON.stringify({ verdict, summary, failed: broken.map(([rule]) => rule), differ })}\n`)
+  process.exitCode = broken.length ? 1 : 0
 } catch (e) {
   process.stderr.write(`the check could not decide: ${e?.message ?? e}\n`)
   process.exitCode = 2

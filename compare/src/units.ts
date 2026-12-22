@@ -1,110 +1,160 @@
 // The units between two captures, and the tree of any choice of them laid on the start.
 //
-// A unit is one zero-context hunk. A file that was added, deleted, is binary, changed its mode or
-// has no lines to show is one unit whole. Git does the differing and the patching; a cell is a tree
-// id, made in a scratch index with no working folder.
+// A unit is one zero-context hunk of one file. A file that was added, deleted, is binary or changed
+// its mode is one unit whole, mode and content; a file deleted and a file added with the same
+// content are one unit, "moved". Git says which files and which line ranges changed. A cell's file
+// is put together here from the two files' own lines: the start's, with each chosen range replaced
+// by the finish's lines for it. A cell is a tree id, made in a scratch index with no working folder.
 
 import path from 'node:path'
-import { git, gitLine, withScratch } from './git.ts'
+import { git, gitLine, Refused, withScratch } from './git.ts'
 import type { Store } from './git.ts'
 import { nulList, textOf } from './capture.ts'
 
-export type Kind = 'hunk' | 'added' | 'deleted' | 'binary' | 'mode'
+export type Kind = 'hunk' | 'added' | 'deleted' | 'binary' | 'mode' | 'moved'
 
-// `at`: how many lines of the start's file come before the change.
-export type Hunk = { at: number; removed: number; added: number; body: string }
+/** Which lines of the start's file give way to which lines of the finish's. Counted from 0. */
+export type Range = { oldAt: number; oldCount: number; newAt: number; newCount: number }
+
+// One path's two ends. A side that has no file has no mode and no id.
+export type Entry = { path: string; fromMode: string | null; fromOid: string | null; mode: string | null; oid: string | null }
 
 export type Unit = {
   id: number
   path: string
+  // Where a moved file was.
+  from: string | null
   kind: Kind
   line: number
   removed: number
   added: number
   hint: string
-  // What git needs to lay it on the start.
-  raw: string
-  mode: string
-  oid: string
-  header: string
-  hunk: Hunk | null
+  files: Entry[]
+  range: Range | null
 }
 
-const DIFF = ['diff-tree', '-r', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color']
 const HINT = 72
 
-// A hunk's `@@ -a,b +c,d @@`, the lines under it, and where it starts in the start's file.
-function hunks(section: string): { header: string; hunks: Hunk[] } {
-  const parts = section.split(/^(?=@@ )/m)
-  const header = parts.shift() as string
-  return {
-    header,
-    hunks: parts.map((part) => {
-      const end = part.indexOf('\n')
-      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(part) as RegExpExecArray
-      const removed = m[2] === undefined ? 1 : Number(m[2])
-      const added = m[4] === undefined ? 1 : Number(m[4])
-      return { at: removed ? Number(m[1]) - 1 : Number(m[1]), removed, added, body: part.slice(end + 1) }
-    }),
-  }
-}
-
-const clipped = (s: string): string => {
-  const line = textOf(s).trim().replace(/\s+/g, ' ')
-  return line.length > HINT ? `${line.slice(0, HINT - 3)}...` : line
-}
-
-// The first line a change brought, or the first it took away.
-function hintOf(body: string): string {
-  const lines = body.split('\n')
-  const line = lines.find((l) => l.startsWith('+')) ?? lines.find((l) => l.startsWith('-'))
-  return line ? clipped(line.slice(1)) : ''
-}
-
-export function units(store: Store, start: string, finish: string): Unit[] {
-  const raw = nulList(git(store, [...DIFF, '-z', '--raw', '--no-abbrev', start, finish]))
-  if (!raw.length) return []
-  const patch = git(store, [...DIFF, '-p', '-U0', '--inter-hunk-context=0', '--full-index', '--src-prefix=a/', '--dst-prefix=b/', start, finish]).toString('latin1')
-  const sections = patch.split(/^(?=diff --git )/m)
-  if (sections.length !== raw.length / 2) throw new Error(`the diff has ${sections.length} parts for ${raw.length / 2} files`)
-
-  const out: Unit[] = []
-  for (let i = 0; i < raw.length; i += 2) {
-    const [from, to, , oid, status] = (raw[i] as string).slice(1).split(' ') as [string, string, string, string, string]
-    const name = raw[i + 1] as string
-    const section = sections[i / 2] as string
-    const split = hunks(section)
-    const base = { path: textOf(name), raw: name, mode: to, oid, header: split.header }
-    const add = (u: Omit<Unit, 'id' | 'path' | 'raw' | 'mode' | 'oid' | 'header'>): void => void out.push({ id: out.length + 1, ...base, ...u })
-    const sum = (key: 'added' | 'removed'): number => split.hunks.reduce((n, h) => n + h[key], 0)
-    const binary = /^Binary files /m.test(split.header)
-    const whole: Kind | null = status === 'A' ? 'added' : status === 'D' ? 'deleted' : from !== to ? 'mode' : binary ? 'binary' : split.hunks.length ? null : 'mode'
-    if (whole) {
-      add({ kind: whole, line: 1, removed: sum('removed'), added: sum('added'), hint: hintOf(split.hunks[0]?.body ?? ''), hunk: null })
-      continue
-    }
-    let delta = 0
-    for (const hunk of split.hunks) {
-      const now = hunk.at + delta
-      add({ kind: 'hunk', line: hunk.added ? now + 1 : Math.max(now, 1), removed: hunk.removed, added: hunk.added, hint: hintOf(hunk.body), hunk })
-      delta += hunk.added - hunk.removed
-    }
+/** The lines of a file as bytes, split after each LF. A CR stays in its line. */
+function linesOf(bytes: Buffer): Buffer[] {
+  const out: Buffer[] = []
+  for (let at = 0; at < bytes.length; ) {
+    const lf = bytes.indexOf(10, at)
+    const end = lf < 0 ? bytes.length : lf + 1
+    out.push(bytes.subarray(at, end))
+    at = end
   }
   return out
 }
 
-// The patch of some of one file's hunks, in the file's order. With no context lines `git apply`
-// places a hunk by its new line number, and the diff's own number counts every hunk before it: left
-// as it was, a hunk whose neighbour is left out lands on the wrong line, with no error. So each new
-// number is counted again from the hunks that are really here.
-function patchOf(chosen: Unit[]): string {
-  let out = (chosen[0] as Unit).header
-  let delta = 0
-  for (const { hunk } of chosen as (Unit & { hunk: Hunk })[]) {
-    const from = hunk.removed ? hunk.at + 1 : hunk.at
-    const to = hunk.added ? hunk.at + delta + 1 : hunk.at + delta
-    out += `@@ -${from},${hunk.removed} +${to},${hunk.added} @@\n${hunk.body}`
-    delta += hunk.added - hunk.removed
+// The start's lines with these ranges, in the file's order, replaced by the finish's.
+function splice(start: Buffer[], finish: Buffer[], ranges: Range[]): Buffer {
+  const out: Buffer[] = []
+  let at = 0
+  for (const r of ranges) {
+    out.push(...start.slice(at, r.oldAt), ...finish.slice(r.newAt, r.newAt + r.newCount))
+    at = r.oldAt + r.oldCount
+  }
+  out.push(...start.slice(at))
+  return Buffer.concat(out)
+}
+
+/** Refuses ranges that are out of order or overlap, or do not give each end back exactly. */
+export function checkRanges(file: string, start: Buffer, finish: Buffer, ranges: Range[]): void {
+  const wrong = (what: string): never => {
+    throw new Refused(`${file}: its changed ranges ${what}, so no version of it can be trusted`)
+  }
+  let oldEnd = 0
+  let newEnd = 0
+  for (const r of ranges) {
+    if (r.oldAt < oldEnd || r.newAt < newEnd) wrong('are out of order or overlap')
+    oldEnd = r.oldAt + r.oldCount
+    newEnd = r.newAt + r.newCount
+  }
+  const from = linesOf(start)
+  const to = linesOf(finish)
+  if (!splice(from, to, ranges).equals(finish)) wrong('do not give the finish back')
+  if (!splice(from, to, []).equals(start)) wrong('do not give the start back')
+}
+
+const blob = (store: Store, oid: string): Buffer => git(store, ['cat-file', 'blob', oid])
+
+// The line ranges git sees between two files. Only the `@@` headers are read; null: binary.
+function rangesOf(store: Store, from: string, to: string): Range[] | null {
+  const out = git(store, ['diff', '-U0', '--inter-hunk-context=0', '--no-ext-diff', '--no-textconv', '--no-color', from, to]).toString('latin1')
+  if (/^Binary files /m.test(out)) return null
+  const ranges: Range[] = []
+  for (const m of out.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
+    const oldCount = m[2] === undefined ? 1 : Number(m[2])
+    const newCount = m[4] === undefined ? 1 : Number(m[4])
+    // With no lines on one side, the number is the line the other side's lines follow.
+    ranges.push({ oldAt: oldCount ? Number(m[1]) - 1 : Number(m[1]), oldCount, newAt: newCount ? Number(m[3]) - 1 : Number(m[3]), newCount })
+  }
+  return ranges
+}
+
+const clipped = (line: Buffer | undefined): string => {
+  const text = (line?.toString('utf8') ?? '').trim().replace(/\s+/g, ' ')
+  return text.length > HINT ? `${text.slice(0, HINT - 3)}...` : text
+}
+
+const hintOfFile = (store: Store, oid: string): string => {
+  const bytes = blob(store, oid)
+  return bytes.includes(0) ? '' : clipped(linesOf(bytes)[0])
+}
+
+export function units(store: Store, start: string, finish: string): Unit[] {
+  const raw = nulList(git(store, ['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', start, finish]))
+  const entries: (Entry & { status: string })[] = []
+  for (let i = 0; i < raw.length; i += 2) {
+    const [fromMode, mode, fromOid, oid, status] = (raw[i] as string).slice(1).split(' ') as [string, string, string, string, string]
+    const had = status !== 'A'
+    const has = status !== 'D'
+    entries.push({ path: textOf(raw[i + 1] as string), status, fromMode: had ? fromMode : null, fromOid: had ? fromOid : null, mode: has ? mode : null, oid: has ? oid : null })
+  }
+
+  // The content that left one path and came to another.
+  const left = new Set(entries.filter((e) => e.status === 'D').map((e) => e.fromOid))
+  const moved = new Set(entries.filter((e) => e.status === 'A' && left.has(e.oid)).map((e) => e.oid))
+  const done = new Set<string>()
+
+  const out: Unit[] = []
+  const add = (u: Omit<Unit, 'id'>): void => void out.push({ id: out.length + 1, ...u })
+  const whole = (kind: Kind, files: Entry[], name: string, hint: string, from: string | null = null): void =>
+    add({ path: name, from, kind, line: 1, removed: 0, added: 0, hint, files, range: null })
+
+  for (const { status, ...e } of entries) {
+    const oid = status === 'D' ? e.fromOid : status === 'A' ? e.oid : null
+    if (oid && moved.has(oid)) {
+      if (done.has(oid)) continue
+      done.add(oid)
+      const all = entries.filter((o) => (o.status === 'D' && o.fromOid === oid) || (o.status === 'A' && o.oid === oid))
+      const came = all.find((o) => o.status === 'A') as Entry
+      const went = all.find((o) => o.status === 'D') as Entry
+      whole('moved', all.map(({ status: _, ...o }) => o), came.path, hintOfFile(store, oid), went.path)
+      continue
+    }
+    if (status === 'A') whole('added', [e], e.path, hintOfFile(store, e.oid as string))
+    else if (status === 'D') whole('deleted', [e], e.path, hintOfFile(store, e.fromOid as string))
+    else if (e.fromMode !== e.mode) whole('mode', [e], e.path, `${e.fromMode} to ${e.mode}`)
+    else {
+      const from = e.fromOid as string
+      const to = e.oid as string
+      const ranges = rangesOf(store, from, to)
+      if (!ranges) {
+        whole('binary', [e], e.path, '')
+        continue
+      }
+      const before = blob(store, from)
+      const after = blob(store, to)
+      checkRanges(e.path, before, after, ranges)
+      const oldLines = linesOf(before)
+      const newLines = linesOf(after)
+      for (const r of ranges) {
+        const first = r.newCount ? newLines[r.newAt] : oldLines[r.oldAt]
+        add({ path: e.path, from: null, kind: 'hunk', line: r.newCount ? r.newAt + 1 : Math.max(r.newAt, 1), removed: r.oldCount, added: r.newCount, hint: clipped(first), files: [e], range: r })
+      }
+    }
   }
   return out
 }
@@ -114,19 +164,27 @@ export type Built = { tree: string } | { cannot: string }
 /** The start with these units laid on it, as a tree; or why that cannot be. Nothing is forced. */
 export function build(store: Store, start: string, chosen: Unit[]): Built {
   return withScratch(store, (index): Built => {
-    const ask = { index }
     // update-index insists on a work tree though it reads nothing from it here: the empty scratch folder.
-    const bare = { index, workTree: path.dirname(index) }
+    const ask = { index, workTree: path.dirname(index) }
     git(store, ['read-tree', start], ask)
+    const put = (mode: string, oid: string, file: string): Buffer => git(store, ['update-index', '--add', '--cacheinfo', `${mode},${oid},${file}`], ask)
     try {
       // Removals first: a file may have to go before a folder of its name can come.
-      for (const u of chosen) if (u.kind === 'deleted') git(store, ['update-index', '--force-remove', '--', u.path], bare)
-      for (const u of chosen) if (!u.hunk && u.kind !== 'deleted') git(store, ['update-index', '--add', '--cacheinfo', `${u.mode},${u.oid},${u.path}`], bare)
-      const files = new Map<string, Unit[]>()
-      for (const u of chosen) if (u.hunk) files.set(u.raw, [...(files.get(u.raw) ?? []), u])
-      if (files.size) {
-        const patch = [...files.values()].map(patchOf).join('')
-        git(store, ['apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', '-'], { ...ask, input: Buffer.from(patch, 'latin1') })
+      const whole = chosen.filter((u) => !u.range).flatMap((u) => u.files)
+      for (const e of whole) if (e.oid === null) git(store, ['update-index', '--force-remove', '--', e.path], ask)
+      for (const e of whole) if (e.oid !== null) put(e.mode as string, e.oid, e.path)
+
+      const files = new Map<string, { entry: Entry; ranges: Range[] }>()
+      for (const u of chosen) {
+        if (!u.range) continue
+        const file = files.get(u.path) ?? { entry: u.files[0] as Entry, ranges: [] }
+        file.ranges.push(u.range)
+        files.set(u.path, file)
+      }
+      for (const { entry, ranges } of files.values()) {
+        ranges.sort((a, b) => a.oldAt - b.oldAt)
+        const bytes = splice(linesOf(blob(store, entry.fromOid as string)), linesOf(blob(store, entry.oid as string)), ranges)
+        put(entry.mode as string, gitLine(store, ['hash-object', '-w', '--stdin'], { input: bytes }), entry.path)
       }
       return { tree: gitLine(store, ['write-tree'], ask) }
     } catch (e) {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { oneSpelling } from '../src/capture.ts'
 import { now, pin, run, show } from '../src/compare.ts'
 import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, tmp, world, write } from './helpers.ts'
 
@@ -22,13 +23,15 @@ test('rule 1: pin, now, run and show leave every byte, the index, the refs and s
   assert.deepEqual(seen(), before, 'after pin')
 
   write(w.root, 'a.txt', 'one staged\ntwo saved later\n')
+  // A tracked file newer than the index knows: a git that refreshed the index would write it now.
+  fs.utimesSync(path.join(w.root, '.gitignore'), new Date(), new Date())
   write(w.root, 'b.txt', 'three unstaged and saved\n')
   const edited = seen()
   const n = now(w)
   assert.equal(n.units.length, 2)
   assert.deepEqual(seen(), edited, 'after now')
 
-  await run({ ...w, a: [1], b: [2], recipe: recipe("import fs from 'node:fs'\nfs.writeFileSync('a.txt', 'the check writes')\n") })
+  await run({ ...w, a: [1], b: [2], recipe: recipe(`import fs from 'node:fs'\nfs.writeFileSync('a.txt', 'the check writes')\n${PASS}`) })
   assert.deepEqual(seen(), edited, 'after run')
   show(w)
   assert.deepEqual(seen(), edited, 'after show')
@@ -72,19 +75,19 @@ test('rule 2: bytes come back as they were whatever the tree says about line end
   assert.deepEqual(bytesIn(r, 'both'), { 'crlf.txt': 'first\r\nsecond changed\r\nthird\r\n', 'bare.txt': 'a\r\nno last newline still' })
 })
 
-test('a tracked file that the ignore rules also name is captured, and the repository exclude file holds', async () => {
-  const w = world({ '.gitignore': '*.gen\n', 'x.txt': 'x\n', 'y.txt': 'y\n' })
+test('a tracked file that an ignore rule later matches is captured, and the repository exclude file holds', async () => {
+  const w = world({ 'x.txt': 'x\n', 'y.txt': 'y\n', 'kept.gen': 'committed\n' })
+  write(w.root, '.gitignore', '*.gen\n')
   write(w.root, 'kept.gen', 'tracked though ignored\n')
-  git(w.root, 'add', '-f', 'kept.gen')
-  git(w.root, 'commit', '-q', '-m', 'kept')
+  write(w.root, 'other.gen', 'ignored\n')
   write(w.root, '.git/info/exclude', 'private/\n')
   write(w.root, 'private/secret.txt', 'not for the store\n')
   pin(w)
   write(w.root, 'x.txt', 'x2\n')
   write(w.root, 'y.txt', 'y2\n')
   now(w)
-  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(bytesCheck(['kept.gen', 'private/secret.txt'])) })
-  assert.deepEqual(bytesIn(r, 'neither'), { 'kept.gen': 'tracked though ignored\n', 'private/secret.txt': null })
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(bytesCheck(['kept.gen', 'other.gen', 'private/secret.txt'])) })
+  assert.deepEqual(bytesIn(r, 'neither'), { 'kept.gen': 'tracked though ignored\n', 'other.gen': null, 'private/secret.txt': null })
 })
 
 test('a repository inside the worktree and a link are left out, and said', async () => {
@@ -104,29 +107,62 @@ test('a repository inside the worktree and a link are left out, and said', async
   assert.deepEqual(bytesIn(r, 'both'), { 'linked/theirs.txt': null, 'nested/inner.txt': null })
 })
 
-test('a file that becomes ignored after the pin leaves the capture, and a recipe leaves out what it names', () => {
+test('a file that becomes ignored after the pin leaves the capture; a recipe leaves out untracked files it names', () => {
   const w = world({ 'a.txt': 'one\n', 'logs/tracked.log': 'l\n' })
   write(w.root, 'loose.txt', 'x\n')
   const r = recipe(PASS, { capture: { exclude: ['logs/'] } })
   pin({ ...w, recipe: r })
   write(w.root, 'logs/tracked.log', 'changed\n')
   write(w.root, 'logs/new.log', 'new\n')
-  assert.deepEqual(now(w).units, [])
+  assert.deepEqual(
+    now(w).units.map((u) => u.path),
+    ['logs/tracked.log'],
+  )
   write(w.root, '.gitignore', 'loose.txt\n')
   assert.deepEqual(
     now(w).units.map((u) => [u.path, u.kind]),
     [
       ['.gitignore', 'added'],
+      ['logs/tracked.log', 'hunk'],
       ['loose.txt', 'deleted'],
     ],
   )
 })
 
-test('a tree with filter attributes is refused', () => {
-  const w = world({ 'a.txt': 'one\n' })
-  write(w.root, '.gitattributes', '*.bin filter=lfs\n')
-  write(w.root, 'big.bin', 'pointer\n')
-  assert.throws(() => pin(w), /filter attribute.*big\.bin/)
+test('rule 2: with "*.txt text eol=lf" in the tree a CRLF file comes back CRLF, and CRLF and LF are two trees', async () => {
+  const w = world({ '.gitattributes': '*.txt text eol=lf\n*.bin filter=lfs\n', 'other.md': 'x\n' })
+  write(w.root, 'a.txt', 'a\r\n')
+  write(w.root, 'big.bin', 'not a pointer\r\n')
+  pin(w)
+  const crlf = now(w).finish.tree
+  write(w.root, 'a.txt', 'a\n')
+  const lf = now(w)
+  assert.notEqual(lf.finish.tree, crlf)
+  write(w.root, 'other.md', 'y\n')
+  now(w)
+  // a.txt, then other.md.
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(bytesCheck(['a.txt', 'big.bin'])) })
+  assert.deepEqual(bytesIn(r, 'neither'), { 'a.txt': 'a\r\n', 'big.bin': 'not a pointer\r\n' })
+})
+
+test('a tracked file renamed only in letter case, or its folder, is captured under the name on disk', () => {
+  const w = world({ 'Foo.gen': 'f\n', 'Dir/inner.txt': 'i\n' })
+  write(w.root, '.gitignore', '*.gen\n')
+  pin(w)
+  fs.renameSync(path.join(w.root, 'Foo.gen'), path.join(w.root, 'foo.gen'))
+  fs.renameSync(path.join(w.root, 'Dir'), path.join(w.root, 'dir'))
+  assert.deepEqual(
+    now(w).units.map((u) => [u.kind, u.from, u.path]),
+    [
+      ['moved', 'Dir/inner.txt', 'dir/inner.txt'],
+      ['moved', 'Foo.gen', 'foo.gen'],
+    ],
+  )
+})
+
+test('two paths that differ only by letter case are refused, both named', () => {
+  assert.throws(() => oneSpelling(['a/Foo.ts', 'b.ts', 'a/foo.ts']), /a\/Foo\.ts.*a\/foo\.ts/)
+  oneSpelling(['a/Foo.ts', 'b/foo.ts'])
 })
 
 test('a data folder inside the worktree is refused and the knob named, and so is a folder that is no worktree', () => {
@@ -191,11 +227,8 @@ test('a file renamed only in letter case is in the capture once, under the name 
   pin(w)
   fs.renameSync(path.join(w.root, 'Name.txt'), path.join(w.root, 'name.txt'))
   assert.deepEqual(
-    now(w).units.map((u) => [u.path, u.kind]),
-    [
-      ['Name.txt', 'deleted'],
-      ['name.txt', 'added'],
-    ],
+    now(w).units.map((u) => [u.kind, u.from, u.path]),
+    [['moved', 'Name.txt', 'name.txt']],
   )
 })
 

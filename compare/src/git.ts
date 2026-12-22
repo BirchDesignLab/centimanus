@@ -1,5 +1,6 @@
 // Every git command compare runs. Each one names the private store as its git folder, so the
-// compared repository's `.git` is never the one a command works on. No shell, a timeout, and a
+// compared repository's `.git` is never the one a command works on, but for one that only lists
+// what that repository tracks (`trackedPaths`). No shell, a timeout, and a
 // working folder of the store's own: on Windows a bare program name is looked for in the working
 // folder first, so git is never started from inside the compared worktree.
 
@@ -18,29 +19,41 @@ export class Refused extends Error {}
 export type Store = { dir: string; git: string }
 export type GitAsk = { workTree?: string; index?: string; input?: Buffer | string }
 
-/** Runs git on the store and gives its standard output as bytes. */
-export function git(store: Store, args: string[], ask: GitAsk = {}): Buffer {
+function environment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   for (const [name, value] of Object.entries(process.env)) if (!name.toUpperCase().startsWith('GIT_') || KEPT.has(name.toUpperCase())) env[name] = value
+  return env
+}
+
+function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, input: Buffer | string = ''): Buffer {
+  try {
+    return execFileSync('git', args, { cwd, env, input, timeout: TIMEOUT_MS, maxBuffer: MAX_BYTES, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  } catch (e) {
+    const said = (e as { stderr?: Buffer }).stderr?.toString('utf8').trim()
+    throw new Error(`git ${args.find((a) => /^[a-z]/.test(a) && !a.includes('=') && !a.includes(path.sep))} failed: ${said || (e as Error).message}`)
+  }
+}
+
+/** Runs git on the store and gives its standard output as bytes. */
+export function git(store: Store, args: string[], ask: GitAsk = {}): Buffer {
+  const env = environment()
   env.GIT_DIR = store.git
   if (ask.workTree) env.GIT_WORK_TREE = ask.workTree
   if (ask.index) env.GIT_INDEX_FILE = ask.index
   env.GIT_AUTHOR_NAME = env.GIT_COMMITTER_NAME = 'compare'
   env.GIT_AUTHOR_EMAIL = env.GIT_COMMITTER_EMAIL = 'compare@localhost'
-  try {
-    return execFileSync('git', args, {
-      cwd: store.dir,
-      env,
-      input: ask.input ?? '',
-      timeout: TIMEOUT_MS,
-      maxBuffer: MAX_BYTES,
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-  } catch (e) {
-    const said = (e as { stderr?: Buffer }).stderr?.toString('utf8').trim()
-    throw new Error(`git ${args[0]} failed: ${said || (e as Error).message}`)
-  }
+  return start(store.dir, args, env, ask.input)
+}
+
+/**
+ * The paths the compared repository tracks: the one command that reads that repository. It only
+ * reads: no optional lock, so its index is never refreshed, and no file system monitor is started.
+ */
+export function trackedPaths(store: Store, root: string): string[] {
+  const env = environment()
+  env.GIT_OPTIONAL_LOCKS = '0'
+  const out = start(store.dir, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '-z'], env)
+  return out.toString('latin1').split('\0').filter(Boolean)
 }
 
 export const gitLine = (store: Store, args: string[], ask: GitAsk = {}): string => git(store, args, ask).toString('utf8').trim()
@@ -86,7 +99,7 @@ export function openStore(dir: string): Store {
   )
   fs.mkdirSync(path.join(store.git, 'info'), { recursive: true })
   // Outranks the tree's own .gitattributes: the bytes on disk go in and come out as they are.
-  fs.writeFileSync(path.join(store.git, 'info', 'attributes'), '* -text -ident -working-tree-encoding\n')
+  fs.writeFileSync(path.join(store.git, 'info', 'attributes'), '* -text -filter -ident -working-tree-encoding\n')
   fs.writeFileSync(ready, '')
   return store
 }

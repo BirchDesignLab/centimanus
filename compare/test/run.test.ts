@@ -6,7 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { now, pin, run, show } from '../src/compare.ts'
 import type { Outcome, RunAsk } from '../src/compare.ts'
-import { PASS, picture, read, recipe, tmp, world, write } from './helpers.ts'
+import { PASS, picture, read, recipe, says, tmp, world, write } from './helpers.ts'
 
 function two(): { root: string; data: string } {
   const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
@@ -23,8 +23,8 @@ const outcomes = async (w: { root: string; data: string }, file: string, over: P
 // Fails only with both changes, as the experiment does.
 const NEEDS_BOTH = `import fs from 'node:fs'
 const both = fs.readFileSync('a.txt', 'utf8') === 'A\\n' && fs.readFileSync('b.txt', 'utf8') === 'B\\n'
-process.stdout.write(JSON.stringify({ summary: both ? 'both are there' : 'not both' }))
-process.exit(both ? 1 : 0)
+process.stdout.write('a line before the verdict\\n' + JSON.stringify({ verdict: both ? 'fail' : 'pass', summary: both ? 'both are there' : 'not both' }))
+process.exitCode = both ? 1 : 0
 `
 
 test('rule 8: pass and fail are told apart, with what the trace says in the table', async () => {
@@ -57,6 +57,31 @@ test('rule 8: a check that does not end is "timed out", one that breaks is "cras
   assert.deepEqual(await outcomes(w, recipe(PASS, { check: ['no-such-program-anywhere'] })), four('crashed'))
 })
 
+// Node exits 1 on an error nobody caught, so an exit code alone is no verdict.
+test('rule 8: a verdict is said: exit and last line must agree, else it is "crashed" and says what was missing', async () => {
+  const w = two()
+  const line = (verdict: string, exit: number): string => `process.stdout.write('{"verdict":"${verdict}"}\\n')\nprocess.exitCode = ${exit}\n`
+  const cases: [string, Outcome, RegExp | null][] = [
+    [line('pass', 0), 'pass', null],
+    [line('fail', 1), 'fail', null],
+    ['process.exitCode = 0\n', 'crashed', /exit 0 and no verdict line/],
+    ["throw new Error('broken')\n", 'crashed', /exit 1 and no verdict line/],
+    [line('pass', 1), 'crashed', /exit 1 with the verdict "pass"/],
+    [line('fail', 0), 'crashed', /exit 0 with the verdict "fail"/],
+    [line('fail', 3), 'crashed', /exit 3 with the verdict "fail"/],
+    [line('maybe', 0), 'crashed', /exit 0 and no verdict line/],
+    [`${line('pass', 0)}process.stdout.write('afterwards\\n')\n`, 'crashed', /exit 0 and no verdict line/],
+  ]
+  for (const [script, outcome, note] of cases) {
+    const cell = (await run({ ...w, a: [1], b: [2], recipe: recipe(script) })).cells[0]
+    assert.equal(cell?.outcome, outcome, script)
+    if (note) assert.match(cell?.note ?? '', note, script)
+  }
+  // A check that crashed is not quoted: the row says why it crashed.
+  const [cell] = (await run({ ...w, a: [1], b: [2], recipe: recipe(`process.stdout.write('{"verdict":"pass","summary":"all good"}')\nprocess.exitCode = 1\n`) })).cells
+  assert.deepEqual([cell?.outcome, cell?.summary], ['crashed', null])
+})
+
 test('rule 8: under --twice two different outcomes are "differs between runs", and the same one stays itself', async () => {
   const w = two()
   const seen = path.join(tmp('compare-seen'), 'seen')
@@ -64,12 +89,14 @@ test('rule 8: under --twice two different outcomes are "differs between runs", a
 const file = process.env.SEEN
 const n = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : 0
 fs.writeFileSync(file, String(n + 1))
-process.exit(n % 2)
+const odd = n % 2
+process.stdout.write(JSON.stringify({ verdict: odd ? 'fail' : 'pass' }))
+process.exitCode = odd
 `
   const env = { ...process.env, SEEN: seen }
   const differs: Outcome = 'differs between runs'
   assert.deepEqual(await outcomes(w, recipe(flips, { env: ['SEEN'] }), { env, twice: true }), [differs, differs, differs, differs])
-  assert.deepEqual(await outcomes(w, recipe('process.exit(1)\n'), { twice: true }), ['fail', 'fail', 'fail', 'fail'])
+  assert.deepEqual(await outcomes(w, recipe(says('fail')), { twice: true }), ['fail', 'fail', 'fail', 'fail'])
 })
 
 test('a check that ended in time is not "timed out" because something it started still holds its output', async () => {
@@ -77,13 +104,13 @@ test('a check that ended in time is not "timed out" because something it started
   const leaves = `import { spawn } from 'node:child_process'
 import os from 'node:os'
 spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { cwd: os.tmpdir(), detached: true, stdio: ['ignore', 'inherit', 'ignore'] }).unref()
-`
+${PASS}`
   assert.deepEqual(await outcomes(w, recipe(leaves, { timeoutMs: 1200 })), four('pass'))
 })
 
 test('a check is given only the environment the recipe names', async () => {
   const w = two()
-  const script = 'process.exit(process.env.GIVEN === "yes" && process.env.HELD === undefined ? 0 : 1)\n'
+  const script = `if (process.env.GIVEN === 'yes' && process.env.HELD === undefined) process.stdout.write('{"verdict":"pass"}')\nelse process.exitCode = 9\n`
   const env = { ...process.env, GIVEN: 'yes', HELD: 'secret' }
   assert.deepEqual(await outcomes(w, recipe(script, { env: ['GIVEN'] }), { env }), ['pass', 'pass', 'pass', 'pass'])
 })
@@ -91,10 +118,10 @@ test('a check is given only the environment the recipe names', async () => {
 test('rule 9: a cell runs in a fresh folder outside the checkout, and what a check writes there stays out of the worktree', async () => {
   const w = two()
   const script = `import fs from 'node:fs'
-process.stdout.write(JSON.stringify({ cwd: process.cwd(), here: fs.readdirSync('.').sort() }))
+const here = fs.readdirSync('.').sort()
 fs.writeFileSync('a.txt', 'written by the check\\n')
 fs.writeFileSync('left.txt', 'x')
-`
+${says('pass', '{ cwd: process.cwd(), here }')}`
   const before = picture(w.root)
   const r = await run({ ...w, a: [1], b: [2], recipe: recipe(script), twice: true })
   assert.deepEqual(picture(w.root), before)
@@ -109,6 +136,31 @@ fs.writeFileSync('left.txt', 'x')
     assert.equal(fs.existsSync(trace.cwd), false, 'removed after the run')
   }
   assert.equal(folders.size, 4)
+})
+
+test('every attempt has a fresh folder of its own, so the first leaves nothing for the second', async () => {
+  const w = two()
+  const log = path.join(tmp('compare-seen'), 'cwds')
+  const script = `import fs from 'node:fs'
+fs.appendFileSync(process.env.LOG, process.cwd() + '\\n')
+const before = fs.existsSync('sentinel')
+fs.writeFileSync('sentinel', 'x')
+const verdict = before ? 'fail' : 'pass'
+process.stdout.write(JSON.stringify({ verdict }))
+process.exitCode = before ? 1 : 0
+`
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(script, { env: ['LOG'] }), env: { ...process.env, LOG: log }, twice: true })
+  assert.deepEqual(
+    r.cells.map((c) => c.outcome),
+    ['pass', 'pass', 'pass', 'pass'],
+  )
+  const [key] = fs.readdirSync(path.join(w.data, 'compare'))
+  const cells = path.join(w.data, 'compare', key as string, 'cells', r.id)
+  assert.deepEqual(
+    fs.readFileSync(log, 'utf8').trim().split('\n'),
+    ['neither-1', 'neither-2', 'A-1', 'A-2', 'B-1', 'B-2', 'both-1', 'both-2'].map((n) => path.join(cells, n)),
+  )
+  assert.equal(fs.existsSync(cells), false)
 })
 
 test('rule 10: a save that lands while cells run survives, the table names its own finish, and show says it moved', async () => {

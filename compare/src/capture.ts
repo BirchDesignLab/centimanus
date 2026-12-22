@@ -1,14 +1,14 @@
 // A capture: the worktree's working bytes as a tree in the private store. The worktree and its
-// repository are only read. The list of files is worked out here, so that what the store happens
-// to remember never decides what is in: every file the worktree's own ignore rules let through,
-// and every file its repository tracks.
+// repository are only read. It holds everything the repository tracks that is on disk, and
+// everything untracked that the ignore rules let through. The list is worked out here, so what the
+// store happens to remember never decides what is in.
 //
 // Paths are handled as git gives them, byte for byte (a latin1 string holds each byte as one
 // character), and turned into text only to be shown or to be asked of the file system.
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { git, gitLine, Refused, withScratch } from './git.ts'
+import { git, gitLine, Refused, trackedPaths, withScratch } from './git.ts'
 import type { Store } from './git.ts'
 import { gitFolders } from './where.ts'
 
@@ -21,33 +21,14 @@ const TRIES = 3
 const HEAD = 'refs/captures/head'
 
 export const textOf = (raw: string): string => Buffer.from(raw, 'latin1').toString('utf8')
-const bytes = (s: string): Buffer => Buffer.from(s, 'latin1')
+const rawOf = (text: string): string => Buffer.from(text, 'utf8').toString('latin1')
 export const nulList = (out: Buffer): string[] => out.toString('latin1').split('\0').filter(Boolean)
-const nul = (items: string[]): Buffer => bytes(items.map((i) => `${i}\0`).join(''))
-
-// The files the compared repository tracks, from a copy of its index: paths only, never its objects.
-function tracked(store: Store, root: string, scratch: string, exclude: string[], left: Map<string, string>): string[] {
-  const folders = gitFolders(root)
-  if (!folders) return []
-  const real = path.join(folders.own, 'index')
-  if (!fs.existsSync(real)) return []
-  fs.writeFileSync(scratch, fs.readFileSync(real))
-  const found = new Set<string>()
-  for (const entry of nulList(git(store, ['ls-files', '-z', '-s'], { workTree: root, index: scratch }))) {
-    const tab = entry.indexOf('\t')
-    const name = entry.slice(tab + 1)
-    if (entry.startsWith('160000 ')) left.set(textOf(name), 'a repository of its own')
-    else if (entry.startsWith('120000 ')) left.set(textOf(name), 'a link')
-    else found.add(name)
-  }
-  if (exclude.length) {
-    const args = ['ls-files', '-z', '-c', '-i', ...exclude.map((p) => `--exclude=${p}`)]
-    for (const name of nulList(git(store, args, { workTree: root, index: scratch }))) found.delete(name)
-  }
-  return [...found]
-}
+const nul = (items: string[]): Buffer => Buffer.from(items.map((i) => `${i}\0`).join(''), 'latin1')
 
 type At = 'file' | 'folder' | 'link' | 'gone'
+
+// What one capture has read of the folders, so each is read once.
+type Seen = { kinds: Map<string, At>; names: Map<string, string[]> }
 
 function lookAt(file: string): At {
   try {
@@ -58,53 +39,84 @@ function lookAt(file: string): At {
   }
 }
 
-// Whether a path is a plain file reached through plain folders. A link or a junction on the way
-// is named in `left`.
-function plain(root: string, name: string, seen: Map<string, At>, left: Map<string, string>): boolean {
-  let shown = ''
-  let at: At = 'gone'
-  for (const part of textOf(name).split('/')) {
-    shown = shown ? `${shown}/${part}` : part
-    at = seen.get(shown) ?? lookAt(path.join(root, shown))
-    seen.set(shown, at)
-    if (at === 'link') left.set(shown, 'a link')
-    if (at === 'link' || at === 'gone') return false
+// A name as the folder spells it. The repository may still hold an older spelling where the file
+// system takes no notice of letter case.
+function spelled(folder: string, name: string, seen: Seen): string {
+  let names = seen.names.get(folder)
+  if (!names) {
+    try {
+      names = fs.readdirSync(folder)
+    } catch {
+      names = []
+    }
+    seen.names.set(folder, names)
   }
-  return at === 'file'
+  if (names.includes(name)) return name
+  const lower = name.toLowerCase()
+  return names.find((n) => n.toLowerCase() === lower) ?? name
 }
 
-// Where the file system takes no notice of letter case, two spellings are one file.
-const spelled = (name: string): string => (process.platform === 'linux' ? name : textOf(name).toLowerCase())
+// The path as the folders spell it, when it is a plain file reached through plain folders; else
+// null. A link or a junction on the way is named in `left`.
+function plain(root: string, raw: string, seen: Seen, left: Map<string, string>): string | null {
+  const parts = textOf(raw).split('/')
+  let shown = ''
+  let at: At = 'gone'
+  let respelled = false
+  for (const part of parts) {
+    const parent = shown ? path.join(root, shown) : root
+    let name = part
+    const asked = shown ? `${shown}/${part}` : part
+    at = seen.kinds.get(asked) ?? lookAt(path.join(root, asked))
+    seen.kinds.set(asked, at)
+    if (at === 'gone') return null
+    name = spelled(parent, part, seen)
+    respelled ||= name !== part
+    shown = shown ? `${shown}/${name}` : name
+    if (at === 'link') {
+      left.set(shown, 'a link')
+      return null
+    }
+  }
+  if (at !== 'file') return null
+  // Unchanged names keep git's own bytes.
+  return respelled ? rawOf(shown) : raw
+}
+
+/** Refuses a list holding two paths that differ only by letter case: no cell on Windows can hold both. */
+export function oneSpelling(files: string[]): void {
+  const seen = new Map<string, string>()
+  for (const file of files) {
+    const lower = textOf(file).toLowerCase()
+    const other = seen.get(lower)
+    if (other !== undefined && other !== file) throw new Refused(`two paths differ only by letter case: ${textOf(other)} and ${textOf(file)}`)
+    seen.set(lower, file)
+  }
+}
 
 // Everything that goes into the next tree, and what is left out.
 function listing(store: Store, root: string, exclude: string[]): { files: string[]; left: Left[] } {
   const left = new Map<string, string>()
-  const names = withScratch(store, (scratch) => {
-    const all = new Map<string, string>()
+  const untracked = withScratch(store, (empty) => {
     // Against an empty index every file the ignore rules let through is "others".
     const args = ['ls-files', '-z', '-o', '--exclude-standard', ...exclude.map((p) => `--exclude=${p}`)]
-    for (const name of nulList(git(store, args, { workTree: root, index: scratch }))) {
-      if (name.endsWith('/')) left.set(textOf(name.slice(0, -1)), 'a repository of its own')
-      else all.set(spelled(name), name)
-    }
-    // A tracked file the list above passed over is one the ignore rules name. The name on disk wins.
-    for (const name of tracked(store, root, scratch, exclude, left)) if (!all.has(spelled(name))) all.set(spelled(name), name)
-    return [...all.values()]
+    return nulList(git(store, args, { workTree: root, index: empty }))
   })
-  const seen = new Map<string, At>()
-  const files = names.filter((name) => plain(root, name, seen, left))
-  return { files, left: [...left].map(([p, why]) => ({ path: p, why })).sort((a, b) => a.path.localeCompare(b.path)) }
-}
-
-function refuseFilters(store: Store, root: string, files: string[]): void {
-  if (!files.length) return
-  const said = nulList(git(store, ['check-attr', '-z', '--stdin', 'filter'], { workTree: root, input: nul(files) }))
-  for (let i = 0; i + 2 < said.length; i += 3) {
-    const value = said[i + 2] as string
-    if (value !== 'unspecified' && value !== 'unset') {
-      throw new Refused(`this tree has a filter attribute (filter=${value}) on ${textOf(said[i] as string)}: compare cannot take a tree whose bytes a filter changes`)
-    }
+  const names: string[] = []
+  for (const name of untracked) {
+    if (name.endsWith('/')) left.set(textOf(name.slice(0, -1)), 'a repository of its own')
+    else names.push(name)
   }
+  // Tracked files are in whatever the ignore rules say, the recipe's included.
+  if (gitFolders(root)) names.push(...trackedPaths(store, root))
+  const seen: Seen = { kinds: new Map(), names: new Map() }
+  const files = new Set<string>()
+  for (const name of names) {
+    const file = plain(root, name, seen, left)
+    if (file !== null) files.add(file)
+  }
+  oneSpelling([...files])
+  return { files: [...files], left: [...left].map(([p, why]) => ({ path: p, why })).sort((a, b) => a.path.localeCompare(b.path)) }
 }
 
 // The repository's own exclude file is part of its ignore rules, and the store cannot see it.
@@ -136,7 +148,6 @@ function seed(kept: string, index: string): void {
 export function scan(store: Store, root: string, exclude: string[]): Scan {
   followExcludes(store, root)
   const { files, left } = listing(store, root, exclude)
-  refuseFilters(store, root, files)
   const kept = path.join(store.git, 'capture.index')
   return withScratch(store, (index) => {
     seed(kept, index)
@@ -144,7 +155,11 @@ export function scan(store: Store, root: string, exclude: string[]): Scan {
     const wanted = new Set(files)
     const gone = nulList(git(store, ['ls-files', '-z'], ask)).filter((name) => !wanted.has(name))
     if (gone.length) git(store, ['update-index', '--force-remove', '-z', '--stdin'], { ...ask, input: nul(gone) })
+    // Plumbing, so the ignore rules are not asked again and each name is taken as it is given.
     if (files.length) git(store, ['update-index', '--add', '--remove', '-z', '--stdin'], { ...ask, input: nul(files) })
+    const held = nulList(git(store, ['ls-files', '-z'], ask))
+    const stale = held.filter((name) => !wanted.has(name))
+    if (stale.length) throw new Refused(`the store spells ${textOf(stale[0] as string)} other than the folder does, so nothing was captured`)
     const tree = gitLine(store, ['write-tree'], ask)
     try {
       fs.renameSync(index, kept)

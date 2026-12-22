@@ -66,7 +66,7 @@ function unitLines(found: Held[]): string {
   const wide = Math.max(...found.map((u) => place(u).length))
   return found
     .map((u) => {
-      const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind
+      const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind === 'moved' ? `moved from ${u.from}` : u.kind
       return `${String(u.id).padStart(3)}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${u.hint}`.trimEnd() + '\n'
     })
     .join('')

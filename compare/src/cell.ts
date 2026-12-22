@@ -1,6 +1,8 @@
 // Running one cell: its tree checked out into a fresh folder of its own, then the recipe's build
 // and check, each a new process with that folder to work in, a timeout, and only the environment
-// the recipe names. Only exit 1 from the check is a failed check.
+// the recipe names. A check says its verdict: its last line of standard output is a JSON object
+// with "verdict": "pass" or "fail", and the exit code agrees (0 or 1). Anything else is "crashed",
+// since Node exits 1 on an error nobody caught.
 
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -12,13 +14,13 @@ import type { Env } from './where.ts'
 
 export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available'
 
-export type Ran = { outcome: Outcome; note: string | null; stdout: string; stderr: string; buildMs: number; checkMs: number }
+export type Ran = { outcome: Outcome; note: string | null; said: Record<string, unknown> | null; stdout: string; stderr: string }
 
 const MAX_OUTPUT = 4 * 1024 * 1024
 // How long the pipes may stay open after the process ended: a program it left behind can hold them.
 const PIPE_GRACE_MS = 2000
 
-type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string; ms: number }
+type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string }
 
 function killTree(pid: number): void {
   try {
@@ -31,11 +33,9 @@ function killTree(pid: number): void {
 
 function command(argv: string[], cwd: string, env: Env, timeoutMs: number): Promise<Exit> {
   return new Promise((resolve) => {
-    const started = Date.now()
     const [program, ...args] = argv as [string, ...string[]]
     const out: Buffer[] = []
     const err: Buffer[] = []
-    let size = 0
     let timedOut = false
     let done = false
     let grace: NodeJS.Timeout | undefined
@@ -45,11 +45,16 @@ function command(argv: string[], cwd: string, env: Env, timeoutMs: number): Prom
       done = true
       clearTimeout(timer)
       clearTimeout(grace)
-      resolve({ code, timedOut, error, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), ms: Date.now() - started })
+      resolve({ code, timedOut, error, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') })
     }
-    const take = (into: Buffer[]) => (d: Buffer) => {
-      if (size < MAX_OUTPUT) into.push(d)
-      size += d.length
+    // The end is what is kept: the verdict is the last line.
+    const take = (into: Buffer[]) => {
+      let size = 0
+      return (d: Buffer): void => {
+        into.push(d)
+        size += d.length
+        while (into.length > 1 && size > MAX_OUTPUT) size -= (into.shift() as Buffer).length
+      }
     }
     // "node" is the node compare runs on, whatever PATH the cell is left with.
     const file = program === 'node' ? process.execPath : program
@@ -81,41 +86,55 @@ function command(argv: string[], cwd: string, env: Env, timeoutMs: number): Prom
   })
 }
 
-/** Writes a tree's files into a new folder under `cells`. */
-export function checkout(store: Store, tree: string, cells: string): string {
-  fs.mkdirSync(cells, { recursive: true })
-  const folder = fs.mkdtempSync(path.join(cells, `${tree.slice(0, 12)}-`))
+/** Writes a tree's files into a folder that does not exist yet. */
+export function checkout(store: Store, tree: string, folder: string): void {
+  fs.mkdirSync(path.dirname(folder), { recursive: true })
+  fs.mkdirSync(folder)
   withScratch(store, (index) => {
     const ask = { index, workTree: folder }
     git(store, ['read-tree', tree], ask)
     git(store, ['checkout-index', '-a', '-f', `--prefix=${folder.split(path.sep).join('/')}/`], ask)
   })
-  return folder
 }
 
 const lastLine = (s: string): string | null => s.trim().split('\n').at(-1)?.slice(0, 200) || null
 
-export async function runCell(store: Store, tree: string, cells: string, recipe: Recipe, env: Env): Promise<Ran> {
-  const folder = checkout(store, tree, cells)
+// The object on the last line, when it gives a verdict.
+function saidBy(stdout: string): (Record<string, unknown> & { verdict: 'pass' | 'fail' }) | null {
+  try {
+    const value = JSON.parse(stdout.trimEnd().split('\n').at(-1) ?? '') as Record<string, unknown> | null
+    return value && (value.verdict === 'pass' || value.verdict === 'fail') ? (value as Record<string, unknown> & { verdict: 'pass' | 'fail' }) : null
+  } catch {
+    return null
+  }
+}
+
+function judged(checked: Exit): Ran {
+  const said = saidBy(checked.stdout)
+  const ran = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, said, stdout: checked.stdout, stderr: checked.stderr })
+  if (checked.timedOut) return ran('timed out', 'the check')
+  if (checked.code === 0 && said?.verdict === 'pass') return ran('pass', null)
+  if (checked.code === 1 && said?.verdict === 'fail') return ran('fail', null)
+  if (checked.code === null) return ran('crashed', checked.error ?? 'the check was ended')
+  const error = lastLine(checked.stderr)
+  return ran('crashed', `exit ${checked.code}${said ? ` with the verdict "${said.verdict}"` : ' and no verdict line'}${error ? `: ${error}` : ''}`)
+}
+
+export async function runCell(store: Store, tree: string, folder: string, recipe: Recipe, env: Env): Promise<Ran> {
+  checkout(store, tree, folder)
   const given: Env = {}
   for (const name of recipe.env) if (env[name] !== undefined) given[name] = env[name]
   // git run by a check stops here, and does not find a repository above the cells.
-  given.GIT_CEILING_DIRECTORIES = cells
+  given.GIT_CEILING_DIRECTORIES = path.dirname(folder)
   try {
-    let buildMs = 0
-    const ran = (outcome: Outcome, e: Exit, note: string | null, checkMs: number): Ran => ({ outcome, note, stdout: e.stdout, stderr: e.stderr, buildMs, checkMs })
     if (recipe.build) {
       const built = await command(recipe.build, folder, given, recipe.timeoutMs)
-      buildMs = built.ms
-      if (built.timedOut) return ran('timed out', built, 'the build', 0)
-      if (built.error && built.code === null) return ran('crashed', built, `the build: ${built.error}`, 0)
-      if (built.code !== 0) return ran('does not build', built, lastLine(built.stderr), 0)
+      const ran = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, said: null, stdout: built.stdout, stderr: built.stderr })
+      if (built.timedOut) return ran('timed out', 'the build')
+      if (built.code === null) return ran('crashed', `the build: ${built.error}`)
+      if (built.code !== 0) return ran('does not build', lastLine(built.stderr))
     }
-    const checked = await command(recipe.check, folder, given, recipe.timeoutMs)
-    if (checked.timedOut) return ran('timed out', checked, 'the check', checked.ms)
-    if (checked.code === 0) return ran('pass', checked, null, checked.ms)
-    if (checked.code === 1) return ran('fail', checked, null, checked.ms)
-    return ran('crashed', checked, checked.error ?? `exit ${checked.code}${lastLine(checked.stderr) ? `: ${lastLine(checked.stderr)}` : ''}`, checked.ms)
+    return judged(await command(recipe.check, folder, given, recipe.timeoutMs))
   } finally {
     try {
       fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })

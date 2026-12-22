@@ -39,32 +39,32 @@ A JSON file in the repository being compared. Only you start a run.
 
 Only `check` is needed. `capture.exclude` adds ignore patterns to the worktree's own; pin with the same recipe (`pin --recipe`) when it has any. A command is a program and its arguments, started with no shell in the cell's folder. `node` means the Node compare runs on. `env` names the variables a cell is given; it gets no others, except those Windows adds to every process and `GIT_CEILING_DIRECTORIES`.
 
-A check exits 0 for pass and 1 for fail. Any other exit is not a failure of the code. Node exits 1 on an uncaught error, so a check must catch what it cannot decide and exit with something else, as [the one here](recipes/inbox-permission.check.mjs) does. Standard output may carry one JSON object, the trace: it is kept, and its `summary` is shown in the table.
+A check says its verdict. The last line of its standard output is one JSON object with `"verdict": "pass"` or `"verdict": "fail"`, and the exit code agrees: 0 for pass, 1 for fail. An exit code alone is not a verdict, since Node exits 1 on an error nobody caught. Set `process.exitCode` and let the process end. That object is the trace: it is kept, and its `summary` is shown in the table. [The check here](recipes/inbox-permission.check.mjs) also holds two anchors beside its comparison, so two readings that are equally wrong do not pass.
 
 ## Outcomes
 
 | outcome | means |
 | --- | --- |
-| pass | the check exited 0 |
-| fail | the check exited 1: the only failed check |
+| pass | the check exited 0 and said pass |
+| fail | the check exited 1 and said fail: the only failed check |
 | does not build | the recipe's build exited with anything but 0 |
 | timed out | the build or the check outlasted `timeoutMs` |
-| crashed | the check exited with another number or was ended, or a command could not start |
-| differs between runs | under `--twice`, two runs of one cell came to different outcomes |
+| crashed | the check gave no verdict, its exit code and verdict disagree, it exited with another number or was ended, or a command could not start |
+| differs between runs | under `--twice`, the two attempts at one cell came to different outcomes |
 | cannot be built | these units cannot be laid on the start without the others; not run |
 | not available | a manifest or lockfile changed in this cell, and no cell has other installed packages; not run |
 
 ## What it does
 
-- **Store.** A private bare git repository per worktree, under `<data>/compare/<key>/`, where `<data>` is `CENTIMANUS_DATA`, else `data/` in the main checkout. Every git command names the store as its git folder. A data folder inside the compared worktree is refused.
-- **Capture.** Every file the worktree's ignore rules let through, and every file it tracks, as the bytes on disk. Line endings are not converted, whatever `.gitattributes` says. A repository inside the worktree and a link are left out, and said. A tree with filter attributes (LFS) is refused. The worktree is looked at twice and the two must match; after three tries it is "files still changing" and nothing is kept.
-- **Units.** One per zero-context hunk. An added, deleted, binary or empty file, or a mode change, is one unit whole.
-- **A cell.** The chosen units laid on the start in a scratch index, giving a tree. It is checked out into a fresh folder outside the worktree, built and checked, and the folder removed. Output and traces stay under `runs/`.
-- **All units give the finish.** If they do not, the run stops and no version is trusted.
+- **Store.** A private bare git repository per worktree, under `<data>/compare/<key>/`, where `<data>` is `CENTIMANUS_DATA`, else `data/` in the main checkout. Every git command names the store as its git folder but one: `git ls-files` in the worktree, to learn what it tracks, which only reads. A data folder inside the compared worktree is refused.
+- **Capture.** Everything the worktree's repository tracks that is on disk, even when an ignore rule now names it, and everything untracked that the ignore rules let through. The bytes are the bytes on disk: nothing in any `.gitattributes` converts them, and no filter runs. Paths are spelled as the folders spell them; two that differ only by letter case are refused. A repository inside the worktree and a link are left out, and said. The worktree is looked at twice and the two must match; after three tries it is "files still changing" and nothing is kept.
+- **Units.** One per zero-context hunk. An added, deleted or binary file is one unit whole, and so is a file whose mode changed, mode and content. A file deleted and a file added with the same content are one unit, "moved".
+- **A cell.** A changed file is the start's lines with each chosen unit's lines replaced by the finish's. The files are placed in a scratch index, giving a tree. It is checked out into a new folder for each attempt, `cells/<run id>/<cell>-<attempt>/`, built and checked, and the folder removed. Output and traces stay under `runs/`.
+- **All units give the finish.** For each file, every unit of it gives the finish's bytes and none of them the start's, or the run stops. So does a run whose units all together do not give the finish tree.
 
 ## Proofs
 
-The tests are in `compare/test/`, one or more for each rule: nothing in the worktree or its repository changes, byte for byte; a capture is the working bytes; a save between the two looks gives another try; "B alone" holds B's edit and not A's; each outcome is told apart; a save made while cells run survives and the table still names its own finish; `compare/src` imports only Node's modules and itself.
+The tests are in `compare/test/`, one or more for each rule: nothing in the worktree or its repository changes, byte for byte; a capture is the working bytes; a save between the two looks gives another try; "B alone" holds B's edit and not A's; every choice of units gives the expected bytes, with lines inserted, deleted, repeated or lacking a last newline; each outcome is told apart; a save made while cells run survives and the table still names its own finish; `compare/src` imports only Node's modules and itself.
 
 ## Limits
 
@@ -76,6 +76,6 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 - Units are the differ's hunks: two edits on neighbouring lines are one unit, and two changes to one line cannot be told apart.
 - The repository's `.git/info/exclude` and your own global ignore file apply. A `core.excludesFile` set in the repository's own config does not.
 - Two commands at once on one worktree are not supported.
-- Windows file names and modes: the executable bit is not captured there.
+- On Windows the disk has no executable bit, so a capture there holds every file as not executable.
 
 Needs Node 24 and git. No dependencies.

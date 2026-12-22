@@ -60,15 +60,19 @@ export function recipe(script: string, over: Record<string, unknown> = {}): stri
   return path.join(dir, 'recipe.json')
 }
 
-export const PASS = 'process.exit(0)\n'
+/** A check's last lines: what it says, and the exit code that goes with it. */
+export const says = (verdict: 'pass' | 'fail', extra = '{}'): string => `process.stdout.write(JSON.stringify({ verdict: '${verdict}', ...${extra} }) + '\\n')
+process.exitCode = ${verdict === 'pass' ? 0 : 1}
+`
+
+export const PASS = says('pass')
 
 /** A check that says, as its trace, the bytes of each of these files in its cell. null: not there. */
 export function bytesCheck(names: string[]): string {
   return `import fs from 'node:fs'
 const files = {}
 for (const name of ${JSON.stringify(names)}) files[name] = fs.existsSync(name) ? fs.readFileSync(name).toString('base64') : null
-process.stdout.write(JSON.stringify({ files }))
-`
+${says('pass', '{ files }')}`
 }
 
 /** The bytes of those files in the named cell of a run, from the trace its check wrote. */

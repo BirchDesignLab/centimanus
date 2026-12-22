@@ -31,7 +31,7 @@ export type RunAsk = Where & {
 
 export type Point = { commit: string; tree: string; at: string }
 export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null }
-export type Held = { id: number; path: string; line: number; kind: Kind; removed: number; added: number; hint: string }
+export type Held = { id: number; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string }
 export type RunRecord = {
   id: string
   at: string
@@ -163,7 +163,7 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
   ]
   for (const [name, list] of four) {
     const none = { name, tree: null, summary: null, trace: null }
-    const manifest = list.find((u) => MANIFESTS.test(u.path))
+    const manifest = list.flatMap((u) => u.files).find((f) => MANIFESTS.test(f.path))
     const started = Date.now()
     const made = manifest ? null : build(d.store, state.pin.tree, [...list].sort((x, y) => x.id - y.id))
     ms.build += Date.now() - started
@@ -171,29 +171,37 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
     else if ('cannot' in made) cells.push({ ...none, outcome: 'cannot be built', note: made.cannot })
     else {
       const ran = Date.now()
-      const once = (): ReturnType<typeof runCell> => runCell(d.store, made.tree, path.join(d.dir, 'cells'), recipe, ask.env ?? process.env)
-      const first = await once()
-      const second = ask.twice ? await once() : null
+      const cellsOfRun = path.join(d.dir, 'cells', id)
+      // Every attempt has a folder of its own, so nothing one leaves can reach another.
+      const attempt = (n: number): ReturnType<typeof runCell> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, ask.env ?? process.env)
+      const first = await attempt(1)
+      const second = ask.twice ? await attempt(2) : null
       ms.run += Date.now() - ran
       fs.writeFileSync(path.join(dir, `${name}.stdout`), first.stdout)
       fs.writeFileSync(path.join(dir, `${name}.stderr`), first.stderr)
-      const trace = traceOf(first.stdout)
       let file: string | null = null
-      if (trace) {
+      if (first.said) {
         file = path.join(dir, `${name}.trace.json`)
-        writeJson(file, trace)
+        writeJson(file, first.said)
       }
       const differs = second !== null && second.outcome !== first.outcome
       cells.push({
         name,
         tree: made.tree,
         outcome: differs ? 'differs between runs' : first.outcome,
-        summary: !differs && typeof trace?.summary === 'string' ? trace.summary : null,
+        // Only a verdict that stood is quoted: anything else says why in its note.
+        summary: !differs && first.note === null && typeof first.said?.summary === 'string' ? first.said.summary : null,
         note: differs ? `${first.outcome}, then ${second.outcome}` : first.note,
         trace: file,
       })
     }
     ask.during?.(name)
+  }
+
+  try {
+    fs.rmdirSync(path.join(d.dir, 'cells', id))
+  } catch {
+    // never made, or a folder a program still holds
   }
 
   const record: RunRecord = {
@@ -205,7 +213,7 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
     a: chosen.a.map((u) => u.id),
     b: chosen.b.map((u) => u.id),
     held: chosen.held.length,
-    units: found.map(({ id, path: p, line, kind, removed, added, hint }) => ({ id, path: p, line, kind, removed, added, hint })),
+    units: found.map(({ id, path: p, from, line, kind, removed, added, hint }) => ({ id, path: p, from, line, kind, removed, added, hint })),
     exclude: state.pin.exclude,
     twice: ask.twice === true,
     cells,
@@ -215,16 +223,6 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
   writeJson(path.join(dir, 'run.json'), record)
   writeJson(stateFile(d), { ...readState(d), last: id } satisfies State)
   return record
-}
-
-// Standard output may carry one JSON trace: an object.
-function traceOf(stdout: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(stdout)
-    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
-  } catch {
-    return null
-  }
 }
 
 /** The last run, and whether the worktree still holds what that run was made for. */
