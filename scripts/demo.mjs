@@ -9,8 +9,9 @@
 // (server/test/fixtures/run-w3): one replayed at speed, start to end in about ninety seconds and
 // then again, and one a minute old that moves at the pace it really ran. One more is an engine run,
 // made up and written to disk under the demo's data folder as the engine writes one, then read by
-// the engine's own loop (scripts/demo-engine.mjs). Nothing here reads Claude Code's settings or the
-// desktop app's records.
+// the engine's own loop (scripts/demo-engine.mjs). The sessions are on a made-up wire too, kept in
+// memory (scripts/demo-wire.mjs): claims, messages and one question to answer. Nothing here reads
+// Claude Code's settings or the desktop app's records.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,6 +22,7 @@ import { createApp } from '../server/src/http.ts'
 import { buildRun, cutRun, readReplies } from '../server/src/run.ts'
 import { createRuns, summary } from '../server/src/runs.ts'
 import { writeEngineRun } from './demo-engine.mjs'
+import { createDemoWire } from './demo-wire.mjs'
 import { Store } from '../server/src/store.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -240,7 +242,8 @@ const room = {
   }),
   set: async () => ({ ok: false, error: 'Demo settings are read-only.' }),
 }
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room })
+const wire = createDemoWire({ start: now, onChange: () => notify() })
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire })
 notify = () => app.notify()
 engine.start()
 // The two runs move by the clock alone, so open pages are told once a second.
@@ -248,6 +251,7 @@ setInterval(() => app.notify(), 1000).unref()
 app.server.listen(port, '127.0.0.1', () => {
   console.log(`demo inbox  http://127.0.0.1:${port}/`)
   console.log('one session ("Live example") changes every few seconds; two show a workflow run; one is an engine run; the rest stand still')
+  console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; any key pairs this browser)`)
 })
 
 // One session that keeps moving, through the real hook address, so the page is seen to update.
@@ -268,6 +272,7 @@ async function live() {
     for (const [wait, body] of steps) {
       await new Promise((r) => setTimeout(r, wait * 1000))
       if (body) await hook(body)
+      if (body) wire.port(body.hook_event_name !== 'Stop')
     }
   }
 }
