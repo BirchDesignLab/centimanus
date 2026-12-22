@@ -17,6 +17,8 @@ import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import readline from 'node:readline'
+import type { Readable } from 'node:stream'
 
 export const NAME = 'centimanus'
 const ENTRY = `mcp__${NAME}`
@@ -25,6 +27,13 @@ const APPROVAL = 'default_tools_approval_mode'
 const MEANS = (vendor: string): string => `every ${vendor} session on this machine can call the wire's six tools without asking`
 const LATER = 'Sessions already open keep working without the wire; a new session has it.'
 const ANSWER_MS = 60_000
+// What a Claude Code session sets in the shells it starts. No capture proves one for Codex.
+const MARKERS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']
+const UNASKED = 'the server itself was not asked about or changed (--claude-settings names the file)'
+const COPY = 'copy     a changed file is copied beside it first, as <file>.before-wire-<time>; a copy can hold keys and tokens'
+// Install gives a config.toml with no last newline one, and says so on our header, so that
+// uninstall takes that newline back and never one of the developer's.
+const MARK = ' # wire added the newline before this line'
 
 export type Vendor = 'claude' | 'codex'
 const LABEL: Record<Vendor, string> = { claude: 'Claude Code', codex: 'Codex' }
@@ -45,6 +54,8 @@ export type Install = {
   command: 'print' | 'status' | 'install' | 'uninstall'
   vendors: Vendor[]
   claudeSettings: string
+  /** --claude-settings named the file: only it is read or written, and `claude` is not started. */
+  settingsNamed?: boolean
   codexConfig: string
   /** The checkout this code runs from, which may be a linked worktree. */
   checkout: string
@@ -55,9 +66,16 @@ export type Install = {
   err: (text: string) => void
 }
 
-class Refused extends Error {}
-function refuse(message: string): never {
-  throw new Refused(message)
+class Refused extends Error {
+  /** Lines to print under the reason. */
+  readonly lines: string[]
+  constructor(message: string, lines: string[] = []) {
+    super(message)
+    this.lines = lines
+  }
+}
+function refuse(message: string, lines: string[] = []): never {
+  throw new Refused(message, lines)
 }
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -106,13 +124,16 @@ const shown = (words: string[]): string => words.map((w) => (/[\s"]/.test(w) ? J
 
 // ---------- finding claude ----------
 
+// `npm run` puts these first on PATH: a program there is some package's, not the developer's.
+const PACKAGE_BIN = /node_modules[\\/]\.bin[\\/]*$/i
+
 // An executable on an absolute folder of PATH. A .cmd or .ps1 shim needs a shell, so it does not count.
 function findClaude(env: Install['env']): { file: string | null; shim: string | null } {
   const windows = process.platform === 'win32'
   let shim: string | null = null
   for (const raw of (env.PATH ?? env.Path ?? '').split(path.delimiter)) {
     const dir = raw.replace(/^"(.*)"$/, '$1')
-    if (!path.isAbsolute(dir)) continue
+    if (!path.isAbsolute(dir) || PACKAGE_BIN.test(dir)) continue
     const file = path.join(dir, windows ? 'claude.exe' : 'claude')
     try {
       if (fs.statSync(file).isFile()) {
@@ -167,6 +188,17 @@ function readConfig(file: string): Was {
 
 const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
+// A read only mode would keep a file from being removed on Windows. True when it is not there now.
+function discard(file: string): boolean {
+  try {
+    fs.chmodSync(file, 0o600)
+    fs.rmSync(file)
+    return true
+  } catch {
+    return !fs.existsSync(file)
+  }
+}
+
 // A copy of the file as it was, under a name nothing else has.
 function keep(was: Was, bytes: Buffer): string {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -176,48 +208,65 @@ function keep(was: Was, bytes: Buffer): string {
       fs.writeFileSync(copy, bytes, { flag: 'wx', ...(was.mode === null ? {} : { mode: was.mode }) })
       return copy
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue
+      discard(copy)
+      throw e
     }
   }
 }
 
+// What Windows answers for a moment while another program holds a file.
+const HELD = ['EPERM', 'EACCES', 'EBUSY']
+const codeOf = (e: unknown): string => (e as NodeJS.ErrnoException).code ?? ''
+
+// Throws when the file is held, which says nothing of whether it changed.
 function unchanged(was: Was): boolean {
   try {
     const now = fs.readFileSync(was.target)
     return was.bytes !== null && now.equals(was.bytes)
   } catch (e) {
-    return was.bytes === null && (e as NodeJS.ErrnoException).code === 'ENOENT'
+    if (HELD.includes(codeOf(e))) throw e
+    return was.bytes === null && codeOf(e) === 'ENOENT'
   }
 }
 
-/** Keeps a copy, writes a temp file beside the target and renames it over. Returns the copy's path. */
+/**
+ * Keeps a copy, writes a temp file beside the target, flushes it and renames it over. Returns the
+ * copy's path. A write that does not happen leaves neither.
+ */
 function writeConfig(was: Was, text: string): string | null {
-  if (!unchanged(was)) refuse(`${was.file} changed while it was being edited: run the command again`)
+  const changed = `${was.file} changed while it was being edited: run the command again`
+  if (!unchanged(was)) refuse(changed)
   const temp = `${was.target}.wire-tmp-${crypto.randomBytes(4).toString('hex')}`
+  let copy: string | null = null
   try {
-    const copy = was.bytes === null ? null : keep(was, was.bytes)
-    fs.writeFileSync(temp, text, { flag: 'wx', ...(was.mode === null ? {} : { mode: was.mode }) })
+    if (was.bytes !== null) copy = keep(was, was.bytes)
+    const fd = fs.openSync(temp, 'wx', was.mode ?? 0o666)
+    try {
+      fs.writeFileSync(fd, text)
+      // On disk before it takes the file's place: a power cut must not leave an empty config.
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
     // The mode given above is cut by the umask.
     if (was.mode !== null) fs.chmodSync(temp, was.mode)
     for (let i = 0; ; i++) {
       try {
+        // Before every try: the wait is for a program that holds the file, and it may write it.
+        if (!unchanged(was)) refuse(changed)
         fs.renameSync(temp, was.target)
         return copy
       } catch (e) {
-        // What Windows answers for a moment while another program holds the file.
-        if (i >= 8 || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
+        if (i >= 8 || !HELD.includes(codeOf(e))) throw e
         pause(5 + 5 * i)
       }
     }
   } catch (e) {
-    try {
-      // A read only mode would keep the temp file from being removed on Windows.
-      fs.chmodSync(temp, 0o600)
-      fs.rmSync(temp)
-    } catch {
-      // never made
-    }
-    return refuse(`${was.file} could not be written, and is as it was: ${reason(e)}`)
+    discard(temp)
+    const left = copy !== null && !discard(copy) ? `. A copy was left: ${copy}` : ''
+    if (e instanceof Refused) return refuse(`${e.message}${left}`)
+    return refuse(`${was.file} could not be written, and is as it was: ${reason(e)}${left}`)
   }
 }
 
@@ -226,35 +275,73 @@ const kept = (copy: string | null): string[] => (copy ? [`kept a copy of the fil
 // ---------- Claude Code's settings file ----------
 
 type Json = Record<string, unknown>
-type Settings = { was: Was; value: Json; allow: unknown[] }
+type Settings = { was: Was; value: Json; allow: unknown[]; denied: boolean }
 
 const isObject = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v)
 
+// What writing the file again would change besides spacing and escapes: of a key given twice one
+// is dropped, a number comes back in its shortest form, and a key that is a whole number moves to
+// the front. Each is refused, with the key. `text` is JSON that parses.
+function rewritable(file: string, text: string): void {
+  const tokens: string[] = text.match(/"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]:,]|[^\s{}[\]:,"]+/g) ?? []
+  let i = 0
+  const value = (at: string): void => {
+    const token = tokens[i++] as string
+    if (token === '{') {
+      const keys: string[] = []
+      const name = (key: string): string => (at ? `${at}.${key}` : key)
+      while (tokens[i] !== '}') {
+        const key = JSON.parse(tokens[i] as string) as string
+        if (keys.includes(key)) refuse(`${file} has the key "${name(key)}" twice`)
+        keys.push(key)
+        i += 2
+        value(name(key))
+        if (tokens[i] === ',') i++
+      }
+      i++
+      const moved = Object.keys(Object.fromEntries(keys.map((k) => [k, 0]))).find((k, n) => k !== keys[n])
+      if (moved !== undefined) refuse(`${file}: the key "${name(moved)}" would not keep its place`)
+    } else if (token === '[') {
+      for (let n = 0; tokens[i] !== ']'; n++) {
+        value(`${at}[${n}]`)
+        if (tokens[i] === ',') i++
+      }
+      i++
+    } else if (/^-?\d/.test(token) && JSON.stringify(Number(token)) !== token) {
+      refuse(`${file}: the number at "${at}" would be written back as ${JSON.stringify(Number(token))}, not ${token}`)
+    }
+  }
+  value('')
+}
+
 function readSettings(file: string): Settings {
   const was = readConfig(file)
-  if (was.bytes === null) return { was, value: {}, allow: [] }
+  if (was.bytes === null) return { was, value: {}, allow: [], denied: false }
+  const text = was.text.replace(/^\uFEFF/, '')
   let value: unknown
-  let inexact = false
   try {
-    value = JSON.parse(was.text.replace(/^\uFEFF/, ''), (_, v: unknown) => {
-      if (typeof v === 'number' && (!Number.isFinite(v) || (Number.isInteger(v) && !Number.isSafeInteger(v)))) inexact = true
-      return v
-    })
+    value = JSON.parse(text)
   } catch (e) {
     return refuse(`${file} is not plain JSON (${reason(e)})`)
   }
   if (!isObject(value)) return refuse(`${file} is not a JSON object`)
-  if (inexact) return refuse(`${file} holds a number that cannot be written back exactly`)
+  rewritable(file, text)
   const permissions = value.permissions === undefined ? {} : value.permissions
   if (!isObject(permissions)) return refuse(`${file}: permissions is not an object`)
   const allow = permissions.allow === undefined ? [] : permissions.allow
   if (!Array.isArray(allow)) return refuse(`${file}: permissions.allow is not a list`)
-  return { was, value, allow }
+  return { was, value, allow, denied: Array.isArray(permissions.deny) && permissions.deny.includes(ENTRY) }
 }
 
 // The file with this allow list, in the indent, line endings and byte order mark it had.
 function writeSettings({ was, value }: Settings, allow: unknown[]): string | null {
-  const next = { ...value, permissions: { ...((value.permissions as Json | undefined) ?? {}), allow } }
+  const permissions: Json = { ...((value.permissions as Json | undefined) ?? {}), allow }
+  const next: Json = { ...value, permissions }
+  // Taking the entry out leaves nothing empty behind: a file that was {} is {} again.
+  if (!allow.length) {
+    delete permissions.allow
+    if (!Object.keys(permissions).length) delete next.permissions
+  }
   let text = JSON.stringify(next, null, /\n([ \t]+)\S/.exec(was.text)?.[1] ?? 2)
   if (was.bytes === null || was.text.endsWith('\n')) text += '\n'
   if (was.text.includes('\r\n')) text = text.replaceAll('\n', '\r\n')
@@ -262,36 +349,162 @@ function writeSettings({ was, value }: Settings, allow: unknown[]): string | nul
   return writeConfig(was, text)
 }
 
+// The entry put in or taken out, and what to say of it. Nothing is written when it is as wanted.
+function allowEntry(o: Install, settings: Settings): string[] {
+  if (settings.allow.includes(ENTRY)) return [`"${ENTRY}" was already in permissions.allow of ${o.claudeSettings}`]
+  const copy = writeSettings(settings, [...settings.allow, ENTRY])
+  return [`added "${ENTRY}" to permissions.allow of ${o.claudeSettings}`, ...kept(copy)]
+}
+
+function takeEntry(o: Install, settings: Settings): string[] {
+  if (!settings.allow.includes(ENTRY)) return [`no "${ENTRY}" in permissions.allow of ${o.claudeSettings}`]
+  const copy = writeSettings(
+    settings,
+    settings.allow.filter((entry) => entry !== ENTRY),
+  )
+  return [`took "${ENTRY}" out of permissions.allow of ${o.claudeSettings}`, ...kept(copy)]
+}
+
+const entryStatus = (settings: Settings): string[] => [
+  `entry     "${ENTRY}" is ${settings.allow.includes(ENTRY) ? '' : 'not '}in permissions.allow`,
+  ...(settings.denied ? [`deny      "${ENTRY}" is also in permissions.deny, which overrides the allow`] : []),
+]
+
 // ---------- Claude Code ----------
 
 const firstLine = (got: Started): string => (got.err.trim() || got.out.trim() || `exit ${got.code}`).split(/\r?\n/)[0] as string
+const failure = (got: Started): string => (got.code === null ? got.err : firstLine(got))
 
-type Held = { scope: string | null; command: string | null; args: string | null }
+// Claude Code's own "no such server", and nothing else: any other failure tells nothing.
+const absent = (got: Started, where = ''): boolean => got.code === 1 && new RegExp(`^No MCP server named "${NAME}"${where}`, 'm').test(`${got.err}\n${got.out}`)
+
+type Held = Record<'scope' | 'command' | 'args' | 'url' | 'status' | 'issue', string | null>
 function held(got: Started): Held {
   const line = (name: string): string | null => new RegExp(`^[ \\t]*${name}:[ \\t]*(.*?)[ \\t\\r]*$`, 'm').exec(got.out)?.[1] ?? null
-  return { scope: line('Scope'), command: line('Command'), args: line('Args') }
+  return { scope: line('Scope'), command: line('Command'), args: line('Args'), url: line('URL'), status: line('Status'), issue: line('Issue') }
 }
+// What it starts, in one line. A server reached over http has a URL and no command.
+const started = (h: Held): string => `${h.command ?? h.url ?? '(claude did not say)'}${h.args ? ` ${h.args}` : ''}`
 const otherScope = (h: Held): boolean => h.scope !== null && !/^user\b/i.test(h.scope)
+const isOurs = (h: Held, server: Server): boolean => !otherScope(h) && h.command !== null && same(h.command) === same(server.command) && same(h.args ?? '') === same(server.args.join(' '))
 
-type Done = { lines: string[]; skipped?: true }
+// What it takes to put a server back, as claude reports it.
+const putBack = (h: Held): string[] =>
+  [['Scope', h.scope] as const, ['Command', h.command] as const, ['Args', h.args] as const, ['URL', h.url] as const].flatMap(([name, value]) => (value === null ? [] : [`  ${name}: ${value}`]))
+
+// What is true after an add or a remove that did not answer, from asking again.
+function told(got: Started): string {
+  if (absent(got)) return 'the server is not registered now'
+  if (got.code !== 0) return `whether the server is registered is not known: run \`claude mcp get ${NAME}\` to see it`
+  const h = held(got)
+  if (otherScope(h)) return `another scope answers in this folder, so whether a user-scope one is registered is not known: run \`claude mcp get ${NAME}\` from another folder`
+  return `a ${NAME} is still registered at user scope: ${started(h)}`
+}
+
+type Done = { lines: string[]; skipped?: true; serverless?: true; unknown?: true }
 const skip = (why: string): Done => ({ lines: [`skipped: ${why}. Nothing was changed.`], skipped: true })
+
+// Puts the server at user scope, unless ours is there. `got` is what get answered: there or absent.
+function register(o: Install, server: Server, file: string, start: Start, got: Started): string[] {
+  const h = got.code === 0 ? held(got) : null
+  if (h && isOurs(h, server)) return [`the server ${NAME} is already registered at user scope with this command and these args: left as it is`]
+  const other = h !== null && otherScope(h)
+  // What was there, once it is gone: the lines that go under a refusal.
+  let was: string[] = []
+  if (h && !other) {
+    if (h.command === null && h.url === null) refuse(`claude mcp get did not say what ${NAME} starts, so it could not be put back: see \`claude mcp get ${NAME}\`. Nothing was changed`)
+    const old = putBack(h)
+    // Said before the remove, so that it is on the screen whatever happens next.
+    o.out(section('claude', [`another server holds the name ${NAME} and is replaced. To put it back:`, ...old]))
+    const removed = start(file, REMOVE)
+    if (removed.code === null) refuse(`claude mcp remove did not answer: ${removed.err}; ${told(start(file, GET))}. The settings file was not changed`, ['It was:', ...old])
+    if (removed.code !== 0 && !absent(removed, ' in user scope')) refuse(`claude mcp remove failed: ${firstLine(removed)}. Nothing was changed`)
+    if (removed.code === 0) was = ['It was:', ...old]
+  }
+  const line = `${was.length ? 'replaced' : 'added'} the server ${NAME} at user scope: ${shown(['claude', ...addArgs(server)])}`
+  const added = start(file, addArgs(server))
+  if (added.code === 0) return [line]
+  const lost = ' The settings file was not changed'
+  if (added.code === null) {
+    const now = start(file, GET)
+    if (now.code === 0 && isOurs(held(now), server)) return [`claude mcp add did not answer, but asked again the server is registered`, line]
+    return refuse(`claude mcp add did not answer: ${added.err}; ${told(now)}.${lost}`, was)
+  }
+  if (other && /already exists in user config/.test(`${added.err}\n${added.out}`)) {
+    refuse(`a user-scope ${NAME} is there and cannot be seen from this folder, where another scope answers (${h?.scope}): run install from another folder. Nothing was changed`)
+  }
+  return refuse(`claude mcp add failed: ${firstLine(added)}.${was.length ? ' The server is not registered now: the old entry was removed.' : ''}${lost}`, was)
+}
+
+// Takes the server out of user scope. `removed` says whether one is gone by this run.
+function unregister(file: string, start: Start, got: Started): { line: string; removed: boolean } {
+  if (absent(got)) return { line: `no server ${NAME} to remove (claude: ${firstLine(got)})`, removed: false }
+  const h = held(got)
+  const r = start(file, REMOVE)
+  if (r.code === 0) return { line: `removed the server ${NAME} from user scope`, removed: true }
+  if (r.code === null) {
+    const now = start(file, GET)
+    if (absent(now)) return { line: 'claude mcp remove did not answer, but asked again the server is gone', removed: true }
+    return refuse(`claude mcp remove did not answer: ${r.err}; ${told(now)}. The settings file was not changed`)
+  }
+  if (absent(r, ' in user scope') && otherScope(h)) return { line: `no server ${NAME} at user scope; the one in another scope (${h.scope}) was left`, removed: false }
+  return refuse(`claude mcp remove failed: ${firstLine(r)}. The settings file was not changed`)
+}
+
+// The node and the script a registration names that are not on this disk. A name with no folder is
+// looked up by whoever starts it, so nothing is said of one.
+const missing = (command: string | null, script: string | null): string[] =>
+  [['node', command] as const, ['script', script] as const].flatMap(([what, file]) =>
+    file && path.isAbsolute(file) && !fs.existsSync(file) ? [`missing   the ${what} registered does not exist: ${file}`] : [],
+  )
+
+function claudeStatus(h: Held, server: Server): string[] {
+  return [
+    `server    ${claudeServer(h, server)}`,
+    ...(h.status === null ? [] : [`status    ${h.status}`]),
+    ...(h.issue === null ? [] : [`issue     ${h.issue}`]),
+    // claude prints the args joined by spaces: the script is what stands between the options and `mcp`.
+    ...missing(h.command, /^(?:-\S+ )*(.+) mcp$/.exec(h.args ?? '')?.[1] ?? null),
+  ]
+}
+
+function claudeServer(h: Held, server: Server): string {
+  if (otherScope(h)) return `another scope answers in this folder (${h.scope}): ${started(h)}. A user-scope ${NAME} cannot be seen from here`
+  if (h.command === null || h.args === null) return 'there, but claude did not say what it starts'
+  if (!same(h.args).endsWith(same(`${server.script} mcp`))) return `there, pointing elsewhere: ${h.command} ${h.args}`
+  return `there, pointing at this checkout${same(h.command) === same(server.command) ? '' : `, with another node: ${h.command}`}`
+}
+
+// The settings file alone, when it was named: a named file is not the developer's own, so the real
+// server is neither asked about nor changed.
+function claudeEntry(o: Install): Done {
+  const settings = readSettings(o.claudeSettings)
+  if (o.command === 'status') return { lines: [`settings  ${o.claudeSettings}`, UNASKED, ...entryStatus(settings)], serverless: true }
+  return { lines: [...(o.command === 'install' ? allowEntry(o, settings) : takeEntry(o, settings)), UNASKED], serverless: true }
+}
 
 function claude(o: Install, server: Server): Done {
   if (!hasFolder(o.claudeSettings)) return skip(`no config folder ${path.dirname(o.claudeSettings)}`)
+  if (o.settingsNamed) return claudeEntry(o)
   const { file, shim } = findClaude(o.env)
   const start = o.start ?? (() => ({ code: null, out: '', err: 'no way to start a program was given' }))
 
   if (o.command === 'status') {
     const settings = readSettings(o.claudeSettings)
     const lines = [`settings  ${o.claudeSettings}`]
+    let unknown = false
     if (!file) lines.push(`server    not looked up: ${notFound(shim)}`)
     else {
       const got = start(file, GET)
-      if (got.code === null) refuse(`claude did not answer: ${got.err}`)
-      lines.push(`server    ${got.code === 0 ? claudeServer(held(got), server) : `not there (claude: ${firstLine(got)})`}`)
+      if (got.code === 0) lines.push(...claudeStatus(held(got), server))
+      else if (absent(got)) lines.push(`server    not there (claude: ${firstLine(got)})`)
+      else {
+        unknown = true
+        lines.push(`server    could not tell (claude: ${failure(got)}): run \`claude mcp get ${NAME}\``)
+      }
     }
-    lines.push(`entry     "${ENTRY}" is ${settings.allow.includes(ENTRY) ? '' : 'not '}in permissions.allow`)
-    return { lines }
+    lines.push(...entryStatus(settings))
+    return unknown ? { lines, unknown } : { lines }
   }
 
   if (!file) return skip(notFound(shim))
@@ -299,51 +512,25 @@ function claude(o: Install, server: Server): Done {
   const settings = readSettings(o.claudeSettings)
   const got = start(file, GET)
   if (got.code === null) refuse(`claude did not answer: ${got.err}. Nothing was changed`)
+  if (got.code !== 0 && !absent(got)) refuse(`claude mcp get failed: ${firstLine(got)}. Nothing was changed`)
 
   if (o.command === 'install') {
-    const removed = got.code === 0 && start(file, REMOVE).code === 0
-    const added = start(file, addArgs(server))
-    if (added.code !== 0) {
-      refuse(`claude mcp add failed: ${added.code === null ? added.err : firstLine(added)}. ${removed ? `The server is not registered now: the old entry was removed. ` : ''}The settings file was not changed`)
+    const lines = register(o, server, file, start, got)
+    try {
+      return { lines: [...lines, ...allowEntry(o, settings)] }
+    } catch (e) {
+      if (!(e instanceof Refused)) throw e
+      return refuse(`the server is registered, but not the entry "${ENTRY}": ${e.message}`)
     }
-    const lines = [`${removed ? 'replaced' : 'added'} the server ${NAME} at user scope: ${shown(['claude', ...addArgs(server)])}`]
-    if (settings.allow.includes(ENTRY)) lines.push(`"${ENTRY}" was already in permissions.allow of ${o.claudeSettings}`)
-    else {
-      try {
-        const copy = writeSettings(settings, [...settings.allow, ENTRY])
-        lines.push(`added "${ENTRY}" to permissions.allow of ${o.claudeSettings}`, ...kept(copy))
-      } catch (e) {
-        if (!(e instanceof Refused)) throw e
-        refuse(`the server was added, but not the entry "${ENTRY}": ${e.message}`)
-      }
-    }
-    return { lines }
   }
 
-  const lines: string[] = []
-  if (got.code !== 0) lines.push(`no server ${NAME} to remove (claude: ${firstLine(got)})`)
-  else {
-    const removed = start(file, REMOVE)
-    if (removed.code === 0) lines.push(`removed the server ${NAME} from user scope`)
-    else if (otherScope(held(got))) lines.push(`no server ${NAME} at user scope; the one in another scope (${held(got).scope}) was left`)
-    else refuse(`claude mcp remove failed: ${removed.code === null ? removed.err : firstLine(removed)}. The settings file was not changed`)
+  const { line, removed } = unregister(file, start, got)
+  try {
+    return { lines: [line, ...takeEntry(o, settings)] }
+  } catch (e) {
+    if (!(e instanceof Refused) || !removed) throw e
+    return refuse(`the server was removed, but not the entry "${ENTRY}": ${e.message}`)
   }
-  if (!settings.allow.includes(ENTRY)) lines.push(`no "${ENTRY}" in permissions.allow of ${o.claudeSettings}`)
-  else {
-    const copy = writeSettings(
-      settings,
-      settings.allow.filter((entry) => entry !== ENTRY),
-    )
-    lines.push(`took "${ENTRY}" out of permissions.allow of ${o.claudeSettings}`, ...kept(copy))
-  }
-  return { lines }
-}
-
-function claudeServer(h: Held, server: Server): string {
-  if (h.command === null || h.args === null) return 'there, but claude did not say what it starts'
-  if (otherScope(h)) return `there in another scope (${h.scope}), not the one install writes: ${h.command} ${h.args}`
-  if (!same(h.args).endsWith(same(`${server.script} mcp`))) return `there, pointing elsewhere: ${h.command} ${h.args}`
-  return `there, pointing at this checkout${same(h.command) === same(server.command) ? '' : `, with another node: ${h.command}`}`
 }
 
 // ---------- Codex's config.toml ----------
@@ -353,7 +540,7 @@ function claudeServer(h: Held, server: Server): string {
 
 type Line = { body: string; end: string; quiet: boolean }
 type Header = { at: number; path: string[]; array: boolean }
-type Key = { table: string[]; path: string[]; strings: string[] }
+type Key = { table: string[]; path: string[]; strings: string[]; raw: string }
 type Toml = { lines: Line[]; headers: Header[]; keys: Key[] }
 
 const BARE = /[A-Za-z0-9_-]+/y
@@ -428,7 +615,7 @@ function scanToml(file: string, text: string): Toml {
       }
       const name = dotted(body, i) ?? bad()
       if (body[name.end] !== '=') bad()
-      key = { table, path: name.path, strings: [] }
+      key = { table, path: name.path, strings: [], raw: body.slice(name.end + 1) }
       toml.keys.push(key)
       i = name.end + 1
     }
@@ -512,22 +699,23 @@ function without(text: string, toml: Toml): string {
   const ranges = ourRanges(toml)
   if (!ranges.length) return text
   const gone = (n: number): boolean => ranges.some(([from, to]) => n >= from && n < to)
-  const left = toml.lines.filter((_, n) => !gone(n)).map((l) => l.body + l.end)
-  // A table that ended the file with no last newline: the newline before it came with it.
-  const bare = gone(toml.lines.length - 1) && toml.lines.at(-1)?.end === ''
-  let out = left.join('')
-  if (bare) out = out.replace(/\r?\n$/, '')
+  let out = toml.lines
+    .filter((_, n) => !gone(n))
+    .map((l) => l.body + l.end)
+    .join('')
+  // The newline install added goes when ours is all that follows it. No other newline does.
+  const added = ranges.find(([from]) => toml.lines[from]?.body.endsWith(MARK))
+  if (added && toml.lines.every((_, n) => n < added[0] || gone(n))) out = out.replace(/\r?\n$/, '')
   if (text.startsWith('\uFEFF') && !out.startsWith('\uFEFF')) out = `\uFEFF${out}`
   return out
 }
 
 // The text with our table after it, in the file's line endings. A file with no last newline is
-// left with none, so that taking the table out again gives the file back.
+// given one and left with none at the end, so that taking the table out gives the file back.
 function appended(text: string, lines: string[]): string {
   const eol = /\r?\n(?=[^\n]*$)/.exec(text)?.[0] ?? '\n'
-  const table = lines.join(eol)
-  if (text === '' || text === '\uFEFF' || text.endsWith('\n')) return `${text}${table}${eol}`
-  return `${text}${eol}${table}`
+  if (text === '' || text === '\uFEFF' || text.endsWith('\n')) return `${text}${lines.join(eol)}${eol}`
+  return `${text}${eol}${[`${lines[0]}${MARK}`, ...lines.slice(1)].join(eol)}`
 }
 
 // Whether the file already holds our table as it would be written, and nothing more of ours.
@@ -537,18 +725,22 @@ function written(toml: Toml, lines: string[]): boolean {
   const [from, to] = ourRanges(toml)[0] as [number, number]
   const there = toml.lines.slice(from, to)
   while (there.at(-1)?.quiet) there.pop()
-  return there.map((l) => l.body.replace(/^\uFEFF/, '')).join('\n') === lines.join('\n')
+  return there.map((l) => l.body.replace(/^\uFEFF/, '').replace(MARK, '')).join('\n') === lines.join('\n')
 }
 
 function codexStatus(toml: Toml, server: Server): string[] {
   if (!toml.headers.some((h) => ours(h.path))) return ['server    not there']
-  const value = (name: string): string[] => toml.keys.find((k) => ours(k.table) && k.table.length === 2 && k.path.length === 1 && k.path[0] === name)?.strings ?? []
+  const key = (name: string): Key | undefined => toml.keys.find((k) => ours(k.table) && k.table.length === 2 && k.path.length === 1 && k.path[0] === name)
+  const value = (name: string): string[] => key(name)?.strings ?? []
   const command = value('command')[0] ?? ''
   const args = value('args')
   const here = same(args.at(-2) ?? '') === same(server.script) && args.at(-1) === 'mcp'
   const node = same(command) === same(server.command) ? '' : `, with another node: ${command}`
+  const off = /^\s*false\s*(#.*)?$/.test(key('enabled')?.raw ?? '')
   return [
     `server    ${here ? `there, pointing at this checkout${node}` : `there, pointing elsewhere: ${[command, ...args].join(' ')}`}`,
+    ...missing(command, args.find((a) => !a.startsWith('-')) ?? null),
+    ...(off ? ['off       enabled = false: Codex does not start the server'] : []),
     `approval  ${value(APPROVAL)[0] === 'approve' ? `${APPROVAL} = "approve"` : 'missing: Codex asks for each tool, or refuses it under approval_policy = "never"'}`,
   ]
 }
@@ -573,26 +765,78 @@ function codex(o: Install, server: Server): Done {
 
 function printed(o: Install, vendor: Vendor, server: Server): string[] {
   if (vendor === 'claude') {
-    return [
-      `command  ${shown(['claude', ...addArgs(server)])}`,
-      `         (a ${NAME} already at user scope is removed first)`,
+    const entry = [
       `file     ${o.claudeSettings}`,
       `entry    "${ENTRY}" in permissions.allow`,
+      'rewrite  a changed settings file is written again as JSON: every key is kept, spacing may change',
+      COPY,
       `means    ${MEANS(LABEL.claude)}`,
     ]
+    if (o.settingsNamed) return [UNASKED, ...entry]
+    const { file, shim } = findClaude(o.env)
+    return [
+      `command  ${shown(['claude', ...addArgs(server)])}`,
+      `claude   ${file ?? notFound(shim)}`,
+      `         (a ${NAME} already there with this command and args is left; any other at user scope is shown, then replaced)`,
+      ...entry,
+    ]
   }
-  return [`file     ${o.codexConfig}`, 'lines, at the end of the file:', ...block(server).map((l) => `  ${l}`), `means    ${MEANS(LABEL.codex)}`]
+  return [
+    `file     ${o.codexConfig}`,
+    'lines, at the end of the file:',
+    ...block(server).map((l) => `  ${l}`),
+    `replaces a [mcp_servers.${NAME}] table already there, and every table under it`,
+    COPY,
+    `means    ${MEANS(LABEL.codex)}`,
+  ]
 }
 
 const section = (vendor: Vendor, lines: string[]): string => `${[LABEL[vendor], ...lines.map((l) => `  ${l}`)].join('\n')}\n`
 
-/** Runs one of the four. Returns the exit code: 0 done, 2 refused. */
-export function installer(o: Install): number {
+// A linked worktree goes away, so nothing of it is installed. Says so when that is why.
+function refusedHere(o: Install): boolean {
   const checkout = checkoutOf(o.checkout)
-  if (checkout.linked && o.command === 'install') {
-    o.err(`Refused: this is a linked worktree, which goes away: run it from the main checkout${checkout.main ? ` (${checkout.main})` : ''}. Nothing was changed.\n`)
-    return 2
+  if (!checkout.linked || o.command !== 'install') return false
+  o.err(`Refused: this is a linked worktree, which goes away: run it from the main checkout${checkout.main ? ` (${checkout.main})` : ''}. Nothing was changed.\n`)
+  return true
+}
+
+const lineFrom = (input: Readable): Promise<string | null> =>
+  new Promise((done) => {
+    const reader = readline.createInterface({ input, terminal: false })
+    reader.once('line', (line) => {
+      done(line)
+      reader.close()
+      // One line is all that is read. A pipe left open would keep the process from ending.
+      input.destroy()
+    })
+    reader.once('close', () => done(null))
+  })
+
+/**
+ * The guards on install and uninstall, before anything of a vendor's is read or started: not from
+ * an agent's shell, and only on the command's own word, typed after what will change was shown.
+ * A session that sets out to get around them can; they stop the plain case.
+ */
+export async function confirmed(o: Install, input: Readable): Promise<boolean> {
+  const marker = MARKERS.find((name) => o.env[name] !== undefined)
+  if (marker) {
+    o.err(`Refused: ${o.command} is the developer's own, and ${marker} says this shell is a Claude Code session's. Nothing was changed.\n`)
+    return false
   }
+  if (refusedHere(o)) return false
+  if (o.command === 'uninstall') o.out('uninstall takes out what this shows:\n')
+  installer({ ...o, command: 'print' })
+  o.out(`Type ${o.command} to go on, anything else stops: `)
+  if ((await lineFrom(input)) === o.command) return true
+  o.err(`Refused: "${o.command}" was not typed. Nothing was changed.\n`)
+  return false
+}
+
+/** Runs one of the four. Returns the exit code: 0 done, 2 refused. `confirmed` comes first. */
+export function installer(o: Install): number {
+  if (refusedHere(o)) return 2
+  const checkout = checkoutOf(o.checkout)
   const server = serverOf(checkout.main ?? o.checkout, o.node)
   if (checkout.linked && o.command !== 'uninstall') {
     o.out(`This is a linked worktree: what is registered is the main checkout's server, and install runs only from there${checkout.main ? '' : ' (which was not found: the paths below are this worktree)'}.\n`)
@@ -605,18 +849,21 @@ export function installer(o: Install): number {
 
   let failed = false
   let done = 0
+  let registered = false
   // Each vendor in turn: what goes wrong for one does not stop the other.
   for (const vendor of o.vendors) {
     try {
       const got = vendor === 'claude' ? claude(o, server) : codex(o, server)
       if (!got.skipped) done++
+      if (!got.skipped && !got.serverless) registered = true
+      if (got.unknown) failed = true
       o.out(section(vendor, got.lines))
     } catch (e) {
       failed = true
-      o.err(section(vendor, [`Refused: ${reason(e)}.`]))
+      o.err(section(vendor, [`Refused: ${reason(e)}.`, ...(e instanceof Refused ? e.lines : [])]))
     }
   }
   if (o.command === 'status') return failed ? 2 : 0
-  if (o.command === 'install' && done) o.out(`${LATER}\n`)
+  if (o.command === 'install' && registered) o.out(`${LATER}\n`)
   return failed || !done ? 2 : 0
 }

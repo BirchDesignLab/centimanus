@@ -14,7 +14,7 @@ import { open } from '../../records/src/db.ts'
 import { envVar } from '../../records/src/env.ts'
 import { dataFolder, ROOT } from '../../records/src/where.ts'
 import { oneLine } from './hands.ts'
-import { installer, startProgram } from './install.ts'
+import { confirmed, installer, startProgram } from './install.ts'
 import type { Install, Start, Vendor } from './install.ts'
 import { readRows } from './log.ts'
 import type { LogRow } from './log.ts'
@@ -44,7 +44,9 @@ const USAGE = `wire: who is on this machine, what each holds, and what they say 
 and CENTIMANUS_DATA, else the machine's own. --force releases another hand's claim.
 A claim from here has no process to keep it, so it needs --for. say, answer and release --force
 are yours, as install and uninstall are: they are refused unless standard input and standard output
-are both terminals. --claude-settings <file> and --codex-config <file> name other config files.`
+are both terminals. install and uninstall are refused in a Claude Code session's shell, and ask you
+to type the command's name. --claude-settings <file> and --codex-config <file> name other config
+files; with --claude-settings, claude is not started.`
 
 // ---------- the arguments ----------
 
@@ -115,7 +117,7 @@ export type Io = {
   now: () => number
   env: Record<string, string | undefined>
   pid: number
-  // Read by `mcp` only.
+  // Read by `mcp`, and by install and uninstall for the typed word.
   input: Readable
   // Whether standard input and standard output are terminals.
   tty: { input: boolean; output: boolean }
@@ -148,16 +150,18 @@ function printed(io: Io, r: Result, json: boolean): number {
   return code
 }
 
-// The installer opens no records file and no data folder.
-function install(p: Parsed, io: Io, command: Install['command']): number {
+// The installer opens no records file and no data folder. install and uninstall answer once a line
+// has been typed.
+function install(p: Parsed, io: Io, command: Install['command']): number | Promise<number> {
   const vendor = p.value.vendor
   if (vendor !== undefined && vendor !== 'claude' && vendor !== 'codex') refuse('--vendor takes claude or codex')
   const vendors: Vendor[] = vendor === undefined ? ['claude', 'codex'] : [vendor]
   const file = (named: string | undefined, otherwise: string): string => (named === undefined ? otherwise : path.resolve(io.cwd, named))
-  return installer({
+  const options: Install = {
     command,
     vendors,
-    claudeSettings: file(p.value['claude-settings'], path.join(io.home, '.claude', 'settings.json')),
+    claudeSettings: file(p.value['claude-settings'], path.join(io.env.CLAUDE_CONFIG_DIR || path.join(io.home, '.claude'), 'settings.json')),
+    settingsNamed: p.value['claude-settings'] !== undefined,
     codexConfig: file(p.value['codex-config'], path.join(io.env.CODEX_HOME || path.join(io.home, '.codex'), 'config.toml')),
     checkout: io.checkout ?? ROOT,
     node: io.node ?? process.execPath,
@@ -165,11 +169,16 @@ function install(p: Parsed, io: Io, command: Install['command']): number {
     start: io.start,
     out: io.out,
     err: io.err,
-  })
+  }
+  if (command === 'print' || command === 'status') return installer(options)
+  return confirmed(options, io.input).then((yes) => (yes ? installer(options) : 2))
 }
 
-/** Runs one command line. Returns the exit code; `mcp` returns 0 at once and serves until its input ends. */
-export function run(argv: string[], io: Io): number {
+/**
+ * Runs one command line. Returns the exit code, or for install and uninstall a promise of it;
+ * `mcp` returns 0 at once and serves until its input ends.
+ */
+export function run(argv: string[], io: Io): number | Promise<number> {
   let db: DatabaseSync | null = null
   try {
     const p = parse(argv)
@@ -274,7 +283,7 @@ if (import.meta.main) {
   // A reader that has gone is not an error: the MCP server ends when its input does.
   process.stdout.on('error', () => {})
   process.stderr.on('error', () => {})
-  const code = run(process.argv.slice(2), {
+  const ran = run(process.argv.slice(2), {
     cwd: process.cwd(),
     home: os.homedir(),
     now: Date.now,
@@ -287,5 +296,7 @@ if (import.meta.main) {
     err: (t) => process.stderr.write(t),
   })
   // Left to end by itself so what was written to a pipe is not cut off.
-  process.exitCode = code
+  void Promise.resolve(ran).then((code) => {
+    process.exitCode = code
+  })
 }
