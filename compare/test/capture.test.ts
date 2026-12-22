@@ -376,3 +376,21 @@ test('a store made before a setting was pinned gets it', async () => {
   pin(w)
   assert.equal(fs.statSync(config).size, size, 'written once')
 })
+
+test('no hook of the developer\'s runs, not even when the store is made', async () => {
+  const w = world({ 'a.txt': 'one\n', 'b.txt': 'b\n' })
+  const hooks = tmp('compare-hooks')
+  const mark = path.join(hooks, 'ran').split(path.sep).join('/')
+  for (const name of ['reference-transaction', 'post-index-change', 'post-checkout']) {
+    fs.writeFileSync(path.join(hooks, name), `#!/bin/sh\necho ${name} >> '${mark}'\n`, { mode: 0o755 })
+  }
+  await withGlobal(`[core]\n\thooksPath = ${hooks.split(path.sep).join('/')}\n`, async () => {
+    pin(w)
+    write(w.root, 'a.txt', 'two\n')
+    write(w.root, 'b.txt', 'B\n')
+    now(w)
+    await run({ ...w, a: [1], b: [2], recipe: recipe(PASS) })
+    show(w)
+    assert.equal(fs.existsSync(mark), false, fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8') : '')
+  })
+})

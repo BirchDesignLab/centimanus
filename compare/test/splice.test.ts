@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { git, gitLine, gitStarts, openStore } from '../src/git.ts'
 import type { Store } from '../src/git.ts'
 import { build, checkRanges, units } from '../src/units.ts'
-import type { Unit } from '../src/units.ts'
+import type { Limits, Unit } from '../src/units.ts'
 import { lines, tmp } from './helpers.ts'
 
 type Files = Record<string, string | Buffer | [mode: string, body: string]>
@@ -27,11 +27,11 @@ function tree(store: Store, files: Files): string {
   return gitLine(store, ['write-tree'], { index })
 }
 
-function between(start: Files, finish: Files) {
+function between(start: Files, finish: Files, limits?: Limits) {
   const store = openStore(tmp('compare-store'))
   const from = tree(store, start)
   const to = tree(store, finish)
-  const found = units(store, from, to)
+  const found = units(store, from, to, limits)
   const cannot = (chosen: Unit[]): string => {
     const r = build(store, from, chosen)
     return 'cannot' in r ? r.cannot : 'it was built'
@@ -233,4 +233,36 @@ test('listing units and building start no git process per file: 200 added, 60 ch
   before = gitStarts()
   build(store, from, found.filter((u) => u.kind === 'added'))
   assert.ok(gitStarts() - before <= 3, `the build of whole files started ${gitStarts() - before}`)
+})
+
+test('no hint is read from a file over the limit that came, went or moved, and one at the limit has it', () => {
+  const b = between({ gone: 'gone 678\n', move: 'move 678\n' }, { at: 'at 4567\n', over: 'over 678\n', moved: 'move 678\n' }, { hint: 8, split: 1000 })
+  assert.deepEqual(
+    b.found.map((u) => [u.path, u.kind, u.hint]),
+    [
+      ['at', 'added', 'at 4567'],
+      ['gone', 'deleted', ''],
+      ['moved', 'moved', ''],
+      ['over', 'added', ''],
+    ],
+  )
+  assert.equal(b.built(b.found), b.to)
+})
+
+test('a changed file over the limit at either end is one unit whole, said as too large to split', () => {
+  const small = lines('a', 'm', 'z')
+  const big = lines('A', 'm', 'Z', 'more')
+  const b = between({ grew: small, shrank: big, same: small }, { grew: big, shrank: small, same: lines('A', 'm', 'Z') }, { hint: 1000, split: 8 })
+  assert.deepEqual(
+    b.found.map((u) => [u.path, u.kind, u.hint]),
+    [
+      ['grew', 'large', 'too large to split'],
+      ['same', 'hunk', 'A'],
+      ['same', 'hunk', 'Z'],
+      ['shrank', 'large', 'too large to split'],
+    ],
+  )
+  assert.equal(b.holds(b.built([b.found[0] as Unit])).grew, `100644 ${big}`)
+  assert.equal(b.holds(b.built([b.found[0] as Unit])).shrank, `100644 ${big}`)
+  assert.equal(b.built(b.found), b.to)
 })

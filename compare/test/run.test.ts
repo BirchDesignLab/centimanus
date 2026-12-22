@@ -201,3 +201,42 @@ test('run wants a pin and then a now, and a recipe that captures as the pin did'
   await assert.rejects(run({ ...w, a: [1], b: [2], recipe: path.join(w.root, 'none.json') }), /cannot read the recipe/)
   await assert.rejects(run({ ...w, a: [1], b: [2], recipe: recipe(PASS, { chek: [] }) }), /chek/)
 })
+
+// Windows looks for a bare program name in the current folder first, unless this variable is set.
+test('ending a check that timed out never takes a taskkill from the current folder', { skip: process.platform !== 'win32' }, async () => {
+  const w = two()
+  const here = tmp('compare-planted')
+  fs.copyFileSync(path.join(process.env.SystemRoot ?? '', 'System32', 'whoami.exe'), path.join(here, 'taskkill.exe'))
+  const seen = tmp('compare-seen')
+  const pids = path.join(seen, 'pids')
+  write(seen, 'stays.mjs', "import fs from 'node:fs'\nfs.appendFileSync(process.env.PIDS, process.pid + '\\n')\nsetTimeout(() => {}, 30000)\n")
+  // cmd starts node and waits. Ending cmd alone leaves node running.
+  const check = [path.join(process.env.SystemRoot ?? '', 'System32', 'cmd.exe'), '/c', '%RUN% %SCRIPT%']
+  const before = process.cwd()
+  const variable = process.env.NoDefaultCurrentDirectoryInExePath
+  delete process.env.NoDefaultCurrentDirectoryInExePath
+  process.chdir(here)
+  try {
+    const env = { ...process.env, PIDS: pids, RUN: `"${process.execPath}"`, SCRIPT: `"${path.join(seen, 'stays.mjs')}"` }
+    assert.deepEqual(await outcomes(w, recipe('', { check, env: ['PIDS', 'RUN', 'SCRIPT'], timeoutMs: 1500 }), { env }), four('timed out'))
+  } finally {
+    process.chdir(before)
+    if (variable !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = variable
+  }
+  const alive = fs
+    .readFileSync(pids, 'utf8')
+    .trim()
+    .split('\n')
+    .map(Number)
+    .filter((pid) => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    })
+  for (const pid of alive) process.kill(pid)
+  assert.match(fs.readFileSync(pids, 'utf8'), /\d/, 'the check started one')
+  assert.deepEqual(alive, [], 'nothing the check started is left')
+})

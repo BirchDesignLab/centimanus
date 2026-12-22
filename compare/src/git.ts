@@ -31,11 +31,16 @@ let starts = 0
 /** How many git processes this program has started. A test holds a job to a number that does not grow with the files. */
 export const gitStarts = (): number => starts
 
+// A folder that is never made.
+const noHooks = (dir: string): string => path.join(dir, 'store.git', 'no-hooks').split(path.sep).join('/')
+
 type Said = { out: Buffer; err: Buffer }
 
 function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, input: Buffer | string = '', into: number | 'pipe' = 'pipe'): Said {
   starts++
-  const r = spawnSync('git', args, { cwd, env, input, timeout: TIMEOUT_MS, maxBuffer: MAX_BYTES, windowsHide: true, stdio: ['pipe', into, 'pipe'] })
+  // No hook of anyone's runs, whatever the machine's settings say, the making of the store included.
+  const quiet = ['-c', `core.hooksPath=${noHooks(cwd)}`]
+  const r = spawnSync('git', [...quiet, ...args], { cwd, env, input, timeout: TIMEOUT_MS, maxBuffer: MAX_BYTES, windowsHide: true, stdio: ['pipe', into, 'pipe'] })
   if (r.error || r.status !== 0) {
     const said = r.stderr?.toString('utf8').trim()
     throw new Error(`git ${args.find((a) => /^[a-z]/.test(a) && !a.includes('=') && !a.includes(path.sep))} failed: ${said || r.error?.message || `it ended with ${r.status ?? r.signal}`}`)
@@ -98,7 +103,6 @@ export const withScratch = <T>(store: Store, job: (index: string) => T): T => wi
 const SETTINGS = '2'
 
 function settings(store: Store): string {
-  const hooks = path.join(store.git, 'no-hooks').split(path.sep).join('/')
   return [
     '[core]',
     '\tautocrlf = false',
@@ -109,7 +113,7 @@ function settings(store: Store): string {
     '\tuntrackedCache = false',
     // An index in two files whose hash was not written reads back as empty.
     '\tsplitIndex = false',
-    `\thooksPath = ${JSON.stringify(hooks)}`,
+    `\thooksPath = ${JSON.stringify(noHooks(store.dir))}`,
     '[index]',
     '\tskipHash = false',
     '[gc]',

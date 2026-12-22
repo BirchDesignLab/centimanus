@@ -56,7 +56,7 @@ A check says its verdict. The last line of its standard output is one JSON objec
 
 ## What it does
 
-- **Store.** A private bare git repository per worktree, under `<data>/compare/<key>/`, where `<data>` is `CENTIMANUS_DATA`, else `data/` in the main checkout. Every git command names the store as its git folder but one: `git ls-files` in the worktree, to learn what it tracks, which only reads. A data folder inside the compared worktree, or inside its repository's git folder, is refused.
+- **Store.** A private bare git repository per worktree, under `<data>/compare/<key>/`, where `<data>` is `CENTIMANUS_DATA`, else `data/` in the main checkout. Every git command names the store as its git folder but one: `git ls-files` in the worktree, to learn what it tracks, which only reads. No hook of yours runs. A data folder inside the compared worktree, or inside its repository's git folder, is refused.
 - **Capture.** Everything the worktree's repository tracks that is on disk, even when an ignore rule now names it, and everything untracked that the ignore rules let through. The bytes are the bytes on disk: nothing in any `.gitattributes` converts them, and no filter runs. Paths are spelled as the folders spell them; two that differ only by letter case are refused. Left out, and said each time: a repository inside the worktree, a link, a folder that cannot be listed, and a file whose name git will not take (`nul`, `aux.ts`). A capture that would hold nothing where there are files is refused. Every look reads every file: size and time never decide that one is unchanged. A capture is two looks that match; after three tries it is "files still changing" and nothing is kept.
 - **Units.** One per zero-context hunk. An added, deleted or binary file is one unit whole, and so is a file whose mode changed, mode and content. A file deleted and a file added with the same content are one unit, "moved".
 - **A cell.** A changed file is the start's lines with each chosen unit's lines replaced by the finish's. The files are placed in a scratch index, giving a tree. It is checked out into a new folder for each attempt, `cells/<run id>/<cell>-<attempt>/`, built and checked, and the folder removed. Output and traces stay under `runs/`.
@@ -75,6 +75,7 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 - A program a check starts and leaves behind is not ended.
 - Units are the differ's hunks: two edits on neighbouring lines are one unit, and two changes to one line cannot be told apart.
 - The repository's `.git/info/exclude` and your own global ignore file apply. A `core.excludesFile` set in the repository's own config does not.
+- No line of a file over 1 MB that came, went or moved is shown beside its unit. A changed file over 64 MB is one unit whole, "too large to split".
 - Two commands at once on one worktree are not supported.
 - On Windows the disk has no executable bit, so a capture there holds every file as not executable.
 

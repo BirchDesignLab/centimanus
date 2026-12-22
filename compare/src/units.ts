@@ -1,7 +1,7 @@
 // The units between two captures, and the tree of any choice of them laid on the start.
 //
-// A unit is one zero-context hunk of one file. A file that was added, deleted, is binary or changed
-// its mode is one unit whole, mode and content; a file deleted and a file added with the same
+// A unit is one zero-context hunk of one file. A file that was added, deleted, is binary, is too
+// large to split or changed its mode is one unit whole, mode and content; a file deleted and a file added with the same
 // content are one unit, "moved". Git says which files and which line ranges changed. A cell's file
 // is put together here from the two files' own lines: the start's, with each chosen range replaced
 // by the finish's lines for it. A cell is a tree id, made in a scratch index with no working folder.
@@ -12,7 +12,7 @@ import { clash, nulList, rawOf, textOf } from './capture.ts'
 import { git, gitInto, gitLine, Refused, withFolder } from './git.ts'
 import type { Store } from './git.ts'
 
-export type Kind = 'hunk' | 'added' | 'deleted' | 'binary' | 'mode' | 'moved'
+export type Kind = 'hunk' | 'added' | 'deleted' | 'binary' | 'large' | 'mode' | 'moved'
 
 /** Which lines of the start's file give way to which lines of the finish's. Counted from 0. */
 export type Range = { oldAt: number; oldCount: number; newAt: number; newCount: number }
@@ -35,6 +35,10 @@ export type Unit = {
 }
 
 const HINT = 72
+
+/** In bytes: no hint is read from a file that came, went or moved over the one, and no changed file over the other is split. */
+export type Limits = { hint: number; split: number }
+const LIMITS: Limits = { hint: 1024 * 1024, split: 64 * 1024 * 1024 }
 
 // A file's lines, split after each LF; a CR stays in its line. Kept as where each line starts, one
 // number a line and the end after the last, so a file may have any number of them.
@@ -115,6 +119,20 @@ function readBlobs(store: Store, oids: string[], take: (bytes: Buffer, i: number
   })
 }
 
+// How many bytes each of these contents has.
+function sizesOf(store: Store, oids: string[]): Map<string, number> {
+  const all = [...new Set(oids)]
+  if (!all.length) return new Map()
+  const said = gitLine(store, ['cat-file', '--batch-check'], { input: all.map((o) => `${o}\n`).join('') }).split('\n')
+  return new Map(
+    all.map((oid, i) => {
+      const size = /^[0-9a-f]+ blob (\d+)$/.exec(said[i] ?? '')?.[1]
+      if (size === undefined) throw new Error(`the store cannot give the content ${oid}: ${said[i] ?? 'nothing was said'}`)
+      return [oid, Number(size)]
+    }),
+  )
+}
+
 const HEAD_BYTES = 256
 
 // The first bytes of each line of a file. A line ends at LF and nowhere else.
@@ -146,9 +164,10 @@ const pairOf = (from: string | null, to: string | null): string => `${from}..${t
 // The line ranges git sees in each changed file, by the pair of contents. null: binary. Only the
 // headers are read. In a diff each line of a file has +, - or a backslash before it, so a line that
 // starts with a header's word is a header.
-function rangesOf(store: Store, start: string, finish: string): Map<string, Range[] | null> {
+function rangesOf(store: Store, start: string, finish: string, limits: Limits): Map<string, Range[] | null> {
   const found = new Map<string, Range[] | null>()
-  const args = ['diff-tree', '-r', '-p', '-U0', '--diff-filter=M', '--full-index', '--inter-hunk-context=0', '--diff-algorithm=myers', '--indent-heuristic', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', start, finish]
+  // Git calls a file over the threshold binary, unread.
+  const args = ['-c', `core.bigFileThreshold=${limits.split}`, 'diff-tree', '-r', '-p', '-U0', '--diff-filter=M', '--full-index', '--inter-hunk-context=0', '--diff-algorithm=myers', '--indent-heuristic', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', start, finish]
   withFolder(store, (dir) => {
     const file = path.join(dir, 'diff')
     gitInto(store, args, file)
@@ -184,7 +203,7 @@ const hintOfFile = (bytes: Buffer): string => {
   return bytes.includes(0) ? '' : clipped(lf < 0 ? bytes : bytes.subarray(0, lf))
 }
 
-export function units(store: Store, start: string, finish: string): Unit[] {
+export function units(store: Store, start: string, finish: string, limits: Limits = LIMITS): Unit[] {
   const raw = nulList(git(store, ['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', start, finish]))
   const entries: (Entry & { status: string })[] = []
   for (let i = 0; i < raw.length; i += 2) {
@@ -201,14 +220,17 @@ export function units(store: Store, start: string, finish: string): Unit[] {
 
   // What must be read, in one go: a file that came or went for its first line, a changed one whole,
   // both its ends one after the other.
-  const isHunks = (e: Entry & { status: string }): boolean => e.status !== 'A' && e.status !== 'D' && e.fromMode === e.mode
-  const ranges = entries.some(isHunks) ? rangesOf(store, start, finish) : new Map<string, Range[] | null>()
+  const sizes = sizesOf(store, entries.flatMap((e) => [e.fromOid, e.oid].filter((o) => o !== null)))
+  const over = (limit: number, ...oids: (string | null)[]): boolean => oids.some((o) => o !== null && (sizes.get(o) ?? 0) > limit)
+  const tooLarge = (e: Entry): boolean => over(limits.split, e.fromOid, e.oid)
+  const isHunks = (e: Entry & { status: string }): boolean => e.status !== 'A' && e.status !== 'D' && e.fromMode === e.mode && !tooLarge(e)
+  const ranges = entries.some(isHunks) ? rangesOf(store, start, finish, limits) : new Map<string, Range[] | null>()
   const hints = new Map<string, string>()
   const wanted: { oid: string; take: (bytes: Buffer) => void }[] = []
   for (const e of entries) {
     if (e.status === 'A' || e.status === 'D') {
       const oid = (e.oid ?? e.fromOid) as string
-      wanted.push({ oid, take: (bytes) => void hints.set(oid, hintOfFile(bytes)) })
+      if (!over(limits.hint, oid)) wanted.push({ oid, take: (bytes) => void hints.set(oid, hintOfFile(bytes)) })
     } else if (isHunks(e)) {
       const pair = pairOf(e.fromOid, e.oid)
       const found = ranges.get(pair)
@@ -249,6 +271,7 @@ export function units(store: Store, start: string, finish: string): Unit[] {
     if (status === 'A') whole('added', [e], e.path, hints.get(e.oid as string) ?? '')
     else if (status === 'D') whole('deleted', [e], e.path, hints.get(e.fromOid as string) ?? '')
     else if (e.fromMode !== e.mode) whole('mode', [e], e.path, `${e.fromMode} to ${e.mode}`)
+    else if (tooLarge(e)) whole('large', [e], e.path, 'too large to split')
     else {
       const pair = pairOf(e.fromOid, e.oid)
       const found = ranges.get(pair)

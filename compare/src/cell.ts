@@ -22,9 +22,12 @@ const PIPE_GRACE_MS = 2000
 
 type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string }
 
+// By its full path: a bare name is looked for in the current folder first.
+const TASKKILL = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
+
 function killTree(pid: number): void {
   try {
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000, windowsHide: true })
+    if (process.platform === 'win32') spawnSync(TASKKILL, ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000, windowsHide: true })
     else process.kill(-pid, 'SIGKILL')
   } catch {
     // already gone
