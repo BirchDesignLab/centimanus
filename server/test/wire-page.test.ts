@@ -145,3 +145,19 @@ test('a refusal that does not mean the key is wrong keeps it', async (t) => {
   await (await other.module('/src/api.ts')).answerAsk(1, 'yes')
   assert.equal(other.storage.get(PAIRING), KEY)
 })
+
+// ---------- the tally ----------
+
+test('while the wire is not known the tally does not say that nothing needs you', async () => {
+  const inbox = { counts: { move: 0, working: 2 } }
+  const b = await browser()
+  const tally = (wire: WireAnswer | null) => b.draw('/src/App.tsx', 'Tally', { inbox, stops: 0, wire })
+  for (const reason of ['the wire did not answer in time', 'not read yet']) {
+    const drawn = await tally({ known: false, reason })
+    assert.doesNotMatch(drawn, /Nothing needs you/)
+    assert.match(drawn, /The wire could not be read\. 2 sessions are working\./)
+  }
+  for (const wire of [null, EMPTY]) assert.match(await tally(wire), /Nothing needs you\. 2 sessions are working\./)
+  // What is counted is still said.
+  assert.match(await b.draw('/src/App.tsx', 'Tally', { inbox, stops: 1, wire: { known: false, reason: 'x' } }), /<b>1<\/b> needs you/)
+})

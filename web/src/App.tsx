@@ -8,7 +8,7 @@ import { Sheet } from './Sheet.tsx'
 import { Since } from './Since.tsx'
 import { ago } from './time.ts'
 import { AsksGroup, OnTheWire, WireSheet, WireStrip } from './Wire.tsx'
-import { countingAsks, freshAsks, routeOf, rowNote, rowOfHand, waiting, wireRoute } from './wireWords.ts'
+import { calmWords, countingAsks, freshAsks, routeOf, rowNote, rowOfHand, waiting, wireRoute } from './wireWords.ts'
 import { GROUPS, place, stateOf, tally, tokenCount } from './words.ts'
 
 type Face = 'night' | 'day'
@@ -366,7 +366,7 @@ export function App() {
     <div className={cx('app', selected && 'has-selection')}>
       <header className="masthead">
         <div className="masthead__name">Inbox</div>
-        <Tally inbox={inbox} stops={stops} />
+        <Tally inbox={inbox} stops={stops} wire={wire} />
         <div className="masthead__tools">
           {lost && <span className="lost">Not reaching the inbox</span>}
           <button type="button" className="btn btn--bare" onClick={() => void cycleAlerts()} title={ALERT_HELP[alerts]}>
@@ -440,13 +440,14 @@ export function App() {
   )
 }
 
-function Tally({ inbox, stops }: { inbox: Inbox | null; stops: number }) {
+export function Tally({ inbox, stops, wire }: { inbox: Inbox | null; stops: number; wire: WireAnswer | null }) {
   if (!inbox) return <p className="tally" />
   const c = inbox.counts
   if (!stops && !c.move) {
     return (
       <p className="tally tally--clear" aria-live="polite">
-        Nothing needs you.{c.working ? ` ${tally(c.working, 'session is', 'sessions are')} working.` : ''}
+        {calmWords(wire)}
+        {c.working ? ` ${tally(c.working, 'session is', 'sessions are')} working.` : ''}
       </p>
     )
   }

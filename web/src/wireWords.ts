@@ -239,6 +239,10 @@ export function countingAsks(answer: WireAnswer | null, now: number): WireAsk[] 
   return [...once.values()]
 }
 
+// What the tally says when nothing is counted. A wire that is not known may hold a question, so it is
+// not said that all is calm.
+export const calmWords = (answer: WireAnswer | null): string => (answer && !answer.known ? 'The wire could not be read.' : 'Nothing needs you.')
+
 // The tally and the tab: rows stopped and unseen, and the asks, which only the developer can answer.
 export function waiting(rows: readonly Row[], unseen: number, answer: WireAnswer | null, now: number): { stops: number; unseen: number } {
   const asks = countingAsks(answer, now).length

@@ -42,7 +42,7 @@ One screen in two parts. On the left, the list of sessions, in groups. On the ri
 
 ### The masthead
 
-The masthead shows a tally, an alert control and a theme switch. The tally says how many sessions need the developer (open [asks](#the-wire) among them), how many are the developer's move, and how many are working. When none is waiting it says "Nothing needs you." The alerts button cycles off, stops, all: a desktop notification for an agent that needs the developer, and for a finished turn at "all". It never notifies for what was already on the page when it opened, nor while the page is in front. The other button swaps the night and day faces. The tab title carries the unseen count, and the tab icon gains a dot when something is unseen (warm for an agent that needs the developer).
+The masthead shows a tally, an alert control and a theme switch. The tally says how many sessions need the developer (open [asks](#the-wire) among them), how many are the developer's move, and how many are working. When none is waiting it says "Nothing needs you.", or "The wire could not be read." while the wire is not known, since a question may be waiting on it. The alerts button cycles off, stops, all: a desktop notification for an agent that needs the developer, and for a finished turn at "all". It never notifies for what was already on the page when it opened, nor while the page is in front. The other button swaps the night and day faces. The tab title carries the unseen count, and the tab icon gains a dot when something is unseen (warm for an agent that needs the developer).
 
 ### The groups
 
