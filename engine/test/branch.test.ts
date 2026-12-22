@@ -10,11 +10,12 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { argsReason, arrives, callsOf, changeLost, changedRule, commitAt, commitIn, findCall, folderIn, laterSeat, makeWorktree, namesCheckout, outAt, parseBranch, promptOf, replayUpTo, sameSeat, walk } from '../src/branch.ts'
 import type { Call } from '../src/branch.ts'
+import { markerFile } from '../src/checkout.ts'
 import { readPrior } from '../src/continue.ts'
 import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import { branchCommand, briefCommand, continueCommand, seams } from '../src/main.ts'
-import { realOf } from '../src/paths.ts'
+import { locksDir, realOf } from '../src/paths.ts'
 import { run } from '../src/runtime.ts'
 import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
 import { BRIEF_SCRIPT } from '../src/seatcommit.ts'
@@ -924,4 +925,190 @@ test('the changed call of a web brief is shown with the tools it gets: the reade
   assert.equal(await branchCommand([g.id, '--at', 'implementer', '--on', 'claude', '--cap', '2']), 0, why(v))
   assert.match(v.text(), /^ {2}the changed call \w{8}: claude .*tools Bash,Read,Edit,Write,Glob,Grep, /m)
   assert.doesNotMatch(v.text(), /if it is the reader/)
+})
+
+// ---------- refusals of the command, each with nothing made ----------
+// A run of labels.js, and the command that would branch it at its first call, on Codex.
+const atA = async (w: World, o: Partial<RunSpec> = {}) => {
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a'] }, o)
+  return { f, go: [f.id, '--at', 'a', '--on', 'codex', '--cap', '3', '--go'] }
+}
+const naming = (dir: string): string => file(`Fix ${path.join(dir, 'web', 'a.txt')}`)
+// Another checkout of the same repository, apart from the first.
+const another = (w: World): string => {
+  const at = path.join(realOf(tmp('engine-other-')), 'other')
+  sh(w.r.dir, 'worktree', 'add', '-q', '--detach', at)
+  return at
+}
+
+test('refused with nothing made: a prompt or args that name the checkout named with --repo', async () => {
+  const w = quietWorld()
+  const { go } = await atA(w)
+  const other = another(w)
+  await refused(w, [...go, '--repo', other, '--prompt', naming(other)], /the prompt for call 1 names the first checkout/)
+  await refused(w, [...go, '--repo', other, '--args', file(JSON.stringify({ labels: ['a'], note: other }))], /the args name the first checkout/)
+  assert.equal(await branchCommand([...go.slice(0, -1), '--repo', other, '--prompt', naming(tmp('engine-apart-'))]), 0, why(w))
+})
+
+test('refused with nothing made: a branch of a branch whose prompt names the checkout the first one is inside', async () => {
+  const w = quietWorld()
+  const { go } = await atA(w)
+  assert.equal(await branchCommand(go), 0, why(w))
+  const b = ran(w)
+  w.quiet()
+  await refused(w, [b.id, '--at', 'a', '--cap', '3', '--go', '--prompt', naming(w.r.dir)], /the prompt for call 1 names the first checkout/)
+})
+
+test('refused with nothing made: a run whose folder is not inside its checkout', async () => {
+  const w = quietWorld()
+  const { f, go } = await atA(w)
+  const elsewhere = bare().dir
+  rewrite(f.dir, (l) => (l.type === 'preflight_ok' ? { ...l, repo: elsewhere } : l))
+  await refused(w, go, /the run's folder .* is not inside its checkout .*, so it cannot be found in a worktree/)
+})
+
+test('refused with nothing made: a folder the run worked in that the commit does not have', async () => {
+  const w = quietWorld()
+  // Git keeps no empty folder, so the checkout is clean with it and no commit has it.
+  const empty = path.join(w.r.dir, 'empty')
+  fs.mkdirSync(empty)
+  const { go } = await atA(w, { cwd: empty })
+  await refused(w, go, /the run worked in empty\/ of its checkout, and commit [0-9a-f]{12} has no such folder/)
+})
+
+test('refused with nothing made: a Codex call with no model on record, until one is named', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a'] }, { seatMap: { default: { seat: 'codex', model: 'gpt-x' } } })
+  // As a journal that kept no model for the call has it.
+  rewrite(f.dir, (l) => {
+    if (l.type !== 'agent_reserved') return l
+    const { model: _, ...rest } = l
+    return rest as Line
+  })
+  const go = [f.id, '--at', 'a', '--effort', 'low', '--cap', '3']
+  await refused(w, [...go, '--go'], /call 1 has no model on record: name one with --model/)
+  assert.equal(await branchCommand([...go, '--model', 'gpt-x']), 0, why(w))
+})
+
+test('refused with nothing made: a run whose script is gone', async () => {
+  const w = quietWorld()
+  const at = script('gone', "return await agent('one', { label: 'a' })")
+  const f = await firstOf(w, at, {})
+  fs.rmSync(at)
+  await refused(w, [f.id, '--at', 'a', '--on', 'codex', '--cap', '3', '--go'], /^Error: the script does not exist: /)
+})
+
+test('refused with nothing made: a --repo that is no git checkout', async () => {
+  const w = quietWorld()
+  const { go } = await atA(w)
+  await refused(w, [...go, '--repo', tmp('engine-plain-')], /^Error: --repo is not a git checkout: /)
+})
+
+test("refused with nothing made: a place for the worktree that a run's lock or marker names", async () => {
+  const w = quietWorld()
+  const { go } = await atA(w)
+  const named = path.join(w.r.dir, 'sandbox', 'engine', 'branches')
+  const record = { runId: 'en_held', pid: 1, startedAt: '2026-01-01T00:00:00.000Z', touchedAt: '2026-01-01T00:00:00.000Z', repo: w.r.dir, runDir: named }
+  const lock = path.join(locksDir(w.r.data), 'held.json')
+  fs.mkdirSync(path.dirname(lock), { recursive: true })
+  fs.writeFileSync(lock, JSON.stringify(record))
+  await refused(w, go, /the run folder is run en_held's, named by the lock /)
+  fs.rmSync(lock)
+  const marker = markerFile(w.r.dir) as string
+  fs.writeFileSync(marker, JSON.stringify({ ...record, lockFile: path.join(tmp('engine-gone-'), 'none.json') }))
+  await refused(w, go, /the run folder is run en_held's, named by the marker /)
+  fs.rmSync(marker)
+  assert.equal(await branchCommand(go), 0, why(w))
+})
+
+test('refused on the command line: an option given twice, and a blank value', () => {
+  assert.throws(() => parseBranch(['en_x', '--at', '1', '--at', '2', '--cap', '1']), /^Error: --at is given twice$/)
+  assert.throws(() => parseBranch(['en_x', '--at', '1', '--cap', '1', '--timeout-min', '5', '--timeout-min', '9']), /^Error: --timeout-min is given twice$/)
+  for (const blank of ['', '  ']) assert.throws(() => parseBranch(['en_x', '--at', '1', '--cap', '1', '--model', blank]), /^Error: --model needs a value$/)
+})
+
+// ---------- what the seat is given ----------
+test("the first run's timeout, at-once, permission mode, hold and default context are the branch's", async () => {
+  const w = quietWorld()
+  const { go } = await atA(w, { launch: { timeoutMin: 7, atOnce: 2, permissionMode: 'plan', holdMaxMin: 9, lean: false } })
+  assert.equal(await branchCommand(go), 0, why(w))
+  assert.equal(w.codex.calls[0]?.timeoutMs, 7 * 60_000)
+  const read = readPrior(w.r.data, ran(w).id)
+  assert.ok(!('refused' in read), JSON.stringify(read))
+  const kept = read.launch ?? {}
+  assert.deepEqual([kept.timeoutMin, kept.atOnce, kept.permissionMode, kept.holdMaxMin, kept.lean], [7, 2, 'plan', 9, false])
+  assert.match(w.text(), /^ +now codex .*, default context$/m)
+  assert.match(w.text(), /^ {2}the changed call .*default context/m)
+})
+
+// ---------- what is said ----------
+test('a call before the named one that the script had not asked for by then is said to be paid for again', async () => {
+  const w = world((req) => ({ output: 'ok', ...(req.label === 'a1' ? { afterMs: 500 } : {}) }), ok)
+  // b1 and b2 end while a1 is out, so c begins with nothing unfinished; replayed, a1 comes back at
+  // once and c is asked before b2.
+  const two = script('two', "const one = (l) => agent(`say ${l}`, { label: l })\nawait parallel([async () => { await one('a1'); await one('c') }, async () => { await one('b1'); await one('b2') }])\nreturn 'done'")
+  const f = await firstOf(w, two, {})
+  assert.equal(await branchCommand([f.id, '--at', 'c', '--on', 'codex', '--cap', '4', '--go']), 0, why(w))
+  assert.match(w.text(), /^b2 came before it, but the script had not asked for it by then: it is paid for again$/m)
+  assert.doesNotMatch(w.text(), /^(a1|b1) came before it/m)
+  assert.deepEqual([labelsOf(w.codex), labelsOf(w.claude)], [['c'], ['b2']])
+})
+
+test('a script changed since the run is said to be, and an unchanged one is not', async () => {
+  const w = quietWorld()
+  const at = script('edited', "return await agent('one', { label: 'a' })")
+  const f = await firstOf(w, at, {})
+  const go = [f.id, '--at', 'a', '--on', 'codex', '--cap', '3']
+  const changed = /^the script has changed since that run: it may act differently after the branch point$/m
+  assert.equal(await branchCommand(go), 0, why(w))
+  assert.doesNotMatch(w.text(), changed)
+  fs.appendFileSync(at, '// edited since\n')
+  w.quiet()
+  assert.equal(await branchCommand(go), 0, why(w))
+  assert.match(w.text(), changed)
+})
+
+test('a run that worked below the top is said to work in that folder again, and one at the top is not', async () => {
+  const w = quietWorld()
+  const sub = /^ {6}it works in its (.*) folder, as that run did$/m
+  const top = await atA(w)
+  assert.equal(await branchCommand(top.go.slice(0, -1)), 0, why(w))
+  assert.doesNotMatch(w.text(), sub)
+  const below = await atA(w, { cwd: path.join(w.r.dir, 'web') })
+  w.quiet()
+  assert.equal(await branchCommand(below.go.slice(0, -1)), 0, why(w))
+  assert.equal(sub.exec(w.text())?.[1], 'web')
+})
+
+test('no Claude ping is spoken of when no seat of the branch is Claude', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a'] }, { seatMap: { default: { seat: 'codex', model: 'gpt-x' } } })
+  assert.equal(await branchCommand([f.id, '--at', 'a', '--effort', 'low', '--cap', '3']), 0, why(w))
+  assert.doesNotMatch(w.text(), /Claude may be pinged/)
+})
+
+test('the list says that a call comes after one with no label', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, script('after', "await agent('one', { label: 'a' })\nawait agent('no label')\nreturn await agent('two', { label: 'b' })"), {})
+  assert.equal(await branchCommand([f.id]), 0, why(w))
+  assert.match(w.text(), /^ {2}1 a .* can be branched at, from /m)
+  assert.match(w.text(), /^ {2}3 b .* cannot be branched at: it comes after a call with no label$/m)
+})
+
+test('the list says of each call when no commit holds what it saw, or when the commit is not known', async () => {
+  const w = quietWorld()
+  const f = await firstOf(w, fixture('labels.js'), { labels: ['a', 'b', 'c'] })
+  // b began on uncommitted work; c is as a run made before trees were kept, after another, wrote it.
+  rewrite(f.dir, (l) => {
+    if (l.type === 'run_start') return { ...l, follows: 'en_older' }
+    if (l.type !== 'agent_reserved') return l
+    if (l.label === 'b') return { ...l, tree: { head: w.r.head, changed: 2 } }
+    if (l.label !== 'c') return l
+    const { tree: _, ...rest } = l
+    return rest as Line
+  })
+  assert.equal(await branchCommand([f.id]), 0, why(w))
+  assert.match(w.text(), /^ {2}1 a .* can be branched at, from /m)
+  assert.match(w.text(), /^ {2}2 b .* cannot be branched at: call 2 began on work that was never committed, so no commit holds what it saw$/m)
+  assert.match(w.text(), /^ {2}3 c .* commit not known \(.*follows run en_older.*\): branch with --from-commit <sha>$/m)
 })
