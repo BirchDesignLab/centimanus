@@ -397,3 +397,21 @@ What Codex says when its sandbox refuses a command: one lean `codex exec --json`
 - **Lean, before the fix:** both the write and `git status` were rejected before they started ("blocked by policy"), and the `--json` stream had no tool item at all. `--ignore-user-config` had dropped the config's `[windows] sandbox = "elevated"`, and without it Codex on Windows runs no command. Output kept in `sandbox/codex-refusal/lean-nosandbox/` and `lean-read-nosandbox/`.
 - **Default, and lean after carrying `windows.sandbox` over:** `git status` ran (`command_execution`, completed, exit 0). The write ran and Windows denied it: `command_execution`, `failed`, exit 1, "Access to the path ... is denied".
 - **For #106:** neither the stream nor the rollout marks a sandbox refusal apart from any command that exits non-zero. The rollout gives only the error text. So Codex's refused count stays null, and the books say "not reported".
+
+## codex-threads.mjs (inbox: threads opened by hand)
+
+What a Codex thread opened in the desktop app writes to its rollout, for the inbox's reading of it (`server/src/codex.ts`). Read only, over every rollout under `$CODEX_HOME/sessions`. Those files hold private work, so it prints and writes (`sandbox/codex-threads/summary.json`) keys, value types, counts and a few fixed enum values, never a text, title, path, name or id. Nothing is paid for.
+
+**Run 12-22-26** (218 rollouts: 11 threads of Codex Desktop 0.173.0-alpha to 0.179.0, 6 spawned threads, 58 guardians, 143 `codex exec` lanes, none from the terminal):
+
+- **Sources:** `vscode` (a thread) 11, `exec` 143, `subagent.other:guardian` 58, `subagent.thread_spawn` 6. No thread has a `parent_thread_id`; every spawned one does.
+- **Copied history:** 3 of 6 spawned threads start with a copy of their parent's lines (200 or more, with the parent's `session_meta` second and a `turn_aborted` in each). `subagent_history_start_ordinal` is a number on exactly those 3.
+- **Turns:** all 73 thread turns open with `task_started` and then a `UserMessage` item. No spawned turn has a `UserMessage`. 70 completed, 3 stopped (`turn_aborted`, reason `interrupted`, always in an open turn).
+- **Errors:** `task_complete.error` was an object `{codex_error_info, message}` with a string message in 3 guardian turns, and never seen elsewhere.
+- **Questions:** 24 items with a `questions` array in threads (25 calls of `request_user_input_async`), 6 in lanes, none in spawned threads; `delivery` is `async`; a question is `{title, options}`, options an array of strings or null. 16 got a reply in the same turn; 3 an ordinary message in the same turn; 5 were open when the turn ended and the next word was a later turn's. No two stood at once.
+- **A reply** is a `UserMessage` whose text is `<send_user_message_question_reply>`, a JSON array of `{questionItemId, question, answer}`, and the closing tag. **`questionItemId` is not the item's id:** it is itself a JSON array, `["request_user_input_async", <item id>, <question index>]`, and all 16 named the latest item's id this way.
+- **Items:** `CommandExecution` always has `parsed_cmd[0].cmd` (3,889 of 3,889). `FileChange.changes` is an object. `SubAgentActivity.kind` is `started`, `interacted` or `completed`. `UserMessage.content` parts are `text` and `local_image`; 10 start with `# Files mentioned by the user`, each with `## My request`.
+- **Tokens:** `total_tokens` equals `input_tokens + output_tokens` in all 6,888 `token_count` lines with an `info`.
+- **Silence:** the longest between two of these facts in an open turn was 203 s in a thread and 251 s in a spawned one (396 s in a lane).
+- **File times:** the modified time was more than 5 minutes behind the last line in 7 of 11 threads, 21 of 143 lanes, 5 of 6 spawned and 28 of 58 guardians (at most 836 minutes); the change time was never a minute behind.
+- **Zero today:** questions in spawned threads, thread turns whose `approvals_reviewer` is `user`, threads from the terminal.
