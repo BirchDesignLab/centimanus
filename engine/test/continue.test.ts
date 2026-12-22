@@ -17,7 +17,7 @@ import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
 import type { Limits } from '../src/seats/room.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
-import { fixture, guard, limits, repo, sh } from './helpers.ts'
+import { fixture, guard, limits, repo, sh, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 
 type Reply = (req: SeatRequest, nth: number) => FakeReply
@@ -305,6 +305,31 @@ test('Claude refused for usage: the call is held until the reset its refusal nam
   assert.equal(claude.calls.length, 3)
   assert.deepEqual(got.of('agent_reserved').filter((l) => l.label === 'a').map((l) => [l.seat, l.attempt]), [['claude', 1], ['claude', 2]], 'the second try is one more paid attempt')
   assert.ok(got.logs.some((m) => m === `Claude refused "a" for usage: the call is held until ${new Date(until + 10).toISOString()}, then made again`), JSON.stringify(got.logs))
+})
+
+// The cap is a hard number: what was reserved while a call waited for its window counts.
+test('calls held at a usage window are not made again past the cap: the run ends capped, and no script hears a null for them', async () => {
+  const script = (body: string): string => {
+    const at = path.join(tmp('engine-script-'), 'held.js')
+    fs.writeFileSync(at, `export const meta = {\n  name: 'held',\n}\nconst ask = async (l) => log(\`\${l}: \${await agent(l, { label: l })}\`)\n${body}\nreturn 'done'\n`)
+    return at
+  }
+  const clock = Date.now()
+  const wall = { fail: 'refused', wall: { until: clock + 300 } }
+  // One call held while the others take the rest of the cap.
+  let a = 0
+  const one = fakeSeat('claude', (req) => (req.label === 'a' && ++a === 1 ? wall : { output: 'ok' }))
+  const r = await launch(repo(), [], ok, { script: script("await parallel([() => ask('a'), async () => { await ask('c'); await ask('b') }])"), seats: { claude: one }, cap: 3, holdSpareMs: 10 }, { now: () => clock })
+  assert.deepEqual(r.end, { how: 'capped' })
+  assert.deepEqual([r.of('agent_reserved').length, one.calls.length, r.of('capped').length], [3, 3, 1])
+  assert.deepEqual([r.logs.filter((m) => /^[abc]: ok$/.test(m)).length, r.logs.filter((m) => /: null$/.test(m)).length], [2, 0])
+  // Four held together at one window: one place is left, and one of them takes it.
+  const four = fakeSeat('claude', (_req, nth) => (nth <= 4 ? wall : { output: 'ok' }))
+  const s = await launch(repo(), [], ok, { script: script("await parallel(['a', 'b', 'c', 'd'].map((l) => () => ask(l)))"), seats: { claude: four }, cap: 5, holdSpareMs: 10 }, { now: () => clock })
+  assert.deepEqual(s.end, { how: 'capped' })
+  assert.deepEqual([s.of('agent_reserved').length, four.calls.length, s.of('capped').length], [5, 5, 1])
+  assert.equal(s.logs.filter((m) => /^[abcd]: ok$/.test(m)).length, 1)
+  assert.equal(s.logs.filter((m) => /: null$/.test(m)).length, 0)
 })
 
 test('a Claude refusal whose reset is past the longest wait, or any other Claude failure, is a failed call', async () => {

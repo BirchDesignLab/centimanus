@@ -1029,7 +1029,13 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
             await sleep(until - at, st.stop.signal)
-            if (st.ending) break
+            if (st.ending && st.ending !== 'capped') break
+            // Others may have been reserved while it waited: past the cap it is not made again, and
+            // ends as any call at the cap does. No await from here to the count.
+            if (st.reserved >= o.cap) {
+              cap()
+              return hang()
+            }
           }
           holds += 1
           st.reserved += 1
