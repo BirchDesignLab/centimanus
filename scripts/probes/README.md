@@ -484,3 +484,48 @@ The run of 12-22-26 (Windows 11, about 220 rollouts, the largest 44 MB):
 - **Hook address:** 1,271 posts in 40 s, none failed. Median 1.1 ms, 99th 18 ms, worst 75.5 ms.
 - **Rows:** none at 0.1 s, 9 at 0.6 s, 14 at 2.2 s and no change after. 6 in "your move", 1 working, 3 recent, 4 quiet, none in "needs you".
 - A row appeared only once its rollout had been read to the end, so no stale question showed during the read.
+
+## compare-watch.mjs
+
+Measure save bursts, quiet periods and how many saves a fixed sampling interval could fold together. With `--capture`, count [compare](../../compare/README.md) units between captures and against the first capture, then check which changed files had matching notifications.
+
+```
+node --disable-warning=ExperimentalWarning scripts/probes/compare-watch.mjs --root <dir> --out <dir> [--for <minutes, default 240>] [--exclude <name>]...
+node --disable-warning=ExperimentalWarning scripts/probes/compare-watch.mjs --root <dir> --out <dir> --capture [--every <seconds, default 120>] [--quiet <seconds, default 5>] [--min-gap <seconds, default 15>]
+```
+
+Choose a new output folder outside the watched folder and its Git folders. Make the file `<out>/stop` or press Ctrl-C to end early. The probe starts no vendor, reads no session records, installs or calls no hook, writes no project file content, runs no check and opens no network connection.
+
+- **Metadata only** is the default. The listener lists directories and observes names, sizes and modification times. Git supplies tracked paths and ignored folders. The probe opens no project file for content, creates no store and discards the ID salt at exit.
+- **Content capture** keeps full copies in `data/compare/<key>/store.git`, including untracked files that pass the filters. The salt stays in `data/salt`. Private `data/capture.json` holds the exact `exclude` array passed to each scan, including escaped names. Preserve those patterns when reopening the store. Protect the entire output folder and delete it when finished. The three logs and console output use salted IDs. The private Git store necessarily contains names and bytes.
+
+### Listening and scheduling
+
+Windows and macOS use a single recursive listener at the root so a handle below a directory cannot block a rename. Other platforms use per-directory listeners. The probe refuses to start if Git cannot supply the initial policy or the root listener cannot open.
+
+Skip Git metadata, directories ignored by Git and literal names supplied by `--exclude` at any depth. The built-in names are `node_modules`, `dist`, `build`, `.next`, `coverage`, `.turbo` and `out`. Git checks the directory itself. A folder containing only ignored files can still receive a tracked or unignored file. Tracked files take priority for both listening and capture. Individual ignored files outside an ignored directory can still generate events.
+
+With per-directory listeners, the probe inventories files already present when a new listener opens. Stale handles close even when Git cannot refresh the policy. An outage schedules one reconciliation. A failing listener retries after 1, 2, 4, 8 and 16 seconds and then stays unavailable for that gap. A successful recovery prompts a fresh look.
+
+With capture enabled, a qualifying save starts the quiet countdown. Nameless callbacks, listening gaps, watcher errors, failed captures and worker loss also schedule a look. Each increments a counter. A landed capture clears only the signals already present when requested. New signals stay pending. A burst waits for quiet or twice the quiet period from its first signal, capped at 15 seconds, whichever comes first. The minimum gap, an active capture and dispatch latency can delay the actual start. Each start resets the periodic timer. Busy ticks are logged and skipped. A capture taking over 10 seconds or over a quarter of the current minimum gap doubles that gap up to 15 minutes.
+
+At stop the listener drains an active attempt, closes and takes one final look if saves or uncertainty remain. This bypasses the minimum gap. Check the ending row for `lastCapture` and remaining uncertainty even on exit 0. Changes after listeners close have no notification coverage.
+
+### Limits
+
+- Native recursive delivery includes ignored traffic before callback filtering. Build output can still flood the queue. A missing name schedules reconciliation but reveals neither the originating file nor any intermediate bytes. A directory move can arrive without individual file events. A reported directory rename or the disappearance of a known folder prompts a look without adding a file save.
+- With per-directory listeners a large tree can stall callbacks during discovery or refresh. On one Windows trial of this fallback, about 5,000 directories took two seconds to start and roughly half a second to rescan. That trial used the earlier per-directory implementation.
+- With `core.splitIndex`, Git's listing can update a shared index file's modification time. Its contents stay unchanged. Compare's own listing has the same limit.
+- A persistently failing capture can be retried every minimum gap. Slow captures increase that gap. A missed save or a whole series of overwritten states may be unrecoverable.
+
+### Output format 2
+
+- `events.jsonl` groups repeated callbacks per path within 50 ms, flushing at attempt boundaries. Each row carries `at` (epoch ms), kind, ID or `unnamed`, raw count, first and last callback sequences and monotonic times. Sequence numbers include filtered callbacks. An `inventory` row has `raw: 0` and null sequence bounds. Its timestamp is when the file was discovered. A qualifying save has an ID and no `same` flag. File metadata alone can miss a same-length rewrite with a restored timestamp.
+- `watch.jsonl` starts with `type: "run"`, `version: 2`, versions and settings. Join a request to its terminal result by `attempt`. Only results carry the zero-based `look`. Check `capture` (landed, failed, unknown), `analysis` (ok, failed, not-run) and `status` separately. A partial result can have a durable commit with no unit counts. A request with no result is unresolved. A landed result has full commit, parent and tree IDs. The first parent is null. Equal trees can have different commits.
+- Times pair UTC with monotonic milliseconds for request, timer due, each scan, ref update and completion. Scan retries start at zero. Ref times bracket the Git command. Gaps record discovery and recovery, so their duration is a lower bound. Check worker restarts, skipped ticks and uncertainty before interpreting a quiet period.
+- Each `coverage` row represents a changed ID, with eligibility, named callback and save counts, sequence bounds and `onlyInScan`. The window spans the previous landed request through this result, including both endpoints' scans. Windows overlap. A match cannot identify a particular write. `unseen` counts eligible changed paths with zero qualifying saves. Excluded and uncertain paths stay separate. `coverageMissing` means the path list could not be recovered.
+- `summary.json` separates observed counts, inferences and limits. Check write failures, omissions, gaps and failed attempts. A `report-error` after a result preserves the result and increments `observed.captures.reportingFailures`. Two equal scans cannot establish that an edit is complete. The probe cannot establish authorship.
+
+**Reading earlier runs.** Headerless v1 logs have a tree prefix, a per-look boolean warning and no attempt or scan records. Keep their original analyzer. For v2 join to `refs/captures/head` by full commit ID. The header lists excluded name IDs. Early v2 stores lack `data/capture.json`. There is no generated recipe or compare command state file. Event extensions are omitted because they can contain private names.
+
+Run the probe tests separately with `node --disable-warning=ExperimentalWarning --test scripts/probes/compare-watch.test.mjs`. They use throwaway repositories.
