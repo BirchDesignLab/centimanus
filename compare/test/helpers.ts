@@ -11,6 +11,8 @@ import { after } from 'node:test'
 import { MACHINE } from '../src/capture.ts'
 import type { Machine } from '../src/capture.ts'
 import type { RunRecord } from '../src/compare.ts'
+import { gitLine, git as gitOn } from '../src/git.ts'
+import type { Store } from '../src/git.ts'
 
 const made: string[] = []
 
@@ -170,4 +172,27 @@ export function refusing(root: string, refused: Refusals): Machine {
       return MACHINE.said(store, args, ask)
     },
   }
+}
+
+/** Files as a tree has them: bytes, or a mode with them. */
+export type Files = Record<string, string | Buffer | [mode: string, body: string | Buffer]>
+
+/** Captures made straight in a store, each on the one before, with no worktree: so a mode can be set where the disk has no bit for it. */
+export function capturesIn(store: Store, ...all: Files[]): { commit: string; tree: string }[] {
+  let parent: string[] = []
+  return all.map((files) => {
+    const workTree = tmp('compare-none')
+    const index = path.join(workTree, 'index')
+    const list = Object.entries(files).map(([name, given], i) => {
+      const [mode, body] = Array.isArray(given) ? given : ['100644', given]
+      fs.writeFileSync(path.join(workTree, String(i)), body)
+      return { name, mode, line: `${path.join(workTree, String(i))}\n` }
+    })
+    const oids = list.length ? gitLine(store, ['hash-object', '-w', '--no-filters', '--stdin-paths'], { input: list.map((f) => f.line).join('') }).split('\n') : []
+    gitOn(store, ['update-index', '-z', '--index-info'], { index, workTree, input: list.map((f, i) => `${f.mode} ${oids[i]}\t${f.name}\0`).join('') })
+    const tree = gitLine(store, ['write-tree'], { index })
+    const commit = gitLine(store, ['commit-tree', tree, ...parent, '-m', 'capture'])
+    parent = ['-p', commit]
+    return { commit, tree }
+  })
 }

@@ -63,3 +63,10 @@ export function worktreeKey(realRoot: string): string {
   const name = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot
   return crypto.createHash('sha256').update(name).digest('hex').slice(0, 16)
 }
+
+/** Written aside and renamed, so a reader never sees half of it. */
+export function writeJson(file: string, value: unknown): void {
+  const aside = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(aside, `${JSON.stringify(value, null, 2)}\n`)
+  fs.renameSync(aside, file)
+}
