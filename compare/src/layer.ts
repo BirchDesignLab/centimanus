@@ -25,8 +25,14 @@ import { listTree, readBlobs } from './units.ts'
 import { writeJson } from './where.ts'
 import type { Env } from './where.ts'
 
-const FORMAT = 1
+const FORMAT = 2
 const KEPT_OUTPUT = 64 * 1024
+const SETTINGS_MS = 60_000
+// The variables npm finds its cache and its settings by. What they come to is in what npm says it is
+// configured with, so a layer that names no other is any run's.
+const NPM_FOLDERS = ['APPDATA', 'HOME', 'LOCALAPPDATA']
+
+const random = (): string => crypto.randomBytes(6).toString('hex')
 
 /** `rows`: what is in each of `packages`, in their order. `install`: the id of the install that made them. */
 export type Layer = { key: string; install: string; tree: string; packages: Package[]; rows: Row[][] }
@@ -36,15 +42,50 @@ export type Prepared = { layer: Layer; said: string | null } | { failed: string;
 
 type Kept = { format: number; key: string; install: string; packages: Package[] }
 
-// The recipe's install with the manifests of one tree. Everything the key is made of is in here.
-function inputsOf(recipe: Recipe, manifests: [path: string, blob: string | null][], run: string): unknown[] {
+/**
+ * The recipe's install with the manifests of one tree. Everything the key is made of is in here.
+ * `settings`: the digest of what npm says it is configured with; null: it did not say, or the install is
+ * another program's.
+ */
+export function inputsOf(recipe: Recipe, manifests: [path: string, blob: string | null][], run: string, settings: string | null): unknown[] {
   const install = recipe.install as string[]
   const [program] = install as [string]
   const installer = program === 'node' ? ['node', process.version] : program === 'npm' ? ['npm', npmOf().version] : ['other', program]
-  // An install that reads the environment, or is another program, has inputs no key can hold: its layer
-  // is this run's alone.
-  const scope = recipe.env.length || installer[0] === 'other' ? run : null
-  return ['centimanus-layer', FORMAT, install, installer, manifests, recipe.packages, recipe.env, process.version, process.platform, process.arch, scope]
+  // Windows takes no notice of letter case in a variable's name.
+  const others = recipe.env.filter((name) => program !== 'npm' || !NPM_FOLDERS.includes(process.platform === 'win32' ? name.toUpperCase() : name))
+  // An install that reads the environment, or is another program, or an npm that does not say what it is
+  // configured with, has inputs no key can hold: its layer is this run's alone.
+  const alone = others.length > 0 || installer[0] === 'other' || (program === 'npm' && settings === null)
+  return ['centimanus-layer', FORMAT, install, installer, manifests, recipe.packages, recipe.env, process.version, process.platform, process.arch, alone ? run : null, settings]
+}
+
+const isObject = (text: string): boolean => {
+  try {
+    const value = JSON.parse(text) as unknown
+    return typeof value === 'object' && value !== null
+  } catch {
+    return false
+  }
+}
+
+// What npm is configured with for an install in this work folder, as a digest of what it lists: it reads
+// files of the user and of the machine whether a recipe names a variable or not. Nothing it says is kept
+// or shown, since that can hold what is in those files. It is asked in a folder with a package.json and
+// nothing else, for without one npm takes the settings of a project further up. A notice of a newer npm
+// would go to the network.
+async function npmSettings(work: string, names: string[], env: Env): Promise<{ sha256: string } | { why: string }> {
+  const folder = path.join(work, 'installing', `npm-${random()}`)
+  fs.mkdirSync(folder, { recursive: true })
+  try {
+    fs.writeFileSync(path.join(folder, 'package.json'), '{}\n')
+    const ran = await command(resolved(['npm', 'config', 'list', '--json', '--no-update-notifier']), folder, environment(names, env, folder), SETTINGS_MS)
+    if (ran.timedOut) return { why: 'timed out' }
+    if (ran.code !== 0) return { why: ran.code === null ? 'could not be run' : `exited ${ran.code}` }
+    return isObject(ran.stdout) ? { sha256: sha256(ran.stdout) } : { why: 'printed no JSON' }
+  } finally {
+    // One that stays is removed by the next run.
+    removed(folder)
+  }
 }
 
 export const keyOf = (inputs: unknown[]): string => sha256(JSON.stringify(inputs))
@@ -69,6 +110,9 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
   const { store, recipe, log } = ask
   const done = new Map<string, Prepared>()
   let installs = 0
+  // Asked once in a run, and what went wrong with it said once.
+  let settings: { sha256: string } | { why: string } | null = null
+  let unsaid: string | null = null
 
   // A layer that is there and holds the bytes it was digested with; or why it cannot be used.
   const held = (key: string, folder: string): Layer | { why: string } => {
@@ -94,7 +138,7 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
   // null: the layer is there.
   const install = async (key: string, inputs: unknown[], folder: string, files: [string, Buffer][]): Promise<{ id: string; why: string | null; left: string | null }> => {
     const id = `${ask.run}/install-${++installs}`
-    const from = path.join(ask.work, 'installing', `${key}-${crypto.randomBytes(6).toString('hex')}`)
+    const from = path.join(ask.work, 'installing', `${key}-${random()}`)
     fs.mkdirSync(from, { recursive: true })
     for (const [name, bytes] of files) {
       fs.mkdirSync(path.dirname(path.join(from, name)), { recursive: true })
@@ -157,7 +201,11 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
     const all = listTree(store, tree)
     const blobs = new Map([...all].map(([name, { oid }]) => [textOf(name), oid]))
     const manifests = recipe.manifests.map((name): [string, string | null] => [name, blobs.get(name) ?? null])
-    const inputs = inputsOf(recipe, manifests, ask.run)
+    if (settings === null && recipe.install?.[0] === 'npm') {
+      settings = await npmSettings(ask.work, recipe.env, ask.env)
+      if ('why' in settings) unsaid = `npm config list ${settings.why}, so its packages are for this run alone`
+    }
+    const inputs = inputsOf(recipe, manifests, ask.run, settings && 'sha256' in settings ? settings.sha256 : null)
     const key = keyOf(inputs)
     const found = done.get(key)
     // Said once, in the row of the first cell it was for.
@@ -169,7 +217,10 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
       return files
     })
     done.set(key, prepared)
-    return prepared
+    const alone = unsaid
+    unsaid = null
+    if (alone === null) return prepared
+    return 'layer' in prepared ? { ...prepared, said: [alone, prepared.said].filter((s) => s !== null).join('; ') } : { ...prepared, failed: `${prepared.failed}; ${alone}` }
   }
 }
 

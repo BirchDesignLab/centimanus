@@ -143,12 +143,12 @@ test('14: a layer is found again by the next run; one whose recipe reads the env
   await compared(p, INSTALL, {}, PASS)
   await compared(p, INSTALL, {}, PASS)
   assert.equal(installsOf(p).length, 1)
-  assert.equal(installsOf(p)[0]?.keyInputs.at(-1), null)
+  assert.equal(installsOf(p)[0]?.keyInputs[10], null)
 
   const env = { ...process.env, MY_SETTING: 'a value that is no name' }
   const runs = [await compared(p, { ...INSTALL, env: ['MY_SETTING'] }, { env }, PASS), await compared(p, { ...INSTALL, env: ['MY_SETTING'] }, { env }, PASS)]
   const scoped = installsOf(p).slice(1)
-  assert.deepEqual(scoped.map((l) => [l.run, l.keyInputs.at(-1), l.keyInputs[6]]), runs.map((r) => [r.id, r.id, ['MY_SETTING']]))
+  assert.deepEqual(scoped.map((l) => [l.run, l.keyInputs[10], l.keyInputs[6]]), runs.map((r) => [r.id, r.id, ['MY_SETTING']]))
   assert.equal(layersIn(p).length, 3)
   for (const l of installsOf(p)) assert.equal(l.layer, sha256(JSON.stringify(l.keyInputs)))
 })
@@ -159,5 +159,5 @@ test('14: an installer that is another program has inputs no key holds, so its l
   const over = { ...INSTALL, install: [process.execPath, 'tools/install.mjs'] }
   const [first, second] = [await compared(p, over, {}, PASS), await compared(p, over, {}, PASS)]
   assert.deepEqual(outcomes(second), FOUR)
-  assert.deepEqual(installsOf(p).map((l) => [l.keyInputs[3], l.keyInputs.at(-1)]), [first, second].map((r) => [['other', process.execPath], r.id]))
+  assert.deepEqual(installsOf(p).map((l) => [l.keyInputs[3], l.keyInputs[10]]), [first, second].map((r) => [['other', process.execPath], r.id]))
 })

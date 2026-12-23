@@ -62,7 +62,7 @@ test('9: each field of each line is what the test works out by itself', async ()
   const [installStart, install] = [lines[0], installsOf(p)[0]]
   const keyInputs = [
     'centimanus-layer',
-    1,
+    2,
     ['node', 'tools/install.mjs'],
     ['node', process.version],
     manifests.map((name) => [name, name === 'none.json' ? null : git(p.root, 'hash-object', name).trim()]),
@@ -71,6 +71,7 @@ test('9: each field of each line is what the test works out by itself', async ()
     process.version,
     process.platform,
     process.arch,
+    null,
     null,
   ]
   const key = sha(JSON.stringify(keyInputs))
@@ -94,7 +95,7 @@ test('9: each field of each line is what the test works out by itself', async ()
     err: `runs/${r.id}/install-1.err`,
   })
   assert.ok(isTime(install.start) && isTime(install.end) && Number.isInteger(install.ms) && install.start <= install.end)
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(layerDir(p, key), 'layer.json'), 'utf8')), { format: 1, key, install: `${r.id}/install-1`, packages })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(layerDir(p, key), 'layer.json'), 'utf8')), { format: 2, key, install: `${r.id}/install-1`, packages })
 
   const bytes = fs.readFileSync(file)
   assert.deepEqual(fs.readFileSync(path.join(store, 'recipes', `${sha(bytes)}.json`)), bytes)

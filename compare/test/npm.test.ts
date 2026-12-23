@@ -1,0 +1,166 @@
+// An npm install found again by a later run: what npm is configured with is in the key, by its digest.
+//
+// One test starts the real npm, three times to install or not. The others give compare an npm of a few
+// lines, beside a copy of this Node, so each costs little and npm can be made to fail.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import type { RunRecord } from '../src/compare.ts'
+import { sha256 } from '../src/digest.ts'
+import { inputsOf } from '../src/layer.ts'
+import { readRecipe } from '../src/recipe.ts'
+import { PASS, recipe, storeDir, tmp, write } from './helpers.ts'
+import { compared, installsOf, layersIn, linesOf, outcomes, project } from './packages.ts'
+import type { Project } from './packages.ts'
+
+const THREE = ['APPDATA', 'HOME', 'LOCALAPPDATA']
+const four = (o: string): string[] => [o, o, o, o]
+
+/** A home of its own with a name found nowhere else, and the environment that gives it to npm. */
+function home(): { dir: string; env: Record<string, string | undefined> } {
+  const dir = path.join(tmp('compare-home'), 'zq-only-the-developer-knows-this')
+  const [roaming, local] = [path.join(dir, 'roaming'), path.join(dir, 'local')]
+  for (const folder of [roaming, local]) fs.mkdirSync(folder, { recursive: true })
+  return { dir, env: { ...process.env, HOME: dir, APPDATA: roaming, LOCALAPPDATA: local, OTHER: 'other' } }
+}
+
+/** The installs each attempt of a run names. */
+const usedBy = (r: RunRecord): (string | undefined)[] => r.cells.flatMap((c) => c.attempts.map((a) => a.layer?.install))
+
+function holdsNone(p: Project, ...values: string[]): void {
+  for (const d of fs.readdirSync(storeDir(p.data), { recursive: true, withFileTypes: true })) {
+    if (!d.isFile()) continue
+    const body = fs.readFileSync(path.join(d.parentPath, d.name))
+    for (const value of values) assert.ok(!body.includes(value), `${d.name} holds ${value}`)
+  }
+}
+
+test('the real npm: a second run installs nothing and names the first install, and a line more in .npmrc is another key', async () => {
+  const card = { 'vendor/card/package.json': '{ "name": "card", "version": "1.0.0" }\n' }
+  const top = { name: 'fixture', version: '1.0.0', dependencies: { card: 'file:vendor/card' } }
+  const lock = { name: 'fixture', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': top, 'node_modules/card': { resolved: 'vendor/card', link: true }, 'vendor/card': { version: '1.0.0' } } }
+  const p = project({ ...card, 'package.json': JSON.stringify(top), 'package-lock.json': JSON.stringify(lock) })
+  const { dir, env } = home()
+  const file = recipe(PASS, { install: ['npm', 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], manifests: ['package.json', 'package-lock.json', 'vendor/card/package.json'], packages: ['node_modules'], env: THREE })
+  const ran = async (): Promise<RunRecord> => {
+    const r = await compared(p, {}, { recipe: file, env })
+    assert.deepEqual(outcomes(r), four('pass'), r.cells[0]?.note ?? '')
+    return r
+  }
+
+  const first = await ran()
+  const [install] = installsOf(p)
+  const before = linesOf(p).length
+  const second = await ran()
+  assert.equal(installsOf(p).length, 1)
+  assert.deepEqual([usedBy(first), usedBy(second)], [four(install?.id ?? ''), four(install?.id ?? '')])
+  assert.deepEqual([...new Set(linesOf(p).slice(before).map((l) => l.kind))], ['attempt-start', 'attempt'])
+  assert.match(String(install?.keyInputs[11]), /^[0-9a-f]{64}$/)
+
+  fs.writeFileSync(path.join(dir, '.npmrc'), 'init-author-name=zq-a-line-of-npmrc\n')
+  const third = await ran()
+  const [, other, ...more] = installsOf(p)
+  assert.deepEqual([usedBy(third), more], [four(other?.id ?? ''), []])
+  // Only what npm is configured with is another.
+  assert.deepEqual(install?.keyInputs.map((x, i) => JSON.stringify(x) === JSON.stringify(other?.keyInputs[i])), [...Array(11).fill(true), false])
+  assert.deepEqual(layersIn(p), [install?.layer, other?.layer].sort())
+  holdsNone(p, path.basename(dir), 'zq-a-line-of-npmrc')
+})
+
+// What it does is told by files in the home it is given: `settings` is what it says it is configured
+// with, `broken` makes it fail to say, and `fails` makes the install fail.
+const NPM = `const fs = require('node:fs')
+const home = process.env.HOME
+const has = (name) => fs.existsSync(home + '/' + name)
+if (process.argv[2] === 'config') {
+  fs.appendFileSync(home + '/asked', process.argv.slice(2).join(' ') + '\\n' + fs.readdirSync('.').join(' ') + '\\n')
+  if (has('broken')) {
+    process.stderr.write('cannot read ' + home)
+    process.exit(4)
+  }
+  process.stdout.write(fs.readFileSync(home + '/settings', 'utf8'))
+} else if (has('fails')) process.exit(3)
+else fs.mkdirSync('node_modules')
+`
+
+// A copy and no link: Windows may not let a file that is a running program be removed under any name.
+let node: string | null = null
+function nodeWithNpm(): string {
+  if (node !== null) return node
+  const beside = tmp('compare-node')
+  node = path.join(beside, path.basename(process.execPath))
+  fs.copyFileSync(process.execPath, node)
+  write(beside, 'node_modules/npm/package.json', '{ "version": "0.0.1" }')
+  write(beside, 'node_modules/npm/bin/npm-cli.js', NPM)
+  return node
+}
+
+/** Runs a job on a Node with that npm beside it. */
+async function withNpm<T>(job: () => Promise<T>): Promise<T> {
+  const real = process.execPath
+  process.execPath = nodeWithNpm()
+  try {
+    return await job()
+  } finally {
+    process.execPath = real
+  }
+}
+
+const NPM_INSTALL = { install: ['npm', 'ci'], manifests: ['package.json'], packages: ['node_modules'] }
+
+test('a name beside the three npm finds its folders by, and an install that failed: the next run installs again', async () => {
+  await withNpm(async () => {
+    const p = project()
+    const { dir, env } = home()
+    write(dir, 'settings', '{ "a": 1 }')
+    const file = recipe(PASS, { ...NPM_INSTALL, env: [...THREE, 'OTHER'] })
+    const runs = [await compared(p, {}, { recipe: file, env }), await compared(p, {}, { recipe: file, env })]
+    assert.deepEqual(runs.map(outcomes), [four('pass'), four('pass')])
+    assert.deepEqual(installsOf(p).map((l) => [l.run, l.keyInputs[10]]), runs.map((r) => [r.id, r.id]))
+
+    write(dir, 'fails', '')
+    const again = recipe(PASS, { ...NPM_INSTALL, env: THREE })
+    const failed = await compared(p, {}, { recipe: again, env })
+    fs.rmSync(path.join(dir, 'fails'))
+    const good = await compared(p, {}, { recipe: again, env })
+    assert.deepEqual([failed, good].map(outcomes), [four('does not install'), four('pass')])
+    const [one, two, ...more] = installsOf(p).slice(2)
+    assert.deepEqual([one?.layer, one?.run, two?.run, more], [two?.layer, failed.id, good.id, []])
+    // One digest, of what npm printed.
+    assert.deepEqual(installsOf(p).map((l) => l.keyInputs[11]), four(sha256('{ "a": 1 }')))
+  })
+})
+
+for (const [what, said] of [['fails', 'npm config list exited 4'], ['prints no JSON', 'npm config list printed no JSON']] as const) {
+  test(`an npm that ${what} when asked for its configuration: the layer is that run's alone, which is said, and none of its words is written`, async () => {
+    await withNpm(async () => {
+      // B has a manifest of its own, so there are two layers, and npm is asked once.
+      const p = project({}, { 'src/left.mjs': 'export const left = 6\n', 'package.json': '{ "name": "other" }\n' })
+      const { dir, env } = home()
+      if (what === 'fails') write(dir, 'broken', '')
+      else write(dir, 'settings', 'zq-no-json')
+      const r = await compared(p, {}, { b: [p.id('package.json')], recipe: recipe(PASS, { ...NPM_INSTALL, env: THREE }), env })
+      assert.deepEqual(outcomes(r), four('pass'))
+      assert.deepEqual(installsOf(p).map((l) => l.keyInputs.slice(10)), [[r.id, null], [r.id, null]])
+      assert.deepEqual(r.cells.map((c) => c.note), [`${said}, so its packages are for this run alone`, null, null, null])
+      // In a folder where npm finds no project's settings above it.
+      assert.equal(fs.readFileSync(path.join(dir, 'asked'), 'utf8'), 'config list --json --no-update-notifier\npackage.json\n')
+      assert.deepEqual(fs.readdirSync(path.join(r.work, 'installing')), [])
+      holdsNone(p, path.basename(dir), 'zq-no-json')
+    })
+  })
+}
+
+test('whose layer a set of inputs makes: any run\'s, or one run\'s alone', () => {
+  const scope = (install: string[], env: string[], settings: string | null = null): unknown[] => inputsOf(readRecipe(recipe('', { install, manifests: ['x'], packages: ['y'], env })), [['x', null]], 'this-run', settings).slice(10)
+  const [any, one] = [[null, 'd'], ['this-run', 'd']]
+  for (const env of [[], THREE, ['HOME']]) assert.deepEqual(scope(['npm', 'ci'], env, 'd'), any, env.join())
+  for (const env of [[...THREE, 'PATH'], ['HOMES']]) assert.deepEqual(scope(['npm', 'ci'], env, 'd'), one, env.join())
+  // Letter case makes another variable, but not on Windows.
+  assert.deepEqual(scope(['npm', 'ci'], ['home', 'AppData'], 'd'), process.platform === 'win32' ? any : one)
+  assert.deepEqual(scope(['npm', 'ci'], []), ['this-run', null], 'npm did not say')
+  // As before for the others: the three are npm's.
+  assert.deepEqual([scope(['node', 'x'], []), scope(['node', 'x'], ['HOME']), scope(['pnpm', 'i'], [])], [[null, null], ['this-run', null], ['this-run', null]])
+})
