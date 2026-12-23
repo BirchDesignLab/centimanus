@@ -628,7 +628,7 @@ function watched(): { root: string; store: Store; told: unknown[][]; observer: R
   const told: unknown[][] = []
   const note = (name: string) => (given: object) => void told.push([name, given])
   const observer = { onParent: note('parent'), onScanStart: note('scan'), onScanEnd: note('scanned'), onRefStart: note('ref'), onRefEnd: note('moved') }
-  return { root: w.root, store: openStore(tmp('compare-store')), told, observer }
+  return { root: w.root, store: openStore(path.join(tmp('compare-store'), 'store')), told, observer }
 }
 
 const headIn = (store: Store): string => gitLine(store, ['for-each-ref', '--format=%(objectname)', HEAD])

@@ -95,8 +95,8 @@ export type RunRecord = {
 }
 
 type State = { root: string; pin: Point & { exclude: string[] }; finish: Point | null; last: string | null }
-// `closed`: the folders compare only reads, the worktree first. `older`: the store older code made, or
-// null.
+// `closed`: the folders compare only reads, the worktree first, all the stores of older code last.
+// `older`: the store older code made of this worktree, or null.
 type Place = { root: string; dir: string; key: string; closed: string[]; older: string | null }
 // `readOnly`: it is the older store, and nothing is written in it.
 type Desk = Place & { store: Store; readOnly: boolean; release: () => void }
@@ -115,21 +115,22 @@ function placeOf(w: Where): Place {
   const folders = gitFolders(root)
   if (!folders) throw new Refused(`${w.root} is not the top of a git worktree (it has no .git)`)
   const data = realPath(w.data)
+  const older = olderPlace(data, root)
   // A linked worktree's git folders are outside it, in the repository it was made from.
   const closed = [root, realPath(folders.own), realPath(folders.common)]
   const within = closed.find((folder) => inside(folder, data))
   if (within !== undefined) {
     throw new Refused(`the data folder ${data} is inside ${within === root ? 'the worktree' : 'the git folder'} ${within}: compare would write where it must only read. Set CENTIMANUS_DATA to a folder outside it`)
   }
-  const older = olderPlace(data, root)
-  return { root, dir: storePlace(data, root), key: worktreeKey(root), closed: [...closed, older], older: fs.existsSync(older) ? older : null }
+  return { root, dir: storePlace(data, root), key: worktreeKey(root), closed: [...closed, realPath(path.dirname(older))], older: fs.existsSync(older) ? older : null }
 }
 
 // Only `pin` makes a store, and a watch. A start older code took is not gone on from: that code could be
 // at work there, and neither would keep the other out.
 function started(at: Place): Place {
   if (fs.existsSync(at.dir)) return at
-  throw new Refused(at.older === null ? `no start for ${at.root}: pin first` : `the start of ${at.root} was taken by older compare code, in ${at.older}, and this code only reads what is there: \`pin\` again. \`show\` and \`chain\` still read it`)
+  if (at.older === null || !fs.existsSync(path.join(at.older, 'state.json'))) throw new Refused(`no start for ${at.root}: pin first`)
+  throw new Refused(`the start of ${at.root} was taken by older compare code, in ${at.older}, and this code only reads what is there: \`pin\` again. \`show\` and \`chain\` still read it, unless a lock of that code stands there`)
 }
 
 // The store there, under a lock that is already held: whoever asks for one releases it.
@@ -152,7 +153,9 @@ const desk = (w: Where, command: string): Desk => deskAt(started(placeOf(w)), w,
 
 // For a command that only reads: the older store, as long as there is no start in a new one. No lock is
 // taken there. Older code could be at work in it, so where one of its locks stands, before all is read
-// or after, the command is refused.
+// or after, the command is refused. There are two looks since either alone can miss one: a command that
+// ends as all is read is seen by the first, and one that starts then by the second. The tests find one
+// that stands all along, so they see only both of them gone.
 function readingDesk(w: Where, command: string): Desk {
   const at = placeOf(w)
   const { older } = at

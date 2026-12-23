@@ -107,7 +107,7 @@ test('4: the links are off before anything is removed, so even a remover that fo
 test('4: a scratch folder is removed the same way, and nothing else in compare/src removes a folder', () => {
   const out = outside()
   let folder = ''
-  withFolder(openStore(tmp('compare-store')), (dir) => {
+  withFolder(openStore(path.join(tmp('compare-store'), 'store')), (dir) => {
     folder = dir
     fs.symlinkSync(out.dir, path.join(dir, 'out'), 'junction')
   })

@@ -202,7 +202,7 @@ test('from its first cell to its last a run writes nothing of the store that a c
 })
 
 test('a checkout has an index of its own: one that a capture left or holds in the store is not read, and not touched', () => {
-  const store = openStore(tmp('compare-store'))
+  const store = openStore(path.join(tmp('compare-store'), 'store'))
   const [made] = capturesIn(store, { 'a.txt': 'a\n', 'deep/b.txt': 'b\n' })
   for (const name of ['index', 'index.lock']) fs.writeFileSync(path.join(store.git, name), 'not an index')
   const before = picture(store.dir)

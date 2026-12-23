@@ -147,11 +147,6 @@ const LAYOUT = 2
 const MAKES = 20
 const AGAIN_MS = 25
 
-const layoutIn = (dir: string): string | null => marked(path.join(dir, 'layout.json'))
-
-/** Whether a folder is a store, of this layout or another. */
-export const isStore = (dir: string): boolean => layoutIn(dir) !== null
-
 /**
  * Makes a store folder where there is none, and refuses one laid out another way. It is made aside with
  * its layout in it and renamed into place, so no command ever sees it without. Of two that make one at
@@ -170,12 +165,11 @@ export function makeStore(dir: string): void {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AGAIN_MS)
     }
   }
-  const said = layoutIn(dir)
-  // A folder someone made for it, with nothing in it yet.
-  if (said === null && !fs.readdirSync(dir).length) return void writeJson(path.join(dir, 'layout.json'), { layout: LAYOUT })
+  const said = marked(path.join(dir, 'layout.json'))
+  if (said === null) throw new Refused(`the store ${dir} is not laid out as this code knows it: it has no layout.json, so nothing is done in it. Delete it if nothing in it is wanted, or set CENTIMANUS_DATA to another folder`)
   let layout: unknown
   try {
-    layout = (JSON.parse(said ?? '') as { layout?: unknown }).layout
+    layout = (JSON.parse(said) as { layout?: unknown }).layout
   } catch {
     // It says none.
   }

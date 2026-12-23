@@ -10,14 +10,18 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { kindAt, removed } from './folder.ts'
-import { isStore, Refused } from './git.ts'
-import { noOlderLock, takeLock } from './lock.ts'
+import { Refused } from './git.ts'
+import { takeLock } from './lock.ts'
 import { inside, realPath } from './where.ts'
 
 // The folder in the system's temporary one that has a work folder for each worktree. Older code has its
 // own beside it, which is never swept: a run of that code can be at work there.
 const TEMP = 'centimanus-work-2'
 const OLDER_TEMP = 'centimanus-work'
+
+// What the name of a work folder in a place the developer names has after the key. A store is named by its
+// key alone, and so is a work folder of older code: so in no place is this folder one of those.
+const NAMED = '-2'
 
 /** What a run asks of the machine to find its work folder. A test gives its own, so it does not hang on what this machine has above its temporary folder. */
 export type Places = { temp: string; above: (folder: string) => string[] }
@@ -82,8 +86,8 @@ function tidy(work: string, store: string, release: () => void): void {
 }
 
 // Where the lock of a work folder is: beside it and never in it, since a run removes the folder and a
-// lock's file must stay. Where it is the store of another data folder, that store's own `running`.
-const lockPlace = (work: string): string => (isStore(work) ? work : path.join(path.dirname(work), 'holds', path.basename(work)))
+// lock's file must stay. It hangs on the folder's name alone: what is in there can change under a run.
+const lockPlace = (work: string): string => path.join(path.dirname(work), 'holds', path.basename(work))
 
 function taken(work: string, say: (line: string) => void): () => void {
   const place = lockPlace(work)
@@ -121,13 +125,13 @@ export function takeWork(ask: { store: string; key: string; closed: string[]; na
 
   let named: string | null = null
   if (ask.named !== undefined) {
-    const place = placeOf(ask.named)
+    // The place this run's own store is in means the store, which the caller has.
+    const place = placeOf(ask.named) === storeAt ? storeAt : `${placeOf(ask.named)}${NAMED}`
     const link = linked(place)
     if (link !== undefined) throw new Refused(`the work folder ${link} is a link, and compare does not go through one. Set CENTIMANUS_WORK (or --work) to another folder`)
     named = place === storeAt ? store : place
     const wrong = within(named)
     if (wrong !== undefined) throw new Refused(`the work folder ${named} is inside ${wrong}: compare would write where it must only read. Set CENTIMANUS_WORK (or --work) to a folder outside it`)
-    if (!isStore(named) && kindAt(named, 'store.git') !== 'missing') throw new Refused(`the work folder ${named} is a store of older compare code, and nothing is written in one. Set CENTIMANUS_WORK (or --work) to another folder`)
     // What a run sweeps: a work folder in there would go with it, its lock and its cells.
     const emptied = [realPath(store), tempAt].flatMap((candidate) => ['cells', 'installing'].map((part) => path.join(candidate, part))).find((folder) => inside(folder, place))
     if (emptied !== undefined) throw new Refused(`the work folder ${named} is inside ${emptied}, which a run empties. Set CENTIMANUS_WORK (or --work) to a folder outside it`)
@@ -139,9 +143,6 @@ export function takeWork(ask: { store: string; key: string; closed: string[]; na
   // Before anything is made: cells and installs would be made through it, into whatever it points at.
   const through = ['cells', 'installing'].find((part) => kindAt(dir, part) === 'link')
   if (through !== undefined) throw new Refused(`${path.join(dir, through)} is a link, and compare makes nothing through one. Set CENTIMANUS_WORK (or --work) to another folder, or remove the link`)
-
-  // The developer can name a folder older code works in, and that code knows nothing of `holds`.
-  if (dir !== store) noOlderLock(dir)
 
   const release = dir === store ? (): void => {} : taken(dir, say)
   const mine = [store, ...(dir === store ? [] : [dir])]
