@@ -120,14 +120,46 @@ function checkProject(project: string): string | null {
 
 // ---------- the writes ----------
 
+// Taking turns. A writer that commits and asks again at once gets the file again, since the others
+// are asleep between tries: six writers with 45 ms writes went one after another, and two of six
+// gave up with nothing written. So a connection that has held the file for BURST_MS in writes that
+// followed closely on each other stays away for GIVE_MS before its next one. A pause of GIVE_MS or
+// more between its writes is giving way already, so a lone write never waits.
+//
+// Measured on Windows, where a sleep lasts whole ticks of the clock: asked for 1 to 15 ms it lasts
+// about 15.5 ms, asked for 20 ms about 31 ms. A waiter tries once a tick, so the one giving way
+// stays for two. In 16 trials of 6 and 8 writers with 45 ms writes the longest wait was 1.2 to
+// 3.2 s, against 2.2 to 7.1 s with one tick. Who gets in is not in order, and on a busier machine
+// two ticks reached 7.3 s. With BURST_MS at 40 a slow write is a turn of its own and fast writes
+// share one. A lone writer of 500 rows took about 1.3 s before and 2.2 s with this; giving way
+// after every write made it 16 s.
+const BURST_MS = 40
+const GIVE_MS = 20
+
+// How long each connection has held the file since it last gave way, and when it last let go.
+const turns = new WeakMap<DatabaseSync, { held: number; at: number }>()
+
+function nap(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// Lets the others in first when it is this connection's turn to, for `wait` at most. Returns what
+// still counts against it.
+function giveWay(db: DatabaseSync, wait: number): number {
+  const last = turns.get(db)
+  if (!last || performance.now() - last.at >= GIVE_MS) return 0
+  if (last.held < BURST_MS) return last.held
+  nap(Math.min(GIVE_MS, wait))
+  return 0
+}
+
 // Takes the write lock. SQLite keeps no queue for it, and its own wait sleeps longer and longer
 // between tries (up to a tenth of a second), so with eight writers hammering one file a writer
 // could sleep through every free moment for the whole ten seconds: 4 to 12 writes of 4,000 gave up
 // with the file's own wait, 0 to 2 with the short random waits below, in the same total time
 // (probe records-writers). So the file's own wait is switched off for this one statement and the
 // tries are made here, for as long as the file's wait would have been.
-function lock(db: DatabaseSync, wait: number): void {
-  const giveUp = Date.now() + wait
+function lock(db: DatabaseSync, giveUp: number): void {
   db.exec('pragma busy_timeout = 0')
   try {
     for (;;) {
@@ -136,7 +168,7 @@ function lock(db: DatabaseSync, wait: number): void {
         return
       } catch (e) {
         if (!/locked|busy/i.test(String(e)) || Date.now() > giveUp) throw e
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1 + Math.floor(Math.random() * 4))
+        nap(1 + Math.floor(Math.random() * 4))
       }
     }
   } finally {
@@ -146,10 +178,13 @@ function lock(db: DatabaseSync, wait: number): void {
 
 // Runs `f` as one write: all it writes lands or none of it, and no other writer gets between. Called
 // while this database is in a transaction already, `f` just runs as part of that one, so several adds
-// can be made as one write.
+// can be made as one write. `wait` covers the giving way and the tries for the lock together.
 export function transaction<T>(db: DatabaseSync, wait: number, f: () => T): T {
   if (db.isTransaction) return f()
-  lock(db, wait)
+  const giveUp = Date.now() + wait
+  const held = giveWay(db, wait)
+  lock(db, giveUp)
+  const taken = performance.now()
   try {
     const r = f()
     db.exec('commit')
@@ -161,6 +196,9 @@ export function transaction<T>(db: DatabaseSync, wait: number, f: () => T): T {
       // the error ended the transaction already
     }
     throw e
+  } finally {
+    const at = performance.now()
+    turns.set(db, { held: held + (at - taken), at })
   }
 }
 
