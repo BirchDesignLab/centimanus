@@ -166,7 +166,18 @@ function judge({ judge: j }: RunRecord): string[] {
   return [`judged by the recipe ${plain(j.recipe.path)} ${sha(j.recipe.sha256)}`, ...(pinned.length ? [`pinned: ${pinned.join(', ')}`] : [])]
 }
 
+// What --twice came to. A cell that cannot be there is not run at all, not once and not twice.
+function twice(r: RunRecord): string {
+  const idle = r.cells.filter((c) => c.outcome === 'cannot be built' || c.outcome === 'not available').length
+  const asked = r.top ? 2 : 4
+  return `asked to run each cell twice: ${r.cells.length - idle} of ${asked} were${idle ? `, ${idle} not run at all` : ''}${r.stopped ? ', and the run stopped at the next' : ''}`
+}
+
 function table(r: RunRecord): string {
+  const low = r.top === 'A' ? 'B' : 'A'
+  // With units off a cell can still hold what the finish does: a change and the change back, say.
+  const equal = r.cells.filter((c) => c.tree === r.finish.tree).map((c) => c.name)
+  const finish = equal.length ? `, and still ${equal.length > 1 ? 'the cells' : 'the cell'} ${equal.join(' and ')} ${equal.length > 1 ? 'are' : 'is'} the finish` : r.stopped ? '' : ', so no cell is the finish'
   const named = (list: number[]): string => list.map((id) => `${ordinal(id)} ${place(r.units.find((u) => u.id === id) as Held)}`).join(', ')
   // What is held may be hundreds of units: run.json has them all.
   const some = (list: number[]): string => `${named(list.slice(0, SHOWN))}${list.length > SHOWN ? ` and ${list.length - SHOWN} more` : ''}`
@@ -190,9 +201,8 @@ function table(r: RunRecord): string {
     `B: ${named(r.b)}`,
     ...(r.requires.a.length ? [`A requires: ${some(r.requires.a)}`] : []),
     ...(r.requires.b.length ? [`B requires: ${some(r.requires.b)}`] : []),
-    `held in every cell: ${r.held} units`,
-    ...(r.off.length ? [`off in every cell: ${counted(r.off.length, 'unit')}, so no cell is the finish: ${some(r.off)}`] : []),
-    ...(r.top ? [`${r.top} is made on ${r.top === 'A' ? 'B' : 'A'}, so it is never on alone`] : []),
+    ...(r.top ? [`${low} is on in both versions: ${r.top} is made on ${low}, so it is never on alone`, `other edits held in both: ${counted(r.held, 'unit')}`] : [`held in every cell: ${counted(r.held, 'unit')}`]),
+    ...(r.off.length ? [`off in every cell: ${counted(r.off.length, 'unit')}${finish}: ${some(r.off)}`] : []),
     '',
     'cell     tree          outcome',
     ...rows,
@@ -202,7 +212,8 @@ function table(r: RunRecord): string {
     ...(marked.length ? [LINEAGE] : []),
     ...(r.stopped ? [`stopped ${plain(r.stopped)}`] : []),
     '',
-    `built in ${r.ms.build} ms, ran in ${r.ms.run} ms${r.twice ? ', each cell twice' : ''}`,
+    `built in ${r.ms.build} ms, ran in ${r.ms.run} ms`,
+    ...(r.twice ? [twice(r)] : []),
     ...judge(r),
     `traces: ${r.dir}`,
     '',

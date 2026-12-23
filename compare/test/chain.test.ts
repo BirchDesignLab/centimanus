@@ -141,6 +141,16 @@ test('a file too large to split is taken whole at both ends, and what is edited 
   assert.deepEqual(everyChoice(w)['1+3+4'], { f: '100644 b\nM\n', g: '100644 g\n' })
 })
 
+test('a version with all it requires that still does not find its places is said as that, not as an edit missing', () => {
+  const w = world([{ f: 'a\n' }, { f: 'a\nb\n' }, { f: 'a\nB\n' }])
+  assert.deepEqual(w.chain.build([2]), { cannot: NOT_RUN })
+  // Should a unit ever fail to say what it requires. No choice of units comes to this today.
+  const unit = w.chain.lineage.units[1]
+  assert.deepEqual(unit?.requires, [1])
+  unit.requires = []
+  assert.deepEqual(w.chain.build([2]), { cannot: 'This version was not run. The selected edits could not be replayed exactly. The result is unknown.' })
+})
+
 test('a choice whose files no folder could hold is said as that, not as something missing', () => {
   const w = world([{ x: 'a file\n' }, { 'x/inner.txt': 'a folder now\n' }])
   assert.deepEqual(w.chain.build([2]), { cannot: 'x is a file in one of these and a folder in another' })

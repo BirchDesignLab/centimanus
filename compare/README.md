@@ -37,7 +37,7 @@ A change made on top of another cannot be there without it. `now` says which: `r
 - **A unit left on requires A or B.** `--off` leaves such units off and everything else on. `--hold` keeps only what A and B themselves require, the smallest common context, and leaves everything else off.
 - **A unit lies between two of A.** It requires one and the other requires it, so it has to be in A too.
 
-The table says how many units are held, what A and B require, and what is off.
+The table says how many units are held, what A and B require, what is off, and whether a cell is the finish all the same (its tree is what tells). Under `--on-top` it names the side that is on in both versions, apart from the other edits held.
 
 ### Where a unit could sit elsewhere
 
@@ -85,8 +85,8 @@ A check says its verdict. The last line of its standard output is one JSON objec
 | timed out | the build or the check outlasted `timeoutMs` |
 | crashed | the check gave no verdict, its exit code and verdict disagree, it exited with another number or was ended, or a command could not start |
 | differs between runs | under `--twice`, the two attempts at one cell came to different outcomes, or gave different summaries. Both outputs are kept |
-| cannot be built | these units cannot be laid on the start without the others: a file would stand where a folder must, or two names would differ only by letter case; or a unit does not find the lines it was made on. Not run |
-| not available | a manifest or lockfile in this cell is not as it was at the start, and no cell has other installed packages; not run |
+| cannot be built | these units cannot be laid on the start without the others: a file would stand where a folder must, or two names would differ only by letter case; or a required edit is missing, or the edits could not be replayed exactly. Not run, and the row says which |
+| not available | a manifest or lockfile in this cell is not as it was at the start, and no cell has other installed packages; not run, under `--twice` either, and the last lines say how many cells were |
 
 ## What it does
 

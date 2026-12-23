@@ -313,7 +313,7 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     ms.build += Date.now() - started
     if ('cannot' in made) return { ...none, outcome: 'cannot be built', note: made.cannot }
     const manifest = made.changed.find((file) => MANIFESTS.test(file))
-    if (manifest !== undefined) return { ...none, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
+    if (manifest !== undefined) return { ...none, tree: made.tree, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
     const ran = Date.now()
     // Every attempt has a folder of its own, so nothing one leaves can reach another.
     const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, ask.env ?? process.env)

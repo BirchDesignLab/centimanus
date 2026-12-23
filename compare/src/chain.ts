@@ -54,6 +54,8 @@ function isBlob(bytes: Buffer, oid: string): boolean {
 
 /** What a version that lacks something is said to be, in these words. */
 export const NOT_RUN = 'This version was not run. A required edit is missing. The result is unknown.'
+/** And one that has all it requires and still does not find its places. */
+export const NOT_EXACT = 'This version was not run. The selected edits could not be replayed exactly. The result is unknown.'
 
 export function chainOf(store: Store, start: string, finish: string): Chain {
   const list = captures(store, start, finish)
@@ -76,7 +78,7 @@ export function chainOf(store: Store, start: string, finish: string): Chain {
     lineage: plan,
     build: (ids) => {
       const made = plan.replay(ids)
-      if (!made.ok) return { cannot: NOT_RUN }
+      if (!made.ok) return { cannot: made.reason === 'requires' ? NOT_RUN : NOT_EXACT }
       const files = new Map<string, Content>(all)
       for (const name of base.keys()) files.delete(rawOf(name))
       for (const [name, content] of made.files) files.set(rawOf(name), content)

@@ -110,6 +110,49 @@ test('the table warns when one side alone may run somewhere it was not written f
   assert.match((await c('show', '--root', w.root)).out, /^B alone may run somewhere/m)
 })
 
+test('whether a cell is the finish is told by its tree, not by what is off', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'x.txt': 'x\n' })
+  const c = cli(w.root, tmp('compare-cli-data'))
+  await c('pin', '--root', w.root)
+  write(w.root, 'x.txt', 'y\n')
+  await c('now', '--root', w.root)
+  write(w.root, 'x.txt', 'x\n')
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  await c('now', '--root', w.root)
+  // 1 and 4 change x.txt and change it back.
+  const run = async (...more: string[]): Promise<string> => (await c('run', '--root', w.root, '--a', '2', '--b', '3', '--recipe', recipe(CHECK), ...more)).out
+  assert.match(await run('--off', '1,4'), /^off in every cell: 2 units, and still the cell both is the finish: #1 x\.txt:1, #4 x\.txt:1$/m)
+  assert.match(await run('--off', '4'), /^off in every cell: 1 unit, so no cell is the finish: #4 x\.txt:1$/m)
+})
+
+test('with one side on the other, the table names the side that is on in both and counts only the others as held', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+  const c = cli(w.root, tmp('compare-cli-data'))
+  await c('pin', '--root', w.root)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  await c('now', '--root', w.root)
+  write(w.root, 'a.txt', 'AA\n')
+  await c('now', '--root', w.root)
+  const { out } = await c('run', '--root', w.root, '--a', '3', '--b', '1', '--on-top', '--twice', '--recipe', recipe(CHECK))
+  assert.match(out, /^B is on in both versions: A is made on B, so it is never on alone\nother edits held in both: 1 unit$/m)
+  assert.doesNotMatch(out, /held in every cell/)
+  assert.match(out, /^asked to run each cell twice: 2 of 2 were$/m)
+})
+
+test('--twice says how many cells were run twice when a manifest keeps some from running', async () => {
+  const w = world({ 'a.txt': 'a\n', 'package.json': '{}\n' })
+  const c = cli(w.root, tmp('compare-cli-data'))
+  await c('pin', '--root', w.root)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'package.json', '{ "x": 1 }\n')
+  await c('now', '--root', w.root)
+  const { out } = await c('run', '--root', w.root, '--a', '1', '--b', '2', '--twice', '--recipe', recipe('process.stdout.write(\'{"verdict":"pass"}\')\n'))
+  assert.match(out, /^B +[0-9a-f]{12} +not available +package\.json changed/m)
+  assert.match(out, /^asked to run each cell twice: 2 of 4 were, 2 not run at all$/m)
+})
+
 test('show prints what judged the run, shortened', async () => {
   const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'check.mjs': 'process.stdout.write(\'{"verdict":"pass"}\')\n', 'r.json': '{"check":["node","check.mjs"],"pinned":["check.mjs","none.mjs"]}' })
   const c = cli(w.root, tmp('compare-cli-data'))
