@@ -443,6 +443,7 @@ const below = (file, folder) => !folder || fold(file).startsWith(fold(folder) + 
 // recursive delivery, hold only the root. Elsewhere subscribe separately and measure the gaps.
 function subscriptions({ root, out, excluded, id, watchWith, recursive, heard, seed, inventory, note, doubt, ignoreMs, restartMs }) {
   const live = new Map()
+  const directories = new Set()
   const missing = new Map()
   const gaps = []
   const watcher = { errors: 0, restarts: 0 }
@@ -516,9 +517,20 @@ function subscriptions({ root, out, excluded, id, watchWith, recursive, heard, s
     refreshAt = 0
     return true
   }
-  function discover(folder, at) {
+  // A tree can move without a single callback for any of its files. Keep the folder
+  // indication separate from saves so that even an immediate stop will check the bytes.
+  function departed(folder) {
+    if (!directories.delete(id(folder))) return false
+    doubt('directory')
+    return true
+  }
+  function discover(folder, at, kind) {
     if (closed || live.has(folder)) return
+    const key = id(folder)
+    const fresh = !directories.has(key)
+    directories.add(key)
     if (recursive) {
+      if (fresh || kind === 'rename') doubt('directory')
       refreshAt = Math.min(refreshAt, mono() + RESTART_MS)
       return
     }
@@ -547,6 +559,7 @@ function subscriptions({ root, out, excluded, id, watchWith, recursive, heard, s
   function sync() {
     const wanted = new Set()
     function visit(folder) {
+      if (folder) directories.add(id(folder))
       const listenHere = !recursive || !folder
       if (listenHere) wanted.add(folder)
       let key
@@ -638,7 +651,7 @@ function subscriptions({ root, out, excluded, id, watchWith, recursive, heard, s
     return refreshing
   }
   return {
-    tick, discover, watcher, ignoreList,
+    tick, discover, departed, watcher, ignoreList,
     leftOut: (file) => leftOut?.(file),
     refreshSoon() { refreshAt = Math.min(refreshAt, mono() + RESTART_MS) },
     snapshot: () => valid ? leftOut : null,
@@ -806,13 +819,14 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       if (stat === null) {
         line.gone = true
         count.gone++
+        if (!had && folders.departed(file)) return Object.assign(line, { dir: true, same: true })
         // Never seen as a file: made and gone again before it could be looked at, as the scratch
         // file of a save is. No save of its own.
         if (had === undefined) count.transient++
         if (!had) line.same = true
         records.set(line.id, null)
       } else if (stat.isDirectory()) {
-        folders.discover(file, { utc: time(at), monoMs: times[0] })
+        folders.discover(file, { utc: time(at), monoMs: times[0] }, kind)
         Object.assign(line, { dir: true, same: true })
       } else {
         Object.assign(line, { size: stat.size, mtimeMs: stat.mtimeMs })

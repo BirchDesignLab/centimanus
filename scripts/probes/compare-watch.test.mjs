@@ -1243,3 +1243,26 @@ test('a throw while reporting a completed look leaves one terminal result and a 
   assert.equal(jsonLines(out, 'watch.jsonl').filter((r) => r.type === 'report-error').length, 1)
   assert.ok(!everything(out).includes('output-PLANTED'))
 })
+
+test('directory-only moves and removals trigger a final capture without inventing file saves', SLOW, async () => {
+  const { root } = world({ 'src/nested/f': 'moved', 'old/nested/g': 'removed' })
+  const out = newOut()
+  const fake = fakeWatch()
+  const run = watch({ root, out, forMs: 60_000, capture: true, recursive: true, watchWith: fake.watchWith,
+    everyMs: 60_000, minGapMs: 60_000, quietMs: 60_000 })
+  await until('the pin', () => looks(out).length === 1)
+  git(root, 'mv', 'src', 'lib')
+  fs.renameSync(path.join(root, 'old'), path.join(tmp('watch-moved'), 'outside'))
+  fake.hear('rename', 'src')
+  fake.hear('rename', 'lib')
+  fake.hear('rename', 'old')
+  stopIt(out)
+  const summary = await run
+  assert.deepEqual(looks(out).map((r) => r.why), ['start', 'stop'])
+  assert.deepEqual(newest(out).names, ['lib/nested/f'])
+  assert.ok(events(out).every((e) => e.dir && e.same))
+  assert.equal(summary.observed.events.saves, 0)
+  assert.equal(summary.observed.events.transient, 0)
+  assert.equal(summary.observed.uncertainty.reasons.directory, 3)
+  assert.equal(summary.observed.uncertainty.pending, 0)
+})

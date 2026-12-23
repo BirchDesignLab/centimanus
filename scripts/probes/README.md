@@ -513,7 +513,7 @@ At stop the listener drains an active attempt, closes and takes one final look i
 
 ### Limits
 
-- Native recursive delivery includes ignored traffic before callback filtering. Build output can still flood the queue. A missing name schedules reconciliation but reveals neither the originating file nor any intermediate bytes. A directory move can arrive without individual file events.
+- Native recursive delivery includes ignored traffic before callback filtering. Build output can still flood the queue. A missing name schedules reconciliation but reveals neither the originating file nor any intermediate bytes. A directory move can arrive without individual file events. A reported directory rename or the disappearance of a known folder prompts a look without adding a file save.
 - With per-directory listeners a large tree can stall callbacks during discovery or refresh. On one Windows trial of this fallback, about 5,000 directories took two seconds to start and roughly half a second to rescan. That trial used the earlier per-directory implementation.
 - With `core.splitIndex`, Git's listing can update a shared index file's modification time. Its contents stay unchanged. Compare's own listing has the same limit.
 - A persistently failing capture can be retried every minimum gap. Slow captures increase that gap. A missed save or a whole series of overwritten states may be unrecoverable.
