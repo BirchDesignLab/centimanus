@@ -127,10 +127,12 @@ function checkProject(project: string): string | null {
 // more between its writes is giving way already, so a lone write never waits.
 //
 // Measured on Windows, where a sleep lasts whole ticks of the clock: asked for 1 to 15 ms it lasts
-// 15.5 ms, asked for 20 ms it lasts 31 ms. A waiter tries once a tick, so the one giving way stays
-// for two (8 writers with 45 ms writes: longest wait 3.2 s, against about 6 s with one tick). With
-// BURST_MS at 40 a slow write is a turn of its own and fast writes share one. A lone writer of 500
-// rows took about 1.7 s before and 2.7 s now; giving way after every write made it 16 s.
+// about 15.5 ms, asked for 20 ms about 31 ms. A waiter tries once a tick, so the one giving way
+// stays for two. In 16 trials of 6 and 8 writers with 45 ms writes the longest wait was 1.2 to
+// 3.2 s, against 2.2 to 7.1 s with one tick. Who gets in is not in order, and on a busier machine
+// two ticks reached 7.3 s. With BURST_MS at 40 a slow write is a turn of its own and fast writes
+// share one. A lone writer of 500 rows took about 1.3 s before and 2.2 s with this; giving way
+// after every write made it 16 s.
 const BURST_MS = 40
 const GIVE_MS = 20
 
