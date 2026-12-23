@@ -487,38 +487,34 @@ The run of 12-22-26 (Windows 11, about 220 rollouts, the largest 44 MB):
 
 ## compare-watch.mjs
 
-Asks what work in a folder that several agents edit at once looks like: how saves bunch, how long it goes quiet, how much a capture at 5, 15, 30, 60 or 120 seconds would fold together, and, with `--capture`, how many [compare](../../compare/README.md) units pile up between captures and against the start.
+Measure save bursts, quiet periods and how many saves a fixed sampling interval could fold together. With `--capture`, count [compare](../../compare/README.md) units between captures and against the first capture, then check which changed files had matching notifications.
 
 ```
 node --disable-warning=ExperimentalWarning scripts/probes/compare-watch.mjs --root <dir> --out <dir> [--for <minutes, default 240>] [--exclude <name>]...
 node --disable-warning=ExperimentalWarning scripts/probes/compare-watch.mjs --root <dir> --out <dir> --capture [--every <seconds, default 120>] [--quiet <seconds, default 5>] [--min-gap <seconds, default 15>]
 ```
 
-It costs nothing and starts no vendor. **It never reads a session's transcript or rollout, installs or calls a hook, changes the project, runs a check or a recipe, or opens a network connection.**
+Choose a new output folder outside the watched folder and its Git folders. Make the file `<out>/stop` or press Ctrl-C to end early. The probe starts no vendor, reads no session records, installs or calls no hook, changes nothing in the watched project, runs no check and opens no network connection.
 
-| Mode | Reads of the watched folder | Keeps |
-|---|---|---|
-| metadata only, the default | file notifications, folder listings, size and modified time, and git's list of ignored folders. No file is opened | events and counts. No store |
-| `--capture` | every file's content, at each capture, through compare | also a private store with copies of the files, **untracked ones included**, until someone deletes it |
+- **Metadata only** is the default. The listener lists directories and observes names, sizes and modification times. Git supplies tracked paths and ignored folders. The probe opens no project file for content, creates no store and discards the ID salt at exit.
+- **Content capture** keeps full copies in `data/compare/<key>/store.git`, including untracked files that pass the filters. The salt stays in `data/salt`. Protect the entire output folder and delete it when finished. The three logs and console output use salted IDs. The private Git store necessarily contains names and bytes.
 
-`--out` is a new folder outside the watched folder and its git folders, or the probe refuses before making anything. Put it under this checkout's ignored `sandbox/`, which works when the watched folder is somewhere else. It writes:
+### Listening and scheduling
 
-- `events.jsonl`: one line per notification: time, kind, id, extension, size and modified time or `gone`. `same` marks activity that is not a save.
-- `watch.jsonl`: one line per capture (why it was taken, how long it took, the tree, counts of units), and anything that went wrong.
-- `summary.json`: `observed` (counted), `inferred` (bursts, quiet periods, sampling loss, changes no event told of) and `cannot`.
-- `data/`, with `--capture` only: compare's store, the salt, and `recipe.json`, which tells compare what to leave out. Its check is never run.
+Each directory gets its own nonrecursive listener. Skip Git metadata, ignored folders, any literal `--exclude` name and the built-in `node_modules`, `dist`, `build`, `.next`, `coverage`, `.turbo` and `out` at any depth. Tracked files take priority for both listening and capture. Only their required ancestor folders need listeners inside a skipped subtree. Single ignored files in a listened folder can still generate events. A new directory, changed ignore file or changed index prompts a refresh. Discovery can lag. A directory move may produce no individual file notifications.
 
-No path and no line of a file is in the three files or on standard output. A file is an id: an HMAC of its path with a salt made at the start. Without `--capture` the salt is never written, so the ids cannot be turned back into names. With it the salt is in `data/salt`.
+With capture enabled, a qualifying save starts the quiet countdown. Nameless callbacks, listening gaps, watcher errors, failed captures and worker loss also schedule a look. Each increments a counter. A landed capture clears only the signals already present when requested. New signals stay pending. A burst waits for quiet or twice the quiet period from its first signal, capped at 15 seconds, whichever comes first. The minimum gap, an active capture and dispatch latency can delay the actual start. Each start resets the periodic timer. Busy ticks are logged and skipped. A capture taking over 10 seconds or over a quarter of the current minimum gap doubles that gap up to 15 minutes.
 
-With `--capture`, a capture is taken when the folder has been quiet after a save, never closer than `--min-gap` to the last one, and every `--every` seconds with or without a save, which is how a change that no notification told of is found. When the watch ends (time limit, stop file or interrupt) and a save was seen since the last capture, one more is taken before the last line and the summary. If it fails, the last line of `watch.jsonl` says so in `lastCapture`, and the probe still exits 0. A capture that takes over 10 seconds, or over a quarter of `--min-gap`, doubles that gap, up to 15 minutes.
+At stop the listener drains an active attempt, closes and takes one final look if saves or uncertainty remain. This bypasses the minimum gap. Check the ending row for `lastCapture` and remaining uncertainty even on exit 0. Changes after listeners close have no notification coverage.
 
-Make the file `<out>/stop`, or press Ctrl-C, to end it early.
+### Output format 2
 
-Read the numbers with these in mind:
+- `events.jsonl` groups repeated callbacks per path within 50 ms, flushing at attempt boundaries. Each row carries `at` (epoch ms), kind, ID or `unnamed`, raw count, first and last callback sequences and monotonic times. Sequence numbers include filtered callbacks. A qualifying save has an ID and no `same` flag. File metadata alone can miss a same-length rewrite with a restored timestamp.
+- `watch.jsonl` starts with `type: "run"`, `version: 2`, versions and settings. Join a request to its terminal result by `attempt`. Only results carry the zero-based `look`. Check `capture` (landed, failed, unknown), `analysis` (ok, failed, not-run) and `status` separately. A partial result can have a durable commit with no unit counts. A request with no result is unresolved. A landed result has full commit, parent and tree IDs. The first parent is null. Equal trees can have different commits.
+- Times pair UTC with monotonic milliseconds for request, timer due, each scan, ref update and completion. Scan retries start at zero. Ref times bracket the Git command. Gaps record discovery and recovery, so their duration is a lower bound. Check worker restarts, skipped ticks and uncertainty before interpreting a quiet period.
+- Each `coverage` row represents a changed ID, with eligibility, named callback and save counts, sequence bounds and `onlyInScan`. The window spans the previous landed request through this result, including both endpoints' scans. Windows overlap. A match cannot identify a particular write. `unseen` counts eligible changed paths with zero qualifying saves. Excluded and uncertain paths stay separate. `coverageMissing` means the path list could not be recovered.
+- `summary.json` separates observed counts, inferences and limits. Check write failures, omissions, gaps and failed attempts. Two equal scans cannot establish that an edit is complete. The probe cannot establish authorship.
 
-- What `--exclude`, and the built-in `node_modules`, `dist`, `build`, `.next`, `coverage`, `.turbo` and `out`, leave out of the events is left out of every capture too: a file or folder of such a name, at any depth, ignored by the repository or not.
-- **A file the repository tracks is captured whatever its name or folder**: compare always takes tracked files.
-- Single ignored files are not ignored folders: their saves are in the events and in no capture.
-- A folder renamed or moved says nothing about the files in it. They count no save, and with `--capture` they can show as changes no event told of.
+**Reading earlier runs.** Headerless v1 logs have a tree prefix, a per-look boolean warning and no attempt or scan records. Keep their original analyzer. For v2 join to `refs/captures/head` by full commit ID. The header lists excluded name IDs. There is no generated recipe or compare command state file. Event extensions are omitted because they can contain private names.
 
-Its tests are not part of `npm test`: `node --disable-warning=ExperimentalWarning --test scripts/probes/compare-watch.test.mjs`. Run on Windows 11 with Node 24 on throwaway repositories only, for two minutes by hand. It has not watched a real project, and it has not run on Linux or macOS.
+Run the probe tests separately with `node --disable-warning=ExperimentalWarning --test scripts/probes/compare-watch.test.mjs`. They use throwaway repositories.
