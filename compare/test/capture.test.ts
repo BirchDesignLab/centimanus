@@ -699,6 +699,38 @@ test('a ref update that fails is told with its error, which is then thrown on', 
   assert.equal(headIn(w.store), '')
 })
 
+// An end call that fails itself.
+const failing = (): never => {
+  throw new Error('the observer broke')
+}
+
+test('a look that throws stays the error when the call that tells of it throws too', () => {
+  const w = watched()
+  const broke = new Error('git ls-files failed: error: Could not read 0123abc')
+  const machine = { ...MACHINE, tracked: (): string[] => {
+    throw broke
+  } }
+  assert.throws(() => capture(w.store, w.root, [], undefined, machine, { onScanEnd: failing }), (e) => e === broke)
+  assert.equal(headIn(w.store), '')
+})
+
+test('a failed ref update stays the error when the call that tells of it throws too', () => {
+  const w = watched()
+  const held = path.join(w.store.git, `${HEAD}.lock`)
+  const observer = { onRefStart: () => write(path.dirname(held), path.basename(held), ''), onRefEnd: failing }
+  assert.throws(() => capture(w.store, w.root, [], undefined, undefined, observer), /^Error: git update-ref failed/)
+  assert.equal(headIn(w.store), '')
+})
+
+test('with no error on its way, an end call that throws ends the capture with its own', () => {
+  const w = watched()
+  assert.throws(() => capture(w.store, w.root, [], undefined, undefined, { onScanEnd: failing }), /the observer broke/)
+  assert.equal(headIn(w.store), '')
+  // After the ref update, which has happened by then.
+  assert.throws(() => capture(w.store, w.root, [], undefined, undefined, { onRefEnd: failing }), /the observer broke/)
+  assert.notEqual(headIn(w.store), '')
+})
+
 test('the ref moves only from the head that was read: one another writer put there since stays, and the capture fails', () => {
   const w = watched()
   const refused = (when: (other: () => void) => unknown, why: RegExp): void => {

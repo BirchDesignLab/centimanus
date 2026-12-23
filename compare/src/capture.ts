@@ -23,7 +23,8 @@ export type Pass = { retry: number; pass: number }
 export type RefMove = { retry: number; parent: string | null; tree: string; candidate: string }
 /**
  * What a caller may be told as a capture goes, each call at its moment and waited for. One that
- * throws ends the capture; `onRefEnd` comes after the ref may have moved.
+ * throws ends the capture; `onRefEnd` comes after the ref may have moved. An end call that is told of
+ * an error cannot hide it: what that call throws is passed over.
  */
 export type Observer = {
   onParent?: (head: { commit: string | null; tree: string | null }) => void
@@ -280,6 +281,15 @@ export function headOf(store: Store): { commit: string | null; tree: string | nu
   return { commit: null, tree: null }
 }
 
+// The call that tells an observer of an error. That error is the one to throw, whatever the call does.
+function telling(call: () => void): void {
+  try {
+    call()
+  } catch {
+    // passed over
+  }
+}
+
 /**
  * Two full looks that agree, kept as a commit whose parent is the capture before it. That head is
  * read once, before the looks, and the ref moves only from it: a head someone else put there since
@@ -294,7 +304,7 @@ export function capture(store: Store, root: string, exclude: string[], between?:
     try {
       seen = scan(store, root, exclude, machine)
     } catch (error) {
-      observer.onScanEnd?.({ retry, pass, tree: null, error })
+      telling(() => observer.onScanEnd?.({ retry, pass, tree: null, error }))
       throw error
     }
     observer.onScanEnd?.({ retry, pass, tree: seen.tree, error: null })
@@ -308,16 +318,14 @@ export function capture(store: Store, root: string, exclude: string[], between?:
     const commit = gitLine(store, ['commit-tree', second.tree, ...(head.commit === null ? [] : ['-p', head.commit]), '-m', 'capture'])
     const move: RefMove = { retry, parent: head.commit, tree: second.tree, candidate: commit }
     observer.onRefStart?.({ ...move })
-    let error: unknown = null
     try {
       // All zeros: there must still be no ref.
       git(store, ['update-ref', HEAD, commit, head.commit ?? '0'.repeat(commit.length)])
-    } catch (e) {
-      error = e
-      throw e
-    } finally {
-      observer.onRefEnd?.({ ...move, error })
+    } catch (error) {
+      telling(() => observer.onRefEnd?.({ ...move, error }))
+      throw error
     }
+    observer.onRefEnd?.({ ...move, error: null })
     return { ...second, commit }
   }
   throw new Refused(`files still changing: ${TRIES} tries each saw a save between two looks, so nothing was kept`)
