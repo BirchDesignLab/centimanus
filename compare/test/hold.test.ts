@@ -12,7 +12,7 @@ import path from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
-import { holderOf, takeLock } from '../src/lock.ts'
+import { awaitLock, holderOf, takeLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
 import { tmp } from './helpers.ts'
 import type { Ask, Told } from './hold-caller.ts'
@@ -174,6 +174,63 @@ test('a release called late, or twice, lets no other\'s lock go', async () => {
     assert.match(met.why ?? '', new RegExp(`\`B\`, process ${B.pid}, started `))
     assert.equal(holderOf(dir, lock)?.pid, B.pid)
     await released(A, B, C)
+  }
+})
+
+test('a holder takes its name away before it lets go: one that is slow there lets no one in, and removes no other\'s name', async () => {
+  const [A, B] = await four
+  const [dir, gate] = [tmp('compare-hold'), path.join(tmp('compare-gate'), 'go')]
+  assert.equal((await A.ask({ do: 'take', dir, lock: 'lock', as: 'A' })).at, 'held')
+  assert.equal((await A.ask({ do: 'release', gate })).at, 'stopped')
+  const met = await B.ask({ do: 'take', dir, lock: 'lock', as: 'B' })
+  fs.writeFileSync(gate, '')
+  assert.equal((await A.next()).at, 'released')
+  assert.equal(met.at, 'refused')
+  assert.equal((await B.ask({ do: 'take', dir, lock: 'lock', as: 'B' })).at, 'held')
+  assert.equal(holderOf(dir, 'lock')?.pid, B.pid)
+  await released(A, B)
+})
+
+// The name is for messages, so trouble with it is no trouble with the lock.
+for (const [what, spoil] of [
+  ['its name cannot be written', (dir: string, lock: Lock) => fs.mkdirSync(path.join(dir, `${lock}.json`))],
+  ['the file that says the name is true is damaged', (dir: string, lock: Lock) => fs.writeFileSync(path.join(dir, `${lock}.shown`), 'half')],
+] as const) {
+  test(`where ${what} a lock is taken all the same, and is refused and waited for without a name`, async () => {
+    const [A, B] = await four
+    for (const lock of LOCKS) {
+      const dir = tmp('compare-hold')
+      spoil(dir, lock)
+      const came = await A.ask({ do: 'take', dir, lock, as: 'A' })
+      assert.equal(came.at, 'held', JSON.stringify(came))
+      const met = await B.ask({ do: 'take', dir, lock, as: 'B' })
+      assert.deepEqual([met.at, met.why?.split(': ')[1]], ['refused', 'a command holds it that has not said its name. Wait for it to end'])
+      assert.equal(holderOf(dir, lock), null)
+      if (lock === 'lock') {
+        const waits = awaitLock(dir, 'main', () => {}, 10_000)
+        await A.ask({ do: 'release' })
+        ;(await waits)()
+      }
+      await released(A, B)
+      takeLock(dir, 'main', () => {}, lock)()
+    }
+  })
+}
+
+test('where its name cannot be written a holder is not taken for the one that was killed before it', async () => {
+  const [A] = await four
+  const dir = tmp('compare-hold')
+  await abandoned(dir, 'lock')
+  const name = path.join(dir, 'lock.json')
+  fs.chmodSync(name, 0o444)
+  try {
+    const came = await A.ask({ do: 'take', dir, lock: 'lock', as: 'A' })
+    assert.equal(came.at, 'held', JSON.stringify(came))
+    // Whoever can write it all the same, as root can, has said its own.
+    assert.notEqual(holderOf(dir, 'lock')?.command, 'dead')
+  } finally {
+    await released(A)
+    if (fs.existsSync(name)) fs.chmodSync(name, 0o666)
   }
 })
 

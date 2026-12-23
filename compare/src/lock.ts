@@ -11,6 +11,7 @@
 // `<lock>.json` says who holds it. It is for messages, and a killed holder leaves it behind. So there is
 // a second hold, `<lock>.shown`, taken once the name is written: while it is held the name is true. A
 // look touches that one alone, so it can keep a taker waiting for a moment and never has one refused.
+// Trouble with either of the two is no trouble with the lock: its holder then has no name.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -63,13 +64,17 @@ function nameIn(file: string): Holder | null {
   }
 }
 
-/** Who has a lock of the folder `dir` now; null: no one, or one that has not said its name yet. */
+/** Who has a lock of the folder `dir` now; null: no one, or one that has not said its name, or could not. */
 export function holderOf(dir: string, name: Lock): Holder | null {
   const at = path.join(dir, name)
   if (!fs.existsSync(`${at}.shown`)) return null
-  const free = opened(`${at}.shown`, 'select count(*) from sqlite_schema', LOOK_MS, true)
-  free?.close()
-  return free ? null : nameIn(`${at}.json`)
+  try {
+    const free = opened(`${at}.shown`, 'select count(*) from sqlite_schema', LOOK_MS, true)
+    free?.close()
+    return free ? null : nameIn(`${at}.json`)
+  } catch {
+    return null
+  }
 }
 
 // Takes a lock and gives back its release; null: another has it.
@@ -94,21 +99,16 @@ function take(dir: string, command: string, name: Lock): (() => void) | null {
   held.add(release)
   try {
     fs.writeFileSync(`${at}.json`, JSON.stringify({ command, pid: process.pid, at: new Date().toISOString() } satisfies Holder))
+    // Only now: a name that could not be written leaves the one a killed holder left, which is not true.
     shown = opened(`${at}.shown`, 'begin exclusive', SHOWN_MS)
-    return release
-  } catch (e) {
-    release()
-    throw e
+  } catch {
+    // It goes on without a name.
   }
+  return release
 }
 
 function refusal(dir: string, name: Lock): Refused {
-  let holder: Holder | null = null
-  try {
-    holder = holderOf(dir, name)
-  } catch {
-    // It is held all the same.
-  }
+  const holder = holderOf(dir, name)
   return new Refused(`${HELD[name]}: ${holder ? named(holder) : 'a command holds it that has not said its name'}. Wait for it to end`)
 }
 

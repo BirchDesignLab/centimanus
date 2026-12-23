@@ -16,8 +16,8 @@ import type { Lock } from '../src/lock.ts'
 export type Ask =
   | { do: 'take'; dir: string; lock: Lock; as: string; gate?: string; stop?: 'rename' | 'name' | number }
   | { do: 'round'; dir: string; lock: Lock; as: string; start: number }
-  // The release it was given last, or every one it ever was.
-  | { do: 'release'; all?: boolean }
+  // The release it was given last, or every one it ever was. With a gate it stops before the name goes.
+  | { do: 'release'; all?: boolean; gate?: string }
   | { do: 'child' }
   | { do: 'churn'; dir: string; lock: Lock; as: string; times: number }
   | { do: 'look'; dir: string; lock: Lock; gate: string }
@@ -36,7 +36,7 @@ const { Refused } = (await import(pathToFileURL(path.join(path.dirname(lockModul
 
 const tell = (told: Told): void => void process.send?.(told)
 const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-const real = { rename: fs.renameSync, write: fs.writeFileSync, exec: DatabaseSync.prototype.exec }
+const real = { rename: fs.renameSync, write: fs.writeFileSync, exec: DatabaseSync.prototype.exec, rm: fs.rmSync }
 const releases: (() => void)[] = []
 
 function stopped(gate: string): void {
@@ -92,6 +92,14 @@ process.on('message', (m: Ask) => {
   }
   if (m.do === 'release') {
     const why: string[] = []
+    const { gate } = m
+    if (gate !== undefined) {
+      fs.rmSync = (...args) => {
+        fs.rmSync = real.rm
+        stopped(gate)
+        real.rm(...args)
+      }
+    }
     for (const release of m.all ? releases : releases.slice(-1)) {
       try {
         release()
