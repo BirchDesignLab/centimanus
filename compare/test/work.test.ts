@@ -69,7 +69,7 @@ test('with a node_modules above the data folder the cells and the install are ma
   assert.deepEqual([kept.work, kept.above], [work, []])
   const { out } = await cli(p, ['show'])
   assert.deepEqual([lines(out, 'warning: '), lines(out, 'cells made in ')], [[], [`cells made in ${work}`]])
-  assert.deepEqual([listed(path.join(work, 'cells')), listed(path.join(storeDir(p.data), 'cells')), listed(work)], [[], [], ['cells']], 'and nothing is left there')
+  assert.deepEqual([fs.existsSync(work), fs.existsSync(path.join(storeDir(p.data), 'cells'))], [false, false], 'and nothing is left there')
 
   // An install that asks for it does not install, and leaves nothing.
   const file = recipe(PASS, { install: ['node', '-e', "require('ghost'); fs.mkdirSync('node_modules')"], manifests: ['package.json'], packages: ['node_modules'] })
@@ -273,6 +273,50 @@ test('two stores of one worktree share the folder elsewhere: what a run of the o
   }
   assert.equal((await compared(p, CHECKED, { places: places(temp, over) })).work, work)
   assert.deepEqual(listed(path.join(work, 'cells')), [])
+})
+
+test('a run leaves no empty folder behind, and takes nothing that holds something', async () => {
+  const over = host()
+  const temp = tmp('compare-temp')
+  const p = below(over)
+  const ask = { places: places(temp, over) }
+  assert.deepEqual(outcomes(await compared(p, INSTALL, ask, PASS)), four('pass'))
+  // Never the folder above the work folder.
+  assert.deepEqual(fs.readdirSync(path.join(temp, 'centimanus-work')), [])
+  const work = path.join(temp, 'centimanus-work', p.key)
+  write(work, 'mine.txt', 'mine\n')
+  await compared(p, INSTALL, ask, PASS)
+  assert.deepEqual(fs.readdirSync(work), ['mine.txt'])
+  // In the store, the two folders and nothing else.
+  const clean = project()
+  await compared(clean, INSTALL, {}, PASS)
+  assert.deepEqual(fs.readdirSync(storeDir(clean.data)).filter((name) => name === 'cells' || name === 'installing'), [])
+})
+
+test('a work folder that the end of another run removes as it is being taken is made again', async () => {
+  const p = project()
+  const [work, temp] = [tmp('compare-work'), tmp('compare-temp')]
+  const key = path.basename(storeDir(p.data))
+  const [named, passed] = [path.join(work, key), path.join(temp, 'centimanus-work', key)]
+  write(passed, 'cells/old/a.txt', 'a\n')
+  const real = fs.mkdirSync
+  // As the end of another run would: the folder goes between the making of it, or the look into it,
+  // and the lock.
+  const gone = new Set<string>()
+  mock.method(fs, 'mkdirSync', (folder: string, options?: fs.MakeDirectoryOptions) => {
+    const place = path.dirname(folder)
+    if ((place === named || place === passed) && path.basename(folder).startsWith('running-') && !gone.has(place)) {
+      gone.add(place)
+      fs.rmSync(place, { recursive: true })
+    }
+    return real(folder, options)
+  })
+  try {
+    assert.deepEqual(outcomes(await compared(p, {}, { work, places: places(temp) }, PASS)), four('pass'))
+  } finally {
+    mock.restoreAll()
+  }
+  assert.deepEqual([...gone].sort(), [named, passed].sort())
 })
 
 test('packages are moved into their layer, or copied where the system will not move them: the same digest, each link to the same place in it', async () => {

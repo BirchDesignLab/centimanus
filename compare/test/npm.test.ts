@@ -156,7 +156,7 @@ for (const [what, said] of [['fails', 'npm config list exited 4'], ['prints no J
       assert.deepEqual(r.cells.map((c) => c.note), [`${said}, so its packages are for this run alone`, null, null, null])
       // In a folder where npm finds no project's settings above it.
       assert.equal(fs.readFileSync(path.join(dir, 'asked'), 'utf8'), 'config list --json --no-update-notifier\npackage.json\n')
-      assert.deepEqual(fs.readdirSync(path.join(r.work, 'installing')), [])
+      assert.equal(fs.existsSync(path.join(r.work, 'installing')), false)
       holdsNone(p, path.basename(dir), 'zq-no-json')
     })
   })

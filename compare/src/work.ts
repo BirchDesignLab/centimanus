@@ -14,6 +14,9 @@ import { Refused } from './git.ts'
 import { takeLock } from './lock.ts'
 import { inside, realPath } from './where.ts'
 
+const TRIES = 5
+const WAIT_MS = 20
+
 /** What a run asks of the machine to find its work folder. A test gives its own, so it does not hang on what this machine has above its temporary folder. */
 export type Places = { temp: string; above: (folder: string) => string[] }
 export const PLACES: Places = { temp: os.tmpdir(), above: packagesAbove }
@@ -38,10 +41,53 @@ export function packagesAbove(folder: string): string[] {
   }
 }
 
+const codeOf = (e: unknown): string => (e as NodeJS.ErrnoException).code ?? ''
+
 // What an earlier run left where a run makes its folders: it was killed, or a program it started held
 // one. Nothing else of a work folder is looked at. A link in the place of either is not gone through.
 function leftIn(work: string): string[] {
-  return ['cells', 'installing'].flatMap((part) => (kindAt(work, part) === 'folder' ? fs.readdirSync(path.join(work, part)).map((name) => path.join(work, part, name)) : []))
+  return ['cells', 'installing'].flatMap((part) => {
+    if (kindAt(work, part) !== 'folder') return []
+    try {
+      return fs.readdirSync(path.join(work, part)).map((name) => path.join(work, part, name))
+    } catch (e) {
+      // The end of a run removed it, empty, since the look.
+      if (codeOf(e) === 'ENOENT') return []
+      throw e
+    }
+  })
+}
+
+// Removes a folder that holds nothing, and no other: by `rmdir`, which takes nothing with it.
+function removeEmpty(folder: string): void {
+  try {
+    fs.rmdirSync(folder)
+  } catch {
+    // It holds something, was never made, or a program is in it.
+  }
+}
+
+// What a run leaves of its work folder when nothing is in it: nothing, but for the store itself.
+function tidy(work: string, store: string, release: () => void): void {
+  for (const part of ['cells', 'installing']) if (kindAt(work, part) === 'folder') removeEmpty(path.join(work, part))
+  release()
+  // Never the folder above it.
+  if (work !== store) removeEmpty(work)
+}
+
+// Makes a work folder elsewhere and takes it. The end of another run removes such a folder when it is
+// empty, which can be between the two here: then it is made again. Windows can say EPERM of a folder
+// that is on its way out.
+function madeAndTaken(folder: string, say: (line: string) => void): () => void {
+  for (let left = TRIES; ; left--) {
+    try {
+      fs.mkdirSync(folder, { recursive: true })
+      return takeLock(folder, 'run', say, 'running')
+    } catch (e) {
+      if (left <= 1 || !['ENOENT', 'EPERM'].includes(codeOf(e))) throw e
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAIT_MS)
+  }
 }
 
 function sweep(works: string[], say: (line: string) => void): void {
@@ -88,11 +134,7 @@ export function takeWork(ask: { store: string; key: string; closed: string[]; na
   const through = ['cells', 'installing'].find((part) => kindAt(dir, part) === 'link')
   if (through !== undefined) throw new Refused(`${path.join(dir, through)} is a link, and compare makes nothing through one. Set CENTIMANUS_WORK (or --work) to another folder, or remove the link`)
 
-  let release = (): void => {}
-  if (dir !== store) {
-    fs.mkdirSync(dir, { recursive: true })
-    release = takeLock(dir, 'run', say, 'running')
-  }
+  const release = dir === store ? (): void => {} : madeAndTaken(dir, say)
   const mine = [store, ...(dir === store ? [] : [dir])]
   const passing: (() => void)[] = []
   try {
@@ -102,14 +144,15 @@ export function takeWork(ask: { store: string; key: string; closed: string[]; na
         passing.push(takeLock(place, 'run', say, 'running'))
         mine.push(place)
       } catch (e) {
-        // A run of another store is at work there: nothing in it is an earlier run's.
-        if (!(e instanceof Refused)) throw e
+        // A run of another store is at work there: nothing in it is an earlier run's. Or one has just
+        // ended and removed the folder, and then there is nothing in it at all.
+        if (!(e instanceof Refused) && codeOf(e) !== 'ENOENT') throw e
       }
     }
     sweep(mine, say)
-    return { dir, above: places.above(dir), release }
+    return { dir, above: places.above(dir), release: () => tidy(dir, store, release) }
   } catch (e) {
-    release()
+    tidy(dir, store, release)
     throw e
   } finally {
     for (const undo of passing) undo()
