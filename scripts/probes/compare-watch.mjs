@@ -12,7 +12,9 @@
 // untracked ones included, which stay until someone deletes them. What --exclude and the built-in
 // names leave out of the events they leave out of every capture too, at any depth, and so do the
 // repository's ignore rules. None of these keeps out a file the repository tracks: that is captured.
-// A pending save or uncertainty gets one more look when the watch ends.
+// A pending save or uncertainty gets one more look when the watch ends. Beside the store it keeps
+// compare's own state, which holds the watched folder's path, so compare's commands open it:
+// CENTIMANUS_DATA=<out>/data npm run compare -- chain --root <dir>
 //
 // It never reads a session's transcript or rollout, installs or calls a hook, changes the project,
 // runs a check or a recipe, or opens a network connection. It pays for nothing and starts no vendor.
@@ -29,7 +31,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
-import { scan } from '../../compare/src/capture.ts'
+import { capture, HEAD, TRIES } from '../../compare/src/capture.ts'
+import { keepState } from '../../compare/src/compare.ts'
 import { takeLock } from '../../compare/src/lock.ts'
 import { git, gitLine, openStore } from '../../compare/src/git.ts'
 import { units } from '../../compare/src/units.ts'
@@ -192,11 +195,9 @@ const mono = () => Number(process.hrtime.bigint()) / 1e6
 const time = (ms) => new Date(ms).toISOString()
 const stamp = () => ({ utc: time(Date.now()), monoMs: mono() })
 const dueAt = (anchor, delay) => ({ utc: time(Date.parse(anchor.utc) + delay), monoMs: anchor.monoMs + delay })
-const REF = 'refs/captures/head'
-const TRIES = 3
 
 function head(store) {
-  const row = gitLine(store, ['for-each-ref', '--format=%(objectname) %(tree) %(parent)', REF])
+  const row = gitLine(store, ['for-each-ref', '--format=%(objectname) %(tree) %(parent)', HEAD])
   if (!row) return null
   const [commit, tree, parent] = row.split(' ')
   if (!/^[0-9a-f]+ [0-9a-f]+( [0-9a-f]+)?$/.test(row)) throw new Error('unexpected capture ref')
@@ -217,43 +218,35 @@ function reconcile(store, seen) {
   }
 }
 
-// Keep compare's two matching scans and three tries. Its capture() only exposes the midpoint.
-// Bracket scan and update-ref here so no timestamp is inferred from how long analysis took.
-function publish(store, root, exclude, seen, between, progress) {
-  const read = (retry, pass) => {
-    const record = { retry, pass, start: stamp() }
-    seen.scans.push(record)
-    progress(seen)
-    try {
-      const result = scan(store, root, exclude)
-      record.tree = result.tree
-      return result
-    } catch (e) {
-      record.failed = reason(e)
-      throw e
-    } finally {
+// What compare's capture tells as it goes. Each time is taken where the thing happens, so none is
+// inferred from how long analysis took.
+function observer(seen, progress) {
+  return {
+    onParent({ commit, tree }) {
+      seen.before = commit
+      seen.beforeTree = tree
+    },
+    onScanStart({ retry, pass }) {
+      seen.scans.push({ retry, pass, start: stamp() })
+      progress(seen)
+    },
+    onScanEnd({ tree, error }) {
+      const record = seen.scans.at(-1)
+      if (tree === null) record.failed = reason(error)
+      else record.tree = tree
       record.end = stamp()
       progress(seen)
-    }
-  }
-  for (let retry = 0; retry < TRIES; retry++) {
-    const first = read(retry, 1)
-    between?.(retry + 1)
-    const second = read(retry, 2)
-    if (first.tree !== second.tree) continue
-    const parent = seen.before ? ['-p', seen.before] : []
-    seen.candidate = gitLine(store, ['commit-tree', second.tree, ...parent, '-m', 'capture'])
-    seen.refUpdate = { start: stamp() }
-    progress(seen)
-    try {
-      git(store, ['update-ref', REF, seen.candidate, seen.before ?? '0'.repeat(seen.candidate.length)])
-    } finally {
+    },
+    onRefStart({ candidate }) {
+      seen.candidate = candidate
+      seen.refUpdate = { start: stamp() }
+      progress(seen)
+    },
+    onRefEnd() {
       seen.refUpdate.end = stamp()
       progress(seen)
-    }
-    return second
+    },
   }
-  throw new Error('files still changing')
 }
 
 const storeDir = ({ root, data }) => path.join(data, 'compare', worktreeKey(root))
@@ -280,21 +273,22 @@ export function makeLooker({ root, data, salt, between, exclude = [], analyze = 
     const started = mono()
     const seen = { scans: [], refUpdate: null, capture: 'failed', analysis: 'not-run' }
     let release
+    let store
     try {
       if (!gitFolders(root)) throw new Error('root is not the top of a git worktree')
       fs.mkdirSync(dir, { recursive: true })
       release = takeLock(dir, 'watch', () => {})
-      const store = openStore(dir)
-      const before = head(store)
-      seen.before = before?.commit ?? null
-      seen.beforeTree = before?.tree ?? null
+      store = openStore(dir)
       let result
       try {
-        result = publish(store, root, exclude, seen, between, progress)
+        result = capture(store, root, exclude, between, undefined, observer(seen, progress))
       } finally {
-        seen.capture = 'unknown'
-        reconcile(store, seen)
-        progress(seen)
+        // Where the head could not be read, nothing was tried that could have landed.
+        if (seen.before !== undefined) {
+          seen.capture = 'unknown'
+          reconcile(store, seen)
+          progress(seen)
+        }
       }
       if (seen.capture !== 'landed') throw new Error('unexpected capture ref')
       seen.leftPaths = result.left.map((entry) => entry.path)
@@ -302,11 +296,11 @@ export function makeLooker({ root, data, salt, between, exclude = [], analyze = 
       seen.left = { count: omitted.length, first: omitted.slice(0, LEFT_SHOWN) }
       seen.analysis = 'failed'
       try {
-        baseline ??= before ? gitLine(store, ['log', '--max-parents=0', '--format=%T', seen.commit]) : seen.tree
-        const found = seen.changed ? analyze(store, before.tree, seen.tree) : []
+        baseline ??= seen.before === null ? seen.tree : gitLine(store, ['log', '--max-parents=0', '--format=%T', seen.commit])
+        const found = seen.changed ? analyze(store, seen.beforeTree, seen.tree) : []
         Object.assign(seen, counted(found, id))
         seen.paths = pathsOf(found)
-        const since = seen.tree === baseline ? [] : before?.tree === baseline ? found : analyze(store, baseline, seen.tree)
+        const since = seen.tree === baseline ? [] : seen.beforeTree === baseline ? found : analyze(store, baseline, seen.tree)
         seen.sincePin = { files: pathsOf(since).length, units: since.length }
         seen.analysis = 'ok'
       } catch (e) {
@@ -316,6 +310,14 @@ export function makeLooker({ root, data, salt, between, exclude = [], analyze = 
     } catch (e) {
       seen.failed = reason(e)
     } finally {
+      // Still under the lock, and whatever the analysis came to: the capture is there to be opened.
+      if (seen.capture === 'landed') {
+        try {
+          keepState(store, root, exclude, seen.commit)
+        } catch (e) {
+          seen.failed ??= reason(e)
+        }
+      }
       try {
         release?.()
       } catch (e) {
@@ -365,6 +367,19 @@ export function inWorker(ask, doubt, create = newWorker) {
           recoverPaths(store, seen, (file) => fileId(ask.salt, file))
         } catch {
           seen.capture = 'unknown'
+        }
+      }
+      // The dead thread may not have kept compare's state. Its lock is taken over.
+      if (seen.capture === 'landed') {
+        try {
+          const release = takeLock(storeDir(ask), 'watch', () => {})
+          try {
+            keepState(openStore(storeDir(ask)), ask.root, ask.exclude ?? [], seen.commit)
+          } finally {
+            release()
+          }
+        } catch {
+          // The next capture keeps it.
         }
       }
       pending.resolve({ ...seen, workerRestarts: starts - 1, workerLost: true, analysis: 'not-run', failed: 'the capture thread ended' })

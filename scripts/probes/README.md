@@ -498,6 +498,7 @@ Choose a new output folder outside the watched folder and its Git folders. Make 
 
 - **Metadata only** is the default. The listener lists directories and observes names, sizes and modification times. Git supplies tracked paths and ignored folders. The probe opens no project file for content, creates no store and discards the ID salt at exit.
 - **Content capture** keeps full copies in `data/compare/<key>/store.git`, including untracked files that pass the filters. The salt stays in `data/salt`. Private `data/capture.json` holds the exact `exclude` array passed to each scan, including escaped names. Preserve those patterns when reopening the store. Protect the entire output folder and delete it when finished. The three logs and console output use salted IDs. The private Git store necessarily contains names and bytes.
+- **Opening the store** with compare: beside it, `data/compare/<key>/state.json` is what `pin` and `now` would have written, with the watched folder's path in it. The start is the first capture, the finish the newest that landed, and it left out what the watch left out. While the watch runs, each capture that lands moves the finish. With `CENTIMANUS_DATA` set to `<out>/data`, `npm run compare -- chain --root <watched folder>` lists the captures. `now` adds one of its own to the store. `run` needs a recipe whose `capture.exclude` holds the patterns in `data/capture.json`.
 
 ### Listening and scheduling
 
@@ -526,6 +527,8 @@ At stop the listener drains an active attempt, closes and takes one final look i
 - Each `coverage` row represents a changed ID, with eligibility, named callback and save counts, sequence bounds and `onlyInScan`. The window spans the previous landed request through this result, including both endpoints' scans. Windows overlap. A match cannot identify a particular write. `unseen` counts eligible changed paths with zero qualifying saves. Excluded and uncertain paths stay separate. `coverageMissing` means the path list could not be recovered.
 - `summary.json` separates observed counts, inferences and limits. Check write failures, omissions, gaps and failed attempts. A `report-error` after a result preserves the result and increments `observed.captures.reportingFailures`. Two equal scans cannot establish that an edit is complete. The probe cannot establish authorship.
 
-**Reading earlier runs.** Headerless v1 logs have a tree prefix, a per-look boolean warning and no attempt or scan records. Keep their original analyzer. For v2 join to `refs/captures/head` by full commit ID. The header lists excluded name IDs. Early v2 stores lack `data/capture.json`. There is no generated recipe or compare command state file. Event extensions are omitted because they can contain private names.
+**Reading earlier runs.** Headerless v1 logs have a tree prefix, a per-look boolean warning and no attempt or scan records. Keep their original analyzer. For v2 join to `refs/captures/head` by full commit ID. The header lists excluded name IDs. Early v2 stores lack `data/capture.json`. Stores made before compare kept its state there have no `state.json`, and compare's commands refuse them. No recipe is generated. Event extensions are omitted because they can contain private names.
+
+Each capture is compare's own `capture`, told to the probe through its observer, so the two cannot drift.
 
 Run the probe tests separately with `node --disable-warning=ExperimentalWarning --test scripts/probes/compare-watch.test.mjs`. They use throwaway repositories.
