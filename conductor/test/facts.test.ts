@@ -277,9 +277,9 @@ test('a cut list: each branch named gets one targeted call, whatever the list ho
   const first = pullRequests('repo', r.run)
   const got = ok(completeBranches('repo', first, ['new1', 'new2', 'old3'], r.run))
   assert.deepEqual(r.calls.slice(1), [
-    ['pr', 'list', '--state', 'all', '--head', 'new1', '--json', PR_FIELDS],
-    ['pr', 'list', '--state', 'all', '--head', 'new2', '--json', PR_FIELDS],
-    ['pr', 'list', '--state', 'all', '--head', 'old3', '--json', PR_FIELDS],
+    ['pr', 'list', '--state', 'all', '--head', 'new1', '--limit', String(PR_LIMIT), '--json', PR_FIELDS],
+    ['pr', 'list', '--state', 'all', '--head', 'new2', '--limit', String(PR_LIMIT), '--json', PR_FIELDS],
+    ['pr', 'list', '--state', 'all', '--head', 'old3', '--limit', String(PR_LIMIT), '--json', PR_FIELDS],
   ])
   assert.deepEqual([...got.complete].sort(), ['new1', 'new2', 'old3'])
   assert.deepEqual(got.byBranch.get('old3')?.map((p) => p.number), [1003, 7], 'the one cut away is there')
@@ -292,6 +292,14 @@ test('a cut list: a targeted call that fails leaves only that branch not complet
   const r = cutRunner({ new1: 'fails', new2: [] })
   const got = ok(completeBranches('repo', pullRequests('repo', r.run), ['new1', 'new2'], r.run))
   assert.deepEqual([...got.complete], ['new2'])
+})
+
+test('a cut list: a branch whose own list comes back at the limit is not complete either', () => {
+  const full = Array.from({ length: PR_LIMIT }, (_, i) => pr(1000 + i, 'busy', { state: 'CLOSED' }))
+  const r = answering(full)
+  const got = ok(completeBranches('repo', pullRequests('repo', r.run), ['busy'], r.run))
+  assert.equal(r.calls.length, 2)
+  assert.equal(got.complete.has('busy'), false)
 })
 
 test('a list that is not cut, or not known, makes no targeted call', () => {

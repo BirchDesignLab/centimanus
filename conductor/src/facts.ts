@@ -170,8 +170,8 @@ export function pullRequests(repo: string, run: Runner): Known<PullRequests> {
  * For a list cut at its limit: one `gh pr list --state all --head <branch>` call for each of these
  * branches, merged in and marked complete, whatever the list holds for it: a closed one in the list
  * says nothing of an older one cut away. The caller leaves out a branch the list settles already. A
- * branch whose call fails stays as it was (not known to have no other). A list that is not cut, or not known, is returned
- * as it is, and no call is made.
+ * branch whose call fails, or comes back at the limit itself, is not marked: it may have another. A
+ * list that is not cut, or not known, is returned as it is, and no call is made.
  */
 export function completeBranches(repo: string, prs: Known<PullRequests>, branches: string[], run: Runner): Known<PullRequests> {
   if (!prs.known || !prs.value.truncated) return prs
@@ -179,11 +179,11 @@ export function completeBranches(repo: string, prs: Known<PullRequests>, branche
   const complete = new Set(prs.value.complete)
   for (const branch of new Set(branches)) {
     if (complete.has(branch)) continue
-    const got = parseList(call(run, ['pr', 'list', '--state', 'all', '--head', branch, '--json', PR_FIELDS], repo))
+    const got = parseList(call(run, ['pr', 'list', '--state', 'all', '--head', branch, '--limit', String(PR_LIMIT), '--json', PR_FIELDS], repo))
     if (!got.known) continue
     const mine = got.value.filter((p) => p.headRefName === branch)
     if (mine.length > 0) byBranch.set(branch, byBranchOf(mine).get(branch) ?? [])
-    complete.add(branch)
+    if (got.value.length < PR_LIMIT) complete.add(branch)
   }
   return known({ byBranch, truncated: true, complete })
 }

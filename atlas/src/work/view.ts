@@ -199,9 +199,12 @@ function placesOf(named: Named[], step: Step, folder: string, i: Input): Places 
       out.folders.push(at.replace(/\\/g, '/'))
       const runs = i.runsIn(at)
       if (!runs.known) say('engine runs', `what ran in worktree ${n.name} is not known (${runs.why})`)
-      for (const r of runs.known ? runs.value.map((x) => runOf(x, at.replace(/\\/g, '/'))) : []) {
+      const there = runs.known ? runs.value.map((x) => runOf(x, at.replace(/\\/g, '/'))) : []
+      // As the conductor judges a step's own folder: a run that died is past once a later one there has ended.
+      const newest = there.find((r) => r.is !== 'never began')
+      for (const r of there) {
         out.runs.push(r)
-        if (r.is === 'live' || r.is === 'died' || r.is === 'not known') say('engine runs', `engine run ${r.run} ${r.is === 'live' ? 'is live' : r.is === 'died' ? 'died' : `is not known to have ended (${r.why})`} in worktree ${n.name}`)
+        if (r.is === 'live' || r.is === 'not known' || (r.is === 'died' && r === newest)) say('engine runs', `engine run ${r.run} ${r.is === 'live' ? 'is live' : r.is === 'died' ? 'died' : `is not known to have ended (${r.why})`} in worktree ${n.name}`)
       }
     }
   }

@@ -311,6 +311,17 @@ test('a branch a request names is looked at, released or not: open or merged wit
   assert.equal(step(look({ said: [wrong, say('lead', `void ${wrong.record}`)], prs: [pr(9, 'ann-a')] })).dispatch.answer, 'clear')
 })
 
+test('a run that died in a named worktree counts until a later one there has ended', () => {
+  const said = [...held({ more: '; worktree: ../lane' }), say('lane two', 'release r-1')]
+  const died = run('en_1', { ownerAlive: known(false) })
+  const over = run('en_2', { ended: known(true), how: known('returned'), what: known('complete') })
+  const never = run('en_3', { ended: known(true), how: known('precondition') })
+  const at = (...runs: Run[]): StepView => step(look({ said, in: { 'C:/work/lane': known(runs) } }))
+  assert.equal(at(over, died).dispatch.answer, 'clear')
+  assert.equal(at(never, died).dispatch.answer, 'withheld')
+  assert.equal(at(over, run('en_0')).dispatch.answer, 'withheld', 'an older one still live counts')
+})
+
 test('a run in a worktree a request names: live, died or not known withholds, ended is evidence', () => {
   const said = [...held({ more: '; worktree: ../ann' }), say('lane two', 'release r-1')]
   const at = (over: Partial<Run>): View => look({ said, in: { 'C:/work/ann': known([run('en_7', over)]) } })

@@ -36,7 +36,7 @@ These withhold as well, and this is the way out of each:
 | --- | --- |
 | as many steps run, may be running or are held as the program runs at once (`atOnce`). An offer takes no place | one of them ends or is released |
 | a pull request from the step's branch is open or merged into another base, or is merged with no time of it. A closed one is evidence only | if it is not this step's work, give the step another branch in the program (`conduct put`) |
-| a branch a statement names has a pull request open or merged, or a worktree it names (a relative one starts at the program's `repo`) has an engine run live, died or not known. This holds after a release too, since what was given back may still be there | finish it, or point the step at that branch in the program. If it is not this step's work, void the statements that name it |
+| a branch a statement names has a pull request open or merged, or a worktree it names (a relative one starts at the program's `repo`) has an engine run live or not known, or its newest one died. This holds after a release too, since what was given back may still be there | finish it, or point the step at that branch in the program. If it is not this step's work, void the statements that name it |
 | an open assignment on another step names this step's branch or folder | release it, or void it if it names the wrong one |
 | the pull request list is cut at its limit and a branch could not be asked for by name | read again |
 | the program has two current versions, or changed during the reading | `conduct put` the right one; read again |
