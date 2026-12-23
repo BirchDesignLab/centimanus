@@ -46,9 +46,9 @@ const LIMITS: Limits = { hint: 1024 * 1024, split: 64 * 1024 * 1024 }
 
 // A file's lines, split after each LF; a CR stays in its line. Kept as where each line starts, one
 // number a line and the end after the last, so a file may have any number of them.
-type Lines = { bytes: Buffer; at: Uint32Array; count: number }
+export type Lines = { bytes: Buffer; at: Uint32Array; count: number }
 
-function linesOf(bytes: Buffer): Lines {
+export function linesOf(bytes: Buffer): Lines {
   let count = bytes.length && bytes[bytes.length - 1] !== 10 ? 1 : 0
   for (let lf = bytes.indexOf(10); lf >= 0; lf = bytes.indexOf(10, lf + 1)) count++
   const at = new Uint32Array(count + 1)
@@ -57,7 +57,7 @@ function linesOf(bytes: Buffer): Lines {
   return { bytes, at, count }
 }
 
-const slice = (f: Lines, from: number, to: number): Buffer => f.bytes.subarray(f.at[from], f.at[to])
+export const slice = (f: Lines, from: number, to: number): Buffer => f.bytes.subarray(f.at[from], f.at[to])
 
 // The start's lines with these ranges, in the file's order, replaced by the finish's.
 function splice(start: Lines, finish: Lines, ranges: Range[]): Buffer {
@@ -90,12 +90,22 @@ export function checkRanges(file: string, start: Buffer, finish: Buffer, ranges:
   if (!splice(from, to, []).equals(start)) wrong('do not give the start back')
 }
 
-// Reads these contents from the store, in this order, and hands each over. One git process.
-export function readBlobs(store: Store, oids: string[], take: (bytes: Buffer, i: number) => void): void {
-  if (!oids.length) return
-  withFolder(store, (dir) => {
+/**
+ * Reads these contents from the store with one git process and gives the job a way to ask for each,
+ * in any order. They lie in a scratch file meanwhile, so only what is asked for is in memory.
+ */
+export function withContents<T>(store: Store, oids: string[], job: (read: (oid: string) => Buffer) => T): T {
+  const all = [...new Set(oids)]
+  const places = new Map<string, { at: number; size: number }>()
+  const find = (oid: string): { at: number; size: number } => {
+    const place = places.get(oid)
+    if (!place) throw new Error(`the content ${oid} was not asked of the store`)
+    return place
+  }
+  if (!all.length) return job((oid) => Buffer.alloc(find(oid).size))
+  return withFolder(store, (dir) => {
     const file = path.join(dir, 'contents')
-    gitInto(store, ['cat-file', '--batch'], file, { input: oids.map((o) => `${o}\n`).join('') })
+    gitInto(store, ['cat-file', '--batch'], file, { input: all.map((o) => `${o}\n`).join('') })
     const fd = fs.openSync(file, 'r')
     try {
       const read = (at: number, length: number): Buffer => {
@@ -105,23 +115,30 @@ export function readBlobs(store: Store, oids: string[], take: (bytes: Buffer, i:
         return into.subarray(0, got)
       }
       let at = 0
-      oids.forEach((oid, i) => {
+      for (const oid of all) {
         // Each is a line, "<oid> blob <size>", then the bytes, then LF.
         const head = read(at, 256)
         const lf = head.indexOf(10)
         const said = head.subarray(0, Math.max(lf, 0)).toString('latin1')
         const size = /^[0-9a-f]+ blob (\d+)$/.exec(said)?.[1]
         if (size === undefined) throw new Error(`the store cannot give the content ${oid}: ${said || 'nothing was said'}`)
-        const bytes = read(at + lf + 1, Number(size))
-        if (bytes.length !== Number(size)) throw new Error(`the store gave only part of the content ${oid}`)
-        take(bytes, i)
-        at += lf + 1 + bytes.length + 1
+        places.set(oid, { at: at + lf + 1, size: Number(size) })
+        at += lf + 1 + Number(size) + 1
+      }
+      return job((oid) => {
+        const { at: from, size } = find(oid)
+        const bytes = read(from, size)
+        if (bytes.length !== size) throw new Error(`the store gave only part of the content ${oid}`)
+        return bytes
       })
     } finally {
       fs.closeSync(fd)
     }
   })
 }
+
+// Reads these contents from the store and hands each over, in this order.
+export const readBlobs = (store: Store, oids: string[], take: (bytes: Buffer, i: number) => void): void => withContents(store, oids, (read) => oids.forEach((oid, i) => take(read(oid), i)))
 
 // How many bytes each of these contents has.
 function sizesOf(store: Store, oids: string[]): Map<string, number> {
@@ -307,19 +324,60 @@ export function units(store: Store, start: string, finish: string, limits: Limit
 
 export type Built = { tree: string } | { cannot: string }
 
-/**
- * The start with these units laid on it, as a tree; or why that cannot be: the paths would clash,
- * so these units need others. Nothing is forced. Any other trouble is thrown.
- */
-export function build(store: Store, start: string, chosen: Unit[]): Built {
-  // The whole list of the tree is worked out here, path by path in git's own bytes, and given to
-  // git once.
-  const held = new Map<string, { mode: string; oid: string }>()
-  for (const line of nulList(git(store, ['ls-tree', '-r', '-z', '--full-tree', start]))) {
+// Every file of a tree, by its path in git's own bytes.
+export type Listing = Map<string, { mode: string; oid: string }>
+
+export function listTree(store: Store, tree: string): Listing {
+  const held: Listing = new Map()
+  for (const line of nulList(git(store, ['ls-tree', '-r', '-z', '--full-tree', tree]))) {
     const tab = line.indexOf('\t')
     const [mode, , oid] = line.slice(0, tab).split(' ') as [string, string, string]
     held.set(line.slice(tab + 1), { mode, oid })
   }
+  return held
+}
+
+// The whole list of the tree is given to git once.
+function writeTree(store: Store, dir: string, held: Listing): string {
+  // update-index insists on a work tree though it reads nothing from it here: the scratch folder.
+  const ask = { index: path.join(dir, 'index'), workTree: dir }
+  git(store, ['update-index', '-z', '--index-info'], { ...ask, input: Buffer.from([...held].map(([name, e]) => `${e.mode} ${e.oid}\t${name}\0`).join(''), 'latin1') })
+  return gitLine(store, ['write-tree'], ask)
+}
+
+// The files 0 to `count` - 1 of a scratch folder, put into the store.
+const hashFiles = (store: Store, dir: string, count: number): string[] =>
+  gitLine(store, ['hash-object', '-w', '--no-filters', '--stdin-paths'], { input: Array.from({ length: count }, (_, i) => `${path.basename(dir)}/${i}\n`).join('') }).split('\n')
+
+/** A file of a version: one the store has, or bytes it may not have yet. */
+export type Content = { mode: string; oid: string } | { mode: string; bytes: Buffer }
+
+/** A tree of these files, by path in git's own bytes; or why no folder could hold them. */
+export function treeOf(store: Store, files: Map<string, Content>): Built {
+  const why = clash([...files.keys()])
+  if (why) return { cannot: why }
+  return withFolder(store, (dir): Built => {
+    const held: Listing = new Map()
+    const fresh: { name: string; mode: string }[] = []
+    for (const [name, c] of files) {
+      if ('oid' in c) held.set(name, c)
+      else {
+        fs.writeFileSync(path.join(dir, String(fresh.length)), c.bytes)
+        fresh.push({ name, mode: c.mode })
+      }
+    }
+    if (fresh.length) hashFiles(store, dir, fresh.length).forEach((oid, i) => held.set(fresh[i]?.name as string, { mode: fresh[i]?.mode as string, oid }))
+    return { tree: writeTree(store, dir, held) }
+  })
+}
+
+/**
+ * The start with these units laid on it, as a tree; or why that cannot be: the paths would clash,
+ * so these units need others. Nothing is forced. Any other trouble is thrown. A run builds its
+ * versions along the chain (chain.ts); this is the same for the units of one diff.
+ */
+export function build(store: Store, start: string, chosen: Unit[]): Built {
+  const held = listTree(store, start)
   const whole = chosen.filter((u) => !u.range).flatMap((u) => u.files)
   for (const e of whole) if (e.oid === null) held.delete(rawOf(e.path))
   for (const e of whole) if (e.oid !== null) held.set(rawOf(e.path), { mode: e.mode as string, oid: e.oid })
@@ -346,13 +404,9 @@ export function build(store: Store, start: string, chosen: Unit[]): Built {
         ranges.sort((a, b) => a.oldAt - b.oldAt)
         fs.writeFileSync(path.join(dir, String((i - 1) / 2)), splice(linesOf(before), linesOf(bytes), ranges))
       })
-      const names = spliced.map((_, i) => `${path.basename(dir)}/${i}\n`).join('')
-      const oids = gitLine(store, ['hash-object', '-w', '--no-filters', '--stdin-paths'], { input: names }).split('\n')
+      const oids = hashFiles(store, dir, spliced.length)
       spliced.forEach((f, i) => held.set(rawOf(f.entry.path), { mode: f.entry.mode as string, oid: oids[i] as string }))
     }
-    // update-index insists on a work tree though it reads nothing from it here: the scratch folder.
-    const ask = { index: path.join(dir, 'index'), workTree: dir }
-    git(store, ['update-index', '-z', '--index-info'], { ...ask, input: Buffer.from([...held].map(([name, e]) => `${e.mode} ${e.oid}\t${name}\0`).join(''), 'latin1') })
-    return { tree: gitLine(store, ['write-tree'], ask) }
+    return { tree: writeTree(store, dir, held) }
   })
 }
