@@ -364,7 +364,7 @@ test('a pinned path is one inside the tree', () => {
   }
 })
 
-test('a unit is chosen by its number or its name, and by neither once another now has moved it', async () => {
+test('a unit is chosen by its number or its name; both outlast another now, and neither outlasts the pin', async () => {
   const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n' })
   pin(w)
   write(w.root, 'b.txt', 'B\n')
@@ -376,12 +376,18 @@ test('a unit is chosen by its number or its name, and by neither once another no
   assert.deepEqual([mixed.a, mixed.b, mixed.held], [[1], [2], 0])
   await assert.rejects(run({ ...w, a: [1], b: [b?.name ?? ''], recipe: file }), /unit 1 is in both A and B/)
 
+  // A later capture adds units after these: it was made on them, and changes none.
   write(w.root, 'a.txt', 'A\n')
   const again = now(w).units
-  assert.deepEqual([again[0]?.id, again[0]?.path], [1, 'a.txt'], 'the number means another file now')
-  await assert.rejects(run({ ...w, a: [b?.name ?? ''], b: [2], recipe: file }), new RegExp(`no unit named ${b?.name}`))
-  const named = await run({ ...w, a: [again[1]?.name ?? ''], b: [again[2]?.name ?? ''], recipe: file })
-  assert.deepEqual([named.a, named.b, named.held], [[2], [3], 1])
+  assert.deepEqual(again.map((u) => [u.id, u.name, u.path]), [[1, b?.name, 'b.txt'], [2, c?.name, 'c.txt'], [3, again[2]?.name, 'a.txt']])
+  const named = await run({ ...w, a: [b?.name ?? ''], b: [again[2]?.name ?? ''], recipe: file })
+  assert.deepEqual([named.a, named.b, named.held], [[1], [3], 1])
+
+  pin(w)
+  write(w.root, 'b.txt', 'B again\n')
+  now(w)
+  await assert.rejects(run({ ...w, a: [b?.name ?? ''], b: [1], recipe: file }), new RegExp(`no unit named ${b?.name}`))
+  await assert.rejects(run({ ...w, a: [1], b: [2], recipe: file }), /there is no unit 2: `now` lists 1/)
 })
 
 test('a side whose unit lies between two of the other side in one file is warned of, and still run', async () => {
@@ -435,4 +441,42 @@ test('what judged a run is on record: the recipe as read, and each pinned file a
     ],
   })
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.dir, 'run.json'), 'utf8')).judge, r.judge)
+})
+
+test('a side between two of the other is warned of whichever came first, by where the lines are and not by their numbers', async () => {
+  const w = world({ 'f.mjs': 'prep()\npay(1)\ndone()\n' })
+  pin(w)
+  // The middle first. A wraps it afterwards, its two units numbered after B's.
+  write(w.root, 'f.mjs', 'prep()\npay(2)\ndone()\n')
+  now(w)
+  write(w.root, 'f.mjs', 'function f() {\nprep()\npay(2)\ndone()\n}\n')
+  now(w)
+  const r = await run({ ...w, a: [2, 3], b: [1], recipe: recipe(PASS) })
+  assert.deepEqual(inner(r), [{ side: 'B', path: 'f.mjs' }])
+  assert.deepEqual(inner({ ...r, a: [1], b: [2] }), [])
+})
+
+test('a manifest that is as it was at the start again makes no cell "not available"', async () => {
+  const w = world({ 'package.json': '{}\n', 'a.txt': 'a\n', 'b.txt': 'b\n' })
+  pin(w)
+  write(w.root, 'package.json', '{ "x": 1 }\n')
+  now(w)
+  write(w.root, 'package.json', '{}\n')
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  const found = now(w).units
+  const id = (name: string): number => found.find((u) => u.path === name)?.id ?? 0
+  assert.deepEqual(await outcomes(w, recipe(PASS), { a: [id('a.txt')], b: [id('b.txt')] }), four('pass'))
+  // With only the change held, and not the change back, each cell has other packages.
+  assert.deepEqual(await outcomes(w, recipe(PASS), { a: [id('a.txt')], b: [id('b.txt')], hold: [1] }), four('not available'))
+})
+
+test('a run kept by the first step, which knew no chain, is still shown', async () => {
+  const w = two()
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(NEEDS_BOTH) })
+  const { captures, s, off, top, requires, inferred, units, ...older } = r
+  write(r.dir, 'run.json', JSON.stringify({ ...older, units: units.map(({ capture, requires, inferred, place, ...u }) => u) }))
+  const { record } = show(w)
+  assert.deepEqual(record.cells, r.cells)
+  assert.deepEqual([record.s, record.off, record.top, inner(record)], [[], [], null, []])
 })

@@ -23,7 +23,8 @@ export type Machine = { lstat: (file: string) => fs.Stats; said: typeof gitSaid;
 export const MACHINE: Machine = { lstat: (file) => fs.lstatSync(file), said: gitSaid, tracked: trackedPaths }
 
 const TRIES = 3
-const HEAD = 'refs/captures/head'
+/** The newest capture. */
+export const HEAD = 'refs/captures/head'
 
 export const textOf = (raw: string): string => Buffer.from(raw, 'latin1').toString('utf8')
 export const rawOf = (text: string): string => Buffer.from(text, 'utf8').toString('latin1')
