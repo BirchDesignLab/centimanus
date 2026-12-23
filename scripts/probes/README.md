@@ -546,3 +546,12 @@ node scripts/probes/compare-web-build.mjs
 ```
 
 It works in a throwaway copy of what is committed and downloads nothing. With a cold npm cache the install fails, and that is what it reports. Not part of `npm test`.
+
+## records-turns.mjs, 12-23-26
+
+`node scripts/probes/records-turns.mjs <records/src folder> <writers> <rows> <hold ms> [trials]`. Asked after a CI run in which two of six writers gave up on the records file with "database is locked": do writers that write in a loop take turns when each write is slow? Starts real processes together, each writing through records' own code with every write held open for the time named, and prints the turns the rows came in, the longest wait of each writer and who gave up. Name an older copy of `records/src` to see what it did.
+
+- **Before, they did not.** Six writers of 50 rows, each write held 45 ms: 4 turns for the rows that landed, and two of the six gave up after ten seconds with nothing written, in all six trials. The one that had just written asked again at once and won, while the others slept between tries.
+- **Now they do.** A connection that has held the file 40 ms in writes close together stays away about two ticks of the clock before its next one. The same six: 295 to 299 turns for 300 rows and a longest wait of 1.2 to 2.2 seconds in three trials on a quiet machine. Eight writers: 2.7 to 3.8 seconds.
+- **The longest wait has no bound.** SQLite keeps no queue, so who gets in is chance. On a busy machine one trial reached 9.2 of the ten seconds. Nobody gave up in any trial.
+- **What it costs.** One writer alone with 500 rows in a loop takes 2.0 to 2.6 seconds, against 1.3 to 1.5 before. A command that writes once pays nothing.
