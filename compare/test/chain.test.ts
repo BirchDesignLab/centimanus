@@ -2,6 +2,7 @@
 // choice, and whole files from one capture to the next.
 
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import { test } from 'node:test'
 import { captures, NOT_RUN } from '../src/chain.ts'
 import { gitStarts, openStore } from '../src/git.ts'
@@ -162,7 +163,7 @@ test('a unit with an equal line beside its own could sit elsewhere, and what rea
 })
 
 test('captures that do not lead from the start to the finish are refused', () => {
-  const store = openStore(tmp('compare-store'))
+  const store = openStore(path.join(tmp('compare-store'), 'store'))
   const [one] = capturesIn(store, { f: 'a\n' })
   const [two] = capturesIn(store, { f: 'b\n' })
   assert.throws(() => captures(store, one?.commit as string, two?.commit as string), /do not lead from the start to the finish: pin again/)

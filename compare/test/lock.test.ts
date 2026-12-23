@@ -1,5 +1,6 @@
 // One compare command at a time on a worktree: the second is refused and told of the first, and what
-// a killed command left does not stop the next. What a run holds while its cells run is in overlap.test.ts.
+// a killed command left does not stop the next. What a run holds while its cells run is in
+// overlap.test.ts, and the locks as many processes meet them in hold.test.ts.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -7,6 +8,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { now, pin, run, show } from '../src/compare.ts'
+import { Refused } from '../src/git.ts'
+import { awaitLock, holderOf, takeLock } from '../src/lock.ts'
 import { PASS, recipe, storeDir, tmp, world, write } from './helpers.ts'
 
 const MAIN = path.join(import.meta.dirname, '..', 'src', 'main.ts')
@@ -22,7 +25,8 @@ function two(): { root: string; data: string } {
   return w
 }
 
-const locks = (data: string): string[] => fs.readdirSync(storeDir(data)).filter((n) => n.startsWith('lock'))
+// Whether the store can be taken, as the next command would.
+const free = (data: string): void => takeLock(storeDir(data), 'test', () => {})()
 
 test('a second command on one worktree is refused, from this process or another, and names the first', async () => {
   const w = two()
@@ -48,51 +52,59 @@ test('a second command on one worktree is refused, from this process or another,
 
 test('the lock is given back when a command ends, refused or not', async () => {
   const w = two()
-  assert.deepEqual(locks(w.data), [])
+  free(w.data)
   await assert.rejects(run({ ...w, a: [1], b: [9], recipe: recipe(PASS) }), /no unit #9/)
   assert.throws(() => show(w), /no run yet/)
   let n = 0
   assert.throws(() => now({ ...w, between: () => write(w.root, 'a.txt', `${++n}\n`) }), /still changing/)
-  assert.deepEqual(locks(w.data), [])
+  free(w.data)
 })
 
-test('a lock whose process is gone is taken over, and that is said', () => {
+test('a command killed as it held the store is in no other command\'s way, and nothing is said of it', () => {
   const w = two()
-  // A process killed while it held the lock.
   const killed = spawnSync(
     process.execPath,
     ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `const { pin } = await import(${JSON.stringify(new URL('../src/compare.ts', import.meta.url).href)})\npin({ ...${JSON.stringify(w)}, between: () => process.kill(process.pid, 'SIGKILL') })`],
     { windowsHide: true },
   )
   assert.notEqual(killed.status, 0)
-  assert.equal(locks(w.data).length, 1)
+  assert.equal(holderOf(storeDir(w.data), 'lock'), null)
   const next = cli(w.data, 'now', '--root', w.root)
-  assert.equal(next.status, 0, next.stderr)
-  assert.match(next.stderr, new RegExp(`took over the lock of \`pin\`, process ${killed.pid}, started \\S+: that process is gone`))
-  assert.deepEqual(locks(w.data), [])
-  assert.equal(cli(w.data, 'now', '--root', w.root).stderr, '')
+  assert.deepEqual([next.status, next.stderr], [0, ''])
 })
 
-test('a folder a killed thread of this process left beside the lock does not stop a take', () => {
-  const dir = tmp('compare-lock')
-  // In a process of its own, so the take is the first one there, as in a new thread.
-  const script = [
-    "const fs = await import('node:fs')",
-    `const { takeLock } = await import(${JSON.stringify(new URL('../src/lock.ts', import.meta.url).href)})`,
-    `fs.mkdirSync(${JSON.stringify(path.join(dir, 'lock'))} + '-' + process.pid + '-1')`,
-    `takeLock(${JSON.stringify(dir)}, 'watch', () => {})()`,
-  ].join('\n')
-  const taken = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], { encoding: 'utf8', windowsHide: true })
-  assert.equal(taken.status, 0, taken.stderr)
-  // The left folder stays, and nothing else does.
-  assert.equal(fs.readdirSync(dir).length, 1)
-})
-
-test('a lock that does not say who holds it is refused by name, not taken', () => {
+test('while the cells of a run are on another process\'s `now` lands, and its `run` is refused at once and names the first', async () => {
   const w = two()
-  const lock = path.join(storeDir(w.data), 'lock')
-  fs.mkdirSync(lock)
-  fs.writeFileSync(path.join(lock, 'holder.json'), 'half')
-  assert.throws(() => now(w), (e: Error) => e.message.includes(lock))
-  assert.equal(fs.existsSync(lock), true)
+  const file = recipe(PASS)
+  let landed = ''
+  const r = await run({
+    ...w,
+    a: [1],
+    b: [2],
+    recipe: file,
+    during: (cell) => {
+      if (cell !== 'neither') return
+      write(w.root, 'a.txt', 'later\n')
+      const other = cli(w.data, 'now', '--root', w.root)
+      assert.equal(other.status, 0, other.stderr)
+      landed = other.stdout
+      const second = cli(w.data, 'run', '--root', w.root, '--a', '1', '--b', '2', '--recipe', file)
+      assert.equal(second.status, 2)
+      assert.match(second.stderr, new RegExp(`a run of this worktree is on, and there is one at a time: \`run\`, process ${process.pid}, started \\d{4}-`))
+    },
+  })
+  assert.match(landed, /3 captures/)
+  assert.deepEqual([r.captures, show(w).record.id, show(w).moved], [2, r.id, true])
+})
+
+test('a lock file that is no database, or no file, is refused by its name with the system\'s words, and no one waits on it', async () => {
+  const dir = tmp('compare-lock')
+  fs.writeFileSync(path.join(dir, 'lock.hold'), 'half')
+  fs.mkdirSync(path.join(dir, 'running.hold'))
+  assert.throws(() => takeLock(dir, 'now', () => {}), (e: Error) => e instanceof Refused && e.message.includes(path.join(dir, 'lock.hold')) && /not a database/.test(e.message))
+  assert.throws(() => takeLock(dir, 'run', () => {}, 'running'), (e: Error) => e instanceof Refused && e.message.includes(path.join(dir, 'running.hold')) && /unable to open/.test(e.message))
+  const started = Date.now()
+  await assert.rejects(awaitLock(dir, 'run', () => {}, 10_000), /not a database/)
+  assert.ok(Date.now() - started < 5000)
+  assert.equal(fs.readFileSync(path.join(dir, 'lock.hold'), 'utf8'), 'half')
 })

@@ -1,5 +1,6 @@
 // Chains made straight in a store, with no worktree, and what every choice of their units holds.
 
+import path from 'node:path'
 import { chainOf } from '../src/chain.ts'
 import type { Chain } from '../src/chain.ts'
 import { edgeUnits } from '../src/edges.ts'
@@ -13,7 +14,7 @@ export type World = { store: Store; made: { commit: string; tree: string }[]; ch
 
 /** The chain of these captures. `derive`: a git that lines files up its own way. */
 export function chained(all: Files[], derive?: typeof units): World {
-  const store = openStore(tmp('compare-store'))
+  const store = openStore(path.join(tmp('compare-store'), 'store'))
   const made = capturesIn(store, ...all)
   if (derive) for (let k = 1; k < made.length; k++) edgeUnits(store, made[k - 1]?.tree as string, made[k]?.tree as string, derive)
   return { store, made, chain: again({ store, made }) }

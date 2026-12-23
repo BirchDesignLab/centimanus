@@ -64,6 +64,12 @@ export function worktreeKey(realRoot: string): string {
   return crypto.createHash('sha256').update(name).digest('hex').slice(0, 16)
 }
 
+/** Where the store of a worktree is. Nothing else works it out: the probes ask here too. */
+export const storePlace = (data: string, root: string): string => path.join(realPath(data), 'compare-2', worktreeKey(realPath(root)))
+
+/** Where older code keeps its store of the same worktree. It knows other locks, so what is there is only ever read. */
+export const olderPlace = (data: string, root: string): string => path.join(realPath(data), 'compare', worktreeKey(realPath(root)))
+
 /** Written aside, down to the disk, and renamed, so no reader and no crash leaves half of it. Gives the text. */
 export function writeJson(file: string, value: unknown): string {
   const aside = `${file}.${process.pid}.tmp`

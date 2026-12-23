@@ -97,20 +97,27 @@ function fits(from: string, to: string, entries: Entry[], given: unknown): given
   return at === list.length
 }
 
+type Pair = [from: string, to: string]
+
 /** The units between each two of these trees, as git first told them. `derive` is for a test: a git that answers otherwise. */
-export function recordsOf(store: Store, pairs: [from: string, to: string][], derive: typeof units = units): Unit[][] {
+export const recordsOf = (store: Store, pairs: Pair[], derive: typeof units = units): Unit[][] => looked(store, pairs, derive) as Unit[][]
+
+/** The same with nothing worked out and nothing written: null where nothing was ever written down. */
+export const writtenOf = (store: Store, pairs: Pair[]): (Unit[] | null)[] => looked(store, pairs, null)
+
+function looked(store: Store, pairs: Pair[], derive: typeof units | null): (Unit[] | null)[] {
   if (!pairs.length) return []
   const dir = path.join(store.dir, 'edges')
   const listing = path.join(store.dir, 'edges.json')
   const listed = readListing(listing, dir)
   const digests = listed ?? new Map<string, string>()
   const list = (): void => void writeJson(listing, { layout: LAYOUT, edges: Object.fromEntries(digests) } satisfies Listing)
-  if (!listed) list()
+  if (!listed && derive) list()
 
   // Two captures can follow each other more than once.
   const wanted = [...new Map(pairs.map((p) => [p.join('-'), p]))]
   const deltas = deltasOf(store, wanted.map(([, p]) => p))
-  const found = new Map<string, Unit[]>()
+  const found = new Map<string, Unit[] | null>()
   let added = false
   for (const [i, [key, [from, to]]] of wanted.entries()) {
     const entries = deltas[i] as Entry[]
@@ -127,6 +134,10 @@ export function recordsOf(store: Store, pairs: [from: string, to: string][], der
       if (!fits(from, to, entries, units)) throw refused('it does not say what differs between these two captures')
     } else {
       if (digest !== undefined) throw refused('it is gone')
+      if (!derive) {
+        found.set(key, null)
+        continue
+      }
       units = derive(store, from, to)
       if (!fits(from, to, entries, units)) throw new Error(`what was worked out between ${from} and ${to} is not what differs between them, so nothing was written down`)
       fs.mkdirSync(dir, { recursive: true })
@@ -139,8 +150,8 @@ export function recordsOf(store: Store, pairs: [from: string, to: string][], der
     }
     found.set(key, units)
   }
-  if (added) list()
-  return pairs.map((p) => found.get(p.join('-')) as Unit[])
+  if (added && derive) list()
+  return pairs.map((p) => found.get(p.join('-')) as Unit[] | null)
 }
 
 export const edgeUnits = (store: Store, from: string, to: string, derive?: typeof units): Unit[] => recordsOf(store, [[from, to]], derive)[0] as Unit[]

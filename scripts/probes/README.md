@@ -497,8 +497,8 @@ node --disable-warning=ExperimentalWarning scripts/probes/compare-watch.mjs --ro
 Choose a new output folder outside the watched folder and its Git folders. Make the file `<out>/stop` or press Ctrl-C to end early. The probe starts no vendor, reads no session records, installs or calls no hook, writes no project file content, runs no check and opens no network connection.
 
 - **Metadata only** is the default. The listener lists directories and observes names, sizes and modification times. Git supplies tracked paths and ignored folders. The probe opens no project file for content, creates no store and discards the ID salt at exit.
-- **Content capture** keeps full copies in `data/compare/<key>/store.git`, including untracked files that pass the filters. The salt stays in `data/salt`. Private `data/capture.json` holds the exact `exclude` array passed to each scan, including escaped names. Preserve those patterns when reopening the store. Protect the entire output folder and delete it when finished. The three logs and console output use salted IDs. The private Git store necessarily contains names and bytes.
-- **Opening the store** with compare: beside it, `data/compare/<key>/state.json` is what `pin` and `now` would have written, with the watched folder's path in it. The start is the first capture, the finish the newest that landed, and it left out what the watch left out. While the watch runs, each capture that lands moves the finish. With `CENTIMANUS_DATA` set to `<out>/data`, `npm run compare -- chain --root <watched folder>` lists the captures. `now` adds one of its own to the store. `run` needs a recipe whose `capture.exclude` holds exactly the patterns in `data/capture.json`. `pin` is refused there: `data/compare/<key>/watch.json` marks the store as the watch's, since a capture that left out other things would show files nobody touched as deleted and added. To pin by hand, set `CENTIMANUS_DATA` to another folder. In the same way the watch takes no capture in a store that `pin` already started.
+- **Content capture** keeps full copies in `data/compare-2/<key>/store.git`, including untracked files that pass the filters. The salt stays in `data/salt`. Private `data/capture.json` holds the exact `exclude` array passed to each scan, including escaped names. Preserve those patterns when reopening the store. Protect the entire output folder and delete it when finished. The three logs and console output use salted IDs. The private Git store necessarily contains names and bytes.
+- **Opening the store** with compare: beside it, `data/compare-2/<key>/state.json` is what `pin` and `now` would have written, with the watched folder's path in it. The start is the first capture, the finish the newest that landed, and it left out what the watch left out. While the watch runs, each capture that lands moves the finish. With `CENTIMANUS_DATA` set to `<out>/data`, `npm run compare -- chain --root <watched folder>` lists the captures. `now` adds one of its own to the store. `run` needs a recipe whose `capture.exclude` holds exactly the patterns in `data/capture.json`. `pin` is refused there: `data/compare-2/<key>/watch.json` marks the store as the watch's, since a capture that left out other things would show files nobody touched as deleted and added. To pin by hand, set `CENTIMANUS_DATA` to another folder. In the same way the watch takes no capture in a store that `pin` already started.
 
 ### Listening and scheduling
 
@@ -532,6 +532,10 @@ At stop the listener drains an active attempt, closes and takes one final look i
 Each capture is compare's own `capture`, told to the probe through its observer, so the two cannot drift.
 
 Run the probe tests separately with `node --disable-warning=ExperimentalWarning --test scripts/probes/compare-watch.test.mjs`. They use throwaway repositories.
+
+## compare-older-store.mjs
+
+Writes `compare/test/older-store.json`, the small store that the tests of older stores put on the disk. It takes compare's code from a commit (`5b8fe3a`, or `--commit`), the last whose locks were folders, and has that code make a start, two captures and a run in a throwaway folder. The folders of this machine are written as `<store>`, `<data>`, `<root>` and `<node>`. The tests hold only what that commit made: run it again only to change what the store holds.
 
 ## compare-web-build.mjs
 

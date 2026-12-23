@@ -35,9 +35,9 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { capture, HEAD, TRIES } from '../../compare/src/capture.ts'
 import { keepState, keepWatch } from '../../compare/src/compare.ts'
 import { takeLock } from '../../compare/src/lock.ts'
-import { git, gitLine, openStore } from '../../compare/src/git.ts'
+import { git, gitLine, makeStore, openStore } from '../../compare/src/git.ts'
 import { units } from '../../compare/src/units.ts'
-import { gitFolders, inside, realPath, worktreeKey } from '../../compare/src/where.ts'
+import { gitFolders, inside, realPath, storePlace } from '../../compare/src/where.ts'
 
 const CAP_MS = 15 * 60_000
 const SLOW_MS = 10_000
@@ -83,7 +83,8 @@ export function slower(ms, gapMs) {
 
 const KNOWN = [
   [/^files still changing/, 'files still changing'],
-  [/another compare command is at work|cannot take the lock/, 'a lock is held'],
+  [/another compare command is at work/, 'a lock is held'],
+  [/cannot take the lock/, 'the lock cannot be taken'],
   [/differ only by letter case|is a file in one of these/, 'two paths cannot both be on this disk'],
   [/is not the top of a git worktree/, 'the folder is not a git worktree'],
   [/holds files, but none of them/, 'every file would be left out'],
@@ -252,8 +253,6 @@ function observer(seen, progress) {
   }
 }
 
-const storeDir = ({ root, data }) => path.join(data, 'compare', worktreeKey(root))
-
 // A broken hunk analysis or a lost worker may leave a perfectly usable path list.
 function recoverPaths(store, seen, id) {
   if (!seen.changed || seen.paths) return
@@ -268,7 +267,7 @@ function recoverPaths(store, seen, id) {
 
 /** The first commit is the baseline, even after a worker restart. Paths stay in memory only. */
 export function makeLooker({ root, data, salt, between, exclude = [], analyze = units, progress = () => {} }) {
-  const dir = storeDir({ root, data })
+  const dir = storePlace(data, root)
   const id = (file) => fileId(salt, file)
   let baseline
 
@@ -279,7 +278,7 @@ export function makeLooker({ root, data, salt, between, exclude = [], analyze = 
     let store
     try {
       if (!gitFolders(root)) throw new Error('root is not the top of a git worktree')
-      fs.mkdirSync(dir, { recursive: true })
+      makeStore(dir)
       release = takeLock(dir, 'watch', () => {})
       store = openStore(dir)
       // Before the first capture: the store is this watch's, and `pin` is refused in it.
@@ -367,19 +366,20 @@ export function inWorker(ask, doubt, create = newWorker) {
       const seen = pending.progress ?? { scans: [], refUpdate: null, capture: 'failed' }
       if (seen.candidate) {
         try {
-          const store = openStore(storeDir(ask))
+          const store = openStore(storePlace(ask.data, ask.root))
           reconcile(store, seen)
           recoverPaths(store, seen, (file) => fileId(ask.salt, file))
         } catch {
           seen.capture = 'unknown'
         }
       }
-      // The dead thread may not have kept compare's state. Its lock is taken over.
+      // The dead thread may not have kept compare's state. The system has let its lock go.
       if (seen.capture === 'landed') {
         try {
-          const release = takeLock(storeDir(ask), 'watch', () => {})
+          const dir = storePlace(ask.data, ask.root)
+          const release = takeLock(dir, 'watch', () => {})
           try {
-            keepState(openStore(storeDir(ask)), ask.root, ask.exclude ?? [], seen.commit)
+            keepState(openStore(dir), ask.root, ask.exclude ?? [], seen.commit)
           } finally {
             release()
           }

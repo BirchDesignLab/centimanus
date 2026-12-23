@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { storePlace } from '../../compare/src/where.ts'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 const OUT = path.join(ROOT, 'sandbox', 'compare-web-build', new Date().toISOString().replace(/[-:.]/g, ''))
@@ -87,8 +88,7 @@ const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`
 const megabytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
 function executions() {
-  const [key] = fs.readdirSync(path.join(DATA, 'compare'))
-  const store = path.join(DATA, 'compare', key)
+  const store = storePlace(DATA, REPO)
   const lines = fs.readFileSync(path.join(store, 'executions.jsonl'), 'utf8').trimEnd().split('\n')
   return { store, raw: lines, lines: lines.map((l) => JSON.parse(l)) }
 }

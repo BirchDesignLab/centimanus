@@ -10,13 +10,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { mock, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { show } from '../src/compare.ts'
+import { now, pin, show } from '../src/compare.ts'
 import type { RunRecord } from '../src/compare.ts'
 import { takeLock } from '../src/lock.ts'
 import { main } from '../src/main.ts'
 import { inside } from '../src/where.ts'
-import { packagesAbove } from '../src/work.ts'
-import type { Places } from '../src/work.ts'
+import { packagesAbove, takeWork } from '../src/work.ts'
+import type { Places, Work } from '../src/work.ts'
 import { git, PASS, picture, recipe, storeDir, tmp, write } from './helpers.ts'
 import { compared, FILES, INSTALL, installsOf, layerDir, layersIn, outcomes, project } from './packages.ts'
 import type { Project } from './packages.ts'
@@ -39,7 +39,7 @@ function below(over: string, files: Record<string, string> = {}): Project & { ke
   const p = project({ 'check.mjs': GHOST, ...files })
   const data = path.join(over, 'inner', 'data')
   fs.mkdirSync(data, { recursive: true })
-  fs.renameSync(path.join(p.data, 'compare'), path.join(data, 'compare'))
+  fs.renameSync(path.join(p.data, 'compare-2'), path.join(data, 'compare-2'))
   return { ...p, data, key: path.basename(storeDir(data)) }
 }
 
@@ -61,7 +61,7 @@ test('with a node_modules above the data folder the cells and the install are ma
   const p = below(over)
   const ask = { places: places(temp, over) }
   const r = await compared(p, CHECKED, ask)
-  const work = path.join(temp, 'centimanus-work', p.key)
+  const work = path.join(temp, 'centimanus-work-2', p.key)
   assert.deepEqual([r.work, r.above], [work, []])
   assert.deepEqual(outcomes(r), four('crashed'))
   assert.match(fs.readFileSync(path.join(r.dir, 'neither.stderr'), 'utf8'), /ERR_MODULE_NOT_FOUND/)
@@ -82,7 +82,7 @@ test('with a node_modules above the data folder the cells and the install are ma
 test('a folder the developer names is used as given: one below a node_modules is warned of by run and show, and recorded', async () => {
   const over = host()
   const p = project({ 'check.mjs': GHOST })
-  const key = path.basename(storeDir(p.data))
+  const key = `${path.basename(storeDir(p.data))}-2`
   const file = recipe('', CHECKED)
   const run = ['run', '--a', '1', '--b', '2', '--recipe', file]
   const [work, modules] = [path.join(over, 'work'), path.join(over, 'node_modules')]
@@ -108,9 +108,9 @@ test('a package.json above is as much as a node_modules: a place below one is pa
   const p = below(over)
   const ask = { places: places(temp, over) }
   const r = await compared(p, {}, ask, PASS)
-  assert.deepEqual([r.work, r.above], [path.join(temp, 'centimanus-work', p.key), []])
+  assert.deepEqual([r.work, r.above], [path.join(temp, 'centimanus-work-2', p.key), []])
   const named = await compared(p, {}, { ...ask, work: path.join(over, 'work') }, PASS)
-  assert.deepEqual([named.work, named.above], [path.join(over, 'work', p.key), [path.join(over, 'package.json')]])
+  assert.deepEqual([named.work, named.above], [path.join(over, 'work', `${p.key}-2`), [path.join(over, 'package.json')]])
   const { out } = await cli(p, ['show'])
   assert.deepEqual(lines(out, 'warning: '), [`warning: ${path.join(over, 'package.json')} is above the cells, so Node and npm can take it for a cell's own and nothing records it. ${CURE}`])
 })
@@ -143,8 +143,8 @@ test('a key folder that is a link is not gone through: refused when named, passe
   const [work, temp, mine] = [tmp('compare-work'), tmp('compare-temp'), tmp('compare-mine')]
   write(mine, 'cells/precious/a.txt', 'mine\n')
   write(mine, 'installing/precious/a.txt', 'mine\n')
-  fs.mkdirSync(path.join(temp, 'centimanus-work'))
-  for (const link of [path.join(work, p.key), path.join(temp, 'centimanus-work', p.key)]) fs.symlinkSync(mine, link, 'junction')
+  fs.mkdirSync(path.join(temp, 'centimanus-work-2'))
+  for (const link of [path.join(work, `${p.key}-2`), path.join(temp, 'centimanus-work-2', p.key)]) fs.symlinkSync(mine, link, 'junction')
   const before = picture(mine)
   await assert.rejects(compared(p, {}, { places: places(temp, over), work }, PASS), /the work folder .* is a link, and compare does not go through one\. Set CENTIMANUS_WORK \(or --work\)/)
   const r = await compared(p, {}, { places: places(temp, over) }, PASS)
@@ -155,7 +155,7 @@ test('a key folder that is a link is not gone through: refused when named, passe
 test('a work folder whose cells or installing is a link is refused before anything is made', async () => {
   const p = project()
   const work = tmp('compare-work')
-  const place = path.join(work, path.basename(storeDir(p.data)))
+  const place = path.join(work, `${path.basename(storeDir(p.data))}-2`)
   for (const part of ['cells', 'installing']) {
     fs.mkdirSync(place)
     fs.symlinkSync(p.root, path.join(place, part), 'junction')
@@ -170,7 +170,7 @@ test('a work folder whose cells or installing is a link is refused before anythi
 test('a named work folder inside the cells or installing of a candidate is refused: a run empties those', async () => {
   const p = project()
   const [store, temp] = [storeDir(p.data), tmp('compare-temp')]
-  const elsewhere = path.join(temp, 'centimanus-work', path.basename(store))
+  const elsewhere = path.join(temp, 'centimanus-work-2', path.basename(store))
   for (const work of [path.join(store, 'cells'), path.join(store, 'installing', 'deep'), path.join(elsewhere, 'cells'), path.join(elsewhere, 'installing')]) {
     await assert.rejects(compared(p, {}, { places: places(temp), work }, PASS), /the work folder .* is inside .*, which a run empties\. Set CENTIMANUS_WORK \(or --work\)/, work)
   }
@@ -220,17 +220,16 @@ test('what a killed run left of its cells and its install is removed by the next
   // Leftovers in the other place a run could have used too, and what only looks like some.
   const [temp, outside] = [tmp('compare-temp'), tmp('compare-outside')]
   write(outside, 'mine.txt', 'mine\n')
-  const other = path.join(temp, 'centimanus-work', path.basename(store))
+  const other = path.join(temp, 'centimanus-work-2', path.basename(store))
   write(other, 'cells/old/neither-1/a.txt', 'a\n')
   fs.symlinkSync(outside, path.join(other, 'cells', 'old', 'out'), 'junction')
-  const stays = [path.join(other, 'mine', 'cells', 'x'), path.join(other, 'cells.txt'), path.join(temp, 'centimanus-work', 'another', 'cells', 'x'), path.join(temp, 'cells', 'x')]
+  const stays = [path.join(other, 'mine', 'cells', 'x'), path.join(other, 'cells.txt'), path.join(temp, 'centimanus-work-2', 'another', 'cells', 'x'), path.join(temp, 'cells', 'x')]
   for (const file of stays) write(path.dirname(file), path.basename(file), 'stays\n')
 
   const said: string[] = []
   const ask = { places: places(temp), say: (line: string): void => void said.push(line) }
   assert.deepEqual(outcomes(await compared(p, {}, ask, PASS)), four('pass'))
-  const swept = said.filter((l) => !l.startsWith('took over the lock'))
-  assert.deepEqual(swept, [`removed what an earlier run had left in ${[path.join(store, 'cells'), path.join(store, 'installing'), path.join(other, 'cells')].join(' and ')}: 3 folders`])
+  assert.deepEqual(said, [`removed what an earlier run had left in ${[path.join(store, 'cells'), path.join(store, 'installing'), path.join(other, 'cells')].join(' and ')}: 3 folders`])
   assert.deepEqual([listed(path.join(store, 'cells')), listed(path.join(store, 'installing')), listed(path.join(other, 'cells'))], [[], [], []])
   assert.deepEqual(picture(outside), { 'mine.txt': picture(outside)['mine.txt'] })
   for (const file of stays) assert.equal(fs.readFileSync(file, 'utf8'), 'stays\n')
@@ -242,7 +241,6 @@ test('what a killed run left of its cells and its install is removed by the next
 })
 
 test('a run that cannot have the store sweeps nothing: whoever holds it may have cells there', async () => {
-  // A run of older code holds the store's lock for its whole life and knows of no `running`.
   const p = project()
   const store = storeDir(p.data)
   write(store, 'cells/theirs/neither-1/a.txt', 'a\n')
@@ -260,9 +258,11 @@ test('two stores of one worktree share the folder elsewhere: what a run of the o
   const over = host()
   const temp = tmp('compare-temp')
   const p = below(over)
-  const work = path.join(temp, 'centimanus-work', p.key)
+  const work = path.join(temp, 'centimanus-work-2', p.key)
   write(work, 'cells/theirs/neither-1/a.txt', 'a\n')
-  const release = takeLock(work, 'run', () => {}, 'running')
+  const holds = path.join(temp, 'centimanus-work-2', 'holds', p.key)
+  fs.mkdirSync(holds, { recursive: true })
+  const release = takeLock(holds, 'run', () => {}, 'running')
   try {
     await assert.rejects(compared(p, CHECKED, { places: places(temp, over) }), new RegExp(`a run of this worktree is on, and there is one at a time: \`run\`, process ${process.pid}`))
     // One that makes its cells in the store goes past it.
@@ -281,9 +281,10 @@ test('a run leaves no empty folder behind, and takes nothing that holds somethin
   const p = below(over)
   const ask = { places: places(temp, over) }
   assert.deepEqual(outcomes(await compared(p, INSTALL, ask, PASS)), four('pass'))
-  // Never the folder above the work folder.
-  assert.deepEqual(fs.readdirSync(path.join(temp, 'centimanus-work')), [])
-  const work = path.join(temp, 'centimanus-work', p.key)
+  // Never the folder above the work folder, nor its lock beside it.
+  assert.deepEqual(fs.readdirSync(path.join(temp, 'centimanus-work-2')), ['holds'])
+  assert.ok(fs.statSync(path.join(temp, 'centimanus-work-2', 'holds', p.key, 'running.hold')).isFile())
+  const work = path.join(temp, 'centimanus-work-2', p.key)
   write(work, 'mine.txt', 'mine\n')
   await compared(p, INSTALL, ask, PASS)
   assert.deepEqual(fs.readdirSync(work), ['mine.txt'])
@@ -293,46 +294,108 @@ test('a run leaves no empty folder behind, and takes nothing that holds somethin
   assert.deepEqual(fs.readdirSync(storeDir(clean.data)).filter((name) => name === 'cells' || name === 'installing'), [])
 })
 
+/** The work folder of a run whose store is in a data folder of its own, with this folder named for it. */
+const taken = (named: string, key: string, say: (line: string) => void = () => {}): Work =>
+  takeWork({ store: path.join(tmp('compare-data'), 'compare-2', key), key, closed: [], named, places: places(tmp('compare-temp')), say })
+
+test('two runs share a named work folder, and one begins as the other ends: it is refused until the folder is gone, and then has one', () => {
+  const work = tmp('compare-work')
+  const begin = (): Work => taken(work, '0123456789abcdef')
+  const first = begin()
+  const folder = first.dir
+  assert.equal(fs.existsSync(folder), true)
+  const met: string[] = []
+  const meet = (): void => {
+    try {
+      met.push(`has ${begin().dir}`)
+    } catch (e) {
+      met.push((e as Error).message.split(':')[0] as string)
+    }
+  }
+  const real = fs.rmdirSync
+  mock.method(fs, 'rmdirSync', (dir: string) => {
+    if (dir === folder) meet()
+    real(dir)
+    if (dir === folder) meet()
+  })
+  try {
+    first.release()
+  } finally {
+    mock.restoreAll()
+  }
+  const refused = 'a run of this worktree is on, and there is one at a time'
+  assert.deepEqual(met, [refused, refused])
+  assert.equal(fs.existsSync(folder), false, 'one that is refused makes no folder')
+  const second = begin()
+  assert.deepEqual([second.dir, fs.existsSync(folder)], [folder, true])
+  second.release()
+})
+
+test('a run named into the stores of another data folder shares nothing with a store made there meanwhile: both run, and neither removes what the other has', async () => {
+  const A = project()
+  const B = { ...A, data: tmp('compare-data') }
+  const named = path.join(B.data, 'compare-2')
+  const key = path.basename(storeDir(A.data))
+  const said: string[] = []
+  const say = (line: string): void => void said.push(line)
+  // The store is made as the run of A is about to make its first cell folder, and that of B runs among A's cells.
+  const real = fs.mkdirSync
+  let made = false
+  mock.method(fs, 'mkdirSync', (...args: Parameters<typeof fs.mkdirSync>) => {
+    const at = String(args[0])
+    if (!made && at.startsWith(named) && path.basename(path.dirname(at)) === 'cells') {
+      made = true
+      const edits = ['src/left.mjs', 'src/right.mjs'].map((name) => [name, fs.readFileSync(path.join(A.root, name))] as const)
+      for (const [name] of edits) write(A.root, name, FILES[name] as string)
+      pin(B)
+      for (const [name, body] of edits) write(A.root, name, body)
+      now(B)
+    }
+    return real(...args)
+  })
+  let beside: Promise<RunRecord> | undefined
+  try {
+    const r = await compared(A, {}, { work: named, say, during: (cell) => void (cell === 'neither' && (beside = compared(B, {}, { say }, PASS))) }, PASS)
+    assert.ok(made && beside)
+    const other = await beside
+    assert.deepEqual([outcomes(r), outcomes(other), said], [four('pass'), four('pass'), []])
+    assert.deepEqual([r.work, other.work], [path.join(named, `${key}-2`), path.join(named, key)])
+  } finally {
+    mock.restoreAll()
+    await beside?.catch(() => {})
+  }
+})
+
+test('a store of another layout, or a folder older code works in, keeps every byte where a work folder is named', () => {
+  const key = '0123456789abcdef'
+  for (const files of [{ 'layout.json': '{ "layout": 3 }' }, { 'store.git/HEAD': 'ref: refs/heads/master\n' }, { 'running/holder.json': '{}' }]) {
+    const named = tmp('compare-work')
+    const other = path.join(named, key)
+    for (const [name, body] of Object.entries({ ...files, 'cells/theirs/a.txt': 'a\n' })) write(other, name, body)
+    const whole = (): unknown => [picture(other), fs.readdirSync(other, { recursive: true })]
+    const before = whole()
+    const said: string[] = []
+    const work = taken(named, key, (line) => said.push(line))
+    assert.equal(work.dir, `${other}-2`)
+    work.release()
+    assert.deepEqual([whole(), said, fs.readdirSync(named).sort()], [before, [], [key, 'holds']])
+  }
+})
+
 test('a place that was swept and not used keeps no empty folder, and whatever else it holds', async () => {
   const p = project()
   const temp = tmp('compare-temp')
-  const above = path.join(temp, 'centimanus-work')
+  const above = path.join(temp, 'centimanus-work-2')
   const passed = path.join(above, path.basename(storeDir(p.data)))
   write(passed, 'cells/old/neither-1/a.txt', 'a\n')
   write(passed, 'installing/old-1/a.txt', 'a\n')
   // Nothing is above the store, so the cells are made there.
   const r = await compared(p, {}, { places: places(temp) }, PASS)
-  assert.deepEqual([r.work, fs.readdirSync(above)], [storeDir(p.data), []])
+  assert.deepEqual([r.work, fs.readdirSync(above)], [storeDir(p.data), ['holds']])
   write(passed, 'cells/old/a.txt', 'a\n')
   write(passed, 'mine.txt', 'mine\n')
   await compared(p, {}, { places: places(temp) }, PASS)
   assert.deepEqual(fs.readdirSync(passed), ['mine.txt'])
-})
-
-test('a work folder that the end of another run removes as it is being taken is made again', async () => {
-  const p = project()
-  const [work, temp] = [tmp('compare-work'), tmp('compare-temp')]
-  const key = path.basename(storeDir(p.data))
-  const [named, passed] = [path.join(work, key), path.join(temp, 'centimanus-work', key)]
-  write(passed, 'cells/old/a.txt', 'a\n')
-  const real = fs.mkdirSync
-  // As the end of another run would: the folder goes between the making of it, or the look into it,
-  // and the lock.
-  const gone = new Set<string>()
-  mock.method(fs, 'mkdirSync', (folder: string, options?: fs.MakeDirectoryOptions) => {
-    const place = path.dirname(folder)
-    if ((place === named || place === passed) && path.basename(folder).startsWith('running-') && !gone.has(place)) {
-      gone.add(place)
-      fs.rmSync(place, { recursive: true })
-    }
-    return real(folder, options)
-  })
-  try {
-    assert.deepEqual(outcomes(await compared(p, {}, { work, places: places(temp) }, PASS)), four('pass'))
-  } finally {
-    mock.restoreAll()
-  }
-  assert.deepEqual([...gone].sort(), [named, passed].sort())
 })
 
 test('packages are moved into their layer, or copied where the system will not move them: the same digest, each link to the same place in it', async () => {
@@ -363,5 +426,5 @@ test('packages are moved into their layer, or copied where the system will not m
   const [moved, copied, ...more] = installsOf(p)
   assert.deepEqual([copied?.packages, more], [moved?.packages, []])
   assert.deepEqual(targets(), ['packages/work', 'node_modules/glue/data'].map((t) => path.join(tree, t)))
-  for (const dir of [work, other]) assert.deepEqual(listed(path.join(dir, path.basename(storeDir(p.data)), 'installing')), [])
+  for (const dir of [work, other]) assert.deepEqual(listed(path.join(dir, `${path.basename(storeDir(p.data))}-2`, 'installing')), [])
 })

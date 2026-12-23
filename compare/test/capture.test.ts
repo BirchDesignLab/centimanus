@@ -11,7 +11,7 @@ import type { Observer } from '../src/capture.ts'
 import { chain, keepState, keepWatch, now, pin, run, show } from '../src/compare.ts'
 import { git as gitOn, gitLine, gitStarts, openStore } from '../src/git.ts'
 import type { Store } from '../src/git.ts'
-import { worktreeKey } from '../src/where.ts'
+import { storePlace } from '../src/where.ts'
 import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, refusing, storeDir, tmp, withGlobal, world, write } from './helpers.ts'
 import type { Refusals } from './helpers.ts'
 
@@ -228,7 +228,7 @@ test('rule 11: two worktrees of one repository do not share captures', () => {
     ['this one'],
   )
   assert.deepEqual(now(there).units, [])
-  assert.equal(fs.readdirSync(path.join(w.data, 'compare')).length, 2)
+  assert.equal(fs.readdirSync(path.join(w.data, 'compare-2')).length, 2)
 })
 
 test('a file renamed only in letter case is in the capture once, under the name on disk', () => {
@@ -628,7 +628,7 @@ function watched(): { root: string; store: Store; told: unknown[][]; observer: R
   const told: unknown[][] = []
   const note = (name: string) => (given: object) => void told.push([name, given])
   const observer = { onParent: note('parent'), onScanStart: note('scan'), onScanEnd: note('scanned'), onRefStart: note('ref'), onRefEnd: note('moved') }
-  return { root: w.root, store: openStore(tmp('compare-store')), told, observer }
+  return { root: w.root, store: openStore(path.join(tmp('compare-store'), 'store')), told, observer }
 }
 
 const headIn = (store: Store): string => gitLine(store, ['for-each-ref', '--format=%(objectname)', HEAD])
@@ -760,7 +760,7 @@ test('a head git cannot read fails the capture before any look, and is left as i
 
 test('captures another program took are opened by the commands once their state is kept: the first is the start and stays, the newest the finish', () => {
   const w = world()
-  const dir = path.join(w.data, 'compare', worktreeKey(w.root))
+  const dir = storePlace(w.data, w.root)
   const store = openStore(dir)
   const take = (): string => {
     keepWatch(store, ['logs/'])
@@ -791,7 +791,7 @@ test('captures another program took are opened by the commands once their state 
 /** A world whose store a watch is about to use, with that store opened. */
 function watchedWorld(): { root: string; data: string; dir: string; store: Store } {
   const w = world()
-  const dir = path.join(w.data, 'compare', worktreeKey(w.root))
+  const dir = storePlace(w.data, w.root)
   return { ...w, dir, store: openStore(dir) }
 }
 

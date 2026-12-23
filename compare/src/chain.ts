@@ -5,7 +5,7 @@
 
 import crypto from 'node:crypto'
 import { rawOf } from './capture.ts'
-import { recordsOf } from './edges.ts'
+import { recordsOf, writtenOf } from './edges.ts'
 import { gitLine, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import { lineage } from './lineage.ts'
@@ -31,9 +31,13 @@ export function captures(store: Store, start: string, finish: string): Captured[
   return out
 }
 
+const pairsOf = (list: Captured[]): [from: string, to: string][] => list.filter((c) => c.edge !== null).map((c) => [list[c.number - 1]?.tree as string, c.tree])
+
 /** The units on each edge, as they were first told. */
-export const edgesOf = (store: Store, list: Captured[]): Unit[][] =>
-  recordsOf(store, list.filter((c) => c.edge !== null).map((c) => [list[c.number - 1]?.tree as string, c.tree]))
+export const edgesOf = (store: Store, list: Captured[]): Unit[][] => recordsOf(store, pairsOf(list))
+
+/** The same in a store that is only read; null: they were never told. */
+export const edgesWritten = (store: Store, list: Captured[]): (Unit[] | null)[] => writtenOf(store, pairsOf(list))
 
 /** A unit with the number of the capture it came with. */
 export type Listed = ChainUnit & { capture: number }

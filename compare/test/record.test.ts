@@ -221,7 +221,7 @@ test('10: a run killed between a start and its end leaves the start alone, and s
 })
 
 test('10: half a line a killed run left stays as it is, and the next line is one of its own', () => {
-  const store = openStore(tmp('compare-store'))
+  const store = openStore(path.join(tmp('compare-store'), 'store'))
   const start = (id: string) => ({ kind: 'install-start', id, run: 'r', layer: 'k', at: '2026-01-01T00:00:00.000Z' }) as const
   openLog(store)(start('r/install-1'))
   const file = path.join(store.dir, 'executions.jsonl')

@@ -14,8 +14,14 @@ import { Refused } from './git.ts'
 import { takeLock } from './lock.ts'
 import { inside, realPath } from './where.ts'
 
-const TRIES = 5
-const WAIT_MS = 20
+// The folder in the system's temporary one that has a work folder for each worktree. Older code has its
+// own beside it, which is never swept: a run of that code can be at work there.
+const TEMP = 'centimanus-work-2'
+const OLDER_TEMP = 'centimanus-work'
+
+// What the name of a work folder in a place the developer names has after the key. A store is named by its
+// key alone, and so is a work folder of older code: so in no place is this folder one of those.
+const NAMED = '-2'
 
 /** What a run asks of the machine to find its work folder. A test gives its own, so it does not hang on what this machine has above its temporary folder. */
 export type Places = { temp: string; above: (folder: string) => string[] }
@@ -68,26 +74,25 @@ function removeEmpty(folder: string): void {
 }
 
 // What a run leaves of a folder it has taken, once nothing is in it: nothing, but for the store itself.
+// It lets the folder go last: whoever takes it next finds it made or gone, not going.
 function tidy(work: string, store: string, release: () => void): void {
-  for (const part of ['cells', 'installing']) if (kindAt(work, part) === 'folder') removeEmpty(path.join(work, part))
-  release()
-  // Never the folder above it.
-  if (work !== store) removeEmpty(work)
+  try {
+    for (const part of ['cells', 'installing']) if (kindAt(work, part) === 'folder') removeEmpty(path.join(work, part))
+    // Never the folder above it.
+    if (work !== store) removeEmpty(work)
+  } finally {
+    release()
+  }
 }
 
-// Makes a work folder elsewhere and takes it. Another run removes such a folder when it is empty, as it
-// ends or as it starts, which can be between the two here: then it is made again. Windows can say EPERM
-// of a folder that is on its way out.
-function madeAndTaken(folder: string, say: (line: string) => void): () => void {
-  for (let left = TRIES; ; left--) {
-    try {
-      fs.mkdirSync(folder, { recursive: true })
-      return takeLock(folder, 'run', say, 'running')
-    } catch (e) {
-      if (left <= 1 || !['ENOENT', 'EPERM'].includes(codeOf(e))) throw e
-    }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAIT_MS)
-  }
+// Where the lock of a work folder is: beside it and never in it, since a run removes the folder and a
+// lock's file must stay. It hangs on the folder's name alone: what is in there can change under a run.
+const lockPlace = (work: string): string => path.join(path.dirname(work), 'holds', path.basename(work))
+
+function taken(work: string, say: (line: string) => void): () => void {
+  const place = lockPlace(work)
+  fs.mkdirSync(place, { recursive: true })
+  return takeLock(place, 'run', say, 'running')
 }
 
 function sweep(works: string[], say: (line: string) => void): void {
@@ -111,14 +116,19 @@ export function takeWork(ask: { store: string; key: string; closed: string[]; na
   // gone through, for what it points at can be anyone's, and a sweep would empty what is in there.
   const placeOf = (folder: string): string => path.join(realPath(folder), ask.key)
   const storeAt = placeOf(path.dirname(store))
-  const tempAt = placeOf(path.join(places.temp, 'centimanus-work'))
-  const linked = (place: string): boolean => place !== storeAt && fs.lstatSync(place, { throwIfNoEntry: false })?.isSymbolicLink() === true
-  const within = (place: string): string | undefined => closed.find((folder) => inside(folder, place))
+  const tempAt = placeOf(path.join(places.temp, TEMP))
+  const isLink = (place: string): boolean => fs.lstatSync(place, { throwIfNoEntry: false })?.isSymbolicLink() === true
+  // The link on the way to a work folder or its lock, if there is one.
+  const linked = (place: string): string | undefined => (place === storeAt ? undefined : [place, path.dirname(lockPlace(place)), lockPlace(place)].find(isLink))
+  const shut = [...closed, path.join(realPath(places.temp), OLDER_TEMP)]
+  const within = (place: string): string | undefined => shut.find((folder) => inside(folder, place) || inside(folder, lockPlace(place)))
 
   let named: string | null = null
   if (ask.named !== undefined) {
-    const place = placeOf(ask.named)
-    if (linked(place)) throw new Refused(`the work folder ${place} is a link, and compare does not go through one. Set CENTIMANUS_WORK (or --work) to another folder`)
+    // The place this run's own store is in means the store, which the caller has.
+    const place = placeOf(ask.named) === storeAt ? storeAt : `${placeOf(ask.named)}${NAMED}`
+    const link = linked(place)
+    if (link !== undefined) throw new Refused(`the work folder ${link} is a link, and compare does not go through one. Set CENTIMANUS_WORK (or --work) to another folder`)
     named = place === storeAt ? store : place
     const wrong = within(named)
     if (wrong !== undefined) throw new Refused(`the work folder ${named} is inside ${wrong}: compare would write where it must only read. Set CENTIMANUS_WORK (or --work) to a folder outside it`)
@@ -128,26 +138,26 @@ export function takeWork(ask: { store: string; key: string; closed: string[]; na
   }
   const temp = tempAt === storeAt ? store : tempAt
   // Someone can compare a folder that holds the temporary one.
-  const own = [store, ...(linked(temp) || within(temp) !== undefined ? [] : [temp])]
+  const own = [store, ...(linked(temp) !== undefined || within(temp) !== undefined ? [] : [temp])]
   const dir = named ?? own.find((place) => !places.above(place).length) ?? store
   // Before anything is made: cells and installs would be made through it, into whatever it points at.
   const through = ['cells', 'installing'].find((part) => kindAt(dir, part) === 'link')
   if (through !== undefined) throw new Refused(`${path.join(dir, through)} is a link, and compare makes nothing through one. Set CENTIMANUS_WORK (or --work) to another folder, or remove the link`)
 
-  const release = dir === store ? (): void => {} : madeAndTaken(dir, say)
+  const release = dir === store ? (): void => {} : taken(dir, say)
   const mine = [store, ...(dir === store ? [] : [dir])]
   const passing: (() => void)[] = []
   try {
+    fs.mkdirSync(dir, { recursive: true })
     for (const place of own) {
       if (mine.includes(place) || !leftIn(place).length) continue
       try {
-        const taken = takeLock(place, 'run', say, 'running')
-        passing.push(() => tidy(place, store, taken))
+        const letGo = taken(place, say)
+        passing.push(() => tidy(place, store, letGo))
         mine.push(place)
       } catch (e) {
-        // A run of another store is at work there: nothing in it is an earlier run's. Or one has just
-        // ended and removed the folder, and then there is nothing in it at all.
-        if (!(e instanceof Refused) && codeOf(e) !== 'ENOENT') throw e
+        // A run of another store is at work there: nothing in it is an earlier run's.
+        if (!(e instanceof Refused)) throw e
       }
     }
     sweep(mine, say)

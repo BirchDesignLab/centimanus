@@ -165,7 +165,7 @@ test('a record a command wrote and did not live to list is taken as it is, and l
 })
 
 test('a first command that ends between two records leaves a chain that can still be read', () => {
-  const store = openStore(tmp('compare-store'))
+  const store = openStore(path.join(tmp('compare-store'), 'store'))
   const made = capturesIn(store, ...TWO)
   const pairs = [1, 2].map((k): [string, string] => [made[k - 1]?.tree as string, made[k]?.tree as string])
   let asked = 0

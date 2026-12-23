@@ -16,6 +16,7 @@ const SRC = path.resolve(process.argv[2] ?? path.join(import.meta.dirname, '..',
 const load = (name) => import(pathToFileURL(path.join(SRC, name)).href)
 const { now, pin } = await load('compare.ts')
 const { build } = await load('units.ts')
+const { storePlace } = await load('where.ts')
 
 const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'compare-timings-')))
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'core.hooksPath=no-hooks', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
@@ -55,8 +56,9 @@ try {
   pin(w)
   for (let i = 0; i < 200; i++) fs.writeFileSync(path.join(w.root, `added-${i}.txt`), `${i}\n`)
   const n = timed('200 added files: now', () => now(w))
-  const [key] = fs.readdirSync(path.join(w.data, 'compare'))
-  const dir = path.join(w.data, 'compare', key)
+  // Code before `storePlace` kept its one store under `compare`.
+  const older = path.join(w.data, 'compare')
+  const dir = storePlace ? storePlace(w.data, w.root) : path.join(older, fs.readdirSync(older)[0])
   const built = timed('200 added files: one build', () => build({ dir, git: path.join(dir, 'store.git') }, n.start.tree, n.units))
   if (built.tree !== n.finish.tree) throw new Error('the build does not give the finish')
   for (const [what, ms] of rows) console.log(`${what.padEnd(30)} ${String(ms).padStart(6)} ms`)

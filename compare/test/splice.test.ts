@@ -28,7 +28,7 @@ function tree(store: Store, files: Files): string {
 }
 
 function between(start: Files, finish: Files, limits?: Limits) {
-  const store = openStore(tmp('compare-store'))
+  const store = openStore(path.join(tmp('compare-store'), 'store'))
   const from = tree(store, start)
   const to = tree(store, finish)
   const found = units(store, from, to, limits)
@@ -230,7 +230,7 @@ test('an error that is no conflict between paths stops the job with its reason',
 
 test('listing units and building start no git process per file: 200 added, 60 changed', () => {
   const many = (n: number, body: (i: number) => string, name: string): Files => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${name}/${i}.txt`, body(i)]))
-  const store = openStore(tmp('compare-store'))
+  const store = openStore(path.join(tmp('compare-store'), 'store'))
   const from = tree(store, many(60, (i) => `${i}\nm\nz\n`, 'old'))
   const to = tree(store, { ...many(60, (i) => `${i}!\nm\nZ\n`, 'old'), ...many(200, (i) => `${i}\n`, 'new') })
   let before = gitStarts()
