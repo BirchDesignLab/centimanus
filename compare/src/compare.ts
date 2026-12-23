@@ -12,13 +12,14 @@ import { captures, chainOf, edgesOf } from './chain.ts'
 import type { Captured, Listed } from './chain.ts'
 import { choose } from './choice.ts'
 import type { Ask, Pick, Side } from './choice.ts'
+import { resolved } from './command.ts'
 import { git, gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
 import { argument, quote, SHELL } from './shell.ts'
-import { readBlobs, units } from './units.ts'
+import { listTree, readBlobs, units } from './units.ts'
 import type { Kind, Range, Unit } from './units.ts'
 import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
 import type { Env } from './where.ts'
@@ -358,6 +359,8 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
         : 'this recipe captures other files than the pin did: pin again with it (`pin --recipe`)',
     )
   }
+  // A program that is not there is refused before any cell, not met in each.
+  for (const argv of [recipe.install, recipe.build, recipe.check]) if (argv) resolved(argv)
   const own = realPath(recipeFile)
   const ownName = inside(d.root, own) ? path.relative(d.root, own).split(path.sep).join('/') : null
   const pinned = [...recipe.pinned, ...(ownName === null ? [] : [ownName])]
@@ -365,6 +368,13 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const found = since.units
   const touched = (u: Unit): string | null => u.files.map((f) => f.path).find((f) => pinned.some((p) => under(p, f))) ?? null
   const chosen = choose(since.lineage, ask, { pinned: touched, shell: SHELL, command: commandFor(d, ask) })
+
+  // A version holds files of the start and of the units, and no others.
+  const files = [...[...listTree(d.store, state.pin.tree).keys()].map(textOf), ...found.flatMap((u) => u.files.map((f) => f.path))]
+  for (const folder of recipe.packages) {
+    const kept = files.find((f) => under(folder, f) || under(f, folder))
+    if (kept !== undefined) throw new Refused(`"packages" names ${folder}, and a capture holds ${kept}: the install makes that folder, so nothing captured can stand there`)
+  }
 
   const judge: Judge = { recipe: { path: ownName ?? own, sha256: recipe.sha256 }, pinned: judged(d, finish.tree, pinned) }
 
