@@ -148,7 +148,7 @@ function flatLines(units: Unit[]): string {
 }
 
 const FILES = 5
-function captureLines({ steps, finish }: ReturnType<typeof chain>): string {
+function captureLines({ steps, finish, readOnly }: ReturnType<typeof chain>): string {
   const lines = steps.map((c) => {
     const files = c.came?.files ?? []
     const names = [...files.slice(0, FILES).map(plain), ...(files.length > FILES ? [`${files.length - FILES} more`] : [])].join(', ')
@@ -156,8 +156,13 @@ function captureLines({ steps, finish }: ReturnType<typeof chain>): string {
     return `${String(c.number).padStart(3)}  ${c.at}  ${what}`
   })
   const later = steps.filter((c) => !c.came).map((c) => c.number)
+  const which = `${later.length > 1 ? 'captures' : 'capture'} ${later.join(', ')}`
+  if (readOnly) {
+    const unknown = later.length ? [`not listed: ${which}. What came with ${later.length > 1 ? 'them' : 'it'} was never written down in this older store, so it is not known`] : []
+    return `${[...lines, finish === null ? 'it has no finish' : `its finish is capture ${finish}`, ...unknown].join('\n')}\n`
+  }
   const runs = finish === null ? '`run` has no finish yet: `now` takes one' : `\`run\` takes the chain up to capture ${finish}`
-  const warned = later.length ? [`not listed: ${later.length > 1 ? 'captures' : 'capture'} ${later.join(', ')}. A \`now\` kept ${later.length > 1 ? 'them' : 'it'} and could not list the units, so \`run\` knows nothing of ${later.length > 1 ? 'them' : 'it'}. Run \`now\` again: it lists all there is, or says why it cannot`] : []
+  const warned = later.length ? [`not listed: ${which}. A \`now\` kept ${later.length > 1 ? 'them' : 'it'} and could not list the units, so \`run\` knows nothing of ${later.length > 1 ? 'them' : 'it'}. Run \`now\` again: it lists all there is, or says why it cannot`] : []
   return `${[...lines, runs, ...warned].join('\n')}\n`
 }
 
@@ -284,7 +289,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       const s = show(where)
       const cut = s.interrupted.slice(-SHOWN)
       const more = s.interrupted.length - cut.length
-      io.out(`${table(s.record)}${cut.map((i) => `${interruptedLine(i)}\n`).join('')}${more ? `and ${more} older: executions.jsonl has them all\n` : ''}${s.on ? `${onLine(s.on)}\n` : ''}${s.moved ? 'the worktree has moved on since that finish' : 'the worktree is as it was at that finish'}\n`)
+      io.out(`${table(s.record)}${cut.map((i) => `${interruptedLine(i)}\n`).join('')}${more ? `and ${more} older: executions.jsonl has them all\n` : ''}${s.on ? `${onLine(s.on)}\n` : ''}${s.moved === null ? 'whether the worktree has moved on since that finish is not known: to look would write in the older store' : s.moved ? 'the worktree has moved on since that finish' : 'the worktree is as it was at that finish'}\n`)
     }
     return 0
   } catch (e) {

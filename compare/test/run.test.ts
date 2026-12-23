@@ -131,7 +131,7 @@ ${says('pass', '{ cwd: process.cwd(), here }')}`
     assert.equal(cell.outcome, 'pass')
     const trace = JSON.parse(fs.readFileSync(cell.trace ?? '', 'utf8')) as { cwd: string; here: string[] }
     assert.deepEqual(trace.here, ['a.txt', 'b.txt'], 'fresh: nothing an earlier run left')
-    assert.ok(trace.cwd.startsWith(path.join(w.data, 'compare') + path.sep), trace.cwd)
+    assert.ok(trace.cwd.startsWith(path.join(w.data, 'compare-2') + path.sep), trace.cwd)
     assert.ok(!trace.cwd.startsWith(w.root + path.sep), trace.cwd)
     folders.add(trace.cwd)
     assert.equal(fs.existsSync(trace.cwd), false, 'removed after the run')
@@ -155,8 +155,7 @@ process.exitCode = before ? 1 : 0
     r.cells.map((c) => c.outcome),
     ['pass', 'pass', 'pass', 'pass'],
   )
-  const [key] = fs.readdirSync(path.join(w.data, 'compare'))
-  const cells = path.join(w.data, 'compare', key as string, 'cells', r.id)
+  const cells = path.join(storeDir(w.data), 'cells', r.id)
   assert.deepEqual(
     fs.readFileSync(log, 'utf8').trim().split('\n'),
     ['neither-1', 'neither-2', 'A-1', 'A-2', 'B-1', 'B-2', 'both-1', 'both-2'].map((n) => path.join(cells, n)),

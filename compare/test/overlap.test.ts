@@ -3,7 +3,7 @@
 // finish it was asked for.
 
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { mock, test } from 'node:test'
@@ -85,18 +85,7 @@ test('one run at a time in a store: a second is refused and names the first, and
   assert.equal(fs.readdirSync(path.join(storeDir(w.data), 'runs')).length, 1)
   // It is given back, after a run that was refused too.
   await assert.rejects(run({ ...w, a: [1], b: [9], recipe: other }), /no unit #9/)
-  assert.deepEqual(fs.readdirSync(storeDir(w.data)).filter((n) => /^(lock|running)/.test(n)), [])
-})
-
-test('what a killed run left of its lock is taken over, and that is said', async () => {
-  const w = two()
-  const { pid } = spawnSync(process.execPath, ['-e', ''], { windowsHide: true })
-  write(path.join(storeDir(w.data), 'running'), 'holder.json', JSON.stringify({ command: 'run', pid, at: '2026-01-01T00:00:00.000Z' }))
-  // It is no one's, so it is in no other command's way.
-  now(w)
-  const said: string[] = []
-  await run({ ...w, a: [1], b: [2], recipe: recipe(PASS), say: (line) => said.push(line) })
-  assert.deepEqual(said, [`took over the lock of \`run\`, process ${pid}, started 2026-01-01T00:00:00.000Z: that process is gone`])
+  for (const name of ['lock', 'running'] as const) takeLock(storeDir(w.data), 'test', () => {}, name)()
 })
 
 // Another process takes the store's lock, as a capture does, and lets it go after a second. It is held
@@ -179,7 +168,7 @@ ${PASS}`
 })
 
 // The folders and the file a run writes beside its cells. Everything else in the store is a capture's.
-const RUNS_OWN = /^(runs|layers|artifacts|recipes|cells|installing|running)\/|^executions\.jsonl$/
+const RUNS_OWN = /^(runs|layers|artifacts|recipes|cells|installing)\/|^running\.|^executions\.jsonl$/
 const capturesOwn = (dir: string): Record<string, string> => Object.fromEntries(Object.entries(picture(dir)).filter(([name]) => !RUNS_OWN.test(name)))
 
 test('from its first cell to its last a run writes nothing of the store that a capture writes', async () => {

@@ -58,9 +58,9 @@ export function world(files: Record<string, string | Buffer> = { 'a.txt': 'one\n
 
 /** The folder compare keeps for the one worktree this data folder has seen. */
 export function storeDir(data: string): string {
-  const [key, ...more] = fs.readdirSync(path.join(data, 'compare'))
+  const [key, ...more] = fs.readdirSync(path.join(data, 'compare-2'))
   assert.ok(key !== undefined && !more.length)
-  return path.join(data, 'compare', key)
+  return path.join(data, 'compare-2', key)
 }
 
 /** Runs a job with this text as git's global configuration. The developer's own is never touched. */
@@ -118,7 +118,7 @@ export function bytesIn(r: RunRecord, cell: string): Record<string, string | nul
   return Object.fromEntries(Object.entries(trace.files).map(([name, body]) => [name, body === null ? null : Buffer.from(body, 'base64').toString('utf8')]))
 }
 
-/** Every file under a folder, its `.git` included, by name and content. Links are named, not followed. */
+/** Every file under a folder, its `.git` included, by name and content. Links are named, not followed. A lock's own file is not opened: on Linux and macOS closing it here could let the lock go. */
 export function picture(root: string): Record<string, string> {
   const out: Record<string, string> = {}
   const walk = (dir: string): void => {
@@ -127,6 +127,7 @@ export function picture(root: string): Record<string, string> {
       const name = path.relative(root, file).split(path.sep).join('/')
       if (d.isSymbolicLink()) out[name] = `-> ${fs.readlinkSync(file)}`
       else if (d.isDirectory()) walk(file)
+      else if (/\.(hold|shown)$/.test(d.name)) out[name] = `${fs.statSync(file).size} bytes`
       else out[name] = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
     }
   }

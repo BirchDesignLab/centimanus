@@ -5,9 +5,11 @@
 // folder first, so git is never started from inside the compared worktree.
 
 import { spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { removeFolder } from './folder.ts'
+import { writeJson } from './where.ts'
 
 const TIMEOUT_MS = 120_000
 const MAX_BYTES = 512 * 1024 * 1024
@@ -139,13 +141,57 @@ function marked(file: string): string | null {
   }
 }
 
+// How a store folder is laid out, its locks among it, as `layout.json` in it says. Raise the number when
+// code that knows only the one before must keep out. Before there was such a file it was 1.
+const LAYOUT = 2
+const MAKES = 20
+const AGAIN_MS = 25
+
+const layoutIn = (dir: string): string | null => marked(path.join(dir, 'layout.json'))
+
+/** Whether a folder is a store, of this layout or another. */
+export const isStore = (dir: string): boolean => layoutIn(dir) !== null
+
+/**
+ * Makes a store folder where there is none, and refuses one laid out another way. It is made aside with
+ * its layout in it and renamed into place, so no command ever sees it without. Of two that make one at
+ * once the second finds the first's.
+ */
+export function makeStore(dir: string): void {
+  for (let left = MAKES; !fs.existsSync(dir); left--) {
+    const aside = `${dir}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`
+    fs.mkdirSync(aside, { recursive: true })
+    try {
+      writeJson(path.join(aside, 'layout.json'), { layout: LAYOUT })
+      fs.renameSync(aside, dir)
+    } catch (e) {
+      removeFolder(aside)
+      if (left <= 1) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, AGAIN_MS)
+    }
+  }
+  const said = layoutIn(dir)
+  // A folder someone made for it, with nothing in it yet.
+  if (said === null && !fs.readdirSync(dir).length) return void writeJson(path.join(dir, 'layout.json'), { layout: LAYOUT })
+  let layout: unknown
+  try {
+    layout = (JSON.parse(said ?? '') as { layout?: unknown }).layout
+  } catch {
+    // It says none.
+  }
+  if (layout !== LAYOUT) throw new Refused(`the store ${dir} is not laid out as this code knows it (its layout.json should say ${LAYOUT}), so nothing is done in it. Use the code that made it, or set CENTIMANUS_DATA to another folder`)
+}
+
+/** The store in a folder as it stands: nothing is made or looked at. */
+export const storeIn = (dir: string): Store => ({ dir, git: path.join(dir, 'store.git') })
+
 /** The private bare repository under `dir`, made on first use. */
 export function openStore(dir: string): Store {
-  const store: Store = { dir, git: path.join(dir, 'store.git') }
+  makeStore(dir)
+  const store = storeIn(dir)
   const ready = path.join(store.git, 'compare-ready')
   const mark = marked(ready)
   if (mark === SETTINGS) return store
-  fs.mkdirSync(dir, { recursive: true })
   if (mark === null) git(store, ['init', '-q', '--bare', '--template=', store.git])
   // The repository's own settings win over the machine's: none of these may change bytes, run a
   // hook, leave a program running or repack behind our back.

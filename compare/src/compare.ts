@@ -1,5 +1,6 @@
 // The operations: pin the start, take the finish and list the units since, run the versions, show the
-// last run, list the captures. Everything written goes under <data>/compare/<key>/, one folder per worktree.
+// last run, list the captures. Everything written goes under <data>/compare-2/<key>/, one folder per worktree.
+// What older code wrote is under <data>/compare/<key>/, and is only ever read: that code knows other locks.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,18 +9,18 @@ import type { Between, Left, Machine } from './capture.ts'
 import { attempts } from './attempt.ts'
 import type { Cell, Job } from './attempt.ts'
 import type { Outcome } from './cell.ts'
-import { captures, chainOf, edgesOf } from './chain.ts'
+import { captures, chainOf, edgesOf, edgesWritten } from './chain.ts'
 import type { Captured, Chain, Listed } from './chain.ts'
 import { choose } from './choice.ts'
 import type { Ask, Choice, Pick, Side } from './choice.ts'
 import { resolved } from './command.ts'
-import { gitLine, openStore, Refused } from './git.ts'
+import { gitLine, makeStore, openStore, Refused, storeIn } from './git.ts'
 import type { Store } from './git.ts'
 import { keepRecipe } from './kept.ts'
 import { layersFor } from './layer.ts'
 import type { Prepared } from './layer.ts'
 import type { Match } from './lineage.ts'
-import { awaitLock, holderOf, named, takeLock } from './lock.ts'
+import { awaitLock, holderOf, named, noOlderLock, takeLock } from './lock.ts'
 import type { Holder } from './lock.ts'
 import { pinnedIn, under } from './pinned.ts'
 import { readRecipe } from './recipe.ts'
@@ -28,7 +29,7 @@ import { interrupted, openLog } from './record.ts'
 import { argument, quote, SHELL } from './shell.ts'
 import { listTree, units } from './units.ts'
 import type { Kind, Range, Unit } from './units.ts'
-import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
+import { gitFolders, inside, olderPlace, realPath, storePlace, worktreeKey, writeJson } from './where.ts'
 import type { Env } from './where.ts'
 import { PLACES, takeWork } from './work.ts'
 import type { Places, Work } from './work.ts'
@@ -94,9 +95,11 @@ export type RunRecord = {
 }
 
 type State = { root: string; pin: Point & { exclude: string[] }; finish: Point | null; last: string | null }
-// `closed`: the folders compare only reads, the worktree first.
-type Place = { root: string; dir: string; key: string; closed: string[] }
-type Desk = Place & { store: Store; release: () => void }
+// `closed`: the folders compare only reads, the worktree first. `older`: the store older code made, or
+// null.
+type Place = { root: string; dir: string; key: string; closed: string[]; older: string | null }
+// `readOnly`: it is the older store, and nothing is written in it.
+type Desk = Place & { store: Store; readOnly: boolean; release: () => void }
 
 // How long a run waits for a capture to let the store go.
 const WAIT_MS = 60_000
@@ -118,25 +121,46 @@ function placeOf(w: Where): Place {
   if (within !== undefined) {
     throw new Refused(`the data folder ${data} is inside ${within === root ? 'the worktree' : 'the git folder'} ${within}: compare would write where it must only read. Set CENTIMANUS_DATA to a folder outside it`)
   }
-  const key = worktreeKey(root)
-  const dir = path.join(data, 'compare', key)
-  fs.mkdirSync(dir, { recursive: true })
-  return { root, dir, key, closed }
+  const older = olderPlace(data, root)
+  return { root, dir: storePlace(data, root), key: worktreeKey(root), closed: [...closed, older], older: fs.existsSync(older) ? older : null }
+}
+
+// Only `pin` makes a store, and a watch. A start older code took is not gone on from: that code could be
+// at work there, and neither would keep the other out.
+function started(at: Place): Place {
+  if (fs.existsSync(at.dir)) return at
+  throw new Refused(at.older === null ? `no start for ${at.root}: pin first` : `the start of ${at.root} was taken by older compare code, in ${at.older}, and this code only reads what is there: \`pin\` again. \`show\` and \`chain\` still read it`)
 }
 
 // The store there, under a lock that is already held: whoever asks for one releases it.
 function openDesk(at: Place, release: () => void): Desk {
   try {
-    return { ...at, store: openStore(at.dir), release }
+    return { ...at, store: openStore(at.dir), readOnly: false, release }
   } catch (e) {
     release()
     throw e
   }
 }
 
-function desk(w: Where, command: string): Desk {
-  const at = placeOf(w)
+function deskAt(at: Place, w: Where, command: string): Desk {
+  // One laid out another way is refused before a lock is made in it.
+  makeStore(at.dir)
   return openDesk(at, takeLock(at.dir, command, telling(w)))
+}
+
+const desk = (w: Where, command: string): Desk => deskAt(started(placeOf(w)), w, command)
+
+// For a command that only reads: the older store, as long as there is no start in a new one. No lock is
+// taken there. Older code could be at work in it, so where one of its locks stands, before all is read
+// or after, the command is refused.
+function readingDesk(w: Where, command: string): Desk {
+  const at = placeOf(w)
+  const { older } = at
+  if (older === null || ['state.json', 'watch.json'].some((name) => fs.existsSync(path.join(at.dir, name)))) return deskAt(started(at), w, command)
+  const release = (): void => noOlderLock(older)
+  release()
+  telling(w)(`${older} is a store of older compare code: it is read, and nothing is written in it. \`pin\` makes a new one`)
+  return { ...at, dir: older, store: storeIn(older), readOnly: true, release }
 }
 
 const stateFile = (store: Store): string => path.join(store.dir, 'state.json')
@@ -191,8 +215,9 @@ const point = (c: { commit: string; tree: string }): Point => ({ commit: c.commi
 export type Pinned = { start: Point; left: Left[] }
 
 export function pin(w: Where & { recipe?: string }): Pinned {
-  const d = desk(w, 'pin')
+  const d = deskAt(placeOf(w), w, 'pin')
   try {
+    if (d.older !== null && !fs.existsSync(stateFile(d.store))) telling(w)(`the store older compare code made stays as it is in ${d.older}, and that code can still read it`)
     // Before anything is read: a capture that leaves out other things would break the watch's chain.
     const watch = watchOf(d.store)
     if (watch) {
@@ -286,21 +311,22 @@ export type Step = Captured & { came: { units: number; files: string[] } | null 
 /**
  * The captures since the pin, and which of them is the finish `run` takes; null: none yet. It takes
  * none. A capture can be later than that finish, when a `now` kept it and then could not list its units.
+ * `readOnly`: it is the chain of an older store, whose units are known only where they were written down.
  */
-export function chain(w: Where): { steps: Step[]; finish: number | null } {
-  const d = desk(w, 'chain')
+export function chain(w: Where): { steps: Step[]; finish: number | null; readOnly: boolean } {
+  const d = readingDesk(w, 'chain')
   try {
     const state = readState(d)
     const list = captures(d.store, state.pin.commit, HEAD)
     const finish = state.finish && (list.find((c) => c.commit === state.finish?.commit)?.number ?? null)
     const last = finish ?? 0
-    const edges = edgesOf(d.store, list.slice(0, last + 1))
+    const edges = (d.readOnly ? edgesWritten : edgesOf)(d.store, list.slice(0, last + 1))
     const steps = list.map((c): Step => {
-      if (c.number > last) return { ...c, came: null }
-      const found = c.edge === null ? [] : (edges[c.edge - 1] as Unit[])
+      const found = c.number > last ? null : c.edge === null ? [] : (edges[c.edge - 1] ?? null)
+      if (!found) return { ...c, came: null }
       return { ...c, came: { units: found.length, files: [...new Set(found.flatMap((u) => u.files.map((f) => f.path)))] } }
     })
-    return { steps, finish }
+    return { steps, finish, readOnly: d.readOnly }
   } finally {
     d.release()
   }
@@ -323,7 +349,8 @@ function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
  * it is anything a capture reads or writes.
  */
 export async function run(ask: RunAsk): Promise<RunRecord> {
-  const at = placeOf(ask)
+  const at = started(placeOf(ask))
+  makeStore(at.dir)
   const release = takeLock(at.dir, 'run', telling(ask), 'running')
   let work: Work | null = null
   try {
@@ -331,8 +358,7 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
     const d = openDesk(at, await awaitLock(at.dir, 'run', telling(ask), ask.waitMs ?? WAIT_MS))
     let plan: Plan
     try {
-      // Only now is anything swept: a run of older code holds this lock for as long as its cells
-      // take, knows of no `running`, and has those cells in the store.
+      // Only now is anything swept: a run that gives up waiting for the store has removed nothing.
       work = takeWork({ store: at.dir, key: at.key, closed: at.closed, named: ask.work, places: ask.places ?? PLACES, say: telling(ask) })
       plan = planned(d, ask)
     } finally {
@@ -596,15 +622,18 @@ function underWay(d: Desk): { cut: Interrupted[]; on: Holder | null } {
   return { cut: open.filter((i) => since === null || i.at < since.at), on }
 }
 
-/** The last run on record, whether the worktree still holds what it was made for, all that was interrupted, and who has a run on now. */
-export function show(w: Where): { record: RunRecord; moved: boolean; interrupted: Interrupted[]; on: Holder | null } {
-  const d = desk(w, 'show')
+/**
+ * The last run on record, whether the worktree still holds what it was made for, all that was
+ * interrupted, and who has a run on now. `moved` null: not known, for a look would write in an older store.
+ */
+export function show(w: Where): { record: RunRecord; moved: boolean | null; interrupted: Interrupted[]; on: Holder | null } {
+  const d = readingDesk(w, 'show')
   try {
     const state = readState(d)
     const { cut, on } = underWay(d)
     if (!state.last) throw new Refused([cut.length ? 'no run of this worktree came to its end' : 'no run yet for this worktree', ...cut.map(interruptedLine), ...(on ? [onLine(on)] : [])].join('. '))
     const record = readRun(path.join(d.dir, 'runs', state.last, 'run.json'))
-    return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree, interrupted: cut, on }
+    return { record, moved: d.readOnly ? null : scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree, interrupted: cut, on }
   } finally {
     d.release()
   }
