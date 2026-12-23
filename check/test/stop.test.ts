@@ -32,7 +32,9 @@ describe('stopping and attaching', { concurrency: 2 }, () => {
       await approve(w)
       const one = drive(w, {}, ['run', 'judge', '--id', 'one'], { env: { CHECK_GATE: w.gate } })
       const left = await until('what the check started', () => grandchild(w), one)
-      undo(() => isThere(left) && process.kill(left, 'SIGKILL'))
+      // Not once it is known to have ended: Windows gives its id to a new program within seconds.
+      let over = false
+      undo(() => !over && isThere(left) && process.kill(left, 'SIGKILL'))
       if (how === 'stopped') one.tell('SIGINT')
       const r = held(await one.done, how === 'itself' ? 0 : 3)
       assert.ok(isThere(left))
@@ -52,6 +54,7 @@ describe('stopping and attaching', { concurrency: 2 }, () => {
       assert.deepEqual(cells(w).map((cell) => fs.existsSync(path.join(storeOf(w), 'cells', cell, 'check/judge.mjs'))), [true])
       process.kill(left, 'SIGKILL')
       await until('its end', () => !isThere(left))
+      over = true
       held(await asked(w, ['resolve', 'one', '--gone']), 0)
       await ends(w, 0, 'run', 'judge')
       assert.deepEqual(cells(w), [])

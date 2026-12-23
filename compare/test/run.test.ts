@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { test } from 'node:test'
 import { inner, now, pin, run, show } from '../src/compare.ts'
@@ -208,8 +209,18 @@ test('ending a check that timed out never takes a taskkill from the current fold
   const here = tmp('compare-planted')
   fs.copyFileSync(path.join(process.env.SystemRoot ?? '', 'System32', 'whoami.exe'), path.join(here, 'taskkill.exe'))
   const seen = tmp('compare-seen')
-  const pids = path.join(seen, 'pids')
-  write(seen, 'stays.mjs', "import fs from 'node:fs'\nfs.appendFileSync(process.env.PIDS, process.pid + '\\n')\nsetTimeout(() => {}, 30000)\n")
+  // Each one stays connected here while it runs, and the system closes that as it ends. Its id would
+  // not tell: Windows gives the id of one that ended to a new program within seconds.
+  const door = `\\\\.\\pipe\\compare-${crypto.randomUUID()}`
+  const on = new Set<net.Socket>()
+  let came = 0
+  const server = net.createServer((one) => {
+    came++
+    on.add(one)
+    one.on('error', () => {}).on('close', () => on.delete(one)).resume()
+  })
+  await new Promise<void>((resolve) => server.listen(door, resolve))
+  write(seen, 'stays.mjs', "import net from 'node:net'\nnet.connect(process.env.DOOR).on('error', () => {}).on('close', () => process.exit()).resume()\nsetTimeout(() => {}, 30000)\n")
   // cmd starts node and waits. Ending cmd alone leaves node running.
   const check = [path.join(process.env.SystemRoot ?? '', 'System32', 'cmd.exe'), '/c', '%RUN% %SCRIPT%']
   const before = process.cwd()
@@ -217,28 +228,19 @@ test('ending a check that timed out never takes a taskkill from the current fold
   delete process.env.NoDefaultCurrentDirectoryInExePath
   process.chdir(here)
   try {
-    const env = { ...process.env, PIDS: pids, RUN: `"${process.execPath}"`, SCRIPT: `"${path.join(seen, 'stays.mjs')}"` }
-    assert.deepEqual(await outcomes(w, recipe('', { check, env: ['PIDS', 'RUN', 'SCRIPT'], timeoutMs: 1500 }), { env }), four('timed out'))
+    const env = { ...process.env, DOOR: door, RUN: `"${process.execPath}"`, SCRIPT: `"${path.join(seen, 'stays.mjs')}"` }
+    assert.deepEqual(await outcomes(w, recipe('', { check, env: ['DOOR', 'RUN', 'SCRIPT'], timeoutMs: 1500 }), { env }), four('timed out'))
   } finally {
     process.chdir(before)
     if (variable !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = variable
+    server.close()
   }
-  const alive = fs
-    .readFileSync(pids, 'utf8')
-    .trim()
-    .split('\n')
-    .map(Number)
-    .filter((pid) => {
-      try {
-        process.kill(pid, 0)
-        return true
-      } catch {
-        return false
-      }
-    })
-  for (const pid of alive) process.kill(pid)
-  assert.match(fs.readFileSync(pids, 'utf8'), /\d/, 'the check started one')
-  assert.deepEqual(alive, [], 'nothing the check started is left')
+  for (const end = Date.now() + 5000; on.size > 0 && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 20))
+  const left = on.size
+  // One that is left ends itself as this closes.
+  for (const one of on) one.destroy()
+  assert.ok(came > 0, 'the check started one')
+  assert.equal(left, 0, 'nothing the check started is left')
 })
 
 test('under --twice two attempts are the same only with the same verdict and summary, and both outputs are kept', async () => {
