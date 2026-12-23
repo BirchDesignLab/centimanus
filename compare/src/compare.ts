@@ -316,21 +316,24 @@ function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
 }
 
 /**
- * Runs the versions of a choice. The store's lock is held while all is read, chosen and built, and again
- * for the moment the run becomes the last one. While installs and cells run only `running` is held, so
- * captures land. Then a run writes under `runs/`, `layers/`, `artifacts/` and `recipes/`, adds lines to
- * `executions.jsonl`, and works in its work folder: none of it is anything a capture reads or writes.
+ * Runs the versions of a choice. The store's lock is held while what an earlier run left is removed and all
+ * is read, chosen and built, and again for the moment the run becomes the last one. While installs and
+ * cells run only `running` is held, so captures land. Then a run writes under `runs/`, `layers/`,
+ * `artifacts/` and `recipes/`, adds lines to `executions.jsonl`, and works in its work folder: none of
+ * it is anything a capture reads or writes.
  */
 export async function run(ask: RunAsk): Promise<RunRecord> {
   const at = placeOf(ask)
   const release = takeLock(at.dir, 'run', telling(ask), 'running')
   let work: Work | null = null
   try {
-    work = takeWork({ store: at.dir, key: at.key, closed: at.closed, named: ask.work, places: ask.places ?? PLACES, say: telling(ask) })
     // A capture has the store for a moment, and beside a watch a run can well start in one.
     const d = openDesk(at, await awaitLock(at.dir, 'run', telling(ask), ask.waitMs ?? WAIT_MS))
     let plan: Plan
     try {
+      // Only now is anything swept: a run of older code holds this lock for as long as its cells
+      // take, knows of no `running`, and has those cells in the store.
+      work = takeWork({ store: at.dir, key: at.key, closed: at.closed, named: ask.work, places: ask.places ?? PLACES, say: telling(ask) })
       plan = planned(d, ask)
     } finally {
       d.release()

@@ -49,8 +49,9 @@ function sweep(works: string[], say: (line: string) => void): void {
 
 /**
  * Finds the work folder of a run and takes it, and removes what earlier runs left in each place one
- * could have been. The caller has `running` of the store. A work folder elsewhere has a `running` of
- * its own: two stores can be of one worktree (a watch's and the developer's), and would share it.
+ * could have been. The caller has `running` and `lock` of the store. A work folder elsewhere has a
+ * `running` of its own: two stores can be of one worktree (a watch's and the developer's), and would
+ * share it.
  * `closed` are the folders compare only reads.
  */
 export function takeWork(ask: { store: string; key: string; closed: string[]; named?: string; places: Places; say: (line: string) => void }): Work {

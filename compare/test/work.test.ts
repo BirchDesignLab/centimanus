@@ -173,6 +173,21 @@ test('what a killed run left of its cells and its install is removed by the next
   assert.deepEqual(said, [])
 })
 
+test('a run that cannot have the store sweeps nothing: whoever holds it may have cells there', async () => {
+  // A run of older code holds the store's lock for its whole life and knows of no `running`.
+  const p = project()
+  const store = storeDir(p.data)
+  write(store, 'cells/theirs/neither-1/a.txt', 'a\n')
+  write(store, 'installing/theirs-1/a.txt', 'a\n')
+  const release = takeLock(store, 'run', () => {})
+  try {
+    await assert.rejects(compared(p, {}, { waitMs: 100 }, PASS), /another compare command is at work on this worktree: `run`/)
+    assert.deepEqual([listed(path.join(store, 'cells')), listed(path.join(store, 'installing'))], [['theirs'], ['theirs-1']])
+  } finally {
+    release()
+  }
+})
+
 test('two stores of one worktree share the folder elsewhere: what a run of the other has there is not removed, and it is not shared while that one is on', async () => {
   const over = host()
   const temp = tmp('compare-temp')
