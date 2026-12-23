@@ -345,7 +345,7 @@ test('a unit that touches a pinned file, or the recipe, is refused in A or B and
   const id = (name: string): number => found.find((u) => u.path === name)?.id ?? 0
   const recipeFile = 'checks/recipe.json'
   for (const [name, says] of [['checks/check.mjs', 'checks/check.mjs'], ['checks/data/x.txt', 'checks/data/x.txt'], ['checks/recipe.json', 'checks/recipe.json'], ['moved-to.txt', 'moved.txt']] as const) {
-    const why = (side: string): RegExp => new RegExp(`unit ${id(name)} in ${side} touches ${says.replaceAll('.', '\\.')}, which is pinned`)
+    const why = (side: string): RegExp => new RegExp(`unit #${id(name)} in ${side} touches ${says.replaceAll('.', '\\.')}, which is pinned`)
     await assert.rejects(run({ ...w, a: [id('a.txt'), id(name)], b: [id('b.txt')], recipe: recipeFile }), why('A'))
     await assert.rejects(run({ ...w, a: [id('a.txt')], b: [id(name)], recipe: recipeFile }), why('B'))
   }
@@ -374,7 +374,7 @@ test('a unit is chosen by its number or its name; both outlast another now, and 
   const file = recipe(PASS)
   const mixed = await run({ ...w, a: [b?.name ?? ''], b: [2], recipe: file })
   assert.deepEqual([mixed.a, mixed.b, mixed.held], [[1], [2], 0])
-  await assert.rejects(run({ ...w, a: [1], b: [b?.name ?? ''], recipe: file }), /unit 1 is in both A and B/)
+  await assert.rejects(run({ ...w, a: [1], b: [b?.name ?? ''], recipe: file }), /unit #1 is in both A and B/)
 
   // A later capture adds units after these: it was made on them, and changes none.
   write(w.root, 'a.txt', 'A\n')
@@ -387,7 +387,7 @@ test('a unit is chosen by its number or its name; both outlast another now, and 
   write(w.root, 'b.txt', 'B again\n')
   now(w)
   await assert.rejects(run({ ...w, a: [b?.name ?? ''], b: [1], recipe: file }), new RegExp(`no unit named ${b?.name}`))
-  await assert.rejects(run({ ...w, a: [1], b: [2], recipe: file }), /there is no unit 2: `now` lists 1/)
+  await assert.rejects(run({ ...w, a: [1], b: [2], recipe: file }), /there is no unit #2: `now` lists 1/)
 })
 
 test('a side whose unit lies between two of the other side in one file is warned of, and still run', async () => {

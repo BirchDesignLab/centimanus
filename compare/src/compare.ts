@@ -17,6 +17,7 @@ import type { Store } from './git.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
+import { argument, quote, SHELL } from './shell.ts'
 import { readBlobs, units } from './units.ts'
 import type { Kind, Range, Unit } from './units.ts'
 import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
@@ -230,15 +231,12 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
   }
 }
 
-// An argument as PowerShell, cmd and Git Bash all take it. PowerShell reads a bare list as an array,
-// which a script it goes through can get as "1 3", so units are always quoted.
-const quoted = (text: string): string => (/[$`"!]/.test(text) ? `'${text}'` : `"${text}"`)
-const argument = (text: string): string => (/^[\w.:/-]+$/.test(text) ? text : quoted(text))
 const slashes = (file: string): string => file.split(path.sep).join('/')
 
 function commandFor(d: Desk, ask: RunAsk): Parameters<typeof choose>[2]['command'] {
   return ({ a, b, hold, off, onTop }) => {
-    const units = (flag: string, names: string[]): string[] => [flag, quoted(names.length ? names.join(',') : 'none')]
+    // Quoted always: PowerShell reads a bare list as an array, and a bare # begins a comment.
+    const units = (flag: string, names: string[]): string[] => [flag, quote(names.length ? names.join(',') : 'none')]
     return [
       'npm run compare -- run',
       '--root', argument(slashes(d.root)),
@@ -268,7 +266,7 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const since = chainOf(d.store, state.pin.commit, finish.commit)
   const found = since.units
   const touched = (u: Unit): string | null => u.files.map((f) => f.path).find((f) => pinned.some((p) => under(p, f))) ?? null
-  const chosen = choose(since.lineage, ask, { pinned: touched, command: commandFor(d, ask) })
+  const chosen = choose(since.lineage, ask, { pinned: touched, shell: SHELL, command: commandFor(d, ask) })
 
   const judge: Judge = { recipe: { path: ownName ?? own, sha256: recipe.sha256 }, pinned: judged(d, finish.tree, pinned) }
 

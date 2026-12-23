@@ -36,8 +36,8 @@ test('pin, now, run and show print what each did, and run prints the four rows',
 
   const listed = await c('now', '--root', '.')
   assert.equal(listed.code, 0, listed.err)
-  assert.match(listed.out, /^ *1 +[0-9a-f]{6} +a\.txt:1 +-1 \+1 +A$/m)
-  assert.match(listed.out, /^ *2 +[0-9a-f]{6} +b\.txt:1 +-1 \+1 +B$/m)
+  assert.match(listed.out, /^ *#1 +[0-9a-f]{6} +a\.txt:1 +-1 \+1 +A$/m)
+  assert.match(listed.out, /^ *#2 +[0-9a-f]{6} +b\.txt:1 +-1 \+1 +B$/m)
 
   const ran = await c('run', '--root', w.root, '--a', '1', '--b', '2', '--recipe', file)
   assert.equal(ran.code, 0, ran.err)
@@ -45,14 +45,14 @@ test('pin, now, run and show print what each did, and run prints the four rows',
   assert.match(ran.out, /^A +[0-9a-f]{12} +pass +fine$/m)
   assert.match(ran.out, /^B +[0-9a-f]{12} +pass +fine$/m)
   assert.match(ran.out, /^both +[0-9a-f]{12} +fail +needs both$/m)
-  assert.match(ran.out, /^A: 1 a\.txt:1$/m)
+  assert.match(ran.out, /^A: #1 a\.txt:1$/m)
   assert.match(ran.out, /held in every cell: 0 units/)
 
-  const names = [...listed.out.matchAll(/^ *\d+ +([0-9a-f]{6}) /gm)].map((m) => m[1] as string)
+  const names = [...listed.out.matchAll(/^ *#\d+ +([0-9a-f]{6}) /gm)].map((m) => m[1] as string)
   assert.equal(names.length, 2)
   const byName = await c('run', '--root', w.root, '--a', names[0] as string, '--b', '2', '--recipe', file)
   assert.equal(byName.code, 0, byName.err)
-  assert.match(byName.out, /^A: 1 a\.txt:1$/m)
+  assert.match(byName.out, /^A: #1 a\.txt:1$/m)
   assert.doesNotMatch(byName.out, /not written for/)
   const wrong = await c('run', '--root', w.root, '--a', '000000', '--b', '2', '--recipe', file)
   assert.equal(wrong.code, 2)

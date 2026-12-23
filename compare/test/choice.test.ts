@@ -2,7 +2,6 @@
 // they are printed. The rules first, on chains in memory; then the real commands on a repository.
 
 import assert from 'node:assert/strict'
-import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -10,17 +9,17 @@ import { choose } from '../src/choice.ts'
 import type { Ask } from '../src/choice.ts'
 import type { RunRecord, Unit } from '../src/compare.ts'
 import { couldSit, main } from '../src/main.ts'
-import { bytesCheck, bytesIn, lines, recipe, tmp, world, write } from './helpers.ts'
+import { bytesCheck, bytesIn, inShell, lines, recipe, tmp, world, write } from './helpers.ts'
 import { planOf, reference } from './oracle.ts'
 
 /** What a choice comes to on captures of these files: each version's units, or the words of the refusal. */
-function asked(captures: Record<string, string>[], pinned: string[] = []) {
+function asked(captures: Record<string, string>[], pinned: string[] = [], names: string[] = []) {
   const { plan } = planOf(captures.map((c) => Object.fromEntries(Object.entries(c).map(([p, text]) => [p, reference.lines(new Uint8Array(Buffer.from(text)))]))))
-  plan.units.forEach((u, i) => (u.name = `u${i + 1}`))
+  plan.units.forEach((u, i) => (u.name = names[i] ?? `u${i + 1}`))
   const command = (more: { a: string[]; b: string[]; hold?: string[]; off?: string[]; onTop: boolean }): string => JSON.stringify(more)
   return (ask: Ask): Record<string, number[]> | string => {
     try {
-      const c = choose(plan, ask, { pinned: (u) => (pinned.includes(u.path) ? u.path : null), command })
+      const c = choose(plan, ask, { pinned: (u) => (pinned.includes(u.path) ? u.path : null), shell: 'a test', command })
       return Object.fromEntries(c.versions.map((v) => [v.name, v.ids]))
     } catch (e) {
       return (e as Error).message
@@ -57,21 +56,36 @@ test('with nothing else named every other unit is on in all four versions', () =
 test('a side that requires the other is refused in the exact words, whichever letter it has, and the command it prints works', () => {
   const ask = asked(STORY)
   const said = ask({ a: [3], b: [4] })
-  assert.equal(said, 'B requires A. Compare A with A+B to see what B changes.\n  B requires 3 u3 f:1\n  {"a":["u3"],"b":["u4"],"onTop":true}')
+  assert.equal(said, 'B requires A. Compare A with A+B to see what B changes.\n  B requires #3 u3 f:1\n  {"a":["u3"],"b":["u4"],"onTop":true}\nWritten for a test.')
   assert.deepEqual(printed(ask, said), [{ A: [1, 2, 3, 5], both: [1, 2, 3, 4, 5] }])
   const turned = ask({ a: [4], b: [1] })
   assert.match(turned as string, /^A requires B\. Compare B with B\+A to see what A changes\.\n/)
   // What is asked beside is kept in the command.
   assert.deepEqual(printed(ask, ask({ a: [3], b: [4], off: [5] })), [{ A: [1, 2, 3], both: [1, 2, 3, 4] }])
-  assert.match(ask({ a: [2], b: [4], onTop: true }) as string, /neither of A and B requires the other: leave out --on-top/)
+})
+
+test('--on-top where neither side requires the other promises four versions only when they can be run', () => {
+  const ask = asked(STORY)
+  const plain = ask({ a: [2], b: [4], onTop: true })
+  assert.equal(plain, 'Neither of A and B requires the other, so --on-top has no place here.\nWithout it all four versions are run.\n  {"a":["u2"],"b":["u4"],"onTop":false}\nWritten for a test.')
+  assert.deepEqual(printed(ask, plain), [{ neither: [1, 3, 5], A: [1, 2, 3, 5], B: [1, 3, 4, 5], both: [1, 2, 3, 4, 5] }])
+  // 4 is on and requires 3: leaving the flag out alone would be refused.
+  const stuck = ask({ a: [3], b: [2], onTop: true })
+  assert.match(stuck as string, /^Neither of A and B requires the other, so --on-top has no place here\.\nNothing was run\./)
+  assert.doesNotMatch(stuck as string, /all four versions are run/)
+  assert.match(stuck as string, /^ {2}#4 u4 f:1 requires A \(#3 u3 f:1\)$/m)
+  assert.deepEqual(printed(ask, stuck), [
+    { neither: [1, 5], A: [1, 3, 5], B: [1, 2, 5], both: [1, 2, 3, 5] },
+    { neither: [1], A: [1, 3], B: [1, 2], both: [1, 2, 3] },
+  ])
 })
 
 test('a unit that cannot stay on with a switch off is named with that switch, and both ways on work', () => {
   const ask = asked(STORY)
   const said = ask({ a: [3], b: [2] }) as string
   assert.match(said, /^Nothing was run\./)
-  assert.match(said, /^ {2}4 u4 f:1 requires A \(3 u3 f:1\)$/m)
-  assert.match(said, /^Hold 1 required edits in all four versions\.\n {2}1 u1 f:1, required by A$/m)
+  assert.match(said, /^ {2}#4 u4 f:1 requires A \(#3 u3 f:1\)$/m)
+  assert.match(said, /^Hold 1 required edits in all four versions\.\n {2}#1 u1 f:1, required by A$/m)
   assert.deepEqual(printed(ask, said), [
     { neither: [1, 5], A: [1, 3, 5], B: [1, 2, 5], both: [1, 2, 3, 5] },
     { neither: [1], A: [1, 3], B: [1, 2], both: [1, 2, 3] },
@@ -83,7 +97,7 @@ test('a unit that cannot stay on with a switch off is named with that switch, an
   // One side on the other, and a third on both.
   const over = ask({ a: [1], b: [3] }) as string
   assert.match(over, /^B requires A\. Compare A with A\+B to see what B changes\.$/m)
-  assert.match(over, /^ {2}4 u4 f:1 requires B \(3 u3 f:1\)$/m)
+  assert.match(over, /^ {2}#4 u4 f:1 requires B \(#3 u3 f:1\)$/m)
   assert.match(over, /^Hold 0 required edits in both versions\.$/m)
   assert.deepEqual(printed(ask, over), [{ A: [1, 2, 5], both: [1, 2, 3, 5] }, { A: [1], both: [1, 3] }])
 })
@@ -91,48 +105,63 @@ test('a unit that cannot stay on with a switch off is named with that switch, an
 test('a unit the choice itself would force on or off is named, and nothing is filled in', () => {
   const ask = asked(STORY)
   const held = ask({ a: [3], b: [2], hold: [5] }) as string
-  assert.match(held, /^ {2}A requires what is off \(1 u1 f:1\)$/m)
+  assert.match(held, /^ {2}A requires what is off \(#1 u1 f:1\)$/m)
   assert.deepEqual(printed(ask, held).at(-1), { neither: [1, 5], A: [1, 3, 5], B: [1, 2, 5], both: [1, 2, 3, 5] }, 'what was held stays held')
-  assert.match(held, /^ {2}5 u5 h:1, held as you asked$/m)
+  // What was asked to be held is no requirement, and each way says what it would change of the asking.
+  assert.ok(held.includes('Hold 1 required edits in all four versions.\n  #1 u1 f:1, required by A\nHeld beside, as you asked:\n  #5 u5 h:1\nEverything else is off.\nNot on as you asked it, on here: #1 u1 f:1\n  {'), held)
+  assert.ok(held.includes('  #4 u4 f:1, requires A\nNot on as you asked it, on here: #1 u1 f:1\n  {'), held)
+  const more = asked([...STORY, { f: 'a\npay(3)\nb\n', g: 'G\n', h: 'HH\n' }])({ a: [4], b: [2], hold: [6] }) as string
+  assert.ok(more.includes('Leave nothing off. Every other unit is on in every version.\nNot on as you asked it, on here: #1 u1 f:1, #3 u3 f:1, #5 u5 h:1\n'), more)
+  assert.ok(more.includes('Hold 2 required edits in all four versions.\n  #1 u1 f:1, required by A\n  #3 u3 f:1, required by A\nHeld beside, as you asked:\n  #5 u5 h:1, required by #6 u6 h:1\n  #6 u6 h:1\n'), more)
   const forcing = ask({ a: [3], b: [2], hold: [1, 4] }) as string
-  assert.match(forcing, /^ {2}4 u4 f:1 requires A \(3 u3 f:1\)$/m)
+  assert.match(forcing, /^ {2}#4 u4 f:1 requires A \(#3 u3 f:1\)$/m)
+  assert.match(forcing, /^On as you asked it, off here: #4 u4 f:1$/m)
   assert.deepEqual(printed(ask, forcing).at(-1), { neither: [1], A: [1, 3], B: [1, 2], both: [1, 2, 3] })
   const off = ask({ a: [2], b: [5], off: [3] }) as string
-  assert.match(off, /^ {2}4 u4 f:1 requires what is off \(3 u3 f:1\)$/m)
+  assert.match(off, /^ {2}#4 u4 f:1 requires what is off \(#3 u3 f:1\)$/m)
   assert.deepEqual(printed(ask, off)[0], { neither: [1], A: [1, 2], B: [1, 5], both: [1, 2, 5] })
-  assert.equal(ask({ a: [3], b: [2], hold: [3] }), 'unit 3 is in A and in --hold')
-  assert.equal(ask({ a: [3], b: [2], off: [2] }), 'unit 2 is in B and in --off')
+  assert.equal(ask({ a: [3], b: [2], hold: [3] }), 'unit #3 is in A and in --hold')
+  assert.equal(ask({ a: [3], b: [2], off: [2] }), 'unit #2 is in B and in --off')
   assert.equal(ask({ a: [3], b: [2], off: [4], hold: [1] }), 'name what to hold or what to leave off, not both')
+})
+
+test('units that share a name are written by their numbers, and the refusal of the name says which', () => {
+  const back = [{ f: 'a\n', g: 'g\n' }, { f: 'b\n', g: 'g\n' }, { f: 'a\n', g: 'g\n' }, { f: 'b\n', g: 'G\n' }]
+  const ask = asked(back, [], ['aaaaaa', 'bbbbbb', 'aaaaaa', '100000'])
+  assert.equal(ask({ a: ['aaaaaa'], b: ['100000'] }), '2 units are named aaaaaa: use their numbers, #1 or #3')
+  assert.match(ask({ a: [1], b: [2] }) as string, /\{"a":\["#1"\],"b":\["bbbbbb"\]/)
+  assert.deepEqual(ask({ a: ['100000'], b: [3] }), { neither: [1, 2], A: [1, 2, 4], B: [1, 2, 3], both: [1, 2, 3, 4] })
+  assert.match(ask({ a: ['200000'], b: [3] }) as string, /no unit named 200000 .*If it is a number, write #200000$/)
 })
 
 test('sides that require each other, and a unit between two of one side, are said, with no command that would not work', () => {
   const both = asked([{ f: '1\n', g: '1\n' }, { f: '2\n', g: '2\n' }, { f: '3\n', g: '3\n' }])
-  assert.match(both({ a: [1, 4], b: [2, 3] }) as string, /^A requires B \(2 u2 g:1\) and B requires A \(1 u1 f:1\)\. Neither can be on without the other/)
+  assert.match(both({ a: [1, 4], b: [2, 3] }) as string, /^A requires B \(#2 u2 g:1\) and B requires A \(#1 u1 f:1\)\. Neither can be on without the other/)
   const ask = asked(STORY)
   const between = ask({ a: [1, 4], b: [2] })
-  assert.match(between as string, /^A requires 3 u3 f:1, and that requires A\. Put it in A too\.$/m)
+  assert.match(between as string, /^A requires #3 u3 f:1, and that requires A\. Put it in A too\.$/m)
   assert.deepEqual(printed(ask, between), [])
   assert.deepEqual(ask({ a: [1, 3, 4], b: [2] }), { neither: [5], A: [1, 3, 4, 5], B: [2, 5], both: [1, 2, 3, 4, 5] })
 })
 
 test('a unit on the check\'s own files is on in every version: it cannot be left off, and the printed --hold has it', () => {
   const ask = asked(STORY, ['h'])
-  assert.match(ask({ a: [4], b: [2], off: [5] }) as string, /5 u5 h:1 touches h, which is pinned: every version must have it/)
+  assert.match(ask({ a: [4], b: [2], off: [5] }) as string, /#5 u5 h:1 touches h, which is pinned: every version must have it/)
   const said = ask({ a: [3], b: [2] }) as string
   assert.match(said, /^Hold 2 required edits in all four versions\.$/m)
-  assert.match(said, /5 u5 h:1, required by the check$/m)
+  assert.match(said, /#5 u5 h:1, required by the check$/m)
   assert.deepEqual(printed(ask, said)[1], { neither: [1, 5], A: [1, 3, 5], B: [1, 2, 5], both: [1, 2, 3, 5] })
   // The check was changed twice, and the first change is a switch.
   const own = asked([{ f: '1\n', g: '1\n' }, { f: '2\n', g: '2\n' }, { c: '2\n', g: '2\n' }], ['c'])
   const stuck = own({ a: [1], b: [2] })
-  assert.match(stuck as string, /3 u3 c:1 touches c, which is pinned, so it cannot be left off: this check cannot compare these\.$/m)
+  assert.match(stuck as string, /#3 u3 c:1 touches c, which is pinned, so it cannot be left off: this check cannot compare these\.$/m)
   assert.deepEqual(printed(own, stuck), [])
 })
 
 // From here on: the commands, on a repository, with three captures after the pin.
 const NAMES = ['f.txt', 'g.txt', 'h.txt']
-function shop() {
-  const w = world({ 'f.txt': lines('a', 'b'), 'g.txt': 'g\n', 'h.txt': 'h\n' })
+function shop(label?: string) {
+  const w = world({ 'f.txt': lines('a', 'b'), 'g.txt': 'g\n', 'h.txt': 'h\n' }, label)
   const data = tmp('compare-cli-data')
   const c = async (...argv: string[]) => {
     let out = ''
@@ -146,11 +175,11 @@ function shop() {
 const recordOf = (out: string): RunRecord => JSON.parse(fs.readFileSync(path.join(/^traces: (.+)$/m.exec(out)?.[1] ?? '', 'run.json'), 'utf8')) as RunRecord
 const bytes = (r: RunRecord): Record<string, string> => Object.fromEntries(r.cells.map((c) => [c.name, NAMES.map((n) => bytesIn(r, c.name)[n]).join('|')]))
 const commandsIn = (err: string): string[] => err.split('\n').filter((l) => l.startsWith('  npm run compare -- ')).map((l) => l.trim())
-// The arguments as a shell would give them: these commands quote with double quotes alone.
+// The arguments as a shell would give them: with nothing unusual in them these commands quote with double quotes alone.
 const argvOf = (command: string): string[] => [...command.slice('npm run compare -- '.length).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? (m[2] as string))
 
 test('three captures through the commands: what now lists, what is refused, and each printed command run as printed', async () => {
-  const { root, data, c, file } = shop()
+  const { root, c, file } = shop()
   await c('pin', '--root', root)
   const f = (...middle: string[]): string => lines('a', ...middle, 'b')
   write(root, 'f.txt', f('pay(1)'))
@@ -162,9 +191,9 @@ test('three captures through the commands: what now lists, what is refused, and 
   write(root, 'h.txt', 'H\n')
   const { out } = await c('now', '--root', root)
   assert.match(out, /^the chain: 4 captures with the start's, 3 edges between those that differ$/m)
-  const name = (id: number): string => new RegExp(`^ *${id} +([0-9a-f]{6}) `, 'm').exec(out)?.[1] ?? ''
-  assert.match(out, new RegExp(`^capture 1, \\S+\\n +1 +${name(1)} +f\\.txt:2 +-0 \\+1 +pay\\(1\\)\\n +2 +${name(2)} +g\\.txt:1 +-1 \\+1 +G\\ncapture 2, \\S+\\n +3 +${name(3)} +f\\.txt:2 +-1 \\+1 +pay\\(2\\)\\n +requires 1 ${name(1)}\\ncapture 3, `, 'm'))
-  assert.match(out, new RegExp(`^ +4 +${name(4)} .*\\n +requires 3 ${name(3)}\\n +5 +${name(5)} +h\\.txt:1 `, 'm'))
+  const name = (id: number): string => new RegExp(`^ *#${id} +([0-9a-f]{6}) `, 'm').exec(out)?.[1] ?? ''
+  assert.match(out, new RegExp(`^capture 1, \\S+\\n +#1 +${name(1)} +f\\.txt:2 +-0 \\+1 +pay\\(1\\)\\n +#2 +${name(2)} +g\\.txt:1 +-1 \\+1 +G\\ncapture 2, \\S+\\n +#3 +${name(3)} +f\\.txt:2 +-1 \\+1 +pay\\(2\\)\\n +requires #1 ${name(1)}\\ncapture 3, `, 'm'))
+  assert.match(out, new RegExp(`^ +#4 +${name(4)} .*\\n +requires #3 ${name(3)}\\n +#5 +${name(5)} +h\\.txt:1 `, 'm'))
 
   const run = (...more: string[]) => c('run', '--root', root, '--recipe', file, ...more)
   // The dependent alone.
@@ -187,16 +216,30 @@ test('three captures through the commands: what now lists, what is refused, and 
   // Without --twice: each attempt is a check of its own, and one is enough here.
   const [off, hold] = commands.map((l) => l.replace(' --twice', ''))
   const four = (h: string): Record<string, string> => ({ neither: `${f('pay(1)')}|g\n|${h}`, A: `${f('pay(2)')}|g\n|${h}`, B: `${f('pay(1)')}|G\n|${h}`, both: `${f('pay(2)')}|G\n|${h}` })
-  // This one by the shell itself, as the developer would.
-  const said = execSync(off as string, { cwd: path.resolve(import.meta.dirname, '..', '..'), env: { ...process.env, CENTIMANUS_DATA: data }, encoding: 'utf8', windowsHide: true })
+  const { out: said } = await c(...argvOf(off as string))
   assert.deepEqual(bytes(recordOf(said)), four('H\n'))
-  assert.match(said, /^off in every cell: 1 unit, so no cell is the finish: 4 f\.txt:2$/m)
+  assert.match(said, /^off in every cell: 1 unit, so no cell is the finish: #4 f\.txt:2$/m)
   const held = await c(...argvOf(hold as string))
   assert.equal(held.code, 0, held.err)
   assert.deepEqual(bytes(recordOf(held.out)), four('h\n'))
-  assert.match(held.out, /^A requires: 1 f\.txt:2$/m)
+  assert.match(held.out, /^A requires: #1 f\.txt:2$/m)
   assert.deepEqual([recordOf(held.out).s, recordOf(held.out).off], [[1], [4, 5]])
-  assert.match((await c('show', '--root', root)).out, /^A requires: 1 f\.txt:2$/m)
+  assert.match((await c('show', '--root', root)).out, /^A requires: #1 f\.txt:2$/m)
+})
+
+test('a printed command is run by the real shell as printed, from a folder whose name no shell takes bare', async () => {
+  const { root, data, c, file } = shop("compare O'Brien $demo")
+  await c('pin', '--root', root)
+  write(root, 'f.txt', lines('A', 'b'))
+  write(root, 'g.txt', 'G\n')
+  await c('now', '--root', root)
+  write(root, 'f.txt', lines('AA', 'b'))
+  await c('now', '--root', root)
+  const said = await c('run', '--root', root, '--a', '#1', '--b', '2', '--recipe', file)
+  assert.match(said.err, new RegExp(`^Written for ${process.platform === 'win32' ? 'PowerShell' : 'a POSIX shell'}\\.$`, 'm'))
+  const [off] = commandsIn(said.err)
+  const out = inShell(off as string, { cwd: path.resolve(import.meta.dirname, '..', '..'), env: { ...process.env, CENTIMANUS_DATA: data } })
+  assert.deepEqual(bytes(recordOf(out)), { neither: `${lines('a', 'b')}|g\n|h\n`, A: `${lines('A', 'b')}|g\n|h\n`, B: `${lines('a', 'b')}|G\n|h\n`, both: `${lines('A', 'b')}|G\n|h\n` })
 })
 
 test('chain lists the captures and takes none, and now --flat is the one diff, with no number that run would read otherwise', async () => {
@@ -205,7 +248,7 @@ test('chain lists the captures and takes none, and now --flat is the one diff, w
   await c('pin', '--root', root)
   write(root, 'g.txt', '2\n')
   const single = await c('now', '--root', root, '--flat')
-  assert.match(single.out, /^ +1 +[0-9a-f]{6} +g\.txt:1 +-1 \+1 +2$/m)
+  assert.match(single.out, /^ +#1 +[0-9a-f]{6} +g\.txt:1 +-1 \+1 +2$/m)
   await c('now', '--root', root)
   write(root, 'g.txt', '3\n')
   write(root, 'h.txt', 'H\n')
@@ -231,10 +274,10 @@ test('a unit that could sit elsewhere is said in the exact words, and the genera
   await c('now', '--root', root)
   write(root, 'f.txt', lines('v'))
   const { out } = await c('now', '--root', root)
-  const name = (id: number): string => new RegExp(`^ *${id} +([0-9a-f]{6}) `, 'm').exec(out)?.[1] ?? ''
+  const name = (id: number): string => new RegExp(`^ *#${id} +([0-9a-f]{6}) `, 'm').exec(out)?.[1] ?? ''
   const sits = `Unit ${name(1)} could remove either line 1 or 2. Replay uses line 2.\n`
   assert.ok(out.includes(`     ${sits}`), out)
-  assert.ok(out.includes(`     depends on a match at unit 1 ${name(1)}\n`), out)
+  assert.ok(out.includes(`     depends on a match at unit #1 ${name(1)}\n`), out)
   assert.ok(out.endsWith(general) && times(out, general) === 1, out)
   assert.doesNotMatch(out, /inferred/i)
 

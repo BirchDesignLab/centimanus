@@ -6,6 +6,7 @@
 
 import path from 'node:path'
 import type { Left } from './capture.ts'
+import { ordinal } from './choice.ts'
 import { chain, flat, inner, now, pin, Refused, run, show } from './compare.ts'
 import type { Captured, Held, Listed, Pick, RunRecord, Unit } from './compare.ts'
 import type { Match } from './lineage.ts'
@@ -27,9 +28,9 @@ const USAGE = `compare: which changes, together, made a check fail
                                           --on-top: one side requires the other: that other, and both
   show  --root <dir>                      the last run's table and where its traces are
 
-<units> are numbers or names from the last \`now\`, comma separated. Quote a list in PowerShell
-("1,2"). --hold none holds nothing. A number belongs to one list; a name holds for as long as the
-pin does. A recipe's path is read from --root.
+<units> are numbers or names from the last \`now\`, comma separated and quoted: "#1,c4b12d". A
+number may be bare (1), but six digits alone are a name. A name holds for as long as the pin does.
+--hold none holds nothing. A recipe's path is read from --root.
 What compare writes goes under CENTIMANUS_DATA, else data/ in the main checkout.`
 
 const OPTIONS: Record<string, { values: string[]; flags: string[]; need: string[] }> = {
@@ -62,13 +63,14 @@ function parse(argv: string[]): { command: string; value: Record<string, string>
   return { command, value, flags }
 }
 
-function picks(text: string, flag: string): Pick[] {
+export function picks(text: string, flag: string): Pick[] {
   return text.split(',').map((part) => {
     const given = part.trim().toLowerCase()
-    // Six digits are a name: that many units would be numbered only in a list of 100,000.
+    // Six digits alone are a name, for a name can be that. With its sign a number is always one.
     if (/^[0-9a-f]{6}$/.test(given)) return given
-    if (!/^[1-9]\d*$/.test(given)) throw new Refused(`--${flag} is unit numbers or names from \`now\`, comma separated: not "${text}"`)
-    return Number(given)
+    const number = /^#?([1-9]\d*)$/.exec(given)?.[1]
+    if (number === undefined) throw new Refused(`--${flag} is unit numbers or names from \`now\`, comma separated: not "${text}"`)
+    return Number(number)
   })
 }
 
@@ -83,9 +85,9 @@ const place = (u: Unit | Held): string => plain(`${u.path}:${u.line}`)
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
 
 // `number` is what a unit is called by, where it may be called by one.
-function unitLine(u: Unit, wide: number, number = String(u.id)): string {
+function unitLine(u: Unit, wide: number, number = ordinal(u.id)): string {
   const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind === 'moved' ? `moved from ${plain(u.from ?? '')}` : u.kind
-  return `${number.padStart(3)}  ${u.name}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd()
+  return `${number.padStart(4)}  ${u.name}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd()
 }
 
 function chainLine(captures: Captured[]): string {
@@ -93,7 +95,7 @@ function chainLine(captures: Captured[]): string {
 }
 
 // How a unit is called in a sentence: by its name, or its number where another has the name too.
-const called = (u: { id: number; name: string }, units: { name: string }[]): string => (units.filter((x) => x.name === u.name).length > 1 ? String(u.id) : u.name)
+const called = (u: { id: number; name: string }, units: { name: string }[]): string => (units.filter((x) => x.name === u.name).length > 1 ? ordinal(u.id) : u.name)
 
 const LISTED = 5
 /** Where else a unit could sit, in one sentence. Lines it takes out are counted in the file before it, lines it only puts in after. */
@@ -120,7 +122,7 @@ function chainLines(captures: Captured[], units: Listed[]): string {
       ...units
         .filter((u) => u.capture === c.number)
         .flatMap((u) => {
-          const others = (ids: number[]): string => ids.map((id) => `${id} ${units[id - 1]?.name}`).join(', ')
+          const others = (ids: number[]): string => ids.map((id) => `${ordinal(id)} ${units[id - 1]?.name}`).join(', ')
           const under = [
             ...(u.requires.length ? [`requires ${others(u.requires)}`] : []),
             ...(u.match ? [couldSit(u, u.match, called(u, units))] : []),
@@ -163,7 +165,7 @@ function judge({ judge: j }: RunRecord): string[] {
 }
 
 function table(r: RunRecord): string {
-  const named = (list: number[]): string => list.map((id) => `${id} ${place(r.units.find((u) => u.id === id) as Held)}`).join(', ')
+  const named = (list: number[]): string => list.map((id) => `${ordinal(id)} ${place(r.units.find((u) => u.id === id) as Held)}`).join(', ')
   // What is held may be hundreds of units: run.json has them all.
   const some = (list: number[]): string => `${named(list.slice(0, SHOWN))}${list.length > SHOWN ? ` and ${list.length - SHOWN} more` : ''}`
   const sides = [...r.a, ...r.b]

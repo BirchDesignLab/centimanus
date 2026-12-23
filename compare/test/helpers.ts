@@ -2,7 +2,7 @@
 // them, check scripts, and a picture of a folder to hold "nothing changed" to.
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -45,8 +45,8 @@ export const read = (dir: string, name: string): string => fs.readFileSync(path.
 export const lines = (...l: string[]): string => l.map((s) => `${s}\n`).join('')
 
 /** A repository with these files committed, and a data folder beside it, not inside it. */
-export function world(files: Record<string, string | Buffer> = { 'a.txt': 'one\n' }): { root: string; data: string } {
-  const root = tmp('compare-repo')
+export function world(files: Record<string, string | Buffer> = { 'a.txt': 'one\n' }, label = 'compare-repo'): { root: string; data: string } {
+  const root = tmp(label)
   const data = tmp('compare-data')
   git(root, 'init', '-q')
   git(root, 'config', 'core.autocrlf', 'false')
@@ -75,6 +75,16 @@ export async function withGlobal<T>(config: string, job: () => T | Promise<T>): 
     if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL
     else process.env.GIT_CONFIG_GLOBAL = before
   }
+}
+
+/** What a command says when the shell a developer has here runs it: PowerShell on Windows, sh elsewhere. */
+export function inShell(command: string, over: { cwd: string; env?: NodeJS.ProcessEnv }): string {
+  // As base64, so nothing on the way to PowerShell reads its quotes.
+  const encoded = Buffer.from(`$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; ${command}`, 'utf16le').toString('base64')
+  const [program, args] = process.platform === 'win32' ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded]] : ['sh', ['-c', command]]
+  const r = spawnSync(program as string, args as string[], { ...over, encoding: 'utf8', windowsHide: true, timeout: 50_000 })
+  assert.equal(r.status, 0, `${command}\n${r.stdout}\n${r.stderr}`)
+  return r.stdout
 }
 
 /** A check script in a folder of its own, and a recipe that runs it. */

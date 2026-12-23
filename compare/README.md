@@ -21,7 +21,7 @@ npm run compare -- show --root <dir>
 
 `pin` is the start: capture now. `now` is the finish: capture again and list the units since the start, capture by capture, each with a number, a name of six characters and the units it requires. Run `now` whenever you like between edits: each one that finds a change adds a capture to the chain, and a finer chain tells more changes apart. `now --flat` takes the same capture and lists the start against the finish as one diff, whatever lay between. `chain` lists the captures since the start, with their times, units and files, and takes none.
 
-`run` takes numbers or names, comma separated (quote a list in PowerShell), as A and B, and prints a row for each version. A number belongs to one list. A name is made of the two captures the unit lies between and the unit itself, so it holds until you pin again; one that is not in the chain is refused. `show` prints the last run again, says where its traces are and whether the worktree has moved on since. A relative `--recipe` is read from `--root`. Exit 0 whatever the cells came to; 2 when refused, with the reason.
+`run` takes numbers or names, comma separated and quoted (`"#1,c4b12d"`), as A and B, and prints a row for each version. A number is written `#12`; a bare `12` is read as one too, but six digits alone are a name, since a name can be six digits. A name is made of the two captures the unit lies between and the unit itself, so it holds until you pin again; one that is not in the chain is refused. `show` prints the last run again, says where its traces are and whether the worktree has moved on since. A relative `--recipe` is read from `--root`. Exit 0 whatever the cells came to; 2 when refused, with the reason.
 
 ### What is on beside A and B
 
@@ -31,9 +31,9 @@ npm run compare -- show --root <dir>
 | `--off <units>` | every other unit but these | these |
 | `--hold <units>` | only these (`--hold none`: nothing) | every other unit |
 
-A change made on top of another cannot be there without it. `now` says which: `requires 1 c4b12d`. A version that lacks something it requires is never run, and compare never adds or drops a unit to make one hold. It refuses, names each unit and the switch it needs, and prints what you could ask instead as whole commands:
+A change made on top of another cannot be there without it. `now` says which: `requires #1 c4b12d`. A version that lacks something it requires is never run, and compare never adds or drops a unit to make one hold. It refuses, names each unit and the switch it needs, and prints what you could ask instead as whole commands, quoted for PowerShell on Windows and for a POSIX shell elsewhere, which it says. When you named what is on beside, each says what it would change of that, and what you asked to hold is listed apart from what is required:
 
-- **B requires A.** There is no version with B alone. `--on-top` runs the two there are, A and both.
+- **B requires A.** There is no version with B alone. `--on-top` runs the two there are, A and both. Where neither side requires the other the flag is refused.
 - **A unit left on requires A or B.** `--off` leaves such units off and everything else on. `--hold` keeps only what A and B themselves require, the smallest common context, and leaves everything else off.
 - **A unit lies between two of A.** It requires one and the other requires it, so it has to be in A too.
 
@@ -46,7 +46,7 @@ Lineage is reconstructed from snapshots. Unmarked matches may also have alternat
 Take one of two equal lines out and either could be the one that went. Git says one, and what is made later stands on that. Two marks tell where this was seen:
 
 - `Unit c4b12d could remove either line 1 or 2. Replay uses line 2.` The unit's own place could be another, with every other unit of its edge where it is: the same two files come of it. Lines it removes or changes are counted in the file before it, lines it only adds in the file after.
-- `depends on a match at unit 1 c4b12d`. A later unit that requires such a unit, itself or through others, or that reads a line another place of it would have touched. The second can be with nothing required.
+- `depends on a match at unit #1 c4b12d`. A later unit that requires such a unit, itself or through others, or that reads a line another place of it would have touched. The second can be with nothing required.
 
 `now` prints both under the unit and the sentence above once, under the list. `run` prints them for the units in A, in B or held, and the sentence only when there is such a unit. The marks change nothing in what a unit requires or in any version. `run.json` has the offsets, lines and joins of each (`match`), and a wider suspicion (`inferred`): an equal line somewhere in the file, near or not. That one is said of many units that could sit nowhere else, since a blank line or a closing brace has equals all over a file, so it is not printed.
 
