@@ -214,6 +214,7 @@ function table(r: RunRecord): string {
     return under ? `${row}\n         ${under}` : row
   })
   return [
+    ...r.above.map((modules) => `warning: ${plain(modules)} is above the cells, so a module no cell holds can be found there and nothing records it. Set CENTIMANUS_DATA to a folder with no node_modules above it to avoid this`),
     `start tree ${short(r.start.tree)} (${r.start.at})`,
     `finish tree ${short(r.finish.tree)} (${r.finish.at})`,
     `A: ${named(r.a)}`,

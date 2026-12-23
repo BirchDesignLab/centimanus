@@ -72,6 +72,8 @@ export type RunRecord = {
   exclude: string[]
   twice: boolean
   judge: Judge
+  // Every `node_modules` folder above the folder the cells were made in, the nearest first.
+  above: string[]
   cells: Cell[]
   // Where the run stopped short and why; null: every cell is here.
   stopped: string | null
@@ -283,6 +285,21 @@ function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
   return found.sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
+// Node looks for a package in the `node_modules` of every folder above the file that asks. One above
+// the cells can give a cell a module it does not hold, and nothing records what it gave.
+function modulesAbove(folder: string): string[] {
+  const found: string[] = []
+  for (let at = folder; ; at = path.dirname(at)) {
+    const modules = path.join(at, 'node_modules')
+    try {
+      if (fs.statSync(modules).isDirectory()) found.push(modules)
+    } catch {
+      // none, or none that can be looked at
+    }
+    if (path.dirname(at) === at) return found
+  }
+}
+
 export async function run(ask: RunAsk): Promise<RunRecord> {
   const d = desk(ask, 'run')
   try {
@@ -371,6 +388,8 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const cells: Cell[] = []
   const ms = { build: 0, run: 0 }
   const cellsOfRun = path.join(d.dir, 'cells', id)
+  // Looked for before any cell runs.
+  const above = modulesAbove(cellsOfRun)
   const log = openLog(d.store)
   const job: Job = { store: d.store, recipe, env: ask.env ?? process.env, run: id, cells: cellsOfRun, dir, kept: keepRecipe(d.store, recipe), pins: pinned, pinned: judge.pinned, log }
   const layerFor = recipe.install && layersFor(job)
@@ -437,6 +456,7 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     exclude: state.pin.exclude,
     twice: ask.twice === true,
     judge,
+    above,
     cells,
     stopped,
     dir,
@@ -470,8 +490,9 @@ type Older = Omit<RunRecord, 'units'> & { units: (Omit<Held, 'range' | 'capture'
 
 function readRun(file: string): RunRecord {
   const r = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord | Older
-  // A run from before what ran was written down.
+  // A run from before what ran was written down, or what was above its cells.
   for (const c of r.cells) c.attempts ??= []
+  r.above ??= []
   if (r.s) return r as RunRecord
   const s = r.units.map((u) => u.id).filter((x) => !r.a.includes(x) && !r.b.includes(x))
   return { ...r, captures: 2, s, off: [], top: null, requires: { a: [], b: [] }, inferred: [], units: r.units.map((u) => ({ range: null, capture: 1, requires: [], match: null, depends: [], inferred: false, place: u.id, ...u })) }

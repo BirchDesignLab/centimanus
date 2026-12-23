@@ -159,7 +159,8 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 
 - It proves things about code, on one check, with everything else held as it was. It says nothing about what an agent would have written without the other.
 - A capture is what was on disk and still for a moment. It can be a half-made change.
-- With no `install` in the recipe a cell's folder has no installed packages. When the data folder is inside another checkout, Node can still find that checkout's `node_modules` above a cell.
+- With no `install` in the recipe a cell's folder has no installed packages.
+- A run is not sealed off from the machine. Node looks for a package in the `node_modules` of every folder above a cell, so where the data folder is below one (inside a checkout that has installed packages, say) a module no cell holds can be found there, and nothing records it. The table warns of each such folder above the cells, and `run.json` lists them as `above`. A data folder (`CENTIMANUS_DATA`) with no `node_modules` above it avoids this.
 - Running a cell runs the project's own code as you, with no sandbox. Recipes are yours. An install runs the package manager, and whatever its scripts run, the same way.
 - What an install reads from outside the project (the registry, the package manager's cache, your own configuration) is in no key. The digest says what bytes came of it, not that they would come again.
 - Every attempt copies all its packages, which is slow for a large `node_modules`. The time is in its line.
