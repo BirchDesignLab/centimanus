@@ -13,9 +13,9 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 
 ## Commands
 
-- `npm test`: the server's, the engine's, the records', the conductor's and the wire's tests. Run after any change under `server/`, `engine/`, `records/`, `conductor/` or `wire/`.
+- `npm test`: the server's, the engine's, the records', the conductor's, the wire's and compare's tests. Run after any change under `server/`, `engine/`, `records/`, `conductor/`, `wire/` or `compare/`.
 - `npm run mutants`: breaks the reducer one rule at a time in a copy; every break must fail a test. Run after any change to `server/src/reduce.ts`. A new rule gets a mutant; a survivor gets a test, or an `accept` saying why it makes no difference.
-- `npm run typecheck`: server, engine, records, conductor, wire and interface.
+- `npm run typecheck`: server, engine, records, conductor, wire, compare and interface.
 - `npm run build`: the interface into `web/dist`, which the server serves.
 - `npm start`: the inbox on 127.0.0.1:7717.
 - `npm run demo`: a made-up afternoon on 7718. Use this to look at a change.
@@ -30,6 +30,7 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 - `npm run records -- put|add|drop|get|list|history|search|projects|import|scratch ...`: the one append-only file (`data/records.db`) for what people and agents write: plans, rulings, handoffs, ledger lines, briefs, findings, notes. A `put` on a name that exists must name the version it writes over (`--over <id>`); `get` prints the body and nothing else. `--help` has the rest.
 - `npm run conduct -- check|put|status|dry|done|rule ...`: a program (the steps of one build and what each needs, kept in records) read against `gh`, the engine's run folders and the developer's rulings. `status` prints each step's state, what waits on the developer and the exact engine command for each step that may start; it starts nothing and pays for nothing. `dry` forecasts what is left (calls, minutes, window points, your sittings, earliest finish) from `conductor/src/costs.ts`, every figure with its source; it is rough, from few runs.
 - `npm run wire -- who|claims|claim|release|say|hear|ask|asks|answer|log|state|mcp|print|status|install|uninstall|pair ...`: the bus sessions of both vendors join (`wire/README.md`). `claim <thing>... --for <minutes> [--in <dir>]` takes folders, files or shared things, all or none; `say <to> <text> [--re <id>] [--done|--refused] [--blocking] [--file <path>]...` sends or answers; `hear [--again|--sent]` shows what waits, what was heard or what you sent; `release --force` releases another hand's claim, on the developer's word only. `mcp` is the MCP server; a client starts it as `node wire/src/main.ts mcp`, since npm writes on standard output. `print` and `status` say what registering the server with Claude Code and Codex would do and whether it is done; `install` and `uninstall` do and undo it, and are the developer's own, in a terminal. `pair` makes the key a browser is paired with for the inbox page; it is the developer's own, in a terminal, never a session's. `state --page` and `answer --page` are what the inbox server runs. It pays for nothing.
+- `npm run compare -- pin|now|run|show --root <dir> ...`: which changes, together, made a check fail, in a folder several hands edit (`compare/README.md`). `pin` captures the start, `now` lists the units since, `run --a <units> --b <units> --recipe <file> [--twice]` runs the recipe's check on neither, A, B and both, `show` prints the last run. It runs the project's own code with no sandbox, so only the developer starts a run. It pays for nothing.
 - `npm run hooks -- status | print | install | uninstall`.
 
 ## Rules
@@ -43,6 +44,7 @@ Every change lands on `main` by pull request. CI (typecheck, tests, build on Win
 - **The wire may import `records/`; it never imports `engine/` or `server/`.**
 - **The server starts the wire as a process and never imports it** (`server/src/wire.ts`; `server/test/boundary.test.ts`).
 - **The wire's MCP server answers every call at once and never stalls a session.** A failure is an error result, never a throw, and nothing but protocol lines goes to standard output.
+- **Compare only ever reads the worktree it compares.** Its one command on that repository is `git ls-files`, and a data folder inside the worktree or its git folders is refused. `compare/src` imports only Node's own modules and itself.
 - **Records are append only.** Nothing in `data/records.db` is updated or deleted; a writer names the version it writes over, and two writers on one version both land.
 - **The desktop app's records are read only and optional.** Every use must degrade to "nothing known".
 - **The server takes no dependencies, and neither does the engine.** Node 24 runs the TypeScript directly, so only erasable syntax: no enums, no parameter properties, imports end in `.ts`. Neither imports the other; a test may.

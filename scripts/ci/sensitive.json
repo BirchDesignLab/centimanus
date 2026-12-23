@@ -49,9 +49,16 @@
       "why": "Two hands told they hold one thing overwrite each other, which is what the claim rule exists to stop; an MCP server that stalls or dies stalls the session that started it; the wire writes only under the data folder and to the records file, except its installer; and a bad write to a vendor's settings by the installer breaks every session on the machine. The answer key is what says an act from the inbox page is the developer's: a wrong check lets any program on the machine answer in their name.",
       "files": ["wire/src/wire.ts", "wire/src/log.ts", "wire/src/hands.ts", "wire/src/things.ts", "wire/src/mcp.ts", "wire/src/threads.ts", "wire/src/files.ts", "wire/src/install.ts", "wire/src/page.ts"],
       "proofs": ["wire/test/claim.test.ts", "wire/test/fold.test.ts", "wire/test/operations.test.ts", "wire/test/hands.test.ts", "wire/test/things.test.ts", "wire/test/mcp.test.ts", "wire/test/threads.test.ts", "wire/test/boundary.test.ts", "wire/test/install.test.ts", "wire/test/messages.test.ts", "wire/test/sets.test.ts", "wire/test/files.test.ts", "wire/test/page.test.ts", "wire/test/helper-mail.test.ts", "wire/test/bare.test.ts"]
+    },
+    {
+      "id": "S8",
+      "title": "Compare: the worktree it reads",
+      "why": "Compare reads a worktree that agents and the developer are editing: one write to it, its index or its refs loses their work, and a version built from the wrong bytes puts the blame on the wrong change. It also runs the project's code.",
+      "files": ["compare/src/compare.ts", "compare/src/capture.ts", "compare/src/git.ts", "compare/src/units.ts", "compare/src/cell.ts", "compare/src/lock.ts"],
+      "proofs": ["compare/test/capture.test.ts", "compare/test/units.test.ts", "compare/test/splice.test.ts", "compare/test/run.test.ts", "compare/test/lock.test.ts"]
     }
   ],
-  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**"],
+  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**"],
   "notSensitive": [
     "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
     "server/src/reduce.ts",
@@ -59,6 +66,7 @@
     "records/src/where.ts", "records/src/env.ts", "server/src/env.ts", "records/src/import.ts", "records/src/scratch.ts", "records/src/main.ts",
     "conductor/src/costs.ts", "conductor/src/facts.ts", "conductor/src/forecast.ts", "conductor/src/known.ts", "conductor/src/main.ts", "conductor/src/program.ts", "conductor/src/runs.ts", "conductor/src/state.ts",
     "wire/src/main.ts",
+    "compare/src/main.ts", "compare/src/recipe.ts", "compare/src/where.ts",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
   ],
   "notes": {
@@ -74,6 +82,9 @@
     "records/src/import.ts": "Only reads the folder it is given and writes through records.ts, so a wrong import adds versions and loses nothing.",
     "records/src/scratch.ts": "Only makes folders under the data folder and deletes nothing; the sweep only names folders.",
     "records/src/main.ts": "Only parses arguments and prints; every write goes through records.ts.",
+    "compare/src/main.ts": "Only parses arguments and prints; every read and write goes through compare.ts. Wrong is a wrong line on a screen.",
+    "compare/src/recipe.ts": "Reads and checks one JSON file; runs and writes nothing. Wrong is a wrong refusal, or a command the developer wrote run with another timeout.",
+    "compare/src/where.ts": "Finds the data folder and names a folder per worktree by reading files. A data folder inside the worktree is refused in compare.ts whatever this says.",
     "wire/src/main.ts": "Only parses arguments and prints; every claim and message goes through wire.ts. Wrong is a wrong line on a screen.",
     "conductor/src/costs.ts": "The costs table: data with a source on every figure, and two checks. Wrong is a wrong rough figure on a screen; it spends nothing.",
     "conductor/src/forecast.ts": "Pure arithmetic on a program, its states and the costs table. Wrong is a wrong forecast on a screen; it spends nothing and starts nothing.",

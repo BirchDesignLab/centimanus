@@ -1,0 +1,86 @@
+// One compare command at a time on a worktree: the second is refused and told of the first, and what
+// a killed command left does not stop the next.
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { now, pin, run, show } from '../src/compare.ts'
+import { PASS, recipe, storeDir, world, write } from './helpers.ts'
+
+const MAIN = path.join(import.meta.dirname, '..', 'src', 'main.ts')
+const cli = (data: string, ...args: string[]) =>
+  spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', MAIN, ...args], { env: { ...process.env, CENTIMANUS_DATA: data }, encoding: 'utf8', windowsHide: true })
+
+function two(): { root: string; data: string } {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+  pin(w)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  now(w)
+  return w
+}
+
+const locks = (data: string): string[] => fs.readdirSync(storeDir(data)).filter((n) => n.startsWith('lock'))
+
+test('a second command on one worktree is refused, from this process or another, and names the first', async () => {
+  const w = two()
+  const elsewhere = world()
+  const first = new RegExp(`\`run\`, process ${process.pid}, started \\d{4}-\\d\\d-\\d\\dT`)
+  let asked = 0
+  await run({
+    ...w,
+    a: [1],
+    b: [2],
+    recipe: recipe(PASS),
+    during: (cell) => {
+      if (cell !== 'neither') return
+      asked++
+      for (const job of [() => pin(w), () => now(w), () => show(w)]) assert.throws(job, first)
+      const other = cli(w.data, 'now', '--root', w.root)
+      assert.equal(other.status, 2)
+      assert.match(other.stderr, first)
+      // Another worktree is not in the way.
+      pin({ root: elsewhere.root, data: w.data })
+    },
+  })
+  assert.equal(asked, 1)
+  assert.equal(show({ root: w.root, data: w.data }).moved, false)
+})
+
+test('the lock is given back when a command ends, refused or not', async () => {
+  const w = two()
+  assert.deepEqual(locks(w.data), [])
+  await assert.rejects(run({ ...w, a: [1], b: [9], recipe: recipe(PASS) }), /no unit 9/)
+  assert.throws(() => show(w), /no run yet/)
+  let n = 0
+  assert.throws(() => now({ ...w, between: () => write(w.root, 'a.txt', `${++n}\n`) }), /still changing/)
+  assert.deepEqual(locks(w.data), [])
+})
+
+test('a lock whose process is gone is taken over, and that is said', () => {
+  const w = two()
+  // A process killed while it held the lock.
+  const killed = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `const { pin } = await import(${JSON.stringify(new URL('../src/compare.ts', import.meta.url).href)})\npin({ ...${JSON.stringify(w)}, between: () => process.kill(process.pid, 'SIGKILL') })`],
+    { windowsHide: true },
+  )
+  assert.notEqual(killed.status, 0)
+  assert.equal(locks(w.data).length, 1)
+  const next = cli(w.data, 'now', '--root', w.root)
+  assert.equal(next.status, 0, next.stderr)
+  assert.match(next.stderr, new RegExp(`took over the lock of \`pin\`, process ${killed.pid}, started \\S+: that process is gone`))
+  assert.deepEqual(locks(w.data), [])
+  assert.equal(cli(w.data, 'now', '--root', w.root).stderr, '')
+})
+
+test('a lock that does not say who holds it is refused by name, not taken', () => {
+  const w = two()
+  const lock = path.join(storeDir(w.data), 'lock')
+  fs.mkdirSync(lock)
+  fs.writeFileSync(path.join(lock, 'holder.json'), 'half')
+  assert.throws(() => now(w), (e: Error) => e.message.includes(lock))
+  assert.equal(fs.existsSync(lock), true)
+})
