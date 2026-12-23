@@ -14,6 +14,7 @@ import path from 'node:path'
 import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { chain, pin } from '../../compare/src/compare.ts'
 import { git, lines, picture, storeDir, tmp, world, write } from '../../compare/test/helpers.ts'
 import { fileId, inWorker, makeLooker, measure, reason, slower, uncertainty, watch } from './compare-watch.mjs'
 
@@ -1265,4 +1266,115 @@ test('directory-only moves and removals trigger a final capture without inventin
   assert.equal(summary.observed.events.transient, 0)
   assert.equal(summary.observed.uncertainty.reasons.directory, 3)
   assert.equal(summary.observed.uncertainty.pending, 0)
+})
+
+test('compare opens the store a watch made: chain lists the same captures, with the units the probe counted', SLOW, async () => {
+  const { root } = world({ 'a.txt': lines('1', '2', '3', '4', '5', '6', '7'), 'gone.txt': 'g\n' })
+  const out = newOut()
+  const { printed, done } = probe(root, out, QUICK)
+  await until('the pin', () => printed.stdout.includes('pinned'))
+  write(root, 'a.txt', lines('1', 'two', '3', '4', '5', 'six', '7'))
+  await until('a changed capture', () => looks(out).some((l) => l.changed))
+  fs.rmSync(path.join(root, 'gone.txt'))
+  write(root, 'new.txt', 'n\n')
+  write(root, 'node_modules/x.js', 'left out\n')
+  await until('both later changes', () => looks(out).some((l) => l.sincePin?.units >= 4))
+  stopIt(out)
+  const ran = await done
+  assert.equal(ran.code, 0, ran.stderr)
+
+  const rows = looks(out)
+  const data = path.join(out, 'data')
+  // What `npm run compare -- chain` starts.
+  const command = (...args) => node([path.join(import.meta.dirname, '..', '..', 'compare', 'src', 'main.ts'), ...args, '--root', root], { CENTIMANUS_DATA: data }).done
+  const told = await command('chain')
+  assert.equal(told.code, 0, told.stderr)
+  assert.equal(told.stdout.split('\n').filter((l) => /^ *\d+ {2}\d{4}-/.test(l)).length, rows.length)
+  assert.match(told.stdout, new RegExp(`\`run\` takes the chain up to capture ${rows.length - 1}\n`))
+
+  const salt = Buffer.from(fs.readFileSync(path.join(data, 'salt'), 'utf8'), 'hex')
+  const { steps } = chain({ root, data })
+  assert.deepEqual(steps.map((s) => [s.commit, s.tree]), rows.map((r) => [r.commit, r.tree]))
+  assert.deepEqual(steps.map((s) => [s.came.units, s.came.files.map((f) => fileId(salt, f)).sort()]), rows.map((r) => [r.units, r.files]))
+  assert.equal(steps.reduce((n, s) => n + s.came.units, 0), 4)
+
+  // `now` goes on from the same start and leaves out what the watch left out.
+  const further = await command('now')
+  assert.equal(further.code, 0, further.stderr)
+  assert.match(further.stdout, /a\.txt:2/)
+  assert.doesNotMatch(further.stdout, /node_modules/)
+})
+
+test('a watch\'s store is not pinned by hand: nothing moves, nothing left out gets in, and compare and the probe see no change', SLOW, async () => {
+  const { root, data } = world({ 'a.txt': 'a\n' })
+  write(root, 'dist/artifact.txt', 'built, and left out by the watch\n')
+  const salt = Buffer.from('salt')
+  const look = () => makeLooker({ root, data, salt, exclude: ['dist'] }).look()
+  const command = (...args) => node([path.join(import.meta.dirname, '..', '..', 'compare', 'src', 'main.ts'), ...args, '--root', root], { CENTIMANUS_DATA: data }).done
+  const objects = () => git(path.join(storeDir(data), 'store.git'), 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)').split('\n')
+  const head = () => fs.readFileSync(path.join(storeDir(data), 'store.git', 'refs', 'captures', 'head'), 'utf8')
+
+  const first = look()
+  assert.equal(first.capture, 'landed', first.failed)
+  const before = head()
+  const pinned = await command('pin')
+  assert.equal(pinned.code, 2, pinned.stdout)
+  assert.match(pinned.stderr, /a watch keeps the start in this store/)
+  assert.equal(head(), before)
+  assert.ok(objects().includes(git(root, 'hash-object', 'a.txt').trim()))
+  assert.ok(!objects().includes(git(root, 'hash-object', 'dist/artifact.txt').trim()))
+
+  const second = look()
+  assert.deepEqual([second.capture, second.changed, second.sincePin], ['landed', false, { files: 0, units: 0 }])
+  const told = await command('chain')
+  assert.equal(told.code, 0, told.stderr)
+  assert.match(told.stdout, /  the start\n/)
+  assert.doesNotMatch(told.stdout, /unit/)
+  const further = await command('now')
+  assert.equal(further.code, 0, further.stderr)
+  assert.match(further.stdout, /nothing has changed since the start/)
+})
+
+test('a store that has a start of its own takes no capture from a watch, and the reason is told', SLOW, () => {
+  const { root, data } = world()
+  pin({ root, data })
+  const before = chain({ root, data }).steps.map((s) => s.commit)
+  const seen = makeLooker({ root, data, salt: Buffer.from('salt') }).look()
+  assert.deepEqual([seen.capture, seen.failed, seen.scans], ['failed', "the store has a start that is not a watch's", []])
+  assert.deepEqual(chain({ root, data }).steps.map((s) => s.commit), before)
+})
+
+test('compare\'s state is kept when the analysis fails and when the capture thread dies, and a head git cannot read is no capture', SLOW, async () => {
+  const { root, data } = world()
+  const salt = Buffer.from('salt')
+  const listed = () => chain({ root, data }).steps.map((s) => s.commit)
+  const first = makeLooker({ root, data, salt }).look()
+  write(root, 'a.txt', 'two\n')
+  const partial = makeLooker({ root, data, salt, analyze: () => { throw new Error('no analysis') } }).look()
+  assert.deepEqual([partial.capture, partial.analysis], ['landed', 'failed'])
+  assert.equal(JSON.parse(fs.readFileSync(path.join(storeDir(data), 'state.json'), 'utf8')).finish.commit, partial.commit)
+  assert.deepEqual(listed(), [first.commit, partial.commit])
+
+  // The thread ends after the ref moved and before it kept anything.
+  const state = path.join(storeDir(data), 'state.json')
+  fs.rmSync(state)
+  const create = (ask) => {
+    const worker = new EventEmitter()
+    const looker = makeLooker({ ...ask, progress: (value) => value.after === undefined && worker.emit('message', { progress: structuredClone(value) }) })
+    worker.postMessage = () => {
+      looker.look()
+      fs.rmSync(state)
+      worker.emit('exit', 1)
+    }
+    return worker
+  }
+  write(root, 'a.txt', 'three\n')
+  const lost = await inWorker({ root, data, salt }, () => {}, create).look()
+  assert.deepEqual([lost.capture, lost.workerLost], ['landed', true])
+  assert.deepEqual(listed(), [first.commit, partial.commit, lost.commit])
+  assert.equal(chain({ root, data }).finish, 2)
+
+  fs.writeFileSync(path.join(storeDir(data), 'store.git', 'refs', 'captures', 'head'), 'no commit\n')
+  const unread = makeLooker({ root, data, salt }).look()
+  assert.deepEqual([unread.capture, unread.failed, unread.scans, unread.before], ['failed', 'git for-each-ref failed', [], undefined])
 })

@@ -4,7 +4,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { capture, HEAD, nulList, scan, textOf } from './capture.ts'
+import { capture, HEAD, headOf, nulList, scan, textOf } from './capture.ts'
 import type { Between, Left, Machine } from './capture.ts'
 import { runCell } from './cell.ts'
 import type { Outcome, Ran } from './cell.ts'
@@ -12,7 +12,7 @@ import { captures, chainOf, edgesOf } from './chain.ts'
 import type { Captured, Listed } from './chain.ts'
 import { choose } from './choice.ts'
 import type { Ask, Pick, Side } from './choice.ts'
-import { git, openStore, Refused } from './git.ts'
+import { git, gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
@@ -102,14 +102,50 @@ function desk(w: Where, command: string): Desk {
   }
 }
 
-const stateFile = (d: Desk): string => path.join(d.dir, 'state.json')
+const stateFile = (store: Store): string => path.join(store.dir, 'state.json')
+const watchFile = (store: Store): string => path.join(store.dir, 'watch.json')
 
-function readState(d: Desk): State {
+// A store a watch uses is the watch's, and this says so, with the patterns every capture in it leaves
+// out. A capture that leaves out other things shows files as added or deleted that nobody touched.
+type Watch = { exclude: string[]; at: string }
+
+function watchOf(store: Store): Watch | null {
   try {
-    return JSON.parse(fs.readFileSync(stateFile(d), 'utf8')) as State
+    return JSON.parse(fs.readFileSync(watchFile(store), 'utf8')) as Watch
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Refused(`no start for ${d.root}: pin first`)
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw e
+  }
+}
+
+// The same patterns, in whatever order.
+const samePatterns = (a: string[], b: string[]): boolean => JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort())
+const patternList = (patterns: string[]): string => JSON.stringify([...new Set(patterns)])
+
+/**
+ * Says a store is a watch's, and what that watch leaves out. A program that takes captures of its own
+ * calls it under the worktree's lock before its first capture in a store; calling it again does
+ * nothing. A store that already has a start, or a watch with other patterns, is refused.
+ */
+export function keepWatch(store: Store, exclude: string[]): void {
+  const held = watchOf(store)
+  if (held) {
+    if (samePatterns(held.exclude, exclude)) return
+    throw new Refused(`the watch that keeps this store leaves out ${patternList(held.exclude)}, and this one leaves out ${patternList(exclude)}: give it a new output folder`)
+  }
+  if (fs.existsSync(stateFile(store)) || headOf(store).commit !== null) throw new Refused("this store has a start that is not a watch's, and a watch needs a data folder of its own")
+  writeJson(watchFile(store), { exclude, at: new Date().toISOString() } satisfies Watch)
+}
+
+function readState(d: { root: string; store: Store }): State {
+  try {
+    return JSON.parse(fs.readFileSync(stateFile(d.store), 'utf8')) as State
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    // `pin` is refused in a watch's store, so it is not what to ask for there.
+    if (!watchOf(d.store)) throw new Refused(`no start for ${d.root}: pin first`)
+    if (headOf(d.store).commit === null) throw new Refused(`the watch of ${d.root} has taken no capture yet`)
+    throw new Refused(`the watch of ${d.root} has not written its start yet: it does with its next capture that lands`)
   }
 }
 
@@ -120,10 +156,15 @@ export type Pinned = { start: Point; left: Left[] }
 export function pin(w: Where & { recipe?: string }): Pinned {
   const d = desk(w, 'pin')
   try {
+    // Before anything is read: a capture that leaves out other things would break the watch's chain.
+    const watch = watchOf(d.store)
+    if (watch) {
+      throw new Refused(`a watch keeps the start in this store and leaves out ${patternList(watch.exclude)}. \`now\`, \`chain\` and \`run\` work on it. To pin by hand, set CENTIMANUS_DATA to another folder`)
+    }
     const exclude = w.recipe === undefined ? [] : readRecipe(path.resolve(d.root, w.recipe)).exclude
     const taken = capture(d.store, d.root, exclude, w.between, w.machine)
     const start = point(taken)
-    writeJson(stateFile(d), { root: d.root, pin: { ...start, exclude }, finish: null, last: lastRun(d) } satisfies State)
+    writeJson(stateFile(d.store), { root: d.root, pin: { ...start, exclude }, finish: null, last: lastRun(d) } satisfies State)
     return { start, left: taken.left }
   } finally {
     d.release()
@@ -138,6 +179,34 @@ function lastRun(d: Desk): string | null {
   }
 }
 
+const committed = (store: Store, ...which: string[]): Point => {
+  const [commit, tree, at] = gitLine(store, ['log', '--format=%H %T %cI', ...which, '--']).split(' ') as [string, string, string]
+  return { commit, tree, at: new Date(at).toISOString() }
+}
+
+/**
+ * The state `pin` and `now` write, for captures another program took into this store with
+ * `capture`, under the worktree's lock: the watch probe. `latest` is the newest of them. The start is
+ * the chain's first capture, and one already kept stays; the finish is `latest` once it is a later one.
+ * The patterns are those `keepWatch` wrote, and `exclude` has to be them.
+ */
+export function keepState(store: Store, root: string, exclude: string[], latest: string): void {
+  const watch = watchOf(store)
+  if (!watch) throw new Refused('no watch keeps this store: `keepWatch` comes before its first capture')
+  if (!samePatterns(watch.exclude, exclude)) throw new Refused(`the watch that keeps this store leaves out ${patternList(watch.exclude)}, and these captures were said to leave out ${patternList(exclude)}`)
+  let held: State | null = null
+  try {
+    held = readState({ root, store })
+  } catch (e) {
+    // None yet. A file that is there and cannot be read is not written over.
+    if (!(e instanceof Refused)) throw e
+  }
+  if (held && !samePatterns(held.pin.exclude, watch.exclude)) throw new Refused('the start kept in this store leaves out other patterns than its watch does, so it is not written over')
+  const start = held?.pin ?? { ...committed(store, '--max-parents=0', latest), exclude: watch.exclude }
+  const finish = latest === start.commit ? null : committed(store, '-1', latest)
+  writeJson(stateFile(store), { root, pin: start, finish, last: held?.last ?? null } satisfies State)
+}
+
 export type Now<U = Listed> = { start: Point; finish: Point; captures: Captured[]; units: U[]; left: Left[] }
 
 function finishWith<U>(w: Where, list: (d: Desk, start: Point, finish: Point) => { captures: Captured[]; units: U[] }): Now<U> {
@@ -147,7 +216,7 @@ function finishWith<U>(w: Where, list: (d: Desk, start: Point, finish: Point) =>
     const taken = capture(d.store, d.root, state.pin.exclude, w.between, w.machine)
     const finish = point(taken)
     const { captures, units } = list(d, state.pin, finish)
-    writeJson(stateFile(d), { ...state, finish } satisfies State)
+    writeJson(stateFile(d.store), { ...state, finish } satisfies State)
     return { start: state.pin, finish, captures, units, left: taken.left }
   } finally {
     d.release()
@@ -281,8 +350,13 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const finish = state.finish
   const recipeFile = path.resolve(d.root, ask.recipe)
   const recipe = readRecipe(recipeFile)
-  if (JSON.stringify([...recipe.exclude].sort()) !== JSON.stringify([...state.pin.exclude].sort())) {
-    throw new Refused('this recipe captures other files than the pin did: pin again with it (`pin --recipe`)')
+  if (!samePatterns(recipe.exclude, state.pin.exclude)) {
+    // A watch's store cannot be pinned again, so there the recipe is what has to change.
+    throw new Refused(
+      watchOf(d.store)
+        ? `this store is a watch's: the recipe's \`capture.exclude\` must hold exactly the watch's patterns, ${patternList(state.pin.exclude)}`
+        : 'this recipe captures other files than the pin did: pin again with it (`pin --recipe`)',
+    )
   }
   const own = realPath(recipeFile)
   const ownName = inside(d.root, own) ? path.relative(d.root, own).split(path.sep).join('/') : null
@@ -369,7 +443,7 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     ms,
   }
   writeJson(path.join(dir, 'run.json'), record)
-  writeJson(stateFile(d), { ...readState(d), last: id } satisfies State)
+  writeJson(stateFile(d.store), { ...readState(d), last: id } satisfies State)
   if (stopped !== null) throw new Error(`the run stopped ${stopped}. The ${cells.length} cells before it are kept in ${dir}`)
   return record
 }

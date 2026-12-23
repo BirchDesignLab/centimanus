@@ -6,9 +6,12 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { clash, MACHINE } from '../src/capture.ts'
-import { now, pin, run, show } from '../src/compare.ts'
-import { gitStarts } from '../src/git.ts'
+import { capture, clash, HEAD, MACHINE } from '../src/capture.ts'
+import type { Observer } from '../src/capture.ts'
+import { chain, keepState, keepWatch, now, pin, run, show } from '../src/compare.ts'
+import { git as gitOn, gitLine, gitStarts, openStore } from '../src/git.ts'
+import type { Store } from '../src/git.ts'
+import { worktreeKey } from '../src/where.ts'
 import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, refusing, storeDir, tmp, withGlobal, world, write } from './helpers.ts'
 import type { Refusals } from './helpers.ts'
 
@@ -617,4 +620,256 @@ test('a folder another program holds shut is left out and named (Windows: a real
   } finally {
     fs.closeSync(held)
   }
+})
+
+/** A store of its own for a world, and an observer that writes down every call. */
+function watched(): { root: string; store: Store; told: unknown[][]; observer: Required<Observer> } {
+  const w = world()
+  const told: unknown[][] = []
+  const note = (name: string) => (given: object) => void told.push([name, given])
+  const observer = { onParent: note('parent'), onScanStart: note('scan'), onScanEnd: note('scanned'), onRefStart: note('ref'), onRefEnd: note('moved') }
+  return { root: w.root, store: openStore(tmp('compare-store')), told, observer }
+}
+
+const headIn = (store: Store): string => gitLine(store, ['for-each-ref', '--format=%(objectname)', HEAD])
+/** Another writer of the same store puts a head of its own there, with no lock. */
+function otherWriter(store: Store): string {
+  const tree = gitLine(store, ['mktree'], { input: '' })
+  const commit = gitLine(store, ['commit-tree', tree, '-m', 'another writer'])
+  gitOn(store, ['update-ref', HEAD, commit])
+  return commit
+}
+
+test('an observer is told the head, each look and the ref update, in order; a first capture has nulls and no ref to move from', () => {
+  const w = watched()
+  const between = (attempt: number): void => void w.told.push(['between', attempt])
+  const first = capture(w.store, w.root, [], between, undefined, w.observer)
+  const look = (retry: number, pass: number, tree: string): unknown[][] => [['scan', { retry, pass }], ['scanned', { retry, pass, tree, error: null }]]
+  const clean = (parent: string | null, taken: { tree: string; commit: string }): unknown[][] => {
+    const move = { retry: 0, parent, tree: taken.tree, candidate: taken.commit }
+    return [...look(0, 1, taken.tree), ['between', 1], ...look(0, 2, taken.tree), ['ref', move], ['moved', { ...move, error: null }]]
+  }
+  assert.deepEqual(w.told, [['parent', { commit: null, tree: null }], ...clean(null, first)])
+  assert.equal(headIn(w.store), first.commit)
+
+  w.told.length = 0
+  write(w.root, 'a.txt', 'two\n')
+  const second = capture(w.store, w.root, [], between, undefined, w.observer)
+  assert.deepEqual(w.told, [['parent', { commit: first.commit, tree: first.tree }], ...clean(first.commit, second)])
+  assert.equal(gitLine(w.store, ['log', '-1', '--format=%P', second.commit]), first.commit)
+})
+
+test('a retry is told with its own number and both its passes', () => {
+  const w = watched()
+  const between = (attempt: number): void => void (attempt === 1 && write(w.root, 'a.txt', 'saved between\n'))
+  const taken = capture(w.store, w.root, [], between, undefined, w.observer)
+  const passes = w.told.filter(([name]) => name === 'scanned').map(([, given]) => given as { retry: number; pass: number; tree: string })
+  assert.deepEqual(passes.map((p) => [p.retry, p.pass]), [[0, 1], [0, 2], [1, 1], [1, 2]])
+  assert.notEqual(passes[0]?.tree, passes[1]?.tree)
+  assert.deepEqual([passes[2]?.tree, passes[3]?.tree], [taken.tree, taken.tree])
+  assert.deepEqual(w.told.filter(([name]) => name === 'ref').map(([, given]) => (given as { retry: number }).retry), [1])
+})
+
+test('a look that throws is told with what it threw, which is then thrown on, and no ref update is begun', () => {
+  const w = watched()
+  const broke = new Error('git ls-files failed: error: Could not read 0123abc')
+  let listed = 0
+  const machine = { ...MACHINE, tracked: (store: Store, root: string): string[] => {
+    if (++listed === 2) throw broke
+    return MACHINE.tracked(store, root)
+  } }
+  assert.throws(() => capture(w.store, w.root, [], undefined, machine, w.observer), (e) => e === broke)
+  assert.deepEqual(w.told.map(([name]) => name), ['parent', 'scan', 'scanned', 'scan', 'scanned'])
+  assert.deepEqual(w.told.at(-1)?.[1], { retry: 0, pass: 2, tree: null, error: broke })
+  assert.equal(headIn(w.store), '')
+})
+
+test('a ref update that fails is told with its error, which is then thrown on', () => {
+  const w = watched()
+  const held = path.join(w.store.git, `${HEAD}.lock`)
+  const observer = { ...w.observer, onRefStart: () => write(path.dirname(held), path.basename(held), '') }
+  let thrown: unknown
+  assert.throws(() => capture(w.store, w.root, [], undefined, undefined, observer), (e) => {
+    thrown = e
+    return /^git update-ref failed/.test((e as Error).message)
+  })
+  const [name, given] = w.told.at(-1) as [string, { error: unknown; parent: null }]
+  assert.deepEqual([name, given.parent], ['moved', null])
+  assert.equal(given.error, thrown)
+  assert.equal(headIn(w.store), '')
+})
+
+// An end call that fails itself.
+const failing = (): never => {
+  throw new Error('the observer broke')
+}
+
+test('a look that throws stays the error when the call that tells of it throws too', () => {
+  const w = watched()
+  const broke = new Error('git ls-files failed: error: Could not read 0123abc')
+  const machine = { ...MACHINE, tracked: (): string[] => {
+    throw broke
+  } }
+  assert.throws(() => capture(w.store, w.root, [], undefined, machine, { onScanEnd: failing }), (e) => e === broke)
+  assert.equal(headIn(w.store), '')
+})
+
+test('a failed ref update stays the error when the call that tells of it throws too', () => {
+  const w = watched()
+  const held = path.join(w.store.git, `${HEAD}.lock`)
+  const observer = { onRefStart: () => write(path.dirname(held), path.basename(held), ''), onRefEnd: failing }
+  assert.throws(() => capture(w.store, w.root, [], undefined, undefined, observer), /^Error: git update-ref failed/)
+  assert.equal(headIn(w.store), '')
+})
+
+test('with no error on its way, an end call that throws ends the capture with its own', () => {
+  const w = watched()
+  assert.throws(() => capture(w.store, w.root, [], undefined, undefined, { onScanEnd: failing }), /the observer broke/)
+  assert.equal(headIn(w.store), '')
+  // After the ref update, which has happened by then.
+  assert.throws(() => capture(w.store, w.root, [], undefined, undefined, { onRefEnd: failing }), /the observer broke/)
+  assert.notEqual(headIn(w.store), '')
+})
+
+test('the ref moves only from the head that was read: one another writer put there since stays, and the capture fails', () => {
+  const w = watched()
+  const refused = (when: (other: () => void) => unknown, why: RegExp): void => {
+    let other = ''
+    assert.throws(() => when(() => void (other ||= otherWriter(w.store))), why)
+    assert.equal(headIn(w.store), other)
+    gitOn(w.store, ['update-ref', '-d', HEAD])
+  }
+  // Where there was no head, there must still be none.
+  refused((other) => capture(w.store, w.root, [], other), /git update-ref failed: .*reference already exists/)
+  // Where there was one, it must still be that one: before the looks were done, or just before the move.
+  for (const at of ['between the looks', 'before the move']) {
+    write(w.root, 'a.txt', `${at}\n`)
+    capture(w.store, w.root, [])
+    refused((other) => (at === 'between the looks' ? capture(w.store, w.root, [], other) : capture(w.store, w.root, [], undefined, undefined, { onRefStart: other })), /git update-ref failed: .*is at [0-9a-f]+ but expected [0-9a-f]+/)
+  }
+})
+
+test('a head git cannot read fails the capture before any look, and is left as it is', () => {
+  const w = watched()
+  const file = path.join(w.store.git, HEAD)
+  write(path.dirname(file), path.basename(file), 'no commit\n')
+  assert.throws(() => capture(w.store, w.root, [], undefined, undefined, w.observer), /^Error: git for-each-ref failed/)
+  assert.deepEqual(w.told, [])
+  assert.equal(fs.readFileSync(file, 'utf8'), 'no commit\n')
+})
+
+test('captures another program took are opened by the commands once their state is kept: the first is the start and stays, the newest the finish', () => {
+  const w = world()
+  const dir = path.join(w.data, 'compare', worktreeKey(w.root))
+  const store = openStore(dir)
+  const take = (): string => {
+    keepWatch(store, ['logs/'])
+    const { commit } = capture(store, w.root, ['logs/'])
+    keepState(store, w.root, ['logs/'], commit)
+    return commit
+  }
+  assert.throws(() => chain(w), /pin first/)
+  const first = take()
+  assert.deepEqual(chain(w).steps.map((s) => [s.commit, s.number]), [[first, 0]])
+  assert.equal(chain(w).finish, null, 'one capture is a start with no finish, as after `pin`')
+
+  write(w.root, 'a.txt', 'two\n')
+  write(w.root, 'logs/x.log', 'left out\n')
+  const second = take()
+  write(w.root, 'b.txt', 'new\n')
+  const third = take()
+  const listed = chain(w)
+  assert.deepEqual(listed.steps.map((s) => s.commit), [first, second, third])
+  assert.equal(listed.finish, 2)
+  assert.deepEqual(listed.steps.map((s) => s.came?.files), [[], ['a.txt'], ['b.txt']])
+  // `now` goes on from the same start, leaving out what was left out.
+  assert.deepEqual(now(w).units.map((u) => u.path), ['a.txt', 'b.txt'])
+  const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')) as { pin: { commit: string; exclude: string[] } }
+  assert.deepEqual([state.pin.commit, state.pin.exclude], [first, ['logs/']])
+})
+
+/** A world whose store a watch is about to use, with that store opened. */
+function watchedWorld(): { root: string; data: string; dir: string; store: Store } {
+  const w = world()
+  const dir = path.join(w.data, 'compare', worktreeKey(w.root))
+  return { ...w, dir, store: openStore(dir) }
+}
+
+const markerIn = (dir: string): string => read(dir, 'watch.json')
+
+test('a watch writes its patterns down in an empty store, and the same ones again change nothing, in any order', () => {
+  const w = watchedWorld()
+  keepWatch(w.store, ['logs/', 'dist'])
+  const written = markerIn(w.dir)
+  const marker = JSON.parse(written) as { exclude: string[]; at: string }
+  assert.deepEqual(marker.exclude, ['logs/', 'dist'])
+  assert.equal(new Date(marker.at).toISOString(), marker.at)
+  keepWatch(w.store, ['dist', 'logs/'])
+  assert.equal(markerIn(w.dir), written)
+})
+
+test('a watch with other patterns is refused, with both lists, and the marker stays', () => {
+  const w = watchedWorld()
+  keepWatch(w.store, ['dist'])
+  const written = markerIn(w.dir)
+  assert.throws(() => keepWatch(w.store, ['logs/']), (e: Error) => ['["dist"]', '["logs/"]', 'new output folder'].every((part) => e.message.includes(part)))
+  assert.equal(markerIn(w.dir), written)
+})
+
+test('a watch is refused a store that has a start of its own, or any capture, and marks neither', () => {
+  const pinned = watchedWorld()
+  pin(pinned)
+  const captured = watchedWorld()
+  capture(captured.store, captured.root, [])
+  for (const w of [pinned, captured]) {
+    assert.throws(() => keepWatch(w.store, []), /has a start that is not a watch's, and a watch needs a data folder of its own/)
+    assert.equal(fs.existsSync(path.join(w.dir, 'watch.json')), false)
+  }
+})
+
+test('pin is refused in a watch\'s store before it reads a file, and before any capture now does not ask for one', () => {
+  const w = watchedWorld()
+  keepWatch(w.store, ['dist'])
+  const looked = { ...MACHINE, tracked: (): string[] => assert.fail('a file was looked for') }
+  assert.throws(() => pin({ ...w, machine: looked }), /a watch keeps the start in this store and leaves out \["dist"\].*CENTIMANUS_DATA/)
+  assert.equal(headIn(w.store), '')
+  assert.equal(fs.existsSync(path.join(w.dir, 'state.json')), false)
+  assert.throws(() => now(w), /the watch of .* has taken no capture yet/)
+  capture(w.store, w.root, ['dist'])
+  assert.throws(() => now(w), /has not written its start yet/)
+})
+
+test('state is kept only where a watch is marked, for its patterns and a start that has them', () => {
+  const w = watchedWorld()
+  const state = path.join(w.dir, 'state.json')
+  const { commit } = capture(w.store, w.root, ['logs/'])
+  assert.throws(() => keepState(w.store, w.root, ['logs/'], commit), /no watch keeps this store/)
+  assert.equal(fs.existsSync(state), false)
+
+  const marked = watchedWorld()
+  const other = path.join(marked.dir, 'state.json')
+  keepWatch(marked.store, ['logs/'])
+  const taken = capture(marked.store, marked.root, ['logs/'])
+  assert.throws(() => keepState(marked.store, marked.root, [], taken.commit), /leaves out \["logs\/"\]/)
+  assert.equal(fs.existsSync(other), false)
+
+  keepState(marked.store, marked.root, ['logs/'], taken.commit)
+  const altered = read(marked.dir, 'state.json').replace('"logs/"', '"other/"')
+  write(marked.dir, 'state.json', altered)
+  assert.throws(() => keepState(marked.store, marked.root, ['logs/'], taken.commit), /is not written over/)
+  assert.equal(read(marked.dir, 'state.json'), altered)
+})
+
+test('run in a watch\'s store asks the recipe for the watch\'s patterns, and not for a new pin', async () => {
+  const w = watchedWorld()
+  for (const body of ['one\n', 'two\n']) {
+    write(w.root, 'a.txt', body)
+    keepWatch(w.store, ['logs/', 'dist'])
+    keepState(w.store, w.root, ['logs/', 'dist'], capture(w.store, w.root, ['logs/', 'dist']).commit)
+  }
+  await assert.rejects(run({ ...w, a: [1], b: [1], recipe: recipe(PASS, { capture: { exclude: ['logs/'] } }) }), (e: Error) => {
+    assert.match(e.message, /must hold exactly the watch's patterns, \["logs\/","dist"\]/)
+    assert.doesNotMatch(e.message, /pin again/)
+    return true
+  })
 })

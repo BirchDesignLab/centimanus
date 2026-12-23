@@ -17,12 +17,29 @@ export type Scan = { tree: string; left: Left[] }
 export type Capture = Scan & { commit: string }
 export type Between = (attempt: number) => void
 
+/** Which look a capture is at: `retry` counts from 0, `pass` is 1 or 2. */
+export type Pass = { retry: number; pass: number }
+/** The ref update of a capture: the head it moves from (null: there was none), the tree and the commit. */
+export type RefMove = { retry: number; parent: string | null; tree: string; candidate: string }
+/**
+ * What a caller may be told as a capture goes, each call at its moment and waited for. One that
+ * throws ends the capture; `onRefEnd` comes after the ref may have moved. An end call that is told of
+ * an error cannot hide it: what that call throws is passed over.
+ */
+export type Observer = {
+  onParent?: (head: { commit: string | null; tree: string | null }) => void
+  onScanStart?: (at: Pass) => void
+  onScanEnd?: (at: Pass & { tree: string | null; error: unknown }) => void
+  onRefStart?: (move: RefMove) => void
+  onRefEnd?: (move: RefMove & { error: unknown }) => void
+}
+
 // What a capture asks of the machine that the machine may refuse. A test gives its own, to make a
 // named path refuse to be listed, looked at or opened, whoever runs it and whatever the disk allows.
 export type Machine = { lstat: (file: string) => fs.Stats; said: typeof gitSaid; tracked: typeof trackedPaths }
 export const MACHINE: Machine = { lstat: (file) => fs.lstatSync(file), said: gitSaid, tracked: trackedPaths }
 
-const TRIES = 3
+export const TRIES = 3
 /** The newest capture. */
 export const HEAD = 'refs/captures/head'
 
@@ -252,21 +269,63 @@ export function scan(store: Store, root: string, exclude: string[], machine: Mac
   })
 }
 
-/** Two full looks that agree, kept as a commit whose parent is the capture before it. */
-export function capture(store: Store, root: string, exclude: string[], between?: Between, machine: Machine = MACHINE): Capture {
-  for (let attempt = 1; attempt <= TRIES; attempt++) {
-    const first = scan(store, root, exclude, machine)
-    between?.(attempt)
-    const second = scan(store, root, exclude, machine)
-    if (first.tree !== second.tree) continue
-    let parent: string[] = []
+// The newest capture, or two nulls where there is none. A ref git cannot read it passes over with a
+// warning and exit 0, which must not pass for none.
+export function headOf(store: Store): { commit: string | null; tree: string | null } {
+  const { out, err } = gitSaid(store, ['for-each-ref', '--format=%(objectname) %(tree)', HEAD])
+  const row = out.toString('utf8').trim()
+  const found = /^([0-9a-f]+) ([0-9a-f]+)$/.exec(row)
+  if (found) return { commit: found[1] as string, tree: found[2] as string }
+  const said = err.toString('utf8').trim()
+  if (row || said.includes(HEAD)) throw new Error(`git for-each-ref failed: ${said || `${HEAD} is no capture`}`)
+  return { commit: null, tree: null }
+}
+
+// The call that tells an observer of an error. That error is the one to throw, whatever the call does.
+function telling(call: () => void): void {
+  try {
+    call()
+  } catch {
+    // passed over
+  }
+}
+
+/**
+ * Two full looks that agree, kept as a commit whose parent is the capture before it. That head is
+ * read once, before the looks, and the ref moves only from it: a head someone else put there since
+ * stays, and this capture fails with git's words for it.
+ */
+export function capture(store: Store, root: string, exclude: string[], between?: Between, machine: Machine = MACHINE, observer: Observer = {}): Capture {
+  const head = headOf(store)
+  observer.onParent?.({ ...head })
+  const look = (retry: number, pass: number): Scan => {
+    observer.onScanStart?.({ retry, pass })
+    let seen: Scan
     try {
-      parent = ['-p', gitLine(store, ['rev-parse', '-q', '--verify', HEAD])]
-    } catch {
-      // the first capture
+      seen = scan(store, root, exclude, machine)
+    } catch (error) {
+      telling(() => observer.onScanEnd?.({ retry, pass, tree: null, error }))
+      throw error
     }
-    const commit = gitLine(store, ['commit-tree', second.tree, ...parent, '-m', 'capture'])
-    git(store, ['update-ref', HEAD, commit])
+    observer.onScanEnd?.({ retry, pass, tree: seen.tree, error: null })
+    return seen
+  }
+  for (let retry = 0; retry < TRIES; retry++) {
+    const first = look(retry, 1)
+    between?.(retry + 1)
+    const second = look(retry, 2)
+    if (first.tree !== second.tree) continue
+    const commit = gitLine(store, ['commit-tree', second.tree, ...(head.commit === null ? [] : ['-p', head.commit]), '-m', 'capture'])
+    const move: RefMove = { retry, parent: head.commit, tree: second.tree, candidate: commit }
+    observer.onRefStart?.({ ...move })
+    try {
+      // All zeros: there must still be no ref.
+      git(store, ['update-ref', HEAD, commit, head.commit ?? '0'.repeat(commit.length)])
+    } catch (error) {
+      telling(() => observer.onRefEnd?.({ ...move, error }))
+      throw error
+    }
+    observer.onRefEnd?.({ ...move, error: null })
     return { ...second, commit }
   }
   throw new Refused(`files still changing: ${TRIES} tries each saw a save between two looks, so nothing was kept`)
