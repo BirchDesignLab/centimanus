@@ -82,7 +82,7 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 - The repository's `.git/info/exclude` and your own global ignore file apply. A `core.excludesFile` set in the repository's own config does not.
 - No line of a file over 1 MB that came, went or moved is shown beside its unit. A changed file over 64 MB is one unit whole, "too large to split".
 - The data folder keeps every store and run, and the scratch folder of a command that was killed. They hold copies of the worktree's files, untracked ones included. Nothing removes them but you.
-- With a split index in the compared repository, listing what it tracks sets the time of one file in its git folder, `sharedindex.*`. No byte changes. A partial clone that lacks a folder's listing is refused, since looking would fetch it.
+- With a split index in the compared repository, listing what it tracks sets the time of one file in its git folder, `sharedindex.*`. No byte changes. A partial clone that lacks a folder's listing is never fetched into. Where git then cannot list what it tracks, the command is refused with git's words. Where git lists the rest, compare says nothing of it, and a tracked file in that folder is in the capture only if the ignore rules let it through.
 - On Windows the disk has no executable bit, so a capture there holds every file as not executable.
 
 Needs Node 24 and git. No dependencies.
