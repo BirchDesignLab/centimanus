@@ -31,6 +31,9 @@ const SETTINGS_MS = 60_000
 // The variables npm finds its cache and its settings by. What they come to is in what npm says it is
 // configured with, so a layer that names no other is any run's.
 const NPM_FOLDERS = ['APPDATA', 'HOME', 'LOCALAPPDATA']
+// The lines npm ends a failure with, about its own log. They say nothing of what went wrong, and they
+// name a folder of this machine, which a note would carry into run.json.
+const NPM_LOG = /A complete log of this run can be found in:|Log files were not written|You can rerun the command with `--loglevel=verbose`/
 
 const random = (): string => crypto.randomBytes(6).toString('hex')
 
@@ -158,7 +161,7 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
     const end = new Date().toISOString()
 
     let made: Package[] | null = null
-    let why = failure(ran)
+    let why = failure(ran, (recipe.install as string[])[0] === 'npm')
     if (why === null) {
       try {
         const tree = path.join(folder, 'tree')
@@ -231,9 +234,9 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
   }
 }
 
-function failure(ran: Exit): string | null {
+function failure(ran: Exit, npm: boolean): string | null {
   if (ran.timedOut) return 'the install timed out'
   if (ran.code === null) return `the install: ${ran.error}`
-  const error = lastLine(ran.stderr)
+  const error = lastLine(npm ? ran.stderr.split('\n').filter((line) => !NPM_LOG.test(line)).join('\n') : ran.stderr)
   return ran.code === 0 ? null : `the install exited ${ran.code}${error ? `: ${error}` : ''}`
 }

@@ -82,7 +82,10 @@ if (process.argv[2] === 'config') {
     process.exit(4)
   }
   process.stdout.write(fs.readFileSync(home + '/settings', 'utf8'))
-} else if (has('fails')) process.exit(3)
+} else if (has('fails')) {
+  process.stderr.write(fs.readFileSync(home + '/fails', 'utf8'))
+  process.exit(3)
+}
 else {
   // As npm: it works in the nearest folder at or above with a package.json or a node_modules, unless told.
   const path = require('node:path')
@@ -161,6 +164,25 @@ for (const [what, said] of [['fails', 'npm config list exited 4'], ['prints no J
     })
   })
 }
+
+test('the note of a failed npm install has npm\'s reason, and not the lines about its log, which name a folder of this machine', async () => {
+  await withNpm(async () => {
+    const p = project()
+    const { dir, env } = home()
+    write(dir, 'settings', '{}')
+    const file = recipe(PASS, { ...NPM_INSTALL, env: THREE })
+    // Each way npm ends a failure.
+    for (const end of [`A complete log of this run can be found in: ${dir}`, `Log files were not written due to an error writing to the directory: ${dir}\nnpm error You can rerun the command with \`--loglevel=verbose\` to see the logs in your terminal`]) {
+      write(dir, 'fails', `npm error code E404\nnpm error no such zq\nnpm error ${end}\n`)
+      const r = await compared(p, {}, { recipe: file, env })
+      assert.deepEqual(outcomes(r), four('does not install'))
+      for (const c of r.cells) assert.match(c.note ?? '', /^the install exited 3: npm error no such zq; its output: /)
+      assert.ok(!fs.readFileSync(path.join(r.dir, 'run.json'), 'utf8').includes(path.basename(dir)))
+      // The program's own words are kept whole.
+      assert.ok(fs.readFileSync(path.join(r.dir, 'install-1.err'), 'utf8').includes(end.split('\n')[0] as string))
+    }
+  })
+})
 
 test('a version with no package.json is not installed by npm, which would do it in a folder above: unless the command says where', async () => {
   await withNpm(async () => {
