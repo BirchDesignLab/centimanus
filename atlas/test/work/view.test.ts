@@ -9,6 +9,7 @@ import type { Known } from '../../../conductor/src/known.ts'
 import { parseProgram } from '../../../conductor/src/program.ts'
 import type { Program } from '../../../conductor/src/program.ts'
 import type { Run } from '../../../conductor/src/runs.ts'
+import path from 'node:path'
 import { keyOf, parseKey } from '../../src/ids.ts'
 import { statementOf } from '../../src/work/assignments.ts'
 import type { Statement } from '../../src/work/assignments.ts'
@@ -44,21 +45,24 @@ const merged = (number: number, head: string, over: Partial<PullRequest> = {}): 
 const run = (runId: string, over: Partial<Run> = {}): Run => ({ runId, ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(true), next: known(null), stopPoint: known(null), ...over })
 
 let id = 0
-const say = (who: string, body: string, o: { step?: string; ago?: number } = {}): Statement => statementOf({ id: ++id, at: NOW - (o.ago ?? HOUR), name: `site/${o.step ?? 'A'}`, how: 'add', body, meta: { who } })
-const held = (o: { step?: string; ago?: number; request?: string; by?: string; more?: string } = {}): Statement[] => {
+const say = (who: string, body: string, o: { step?: string; ago?: number; project?: string; name?: string } = {}): Statement => statementOf({ id: ++id, at: NOW - (o.ago ?? HOUR), project: o.project ?? 'example', name: o.name ?? `site/${o.step ?? 'A'}`, how: 'add', body, meta: { who } })
+const wasPut = (name: string, dropped: boolean): Statement => statementOf({ id: ++id, at: NOW, project: 'example', name, how: 'put', body: 'accept r-1', meta: { who: 'x' } }, dropped)
+const held = (o: { step?: string; ago?: number; request?: string; by?: string; more?: string; project?: string; name?: string } = {}): Statement[] => {
   const request = o.request ?? 'r-1'
   const by = o.by ?? 'lane two'
   return [say('lead', `offer ${request}; to: ${by}`, o), say(by, `accept ${request}${o.more ?? ''}`, o)]
 }
 
-type With = { prs?: PullRequest[] | string; cut?: boolean; complete?: string[]; runs?: Record<string, Known<Run[]>>; said?: Known<Statement[]> | Statement[]; program?: Program; split?: boolean; rulings?: Known<string[]> }
+type With = { prs?: PullRequest[] | string; cut?: boolean; complete?: string[]; runs?: Record<string, Known<Run[]>>; said?: Known<Statement[]> | Statement[]; program?: Program; problem?: string; rulings?: Known<string[]>; in?: Record<string, Known<Run[]>> }
+// A folder as the tests write it: C:/work/... whatever drive or slash path.resolve gives it.
+const plain = (folder: string): string => path.resolve(folder).replace(/\\/g, '/').toLowerCase()
 function look(w: With = {}): View {
   const byBranch = new Map<string, PullRequest[]>()
   if (Array.isArray(w.prs)) for (const p of w.prs) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p])
   return viewOf({
     project: 'example',
     program: w.program ?? program(),
-    split: w.split ?? false,
+    problem: w.problem ?? null,
     facts: {
       prs: typeof w.prs === 'string' ? notKnown(w.prs) : known({ byBranch, truncated: w.cut ?? false, complete: new Set(w.complete ?? []) }),
       rulings: w.rulings ?? known([]),
@@ -68,6 +72,8 @@ function look(w: With = {}): View {
     statements: Array.isArray(w.said) ? known(w.said) : (w.said ?? known([])),
     read: { records: NOW - 3, runs: NOW - 2, pulls: NOW - 1 },
     at: NOW,
+    runsIn: (folder) => Object.entries(w.in ?? {}).find(([f]) => plain(f) === plain(folder))?.[1] ?? known([]),
+    sameFolder: plain,
   })
 }
 const step = (v: View, name = 'A'): StepView => v.steps.find((s) => s.step === name) ?? assert.fail(name)
@@ -116,6 +122,10 @@ test('a source that is not known withholds, and names itself', () => {
 test('a list cut at its limit: the branch is not known until it is asked for by name', () => {
   const s = withheld(look({ cut: true }), /cut at its limit/)
   assert.match(s.revision.known ? '' : s.revision.why, /cut at its limit/)
+  // A closed one in the list says nothing of an open one cut away.
+  const closed = withheld(look({ cut: true, prs: [pr(900, 'site-a', { state: 'CLOSED' })] }), /cut at its limit/)
+  assert.equal(closed.evidence.pulls.known, false)
+  assert.ok(step(look({ cut: true, prs: [merged(900, 'site-a')] })).revision.known, 'a merge into the base settles it')
   const asked = look({ cut: true, complete: ['site-a', 'site-b'] })
   assert.equal(step(asked).dispatch.answer, 'clear')
   assert.equal(listingOf(asked).complete, false)
@@ -154,6 +164,7 @@ test('an old statement still withholds, and is marked old', () => {
   const recent = step(look({ said: held({ ago: OLD_AFTER_MS }) }))
   assert.equal(recent.freshness.statements[0]?.old, false)
   assert.doesNotMatch(why(recent), /\bold\b/)
+  withheld(look({ said: [say('lead', 'offer r-1; to: ann', { ago: OLD_AFTER_MS + 1 })] }), /offered to ann.*old and still counts/)
 })
 
 test('a head that moved: what was said of the older one accepts nothing now, and its sayer still holds the work', () => {
@@ -203,6 +214,7 @@ test('two steps at one revision do not mix', () => {
   assert.deepEqual(step(v, 'B').freshness.statements, [])
   const keys = listingOf(v).keys
   assert.equal(new Set(keys).size, 5)
+  assert.equal(keys[0], 'p/example')
 })
 
 test('live in the engine and held by somebody else: both are said', () => {
@@ -214,22 +226,27 @@ test('live in the engine and held by somebody else: both are said', () => {
 test('a run is seen live, seen ended, or not known; what it reported is told as its own report', () => {
   const seen = (r: Partial<Run>): StepView => step(look({ runs: { A: known([run('en_1', r)]) } }))
   const ended = seen({ ended: known(true), how: known('returned'), what: known('complete'), ownerAlive: known(false) })
+  assert.equal(seen({ ownerAlive: notKnown('no pid is kept') }).process.seen, 'not known')
+  assert.equal(seen({ ended: known(true), how: notKnown('no way') }).process.seen, 'not known')
   assert.equal(ended.process.seen, 'ended')
-  assert.deepEqual(ended.evidence.runs, known([{ run: 'en_1', is: 'ended', how: 'returned', cameTo: 'complete' }]))
+  assert.deepEqual(ended.evidence.runs, known([{ run: 'en_1', folder: 'C:/work/example-site-a', is: 'ended', how: 'returned', cameTo: 'complete' }]))
   assert.match(workText(look({ runs: { A: known([run('en_1', { ended: known(true), how: known('returned'), what: known('complete'), ownerAlive: known(false) })]) } })), /reported complete/)
   assert.match(seen({ ownerAlive: known(false) }).process.text, /en_1, died/)
   assert.equal(seen({ ended: notKnown('its folder is gone') }).process.seen, 'not known')
   assert.equal(seen({ ended: known(true), how: known('precondition') }).process.seen, 'none')
 })
 
-test('an open pull request from its branch into another base is work: withheld', () => {
-  const s = withheld(look({ prs: [pr(6, 'site-a', { baseRefName: 'next' })] }), /^pull requests: pull request #6 is open from its branch into next, not main/)
+test('a pull request from its branch that the conductor does not count is work: withheld, unless it is closed', () => {
+  const s = withheld(look({ prs: [pr(6, 'site-a', { baseRefName: 'next' })] }), /^pull requests: pull request #6 is open from its branch into next, not main.*give the step another branch/)
   assert.equal(s.eligibility.kind, 'ready')
+  withheld(look({ prs: [merged(6, 'site-a', { baseRefName: 'next' })] }), /^pull requests: pull request #6 is merged from its branch into next, not main/)
+  withheld(look({ prs: [merged(6, 'site-a', { mergedAt: null })] }), /^pull requests: pull request #6 is merged from its branch into main with no time of its merge/)
+  for (const baseRefName of ['main', 'next']) assert.equal(step(look({ prs: [pr(6, 'site-a', { state: 'CLOSED', baseRefName })] })).dispatch.answer, 'clear')
 })
 
 test('no room: a ready step is withheld when as many run as the program runs at once', () => {
   const p = program({ atOnce: 1, steps: [{ id: 'A', kind: 'session', branch: 'site-a' }, { id: 'B', kind: 'session', branch: 'site-b' }, { id: 'D', kind: 'session', branch: 'site-d' }] })
-  withheld(look({ program: p, runs: { A: known([run('en_1')]) } }), /the program runs 1 at once/, 'B')
+  withheld(look({ program: p, runs: { A: known([run('en_1')]) } }), /the program runs 1 at once, and A run, may be running or are held/, 'B')
   const v = look({ program: p })
   assert.equal(v.steps.filter((s) => s.dispatch.answer === 'clear').length, 3)
   assert.match(workText(v), /3 of 3 clear to start, each by itself: the program has room for 1 now/)
@@ -239,13 +256,83 @@ test('the developer\'s own step is never dispatched', () => {
   withheld(look(), /the developer's own/, 'C')
 })
 
-test('a program kept in two versions, or an open assignment to a step it does not have, withholds every step', () => {
-  withheld(look({ split: true }), /^program: .*more than one current version/)
-  const v = look({ said: held({ step: 'a' }) })
-  withheld(v, /names step "a", which the program does not have/)
-  assert.equal(v.problems.length, 1)
-  assert.equal(step(look({ said: [...held({ step: 'a' }), say('lane two', 'release r-1', { step: 'a' })] })).dispatch.answer, 'clear')
-  assert.equal(step(look({ said: held({ step: 'more/A' }) })).dispatch.answer, 'clear', 'that is program site/more\'s')
+test('a ready step somebody holds takes one of the places; an offer does not', () => {
+  const p = program({ atOnce: 1, steps: [{ id: 'A', kind: 'session', branch: 'site-a' }, { id: 'B', kind: 'session', branch: 'site-b' }] })
+  const v = look({ program: p, said: held() })
+  withheld(v, /^conductor: the program runs 1 at once, and A run, may be running or are held: one of them is to end first$/, 'B')
+  assert.equal(v.room, 0)
+  assert.match(workText(v), /withheld +conductor: the program runs 1 at once/)
+  assert.doesNotMatch(why(step(v)), /at once/, 'the one that is held is not in its own way')
+  const yours = program({ atOnce: 1, steps: [{ id: 'B', kind: 'session', branch: 'site-b' }, { id: 'C', kind: 'you' }] })
+  assert.equal(step(look({ program: yours, said: held({ step: 'C' }) }), 'B').dispatch.answer, 'clear', 'nor does a step of the developer\'s own')
+  assert.equal(step(look({ program: p, said: [say('lead', 'offer r-1; to: ann')] }), 'B').dispatch.answer, 'clear')
+  assert.equal(step(look({ program: p, said: [...held(), say('lane two', 'release r-1')] }), 'B').dispatch.answer, 'clear')
+})
+
+test('a program that is not settled, or an open assignment under a name that is no step, withholds every step', () => {
+  const odd = look({ problem: 'two versions' })
+  withheld(odd, /^program: two versions$/)
+  assert.equal(listingOf(odd).complete, false)
+  for (const name of ['site/a', 'Site/A', 'site', 'site/A/', 'site /A', 'site/more/A']) {
+    const v = look({ said: held({ name }), prs: [merged(4, 'site-a')] })
+    withheld(v, /is filed as ".*", which is no step of a program kept there.*release it, void it/, 'B')
+    assert.equal(v.problems.length, 1, name)
+    assert.equal(step(look({ said: [...held({ name }), say('lane two', 'release r-1', { name })] })).dispatch.answer, 'clear', name)
+  }
+  withheld(look({ said: [say('lead', 'offer r-1; to: ann', { step: 'a' })] }), /is filed as "site\/a"/)
+  withheld(look({ said: [say('lead', 'mine', { step: 'a' })] }), /is filed as "site\/a"/)
+  withheld(look({ said: [wasPut('site/a', false)] }), /drop it if it was put/)
+  assert.equal(step(look({ said: [wasPut('site/a', true)] })).dispatch.answer, 'clear')
+  withheld(look({ said: [wasPut('site/A', true)] }), /give the step another id/)
+})
+
+test('an assignment filed under another project counts, and says where it is', () => {
+  const s = withheld(look({ said: held({ project: 'other' }) }), /^assignments: lane two says they hold it \(request r-1\); filed under project other, so what ends it is written with --project other$/)
+  assert.ok(s.ownership.known && s.ownership.value.holders.length === 1)
+  withheld(look({ said: held({ project: 'other', step: 'a' }) }), /is filed as "site\/a".*filed under project other/)
+  assert.doesNotMatch(why(step(look({ said: held() }))), /filed under/)
+})
+
+test('a branch a request names is looked at, released or not: open or merged withholds, closed is evidence', () => {
+  const said = [...held({ more: '; branch: ann-a' }), say('lane two', 'release r-1')]
+  const s = withheld(look({ said, prs: [pr(9, 'ann-a')] }), /^pull requests: pull request #9 is open from branch ann-a, which request r-1 named \(record \d+\)\. .*a void of what named it ends this$/)
+  assert.ok(s.evidence.pulls.known && s.evidence.pulls.value[0]?.branch === 'ann-a')
+  withheld(look({ said, prs: [merged(9, 'ann-a')] }), /#9 is merged from branch ann-a/)
+  const closed = look({ said: [...said, ...held({ request: 'r-2', more: '; branch: ann-a' }), say('lane two', 'release r-2')], prs: [pr(9, 'ann-a', { state: 'CLOSED' })] })
+  const seen = step(closed).evidence.pulls
+  assert.ok(seen.known && seen.value.length === 1, 'named twice, it is looked at once')
+  assert.equal(step(closed).dispatch.answer, 'clear')
+  assert.match(workText(closed), /#9 closed into main from branch ann-a/)
+  assert.ok(listingOf(closed).keys.includes(`p/example/c/site%2FA@${REV}`))
+  withheld(look({ said, cut: true, complete: ['site-a', 'site-b'] }), /what is on branch ann-a is not known .*cut at its limit/)
+  assert.equal(step(look({ said, cut: true, complete: ['site-a', 'site-b', 'ann-a'] })).dispatch.answer, 'clear')
+  // Taken back, it is not looked at.
+  const wrong = say('lead', 'offer r-1; to: ann; branch: ann-a')
+  assert.equal(step(look({ said: [wrong, say('lead', `void ${wrong.record}`)], prs: [pr(9, 'ann-a')] })).dispatch.answer, 'clear')
+})
+
+test('a run in a worktree a request names: live, died or not known withholds, ended is evidence', () => {
+  const said = [...held({ more: '; worktree: ../ann' }), say('lane two', 'release r-1')]
+  const at = (over: Partial<Run>): View => look({ said, in: { 'C:/work/ann': known([run('en_7', over)]) } })
+  const live = withheld(at({}), /^engine runs: engine run en_7 is live in worktree \.\.\/ann, which request r-1 named/)
+  assert.deepEqual([live.process.seen, live.process.runs, live.process.lookedIn.length], ['live', ['en_7'], 2])
+  withheld(at({ ownerAlive: known(false) }), /en_7 died in worktree/)
+  withheld(at({ ended: notKnown('its folder is gone') }), /en_7 is not known to have ended \(its folder is gone\)/)
+  withheld(look({ said, in: { 'C:/work/ann': notKnown('no data') } }), /what ran in worktree \.\.\/ann is not known \(no data\)/)
+  const ended = step(at({ ended: known(true), how: known('returned'), ownerAlive: known(false) }))
+  assert.equal(ended.dispatch.answer, 'clear')
+  assert.ok(ended.evidence.runs.known && ended.evidence.runs.value.length === 1)
+  assert.equal(ended.process.seen, 'ended')
+})
+
+test('a step whose branch or folder an open assignment on another step names is withheld too', () => {
+  const p = program({ steps: [{ id: 'A', kind: 'session', branch: 'site-a' }, { id: 'B', kind: 'session', branch: 'site-b' }] })
+  for (const more of ['; branch: site-a', '; worktree: ../example-site-a']) {
+    const said = held({ step: 'B', more })
+    withheld(look({ program: p, said }), /^assignments: its (branch|folder) .*site-a is named by request r-1 on step B, which is open: release it, or void it/)
+    assert.equal(step(look({ program: p, said: [...said, say('lane two', 'release r-1', { step: 'B' })] })).dispatch.answer, 'clear')
+    assert.equal(step(look({ program: p, said, prs: [merged(4, 'site-b')] })).dispatch.answer, 'clear', 'what is left on a done step blocks nothing')
+  }
 })
 
 test('the listing: the project, every change, and a change at its head where the head is known', () => {
@@ -254,6 +341,28 @@ test('the listing: the project, every change, and a change at its head where the
   const l = listingOf(v)
   assert.deepEqual(l, { at: NOW, complete: true, keys: ['p/example', change('A'), change('A', REV), change('B'), change('C')], heads: { [change('A')]: REV } })
   for (const k of l.keys) assert.ok(parseKey(k))
+})
+
+test('the listing has every head shown, and is not complete when one was read without', () => {
+  const two = look({ prs: [pr(9, 'site-a', { state: 'CLOSED' }), pr(8, 'site-a', { state: 'CLOSED', headRefOid: NEXT })] })
+  assert.deepEqual(listingOf(two).keys.slice(0, 4), ['p/example', 'p/example/c/site%2FA', `p/example/c/site%2FA@${REV}`, `p/example/c/site%2FA@${NEXT}`])
+  assert.equal(listingOf(two).complete, true)
+  assert.equal(listingOf(look({ prs: [pr(9, 'site-a'), pr(8, 'site-a', { headRefOid: NEXT, baseRefName: 'next' })] })).complete, true, 'two heads are both known')
+  for (const headRefOid of ['', 'abc123']) assert.equal(listingOf(look({ prs: [pr(9, 'site-a', { state: 'CLOSED' }), pr(8, 'site-a', { state: 'CLOSED', headRefOid })] })).complete, false)
+})
+
+test('a step done by a merge stands at what was merged, whatever came after', () => {
+  const s = step(look({ prs: [pr(9, 'site-a'), merged(8, 'site-a', { headRefOid: NEXT })] }))
+  assert.equal(s.eligibility.kind, 'done')
+  assert.ok(s.revision.known && s.revision.value.id === NEXT && s.revision.value.pull === 8)
+})
+
+test('the text says what does not add up, on a done step too, and says nobody only when nobody spoke', () => {
+  const said = [say('ann', 'mine now')]
+  const open = workText(look({ said }))
+  assert.match(open, /^ +owner +nobody can be named: what was said does not add up$/m)
+  assert.match(workText(look()), /^ +owner +nobody says they hold it$/m)
+  assert.match(workText(look({ said, prs: [merged(4, 'site-a')] })), /a statement by ann cannot be read: .*\(record \d+\)/)
 })
 
 test('the view is plain data and changes nothing it is given', () => {

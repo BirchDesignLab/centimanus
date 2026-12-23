@@ -31,6 +31,8 @@ function ownerText(s: StepView): string[] {
   ]
   if (out.length === 0) out.push(o.trouble.length === 0 ? 'nobody says they hold it' : 'nobody can be named: what was said does not add up')
   else if (s.eligibility.kind === 'done') out.push('the step is done and this was never released; it blocks nothing')
+  // Elsewhere these are among the reasons.
+  if (s.eligibility.kind === 'done') out.push(...o.trouble.map((t) => `${t.text} (${records(t.records)})`))
   if (o.released.length > 0) out.push(`given back: request ${o.released.join(', ')}`)
   if (o.voided.length > 0) out.push(`void: ${records(o.voided)}`)
   return [...out, ...o.notes]
@@ -41,7 +43,7 @@ function evidenceText(s: StepView): string[] {
   const out: string[] = []
   if (!pulls.known) out.push(`not known: ${pulls.why}`)
   else if (pulls.value.length === 0) out.push('no pull request')
-  else for (const p of pulls.value) out.push(`pull request #${p.number} ${p.state.toLowerCase()} into ${p.base}: ${p.url}`)
+  else for (const p of pulls.value) out.push(`pull request #${p.number} ${p.state.toLowerCase()} into ${p.base}${p.branch === s.branch ? '' : ` from branch ${p.branch}`}: ${p.url}`)
   if (!runs.known) out.push(`engine runs not known: ${runs.why}`)
   else if (runs.value.length === 0) out.push(`${out.pop() ?? ''}; no engine run`)
   else for (const r of runs.value) out.push(`engine run ${r.run} ${r.is}${r.how === null ? '' : ` (${r.how})`}${r.cameTo === null ? '' : `, reported ${r.cameTo}`}${r.why === undefined ? '' : `: ${r.why}`}`)

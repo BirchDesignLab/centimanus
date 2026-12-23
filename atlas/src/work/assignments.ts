@@ -1,24 +1,23 @@
 // Who said they have a step: the statements of kind `assignment`, and what a set of them comes to.
 // Pure. What comes out is what somebody said, never proof that anything runs.
 //
-// A statement is one entry of the list `<program>/<step>`. It says one thing:
+// A statement is one entry of the list `<program>/<step>`, said in the first line of its body. The
+// lines after it are free words. Who says it is the record's `meta.who`.
 //
-//   offer <request>       the work is offered to somebody. It is not theirs until they accept.
-//   accept <request>      the one who says it has the work.
-//   release <request>     the one who accepted gives it back.
-//   void <record id>      that statement was a mistake. The file is append only, so without this one
-//                         bad entry would hold a step for good. It counts for the sayer's own
-//                         statement, or for one that cannot be read.
+//   offer <request>; to: <who>   the work is offered to somebody. It is not theirs until they accept.
+//   accept <request>             the one who says it has the work.
+//   release <request>            the one who accepted gives it back.
+//   void <record id>             that statement was a mistake. The file is append only, so without this
+//                                one bad entry would hold a step for good. It counts for the sayer's
+//                                own statement, or for one that cannot be read.
 //
-// Where it is read from. A program that writes through the records' own `add` puts it in the record's
-// meta, as `assignment: { says, request, to?, branch?, worktree?, revision? }`, and the body is the
-// words. The records' command line writes only its own meta (who, and the folder it was run in), so
-// from there the first line of the body says the same: `accept r-1; branch: x; worktree: y`. Who says
-// it is `meta.who` in both. The branch and worktree the command line keeps in meta are where the
-// writer stood, not the work's, so they are never read as an assignment's.
+// The first three take `; branch: <name>`, `; worktree: <folder>` and `; revision: <full commit id>`
+// as well. The branch and worktree the records' command line keeps in meta are where the writer
+// stood, not the work's, so they are never read as an assignment's.
 //
-// The set decides, not its order: a request id is one hand-over, from its offer to its release, and
-// once it is released it is over whatever else is said of it. Taking the work again needs a new id.
+// The set decides, not the order it is given in: a request id is one hand-over, from its offer to its
+// release. An accept recorded after its own release is somebody taking the work up again under an id
+// that is over, so it holds the work and is said to be wrong.
 
 import type { Row } from '../../../records/src/records.ts'
 import { isRevision } from '../ids.ts'
@@ -33,64 +32,50 @@ export type Said =
 
 // One entry of the list. `at` is when it was recorded, which may be after what it tells of. `words` is
 // what is free text in it: the body, without the first line when that line is the statement.
-export type Statement = { record: number; at: number; name: string; who: string | null; words: string; said: Said | { says: 'unreadable'; why: string } }
+// `put`: the name was once written with put. No entry can be added to it after that, dropped or not.
+export type Statement = { record: number; at: number; project: string; name: string; who: string | null; words: string; said: Said | { says: 'unreadable'; why: string } | { says: 'put'; dropped: boolean } }
 
 // ---------- reading one ----------
 
-type Obj = Record<string, unknown>
-const isObj = (v: unknown): v is Obj => v !== null && typeof v === 'object' && !Array.isArray(v)
 const tidy = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim().replace(/\s+/g, ' ') : null)
 
 const PLACE = ['branch', 'worktree', 'revision']
-const TAKES: Record<string, string[]> = { offer: ['request', 'to', ...PLACE], accept: ['request', ...PLACE], release: ['request', ...PLACE], void: ['record'] }
+const TAKES = new Map([['offer', ['to', ...PLACE]], ['accept', PLACE], ['release', PLACE], ['void', []]])
 
-function check(o: Obj): Said | string {
-  const takes = typeof o.says === 'string' && Object.hasOwn(TAKES, o.says) ? TAKES[o.says] : undefined
-  if (takes === undefined) return 'it says none of offer, accept, release and void'
-  const odd = Object.keys(o).find((k) => k !== 'says' && !takes.includes(k))
-  if (odd !== undefined) return `${String(o.says)} takes no "${odd}"`
-  if (o.says === 'void') return typeof o.record === 'number' && Number.isInteger(o.record) && o.record > 0 ? { says: 'void', record: o.record } : 'a void names the id of a record'
-  const request = tidy(o.request)
-  if (request === null || /\s/.test(request)) return 'it names no request id, or one with a space in it'
-  const bad = PLACE.find((k) => o[k] !== undefined && tidy(o[k]) === null)
-  if (bad !== undefined) return `its ${bad} is not a text`
-  const place = { branch: tidy(o.branch), worktree: tidy(o.worktree), revision: tidy(o.revision) }
-  if (place.revision !== null && !isRevision(place.revision)) return 'its revision is not the full id of a commit'
-  if (o.says !== 'offer') return { says: o.says as 'accept' | 'release', request, ...place }
-  const to = tidy(o.to)
-  return to === null ? 'an offer names who it is offered to' : { says: 'offer', request, to, ...place }
-}
-
-// `accept r-1; branch: x; worktree: y`, as the fields of a statement.
-function fieldsOf(body: string): Obj | string {
-  const [head = '', ...more] = (body.trim().split('\n')[0] ?? '').split(';').map((p) => p.trim())
-  const m = /^(\S+)\s+(\S+)$/.exec(head)
-  if (m === null) return 'its first line does not start with what is said and a request id'
-  const o = Object.create(null) as Obj
-  o.says = m[1]
-  if (m[1] === 'void') o.record = Number(m[2])
-  else o.request = m[2]
+// `accept r-1; branch: x; worktree: y`, or why it is not a statement.
+function read(line: string): Said | string {
+  const [head = '', ...more] = line.split(';').map((p) => p.trim())
+  const [, says = '', id = ''] = /^(\S+)\s+(\S+)$/.exec(head) ?? []
+  const takes = TAKES.get(says)
+  if (takes === undefined) return 'its first line does not start with offer, accept, release or void and one id'
+  const given = new Map<string, string>()
   for (const part of more) {
     if (part === '') continue
     const at = part.indexOf(':')
     const key = part.slice(0, Math.max(0, at)).trim()
-    if (key === '' || Object.hasOwn(o, key)) return `"${part}" in its first line is not one new <key>: <value>`
-    o[key] = part.slice(at + 1).trim()
+    const value = tidy(part.slice(at + 1))
+    if (!takes.includes(key)) return `"${part}" in its first line is not one of ${takes.map((k) => `${k}: <${k}>`).join(', ') || 'what a void takes: it takes nothing more'}`
+    if (value === null || given.has(key)) return `its ${key} is empty or given twice`
+    given.set(key, value)
   }
-  return o
+  if (says === 'void') return /^[1-9]\d*$/.test(id) ? { says, record: Number(id) } : 'a void names the id of a record'
+  const place = { branch: given.get('branch') ?? null, worktree: given.get('worktree') ?? null, revision: given.get('revision') ?? null }
+  if (place.revision !== null && !isRevision(place.revision)) return 'its revision is not the full id of a commit'
+  if (says !== 'offer') return { says: says as 'accept' | 'release', request: id, ...place }
+  const to = given.get('to')
+  return to === undefined ? 'an offer names who it is offered to' : { says, request: id, to, ...place }
 }
 
-/** One record as a statement. What cannot be read is a statement too, and says why. */
-export function statementOf(row: Pick<Row, 'id' | 'at' | 'name' | 'how' | 'body' | 'meta'>): Statement {
+/** One record as a statement. What cannot be read is a statement too, and says why. `dropped`: its name is, as a whole. */
+export function statementOf(row: Pick<Row, 'id' | 'at' | 'project' | 'name' | 'how' | 'body' | 'meta'>, dropped = false): Statement {
   const who = tidy(row.meta.who)
-  const inMeta = Object.hasOwn(row.meta, 'assignment')
   const body = row.body.trim()
-  const say = (said: Said | string): Statement => ({ record: row.id, at: row.at, name: row.name, who, words: inMeta || typeof said === 'string' ? body : body.split('\n').slice(1).join('\n').trim(), said: typeof said === 'string' ? { says: 'unreadable', why: said } : said })
-  if (row.how !== 'add') return say(`it was written with ${row.how}, and an assignment is a list, written with add`)
-  const fields = inMeta ? (isObj(row.meta.assignment) ? row.meta.assignment : 'its meta.assignment is not an object') : fieldsOf(row.body)
-  if (typeof fields === 'string') return say(fields)
-  const said = check(fields)
-  return say(typeof said !== 'string' && who === null ? 'it does not say who says it' : said)
+  const is = (said: Statement['said'], words: string): Statement => ({ record: row.id, at: row.at, project: row.project, name: row.name, who, words, said })
+  if (row.how !== 'add') return is({ says: 'put', dropped }, body)
+  const [first = '', ...rest] = body.split('\n')
+  const said = read(first)
+  if (typeof said === 'string') return is({ says: 'unreadable', why: said }, body)
+  return who === null ? is({ says: 'unreadable', why: 'it does not say who says it' }, body) : is(said, rest.join('\n').trim())
 }
 
 // ---------- what a set of them comes to ----------
@@ -100,6 +85,8 @@ export type Holder = Common & { who: string; revisions: string[] }
 export type Offer = Common & { to: string; by: string; revision: string | null }
 // Something said that does not add up. Every one of them withholds.
 export type Trouble = { text: string; records: number[] }
+// A branch or a worktree a statement names, as it names it. `open`: its request is not over.
+export type Named = { what: 'branch' | 'worktree'; name: string; request: string; open: boolean; records: number[] }
 
 export type Ownership = {
   // Accepted and not released, by their own word.
@@ -107,6 +94,8 @@ export type Ownership = {
   // Offered, and the one it was offered to has not accepted.
   offers: Offer[]
   trouble: Trouble[]
+  // Where the work was said to be, of released requests too: work given back may still be there.
+  named: Named[]
   // Every request id spoken of, and those everybody who accepted gave back.
   requests: string[]
   released: string[]
@@ -140,7 +129,9 @@ function settleRequest(told: Told[], out: Ownership): void {
   const accepts = by(told.filter((s) => s.said.says === 'accept'), (s) => s.who)
   const releases = by(told.filter((s) => s.said.says === 'release'), (s) => s.who)
   const took = new Set(accepts.map((g) => last(g).who))
-  const gaveBack = new Set(releases.map((g) => last(g).who))
+  const gave = new Map(releases.map((g) => [last(g).who, last(g).record]))
+  const gaveBack = (a: Told): boolean => (gave.get(a.who) ?? 0) > a.record
+  const before = out.trouble.length
   const offeredTo = names(offers.map((g) => last(g).said.to))
 
   // One id for two things: which of them a later word is about cannot be told, released or not.
@@ -159,21 +150,25 @@ function settleRequest(told: Told[], out: Ownership): void {
   }
   for (const g of accepts) {
     const a = last(g)
-    if (gaveBack.has(a.who)) continue
+    if (gaveBack(a)) continue
     const where = (own: (string | null)[], everybody: string[]): string | null => last(names(own)) ?? (everybody.length === 1 ? (everybody[0] as string) : null)
     out.holders.push({ who: a.who, request, branch: where(g.map((s) => s.said.branch), branches), worktree: where(g.map((s) => s.said.worktree), worktrees), revisions: names(g.map((s) => s.said.revision)), records: ids(g), at: a.at, words: a.words })
+    if (gave.has(a.who)) out.trouble.push({ text: `${a.who} accepted request ${request} again after it was released: release it again, and take the work under a new request id`, records: numbers([a.record, gave.get(a.who) as number]) })
     if (offers.length === 0) out.trouble.push({ text: `${a.who} accepted request ${request}, and no offer of it is on record`, records: ids(g) })
     else if (!offeredTo.includes(a.who)) out.trouble.push({ text: `${a.who} accepted request ${request}, which was offered to ${offeredTo.join(' and ')}`, records: ids([...g, ...offers.flat()]) })
   }
   for (const g of releases) if (!took.has(last(g).who)) out.trouble.push({ text: `${last(g).who} released request ${request} and never accepted it`, records: ids(g) })
-  if (accepts.length > 0 && accepts.every((g) => gaveBack.has(last(g).who))) out.released.push(request)
+  if (accepts.length > 0 && accepts.every((g) => gaveBack(last(g)))) out.released.push(request)
+
+  const open = out.trouble.length > before || out.holders.some((h) => h.request === request) || out.offers.some((o) => o.request === request)
+  for (const what of ['branch', 'worktree'] as const) for (const name of what === 'branch' ? branches : worktrees) out.named.push({ what, name, request, open, records: ids(told.filter((s) => s.said[what] === name)) })
 }
 
 /** What the statements about one step come to. The same set gives the same answer in any order, and one given twice changes nothing. */
 export function settle(statements: Statement[]): Ownership {
   const all = [...new Map(statements.map((s) => [s.record, s])).values()].sort((a, b) => a.record - b.record)
   const byId = new Map(all.map((s) => [s.record, s]))
-  const out: Ownership = { holders: [], offers: [], trouble: [], requests: [], released: [], voided: [], notes: [] }
+  const out: Ownership = { holders: [], offers: [], trouble: [], named: [], requests: [], released: [], voided: [], notes: [] }
 
   const voided = new Set<number>()
   for (const s of all) {
@@ -184,10 +179,12 @@ export function settle(statements: Statement[]): Ownership {
   }
   out.voided = numbers([...voided])
 
+  const put = ids(all.filter((s) => s.said.says === 'put'))
+  if (put.length > 0) out.trouble.push({ text: 'it was written with put once, and nothing can be added under this name after that, not even a release: give the step another id in the program', records: put })
   const spoken: Told[] = []
   for (const s of all) {
-    if (s.said.says === 'void' || voided.has(s.record)) continue
-    if (s.said.says === 'unreadable') out.trouble.push({ text: `a statement${s.who === null ? '' : ` by ${s.who}`} cannot be read: ${s.said.why}`, records: [s.record] })
+    if (s.said.says === 'void' || s.said.says === 'put' || voided.has(s.record)) continue
+    if (s.said.says === 'unreadable') out.trouble.push({ text: `a statement${s.who === null ? '' : ` by ${s.who}`} cannot be read: ${s.said.why}. A void of it takes it back`, records: [s.record] })
     else spoken.push({ record: s.record, at: s.at, who: s.who ?? '', words: s.words, said: s.said })
   }
   for (const told of by(spoken, (s) => s.said.request)) settleRequest(told, out)

@@ -47,11 +47,11 @@ test('a file whose writer was killed: what it had written is read, and nothing c
   assert.deepEqual(beside(file), before)
 })
 
-test('one of the -wal and the -shm without the other is not known, and the other is not made', () => {
-  for (const end of ['-wal', '-shm']) {
+test('one of the -wal and the -shm that stays without the other, or an unfinished write: not known, and nothing is made', () => {
+  for (const end of ['-wal', '-shm', '-journal']) {
     const { db, file } = fresh()
     db.close()
-    fs.writeFileSync(`${file}${end}`, '')
+    fs.writeFileSync(`${file}${end}`, 'x')
     const before = beside(file)
     assert.match(why(readRecords(file, count)), /beside it/)
     assert.deepEqual(beside(file), before)
@@ -76,6 +76,59 @@ test('no file, a folder, not a database, another version: not known, and nothing
     assert.ok(before.equals(fs.readFileSync(file)))
   }
   assert.deepEqual(fs.readdirSync(dir).sort(), ['junk.db', 'v0.db', 'v2.db'])
+})
+
+test('one without the other for a moment is waited for', (t) => {
+  const { db, file } = fresh()
+  db.close()
+  fs.writeFileSync(`${file}-wal`, '')
+  // The writer is done closing by the third look.
+  let looks = 0
+  const real = fs.existsSync
+  t.mock.method(fs, 'existsSync', (f: string) => {
+    if (f.endsWith('-wal') && ++looks === 3) fs.rmSync(f)
+    return real(f)
+  })
+  assert.deepEqual(readRecords(file, count), { known: true, value: 0 })
+  assert.ok(looks >= 3)
+})
+
+test('all that is read is of one moment', () => {
+  const { db, file } = fresh()
+  note(db, 'one')
+  assert.deepEqual(readRecords(file, (r) => {
+    const before = count(r)
+    note(db, 'two')
+    return [before, count(r)]
+  }), { known: true, value: [1, 1] })
+})
+
+test('a writer that comes under an immutable read and stays is seen by its -wal alone', () => {
+  const { db, file } = fresh()
+  db.close()
+  let writer: DatabaseSync | undefined
+  const got = readRecords(file, (r) => {
+    const n = count(r)
+    if (writer === undefined) note((writer = open(file)), 'late')
+    return n
+  })
+  writer?.close()
+  assert.deepEqual(got, { known: true, value: 1 })
+})
+
+test('the last writer closes under the read: its -wal stays with what it wrote, and the next command folds it in', () => {
+  const { db, file } = fresh()
+  note(db, 'one')
+  assert.deepEqual(readRecords(file, (r) => {
+    const n = count(r)
+    db.close()
+    return n
+  }), { known: true, value: 1 })
+  assert.deepEqual(Object.keys(beside(file)), ['records.db', 'records.db-shm', 'records.db-wal'])
+  assert.deepEqual(readRecords(file, count), { known: true, value: 1 })
+  open(file).close()
+  assert.deepEqual(Object.keys(beside(file)), ['records.db'])
+  assert.deepEqual(readRecords(file, count), { known: true, value: 1 })
 })
 
 test('a file written while it is read is read again', () => {

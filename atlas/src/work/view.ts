@@ -1,6 +1,7 @@
 // Where each step of a program stands, from three sources that know different things: the conductor
 // (what the dependencies allow, and the engine's runs), GitHub (pull requests and their heads) and
-// the assignments (who said they have it). Pure: the facts and the clock are passed in.
+// the assignments (who said they have it). The facts, the clock and the one look at the disk it needs
+// (the runs of a folder a statement names) are passed in; it writes nothing and starts nothing.
 //
 // The seven things stay apart, each in a field of its own, because none of them stands in for
 // another: a step can be ready and taken, held and not running, merged and still held. One answer is
@@ -8,8 +9,9 @@
 // or holds it, and everything that says so is known. Whatever is not known, does not add up or cannot
 // be read withholds, and every reason names where it comes from.
 
+import path from 'node:path'
 import { commandFor, stepFolder } from '../../../conductor/src/main.ts'
-import { doneName } from '../../../conductor/src/facts.ts'
+import { doneName, mergedInto } from '../../../conductor/src/facts.ts'
 import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
@@ -20,7 +22,7 @@ import type { Facts, StepState } from '../../../conductor/src/state.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { ChangeRef } from '../ids.ts'
 import { settle } from './assignments.ts'
-import type { Holder, Offer, Ownership, Statement } from './assignments.ts'
+import type { Holder, Named, Offer, Ownership, Statement } from './assignments.ts'
 
 // A statement recorded longer ago than this is marked old. It counts all the same.
 export const OLD_AFTER_MS = 24 * 60 * 60 * 1000
@@ -30,10 +32,11 @@ export type Reason = { source: Source; text: string; records?: number[] }
 
 // The newest head known of the step's branch, and the pull request that says it. Never a merge's commit.
 export type Revision = { id: string; pull: number; state: PullRequest['state']; url: string }
-export type PullEvidence = { number: number; url: string; state: PullRequest['state']; base: string; head: string | null; mergedAt: string | null }
+// `branch` is the step's own, or one a statement names. `head` is null when it was read without one.
+export type PullEvidence = { branch: string; number: number; url: string; state: PullRequest['state']; base: string; head: string | null; mergedAt: string | null }
 // `cameTo` is what the run's own reader reported. It is not a check that somebody ran.
-export type RunEvidence = { run: string; is: 'live' | 'ended' | 'died' | 'never began' | 'not known'; how: string | null; cameTo: string | null; why?: string }
-export type Process = { seen: 'live' | 'ended' | 'none' | 'not known'; runs: string[]; lookedIn: string | null; text: string }
+export type RunEvidence = { run: string; folder: string; is: 'live' | 'ended' | 'died' | 'never began' | 'not known'; how: string | null; cameTo: string | null; why?: string }
+export type Process = { seen: 'live' | 'ended' | 'none' | 'not known'; runs: string[]; lookedIn: string[]; text: string }
 
 // How a statement stands beside the head known now. Said of another revision, it accepts nothing about
 // this one, and its sayer still holds the work.
@@ -73,14 +76,17 @@ export type View = {
 export type Input = {
   project: string
   program: Program
-  // The program record has more than one current version.
-  split: boolean
+  // What is wrong with the program as it was read, when something is.
+  problem: string | null
   facts: Facts
-  // Every statement kept under the program's name, whichever step it names.
+  // Every statement that is this program's or may be: see statementsIn in command.ts.
   statements: Known<Statement[]>
   read: { records: number; pulls: number; runs: number }
   at: number
   oldAfter?: number
+  // The runs of a folder, and a name for it that is the same however the folder is written.
+  runsIn: (folder: string) => Known<Run[]>
+  sameFolder: (folder: string) => string
 }
 
 /** The conductor's state in its own words, which begin with the state in some and not in others. */
@@ -88,49 +94,55 @@ export const stateText = (s: StepState): string => (s.reason.startsWith(`${s.kin
 
 // ---------- the parts of one step ----------
 
-function pullsOf(step: Step, facts: Facts): Known<PullRequest[]> {
-  if (step.branch === undefined) return known([])
+const prOf = (p: PullRequest): PullEvidence => ({ branch: p.headRefName, number: p.number, url: p.url, state: p.state, base: p.baseRefName, head: p.headRefOid !== undefined && isRevision(p.headRefOid) ? p.headRefOid : null, mergedAt: p.mergedAt })
+
+// Everything known of a branch's pull requests. A list that is cut knows it only of a branch that was
+// asked for by name, or that it shows to be merged into the base.
+function pullsOf(branch: string, facts: Facts, base: string): Known<PullEvidence[]> {
   if (!facts.prs.known) return notKnown(`the pull request list is not known: ${facts.prs.why}`)
-  const mine = facts.prs.value.byBranch.get(step.branch) ?? []
-  if (mine.length === 0 && facts.prs.value.truncated && !facts.prs.value.complete.has(step.branch)) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} is not in it`)
-  return known(mine)
+  const { byBranch, truncated, complete } = facts.prs.value
+  const mine = byBranch.get(branch)
+  if (truncated && !complete.has(branch) && mergedInto(mine, base) === undefined) return notKnown(`the pull request list is cut at its limit and branch ${branch} was not asked for by name`)
+  return known((mine ?? []).map(prOf))
 }
 
-function revisionOf(step: Step, pulls: Known<PullRequest[]>): Known<Revision> {
+function revisionOf(step: Step, state: StepState, pulls: Known<PullEvidence[]>): Known<Revision> {
   if (step.branch === undefined) return notKnown('the step has no branch')
   if (!pulls.known) return pulls
-  // An open pull request follows its branch; a closed or merged one stays where it was.
+  // Done by a merge, it is what was merged. Else an open pull request follows its branch, and a closed
+  // one stays where it was.
+  const merge = state.kind === 'done' ? pulls.value.find((p) => p.number === state.pr?.number) : undefined
   const open = pulls.value.filter((p) => p.state === 'OPEN')
-  const newest = open[0] ?? pulls.value[0]
+  const newest = merge ?? open[0] ?? pulls.value[0]
   if (newest === undefined) return notKnown(`branch ${step.branch} has no pull request, so nothing says its head`)
-  if (new Set(open.map((p) => p.headRefOid)).size > 1) return notKnown(`the open pull requests of ${step.branch} stand at different commits: ${open.map((p) => `#${p.number}`).join(', ')}`)
-  if (newest.headRefOid === undefined || !isRevision(newest.headRefOid)) return notKnown(`pull request #${newest.number} was read without its head commit`)
-  return known({ id: newest.headRefOid, pull: newest.number, state: newest.state, url: newest.url })
+  if (merge === undefined && new Set(open.map((p) => p.head)).size > 1) return notKnown(`the open pull requests of ${step.branch} stand at different commits: ${open.map((p) => `#${p.number}`).join(', ')}`)
+  if (newest.head === null) return notKnown(`pull request #${newest.number} was read without its head commit`)
+  return known({ id: newest.head, pull: newest.number, state: newest.state, url: newest.url })
 }
 
-function runOf(r: Run): RunEvidence {
+function runOf(r: Run, folder: string): RunEvidence {
   const how = r.how.known ? r.how.value : null
   const cameTo = r.what.known ? r.what.value : null
-  const unknown = (why: string): RunEvidence => ({ run: r.runId, is: 'not known', how, cameTo, why })
+  const unknown = (why: string): RunEvidence => ({ run: r.runId, folder, is: 'not known', how, cameTo, why })
   if (!r.ended.known) return unknown(r.ended.why)
-  if (r.ended.value) return r.how.known ? { run: r.runId, is: how === 'precondition' ? 'never began' : 'ended', how, cameTo } : unknown(r.how.why)
+  if (r.ended.value) return r.how.known ? { run: r.runId, folder, is: how === 'precondition' ? 'never began' : 'ended', how, cameTo } : unknown(r.how.why)
   if (!r.ownerAlive.known) return unknown(r.ownerAlive.why)
-  return { run: r.runId, is: r.ownerAlive.value ? 'live' : 'died', how, cameTo }
+  return { run: r.runId, folder, is: r.ownerAlive.value ? 'live' : 'died', how, cameTo }
 }
 
-function processOf(step: Step, program: Program, runs: Known<RunEvidence[]>): Process {
-  if (step.kind === 'you') return { seen: 'none', runs: [], lookedIn: null, text: 'no process is looked for: the step is the developer\'s own' }
-  const lookedIn = stepFolder(step, program)
-  if (!runs.known) return { seen: 'not known', runs: [], lookedIn, text: `not known: ${runs.why}` }
-  const of = (...is: RunEvidence['is'][]): RunEvidence[] => runs.value.filter((r) => is.includes(r.is))
-  const live = of('live')
-  if (live.length > 0) return { seen: 'live', runs: live.map((r) => r.run), lookedIn, text: `engine run ${live.map((r) => r.run).join(', ')} is live` }
-  const unknown = of('not known')
-  if (unknown.length > 0) return { seen: 'not known', runs: unknown.map((r) => r.run), lookedIn, text: `not known of engine run ${unknown.map((r) => `${r.run}: ${r.why}`).join('; ')}` }
-  const newest = of('ended', 'died')[0]
-  const only = `Only engine runs of ${lookedIn} are looked at: work outside the engine does not show here`
-  if (newest !== undefined) return { seen: 'ended', runs: [newest.run], lookedIn, text: `the newest engine run, ${newest.run}, ${newest.is === 'died' ? 'died' : 'ended'}. ${only}` }
-  return { seen: 'none', runs: [], lookedIn, text: `no process seen. ${only}` }
+// What the runs of the step's folder, and of every worktree a statement names, come to together.
+function processOf(folders: string[], runs: Known<RunEvidence[]>): Process {
+  const is = (seen: Process['seen'], these: RunEvidence[], text: string): Process => ({ seen, runs: these.map((r) => r.run), lookedIn: folders, text })
+  if (folders.length === 0) return is('none', [], 'no process is looked for: the step is the developer\'s own')
+  if (!runs.known) return is('not known', [], `not known: ${runs.why}`)
+  const live = runs.value.filter((r) => r.is === 'live')
+  if (live.length > 0) return is('live', live, `engine run ${live.map((r) => r.run).join(', ')} is live`)
+  const unknown = runs.value.filter((r) => r.is === 'not known')
+  if (unknown.length > 0) return is('not known', unknown, `not known of engine run ${unknown.map((r) => `${r.run}: ${r.why}`).join('; ')}`)
+  // A run's id begins with when it was made.
+  const newest = runs.value.filter((r) => r.is !== 'never began').sort((a, b) => (a.run < b.run ? 1 : -1))[0]
+  const only = `Only engine runs of ${folders.join(' and ')} are looked at: work outside the engine does not show here`
+  return newest === undefined ? is('none', [], `no process seen. ${only}`) : is('ended', [newest], `the newest engine run, ${newest.run}, ${newest.is}. ${only}`)
 }
 
 // ---------- the statements beside what is known now ----------
@@ -143,18 +155,57 @@ function toldOf(o: Ownership, revision: Known<Revision>, at: number, oldAfter: n
   ]
 }
 
+// A reason made of statements: it says which project they were filed under when it is not the program's.
+type Say = (text: string, records: number[]) => Reason
+
 const where = (x: Holder | Offer): string => [x.branch === null ? '' : ` on branch ${x.branch}`, x.worktree === null ? '' : ` in worktree ${x.worktree}`].join('')
 
-function ownReasons(o: Ownership, told: Told[]): Reason[] {
+function ownReasons(o: Ownership, told: Told[], said: Say): Reason[] {
   const marks = (says: Told['says'], x: Holder | Offer): string => {
     const t = told.find((y) => y.says === says && y.records[0] === x.records[0])
     return [t?.old ? '; the statement is old and still counts' : '', t?.about === 'another revision' ? '; it was said of another revision than the head known now' : ''].join('')
   }
   return [
-    ...o.holders.map((h): Reason => ({ source: 'assignments', text: `${h.who} says they hold it${where(h)} (request ${h.request})${marks('accept', h)}`, records: h.records })),
-    ...o.offers.map((f): Reason => ({ source: 'assignments', text: `it is offered to ${f.to} by ${f.by}${where(f)} (request ${f.request}), who has not accepted${marks('offer', f)}`, records: f.records })),
-    ...o.trouble.map((t): Reason => ({ source: 'assignments', text: t.text, records: t.records })),
+    ...o.holders.map((h) => said(`${h.who} says they hold it${where(h)} (request ${h.request})${marks('accept', h)}`, h.records)),
+    ...o.offers.map((f) => said(`it is offered to ${f.to} by ${f.by}${where(f)} (request ${f.request}), who has not accepted${marks('offer', f)}`, f.records)),
+    ...o.trouble.map((t) => said(t.text, t.records)),
   ]
+}
+
+// ---------- the places the statements name ----------
+
+type Places = { pulls: PullEvidence[]; runs: RunEvidence[]; folders: string[]; reasons: Reason[] }
+const NOWHERE: Places = { pulls: [], runs: [], folders: [], reasons: [] }
+
+// What is on the branches and in the worktrees named for a step, beside its own. Work given back may
+// still be there, so a released request's are looked at too.
+function placesOf(named: Named[], step: Step, folder: string, i: Input): Places {
+  const out: Places = { pulls: [], runs: [], folders: [], reasons: [] }
+  const seen = new Set([`branch ${step.branch}`, `worktree ${i.sameFolder(folder)}`])
+  for (const n of named) {
+    const at = path.resolve(i.program.repo, n.name)
+    const key = n.what === 'branch' ? `branch ${n.name}` : `worktree ${i.sameFolder(at)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const say = (source: Source, text: string): unknown => out.reasons.push({ source, text: `${text}, which request ${n.request} named (record ${n.records.join(', ')}). If it is not this step's work, a void of what named it ends this` })
+    if (n.what === 'branch') {
+      const pulls = pullsOf(n.name, i.facts, i.program.base)
+      if (!pulls.known) say('pull requests', `what is on branch ${n.name} is not known (${pulls.why})`)
+      for (const p of pulls.known ? pulls.value : []) {
+        out.pulls.push(p)
+        if (p.state !== 'CLOSED') say('pull requests', `pull request #${p.number} is ${p.state.toLowerCase()} from branch ${n.name}`)
+      }
+    } else {
+      out.folders.push(at.replace(/\\/g, '/'))
+      const runs = i.runsIn(at)
+      if (!runs.known) say('engine runs', `what ran in worktree ${n.name} is not known (${runs.why})`)
+      for (const r of runs.known ? runs.value.map((x) => runOf(x, at.replace(/\\/g, '/'))) : []) {
+        out.runs.push(r)
+        if (r.is === 'live' || r.is === 'died' || r.is === 'not known') say('engine runs', `engine run ${r.run} ${r.is === 'live' ? 'is live' : r.is === 'died' ? 'died' : `is not known to have ended (${r.why})`} in worktree ${n.name}`)
+      }
+    }
+  }
+  return out
 }
 
 // ---------- the view ----------
@@ -165,24 +216,29 @@ export function viewOf(i: Input): View {
   const states = stateOf(program, facts)
   const stateBy = new Map(states.map((s) => [s.step, s]))
 
-  // The statements by the step they name.
-  const prefix = doneName(program, '')
-  const byStep = new Map<string, Statement[]>()
+  // The statements by the step they name. One that names no step may be about any of them.
+  const byStep = new Map(program.steps.map((s) => [doneName(program, s.id), [] as Statement[]]))
+  const strays = new Map<string, Statement[]>()
+  const filedIn = new Map<number, string>()
   for (const s of i.statements.known ? i.statements.value : []) {
-    if (!s.name.startsWith(prefix)) continue
-    const id = s.name.slice(prefix.length)
-    byStep.set(id, [...(byStep.get(id) ?? []), s])
+    filedIn.set(s.record, s.project)
+    const mine = byStep.get(s.name)
+    if (mine !== undefined) mine.push(s)
+    // Dropped, a name that was put can be left: it is no step's, and nothing more can be said under it.
+    else if (s.said.says !== 'put' || !s.said.dropped) strays.set(JSON.stringify([s.project, s.name]), [...(strays.get(JSON.stringify([s.project, s.name])) ?? []), s])
   }
-  const owned = new Map(program.steps.map((s) => [s.id, settle(byStep.get(s.id) ?? [])]))
+  const said: Say = (text, records) => {
+    const others = [...new Set(records.map((r) => filedIn.get(r)))].filter((p) => p !== undefined && p !== project)
+    return { source: 'assignments', text: others.length === 0 ? text : `${text}; filed under project ${others.join(' and ')}, so what ends it is written with --project ${others.join(' or ')}`, records }
+  }
+  const owned = new Map(program.steps.map((s) => [s.id, settle(byStep.get(doneName(program, s.id)) ?? [])]))
 
   const problems: Reason[] = []
-  if (i.split) problems.push({ source: 'program', text: `program ${program.name} has more than one current version, and one of them was read` })
-  for (const [id, statements] of [...byStep].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    // A longer name is another program's (`<program>/<more>/<step>`): no step id has a slash.
-    if (owned.has(id) || id.includes('/')) continue
+  if (i.problem !== null) problems.push({ source: 'program', text: i.problem })
+  for (const [, statements] of [...strays].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const o = settle(statements)
-    const open = [...o.holders.flatMap((h) => h.records), ...o.offers.flatMap((f) => f.records), ...o.trouble.flatMap((t) => t.records)]
-    if (open.length > 0) problems.push({ source: 'assignments', text: `an assignment names step "${id}", which the program does not have, so which step it is about is not known`, records: [...new Set(open)].sort((a, b) => a - b) })
+    const open = [...o.holders, ...o.offers, ...o.trouble].flatMap((x) => x.records)
+    if (open.length > 0) problems.push(said(`an assignment is filed as "${(statements[0] as Statement).name}", which is no step of a program kept there, so it may be about any step: release it, void it, or drop it if it was put`, [...new Set(open)].sort((a, b) => a - b)))
   }
 
   // One request id on two steps that are not done is one id for two things.
@@ -190,16 +246,23 @@ export function viewOf(i: Input): View {
   for (const [id, o] of owned) if (stateBy.get(id)?.kind !== 'done') for (const r of o.requests) steps.set(r, [...(steps.get(r) ?? []), id])
   for (const [request, on] of steps) {
     if (on.length < 2) continue
-    for (const id of on) owned.get(id)?.trouble.push({ text: `request ${request} is used for two things: steps ${on.join(' and ')}`, records: (byStep.get(id) ?? []).filter((s) => 'request' in s.said && s.said.request === request).map((s) => s.record).sort((a, b) => a - b) })
+    for (const id of on) owned.get(id)?.trouble.push({ text: `request ${request} is used for two things: steps ${on.join(' and ')}. A void by who wrote the wrong one ends it`, records: (byStep.get(doneName(program, id)) ?? []).filter((s) => 'request' in s.said && s.said.request === request).map((s) => s.record).sort((a, b) => a - b) })
   }
 
-  const room = mayStart(states, program).length
+  // A ready step somebody holds is work under way that the conductor cannot see: it takes a place too.
+  const working = states.map((s): StepState => (s.kind === 'ready' && s.owner === 'conductor' && (owned.get(s.step)?.holders.length ?? 0) > 0 ? { kind: 'running', step: s.step, runId: '', reason: 'held' } : s))
+  const room = mayStart(working, program).length
+  const busy = working.filter((s) => s.kind === 'running' || (s.kind === 'not known' && s.holdsSlot)).map((s) => s.step)
+
   const views = program.steps.map((step): StepView => {
     const state = stateBy.get(step.id) as StepState
-    const pulls = pullsOf(step, facts)
-    const revision = revisionOf(step, pulls)
+    const mine = step.branch === undefined ? known([]) : pullsOf(step.branch, facts, program.base)
+    const revision = revisionOf(step, state, mine)
+    const folder = step.kind === 'you' ? null : stepFolder(step, program)
     const got = facts.runs.get(step.id) ?? known([])
-    const runs: Known<RunEvidence[]> = got.known ? known(got.value.map(runOf)) : got
+    const places = folder === null ? NOWHERE : placesOf(owned.get(step.id)?.named ?? [], step, folder, i)
+    const pulls = mine.known ? known([...mine.value, ...places.pulls]) : mine
+    const runs = got.known ? known([...got.value.map((r) => runOf(r, folder ?? '')), ...places.runs]) : got
     const ownership: Known<Ownership> = i.statements.known ? known(owned.get(step.id) as Ownership) : i.statements
     const told = ownership.known ? toldOf(ownership.value, revision, at, oldAfter) : []
 
@@ -208,12 +271,20 @@ export function viewOf(i: Input): View {
     const reasons: Reason[] = []
     if (state.kind !== 'ready') reasons.push({ source: 'conductor', text: stateText(state) })
     else if (step.kind === 'you') reasons.push({ source: 'conductor', text: 'it is the developer\'s own to do, and is never dispatched' })
-    else if (room === 0) reasons.push({ source: 'conductor', text: `the program runs ${program.atOnce} at once, and that many are running or may be` })
+    else if (room === 0 && !busy.includes(step.id)) reasons.push({ source: 'conductor', text: `the program runs ${program.atOnce} at once, and ${busy.join(', ')} run, may be running or are held: one of them is to end first` })
     if (state.kind !== 'done') {
       if (!ownership.known) reasons.push({ source: 'assignments', text: `who holds it is not known: ${ownership.why}` })
-      else reasons.push(...ownReasons(ownership.value, told))
-      // The conductor counts only pull requests into the base. An open one from this branch is work all the same.
-      for (const p of pulls.known ? pulls.value : []) if (p.state === 'OPEN' && p.baseRefName !== program.base) reasons.push({ source: 'pull requests', text: `pull request #${p.number} is open from its branch into ${p.baseRefName}, not ${program.base}: ${p.url}` })
+      else reasons.push(...ownReasons(ownership.value, told, said))
+      if (folder !== null) {
+        for (const [other, o] of owned) {
+          if (other === step.id || stateBy.get(other)?.kind === 'done') continue
+          for (const n of o.named) if (n.open && (n.what === 'branch' ? n.name === step.branch : i.sameFolder(path.resolve(program.repo, n.name)) === i.sameFolder(folder))) reasons.push(said(`its ${n.what === 'branch' ? 'branch' : 'folder'} ${n.name} is named by request ${n.request} on step ${other}, which is open: release it, or void it if it names the wrong one`, n.records))
+        }
+        // The conductor counts an open one into the base, and one merged into it. Any other that is not
+        // closed is work on the step all the same.
+        for (const p of mine.known ? mine.value : []) if (p.state !== 'CLOSED' && (p.base !== program.base || (p.state === 'MERGED' && p.mergedAt === null))) reasons.push({ source: 'pull requests', text: `pull request #${p.number} is ${p.state.toLowerCase()} from its branch into ${p.base}${p.base === program.base ? ' with no time of its merge' : `, not ${program.base}`}: ${p.url}. If that is not this step's work, give the step another branch in the program` })
+        reasons.push(...places.reasons)
+      }
       reasons.push(...problems)
     }
 
@@ -225,8 +296,8 @@ export function viewOf(i: Input): View {
       revision,
       eligibility: state,
       ownership,
-      evidence: { pulls: pulls.known ? known(pulls.value.map((p) => ({ number: p.number, url: p.url, state: p.state, base: p.baseRefName, head: p.headRefOid ?? null, mergedAt: p.mergedAt }))) : pulls, runs },
-      process: processOf(step, program, runs),
+      evidence: { pulls, runs },
+      process: processOf(folder === null ? [] : [folder, ...places.folders], runs),
       freshness: { ...i.read, statements: told },
       dispatch: reasons.length === 0 ? { answer: 'clear', reasons: [], command: commandFor(step, program) } : { answer: 'withheld', reasons },
     }
@@ -247,22 +318,22 @@ export function viewOf(i: Input): View {
 export type Listing = { at: number; complete: boolean; keys: string[]; heads: Record<string, string> }
 
 /**
- * The keys of every ref the view can show, and the head known of each change. Not complete when a
- * source was not known or was cut, or a pull request was read without its head: a key that is not in
- * it may still name something. The engine's registration of a run carries no commit, so no run has a
+ * The keys of every ref the view can show, every head among its evidence with them, and the head known
+ * of each change. Not complete when a
+ * source was not known or was cut, the program was not settled, or a pull request was read without its
+ * head: a key that is not in it may still name something. The engine's registration of a run carries no commit, so no run has a
  * ref and none is listed.
  */
 export function listingOf(view: View): Listing {
   const keys = [keyOf({ kind: 'project', project: view.project })]
   const heads: Record<string, string> = {}
-  let complete = view.sources.every((s) => s.known && !s.cut)
+  let complete = view.sources.every((s) => s.known && !s.cut) && !view.problems.some((p) => p.source === 'program')
   for (const s of view.steps) {
     const key = keyOf(s.change)
-    keys.push(key)
-    if (s.revision.known) {
-      keys.push(keyOf({ ...s.change, revision: s.revision.value.id }))
-      heads[key] = s.revision.value.id
-    } else if (s.evidence.pulls.known && s.evidence.pulls.value.length > 0) complete = false
+    const pulls = s.evidence.pulls.known ? s.evidence.pulls.value : []
+    if (s.revision.known) heads[key] = s.revision.value.id
+    if (pulls.some((p) => p.head === null)) complete = false
+    keys.push(key, ...[...new Set(pulls.flatMap((p) => (p.head === null ? [] : [p.head])))].map((revision) => keyOf({ ...s.change, revision })))
   }
   return { at: view.at, complete, keys, heads }
 }
