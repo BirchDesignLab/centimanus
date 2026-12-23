@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { lineage } from '../src/lineage.ts'
 import type { Range, Unit } from '../src/units.ts'
 import { planOf, port, reference, verify } from './oracle.ts'
-import type { Rows } from './oracle.ts'
+import type { Hint, Rows } from './oracle.ts'
 
 const one = (text: string): Rows => ({ p: reference.lines(new Uint8Array(Buffer.from(text))) })
 
@@ -13,6 +13,21 @@ const one = (text: string): Rows => ({ p: reference.lines(new Uint8Array(Buffer.
 // what it requires gives the bytes of an independent model, and every other is refused.
 test('the verifier passes on the production rule: fixtures, prefixes, and every choice of every seeded chain', () => {
   assert.deepEqual(verify(port), { fixtures: 24, seed: '0x51a7c0de', chains: 512, prefixes: 2866, selections: 73472, closed: 18723, blocked: 54749 })
+})
+
+// The adapter turns away what the reference does. Ranges it let through would be checked by nobody.
+test('ranges for a path that is not there, or of five numbers, are refused by the reference and by the adapter', () => {
+  const captures = [one('a\nb\n'), one('A\nb\n')]
+  const good: Hint = [0, 1, 0, 1]
+  const wrong: [string, Rows[], Record<string, Hint[]>][] = [
+    ['a path that is not there', captures, { p: [good], q: [good] }],
+    ['a path that came with this capture', [{}, one('a\n')], { p: [good] }],
+    ['a range of five numbers', captures, { p: [[...good, 0] as unknown as Hint] }],
+  ]
+  for (const make of [reference.lineage, port]) {
+    assert.equal(make(captures, [{ p: [good] }]).units.length, 1)
+    for (const [what, given, hints] of wrong) assert.throws(() => make(given, [hints]), `${make === port ? 'the adapter' : 'the reference'}: ${what}`)
+  }
 })
 
 // The verifier follows what is required to its end, and looks at the inferred mark in one fixture.

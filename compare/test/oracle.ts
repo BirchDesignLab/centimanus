@@ -9,7 +9,7 @@ import type { Lineage, Refusal } from '../src/lineage.ts'
 import type { Entry, Kind, Unit } from '../src/units.ts'
 
 export type Rows = Record<string, Uint8Array[]>
-type Hint = [number, number, number, number]
+export type Hint = [number, number, number, number]
 type Hints = Record<string, Hint[]>
 type Reference = {
   lines: (bytes: Uint8Array) => Uint8Array[]
@@ -25,7 +25,7 @@ const ref = async (name: string): Promise<unknown> => import(new URL(`./ref/${na
 export const reference = (await ref('lineage-ref')) as Reference
 export const { verify } = (await ref('lineage-verify')) as Verifier
 
-const KINDS: Partial<Record<Kind, string>> = { hunk: 'edit', added: 'create', deleted: 'delete', moved: 'move', binary: 'whole' }
+export const KINDS: Partial<Record<Kind, string>> = { hunk: 'edit', added: 'create', deleted: 'delete', moved: 'move', binary: 'whole' }
 
 function whole(rows: Uint8Array[]): Buffer {
   rows.forEach((r, i) => {
@@ -52,9 +52,14 @@ export function planOf(captures: Rows[], hints: Hints[] = []): { plan: Lineage; 
   )
   const read = (oid: string): Buffer => contents.get(oid) as Buffer
   let aligned: ReturnType<Reference['lineage']>['units'] | null = null
+  const used = new Set<string>()
   const rangesOf = (edge: number, path: string): Hint[] => {
     const given = hints[edge - 1]?.[path]
-    if (given) return given
+    if (given) {
+      if (given.some((r) => r.length !== 4)) throw new TypeError(`a range of ${path} is not four numbers`)
+      used.add(`${edge} ${path}`)
+      return given
+    }
     aligned ??= reference.lineage(captures).units
     return aligned.filter((u) => u.edge === edge && u.path === path).map((u) => u.range)
   }
@@ -88,6 +93,7 @@ export function planOf(captures: Rows[], hints: Hints[] = []): { plan: Lineage; 
         for (const [oldAt, oldCount, newAt, newCount] of ranges) add('hunk', path, [e], null, { oldAt, oldCount, newAt, newCount })
       }
     }
+    for (const path of Object.keys(hints[k] ?? {})) if (!used.has(`${k + 1} ${path}`)) throw new Error(`ranges for ${path}, which edge ${k + 1} does not edit`)
     return list
   })
 
