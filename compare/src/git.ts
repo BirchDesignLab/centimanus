@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { removeFolder } from './folder.ts'
 
 const TIMEOUT_MS = 120_000
 const MAX_BYTES = 512 * 1024 * 1024
@@ -95,7 +96,7 @@ export function withFolder<T>(store: Store, job: (folder: string) => T): T {
   try {
     return job(dir)
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    removeFolder(dir)
   }
 }
 

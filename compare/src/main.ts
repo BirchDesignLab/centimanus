@@ -8,7 +8,7 @@ import path from 'node:path'
 import type { Left } from './capture.ts'
 import { ordinal } from './choice.ts'
 import { chain, flat, inner, now, pin, Refused, run, show } from './compare.ts'
-import type { Captured, Held, Listed, Pick, RunRecord, Unit } from './compare.ts'
+import type { Captured, Held, Listed, Outcome, Pick, RunRecord, Unit } from './compare.ts'
 import type { Match } from './lineage.ts'
 import type { Range } from './units.ts'
 import { dataFolder } from './where.ts'
@@ -166,9 +166,12 @@ function judge({ judge: j }: RunRecord): string[] {
   return [`judged by the recipe ${plain(j.recipe.path)} ${sha(j.recipe.sha256)}`, ...(pinned.length ? [`pinned: ${pinned.join(', ')}`] : [])]
 }
 
+// The outcomes of a cell whose build and check were never started.
+const IDLE: Outcome[] = ['cannot be built', 'not available', 'does not install']
+
 // What --twice came to. A cell that cannot be there is not run at all, not once and not twice.
 function twice(r: RunRecord): string {
-  const idle = r.cells.filter((c) => c.outcome === 'cannot be built' || c.outcome === 'not available').length
+  const idle = r.cells.filter((c) => IDLE.includes(c.outcome)).length
   const asked = r.top ? 2 : 4
   return `asked to run each cell twice: ${r.cells.length - idle} of ${asked} were${idle ? `, ${idle} not run at all` : ''}${r.stopped ? ', and the run stopped at the next' : ''}`
 }

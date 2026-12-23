@@ -6,6 +6,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { removeFolder } from './folder.ts'
 import { Refused } from './git.ts'
 
 type Holder = { command: string; pid: number; at: string }
@@ -49,8 +50,6 @@ function moved(from: string, to: string): boolean {
   }
 }
 
-const remove = (folder: string): void => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-
 /** Takes the lock of the store folder `dir`, or refuses and names who has it. Gives back its release. */
 export function takeLock(dir: string, command: string, say: (line: string) => void): () => void {
   const lock = path.join(dir, 'lock')
@@ -66,7 +65,7 @@ export function takeLock(dir: string, command: string, say: (line: string) => vo
           mine.delete(lock)
           // Out of the way in one step, then removed. A reader can hold it for a moment.
           for (let n = 0; n < TRIES && !moved(lock, aside); n++) pause()
-          remove(aside)
+          removeFolder(aside)
         }
       }
       const holder = holderIn(lock)
@@ -84,12 +83,12 @@ export function takeLock(dir: string, command: string, say: (line: string) => vo
       const was = holderIn(gone)
       if (was && was.pid === holder.pid && was.at === holder.at) {
         say(`took over the lock of ${named(holder)}: that process is gone`)
-        remove(gone)
+        removeFolder(gone)
       } else moved(gone, lock)
     }
     throw new Refused(`cannot take the lock ${lock}, and it does not say who has it. If no other compare command is running, delete it`)
   } catch (e) {
-    remove(aside)
+    removeFolder(aside)
     throw e
   }
 }

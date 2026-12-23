@@ -15,9 +15,11 @@ import type { Ask, Pick, Side } from './choice.ts'
 import { resolved } from './command.ts'
 import { git, gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
+import { layersFor } from './layer.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
+import { openLog } from './record.ts'
 import { argument, quote, SHELL } from './shell.ts'
 import { listTree, readBlobs, units } from './units.ts'
 import type { Kind, Range, Unit } from './units.ts'
@@ -78,7 +80,7 @@ export type RunRecord = {
 type State = { root: string; pin: Point & { exclude: string[] }; finish: Point | null; last: string | null }
 type Desk = { root: string; dir: string; store: Store; release: () => void }
 
-// A change to one of these means other installed packages, which no cell has.
+// A change to one of these means other installed packages. With no install in the recipe no cell has any.
 const MANIFESTS = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|pyproject\.toml|poetry\.lock|uv\.lock|requirements[^/]*\.txt|Gemfile(\.lock)?)$/
 
 // Where a command works, and the lock on it: whoever asks for one releases it.
@@ -291,7 +293,7 @@ const verdictOf = (r: Ran): string => JSON.stringify([r.outcome, r.said?.verdict
 const shown = (r: Ran, more: boolean): string => (more && typeof r.said?.summary === 'string' ? `${r.outcome} (${r.said.summary})` : r.outcome)
 
 // What the attempts at one cell come to, their output kept beside the run.
-function told(dir: string, name: string, tree: string, first: Ran, second: Ran | null): Cell {
+function told(dir: string, name: string, tree: string, first: Ran, second: Ran | null, beside: string[]): Cell {
   const keep = (r: Ran, label: string): string | null => {
     fs.writeFileSync(path.join(dir, `${label}.stdout`), r.stdout)
     fs.writeFileSync(path.join(dir, `${label}.stderr`), r.stderr)
@@ -304,7 +306,7 @@ function told(dir: string, name: string, tree: string, first: Ran, second: Ran |
   if (second) keep(second, `${name}-2`)
   const differs = second !== null && verdictOf(first) !== verdictOf(second)
   const why = differs ? `${shown(first, first.outcome === second.outcome)}, then ${shown(second, first.outcome === second.outcome)}` : first.note
-  const notes = [why, ...new Set([...first.beside, ...(second?.beside ?? [])])].filter((n) => n !== null)
+  const notes = [why, ...new Set([...beside, ...first.beside, ...(second?.beside ?? [])])].filter((n) => n !== null)
   return {
     name,
     tree,
@@ -390,21 +392,35 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const cells: Cell[] = []
   const ms = { build: 0, run: 0 }
   const cellsOfRun = path.join(d.dir, 'cells', id)
+  const env = ask.env ?? process.env
+  const layerFor = recipe.install && layersFor({ store: d.store, recipe, env, run: id, dir, log: openLog(d.store) })
   const cell = async (name: string, ids: number[]): Promise<Cell> => {
     const none = { name, tree: null, summary: null, trace: null }
     const started = Date.now()
     const made = since.build(ids)
     ms.build += Date.now() - started
     if ('cannot' in made) return { ...none, outcome: 'cannot be built', note: made.cannot }
-    const manifest = made.changed.find((file) => MANIFESTS.test(file))
-    if (manifest !== undefined) return { ...none, tree: made.tree, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
+    const changed = made.changed.filter((file) => MANIFESTS.test(file))
+    const [manifest] = changed
+    if (!layerFor && manifest !== undefined) return { ...none, tree: made.tree, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
+    const beside: string[] = []
     const ran = Date.now()
+    if (layerFor) {
+      const unread = changed.filter((file) => !recipe.manifests.includes(file))
+      if (unread.length) beside.push(`${unread.join(', ')} changed, and the recipe does not list ${unread.length > 1 ? 'them' : 'it'} in its manifests: the install did not read ${unread.length > 1 ? 'them' : 'it'}`)
+      const prepared = await layerFor(made.tree)
+      if ('failed' in prepared) {
+        ms.run += Date.now() - ran
+        return { ...none, tree: made.tree, outcome: 'does not install', note: [prepared.failed, ...beside].join('; ') }
+      }
+      if (prepared.said !== null) beside.push(prepared.said)
+    }
     // Every attempt has a folder of its own, so nothing one leaves can reach another.
-    const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, ask.env ?? process.env)
+    const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, env)
     const first = await attempt(1)
     const second = ask.twice ? await attempt(2) : null
     ms.run += Date.now() - ran
-    return told(dir, name, made.tree, first, second)
+    return told(dir, name, made.tree, first, second, beside)
   }
   // Trouble that is no outcome of a cell ends the run there. The cells before it stand.
   let stopped: string | null = null

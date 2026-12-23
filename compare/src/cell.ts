@@ -8,12 +8,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { command, environment, lastLine, MAX_OUTPUT_MB, resolved } from './command.ts'
 import type { Exit } from './command.ts'
+import { removeFolder } from './folder.ts'
 import { git, withScratch } from './git.ts'
 import type { Store } from './git.ts'
 import type { Recipe } from './recipe.ts'
 import type { Env } from './where.ts'
 
-export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available'
+export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available' | 'does not install'
 
 // `note` is why there is no verdict. `beside` is what else the developer should know of the attempt.
 export type Ran = { outcome: Outcome; note: string | null; beside: string[]; said: Record<string, unknown> | null; stdout: string; stderr: string }
@@ -64,7 +65,7 @@ async function attempt(folder: string, recipe: Recipe, given: Env): Promise<Ran>
 // Whether the folder is gone. A program the check left behind can hold a file in it.
 function removed(folder: string): boolean {
   try {
-    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    removeFolder(folder)
     return true
   } catch {
     return false
