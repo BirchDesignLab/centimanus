@@ -12,7 +12,7 @@ import { captures, chainOf, edgesOf } from './chain.ts'
 import type { Captured, Listed } from './chain.ts'
 import { choose } from './choice.ts'
 import type { Ask, Pick, Side } from './choice.ts'
-import { git, openStore, Refused } from './git.ts'
+import { git, gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
@@ -102,9 +102,11 @@ function desk(w: Where, command: string): Desk {
   }
 }
 
-const stateFile = (d: Desk): string => path.join(d.dir, 'state.json')
+type At = { root: string; dir: string }
 
-function readState(d: Desk): State {
+const stateFile = (d: At): string => path.join(d.dir, 'state.json')
+
+function readState(d: At): State {
   try {
     return JSON.parse(fs.readFileSync(stateFile(d), 'utf8')) as State
   } catch (e) {
@@ -136,6 +138,30 @@ function lastRun(d: Desk): string | null {
   } catch {
     return null
   }
+}
+
+const committed = (store: Store, ...which: string[]): Point => {
+  const [commit, tree, at] = gitLine(store, ['log', '--format=%H %T %cI', ...which, '--']).split(' ') as [string, string, string]
+  return { commit, tree, at: new Date(at).toISOString() }
+}
+
+/**
+ * The state `pin` and `now` write, for captures another program took into this store with
+ * `capture`, under the worktree's lock: the watch probe. `latest` is the newest of them. The start is
+ * the chain's first capture, and one already kept stays; the finish is `latest` once it is a later one.
+ */
+export function keepState(store: Store, root: string, exclude: string[], latest: string): void {
+  const d = { root, dir: store.dir }
+  let held: State | null = null
+  try {
+    held = readState(d)
+  } catch (e) {
+    // None yet. A file that is there and cannot be read is not written over.
+    if (!(e instanceof Refused)) throw e
+  }
+  const start = held?.pin ?? { ...committed(store, '--max-parents=0', latest), exclude }
+  const finish = latest === start.commit ? null : committed(store, '-1', latest)
+  writeJson(stateFile(d), { root, pin: start, finish, last: held?.last ?? null } satisfies State)
 }
 
 export type Now<U = Listed> = { start: Point; finish: Point; captures: Captured[]; units: U[]; left: Left[] }

@@ -8,9 +8,10 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { capture, clash, HEAD, MACHINE } from '../src/capture.ts'
 import type { Observer } from '../src/capture.ts'
-import { now, pin, run, show } from '../src/compare.ts'
+import { chain, keepState, now, pin, run, show } from '../src/compare.ts'
 import { git as gitOn, gitLine, gitStarts, openStore } from '../src/git.ts'
 import type { Store } from '../src/git.ts'
+import { worktreeKey } from '../src/where.ts'
 import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, refusing, storeDir, tmp, withGlobal, world, write } from './helpers.ts'
 import type { Refusals } from './helpers.ts'
 
@@ -723,4 +724,33 @@ test('a head git cannot read fails the capture before any look, and is left as i
   assert.throws(() => capture(w.store, w.root, [], undefined, undefined, w.observer), /^Error: git for-each-ref failed/)
   assert.deepEqual(w.told, [])
   assert.equal(fs.readFileSync(file, 'utf8'), 'no commit\n')
+})
+
+test('captures another program took are opened by the commands once their state is kept: the first is the start and stays, the newest the finish', () => {
+  const w = world()
+  const dir = path.join(w.data, 'compare', worktreeKey(w.root))
+  const store = openStore(dir)
+  const take = (): string => {
+    const { commit } = capture(store, w.root, ['logs/'])
+    keepState(store, w.root, ['logs/'], commit)
+    return commit
+  }
+  assert.throws(() => chain(w), /pin first/)
+  const first = take()
+  assert.deepEqual(chain(w).steps.map((s) => [s.commit, s.number]), [[first, 0]])
+  assert.equal(chain(w).finish, null, 'one capture is a start with no finish, as after `pin`')
+
+  write(w.root, 'a.txt', 'two\n')
+  write(w.root, 'logs/x.log', 'left out\n')
+  const second = take()
+  write(w.root, 'b.txt', 'new\n')
+  const third = take()
+  const listed = chain(w)
+  assert.deepEqual(listed.steps.map((s) => s.commit), [first, second, third])
+  assert.equal(listed.finish, 2)
+  assert.deepEqual(listed.steps.map((s) => s.came?.files), [[], ['a.txt'], ['b.txt']])
+  // `now` goes on from the same start, leaving out what was left out.
+  assert.deepEqual(now(w).units.map((u) => u.path), ['a.txt', 'b.txt'])
+  const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')) as { pin: { commit: string; exclude: string[] } }
+  assert.deepEqual([state.pin.commit, state.pin.exclude], [first, ['logs/']])
 })
