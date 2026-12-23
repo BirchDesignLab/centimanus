@@ -137,6 +137,46 @@ test('a layer made below a node_modules is that run\'s alone: the next installs 
   assert.equal(installsOf(p).length, 3)
 })
 
+test('a key folder that is a link is not gone through: refused when named, passed over when it is the temporary one', async () => {
+  const over = host()
+  const p = below(over)
+  const [work, temp, mine] = [tmp('compare-work'), tmp('compare-temp'), tmp('compare-mine')]
+  write(mine, 'cells/precious/a.txt', 'mine\n')
+  write(mine, 'installing/precious/a.txt', 'mine\n')
+  fs.mkdirSync(path.join(temp, 'centimanus-work'))
+  for (const link of [path.join(work, p.key), path.join(temp, 'centimanus-work', p.key)]) fs.symlinkSync(mine, link, 'junction')
+  const before = picture(mine)
+  await assert.rejects(compared(p, {}, { places: places(temp, over), work }, PASS), /the work folder .* is a link, and compare does not go through one\. Set CENTIMANUS_WORK \(or --work\)/)
+  const r = await compared(p, {}, { places: places(temp, over) }, PASS)
+  assert.equal(r.work, storeDir(p.data))
+  assert.deepEqual(picture(mine), before)
+})
+
+test('a work folder whose cells or installing is a link is refused before anything is made', async () => {
+  const p = project()
+  const work = tmp('compare-work')
+  const place = path.join(work, path.basename(storeDir(p.data)))
+  for (const part of ['cells', 'installing']) {
+    fs.mkdirSync(place)
+    fs.symlinkSync(p.root, path.join(place, part), 'junction')
+    const before = picture(p.root)
+    await assert.rejects(compared(p, {}, { work }, PASS), new RegExp(`${part} is a link, .*Set CENTIMANUS_WORK \\(or --work\\)`))
+    assert.deepEqual([fs.readdirSync(place), picture(p.root)], [[part], before])
+    fs.unlinkSync(path.join(place, part))
+    fs.rmdirSync(place)
+  }
+})
+
+test('a named work folder inside the cells or installing of a candidate is refused: a run empties those', async () => {
+  const p = project()
+  const [store, temp] = [storeDir(p.data), tmp('compare-temp')]
+  const elsewhere = path.join(temp, 'centimanus-work', path.basename(store))
+  for (const work of [path.join(store, 'cells'), path.join(store, 'installing', 'deep'), path.join(elsewhere, 'cells'), path.join(elsewhere, 'installing')]) {
+    await assert.rejects(compared(p, {}, { places: places(temp), work }, PASS), /the work folder .* is inside .*, which a run empties\. Set CENTIMANUS_WORK \(or --work\)/, work)
+  }
+  assert.deepEqual([listed(path.join(store, 'cells')), listed(path.join(store, 'installing')), fs.existsSync(elsewhere)], [[], [], false])
+})
+
 test('a work folder in the worktree or its git folder is refused, through a link too, and nothing is made there', async () => {
   const p = project()
   const link = path.join(tmp('compare-link'), 'link')

@@ -61,20 +61,32 @@ function sweep(works: string[], say: (line: string) => void): void {
  */
 export function takeWork(ask: { store: string; key: string; closed: string[]; named?: string; places: Places; say: (line: string) => void }): Work {
   const { store, closed, places, say } = ask
-  const real = realPath(store)
-  const placeIn = (folder: string): string => {
-    const place = realPath(path.join(folder, ask.key))
-    return place === real ? store : place
-  }
+  // The folder above a key folder is resolved, and the key folder is not: a link in its place is not
+  // gone through, for what it points at can be anyone's, and a sweep would empty what is in there.
+  const placeOf = (folder: string): string => path.join(realPath(folder), ask.key)
+  const storeAt = placeOf(path.dirname(store))
+  const tempAt = placeOf(path.join(places.temp, 'centimanus-work'))
+  const linked = (place: string): boolean => place !== storeAt && fs.lstatSync(place, { throwIfNoEntry: false })?.isSymbolicLink() === true
   const within = (place: string): string | undefined => closed.find((folder) => inside(folder, place))
 
-  const named = ask.named === undefined ? null : placeIn(ask.named)
-  const wrong = named === null ? undefined : within(named)
-  if (wrong !== undefined) throw new Refused(`the work folder ${named} is inside ${wrong}: compare would write where it must only read. Set CENTIMANUS_WORK (or --work) to a folder outside it`)
-  const temp = placeIn(path.join(places.temp, 'centimanus-work'))
+  let named: string | null = null
+  if (ask.named !== undefined) {
+    const place = placeOf(ask.named)
+    if (linked(place)) throw new Refused(`the work folder ${place} is a link, and compare does not go through one. Set CENTIMANUS_WORK (or --work) to another folder`)
+    named = place === storeAt ? store : place
+    const wrong = within(named)
+    if (wrong !== undefined) throw new Refused(`the work folder ${named} is inside ${wrong}: compare would write where it must only read. Set CENTIMANUS_WORK (or --work) to a folder outside it`)
+    // What a run sweeps: a work folder in there would go with it, its lock and its cells.
+    const emptied = [realPath(store), tempAt].flatMap((candidate) => ['cells', 'installing'].map((part) => path.join(candidate, part))).find((folder) => inside(folder, place))
+    if (emptied !== undefined) throw new Refused(`the work folder ${named} is inside ${emptied}, which a run empties. Set CENTIMANUS_WORK (or --work) to a folder outside it`)
+  }
+  const temp = tempAt === storeAt ? store : tempAt
   // Someone can compare a folder that holds the temporary one.
-  const own = [store, ...(within(temp) === undefined ? [temp] : [])]
+  const own = [store, ...(linked(temp) || within(temp) !== undefined ? [] : [temp])]
   const dir = named ?? own.find((place) => !places.above(place).length) ?? store
+  // Before anything is made: cells and installs would be made through it, into whatever it points at.
+  const through = ['cells', 'installing'].find((part) => kindAt(dir, part) === 'link')
+  if (through !== undefined) throw new Refused(`${path.join(dir, through)} is a link, and compare makes nothing through one. Set CENTIMANUS_WORK (or --work) to another folder, or remove the link`)
 
   let release = (): void => {}
   if (dir !== store) {
