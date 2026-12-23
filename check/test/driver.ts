@@ -14,6 +14,7 @@ const { hold, ...seams } = JSON.parse(json) as Drive
 let go = (): void => {}
 process.on('message', (m: string) => {
   if (m === 'go') go()
+  else if (m === 'throw') throw new Error('thrown where nothing catches it')
   else process.emit(m as 'SIGINT')
 })
 await entry(args, {

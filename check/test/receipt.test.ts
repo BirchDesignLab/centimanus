@@ -94,7 +94,16 @@ const CASES: [what: string, lines: Line[], is: unknown[], over?: With][] = [
   ['a later look whose commit is gone', [...WHOLE, admit('y'), request('y', ONE, { commit: oid('9') })], [5, 'complete', 'pass', 'unknown', 'complete']],
 
   ['a later look of an id whose lines were against each other before it', [...WHOLE, admit('y'), admit('y'), request('y')], [5, 'complete', 'pass', 'unknown', 'complete']],
-  ['a later look of an id that was damaged after it', [...WHOLE, admit('y'), request('y', OTHER), line('surprise', 'y')], [5, 'complete', 'pass', 'changed', 'complete']],
+  // Any line of an id that cannot be read may have been a look.
+  ['a later line of another id that cannot be read', [...WHOLE, admit('y'), request('y', OTHER, { v: 2 })], [5, 'complete', 'pass', 'unknown', 'complete']],
+  ['the same, of a kind no one knows, after a fail', [...FAILED, admit('y'), line('surprise', 'y')], [1, 'complete', 'fail', 'unknown', 'complete']],
+  ['the same, after a look at other bytes', [...WHOLE, admit('y'), request('y', OTHER), line('surprise', 'y')], [5, 'complete', 'pass', 'unknown', 'complete']],
+  ['the same, and a complete look after it', [...WHOLE, admit('y'), request('y', OTHER, { tree: 'x' }), admit('z'), request('z')], [0, 'complete', 'pass', 'matches', 'complete']],
+  ['the same, before the end', [...STARTED, admit('y'), line('surprise', 'y'), end(), observed(), done()], [0, 'complete', 'pass', 'matches', 'complete']],
+
+  ['a pass that left something at work', [...STARTED, end('pass', { atWork: true }), observed(), done()], [0, 'complete', 'pass', 'matches', 'complete']],
+  ['a fail that did, resolved', [...STARTED, end('fail', { atWork: true }), observed(), done(), line('resolved', 'x')], [1, 'complete', 'fail', 'matches', 'complete']],
+  ['a pass that did, and was interrupted', [...STARTED, end('pass', { atWork: true }), interrupted('after', 'unknown'), line('resolved', 'x')], [3, 'interrupted', 'pass', 'unknown', 'complete']],
 
   ['approved anew with another judge', [...WHOLE, registered({ judge: [{ path: 'j.mjs', sha256: sha256('new') }] }, 2)], [5, 'complete', 'pass', 'changed', 'complete']],
   ['and back again', [...WHOLE, registered({ env: ['A'] }, 2), registered({}, 3)], [0, 'complete', 'pass', 'matches', 'complete']],
@@ -162,6 +171,7 @@ const AGAINST: [what: string, lines: Line[]][] = [
   ['a field that is no digest', change('request', { tree: '--output=x' })],
   ['two ends', [...WHOLE, interrupted('after', 'gone')]],
   ['resolved with nothing to resolve', [...WHOLE, line('resolved', 'x')]],
+  ['interrupted with nothing left, and its end says that something was', [...STARTED, end('pass', { atWork: true }), interrupted('after', 'gone')]],
   ['interrupted with a child its lines know nothing of', [...STARTED, interrupted('stage', 'none')]],
 ]
 for (const [what, lines] of AGAINST) {
@@ -204,6 +214,10 @@ test('what keeps new work from starting: a child nothing is known of, until some
   assert.equal(blocking([...STARTED, interrupted('stage', 'unknown')]), true)
   assert.equal(blocking([...STARTED, interrupted('stage', 'unknown'), line('resolved', 'x')]), false)
   assert.equal(blocking(ENDED), false)
+  const left = [...STARTED, end('pass', { atWork: true })]
+  assert.equal(blocking(left, true), true, 'also while it looks again: another may have its turn')
+  assert.equal(blocking([...left, observed(), done()]), true)
+  assert.equal(blocking([...left, observed(), done(), line('resolved', 'x')]), false)
   assert.equal(blocking([registered(), admit(), request()]), false)
   assert.equal(blocking([registered(), admit(), request(), '{', torn('{')]), true, 'the lost line may have been a launch')
   assert.equal(blocking([registered(), admit(), '{', torn('{')]), false, 'nothing was bound, so nothing was started')

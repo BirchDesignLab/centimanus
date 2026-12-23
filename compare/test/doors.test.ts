@@ -62,5 +62,10 @@ test('a command that ends by itself says nothing of an end it was not given', as
   const stop = new AbortController()
   const exit = await command([process.execPath, '-e', 'process.exitCode = 3'], tmp('compare-stop'), process.env, 50_000, { stop: stop.signal })
   stop.abort()
-  assert.deepEqual([exit.code, 'killed' in exit], [3, false])
+  assert.deepEqual([exit.code, 'killed' in exit, 'held' in exit], [3, false, false])
+  // Something it started still has what it prints to once it is over.
+  const script = "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 50000)'], { stdio: ['ignore', 'ignore', 'inherit'], detached: true, windowsHide: true }); console.log(c.pid); c.unref()"
+  const left = await command([process.execPath, '-e', script], tmp('compare-stop'), process.env, 50_000)
+  process.kill(Number(left.stdout), 'SIGKILL')
+  assert.deepEqual([left.code, left.held, 'killed' in left], [0, true, false])
 })

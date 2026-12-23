@@ -51,8 +51,19 @@ describe('the journal', { concurrency: 2 }, () => {
       assert.deepEqual(fs.readFileSync(journalOf(w)), before)
     }
     fs.writeFileSync(journalOf(w), Buffer.concat([good, Buffer.from('{"v":2,"kind":"done","id":"two"}\n')]))
-    assert.deepEqual([(await looked(w, 'one')).slice(0, 2), (await looked(w, 'two')).slice(0, 2)], [[0, 'complete'], [3, 'unavailable']])
+    assert.deepEqual([(await looked(w, 'one')).slice(0, 2), (await looked(w, 'two')).slice(0, 2)], [[5, 'complete'], [3, 'unavailable']])
     await ends(w, 0, 'run', 'judge', '--id', 'three')
+    assert.deepEqual((await looked(w, 'one')).slice(0, 3), [0, 'complete', 'matches'])
+
+    // A child that no line can speak of is ended at once.
+    const four = drive(w, { hold: 'stage-start' }, ['run', 'judge', '--id', 'four'], { env: { CHECK_GATE: w.gate } })
+    await four.held
+    fs.appendFileSync(journalOf(w), 'what is this\n')
+    four.tell('go')
+    const lost = await four.done
+    assert.deepEqual([lost.code, lost.json.evidence], [3, 'unavailable'])
+    assert.match(lost.err, /four failed: nothing was written/)
+    assert.equal(fs.existsSync(path.join(w.gate, 'went-on')), false)
   })
 
   test('a store with everything in it is only read by `status`, by a process of its own too', async () => {

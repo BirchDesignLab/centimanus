@@ -1,15 +1,17 @@
 // What a kill comes to. Real processes, ended the way nothing can catch, at a moment they were stopped at.
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe } from 'node:test'
 import { picture } from '../../compare/test/helpers.ts'
-import { approve, cells, cli, drive, ends, grandchild, held, interruptedAs, isThere, judging, kill, kindsOf, lineOf, linesOf, open, refused, start, storeOf, test, until, world, write } from './helpers.ts'
+import { approve, cells, cli, drive, ends, grandchild, held, interruptedAs, isThere, journalOf, judging, kill, kindsOf, lineOf, linesOf, open, refused, start, storeOf, test, until, world, write } from './helpers.ts'
 
 describe('recovery', { concurrency: 2 }, () => {
   test('killed before its check starts: `status` says so and writes nothing, the next command writes it, and nothing waits on it', async () => {
     const w = world()
     await approve(w)
-    const one = drive(w, { hold: 'bound' }, ['run', 'judge', '--id', 'one'])
+    const one = drive(w, { hold: 'ready' }, ['run', 'judge', '--id', 'one'])
     await one.held
     assert.equal((await ends(w, 4, 'status', 'one')).status, 'waiting')
     await kill(one)
@@ -19,7 +21,12 @@ describe('recovery', { concurrency: 2 }, () => {
     const all = (await cli(w, 'status')).json as { unfinished: { id: string; status: string }[]; blocked: unknown[]; last: { id: string; exit: number }[] }
     assert.deepEqual([all.unfinished.map((u) => [u.id, u.status]), all.blocked, all.last.map((l) => [l.id, l.exit])], [[['one', 'interrupted']], [], [['one', 3]]])
     assert.deepEqual(picture(storeOf(w)), before)
+    // Its cell was made, and no line names it. What is not a cell of an id stays, and what git left of a move it was killed in does not matter.
+    assert.equal(cells(w).length, 1)
+    write(storeOf(w), 'cells/mine/x.txt', 'x')
+    write(storeOf(w), 'store.git/refs/captures/head.lock', '')
     await ends(w, 0, 'run', 'judge', '--id', 'two')
+    assert.deepEqual(cells(w), ['mine'])
     assert.deepEqual([kindsOf(w, 'one'), interruptedAs(w, 'one')], [['admit', 'request', 'interrupted'], ['before-start', 'none']])
     assert.deepEqual(await refused(w, 'nothing-to-resolve', 'resolve', 'one', '--gone'), 'one left nothing that is not known')
     // It is what it is: the same id again starts nothing.
@@ -34,7 +41,10 @@ describe('recovery', { concurrency: 2 }, () => {
     const one = drive(w, { hold: 'stage-start' }, ['run', 'judge', '--id', 'one'])
     await one.held
     assert.deepEqual(kindsOf(w, 'one'), ['admit', 'request', 'stage-start'], 'the start is on the disk before the launch')
+    const waits = start(w, ['run', 'judge', '--id', 'ONE'])
+    await until('the one that waits for it', () => waits.said().includes('waiting for its end'), waits)
     await kill(one)
+    assert.equal(held(await waits.done, 3).status, 'interrupted', 'whoever waits finds that it is dead')
     const why = await refused(w, 'child-unknown', 'run', 'judge', '--id', 'two')
     assert.match(why, /^one was interrupted.* resolve one --gone --root /)
     assert.deepEqual([kindsOf(w, 'two'), interruptedAs(w, 'one')], [[], ['stage', 'unknown']])
@@ -47,7 +57,12 @@ describe('recovery', { concurrency: 2 }, () => {
     const r = await cli(w, 'resolve', 'one', '--gone')
     assert.deepEqual(r.json, { v: 1, exit: 0, resolved: 'one' })
     assert.equal(cells(w).length, 1, 'it writes its word and nothing else')
+    // A folder the journal names that is no cell of this code's is not touched.
+    write(w.gate, 'mine/x.txt', 'x')
+    const { cell } = lineOf(w, 'one', 'stage-start') as { cell: string }
+    fs.writeFileSync(journalOf(w), fs.readFileSync(journalOf(w), 'utf8').replace(JSON.stringify(cell), JSON.stringify(path.join(w.gate, 'mine'))))
     await ends(w, 0, 'run', 'judge', '--id', 'two')
+    assert.ok(fs.existsSync(path.join(w.gate, 'mine/x.txt')))
     assert.deepEqual(cells(w), [])
     assert.equal((await ends(w, 3, 'status', 'one')).status, 'interrupted')
     await refused(w, 'nothing-to-resolve', 'resolve', 'one', '--gone')
@@ -65,14 +80,16 @@ describe('recovery', { concurrency: 2 }, () => {
     assert.equal(lineOf(w, 'one', 'stage-child')?.pid, judge)
     assert.match(await refused(w, 'still-running', 'resolve', 'one', '--gone'), /still there/)
     const two = start(w, ['run', 'judge', '--id', 'two'], { env })
-    await until('the binding of two', () => kindsOf(w, 'two').includes('request'), two)
+    const three = start(w, ['run', 'judge', '--id', 'three'], { env })
+    for (const [id, going] of [['two', two], ['three', three]] as const) await until(`the binding of ${id}`, () => kindsOf(w, id).includes('request'), going)
     await kill(one)
     const r = held(await two.done, 2)
     assert.deepEqual([r.status, r.refused], ['refused', 'child-unknown'])
     assert.match(r.why ?? '', /resolve one --gone/)
     assert.ok(isThere(left), 'no one ended it')
-    assert.equal(cells(w).length, 1)
-    assert.deepEqual(linesOf(w).slice(-2).map((l) => l.kind), ['interrupted', 'refused'])
+    assert.equal(held(await three.done, 2).refused, 'child-unknown')
+    assert.deepEqual(cells(w).map((cell) => fs.existsSync(path.join(storeOf(w), 'cells', cell, 'check/judge.mjs'))), [true], 'none of them takes away what it may be at work in')
+    assert.deepEqual(linesOf(w).slice(-3).map((l) => l.kind), ['interrupted', 'refused', 'refused'])
     open(w)
     process.kill(left, 'SIGKILL')
     await until('the end of both', () => !isThere(judge) && !isThere(left))
@@ -100,7 +117,10 @@ describe('recovery', { concurrency: 2 }, () => {
     await approve(w)
     const one = drive(w, { hold: 'stage-start' }, ['run', 'judge', '--id', 'one'])
     await one.held
-    await kill(one)
+    // A fault nothing catches is no verdict.
+    one.tell('throw')
+    const fault = await one.done
+    assert.deepEqual([fault.code, fault.json.refused], [3, 'failed'])
     held(await cli(w, 'resolve', 'ONE', '--gone'), 0)
     assert.deepEqual(kindsOf(w, 'one'), ['admit', 'request', 'stage-start', 'interrupted', 'resolved'])
   })

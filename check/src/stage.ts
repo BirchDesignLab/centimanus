@@ -46,16 +46,41 @@ export function workPlace(at: Place, places: Places): { cells: string } | { abov
 
 export const newCell = (cells: string, key: string): string => path.join(cells, `${key}-${crypto.randomBytes(6).toString('hex')}`)
 
+// Whether nothing of an id can be at work any more.
+const isDone = (e: Entry): boolean => e.over !== null && e.damage === null && !blocks(e, false)
+
 /**
- * Removes the cells that were left by ids that have ended and have nothing that could be at work. Only
- * by the names the journal has: a store elsewhere can be of the same worktree, and share the place.
+ * Removes the cells that were left by ids that have ended and have nothing that could be at work. The
+ * caller has `running`. In the store any cell of such an id goes. In the temporary folder only one the
+ * journal names: a store elsewhere can be of the same worktree, and share the place.
  */
 export function sweep(at: Place, places: Places, j: Journal): void {
-  const mine = cellsOf(at, places)
-  for (const e of j.ids.values()) {
-    if (!e.start || !e.over || e.damage !== null || blocks(e, false)) continue
-    const cell = path.resolve(at.dir, e.start.cell)
-    if (mine.includes(path.dirname(cell)) && path.basename(cell).startsWith(`${e.key}-`) && fs.existsSync(cell)) removed(cell)
+  const over = [...j.ids.values()].filter(isDone)
+  const own = path.join(at.dir, 'cells')
+  for (const cells of cellsOf(at, places)) {
+    const names = cells === own ? (fs.existsSync(own) ? fs.readdirSync(own) : []) : over.flatMap((e) => (e.start && path.dirname(e.start.cell) === cells ? [path.basename(e.start.cell)] : []))
+    for (const name of names) if (over.some((e) => name.startsWith(`${e.key}-`))) removed(path.join(cells, name))
+  }
+}
+
+// How long a cell may be in the way of its own move: Windows lets go of an ended process, and a scanner of a file, a moment late.
+const MOVE_MS = 5000
+
+/**
+ * Moves a cell to a free name beside it and gives that, or null: it cannot be moved. On Windows a process
+ * that has it, or a folder or an open file in it, keeps it where it is. No other system says so.
+ */
+export async function moved(cell: string, key: string): Promise<string | null> {
+  const to = newCell(path.dirname(cell), key)
+  for (const until = Date.now() + MOVE_MS; ; await sleep(50)) {
+    try {
+      fs.renameSync(cell, to)
+      return to
+    } catch (e) {
+      // The check can have taken it away itself.
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return cell
+      if (Date.now() >= until) return null
+    }
   }
 }
 
@@ -107,8 +132,11 @@ export async function start(book: Book, ask: { id: string; cell: string; reg: Re
   return { before, seen }
 }
 
-/** Keeps what a check printed and gives the line of its end. `stopped`: the developer ended it, and then it has no verdict. */
-export function ended(dir: string, e: Entry, exit: Exit, argv: string[], pinnedSeen: PinnedSeen, above: string[], stopped: boolean): StageEnd {
+/** What was seen of a check that has ended. `stopped`: the developer ended it, and then it has no verdict. `atWork`: something it had started is not gone. */
+export type Facts = { exit: Exit; pinnedSeen: PinnedSeen; above: string[]; stopped: boolean; atWork: boolean }
+
+/** Keeps what a check printed and gives the line of its end. */
+export function ended(dir: string, e: Entry, argv: string[], { exit, pinnedSeen, above, stopped, atWork }: Facts): StageEnd {
   const files = filesOf(e.key)
   const ran = judged(argv, exit)
   const said = stopped ? null : ran.said
@@ -128,5 +156,5 @@ export function ended(dir: string, e: Entry, exit: Exit, argv: string[], pinnedS
       : pinnedSeen.beforeCheck === 'changed'
         ? `${pinnedSeen.first} was not as approved in the cell, so the check did not run`
         : `${pinnedSeen.afterCheck === 'changed' ? `the check changed what judges it: ${pinnedSeen.first}` : `there was something above the cell once the check had ended: ${above.join(', ')}`}; otherwise ${ran.outcome}`
-  return { v: 1, kind: 'stage-end', id: e.id, ...facts, ms: exit.ms, outcome, trace, stdout: files.stdout, stderr: files.stderr, printed, toolchain: { node: process.version, platform: process.platform, arch: process.arch }, note, at: now() }
+  return { v: 1, kind: 'stage-end', id: e.id, ...facts, ms: exit.ms, outcome, trace, stdout: files.stdout, stderr: files.stderr, printed, toolchain: { node: process.version, platform: process.platform, arch: process.arch }, note, ...(atWork && { atWork }), at: now() }
 }

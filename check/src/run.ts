@@ -14,18 +14,19 @@ import { keepRecipe } from '../../compare/src/kept.ts'
 import { pinnedChange, pinnedIn } from '../../compare/src/pinned.ts'
 import { readRecipe } from '../../compare/src/recipe.ts'
 import { argument } from '../../compare/src/shell.ts'
+import { inside } from '../../compare/src/where.ts'
 import type { Env } from '../../compare/src/where.ts'
 import { approvalOf, blocks, digestOf, keyOf, lower, newest, parse } from './journal.ts'
 import type { Approval, Entry, Journal, Launcher, Limits, Line, Registered } from './journal.ts'
 import { keptIn } from './kept.ts'
-import { COPY } from './launcher.ts'
+import { COPY, still } from './launcher.ts'
 import { late, missed } from './look.ts'
 import type { Ask as LookAsk } from './look.ts'
 import { isOf, receiptOf, recipeFile } from './receipt.ts'
 import type { Kept, Receipt } from './receipt.ts'
 import { approvalFor } from './register.ts'
-import { blocker, ended, newCell, placesOf, start, sweep, workPlace } from './stage.ts'
-import type { Places } from './stage.ts'
+import { blocker, ended, moved, newCell, placesOf, start, sweep, workPlace } from './stage.ts'
+import type { Facts, Places } from './stage.ts'
 import { awaitHold, Ended, holdId, interruption, isAlive, now, readJournal, recover, Refusal, underLock } from './store.ts'
 import type { Book, Place, Say } from './store.ts'
 
@@ -46,7 +47,7 @@ const journalAt = (at: Place): Journal => (thereIs(at) ? readJournal(at.dir) : p
 
 /** The command that says an id left nothing at work. */
 const resolving = (at: Place, id: string): string => `node ${argument(path.join(COPY, 'check', 'src', 'main.ts'))} resolve ${id} --gone --root ${argument(at.root)}`
-const unknownChild = (at: Place, e: Entry): Refusal => new Refusal('child-unknown', `${e.id} was interrupted, and whether a process of it is left is not known${e.child ? ` (its check was process ${e.child.pid})` : ''}. Look for one, end it, then say so: ${resolving(at, e.id)}`)
+const unknownChild = (at: Place, e: Entry): Refusal => new Refusal('child-unknown', `${e.id} ${e.end?.atWork ? 'has ended, and something of it was still at work' : 'was interrupted, and whether a process of it is left is not known'}${e.child ? ` (its check was process ${e.child.pid})` : ''}. Look for one, end it, then say so: ${resolving(at, e.id)}`)
 
 // The store, or why there can be none that this code writes.
 function storeAt(at: Place): void {
@@ -111,6 +112,7 @@ export async function register(w: Where, ask: RegisterAsk): Promise<Registering>
 // Why a registration can no longer be run on, or null.
 function outdated(at: Place, j: Journal, reg: Registered, kept: Kept): string | null {
   const last = newest(j, reg.name)
+  if (reg.root !== at.root) return `it was approved for ${reg.root}, and the folder is ${at.root} now: approve it again`
   if (reg.argv[0] !== process.execPath) return `it was approved to run on ${reg.argv[0]}, and this is ${process.execPath}: approve it again`
   if (last && last.digest !== reg.digest) return `another registration of ${reg.name} was approved since: revision ${last.revision}`
   return kept.file(recipeFile(reg.recipe.sha256), reg.recipe.sha256) ? null : `the kept recipe ${path.join(at.dir, recipeFile(reg.recipe.sha256))} is gone or is not what was approved: take away what is there and approve it again`
@@ -207,6 +209,14 @@ class Run {
   // A look at the folder. Its own process writes its line; one that was ended before it could is written here.
   async look(what: LookAsk['what'], until: number): Promise<void> {
     const { at, env, seams, stop } = this.w
+    const from = Date.now()
+    try {
+      still(this.entry.admit?.launcher.commit as string, env, until)
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e
+      const why = Date.now() >= until ? late(until - from) : e.message
+      return void (await this.write(({ id }) => [what === 'request' && Date.now() < until ? { v: 1, kind: 'refused', id, code: e.code, why, at: now() } : missed({ id, what }, why)]))
+    }
     const ms = Math.max(1, until - Date.now())
     const ask: LookAsk = { dir: at.dir, root: at.root, id: this.mine.id, what, until, ms }
     const ran = await command([process.execPath, '--disable-warning=ExperimentalWarning', seams.look ?? path.join(import.meta.dirname, 'look.ts'), JSON.stringify(ask)], at.dir, env, ms, { stop })
@@ -273,7 +283,7 @@ class Run {
     const unclean = (above: string[]): string => `no place to make the version in is clean: a cell would have these above it, and Node would look there: ${above.join(', ') || 'the folders for it are links, or inside what is only read'}`
     const place = workPlace(at, places)
     if ('above' in place) return (await this.turn('refused', 'unclean-work', unclean(place.above)), false)
-    const cell = newCell(place.cells, key)
+    let cell = newCell(place.cells, key)
     // Whether the cell may go: not while something may be at work in it.
     let done = true
     try {
@@ -283,7 +293,7 @@ class Run {
       try {
         began = await underLock(at.dir, `run ${id}`, deadline, say, async (book) => {
           recover(book, key)
-          const no = this.barred(book, places, unclean)
+          const no = this.barred(book, places.above(place.cells), unclean)
           if (no) {
             if (!entryOf(book.journal, id)?.over) book.add({ v: 1, id, at: now(), ...no })
             return null
@@ -297,41 +307,44 @@ class Run {
       }
       if (!began) return false
       const exit = await began.seen
-      if (!exit) {
+      // What it came to is worked out before its cell is moved.
+      const facts = exit && this.facts(exit, cell, pins, held, began.before, places)
+      const to = facts && !facts.atWork ? await moved(cell, key) : null
+      if (!facts || (to === null && facts.exit.killed)) {
         say(`the check of ${id} was ended, and not all it had started was seen to end`)
         return (await this.write((e) => [interruption(e)]), false)
       }
-      const stopped = stop.aborted && exit.killed !== undefined && !exit.timedOut
+      if (to === null) say(`something the check of ${id} had started is still at work`)
+      else cell = to
       const wrote = await this.write((e) => {
-        const end = this.end(e, exit, cell, pins, held, began.before, places, stopped)
-        const after = { v: 1, kind: 'interrupted', id, during: stopped ? 'stage' : 'after', child: 'gone', at: now() } as const
-        return stop.aborted ? [end, after] : [end]
+        const end = ended(at.dir, e, reg.argv, { ...facts, atWork: to === null })
+        const child = to === null ? 'unknown' : 'gone'
+        return stop.aborted ? [end, { v: 1, kind: 'interrupted', id, during: facts.stopped ? 'stage' : 'after', child, at: now() }] : [end]
       })
-      done = wrote
+      done = wrote && to !== null
       return wrote && !stop.aborted
     } finally {
-      if (done && !removed(cell)) say(`the version could not be removed, and the next check here removes it: ${cell}`)
+      if (done && !removed(cell)) say(`the version could not be removed, and ${inside(at.dir, cell) ? 'the next check here removes it' : 'it stays'}: ${cell}`)
     }
   }
 
-  // The last look before the launch: what keeps it from starting now, or null.
-  barred(book: Book, places: Places, unclean: (above: string[]) => string): { kind: 'refused' | 'expired'; code: string; why: string } | null {
-    const { at, stop } = this.w
+  // The last look before the launch: what keeps it from starting now, or null. A stop is asked for as
+  // `lock` is taken, and none can come between.
+  barred(book: Book, above: string[], unclean: (above: string[]) => string): { kind: 'refused' | 'expired'; code: string; why: string } | null {
+    const { at } = this.w
     const { reg, deadline } = this.mine
     const block = blocker(book.journal)
     if (block) return { kind: 'refused', code: 'child-unknown', why: unknownChild(at, block).message }
     const why = outdated(at, book.journal, reg, keptIn(at.dir))
     if (why !== null) return { kind: 'refused', code: 'approval-changed', why }
-    const place = workPlace(at, places)
-    if ('above' in place) return { kind: 'refused', code: 'unclean-work', why: unclean(place.above) }
-    if (stop.aborted) return { kind: 'expired', code: 'stopped', why: 'the developer stopped it before its check started' }
+    if (above.length) return { kind: 'refused', code: 'unclean-work', why: unclean(above) }
     return Date.now() < deadline ? null : { kind: 'expired', code: 'out-of-time', why: 'its time was over before its check could start' }
   }
 
-  end(e: Entry, exit: Exit, cell: string, pins: string[], held: Map<string, string>, before: string | null, places: Places, stopped: boolean): Line {
+  facts(exit: Exit, cell: string, pins: string[], held: Map<string, string>, before: string | null, places: Places): Facts {
     const after = before === null ? pinnedChange(cell, pins, held) : null
-    const seen = { beforeCheck: before === null ? 'same' : 'changed', afterCheck: before !== null ? null : after === null ? 'same' : 'changed', first: before ?? after } as const
-    return ended(this.w.at.dir, e, exit, this.mine.reg.argv, seen, places.above(path.dirname(cell)), stopped)
+    const pinnedSeen = { beforeCheck: before === null ? 'same' : 'changed', afterCheck: before !== null ? null : after === null ? 'same' : 'changed', first: before ?? after } as const
+    return { exit, pinnedSeen, above: places.above(path.dirname(cell)), stopped: this.w.stop.aborted && exit.killed !== undefined && !exit.timedOut, atWork: exit.held === true }
   }
 }
 

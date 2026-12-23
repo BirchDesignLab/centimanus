@@ -63,12 +63,12 @@ function freshnessOf(e: Entry, j: Journal, kept: Kept): Fresh {
   let other = false
   const looks: Look[] = j.looks.filter((l) => l.n > e.endedAt)
   for (const { entry, sound, line } of looks) {
-    if (line.kind === 'observation-unavailable' || line.kind === 'refused') {
+    if (line?.kind === 'observation-unavailable' || line?.kind === 'refused') {
       missed = `the newest look at the folder could not be had: ${line.kind === 'refused' ? line.why : line.reason}`
       continue
     }
-    if (!sound || !entry.registration) {
-      missed = `the newest look at the folder is of ${entry.id}, whose lines do not go together`
+    if (!line || !sound || !entry.registration) {
+      missed = `the newest look at the folder is of ${entry.id}, whose lines ${line ? 'do not go together' : 'cannot all be read'}`
       continue
     }
     if (!samePolicy(entry.registration.policy, policy)) continue
@@ -141,9 +141,11 @@ const INTERRUPTED = {
   after: 'its check had ended, and it was interrupted before it was done',
 } as const
 
+const WAITS = 'nothing new starts until you say so with `resolve`'
+
 function interruptedWhy(e: Entry, unresolved: boolean): string {
   const during = e.over?.kind === 'interrupted' ? e.over.during : e.end ? 'after' : e.start ? 'stage' : 'before-start'
-  return `${INTERRUPTED[during]}${unresolved ? '. Whether a process of it is left is not known: nothing new starts until you say so with `resolve`' : ''}`
+  return `${INTERRUPTED[during]}${unresolved ? `. Whether a process of it is left is not known: ${WAITS}` : ''}`
 }
 
 /** `alive`: whether the id's own process is there. `unresolved`: whether it keeps new work from starting. */
@@ -164,6 +166,7 @@ export function receiptOf(e: Entry, j: Journal, kept: Kept, state: { alive: bool
           over?.kind === 'refused' || over?.kind === 'expired' ? over.why : null,
           status === 'interrupted' ? interruptedWhy(e, state.unresolved) : null,
           end?.note ?? null,
+          end?.atWork ? `something of it was still at work once it had ended${state.unresolved && status !== 'interrupted' ? `: ${WAITS}` : ''}` : null,
           superseded ? `another registration of ${registration.name} was approved since: revision ${now.revision}` : null,
           end && (status === 'complete' || status === 'interrupted') ? fresh.why : null,
         ]

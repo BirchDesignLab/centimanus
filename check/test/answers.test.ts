@@ -11,7 +11,7 @@ import type { Going } from './helpers.ts'
 
 const WHOLE = ['admit', 'request', 'stage-start', 'stage-child', 'stage-end', 'observed', 'done']
 
-describe('the answers', { concurrency: 2 }, () => {
+describe('the answers', { concurrency: 3 }, () => {
   test('a pass: exit 0, one receipt, and the same words from `status`; then the folder moves on and back', async () => {
     const w = world()
     await approve(w)

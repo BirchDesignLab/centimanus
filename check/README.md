@@ -17,7 +17,7 @@ git -C C:\git\onetool fetch origin
 git -C C:\git\onetool worktree add --detach C:\git\centimanus-check origin/main
 ```
 
-To move it on later: `git -C C:\git\centimanus-check checkout --detach origin/main`.
+To move it on later: `git -C C:\git\centimanus-check checkout --detach origin/main`. Not while a check runs or waits: the copy is looked at again before each look at the folder, and one that has moved on gives no look.
 
 Its data folder is `CENTIMANUS_DATA`, else `data/` in the main checkout of that copy. It must be outside the folder you check. For this repository itself that means setting it, in PowerShell:
 
@@ -62,7 +62,7 @@ check run inbox-permission --root C:\git\onetool
 
 The same id is the same check: run it again and you get its one receipt. Nothing is looked at and nothing runs. While it is still at work the second command waits for it.
 
-Ctrl+C before the check starts ends the run. While the check runs it ends the check and all it started.
+Ctrl+C before the check starts ends the run. While the check runs it ends the check and what it had started, as far as that can be found: see [below](#when-it-was-interrupted).
 
 ## Read a receipt
 
@@ -77,12 +77,14 @@ What is for you goes to standard error. Standard output has one line, a JSON obj
 | 4 | Still waiting or running. |
 | 5 | Pass, but the folder has changed since, or could not be looked at again. |
 
+Each of these comes with its line. An exit with no line on standard output, a 1 too, is no answer of this command: it was killed from outside, or could not start.
+
 | `freshness` | Means |
 |---|---|
 | `matches` | The newest look after the check had the same bytes. |
 | `matches-again` | So did it, and a look in between had others. |
 | `changed` | The newest look had other bytes, or you approved the check anew since. |
-| `unknown` | There was no look since, or the newest one failed. |
+| `unknown` | There was no look since, the newest one failed, or a later line of another check cannot be read and may have been one. |
 
 Any later run of the same folder with the same things left out counts as a look, so an old receipt can go from 0 to 5 and back. No receipt knows of a save nobody looked at: it says when the folder was last looked at, and the folder can change a moment later.
 
@@ -94,13 +96,13 @@ Any later run of the same folder with the same things left out counts as a look,
 
 A run that was killed is found by the next command and written down as interrupted. It is never started again by itself.
 
-If the kill came while the check may have been running, a process of it can be left. So can one when a check was ended by its time or by Ctrl+C and not all it had started was seen to end. Then no new check starts for this folder. The refusal names the id and the process its check had. Look for that one and for what it may have started, end them, and say so:
+If the kill came while the check may have been running, a process of it can be left. A check can also leave one behind, whether it ended by itself, by its time or by Ctrl+C. Two things show that: something still has what the check prints to, or, on Windows, its folder cannot be moved, because a process works in it or has a file in it open. In each of these cases no new check starts for this folder, and the version the check ran on is kept. A check that had ended by itself keeps its pass or fail. A process that has let go of what the check prints to and has left its folder cannot be found. The refusal names the id and the process its check had. Look for that one and for what it may have started, end them, and say so:
 
 ```
 check resolve <id> --gone
 ```
 
-That is your word and nothing more: it ends no process and looks for none. The id stays interrupted.
+That is your word and nothing more: it ends no process and looks for none. The receipt keeps its exit.
 
 ## What it does not do
 

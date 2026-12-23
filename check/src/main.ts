@@ -144,10 +144,25 @@ export async function main(argv: string[], io: Io, seams: Seams = {}): Promise<n
 export async function entry(argv: string[], seams: Seams = {}): Promise<void> {
   const stopping = new AbortController()
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) if (signal !== 'SIGBREAK' || process.platform === 'win32') process.on(signal, () => stopping.abort())
+  // Once both are written: a child that could not be ended would keep this process here.
+  let ending = false
+  const end = (code: number, out: string): void => {
+    if (ending) return
+    ending = true
+    process.stderr.write('', () => process.stdout.write(out, () => process.exit(code)))
+  }
+  // Whoever reads what this says can be gone. That ends nothing, and a fault is no verdict: Node's own end of either is 1.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {})
+  for (const fault of ['uncaughtException', 'unhandledRejection'] as const) {
+    process.on(fault, (e: unknown) => {
+      const why = e instanceof Error ? e.message : String(e)
+      process.stderr.write(`check: failed: ${why}\n`)
+      end(3, `${JSON.stringify({ v: 1, exit: 3, refused: 'failed', why })}\n`)
+    })
+  }
   let out = ''
   const code = await main(argv, { cwd: process.cwd(), env: process.env, out: (t) => void (out += t), err: (t) => void process.stderr.write(t), stop: stopping.signal }, seams)
-  // Once both are written: a child that could not be ended would keep this process here.
-  process.stderr.write('', () => process.stdout.write(out, () => process.exit(code)))
+  end(code, out)
 }
 
 if (import.meta.main) await entry(process.argv.slice(2))

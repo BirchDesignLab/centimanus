@@ -8,7 +8,7 @@ import { describe } from 'node:test'
 import { picture } from '../../compare/test/helpers.ts'
 import { approvalOf, digestOf } from '../src/journal.ts'
 import type { Approval } from '../src/journal.ts'
-import { approve, asked, cli, copy, copyOf, ends, git, journalOf, linesOf, start, storeOf, test, tmp, world, write } from './helpers.ts'
+import { approve, asked, cli, copy, copyOf, drive, ends, git, held, journalOf, linesOf, start, storeOf, test, tmp, world, write } from './helpers.ts'
 import type { World } from './helpers.ts'
 
 const REGISTER = ['register', 'judge', '--recipe', 'check/recipe.json']
@@ -128,12 +128,29 @@ describe('what it is run from and asked', { concurrency: 2 }, () => {
     git(other, 'update-index', '--no-assume-unchanged', 'check/src/kept.ts')
     fs.writeFileSync(file, was)
     await from(null, 'status')
+
+    // It is looked at again before each look at the folder, which is a program started from it.
+    await approve(w)
+    const first = drive(w, { hold: 'admitted' }, ['run', 'judge', '--id', 'first'], { copy: other })
+    await first.held
+    fs.appendFileSync(file, '\n// more\n')
+    first.tell('go')
+    const r = held(await first.done, 2)
+    assert.deepEqual([r.status, r.refused], ['refused', 'launcher-unclean'])
+    fs.writeFileSync(file, was)
+    const second = drive(w, { hold: 'stage-end' }, ['run', 'judge', '--id', 'second'], { copy: other })
+    await second.held
+    git(other, 'commit', '-q', '--allow-empty', '-m', 'moved on')
+    second.tell('go')
+    const moved = held(await second.done, 5)
+    assert.deepEqual([moved.outcome, moved.freshness], ['pass', 'unknown'])
+    assert.match(moved.why ?? '', /moved on/)
+
     assert.match((await from('launcher-unclean', 'status', '--root', other)).why as string, /not apart/)
     fs.renameSync(path.join(other, '.git'), path.join(other, 'git'))
     await from('launcher-unknown', 'status')
 
     // Whether its commit is merged, as the receipt has it.
-    await approve(w)
     const merged = async (id: string): Promise<unknown> => (await ends(w, 0, 'run', 'judge', '--id', id)).launcher
     const commit = git(copy(), 'rev-parse', 'HEAD').trim()
     git(copy(), 'update-ref', 'refs/remotes/origin/main', commit)

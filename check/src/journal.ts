@@ -21,7 +21,7 @@ export type Admit = Of<'admit', Mine & { name: string; root: string; revision: n
 export type Request = Of<'request', Mine & { commit: string; tree: string; left: Left[]; captureMs: number; at: string }>
 export type StageStart = Of<'stage-start', Mine & { stage: 'check'; argv: string[]; cell: string; at: string }>
 export type StageChild = Of<'stage-child', Mine & { pid: number; at: string }>
-/** `above`: what was above the cell once the check had ended. `printed`: the digests of `stdout` and `stderr`. `note`: why there is no verdict. */
+/** `above`: what was above the cell once the check had ended. `printed`: the digests of `stdout` and `stderr`. `note`: why there is no verdict. `atWork`: there only when something it had started was not gone. */
 export type StageEnd = Of<
   'stage-end',
   Mine & {
@@ -38,6 +38,7 @@ export type StageEnd = Of<
     printed: { stdout: string; stderr: string }
     toolchain: { node: string; platform: string; arch: string }
     note: string | null
+    atWork?: true
     at: string
   }
 >
@@ -71,8 +72,8 @@ export type Entry = {
   lost: boolean
   damage: string | null
 }
-/** A line that says something of the folder, in its place: a complete look, or one that could not be had. `sound`: its id was not damaged up to there. */
-export type Look = { n: number; entry: Entry; sound: boolean; line: Request | Observed | Unobserved | Turned }
+/** A line that says something of the folder, in its place: a complete look, or one that could not be had. `sound`: its id was not damaged up to there. null: a line of the id that cannot be read, which may have been one. */
+export type Look = { n: number; entry: Entry; sound: boolean; line: Request | Observed | Unobserved | Turned | null }
 /** `ids`: by the id in lower case, in the order they came. `half`: bytes at the end that no newline ended, which never count. */
 export type Journal = { registrations: Registered[]; ids: Map<string, Entry>; looks: Look[]; half: { bytes: number; sha256: string } | null; damage: string | null }
 
@@ -116,12 +117,13 @@ export function outcomeOf(e: Pick<StageEnd, 'exit' | 'timedOut' | 'verdict' | 'p
 }
 
 /** What is known of the child of an id whose own process is gone. */
-export const childOf = (e: Entry): Interrupted['child'] => (e.lost && e.request ? 'unknown' : e.end ? 'gone' : e.start ? 'unknown' : 'none')
+export const childOf = (e: Entry): Interrupted['child'] => (e.lost && e.request ? 'unknown' : e.end ? (e.end.atWork ? 'unknown' : 'gone') : e.start ? 'unknown' : 'none')
 export const duringOf = (e: Entry): Interrupted['during'] => (e.end ? 'after' : e.start ? 'stage' : 'before-start')
 
 /** Whether something an id started may still be there, with no word that it is not. `alive`: its own process is. */
 export function blocks(e: Entry, alive: boolean): boolean {
   if (e.resolved) return false
+  if (e.end?.atWork) return true
   if (e.over) return e.over.kind === 'interrupted' && e.over.child === 'unknown'
   return !alive && childOf(e) === 'unknown'
 }
@@ -176,6 +178,7 @@ const SHAPES: Record<Line['kind'], Shape> = {
     printed: has({ stdout: digest, stderr: digest }),
     toolchain: has({ node: text, platform: text, arch: text }),
     note: orNull(text),
+    atWork: oneOf(true, undefined),
     at: time,
   },
   observed: { commit: object, tree: object, left, began: time, at: time },
@@ -201,11 +204,11 @@ function against(e: Entry, line: OfId, j: Journal): string | null {
     return line.deadline > line.at ? null : 'its deadline is not after its start'
   }
   if (!e.admit) return `${kind} with no admit`
-  if (kind === 'resolved') return e.over?.kind === 'interrupted' && e.over.child === 'unknown' && !e.resolved ? null : 'there was nothing to resolve'
+  if (kind === 'resolved') return e.over && blocks(e, false) ? null : 'there was nothing to resolve'
   if (e.over) return `${kind} after its end`
   if (kind === 'interrupted') {
     // Stopped by the developer in its stage: that all was ended was seen, and is the line before.
-    const stopped = line.during === 'stage' && line.child === 'gone' && e.end !== null && e.seen === null && !e.lost
+    const stopped = line.during === 'stage' && line.child === 'gone' && e.end !== null && !e.end.atWork && e.seen === null && !e.lost
     return stopped || (line.during === duringOf(e) && line.child === childOf(e)) ? null : `interrupted ${line.during} with child ${line.child} is not what its lines say`
   }
   if (e.lost) return `${kind} after a line was lost`
@@ -257,7 +260,7 @@ function take(e: Entry, line: OfId, n: number, j: Journal): void {
   else e.over ??= line
 }
 
-const isLook = (line: OfId): line is Look['line'] => ['request', 'observed', 'observation-unavailable'].includes(line.kind) || (line.kind === 'refused' && line.code === 'capture-incomplete')
+const isLook = (line: OfId): line is NonNullable<Look['line']> => ['request', 'observed', 'observation-unavailable'].includes(line.kind) || (line.kind === 'refused' && line.code === 'capture-incomplete')
 
 const blank = (id: string): Entry => ({ id, key: keyOf(id), registration: null, admit: null, request: null, start: null, child: null, end: null, endedAt: 0, seen: null, over: null, resolved: null, lost: false, damage: null })
 
@@ -314,6 +317,7 @@ export function parse(bytes: Buffer): Journal {
       // It may have been anything, a launch among it.
       if (!e.over) e.lost = true
       e.damage ??= `line ${n + 1} of the journal is of a kind, a version or a form this code does not know`
+      j.looks.push({ n, entry: e, sound: false, line: null })
       continue
     }
     const line = value as unknown as OfId

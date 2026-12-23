@@ -14,7 +14,8 @@ const MAX_OUTPUT = MAX_OUTPUT_MB * 1024 * 1024
 const PIPE_GRACE_MS = 2000
 
 // `killed`: there only when it was ended before its own end. `all`: it and all it started were seen to end.
-export type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string; cut: string[]; ms: number; killed?: 'all' | 'unsure' }
+// `held`: there only when something still had what it prints to a while after its end.
+export type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string; cut: string[]; ms: number; killed?: 'all' | 'unsure'; held?: true }
 
 /** What a caller may have of a command as it runs. `started` is told its process as soon as there is one, and must not throw. `stop` ends it, and all it started, before its time. */
 export type Hand = { started?: (pid: number) => void; stop?: AbortSignal }
@@ -65,6 +66,7 @@ export function command(argv: string[], cwd: string, env: Env, timeoutMs: number
     let timedOut = false
     let done = false
     let killed: Exit['killed']
+    let held = false
     let grace: NodeJS.Timeout | undefined
     let timer: NodeJS.Timeout | undefined
     const finish = (code: number | null, error: string | null): void => {
@@ -73,7 +75,7 @@ export function command(argv: string[], cwd: string, env: Env, timeoutMs: number
       clearTimeout(timer)
       clearTimeout(grace)
       hand.stop?.removeEventListener('abort', end)
-      resolve({ code, timedOut, error, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), cut: [...cut], ms: Math.round(performance.now() - started), ...(killed && { killed }) })
+      resolve({ code, timedOut, error, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), cut: [...cut], ms: Math.round(performance.now() - started), ...(killed && { killed }), ...(held && { held }) })
     }
     // The end is what is kept: the verdict is the last line.
     const take = (into: Buffer[], name: string) => {
@@ -109,6 +111,7 @@ export function command(argv: string[], cwd: string, env: Env, timeoutMs: number
         child.stdout?.destroy()
         child.stderr?.destroy()
         // Something it started still had them.
+        held = true
         if (killed) killed = 'unsure'
         finish(code, signal ? `ended by ${signal}` : null)
       }, PIPE_GRACE_MS)

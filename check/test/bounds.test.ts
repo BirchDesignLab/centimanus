@@ -6,9 +6,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { approve, copy, drive, ends, git, held, kindsOf, linesOf, storeOf, test, tmp, world, write } from './helpers.ts'
+import { inside } from '../../compare/src/where.ts'
+import { approve, asked, copy, drive, ends, git, held, kill, kindsOf, lineOf, linesOf, refused, storeOf, test, tmp, world, write } from './helpers.ts'
 
-describe('what a run is bound to', { concurrency: 2 }, () => {
+describe('what a run is bound to', { concurrency: 3 }, () => {
   test('the judge or the recipe other than it was approved: refused, and nothing of it runs', async () => {
     const w = world({ files: { 'check/pinned/more.txt': 'x' }, recipe: { pinned: ['check/judge.mjs', 'check/pinned'] } })
     await approve(w)
@@ -28,6 +29,13 @@ describe('what a run is bound to', { concurrency: 2 }, () => {
       assert.match(r.why ?? '', file === '.gitignore' ? /approved, and not in the version/ : new RegExp(`^${file}`))
       if (was === null) fs.rmSync(path.join(w.root, file))
       else write(w.root, file, was)
+    }
+    // The same folder under a name in other letters is the same store, and was not approved by that name.
+    if (process.platform === 'win32') {
+      const other = path.join(path.dirname(w.root), path.basename(w.root).toUpperCase())
+      fs.renameSync(w.root, other)
+      w.root = other
+      assert.match(await refused(w, 'approval-changed', 'run', 'judge'), /approve it again/)
     }
     assert.ok(!linesOf(w).some((l) => l.kind === 'stage-start'))
   })
@@ -101,13 +109,26 @@ await entry(() => (fs.lstatSync(link, { throwIfNoEntry: false }) ? fs.unlinkSync
   test('no clean place to make the version in: refused, and what is above is named', async () => {
     const w = world()
     await approve(w)
+    // Clean as the version is made, and not just before the start. That another place is clean is no help.
+    const late = drive(w, { hold: 'ready' }, ['run', 'judge', '--id', 'late'])
+    await late.held
     write(w.data, 'package.json', '{}')
+    late.tell('go')
+    assert.deepEqual([held(await late.done, 2).refused, kindsOf(w, 'late')], ['unclean-work', ['admit', 'request', 'refused']])
     fs.mkdirSync(path.join(w.temp, 'node_modules'))
     const r = await ends(w, 2, 'run', 'judge')
     assert.deepEqual([r.status, r.refused], ['refused', 'unclean-work'])
     for (const what of [path.join(w.data, 'package.json'), path.join(w.temp, 'node_modules')]) assert.ok(r.why?.includes(fs.realpathSync.native(what)), r.why ?? '')
     fs.rmdirSync(path.join(w.temp, 'node_modules'))
+    // In the temporary folder, and what is left there goes once it is known that nothing is at work in it.
+    const dead = drive(w, { hold: 'stage-start' }, ['run', 'judge', '--id', 'dead'])
+    await dead.held
+    const { cell } = lineOf(w, 'dead', 'stage-start') as { cell: string }
+    assert.ok(inside(fs.realpathSync.native(w.temp), cell))
+    await kill(dead)
+    held(await asked(w, ['resolve', 'dead', '--gone']), 0)
     await ends(w, 0, 'run', 'judge')
+    assert.deepEqual(fs.readdirSync(path.dirname(cell)), [])
     assert.equal(fs.readdirSync(w.data).includes('centimanus-check-1'), false)
   })
 

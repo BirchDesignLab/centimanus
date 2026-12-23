@@ -45,16 +45,20 @@ const say = (verdict, code) => { process.stdout.write(JSON.stringify({ verdict, 
 const gate = process.env.CHECK_GATE
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 const there = (name, body) => { fs.writeFileSync(path.join(gate, name + '.new'), body); fs.renameSync(path.join(gate, name + '.new'), path.join(gate, name)) }
-if (word === 'orphan') {
-  // One whose parent is gone: no end of the judge's tree finds it. It has what the judge prints to.
-  const born = "console.log(require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 100000)'], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, detached: true }).pid); process.exit()"
+const [what, end] = word.split(' ')
+if (what === 'holds' || what === 'sits') {
+  // One whose parent is gone: no end of the judge's tree finds it. It has what the judge prints to, or the
+  // cell as its folder, and not the other.
+  const how = what === 'holds' ? { stdio: ['ignore', 'ignore', 'inherit'], cwd: gate } : { stdio: 'ignore' }
+  const born = "console.log(require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 100000)'], { ..." + JSON.stringify(how) + ", windowsHide: true, detached: true }).pid); process.exit()"
   there('grandchild', String(spawnSync(process.execPath, ['-e', born], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout))
-  pause(100000)
-}
-if (gate) {
-  if (word === 'parent') there('grandchild', String(spawn(process.execPath, ['-e', 'setTimeout(() => {}, 50000)'], { stdio: 'inherit', windowsHide: true, detached: process.platform === 'win32' }).pid))
+  if (end === 'hangs') pause(100000)
+} else if (gate) {
+  // Not in the cell: there Windows would keep the cell whole, whatever this code does.
+  if (word === 'parent') there('grandchild', String(spawn(process.execPath, ['-e', 'setTimeout(() => {}, 50000)'], { cwd: gate, stdio: 'inherit', windowsHide: true, detached: process.platform === 'win32' }).pid))
   there('started-' + word, String(process.pid))
   for (const until = Date.now() + 50000; !fs.existsSync(path.join(gate, 'go')) && Date.now() < until;) pause(10)
+  there('went-on', '')
 }
 if (word === 'hang') {
   // What an ended process leaves on Windows is this and an exit of 1.
@@ -86,7 +90,7 @@ export function world(over: { files?: Record<string, string>; recipe?: Record<st
 }
 
 export type Said = { code: number | null; json: Record<string, unknown>; err: string; ms: number }
-export type Going = { child: ChildProcess; done: Promise<Said>; pid: number }
+export type Going = { child: ChildProcess; done: Promise<Said>; pid: number; said: () => string }
 
 const undoing = new AsyncLocalStorage<Set<() => void>>()
 /** What is undone as this test ends, however it does: a process that is left would keep its file from ending. */
@@ -132,7 +136,7 @@ export function start(w: World, args: string[], over: { env?: NodeJS.ProcessEnv;
     })
   })
   done.catch(() => {})
-  return { child, done, pid: child.pid as number }
+  return { child, done, pid: child.pid as number, said: () => err }
 }
 export const cli = async (w: World, ...args: string[]): Promise<Said> => await start(w, args).done
 
@@ -224,10 +228,10 @@ export async function kill(going: Going): Promise<void> {
   await going.done
 }
 
-export type Driven = Going & { held: Promise<void>; tell: (what: 'go' | 'SIGINT' | 'SIGTERM') => void }
+export type Driven = Going & { held: Promise<void>; tell: (what: 'go' | 'SIGINT' | 'SIGTERM' | 'throw') => void }
 /** The command with what a test may give it. `held` comes when it stands at the moment it was to stop at. */
-export function drive(w: World, how: Drive, args: string[], over: { env?: NodeJS.ProcessEnv } = {}): Driven {
-  const going = start(w, [path.join(copy(), 'check', 'src', 'main.ts'), JSON.stringify(how), ...args], { ...over, program: path.join(import.meta.dirname, 'driver.ts'), ipc: true })
+export function drive(w: World, how: Drive, args: string[], over: { env?: NodeJS.ProcessEnv; copy?: string } = {}): Driven {
+  const going = start(w, [path.join(over.copy ?? copy(), 'check', 'src', 'main.ts'), JSON.stringify(how), ...args], { ...over, program: path.join(import.meta.dirname, 'driver.ts'), ipc: true })
   const held = new Promise<void>((resolve, reject) => {
     going.child.once('message', () => resolve())
     going.done.then((s) => reject(new Error(`it ended before ${how.hold}: ${JSON.stringify(s)}`)), reject)
