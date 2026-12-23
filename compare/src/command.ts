@@ -13,7 +13,11 @@ const MAX_OUTPUT = MAX_OUTPUT_MB * 1024 * 1024
 // How long the pipes may stay open after the process ended: a program it left behind can hold them.
 const PIPE_GRACE_MS = 2000
 
-export type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string; cut: string[]; ms: number }
+// `killed`: there only when it was ended before its own end. `all`: it and all it started were seen to end.
+export type Exit = { code: number | null; timedOut: boolean; error: string | null; stdout: string; stderr: string; cut: string[]; ms: number; killed?: 'all' | 'unsure' }
+
+/** What a caller may have of a command as it runs. `started` is told its process as soon as there is one, and must not throw. `stop` ends it, and all it started, before its time. */
+export type Hand = { started?: (pid: number) => void; stop?: AbortSignal }
 
 // By its full path: a bare name is looked for in the current folder first.
 const TASKKILL = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
@@ -40,17 +44,18 @@ export function resolved(argv: string[], node: string = process.execPath): strin
   return argv
 }
 
-function killTree(pid: number): void {
+// Gives whether the system said that all of it was ended.
+function killTree(pid: number): boolean {
   try {
-    if (process.platform === 'win32') spawnSync(TASKKILL, ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000, windowsHide: true })
-    else process.kill(-pid, 'SIGKILL')
+    if (process.platform === 'win32') return spawnSync(TASKKILL, ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000, windowsHide: true }).status === 0
+    return process.kill(-pid, 'SIGKILL')
   } catch {
-    // already gone
+    return false // already gone
   }
 }
 
 /** Starts a command, written as `resolved` gives it, and waits for its end. */
-export function command(argv: string[], cwd: string, env: Env, timeoutMs: number): Promise<Exit> {
+export function command(argv: string[], cwd: string, env: Env, timeoutMs: number, hand: Hand = {}): Promise<Exit> {
   return new Promise((resolve) => {
     const [program, ...args] = argv as [string, ...string[]]
     const started = performance.now()
@@ -59,6 +64,7 @@ export function command(argv: string[], cwd: string, env: Env, timeoutMs: number
     const cut = new Set<string>()
     let timedOut = false
     let done = false
+    let killed: Exit['killed']
     let grace: NodeJS.Timeout | undefined
     let timer: NodeJS.Timeout | undefined
     const finish = (code: number | null, error: string | null): void => {
@@ -66,7 +72,8 @@ export function command(argv: string[], cwd: string, env: Env, timeoutMs: number
       done = true
       clearTimeout(timer)
       clearTimeout(grace)
-      resolve({ code, timedOut, error, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), cut: [...cut], ms: Math.round(performance.now() - started) })
+      hand.stop?.removeEventListener('abort', end)
+      resolve({ code, timedOut, error, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), cut: [...cut], ms: Math.round(performance.now() - started), ...(killed && { killed }) })
     }
     // The end is what is kept: the verdict is the last line.
     const take = (into: Buffer[], name: string) => {
@@ -81,6 +88,11 @@ export function command(argv: string[], cwd: string, env: Env, timeoutMs: number
       }
     }
     let child: ReturnType<typeof spawn>
+    const end = (): void => {
+      if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
+      killed = killTree(child.pid) ? 'all' : 'unsure'
+      child.kill('SIGKILL')
+    }
     try {
       child = spawn(program, args, { cwd, env: env as NodeJS.ProcessEnv, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (e) {
@@ -96,15 +108,19 @@ export function command(argv: string[], cwd: string, env: Env, timeoutMs: number
       grace = setTimeout(() => {
         child.stdout?.destroy()
         child.stderr?.destroy()
+        // Something it started still had them.
+        if (killed) killed = 'unsure'
         finish(code, signal ? `ended by ${signal}` : null)
       }, PIPE_GRACE_MS)
     })
     child.on('close', (code, signal) => finish(code, signal ? `ended by ${signal}` : null))
     timer = setTimeout(() => {
       timedOut = true
-      if (child.pid) killTree(child.pid)
-      child.kill('SIGKILL')
+      end()
     }, timeoutMs)
+    if (child.pid) hand.started?.(child.pid)
+    hand.stop?.addEventListener('abort', end, { once: true })
+    if (hand.stop?.aborted) end()
   })
 }
 
