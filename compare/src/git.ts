@@ -17,7 +17,9 @@ const KEPT = new Set(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSY
 export class Refused extends Error {}
 
 export type Store = { dir: string; git: string }
-export type GitAsk = { workTree?: string; index?: string; input?: Buffer | string }
+// `past`: the command goes past what it cannot do, so its exit 1 is an answer, with the reason on
+// standard error.
+export type GitAsk = { workTree?: string; index?: string; input?: Buffer | string; past?: boolean }
 
 function environment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
@@ -36,12 +38,12 @@ const noHooks = (dir: string): string => path.join(dir, 'store.git', 'no-hooks')
 
 type Said = { out: Buffer; err: Buffer }
 
-function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, input: Buffer | string = '', into: number | 'pipe' = 'pipe'): Said {
+function start(cwd: string, args: string[], env: NodeJS.ProcessEnv, input: Buffer | string = '', into: number | 'pipe' = 'pipe', past = false): Said {
   starts++
   // No hook of anyone's runs, whatever the machine's settings say, the making of the store included.
   const quiet = ['-c', `core.hooksPath=${noHooks(cwd)}`]
   const r = spawnSync('git', [...quiet, ...args], { cwd, env, input, timeout: TIMEOUT_MS, maxBuffer: MAX_BYTES, windowsHide: true, stdio: ['pipe', into, 'pipe'] })
-  if (r.error || r.status !== 0) {
+  if (r.error || (r.status !== 0 && !(past && r.status === 1))) {
     const said = r.stderr?.toString('utf8').trim()
     throw new Error(`git ${args.find((a) => /^[a-z]/.test(a) && !a.includes('=') && !a.includes(path.sep))} failed: ${said || r.error?.message || `it ended with ${r.status ?? r.signal}`}`)
   }
@@ -56,7 +58,7 @@ export function gitSaid(store: Store, args: string[], ask: GitAsk = {}, into?: n
   if (ask.index) env.GIT_INDEX_FILE = ask.index
   env.GIT_AUTHOR_NAME = env.GIT_COMMITTER_NAME = 'compare'
   env.GIT_AUTHOR_EMAIL = env.GIT_COMMITTER_EMAIL = 'compare@localhost'
-  return start(store.dir, args, env, ask.input, into)
+  return start(store.dir, args, env, ask.input, into, ask.past)
 }
 
 /** Runs git on the store and gives its standard output as bytes. */

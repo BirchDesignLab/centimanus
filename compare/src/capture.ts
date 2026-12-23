@@ -9,13 +9,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { git, gitLine, gitSaid, Refused, trackedPaths, withScratch } from './git.ts'
-import type { Store } from './git.ts'
+import type { GitAsk, Store } from './git.ts'
 import { gitFolders } from './where.ts'
 
 export type Left = { path: string; why: string }
 export type Scan = { tree: string; left: Left[] }
 export type Capture = Scan & { commit: string }
 export type Between = (attempt: number) => void
+
+// What a capture asks of the machine that the machine may refuse. A test gives its own, to make a
+// named path refuse to be listed, looked at or opened, whoever runs it and whatever the disk allows.
+export type Machine = { lstat: (file: string) => fs.Stats; said: typeof gitSaid; tracked: typeof trackedPaths }
+export const MACHINE: Machine = { lstat: (file) => fs.lstatSync(file), said: gitSaid, tracked: trackedPaths }
 
 const TRIES = 3
 const HEAD = 'refs/captures/head'
@@ -30,9 +35,9 @@ type At = 'file' | 'folder' | 'link' | 'gone' | { error: string }
 // What one capture has read of the folders, so each is read once.
 type Seen = { kinds: Map<string, At>; names: Map<string, { exact: Set<string>; lower: Map<string, string> }> }
 
-function lookAt(file: string): At {
+function lookAt(machine: Machine, file: string): At {
   try {
-    const stat = fs.lstatSync(file)
+    const stat = machine.lstat(file)
     return stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : stat.isDirectory() ? 'folder' : 'gone'
   } catch (e) {
     // Only "no such file" is absence. A file that may not be looked at is there.
@@ -64,7 +69,7 @@ function spelled(folder: string, name: string, seen: Seen): string {
 
 // The path as the folders spell it, when it is a plain file reached through plain folders; else
 // null. A link or a junction on the way, or a place that cannot be looked at, is named in `left`.
-function plain(root: string, raw: string, seen: Seen, left: Map<string, string>): string | null {
+function plain(machine: Machine, root: string, raw: string, seen: Seen, left: Map<string, string>): string | null {
   const parts = textOf(raw).split('/')
   let shown = ''
   let at: At = 'gone'
@@ -75,7 +80,7 @@ function plain(root: string, raw: string, seen: Seen, left: Map<string, string>)
     const asked = shown ? `${shown}/${part}` : part
     // A file where the path needs a folder: what was tracked under that name is gone.
     if (at === 'file') return null
-    at = seen.kinds.get(asked) ?? lookAt(path.join(root, asked))
+    at = seen.kinds.get(asked) ?? lookAt(machine, path.join(root, asked))
     seen.kinds.set(asked, at)
     if (at === 'gone') return null
     if (typeof at === 'object') {
@@ -117,12 +122,12 @@ export function clash(files: string[]): string | null {
 }
 
 // Everything that goes into the next tree, and what is left out.
-function listing(store: Store, root: string, exclude: string[]): { files: string[]; left: Left[] } {
+function listing(machine: Machine, store: Store, root: string, exclude: string[]): { files: string[]; left: Left[] } {
   const left = new Map<string, string>()
   const said = withScratch(store, (empty) => {
     // Against an empty index every file the ignore rules let through is "others".
     const args = ['ls-files', '-z', '-o', '--exclude-standard', ...exclude.map((p) => `--exclude=${p}`)]
-    return gitSaid(store, args, { workTree: root, index: empty })
+    return machine.said(store, args, { workTree: root, index: empty })
   })
   // Git goes on past a folder it may not list, and only warns.
   for (const m of said.err.toString('latin1').matchAll(/^warning: could not open directory '(.*?)\/?': /gm)) left.set(textOf(m[1] as string), 'its files cannot be listed')
@@ -132,11 +137,11 @@ function listing(store: Store, root: string, exclude: string[]): { files: string
     else names.push(name)
   }
   // Tracked files are in whatever the ignore rules say, the recipe's included.
-  if (gitFolders(root)) for (const name of trackedPaths(store, root)) names.push(name)
+  if (gitFolders(root)) for (const name of machine.tracked(store, root)) names.push(name)
   const seen: Seen = { kinds: new Map(), names: new Map() }
   const files = new Set<string>()
   for (const name of names) {
-    const file = plain(root, name, seen, left)
+    const file = plain(machine, root, name, seen, left)
     if (file !== null) files.add(file)
   }
   const why = clash([...files])
@@ -182,18 +187,47 @@ function asOnePack(store: Store): string[] {
   return packs < PACKS ? ['-c', 'core.bigFileThreshold=1'] : []
 }
 
+// What git says, in the C locale, of a file it may not open.
+const UNOPENED = /^error: open\("(.*)"\): (.*?)\r?$/gm
+
+// Puts the files into the index, and gives those git may not open, each with its reason: they are
+// not in the index. `update-index` stops at the first of them, so then there is one more pass,
+// however many there are: `add` goes past each and names it. That pass starts from every name with
+// an object that is none, so a file that was not read is one that still has it.
+function stage(store: Store, machine: Machine, files: string[], ask: GitAsk & { index: string }): Map<string, string> {
+  const pack = asOnePack(store)
+  try {
+    machine.said(store, [...pack, 'update-index', '--add', '--remove', '-z', '--stdin'], { ...ask, input: nul(files) })
+    return new Map()
+  } catch (e) {
+    if (!(e as Error).message.includes('error: open("')) throw e
+  }
+  fs.rmSync(ask.index, { force: true })
+  const none = 'f'.repeat(gitLine(store, ['hash-object', '--stdin']).length)
+  git(store, ['update-index', '-z', '--index-info'], { ...ask, input: nul(files.map((name) => `100644 ${none} 0\t${name}`)) })
+  const { err } = machine.said(store, [...pack, 'add', '-u', '--ignore-errors'], { ...ask, past: true })
+  const why = new Map([...err.toString('latin1').matchAll(UNOPENED)].map((m) => [m[1] as string, m[2] as string]))
+  const unread = nulList(git(store, ['ls-files', '-s', '-z'], ask))
+    .filter((entry) => entry.split(' ')[1] === none)
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  // Only what git says it may not open is left out. Anything else ends the capture.
+  if (unread.some((name) => !why.has(name))) throw new Error(`git add failed: ${err.toString('utf8').trim()}`)
+  if (unread.length) git(store, ['update-index', '--force-remove', '-z', '--stdin'], { ...ask, input: nul(unread) })
+  return new Map(unread.map((name) => [name, why.get(name) as string]))
+}
+
 /**
  * One look at the worktree, as a tree in the store. Nothing is kept as a capture. Every file is
  * read: each look has a new index, so there is no size or time to go by and no file is taken as
  * unchanged. A save of the same length in the same second would be missed for good otherwise.
  */
-export function scan(store: Store, root: string, exclude: string[]): Scan {
+export function scan(store: Store, root: string, exclude: string[], machine: Machine = MACHINE): Scan {
   followExcludes(store, root)
-  const { files, left } = listing(store, root, exclude)
+  const { files, left } = listing(machine, store, root, exclude)
   return withScratch(store, (index) => {
     const ask = { workTree: root, index }
     // Plumbing, so the ignore rules are not asked again and each name is taken as it is given.
-    if (files.length) git(store, [...asOnePack(store), 'update-index', '--add', '--remove', '-z', '--stdin'], { ...ask, input: nul(files) })
+    const refused = files.length ? stage(store, machine, files, ask) : new Map<string, string>()
     const wanted = new Set(files)
     const held = new Set(nulList(git(store, ['ls-files', '-z'], ask)))
     const stale = [...held].find((name) => !wanted.has(name))
@@ -201,7 +235,12 @@ export function scan(store: Store, root: string, exclude: string[]): Scan {
     // Git passes over a name it will not take, such as `nul`, and says so only as a warning.
     for (const name of files) {
       if (held.has(name)) continue
-      const at = lookAt(path.join(root, textOf(name)))
+      const reason = refused.get(name)
+      if (reason !== undefined) {
+        left.push({ path: textOf(name), why: `it cannot be opened: ${reason}` })
+        continue
+      }
+      const at = lookAt(machine, path.join(root, textOf(name)))
       if (at === 'file') left.push({ path: textOf(name), why: 'git will not take this name' })
       else if (typeof at === 'object') left.push({ path: textOf(name), why: unseen(at) })
     }
@@ -213,11 +252,11 @@ export function scan(store: Store, root: string, exclude: string[]): Scan {
 }
 
 /** Two full looks that agree, kept as a commit whose parent is the capture before it. */
-export function capture(store: Store, root: string, exclude: string[], between?: Between): Capture {
+export function capture(store: Store, root: string, exclude: string[], between?: Between, machine: Machine = MACHINE): Capture {
   for (let attempt = 1; attempt <= TRIES; attempt++) {
-    const first = scan(store, root, exclude)
+    const first = scan(store, root, exclude, machine)
     between?.(attempt)
-    const second = scan(store, root, exclude)
+    const second = scan(store, root, exclude, machine)
     if (first.tree !== second.tree) continue
     let parent: string[] = []
     try {

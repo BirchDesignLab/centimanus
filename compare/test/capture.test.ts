@@ -2,14 +2,15 @@
 // made up and lives in a temp folder.
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { clash } from '../src/capture.ts'
+import { clash, MACHINE } from '../src/capture.ts'
 import { now, pin, run, show } from '../src/compare.ts'
 import { gitStarts } from '../src/git.ts'
-import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, storeDir, tmp, withGlobal, world, write } from './helpers.ts'
+import { bytesCheck, bytesIn, git, PASS, picture, read, recipe, refusing, storeDir, tmp, withGlobal, world, write } from './helpers.ts'
+import type { Refusals } from './helpers.ts'
 
 test('rule 1: pin, now, run and show leave every byte, the index, the refs and status as they were', async () => {
   const w = world({ 'a.txt': 'one\ntwo\n', 'b.txt': 'three\n', '.gitignore': 'out/\n' })
@@ -329,7 +330,16 @@ test('a file git will not take is left out and named', () => {
 
 const tool = (name: string, ...args: string[]): string => execFileSync(path.join(process.env.SystemRoot ?? '', 'System32', name), args, { encoding: 'utf8' }).trim()
 
-test('a folder that cannot be listed is left out and named', { skip: process.getuid?.() === 0 }, () => {
+test('a folder that cannot be listed is left out and named', () => {
+  const w = world()
+  write(w.root, 'sub/priv/x.txt', 'x\n')
+  assert.deepEqual(pin({ ...w, machine: refusing(w.root, { list: ['sub/priv'] }) }).left, [{ path: 'sub/priv', why: 'its files cannot be listed' }])
+})
+
+// git's own listing is tried: an administrator may list what an access rule denies everyone else.
+const gitLists = (root: string, name: string): boolean => (spawnSync('git', ['ls-files', '-o', '--exclude-standard'], { cwd: root, encoding: 'utf8', windowsHide: true }).stdout ?? '').split('\n').includes(name)
+
+test('by an access rule: a folder git may not list is left out and named', (t) => {
   const w = world()
   write(w.root, 'sub/priv/x.txt', 'x\n')
   const folder = path.join(w.root, 'sub', 'priv')
@@ -338,6 +348,7 @@ test('a folder that cannot be listed is left out and named', { skip: process.get
   if (windows) tool('icacls.exe', folder, '/deny', `${me}:(RD)`)
   else fs.chmodSync(folder, 0)
   try {
+    if (gitLists(w.root, 'sub/priv/x.txt')) return t.skip('the access rule does not stop git listing the folder for this account')
     assert.deepEqual(pin(w).left, [{ path: 'sub/priv', why: 'its files cannot be listed' }])
   } finally {
     if (windows) tool('icacls.exe', folder, '/remove:d', me)
@@ -397,23 +408,74 @@ test('no hook of the developer\'s runs, not even when the store is made', async 
 })
 
 // A clone that has no trees fetches the ones it lacks when they are asked for, into its own objects.
-test('listing what a partial clone tracks fetches nothing into it', () => {
+// Whether git can list such a clone without the tree differs between versions; either way it may not
+// fetch.
+test('listing what a partial clone tracks fetches nothing into it', (t) => {
   const from = world({ 'in/a.txt': 'a\n', 'out/deep/b.txt': 'b\n' })
   git(from.root, 'config', 'uploadpack.allowFilter', 'true')
   const root = path.join(tmp('compare-partial'), 'clone')
   git(from.root, 'clone', '-q', '--sparse', '--filter=tree:0', `file://${from.root.split(path.sep).join('/')}`, root)
   git(root, 'sparse-checkout', 'set', '--cone', '--sparse-index', 'in')
-  // What the checkout fetched is gone again, so the index names a tree this clone does not have.
+  const sparse = git(root, 'ls-files', '--sparse').split('\n').includes('out/')
+  // What the checkout fetched is gone again: packs, and the promisor files beside them.
   const pack = path.join(root, '.git', 'objects', 'pack')
   for (const name of fs.readdirSync(pack)) fs.rmSync(path.join(pack, name), { force: true })
   const before = picture(root)
-  assert.throws(() => pin({ root, data: from.data }), /git ls-files failed/)
+  let outcome = 'git listed it'
+  try {
+    pin({ root, data: from.data })
+  } catch (e) {
+    assert.match((e as Error).message, /^git ls-files failed/)
+    outcome = 'git could not list it'
+  }
   assert.deepEqual(picture(root), before)
+  t.diagnostic(`${outcome}; the index ${sparse ? 'holds' : 'does not hold'} the folder as one entry`)
 })
 
-test('a tracked file that may not be looked at is left out and named with the error, not taken as deleted without a word', { skip: process.getuid?.() === 0 }, () => {
+test('a repository git cannot list is refused with git\'s words, and nothing is kept', () => {
+  const w = world()
+  const machine = {
+    ...MACHINE,
+    tracked: (): string[] => {
+      throw new Error('git ls-files failed: error: Could not read 0123abc')
+    },
+  }
+  assert.throws(() => pin({ ...w, machine }), /git ls-files failed: error: Could not read/)
+  assert.throws(() => now(w), /pin first/)
+})
+
+test('where git lists a clone without the folder it lacks, what is on disk is captured and nothing is said', async () => {
+  const w = world({ 'in/a.txt': 'a\n', 'out/b.txt': 'b\n' })
+  fs.rmSync(path.join(w.root, 'out'), { recursive: true })
+  write(w.root, 'out/loose.txt', 'loose\n')
+  // As git names a folder it holds as one entry, or not at all.
+  for (const listed of [['in/a.txt', 'out/'], ['in/a.txt']]) {
+    const machine = { ...MACHINE, tracked: (): string[] => listed }
+    assert.deepEqual(pin({ ...w, machine }).left, [])
+    write(w.root, 'in/a.txt', 'A\n')
+    write(w.root, 'out/loose.txt', 'LOOSE\n')
+    assert.deepEqual(
+      now({ ...w, machine }).units.map((u) => u.path),
+      ['in/a.txt', 'out/loose.txt'],
+    )
+    write(w.root, 'in/a.txt', 'a\n')
+    write(w.root, 'out/loose.txt', 'loose\n')
+  }
+})
+
+const UNLOOKED = [
+  { path: 'priv', why: 'its files cannot be listed' },
+  { path: 'priv/x.txt', why: 'it cannot be looked at: EPERM' },
+]
+
+test('a tracked file that may not be looked at is left out and named with the error, not taken as deleted without a word', () => {
   const w = world({ 'a.txt': 'a\n', 'priv/x.txt': 'x\n', 'gone.txt': 'g\n' })
   fs.rmSync(path.join(w.root, 'gone.txt'))
+  assert.deepEqual(pin({ ...w, machine: refusing(w.root, { list: ['priv'], look: ['priv/x.txt'] }) }).left, UNLOOKED)
+})
+
+test('by an access rule: a tracked file that may not be looked at is left out and named with the error', (t) => {
+  const w = world({ 'a.txt': 'a\n', 'priv/x.txt': 'x\n' })
   const folder = path.join(w.root, 'priv')
   const file = path.join(folder, 'x.txt')
   const windows = process.platform === 'win32'
@@ -423,14 +485,135 @@ test('a tracked file that may not be looked at is left out and named with the er
     tool('icacls.exe', folder, '/deny', `${me}:(RD)`)
   } else fs.chmodSync(folder, 0)
   try {
-    assert.deepEqual(pin(w).left, [
-      { path: 'priv', why: 'its files cannot be listed' },
-      { path: 'priv/x.txt', why: `it cannot be looked at: ${windows ? 'EPERM' : 'EACCES'}` },
-    ])
+    try {
+      fs.lstatSync(file)
+      return t.skip('the access rule does not stop this account looking at the file')
+    } catch {
+      // refused, as the rule says
+    }
+    // The folder's own row is the business of the test about listing.
+    assert.deepEqual(
+      pin(w).left.filter((l) => l.path !== 'priv'),
+      [{ path: 'priv/x.txt', why: `it cannot be looked at: ${windows ? 'EPERM' : 'EACCES'}` }],
+    )
   } finally {
     if (windows) {
       tool('icacls.exe', folder, '/remove:d', me)
       tool('icacls.exe', file, '/remove:d', me)
     } else fs.chmodSync(folder, 0o755)
+  }
+})
+
+const NOT_OPENED = 'it cannot be opened: Permission denied'
+
+test('a file git may not open is left out and named with git\'s reason, however many there are, and the rest are captured', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'priv/x.txt': 'x\n', 'priv/y.txt': 'y\n', 'gone.txt': 'g\n' })
+  fs.rmSync(path.join(w.root, 'gone.txt'))
+  const machine = refusing(w.root, { open: ['priv/x.txt', 'priv/y.txt'] })
+  const left = [
+    { path: 'priv/x.txt', why: NOT_OPENED },
+    { path: 'priv/y.txt', why: NOT_OPENED },
+  ]
+  assert.deepEqual(pin({ ...w, machine }).left, left)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  const n = now({ ...w, machine })
+  assert.deepEqual(n.left, left)
+  assert.deepEqual(
+    n.units.map((u) => u.path),
+    ['a.txt', 'b.txt'],
+  )
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(bytesCheck(['a.txt', 'b.txt', 'priv/x.txt', 'priv/y.txt', 'gone.txt'])) })
+  assert.deepEqual(bytesIn(r, 'both'), { 'a.txt': 'A\n', 'b.txt': 'B\n', 'priv/x.txt': null, 'priv/y.txt': null, 'gone.txt': null })
+})
+
+test('one refused file or three, a capture starts as many git processes', () => {
+  const cost = (open: string[]): number => {
+    const w = world({ 'a.txt': 'a\n', 'x.txt': 'x\n', 'y.txt': 'y\n', 'z.txt': 'z\n' })
+    const before = gitStarts()
+    assert.equal(pin({ ...w, machine: refusing(w.root, { open }) }).left.length, open.length)
+    return gitStarts() - before
+  }
+  assert.equal(cost(['x.txt', 'y.txt', 'z.txt']), cost(['x.txt']))
+})
+
+test('a file that refuses one look only gives another try, and is in the capture', () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+  const refused: Refusals = { open: ['a.txt'] }
+  let tries = 0
+  const p = pin({
+    ...w,
+    machine: refusing(w.root, refused),
+    between: (attempt) => {
+      tries = attempt
+      refused.open = []
+    },
+  })
+  assert.equal(tries, 2)
+  assert.deepEqual(p.left, [])
+  assert.deepEqual(now(w).units, [])
+})
+
+test('what git fails to read for another reason is not left out: the capture ends with it, and nothing is kept', () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n' })
+  assert.throws(() => pin({ ...w, machine: refusing(w.root, { open: ['a.txt'], broken: ['b.txt'] }) }), /b\.txt: failed to insert/)
+  assert.throws(() => now(w), /pin first/)
+})
+
+test('a capture in which every file refuses to be opened is refused, with each named', () => {
+  const w = world({ 'a.txt': 'a\n' })
+  assert.throws(() => pin({ ...w, machine: refusing(w.root, { open: ['a.txt'] }) }), /holds files, but none of them.*a\.txt: it cannot be opened/)
+})
+
+// libuv's UV_FS_O_EXLOCK, which Node passes on but does not name: a handle that shares nothing.
+// Windows refuses every other program that asks to read, an administrator's included.
+const shut = (file: string): number => fs.openSync(file, fs.constants.O_RDONLY | 0x10000000)
+
+test('a file another program holds shut is left out and named (Windows: a real handle that shares nothing)', { skip: process.platform === 'win32' ? false : 'only on Windows can a handle refuse other readers' }, () => {
+  const w = world({ 'a.txt': 'a\n', 'priv/x.txt': 'x\n', 'z.txt': 'z\n' })
+  const held = ['priv/x.txt', 'z.txt'].map((name) => shut(path.join(w.root, name)))
+  try {
+    assert.deepEqual(pin(w).left, [
+      { path: 'priv/x.txt', why: NOT_OPENED },
+      { path: 'z.txt', why: NOT_OPENED },
+    ])
+  } finally {
+    for (const fd of held) fs.closeSync(fd)
+  }
+  assert.deepEqual(
+    now(w).units.map((u) => [u.path, u.kind]),
+    [
+      ['priv/x.txt', 'added'],
+      ['z.txt', 'added'],
+    ],
+  )
+})
+
+test('by an access rule: a file that may be seen but not read is left out and named, and the capture goes on', (t) => {
+  const w = world({ 'a.txt': 'a\n', 'priv/x.txt': 'x\n' })
+  const file = path.join(w.root, 'priv', 'x.txt')
+  const windows = process.platform === 'win32'
+  const me = windows ? tool('whoami.exe') : ''
+  if (windows) tool('icacls.exe', file, '/deny', `${me}:(RD)`)
+  else fs.chmodSync(file, 0)
+  try {
+    // git's own read is tried: Node's may pass, for an administrator, where git's is refused.
+    if (spawnSync('git', ['hash-object', '--no-filters', 'priv/x.txt'], { cwd: w.root, windowsHide: true }).status === 0) return t.skip('the access rule does not stop git reading the file for this account')
+    assert.deepEqual(pin(w).left, [{ path: 'priv/x.txt', why: NOT_OPENED }])
+  } finally {
+    if (windows) tool('icacls.exe', file, '/remove:d', me)
+    else fs.chmodSync(file, 0o644)
+  }
+})
+
+test('a folder another program holds shut is left out and named (Windows: a real handle that shares nothing)', { skip: process.platform === 'win32' ? false : 'only on Windows can a handle refuse other readers' }, (t) => {
+  const w = world()
+  write(w.root, 'sub/priv/x.txt', 'x\n')
+  const held = shut(path.join(w.root, 'sub', 'priv'))
+  try {
+    if (gitLists(w.root, 'sub/priv/x.txt')) return t.skip('the handle does not stop git listing the folder on this machine')
+    assert.deepEqual(pin(w).left, [{ path: 'sub/priv', why: 'its files cannot be listed' }])
+  } finally {
+    fs.closeSync(held)
   }
 })
