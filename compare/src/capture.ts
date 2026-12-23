@@ -270,7 +270,7 @@ export function scan(store: Store, root: string, exclude: string[], machine: Mac
 
 // The newest capture, or two nulls where there is none. A ref git cannot read it passes over with a
 // warning and exit 0, which must not pass for none.
-function headOf(store: Store): { commit: string | null; tree: string | null } {
+export function headOf(store: Store): { commit: string | null; tree: string | null } {
   const { out, err } = gitSaid(store, ['for-each-ref', '--format=%(objectname) %(tree)', HEAD])
   const row = out.toString('utf8').trim()
   const found = /^([0-9a-f]+) ([0-9a-f]+)$/.exec(row)

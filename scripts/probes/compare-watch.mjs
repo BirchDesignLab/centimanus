@@ -13,7 +13,8 @@
 // names leave out of the events they leave out of every capture too, at any depth, and so do the
 // repository's ignore rules. None of these keeps out a file the repository tracks: that is captured.
 // A pending save or uncertainty gets one more look when the watch ends. Beside the store it keeps
-// compare's own state, which holds the watched folder's path, so compare's commands open it:
+// compare's own state, which holds the watched folder's path, so compare's commands open it, all but
+// `pin`: the store is marked as the watch's, with what it leaves out.
 // CENTIMANUS_DATA=<out>/data npm run compare -- chain --root <dir>
 //
 // It never reads a session's transcript or rollout, installs or calls a hook, changes the project,
@@ -32,7 +33,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import { capture, HEAD, TRIES } from '../../compare/src/capture.ts'
-import { keepState } from '../../compare/src/compare.ts'
+import { keepState, keepWatch } from '../../compare/src/compare.ts'
 import { takeLock } from '../../compare/src/lock.ts'
 import { git, gitLine, openStore } from '../../compare/src/git.ts'
 import { units } from '../../compare/src/units.ts'
@@ -87,6 +88,8 @@ const KNOWN = [
   [/is not the top of a git worktree/, 'the folder is not a git worktree'],
   [/holds files, but none of them/, 'every file would be left out'],
   [/the store spells/, 'the store spells a path other than the folder does'],
+  [/has a start that is not a watch's/, "the store has a start that is not a watch's"],
+  [/the watch that keeps this store leaves out/, "the store's watch leaves out other patterns"],
   [/changed ranges|showed no change|cannot give the content|gave only part/, 'the store gave an answer that cannot be trusted'],
 ]
 
@@ -279,6 +282,8 @@ export function makeLooker({ root, data, salt, between, exclude = [], analyze = 
       fs.mkdirSync(dir, { recursive: true })
       release = takeLock(dir, 'watch', () => {})
       store = openStore(dir)
+      // Before the first capture: the store is this watch's, and `pin` is refused in it.
+      keepWatch(store, exclude)
       let result
       try {
         result = capture(store, root, exclude, between, undefined, observer(seen, progress))

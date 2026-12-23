@@ -14,7 +14,7 @@ import path from 'node:path'
 import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { chain } from '../../compare/src/compare.ts'
+import { chain, pin } from '../../compare/src/compare.ts'
 import { git, lines, picture, storeDir, tmp, world, write } from '../../compare/test/helpers.ts'
 import { fileId, inWorker, makeLooker, measure, reason, slower, uncertainty, watch } from './compare-watch.mjs'
 
@@ -1303,6 +1303,45 @@ test('compare opens the store a watch made: chain lists the same captures, with 
   assert.equal(further.code, 0, further.stderr)
   assert.match(further.stdout, /a\.txt:2/)
   assert.doesNotMatch(further.stdout, /node_modules/)
+})
+
+test('a watch\'s store is not pinned by hand: nothing moves, nothing left out gets in, and compare and the probe see no change', SLOW, async () => {
+  const { root, data } = world({ 'a.txt': 'a\n' })
+  write(root, 'dist/artifact.txt', 'built, and left out by the watch\n')
+  const salt = Buffer.from('salt')
+  const look = () => makeLooker({ root, data, salt, exclude: ['dist'] }).look()
+  const command = (...args) => node([path.join(import.meta.dirname, '..', '..', 'compare', 'src', 'main.ts'), ...args, '--root', root], { CENTIMANUS_DATA: data }).done
+  const objects = () => git(path.join(storeDir(data), 'store.git'), 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)').split('\n')
+  const head = () => fs.readFileSync(path.join(storeDir(data), 'store.git', 'refs', 'captures', 'head'), 'utf8')
+
+  const first = look()
+  assert.equal(first.capture, 'landed', first.failed)
+  const before = head()
+  const pinned = await command('pin')
+  assert.equal(pinned.code, 2, pinned.stdout)
+  assert.match(pinned.stderr, /a watch keeps the start in this store/)
+  assert.equal(head(), before)
+  assert.ok(objects().includes(git(root, 'hash-object', 'a.txt').trim()))
+  assert.ok(!objects().includes(git(root, 'hash-object', 'dist/artifact.txt').trim()))
+
+  const second = look()
+  assert.deepEqual([second.capture, second.changed, second.sincePin], ['landed', false, { files: 0, units: 0 }])
+  const told = await command('chain')
+  assert.equal(told.code, 0, told.stderr)
+  assert.match(told.stdout, /  the start\n/)
+  assert.doesNotMatch(told.stdout, /unit/)
+  const further = await command('now')
+  assert.equal(further.code, 0, further.stderr)
+  assert.match(further.stdout, /nothing has changed since the start/)
+})
+
+test('a store that has a start of its own takes no capture from a watch, and the reason is told', SLOW, () => {
+  const { root, data } = world()
+  pin({ root, data })
+  const before = chain({ root, data }).steps.map((s) => s.commit)
+  const seen = makeLooker({ root, data, salt: Buffer.from('salt') }).look()
+  assert.deepEqual([seen.capture, seen.failed, seen.scans], ['failed', "the store has a start that is not a watch's", []])
+  assert.deepEqual(chain({ root, data }).steps.map((s) => s.commit), before)
 })
 
 test('compare\'s state is kept when the analysis fails and when the capture thread dies, and a head git cannot read is no capture', SLOW, async () => {

@@ -8,7 +8,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { capture, clash, HEAD, MACHINE } from '../src/capture.ts'
 import type { Observer } from '../src/capture.ts'
-import { chain, keepState, now, pin, run, show } from '../src/compare.ts'
+import { chain, keepState, keepWatch, now, pin, run, show } from '../src/compare.ts'
 import { git as gitOn, gitLine, gitStarts, openStore } from '../src/git.ts'
 import type { Store } from '../src/git.ts'
 import { worktreeKey } from '../src/where.ts'
@@ -731,6 +731,7 @@ test('captures another program took are opened by the commands once their state 
   const dir = path.join(w.data, 'compare', worktreeKey(w.root))
   const store = openStore(dir)
   const take = (): string => {
+    keepWatch(store, ['logs/'])
     const { commit } = capture(store, w.root, ['logs/'])
     keepState(store, w.root, ['logs/'], commit)
     return commit
@@ -753,4 +754,90 @@ test('captures another program took are opened by the commands once their state 
   assert.deepEqual(now(w).units.map((u) => u.path), ['a.txt', 'b.txt'])
   const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')) as { pin: { commit: string; exclude: string[] } }
   assert.deepEqual([state.pin.commit, state.pin.exclude], [first, ['logs/']])
+})
+
+/** A world whose store a watch is about to use, with that store opened. */
+function watchedWorld(): { root: string; data: string; dir: string; store: Store } {
+  const w = world()
+  const dir = path.join(w.data, 'compare', worktreeKey(w.root))
+  return { ...w, dir, store: openStore(dir) }
+}
+
+const markerIn = (dir: string): string => read(dir, 'watch.json')
+
+test('a watch writes its patterns down in an empty store, and the same ones again change nothing, in any order', () => {
+  const w = watchedWorld()
+  keepWatch(w.store, ['logs/', 'dist'])
+  const written = markerIn(w.dir)
+  const marker = JSON.parse(written) as { exclude: string[]; at: string }
+  assert.deepEqual(marker.exclude, ['logs/', 'dist'])
+  assert.equal(new Date(marker.at).toISOString(), marker.at)
+  keepWatch(w.store, ['dist', 'logs/'])
+  assert.equal(markerIn(w.dir), written)
+})
+
+test('a watch with other patterns is refused, with both lists, and the marker stays', () => {
+  const w = watchedWorld()
+  keepWatch(w.store, ['dist'])
+  const written = markerIn(w.dir)
+  assert.throws(() => keepWatch(w.store, ['logs/']), (e: Error) => ['["dist"]', '["logs/"]', 'new output folder'].every((part) => e.message.includes(part)))
+  assert.equal(markerIn(w.dir), written)
+})
+
+test('a watch is refused a store that has a start of its own, or any capture, and marks neither', () => {
+  const pinned = watchedWorld()
+  pin(pinned)
+  const captured = watchedWorld()
+  capture(captured.store, captured.root, [])
+  for (const w of [pinned, captured]) {
+    assert.throws(() => keepWatch(w.store, []), /has a start that is not a watch's, and a watch needs a data folder of its own/)
+    assert.equal(fs.existsSync(path.join(w.dir, 'watch.json')), false)
+  }
+})
+
+test('pin is refused in a watch\'s store before it reads a file, and before any capture now does not ask for one', () => {
+  const w = watchedWorld()
+  keepWatch(w.store, ['dist'])
+  const looked = { ...MACHINE, tracked: (): string[] => assert.fail('a file was looked for') }
+  assert.throws(() => pin({ ...w, machine: looked }), /a watch keeps the start in this store and leaves out \["dist"\].*CENTIMANUS_DATA/)
+  assert.equal(headIn(w.store), '')
+  assert.equal(fs.existsSync(path.join(w.dir, 'state.json')), false)
+  assert.throws(() => now(w), /the watch of .* has taken no capture yet/)
+  capture(w.store, w.root, ['dist'])
+  assert.throws(() => now(w), /has not written its start yet/)
+})
+
+test('state is kept only where a watch is marked, for its patterns and a start that has them', () => {
+  const w = watchedWorld()
+  const state = path.join(w.dir, 'state.json')
+  const { commit } = capture(w.store, w.root, ['logs/'])
+  assert.throws(() => keepState(w.store, w.root, ['logs/'], commit), /no watch keeps this store/)
+  assert.equal(fs.existsSync(state), false)
+
+  const marked = watchedWorld()
+  const other = path.join(marked.dir, 'state.json')
+  keepWatch(marked.store, ['logs/'])
+  const taken = capture(marked.store, marked.root, ['logs/'])
+  assert.throws(() => keepState(marked.store, marked.root, [], taken.commit), /leaves out \["logs\/"\]/)
+  assert.equal(fs.existsSync(other), false)
+
+  keepState(marked.store, marked.root, ['logs/'], taken.commit)
+  const altered = read(marked.dir, 'state.json').replace('"logs/"', '"other/"')
+  write(marked.dir, 'state.json', altered)
+  assert.throws(() => keepState(marked.store, marked.root, ['logs/'], taken.commit), /is not written over/)
+  assert.equal(read(marked.dir, 'state.json'), altered)
+})
+
+test('run in a watch\'s store asks the recipe for the watch\'s patterns, and not for a new pin', async () => {
+  const w = watchedWorld()
+  for (const body of ['one\n', 'two\n']) {
+    write(w.root, 'a.txt', body)
+    keepWatch(w.store, ['logs/', 'dist'])
+    keepState(w.store, w.root, ['logs/', 'dist'], capture(w.store, w.root, ['logs/', 'dist']).commit)
+  }
+  await assert.rejects(run({ ...w, a: [1], b: [1], recipe: recipe(PASS, { capture: { exclude: ['logs/'] } }) }), (e: Error) => {
+    assert.match(e.message, /must hold exactly the watch's patterns, \["logs\/","dist"\]/)
+    assert.doesNotMatch(e.message, /pin again/)
+    return true
+  })
 })
