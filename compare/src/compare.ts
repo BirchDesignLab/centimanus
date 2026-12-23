@@ -9,9 +9,9 @@ import { attempts } from './attempt.ts'
 import type { Cell, Job } from './attempt.ts'
 import type { Outcome } from './cell.ts'
 import { captures, chainOf, edgesOf } from './chain.ts'
-import type { Captured, Listed } from './chain.ts'
+import type { Captured, Chain, Listed } from './chain.ts'
 import { choose } from './choice.ts'
-import type { Ask, Pick, Side } from './choice.ts'
+import type { Ask, Choice, Pick, Side } from './choice.ts'
 import { resolved } from './command.ts'
 import { gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
@@ -19,9 +19,11 @@ import { keepRecipe } from './kept.ts'
 import { layersFor } from './layer.ts'
 import type { Prepared } from './layer.ts'
 import type { Match } from './lineage.ts'
-import { takeLock } from './lock.ts'
+import { awaitLock, holderOf, named, takeLock } from './lock.ts'
+import type { Holder } from './lock.ts'
 import { pinnedIn, under } from './pinned.ts'
 import { readRecipe } from './recipe.ts'
+import type { Recipe } from './recipe.ts'
 import { interrupted, openLog } from './record.ts'
 import { argument, quote, SHELL } from './shell.ts'
 import { listTree, units } from './units.ts'
@@ -41,6 +43,8 @@ export type RunAsk = Where & Ask & {
   env?: Env
   // Called after each cell, so a test can save a file while cells run.
   during?: (cell: string) => void
+  // For a test: how long the end of a run waits for the store's lock.
+  landMs?: number
 }
 
 export type Point = { commit: string; tree: string; at: string }
@@ -82,13 +86,18 @@ export type RunRecord = {
 }
 
 type State = { root: string; pin: Point & { exclude: string[] }; finish: Point | null; last: string | null }
-type Desk = { root: string; dir: string; store: Store; release: () => void }
+type Place = { root: string; dir: string }
+type Desk = Place & { store: Store; release: () => void }
+
+const LAND_MS = 60_000
 
 // A change to one of these means other installed packages. With no install in the recipe no cell has any.
 const MANIFESTS = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|pyproject\.toml|poetry\.lock|uv\.lock|requirements[^/]*\.txt|Gemfile(\.lock)?)$/
 
-// Where a command works, and the lock on it: whoever asks for one releases it.
-function desk(w: Where, command: string): Desk {
+const telling = (w: Where): ((line: string) => void) => w.say ?? (() => {})
+
+// Where a command works.
+function placeOf(w: Where): Place {
   const root = realPath(w.root)
   const folders = gitFolders(root)
   if (!folders) throw new Refused(`${w.root} is not the top of a git worktree (it has no .git)`)
@@ -100,14 +109,21 @@ function desk(w: Where, command: string): Desk {
   }
   const dir = path.join(data, 'compare', worktreeKey(root))
   fs.mkdirSync(dir, { recursive: true })
-  const release = takeLock(dir, command, w.say ?? (() => {}))
+  return { root, dir }
+}
+
+// The store there, and the lock on it: whoever asks for one releases it.
+function deskAt(at: Place, w: Where, command: string): Desk {
+  const release = takeLock(at.dir, command, telling(w))
   try {
-    return { root, dir, store: openStore(dir), release }
+    return { ...at, store: openStore(at.dir), release }
   } catch (e) {
     release()
     throw e
   }
 }
+
+const desk = (w: Where, command: string): Desk => deskAt(placeOf(w), w, command)
 
 const stateFile = (store: Store): string => path.join(store.dir, 'state.json')
 const watchFile = (store: Store): string => path.join(store.dir, 'watch.json')
@@ -300,12 +316,44 @@ function modulesAbove(folder: string): string[] {
   }
 }
 
+/**
+ * Runs the versions of a choice. The store's lock is held while all is read, chosen and built, and again
+ * for the moment the run becomes the last one. While installs and cells run only `running` is held, so
+ * captures land. Then a run writes under `runs/`, `layers/`, `artifacts/`, `recipes/` and `cells/`, and
+ * adds lines to `executions.jsonl`: none of it is anything a capture reads or writes.
+ */
 export async function run(ask: RunAsk): Promise<RunRecord> {
-  const d = desk(ask, 'run')
+  const at = placeOf(ask)
+  const release = takeLock(at.dir, 'run', telling(ask), 'running')
   try {
-    return await cellsOf(d, ask)
+    const d = deskAt(at, ask, 'run')
+    let plan: Plan
+    try {
+      plan = planned(d, ask)
+    } finally {
+      d.release()
+    }
+    const record = await cellsOf(d, plan, ask)
+    writeJson(path.join(plan.dir, 'run.json'), record)
+    await land(d, plan, ask)
+    if (record.stopped !== null) throw new Error(`the run stopped ${record.stopped}. The ${record.cells.length} cells before it are kept in ${plan.dir}`)
+    return record
   } finally {
-    d.release()
+    release()
+  }
+}
+
+// Makes a run the last one, in the state as it is by now: a finish or a pin that came meanwhile stays.
+async function land(d: Desk, { id, dir }: Plan, ask: RunAsk): Promise<void> {
+  try {
+    const release = await awaitLock(d.dir, 'run', telling(ask), ask.landMs ?? LAND_MS)
+    try {
+      writeJson(stateFile(d.store), { ...readState(d), last: id } satisfies State)
+    } finally {
+      release()
+    }
+  } catch (e) {
+    throw new Error(`the run came to its end and is kept in ${dir}, but could not be made the last run, so \`show\` does not have it: ${(e as Error).message}`)
   }
 }
 
@@ -329,7 +377,25 @@ function commandFor(d: Desk, ask: RunAsk): Parameters<typeof choose>[2]['command
   }
 }
 
-async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
+// All a run is, before anything of it runs. No cell needs the store's lock after this: every version is
+// a tree in the store, and nothing there is ever changed or removed.
+type Plan = {
+  id: string
+  dir: string
+  start: State['pin']
+  finish: Point
+  recipe: Recipe
+  since: Chain
+  chosen: Choice
+  pins: string[]
+  judge: Judge
+  versions: { name: string; made: ReturnType<Chain['build']> }[]
+  // How long the versions took to build.
+  ms: number
+}
+
+// Under the store's lock: every refusal is made here.
+function planned(d: Desk, ask: RunAsk): Plan {
   const state = readState(d)
   if (!state.finish) throw new Refused('no finish since the pin: run `now` first, and name units from its list')
   const finish = state.finish
@@ -382,22 +448,30 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     if (!('tree' in made) || made.tree !== tree) throw new Refused(`${what}, so no version can be trusted (${'cannot' in made ? made.cannot : `${made.tree} for ${tree}`})`)
   }
 
+  const started = Date.now()
+  const versions = chosen.versions.map(({ name, ids }) => ({ name, made: since.build(ids) }))
+  const ms = Date.now() - started
+
   const id = `${new Date().toISOString().replace(/[-:.]/g, '')}-${process.pid}`
   const dir = path.join(d.dir, 'runs', id)
   fs.mkdirSync(dir, { recursive: true })
+  return { id, dir, start: state.pin, finish, recipe, since, chosen, pins: pinned, judge, versions, ms }
+}
+
+async function cellsOf(d: Desk, plan: Plan, ask: RunAsk): Promise<RunRecord> {
+  const { id, dir, start, finish, recipe, since, chosen, judge } = plan
   const cells: Cell[] = []
-  const ms = { build: 0, run: 0 }
+  const ms = { build: plan.ms, run: 0 }
   const cellsOfRun = path.join(d.dir, 'cells', id)
+  fs.mkdirSync(cellsOfRun, { recursive: true })
   // Looked for before any cell runs.
   const above = modulesAbove(cellsOfRun)
-  const log = openLog(d.store)
-  const job: Job = { store: d.store, recipe, env: ask.env ?? process.env, run: id, cells: cellsOfRun, dir, kept: keepRecipe(d.store, recipe), pins: pinned, pinned: judge.pinned, log }
+  const store: Store = { ...d.store, scratch: cellsOfRun }
+  const log = openLog(store)
+  const job: Job = { store, recipe, env: ask.env ?? process.env, run: id, cells: cellsOfRun, dir, kept: keepRecipe(store, recipe), pins: plan.pins, pinned: judge.pinned, log }
   const layerFor = recipe.install && layersFor(job)
-  const cell = async (name: string, ids: number[]): Promise<Cell> => {
+  const cell = async ({ name, made }: Plan['versions'][number]): Promise<Cell> => {
     const none = { name, tree: null, summary: null, trace: null, attempts: [] }
-    const started = Date.now()
-    const made = since.build(ids)
-    ms.build += Date.now() - started
     if ('cannot' in made) return { ...none, outcome: 'cannot be built', note: made.cannot }
     const changed = made.changed.filter((file) => MANIFESTS.test(file))
     const [manifest] = changed
@@ -417,14 +491,14 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   }
   // Trouble that is no outcome of a cell ends the run there. The cells before it stand.
   let stopped: string | null = null
-  for (const { name, ids } of chosen.versions) {
+  for (const version of plan.versions) {
     try {
-      cells.push(await cell(name, ids))
+      cells.push(await cell(version))
     } catch (e) {
-      stopped = `at ${name}: ${(e as Error).message}`
+      stopped = `at ${version.name}: ${(e as Error).message}`
       break
     }
-    ask.during?.(name)
+    ask.during?.(version.name)
   }
 
   try {
@@ -437,11 +511,11 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const outside = (side: { id: number }[]): number[] => since.lineage.closure(numbers(side)).filter((x) => !side.some((u) => u.id === x))
   const on = new Set(numbers([...chosen.a, ...chosen.b, ...chosen.s]))
   const places = new Map(since.lineage.places(on).map((x, i) => [x, i]))
-  const record: RunRecord = {
+  return {
     id,
     at: new Date().toISOString(),
     root: d.root,
-    start: { commit: state.pin.commit, tree: state.pin.tree, at: state.pin.at },
+    start: { commit: start.commit, tree: start.tree, at: start.at },
     finish,
     captures: since.captures.length,
     a: chosen.a.map((u) => u.id),
@@ -451,9 +525,9 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     held: chosen.s.length,
     top: chosen.top,
     requires: { a: outside(chosen.a), b: outside(chosen.b) },
-    inferred: found.filter((u) => u.inferred && on.has(u.id)).map((u) => u.id),
-    units: found.map(({ files, edge, ...u }) => ({ ...u, place: places.get(u.id) ?? null })),
-    exclude: state.pin.exclude,
+    inferred: since.units.filter((u) => u.inferred && on.has(u.id)).map((u) => u.id),
+    units: since.units.map(({ files, edge, ...u }) => ({ ...u, place: places.get(u.id) ?? null })),
+    exclude: start.exclude,
     twice: ask.twice === true,
     judge,
     above,
@@ -462,10 +536,6 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     dir,
     ms,
   }
-  writeJson(path.join(dir, 'run.json'), record)
-  writeJson(stateFile(d.store), { ...readState(d), last: id } satisfies State)
-  if (stopped !== null) throw new Error(`the run stopped ${stopped}. The ${cells.length} cells before it are kept in ${dir}`)
-  return record
 }
 
 /**
@@ -503,15 +573,28 @@ export type Interrupted = { id: string; at: string }
 
 export const interruptedLine = (i: Interrupted): string => `interrupted: ${i.id}, started ${i.at}, has no end`
 
-/** The last run on record, whether the worktree still holds what it was made for, and all that was interrupted. */
-export function show(w: Where): { record: RunRecord; moved: boolean; interrupted: Interrupted[] } {
+export const onLine = (on: Holder): string => `a run is on now: ${named(on)}`
+
+// What has no end, and who has a run on. What that one started is under way, not interrupted: it is the
+// only run there is, so all that began since it took its lock is its own. The lock is looked at before
+// the lines are read and after, since a run can begin or end meanwhile.
+function underWay(d: Desk): { cut: Interrupted[]; on: Holder | null } {
+  const before = holderOf(d.dir, 'running')
+  const open = interrupted(d.store)
+  const on = holderOf(d.dir, 'running')
+  const since = before ?? on
+  return { cut: open.filter((i) => since === null || i.at < since.at), on }
+}
+
+/** The last run on record, whether the worktree still holds what it was made for, all that was interrupted, and who has a run on now. */
+export function show(w: Where): { record: RunRecord; moved: boolean; interrupted: Interrupted[]; on: Holder | null } {
   const d = desk(w, 'show')
   try {
     const state = readState(d)
-    const cut = interrupted(d.store)
-    if (!state.last) throw new Refused(cut.length ? `no run of this worktree came to its end. ${cut.map(interruptedLine).join('. ')}` : 'no run yet for this worktree')
+    const { cut, on } = underWay(d)
+    if (!state.last) throw new Refused([cut.length ? 'no run of this worktree came to its end' : 'no run yet for this worktree', ...cut.map(interruptedLine), ...(on ? [onLine(on)] : [])].join('. '))
     const record = readRun(path.join(d.dir, 'runs', state.last, 'run.json'))
-    return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree, interrupted: cut }
+    return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree, interrupted: cut, on }
   } finally {
     d.release()
   }

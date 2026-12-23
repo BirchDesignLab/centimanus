@@ -1,5 +1,5 @@
 // One compare command at a time on a worktree: the second is refused and told of the first, and what
-// a killed command left does not stop the next.
+// a killed command left does not stop the next. What a run holds while its cells run is in overlap.test.ts.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -27,17 +27,13 @@ const locks = (data: string): string[] => fs.readdirSync(storeDir(data)).filter(
 test('a second command on one worktree is refused, from this process or another, and names the first', async () => {
   const w = two()
   const elsewhere = world()
-  const first = new RegExp(`\`run\`, process ${process.pid}, started \\d{4}-\\d\\d-\\d\\dT`)
-  let asked = 0
-  await run({
+  const first = new RegExp(`another compare command is at work on this worktree: \`now\`, process ${process.pid}, started \\d{4}-\\d\\d-\\d\\dT`)
+  const refused: Promise<void>[] = []
+  now({
     ...w,
-    a: [1],
-    b: [2],
-    recipe: recipe(PASS),
-    during: (cell) => {
-      if (cell !== 'neither') return
-      asked++
+    between: () => {
       for (const job of [() => pin(w), () => now(w), () => show(w)]) assert.throws(job, first)
+      refused.push(assert.rejects(run({ ...w, a: [1], b: [2], recipe: recipe(PASS) }), first))
       const other = cli(w.data, 'now', '--root', w.root)
       assert.equal(other.status, 2)
       assert.match(other.stderr, first)
@@ -45,8 +41,8 @@ test('a second command on one worktree is refused, from this process or another,
       pin({ root: elsewhere.root, data: w.data })
     },
   })
-  assert.equal(asked, 1)
-  assert.equal(show({ root: w.root, data: w.data }).moved, false)
+  await Promise.all(refused)
+  assert.equal(refused.length, 1)
 })
 
 test('the lock is given back when a command ends, refused or not', async () => {

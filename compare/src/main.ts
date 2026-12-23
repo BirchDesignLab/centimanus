@@ -8,7 +8,7 @@ import path from 'node:path'
 import { shortSha } from './attempt.ts'
 import type { Left } from './capture.ts'
 import { ordinal } from './choice.ts'
-import { chain, flat, inner, interruptedLine, now, pin, Refused, run, show } from './compare.ts'
+import { chain, flat, inner, interruptedLine, now, onLine, pin, Refused, run, show } from './compare.ts'
 import type { Captured, Cell, Held, Listed, Outcome, Pick, RunRecord, Unit } from './compare.ts'
 import type { Match } from './lineage.ts'
 import type { Artifact } from './record.ts'
@@ -273,7 +273,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       const s = show(where)
       const cut = s.interrupted.slice(-SHOWN)
       const more = s.interrupted.length - cut.length
-      io.out(`${table(s.record)}${cut.map((i) => `${interruptedLine(i)}\n`).join('')}${more ? `and ${more} older: executions.jsonl has them all\n` : ''}${s.moved ? 'the worktree has moved on since that finish' : 'the worktree is as it was at that finish'}\n`)
+      io.out(`${table(s.record)}${cut.map((i) => `${interruptedLine(i)}\n`).join('')}${more ? `and ${more} older: executions.jsonl has them all\n` : ''}${s.on ? `${onLine(s.on)}\n` : ''}${s.moved ? 'the worktree has moved on since that finish' : 'the worktree is as it was at that finish'}\n`)
     }
     return 0
   } catch (e) {

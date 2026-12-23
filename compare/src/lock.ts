@@ -1,24 +1,31 @@
-// One compare command at a time on a worktree. The lock is a folder in the worktree's own store
-// folder, with a file in it naming the command, its process and when it started. It is made aside and
-// renamed into place, so it never stands there without saying whose it is. No lock is ever put in
-// the worktree: the sessions working there do not see it.
+// Two locks in the worktree's own store folder. `lock` is the store's: whoever writes the store or its
+// state holds it, for as long as a capture takes. `running` is a run's, for as long as its cells take,
+// so the captures of a watch land meanwhile. Each is a folder with a file in it naming the command, its
+// process and when it started. It is made aside and renamed into place, so it never stands there
+// without saying whose it is. No lock is ever put in the worktree: the sessions working there do not
+// see it.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { removeFolder } from './folder.ts'
 import { Refused } from './git.ts'
 
-type Holder = { command: string; pid: number; at: string }
+export type Lock = 'lock' | 'running'
+export type Holder = { command: string; pid: number; at: string }
+
+const HELD: Record<Lock, string> = { lock: 'another compare command is at work on this worktree', running: 'a run of this worktree is on, and there is one at a time' }
 
 const TRIES = 20
 const WAIT_MS = 25
+const AGAIN_MS = 50
 
 // Locks this very process holds: a lock with its pid that is not one of these is an older process's.
 const mine = new Set<string>()
 
 const pause = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAIT_MS)
-const named = (h: Holder): string => `\`${h.command}\`, process ${h.pid}, started ${h.at}`
+export const named = (h: Holder): string => `\`${h.command}\`, process ${h.pid}, started ${h.at}`
 
 function holderIn(lock: string): Holder | null {
   try {
@@ -50,9 +57,16 @@ function moved(from: string, to: string): boolean {
   }
 }
 
-/** Takes the lock of the store folder `dir`, or refuses and names who has it. Gives back its release. */
-export function takeLock(dir: string, command: string, say: (line: string) => void): () => void {
-  const lock = path.join(dir, 'lock')
+/** Who has a lock of the folder `dir` now; null: no one, or a process that is gone. */
+export function holderOf(dir: string, name: Lock): Holder | null {
+  const lock = path.join(dir, name)
+  const holder = holderIn(lock)
+  return holder && alive(holder, lock) ? holder : null
+}
+
+/** Takes a lock of the store folder `dir`, or refuses and names who has it. Gives back its release. */
+export function takeLock(dir: string, command: string, say: (line: string) => void, name: Lock = 'lock'): () => void {
+  const lock = path.join(dir, name)
   // A name no other take has had. Threads share a process id, and one that was killed leaves its folder.
   const aside = `${lock}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`
   fs.mkdirSync(aside)
@@ -70,7 +84,7 @@ export function takeLock(dir: string, command: string, say: (line: string) => vo
       }
       const holder = holderIn(lock)
       if (holder && alive(holder, lock)) {
-        throw new Refused(`another compare command is at work on this worktree: ${named(holder)}. Wait for it to end. If that process is something else by now, delete ${lock}`)
+        throw new Refused(`${HELD[name]}: ${named(holder)}. Wait for it to end. If that process is something else by now, delete ${lock}`)
       }
       if (!holder) {
         pause()
@@ -90,5 +104,17 @@ export function takeLock(dir: string, command: string, say: (line: string) => vo
   } catch (e) {
     removeFolder(aside)
     throw e
+  }
+}
+
+/** Takes the store's lock as `takeLock` does, and asks again for `ms` while another command has it. */
+export async function awaitLock(dir: string, command: string, say: (line: string) => void, ms: number): Promise<() => void> {
+  for (const until = Date.now() + ms; ; ) {
+    try {
+      return takeLock(dir, command, say)
+    } catch (e) {
+      if (!(e instanceof Refused) || Date.now() >= until) throw e
+    }
+    await sleep(AGAIN_MS)
   }
 }
