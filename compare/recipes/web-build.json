@@ -1,0 +1,11 @@
+{
+  "install": ["npm", "ci", "--ignore-scripts", "--offline"],
+  "manifests": ["package.json", "package-lock.json", "web/package.json"],
+  "packages": ["node_modules"],
+  "artifacts": ["web/dist"],
+  "build": ["npm", "run", "build", "--offline"],
+  "check": ["node", "compare/recipes/web-build.check.mjs"],
+  "pinned": ["compare/recipes/web-build.check.mjs"],
+  "env": ["APPDATA", "HOME", "LOCALAPPDATA"],
+  "timeoutMs": 600000
+}

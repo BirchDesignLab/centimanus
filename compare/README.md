@@ -4,7 +4,7 @@
 
 Two agents and you edit one folder, and nothing is committed yet. A check fails. Compare builds the versions nobody saved (neither change, A alone, B alone, both), runs one check on each and shows whether the failure needs both.
 
-[Commands](#commands) · [A recipe](#a-recipe) · [Outcomes](#outcomes) · [What it does](#what-it-does) · [Proofs](#proofs) · [Limits](#limits)
+[Commands](#commands) · [A recipe](#a-recipe) · [Installed packages](#installed-packages) · [Outcomes](#outcomes) · [What it does](#what-it-does) · [Proofs](#proofs) · [Limits](#limits)
 
 Compare only ever reads the worktree it compares. It pays for nothing and starts no vendor. Sessions stay free to work: nothing in the worktree is paused or locked.
 
@@ -21,7 +21,7 @@ npm run compare -- show --root <dir>
 
 `pin` is the start: capture now. `now` is the finish: capture again and list the units since the start, capture by capture, each with a number, a name of six characters and the units it requires. Run `now` whenever you like between edits: each one that finds a change adds a capture to the chain, and a finer chain tells more changes apart. `now --flat` takes the same capture and lists the start against the finish as one diff, whatever lay between: to read, with no number or name, since `run` takes the units of the chain. When the chain has one edge the two are the same, and it prints what `now` does. `chain` lists the captures since the start, with their times, units and files, and takes none. It names the last one `run` takes, and warns of any later one: a `now` can keep a capture and then fail to list its units.
 
-`run` takes numbers or names, comma separated and quoted (`"#1,c4b12d"`), as A and B, and prints a row for each version. A number is written `#12`; a bare `12` is read as one too, but six digits alone are a name, since a name can be six digits. A name is made of the two captures the unit lies between and the unit itself, so it holds until you pin again; one that is not in the chain is refused. It can repeat: a change made, undone and made again gives two units of one name, and that name is refused. The number always works. `show` prints the last run again, says where its traces are and whether the worktree has moved on since. A relative `--recipe` is read from `--root`. Exit 0 whatever the cells came to; 2 when refused, with the reason.
+`run` takes numbers or names, comma separated and quoted (`"#1,c4b12d"`), as A and B, and prints a row for each version. A number is written `#12`; a bare `12` is read as one too, but six digits alone are a name, since a name can be six digits. A name is made of the two captures the unit lies between and the unit itself, so it holds until you pin again; one that is not in the chain is refused. It can repeat: a change made, undone and made again gives two units of one name, and that name is refused. The number always works. `show` prints the last run again, says where its traces are and whether the worktree has moved on since, and names whatever started in any run and has no end: a run that was killed or stopped. A relative `--recipe` is read from `--root`. Exit 0 whatever the cells came to; 2 when refused, with the reason.
 
 ### What is on beside A and B
 
@@ -69,11 +69,57 @@ A JSON file in the repository being compared. Only you start a run.
 }
 ```
 
-Only `check` is needed. `capture.exclude` adds ignore patterns to the worktree's own, and only leaves files out: a pattern starting with `!` is refused; pin with the same recipe (`pin --recipe`) when it has any. `pinned` names the check's own files, or folders of them, from the top of the tree. The check must be the same in every cell, so a unit that touches a pinned file is refused in A, in B and in `--off`, and `--hold` must name it. With none of these it is held: every cell has it. The recipe itself is always pinned when it is in the tree. Only what is named is pinned, so name what the check imports from the tree for its own use. The run keeps the SHA-256 of the recipe as it was read and of each pinned file as the cells have it, and the table prints them shortened; a pinned path that names nothing is said to be in no cell.
+Only `check` is needed. A recipe for code that needs installed packages has [four more keys](#installed-packages). `capture.exclude` adds ignore patterns to the worktree's own, and only leaves files out: a pattern starting with `!` is refused; pin with the same recipe (`pin --recipe`) when it has any. `pinned` names the check's own files, or folders of them, from the top of the tree. The check must be the same in every cell, so a unit that touches a pinned file is refused in A, in B and in `--off`, and `--hold` must name it. With none of these it is held: every cell has it. The recipe itself is always pinned when it is in the tree. Only what is named is pinned, so name what the check imports from the tree for its own use. The run keeps the SHA-256 of the recipe as it was read and of each pinned file as the cells have it, and the table prints them shortened; a pinned path that names nothing is said to be in no cell.
 
-A command is a program and its arguments, started with no shell in the cell's folder. `node` means the Node compare runs on. `env` names the variables a cell is given; it gets no others, except those Windows adds to every process and `GIT_CEILING_DIRECTORIES`.
+A command is a program and its arguments, started with no shell in the cell's folder. `node` means the Node compare runs on, and `npm` the npm beside it, started by that Node (`npm-cli.js`); where there is none the recipe is refused, and the program is then named by its full path. `env` names the variables a cell is given; it gets no others, except those Windows adds to every process and `GIT_CEILING_DIRECTORIES`.
 
 A check says its verdict. The last line of its standard output is one JSON object with `"verdict": "pass"` or `"verdict": "fail"`, and the exit code agrees: 0 for pass, 1 for fail. An exit code alone is not a verdict, since Node exits 1 on an error nobody caught. Set `process.exitCode` and let the process end. That object is the trace: it is kept, and its `summary` is shown in the table. [The check here](recipes/inbox-permission.check.mjs) allows two states and no others, and holds an anchor at each end, so two readings that are equally wrong do not pass.
+
+## Installed packages
+
+```json
+{
+  "install": ["npm", "ci", "--ignore-scripts", "--offline"],
+  "manifests": ["package.json", "package-lock.json", "web/package.json"],
+  "packages": ["node_modules"],
+  "artifacts": ["web/dist"],
+  "build": ["npm", "run", "build"],
+  "check": ["node", "scripts/check.mjs"]
+}
+```
+
+| key | names |
+| --- | --- |
+| `install` | the command that installs. It needs `manifests` and `packages`, and neither goes without it |
+| `manifests` | the files the install reads. Exact paths, no patterns. One a version does not have is left out of its install |
+| `packages` | the folders the install makes. One that any capture holds something of is refused |
+| `artifacts` | files or folders the build makes, kept by their digest. It can be used with no `install` |
+
+All paths are from the top of the tree. The install runs with the recipe's `env` and `timeoutMs`, so give it the time it needs: the default is a minute. `npm` finds its cache through your environment: name `LOCALAPPDATA` on Windows, `HOME` elsewhere.
+
+- **A layer.** The install runs once for each set of manifests, in a folder that holds those manifests and nothing else of the project. A file it reads and the recipe does not list is missing there, so the install fails or says so. It never runs in a cell or in the worktree, and the worktree's own `node_modules` is never read, copied or linked. What it made is a layer, `layers/<key>/`, with the end of what it said in `install.out` and `install.err`, 64 KB of each.
+- **The key only finds a layer.** It is a hash of the command, the manifests' contents, the names in `packages` and `env`, Node's version and the system. The next run finds the layer by it. When the recipe has an `env`, or the program is neither `node` nor `npm`, the install has inputs no key can hold, and the layer is used in that run alone.
+- **A digest says what is in it.** It is taken after the install and again before a run uses the layer. A layer that is not as it was, or whose install did not end, is removed and installed again, and the row of the first cell it is for says so.
+- **A copy for each attempt.** Every attempt gets the bytes copied into its own folder, never a link to the layer and never a hard link. A link the installer made is made again to the same place in the cell, so a workspace package is that cell's own source. A link out of the project is refused.
+- **Read again afterwards.** After the build and the check the cell's packages are held to the layer. New files are counted, since real tools write caches there. A file that was changed or is gone makes the cell "indeterminate".
+- **A changed manifest.** The cells that have it get a layer of their own. A lockfile or manifest that changed and that the recipe does not list is said in the row.
+- **Artifacts.** After a build that exits 0 and before the check, each is copied to `artifacts/<file or folder>/<sha256>/content`, once. A place that is there already is read again, and one that is not what its name says is refused and never written over. The table prints each digest, shortened, and says when the check changed what was built.
+
+To see it on this repository's own interface, run `node scripts/probes/compare-web-build.mjs`: the real `npm ci`, the real build and a check on the bundle, in a throwaway copy of what is committed. It downloads nothing, so it needs a warm npm cache.
+
+### What ran, written down
+
+`executions.jsonl` in the store folder has one JSON object per line and is only ever appended to. Each install and each attempt has a line as it starts (`install-start`, `attempt-start`) and one as it ends (`install`, `attempt`) with the same `id`. A start with no end was interrupted. The line of an attempt has its tree, the recipe and the pinned files by digest, the toolchain, the layer and what became of the cell's copy of it, the build, the artifacts, the check and the outcome. `run.json` has the same object under each cell. In a line the cells are `neither`, `a`, `b` and `both`. Paths are from the store folder. The recipe as it was read is kept in `recipes/<sha256>.json`. No value of an environment variable is in any of it, only names.
+
+The digest of a file is the SHA-256 of its bytes. That of a folder is the SHA-256 of `JSON.stringify(rows)`, one row for each entry at any depth, sorted by path as UTF-8 bytes, paths from that folder with `/`:
+
+| row | for |
+| --- | --- |
+| `[path, "file", <digest>]` | a file |
+| `[path, "link", "root:<target>"]` | a link, which is never followed. The target is from the top of the project, so a copy in another folder has the same row |
+| `[path, "dir"]` | a folder with nothing in it. Any other has no row of its own |
+
+No mode and no time is in it.
 
 ## Outcomes
 
@@ -84,9 +130,12 @@ A check says its verdict. The last line of its standard output is one JSON objec
 | does not build | the recipe's build exited with anything but 0 |
 | timed out | the build or the check outlasted `timeoutMs` |
 | crashed | the check gave no verdict, its exit code and verdict disagree, it exited with another number or was ended, or a command could not start |
-| differs between runs | under `--twice`, the two attempts at one cell came to different outcomes, or gave different summaries. Both outputs are kept |
+| does not install | the install failed, timed out, did not make a folder of `packages`, or made a link that cannot be copied. The row says where its output is. Tried once in a run, and nothing of the cell runs |
+| no artifact | the build exited 0 and one of `artifacts` is not there, or holds a link. The check does not run |
+| indeterminate | the build or the check changed or removed a file of the packages it ran on, so what the check saw is not what is on record. The row names the first, and says what the cell came to otherwise |
+| differs between runs | under `--twice`, the two attempts at one cell came to different outcomes, gave different summaries, or built different artifacts: the build is then not reproducible, and the row says so. Both outputs are kept |
 | cannot be built | these units cannot be laid on the start without the others: a file would stand where a folder must, or two names would differ only by letter case; or a required edit is missing, or the edits could not be replayed exactly. Not run, and the row says which |
-| not available | a manifest or lockfile in this cell is not as it was at the start, and no cell has other installed packages; not run, under `--twice` either, and the last lines say how many cells were |
+| not available | the recipe has no `install`, and a manifest or lockfile in this cell is not as it was at the start: no cell has other installed packages; not run, under `--twice` either, and the last lines say how many cells were |
 
 ## What it does
 
@@ -97,12 +146,12 @@ A check says its verdict. The last line of its standard output is one JSON objec
 - **Units.** One per zero-context hunk. An added, deleted or binary file is one unit whole, and so is a file whose mode changed, mode and content. One file deleted and one added with the same content are one unit, "moved". Empty files never are, and with more than one of either each is a unit of its own.
 - **Ranges are written down.** The first time two captures are compared, what git says of them is kept in `edges/<tree>-<tree>.json` beside the store, and a digest of that record in one listing, `edges.json`, before any unit of it is shown. From then on the record is read. Git can line two equal lines up either way, and which way it was decides what a later change stands on, so a record that is gone or not byte for byte as it was listed is refused, and never made again. So is everything when the listing itself is gone or damaged. Each record is also held to its two trees: the paths, modes and contents that changed, and each unit's name. This finds damage. It does not stop someone who rewrites both files to agree, or deletes both.
 - **What a unit requires.** Every line that ever was is told apart from every other, whatever its text. A unit requires the units that wrote the lines it takes away. One that only puts lines in requires those that wrote its two neighbours, and those that took out what lay between them. A last line without its newline requires whatever made it the last. A file taken whole (deleted, moved, binary, a mode) requires all that made it as it was, and what is edited in it afterwards requires that. The rule is Codex's; its reference and verifier are in [test/ref](test/ref/lineage-ref.mjs), and the code here is held to them.
-- **A cell.** The chosen units are laid on the start capture by capture, each where it was made: by the lines themselves, never by looking for their text. A unit that does not find its lines makes no version, never part of one. The files are placed in a scratch index, giving a tree. It is checked out into a new folder for each attempt, `cells/<run id>/<cell>-<attempt>/`, built and checked, and the folder removed. Output and traces stay under `runs/`. Trouble that is no outcome, such as a full disk, stops the run with its reason, and the cells before it are kept.
+- **A cell.** The chosen units are laid on the start capture by capture, each where it was made: by the lines themselves, never by looking for their text. A unit that does not find its lines makes no version, never part of one. The files are placed in a scratch index, giving a tree. It is checked out into a new folder for each attempt, `cells/<run id>/<cell>-<attempt>/`, built and checked, and the folder removed. Every link in it is taken off first, by itself, so nothing a link points at is removed with it. Output and traces stay under `runs/`. Trouble that is no outcome, such as a full disk, stops the run with its reason, and the cells before it are kept.
 - **All units give the finish.** For each file on each edge, its units together give the later capture's bytes, or the command stops. So does a run whose units all together do not give the finish tree, or whose start with none of them is not the start's tree.
 
 ## Proofs
 
-The tests are in `compare/test/`, one or more for each rule: nothing in the worktree or its repository changes, byte for byte; a capture is the working bytes; a save between the two looks gives another try, one of the same length and time included; "B alone" holds B's edit and not A's; every choice of units gives the expected bytes, with lines inserted, deleted, repeated or lacking a last newline; every choice of units along a chain gives the bytes of an independent model or is refused; every place a unit is said to have is every place there is, by a second model that tries them all, and a choice with no marked unit holds the same bytes at each; the commands a refusal prints are run as printed; each outcome is told apart; a save made while cells run survives and the table still names its own finish; `compare/src` imports only Node's modules and itself.
+The tests are in `compare/test/`, one or more for each rule: nothing in the worktree or its repository changes, byte for byte; a capture is the working bytes; a save between the two looks gives another try, one of the same length and time included; "B alone" holds B's edit and not A's; every choice of units gives the expected bytes, with lines inserted, deleted, repeated or lacking a last newline; every choice of units along a chain gives the bytes of an independent model or is refused; every place a unit is said to have is every place there is, by a second model that tries them all, and a choice with no marked unit holds the same bytes at each; the commands a refusal prints are run as printed; each outcome is told apart; a save made while cells run survives and the table still names its own finish; `compare/src` imports only Node's modules and itself. For installed packages, with a small script as the installer and no network: each field of each line is what the test works out by itself; a cell's links to a folder outside leave it byte for byte as it was, even with a remover that follows links; a layer that was changed is installed again; a build that changes its packages is "indeterminate" and the layer is as it was.
 
 `node --disable-warning=ExperimentalWarning scripts/probes/compare-lineage-history.mjs` runs the rule on three files of this repository's history, each commit a capture: 364 units, every capture back byte for byte, 97.2, 98.1 and 99.9 percent of the pairs of units free to be switched apart, and 20 units that could sit elsewhere.
 
@@ -110,8 +159,15 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 
 - It proves things about code, on one check, with everything else held as it was. It says nothing about what an agent would have written without the other.
 - A capture is what was on disk and still for a moment. It can be a half-made change.
-- This first step runs only code that needs no installed packages and no build of them. A cell's folder has none. When the data folder is inside another checkout, Node can still find that checkout's `node_modules` above a cell.
-- Running a cell runs the project's own code as you, with no sandbox. Recipes are yours.
+- With no `install` in the recipe a cell's folder has no installed packages. When the data folder is inside another checkout, Node can still find that checkout's `node_modules` above a cell.
+- Running a cell runs the project's own code as you, with no sandbox. Recipes are yours. An install runs the package manager, and whatever its scripts run, the same way.
+- What an install reads from outside the project (the registry, the package manager's cache, your own configuration) is in no key. The digest says what bytes came of it, not that they would come again.
+- Every attempt copies all its packages, which is slow for a large `node_modules`. The time is in its line.
+- Windows may not let you make a link to a single file. One in the packages is then "unsupported link" and the cell "does not install".
+- An artifact that holds a link is not kept: outside its project the link would point nowhere.
+- A build that is not reproducible gives two digests for one tree. That is said under `--twice`, and not known without it.
+- An artifact that is also a captured file is there before the build, so a build that did not make it is not noticed.
+- What an install or a build prints is kept as it was printed. If it prints a value of your environment, that is in its output.
 - A program a check starts and leaves behind is not ended. If it holds the cell's folder, the folder stays and its row names it.
 - 4 MB of a check's standard output and 4 MB of its standard error are kept, the end of each, and a row says when more was cut. A verdict line longer than that is lost.
 - Units are the differ's hunks: two edits on neighbouring lines between two captures are one unit. Two changes to one line are told apart only when a capture was taken between them. What was saved and saved over between two captures is not known at all.
@@ -121,7 +177,7 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 - It does not look for the failing pair. You name A and B.
 - The repository's `.git/info/exclude` and your own global ignore file apply. A `core.excludesFile` set in the repository's own config does not.
 - No line of a file over 1 MB that came, went or moved is shown beside its unit. A changed file over 64 MB is one unit whole, "too large to split".
-- The data folder keeps every store and run, and the scratch folder of a command that was killed. They hold copies of the worktree's files, untracked ones included. Nothing removes them but you.
+- The data folder keeps every store, run, layer, kept artifact and recipe, and the scratch folder of a command that was killed. They hold copies of the worktree's files, untracked ones included. Nothing removes them but you.
 - With a split index in the compared repository, listing what it tracks sets the time of one file in its git folder, `sharedindex.*`. No byte changes. A partial clone that lacks a folder's listing is never fetched into. Where git then cannot list what it tracks, the command is refused with git's words. Where git lists the rest, compare says nothing of it, and a tracked file in that folder is in the capture only if the ignore rules let it through.
 - On Windows the disk has no executable bit, so a capture there holds every file as not executable.
 
