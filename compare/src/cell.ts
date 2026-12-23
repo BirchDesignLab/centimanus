@@ -65,7 +65,8 @@ function saidBy(stdout: string): Ran['said'] {
   }
 }
 
-function judged(argv: string[], checked: Exit): Ran {
+/** What a check that ended came to. */
+export function judged(argv: string[], checked: Exit): Ran {
   const said = saidBy(checked.stdout)
   const ran = (outcome: Outcome, note: string | null): Ran => ({
     ...unrun(outcome, note),

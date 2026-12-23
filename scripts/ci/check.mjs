@@ -28,7 +28,7 @@ import { annotate, cell, fence, npmArgv, repoPath, root, seconds, writeSummary }
 const OUT = path.join(root, 'ci-results')
 const REDUCER = 'server/src/reduce.ts'
 // The test folders a passing run must have reported cases from (the globs of `npm test`).
-export const TEST_DIRS = ['server/test', 'engine/test', 'scripts/ci', 'records/test', 'conductor/test', 'wire/test', 'compare/test', 'atlas/test']
+export const TEST_DIRS = ['server/test', 'engine/test', 'scripts/ci', 'records/test', 'conductor/test', 'wire/test', 'compare/test', 'check/test', 'atlas/test']
 // How long the output pipes may stay open after the process ended or was killed, before they are cut.
 const PIPE_GRACE_MS = 15_000
 

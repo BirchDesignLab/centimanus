@@ -241,7 +241,7 @@ test('a malformed or misshapen sensitive.json is one break, not a crash', () => 
 })
 
 test('imports are read in the source and the tests of every back end package', () => {
-  for (const name of ['server', 'engine', 'records', 'conductor', 'wire', 'compare', 'atlas']) {
+  for (const name of ['server', 'engine', 'records', 'conductor', 'wire', 'compare', 'check', 'atlas']) {
     for (const dir of [`${name}/src`, `${name}/test`]) assert.ok(IMPORT_DIRS.includes(dir), dir)
   }
 })
