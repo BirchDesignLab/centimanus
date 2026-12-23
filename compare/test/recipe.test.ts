@@ -55,6 +55,21 @@ test('13: "npm" is the npm beside this Node, started by Node with no shell, and 
   for (const argv of [['npm.cmd', 'ci'], ['/opt/npm', 'ci'], ['pnpm', 'i']]) assert.deepEqual(resolved(argv, node), argv)
 })
 
+test('13: where Node keeps its npm under ../lib, as on Linux and macOS, "npm" is that one; one beside the Node is taken first', () => {
+  const dir = tmp('compare-node')
+  const lay = (at: string, version: string): string => {
+    write(dir, `${at}/npm/bin/npm-cli.js`, 'process.exitCode = 9\n')
+    write(dir, `${at}/npm/package.json`, `{ "version": "${version}" }`)
+    return path.join(dir, at, 'npm', 'bin', 'npm-cli.js')
+  }
+  const node = path.join(dir, 'bin', 'node')
+  const under = lay('lib/node_modules', '4.5.6')
+  assert.deepEqual(npmOf(node), { cli: under, version: '4.5.6' })
+  assert.deepEqual(resolved(['npm', 'ci'], node), [node, under, 'ci'])
+  const first = lay('bin/node_modules', '7.8.9')
+  assert.deepEqual(npmOf(node), { cli: first, version: '7.8.9' })
+})
+
 test('13: with no npm beside this Node "npm" is refused, saying to name the program by its full path', () => {
   const node = path.join(tmp('compare-node'), 'node.exe')
   assert.throws(() => resolved(['npm', 'ci'], node), /no npm beside this Node .*name the program by its full path/)

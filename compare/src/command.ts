@@ -18,16 +18,18 @@ export type Exit = { code: number | null; timedOut: boolean; error: string | nul
 // By its full path: a bare name is looked for in the current folder first.
 const TASKKILL = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
 
-/** The npm beside a Node: its program file and its version. */
+/** The npm that came with a Node: its program file and its version. It is beside the Node on Windows, and under `../lib` where Linux and macOS keep it. */
 export function npmOf(node: string = process.execPath): { cli: string; version: string } {
-  const home = path.join(path.dirname(node), 'node_modules', 'npm')
-  const cli = path.join(home, 'bin', 'npm-cli.js')
+  const beside = path.dirname(node)
+  const homes = [path.join(beside, 'node_modules', 'npm'), path.join(beside, '..', 'lib', 'node_modules', 'npm')]
+  const clis = homes.map((home) => path.join(home, 'bin', 'npm-cli.js'))
+  const found = clis.findIndex((cli) => fs.statSync(cli, { throwIfNoEntry: false })?.isFile())
   try {
-    if (fs.statSync(cli).isFile()) return { cli, version: (JSON.parse(fs.readFileSync(path.join(home, 'package.json'), 'utf8')) as { version: string }).version }
+    if (found >= 0) return { cli: clis[found] as string, version: (JSON.parse(fs.readFileSync(path.join(homes[found] as string, 'package.json'), 'utf8')) as { version: string }).version }
   } catch {
     // said below
   }
-  throw new Refused(`the recipe names "npm", and there is no npm beside this Node (${cli}): name the program by its full path instead`)
+  throw new Refused(`the recipe names "npm", and there is no npm beside this Node (neither ${clis.join(' nor ')}): name the program by its full path instead`)
 }
 
 /** A recipe's command as it is started: `node` and `npm` are the ones compare runs on. */
