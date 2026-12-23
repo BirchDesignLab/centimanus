@@ -39,6 +39,10 @@ A change made on top of another cannot be there without it. `now` says which: `r
 
 The table says how many units are held, what A and B require, what is off, and whether a cell is the finish all the same (its tree is what tells). Under `--on-top` it names the side that is on in both versions, apart from the other edits held.
 
+When a unit of one side lies between two of the other side in one file, the table warns that this side alone may run somewhere it was not written for: a line changed inside a function that the other side put around it runs, alone, outside any function.
+
+To see it on this repository's own source, run `node scripts/probes/compare-inbox-permission.mjs`. It works in a throwaway copy of what is committed.
+
 ### Where a unit could sit elsewhere
 
 Lineage is reconstructed from snapshots. Unmarked matches may also have alternatives. This does not identify the writer.
@@ -49,10 +53,6 @@ Take one of two equal lines out and either could be the one that went. Git says 
 - `depends on a match at unit #1 c4b12d`. A later unit that requires such a unit, itself or through others, or that reads a line another place of it would have touched. The second can be with nothing required.
 
 `now` prints both under the unit and the sentence above once, under the list. `run` prints them for the units in A, in B or held, and the sentence only when there is such a unit. The marks change nothing in what a unit requires or in any version. `run.json` has the offsets, lines and joins of each (`match`), and a wider suspicion (`inferred`): an equal line somewhere in the file, near or not. That one is said of many units that could sit nowhere else, since a blank line or a closing brace has equals all over a file, so it is not printed.
-
-When a unit of one side lies between two of the other side in one file, the table warns that this side alone may run somewhere it was not written for: a line changed inside a function that the other side put around it runs, alone, outside any function.
-
-To see it on this repository's own source, run `node scripts/probes/compare-inbox-permission.mjs`. It works in a throwaway copy of what is committed.
 
 ## A recipe
 

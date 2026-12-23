@@ -152,7 +152,7 @@ function captureLines({ steps, finish }: ReturnType<typeof chain>): string {
   })
   const later = steps.filter((c) => !c.came).map((c) => c.number)
   const runs = finish === null ? '`run` has no finish yet: `now` takes one' : `\`run\` takes the chain up to capture ${finish}`
-  const warned = later.length ? [`not listed: ${later.length > 1 ? 'captures' : 'capture'} ${later.join(', ')}. A \`now\` kept ${later.length > 1 ? 'them' : 'it'} and could not list the units, so \`run\` knows nothing of ${later.length > 1 ? 'them' : 'it'}. Run \`now\` again: it lists them, or says why it cannot`] : []
+  const warned = later.length ? [`not listed: ${later.length > 1 ? 'captures' : 'capture'} ${later.join(', ')}. A \`now\` kept ${later.length > 1 ? 'them' : 'it'} and could not list the units, so \`run\` knows nothing of ${later.length > 1 ? 'them' : 'it'}. Run \`now\` again: it lists all there is, or says why it cannot`] : []
   return `${[...lines, runs, ...warned].join('\n')}\n`
 }
 

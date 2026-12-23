@@ -6,11 +6,13 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { edgeUnits } from '../src/edges.ts'
+import { edgeUnits, recordsOf } from '../src/edges.ts'
+import { openStore } from '../src/git.ts'
 import type { Range, Unit } from '../src/units.ts'
 import { unitOf, units } from '../src/units.ts'
 import { again, chained, everyChoice } from './chains.ts'
 import type { World } from './chains.ts'
+import { capturesIn, tmp } from './helpers.ts'
 import type { Files } from './helpers.ts'
 
 type Kept = { layout: number; from: string; to: string; units: Unit[] }
@@ -160,6 +162,21 @@ test('a record a command wrote and did not live to list is taken as it is, and l
   assert.deepEqual(range(edgeUnits(w.store, tree(w, 0), tree(w, 1), other(1))[0]), { oldAt: 0, oldCount: 1, newAt: 0, newCount: 0 })
   assert.deepEqual(JSON.parse(text(listing)).edges, listed.edges)
   assert.ok(digest)
+})
+
+test('a first command that ends between two records leaves a chain that can still be read', () => {
+  const store = openStore(tmp('compare-store'))
+  const made = capturesIn(store, ...TWO)
+  const pairs = [1, 2].map((k): [string, string] => [made[k - 1]?.tree as string, made[k]?.tree as string])
+  let asked = 0
+  const ends: typeof units = (...given) => {
+    if (++asked === 2) throw new Error('ended here')
+    return other(0)(...given)
+  }
+  assert.throws(() => recordsOf(store, pairs, ends), /ended here/)
+  assert.equal(fs.readdirSync(path.join(store.dir, 'edges')).length, 1)
+  const [first] = recordsOf(store, pairs, other(1))
+  assert.deepEqual(range(first?.[0]).oldAt, 0, 'the first answer stands')
 })
 
 test('units that are not what differs between two captures are never written down', () => {

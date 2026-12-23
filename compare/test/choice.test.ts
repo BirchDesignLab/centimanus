@@ -86,6 +86,7 @@ test('a unit that cannot stay on with a switch off is named with that switch, an
   assert.match(said, /^Nothing was run\./)
   assert.match(said, /^ {2}#4 u4 f:1 requires A \(#3 u3 f:1\)$/m)
   assert.match(said, /^Hold 1 required edits in all four versions\.\n {2}#1 u1 f:1, required by A$/m)
+  assert.doesNotMatch(said, /as you asked/, 'nothing was asked to be held')
   assert.deepEqual(printed(ask, said), [
     { neither: [1, 5], A: [1, 3, 5], B: [1, 2, 5], both: [1, 2, 3, 5] },
     { neither: [1], A: [1, 3], B: [1, 2], both: [1, 2, 3] },
