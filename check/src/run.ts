@@ -297,14 +297,17 @@ class Run {
       }
       if (!began) return false
       const exit = await began.seen
-      if (!exit) return (await this.write((e) => [interruption(e)]), false)
+      if (!exit) {
+        say(`the check of ${id} was ended, and not all it had started was seen to end`)
+        return (await this.write((e) => [interruption(e)]), false)
+      }
       const stopped = stop.aborted && exit.killed !== undefined && !exit.timedOut
       const wrote = await this.write((e) => {
         const end = this.end(e, exit, cell, pins, held, began.before, places, stopped)
         const after = { v: 1, kind: 'interrupted', id, during: stopped ? 'stage' : 'after', child: 'gone', at: now() } as const
         return stop.aborted ? [end, after] : [end]
       })
-      done = wrote && exit.killed !== 'unsure'
+      done = wrote
       return wrote && !stop.aborted
     } finally {
       if (done && !removed(cell)) say(`the version could not be removed, and the next check here removes it: ${cell}`)

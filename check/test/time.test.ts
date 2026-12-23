@@ -1,4 +1,4 @@
-// The time a run has: a git that hangs, a store that is not let go, a deadline. The limits are shortened by
+// The time a run has: a git that hangs, a deadline. The limits are shortened by
 // the code's own arguments, as they are registered.
 
 import assert from 'node:assert/strict'
@@ -8,15 +8,7 @@ import path from 'node:path'
 import { describe } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { takeLock } from '../../compare/src/lock.ts'
-import type { Limits } from '../src/journal.ts'
-import { approve, drive, ends, held, kindsOf, linesOf, storeOf, test, tmp, undo, world } from './helpers.ts'
-import type { World } from './helpers.ts'
-
-async function approveWith(w: World, limits: Partial<Limits>, name: string): Promise<void> {
-  const args = ['register', name, '--recipe', 'check/recipe.json']
-  const { json } = await drive(w, { limits }, args).done
-  held(await drive(w, { limits }, [...args, '--approve', json.approve as string]).done, 0)
-}
+import { approve, approveWith, drive, ends, held, kindsOf, linesOf, storeOf, test, tmp, undo, world } from './helpers.ts'
 
 /** A git configuration that can be told to never come to its end: git itself hangs on it, for real. */
 async function config(): Promise<{ file: string; hang: () => void }> {
@@ -60,23 +52,6 @@ describe('the time a run has', { concurrency: 2 }, () => {
     // Git's own time is two minutes. What is over the limit is ending it and writing that down.
     assert.ok(ms >= captureMs && ms < 25_000, `${ms} ms`)
     await ends(w, 0, 'run', 'judge')
-  })
-
-  test('the store held by another: it is waited for inside the time of a capture, and an id whose end cannot be written is left for the next', async () => {
-    const w = world()
-    await approveWith(w, { captureMs: 300 }, 'short')
-    await approve(w)
-    const one = drive(w, { hold: 'admitted' }, ['run', 'short', '--id', 'one'])
-    await one.held
-    const release = takeLock(storeOf(w), 'the test', () => {})
-    one.tell('go')
-    const s = await one.done
-    const r = held(s, 3)
-    assert.deepEqual([r.status, kindsOf(w, 'one')], ['interrupted', ['admit']])
-    assert.match(s.err, /waiting for `the test`, process \d+/)
-    release()
-    await ends(w, 0, 'run', 'judge')
-    assert.deepEqual(kindsOf(w, 'one'), ['admit', 'interrupted'])
   })
 
   test('its deadline: over before its turn came it is expired, over after its check it was not looked at again', async () => {

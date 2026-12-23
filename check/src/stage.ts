@@ -101,8 +101,8 @@ export async function start(book: Book, ask: { id: string; cell: string; reg: Re
   const late = Promise.race([stopped, sleep(ms, undefined, { ref: false })]).then(() => sleep(GONE_MS, null, { ref: false }))
   const seen = Promise.race([ran, late]).then((exit) => {
     if (failed !== null) throw failed
-    // Ended by the developer: only when all of it was seen to end is it known to be gone.
-    return exit === null || (exit.killed === 'unsure' && stop.aborted && !exit.timedOut) ? null : exit
+    // Ended by its time or by the developer: only when all of it was seen to end is it known to be gone.
+    return exit?.killed === 'unsure' ? null : exit
   })
   return { before, seen }
 }

@@ -13,7 +13,7 @@ import { git, picture, tmp, write } from '../../compare/test/helpers.ts'
 import { pathToFileURL } from 'node:url'
 import type { Drive } from './driver.ts'
 import { keyOf } from '../src/journal.ts'
-import type { Line } from '../src/journal.ts'
+import type { Limits, Line } from '../src/journal.ts'
 import type { Receipt } from '../src/receipt.ts'
 import { status } from '../src/run.ts'
 import { placeOf } from '../src/store.ts'
@@ -36,7 +36,7 @@ export const copy = (): string => (shared ??= copyOf())
 
 // On Windows Node ends what it started as it ends, but for what it started apart from itself.
 // Does what `a.txt` says. With a gate it says that it is there, and waits to go on.
-export const JUDGE = `import { spawn } from 'node:child_process'
+export const JUDGE = `import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 const word = fs.readFileSync('a.txt', 'utf8').trim()
@@ -45,6 +45,12 @@ const say = (verdict, code) => { process.stdout.write(JSON.stringify({ verdict, 
 const gate = process.env.CHECK_GATE
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 const there = (name, body) => { fs.writeFileSync(path.join(gate, name + '.new'), body); fs.renameSync(path.join(gate, name + '.new'), path.join(gate, name)) }
+if (word === 'orphan') {
+  // One whose parent is gone: no end of the judge's tree finds it. It has what the judge prints to.
+  const born = "console.log(require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 100000)'], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, detached: true }).pid); process.exit()"
+  there('grandchild', String(spawnSync(process.execPath, ['-e', born], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout))
+  pause(100000)
+}
 if (gate) {
   if (word === 'parent') there('grandchild', String(spawn(process.execPath, ['-e', 'setTimeout(() => {}, 50000)'], { stdio: 'inherit', windowsHide: true, detached: process.platform === 'win32' }).pid))
   there('started-' + word, String(process.pid))
@@ -161,6 +167,13 @@ export async function approve(w: World, name = 'judge', ...more: string[]): Prom
   held(await asked(w, [...args, '--approve', json.approve as string]), 0)
 }
 
+/** The same with other limits, which no flag gives. */
+export async function approveWith(w: World, limits: Partial<Limits>, name: string): Promise<void> {
+  const args = ['register', name, '--recipe', 'check/recipe.json']
+  const { json } = await drive(w, { limits }, args).done
+  held(await drive(w, { limits }, [...args, '--approve', json.approve as string]).done, 0)
+}
+
 export function storeOf(w: World): string {
   const [key, ...more] = fs.readdirSync(path.join(w.data, 'check-1'))
   assert.ok(key !== undefined && !more.length)
@@ -177,6 +190,9 @@ export const linesOf = (w: World): Line[] =>
     }
   })
 export const kindsOf = (w: World, id: string): string[] => linesOf(w).filter((l) => 'id' in l && l.id === id).map((l) => l.kind)
+export const lineOf = (w: World, id: string, kind: string): Record<string, unknown> | undefined => linesOf(w).find((l) => 'id' in l && l.id === id && l.kind === kind) as Record<string, unknown> | undefined
+export const interruptedAs = (w: World, id: string): unknown[] => [lineOf(w, id, 'interrupted')?.during, lineOf(w, id, 'interrupted')?.child]
+export const cells = (w: World): string[] => fs.readdirSync(path.join(storeOf(w), 'cells'))
 export const runDir = (w: World, id: string): string => path.join(storeOf(w), 'runs', keyOf(id))
 
 /** Waits for something that has to come. The time is only there so a test that is wrong ends. */

@@ -94,7 +94,7 @@ Any later run of the same folder with the same things left out counts as a look,
 
 A run that was killed is found by the next command and written down as interrupted. It is never started again by itself.
 
-If the kill came while the check may have been running, a process of it can be left. Then no new check starts for this folder. The refusal names the id and the process its check had. Look for that one and for what it may have started, end them, and say so:
+If the kill came while the check may have been running, a process of it can be left. So can one when a check was ended by its time or by Ctrl+C and not all it had started was seen to end. Then no new check starts for this folder. The refusal names the id and the process its check had. Look for that one and for what it may have started, end them, and say so:
 
 ```
 check resolve <id> --gone

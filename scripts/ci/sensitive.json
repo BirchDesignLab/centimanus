@@ -62,7 +62,7 @@
       "title": "The check: a receipt that says pass",
       "why": "A pass on other bytes than the folder has, or a crash or a timeout called a failed check, is believed by whoever reads the receipt; a check started again over one that may still be running, or a folder removed under it, spoils both. It also runs the project's code.",
       "files": ["check/src/**"],
-      "proofs": ["check/test/receipt.test.ts", "check/test/answers.test.ts", "check/test/recover.test.ts", "check/test/damage.test.ts", "check/test/journal.test.ts", "check/test/bounds.test.ts", "check/test/time.test.ts", "check/test/register.test.ts", "check/test/boundary.test.ts"]
+      "proofs": ["check/test/receipt.test.ts", "check/test/answers.test.ts", "check/test/recover.test.ts", "check/test/stop.test.ts", "check/test/damage.test.ts", "check/test/journal.test.ts", "check/test/bounds.test.ts", "check/test/time.test.ts", "check/test/held.test.ts", "check/test/register.test.ts", "check/test/boundary.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**"],
