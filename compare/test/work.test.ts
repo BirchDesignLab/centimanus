@@ -294,9 +294,13 @@ test('a run leaves no empty folder behind, and takes nothing that holds somethin
   assert.deepEqual(fs.readdirSync(storeDir(clean.data)).filter((name) => name === 'cells' || name === 'installing'), [])
 })
 
+/** The work folder of a run whose store is in a data folder of its own, with this folder named for it. */
+const taken = (named: string, key: string, say: (line: string) => void = () => {}): Work =>
+  takeWork({ store: path.join(tmp('compare-data'), 'compare-2', key), key, closed: [], named, places: places(tmp('compare-temp')), say })
+
 test('two runs share a named work folder, and one begins as the other ends: it is refused until the folder is gone, and then has one', () => {
-  const [work, key] = [tmp('compare-work'), '0123456789abcdef']
-  const begin = (): Work => takeWork({ store: path.join(tmp('compare-data'), 'compare-2', key), key, closed: [], named: work, places: places(tmp('compare-temp')), say: () => {} })
+  const work = tmp('compare-work')
+  const begin = (): Work => taken(work, '0123456789abcdef')
   const first = begin()
   const folder = first.dir
   assert.equal(fs.existsSync(folder), true)
@@ -362,19 +366,20 @@ test('a run named into the stores of another data folder shares nothing with a s
   }
 })
 
-test('a store of another layout where a work folder is named keeps every byte, and is no part of the run', async () => {
-  const p = project()
-  const named = path.join(tmp('compare-data'), 'compare-2')
-  const key = path.basename(storeDir(p.data))
-  const other = path.join(named, key)
-  write(other, 'layout.json', '{ "layout": 3 }')
-  write(other, 'cells/theirs/a.txt', 'a\n')
-  const before = [picture(other), fs.readdirSync(other)]
-  const said: string[] = []
-  const r = await compared(p, {}, { work: named, say: (line) => said.push(line) }, PASS)
-  assert.deepEqual([picture(other), fs.readdirSync(other)], before)
-  assert.deepEqual([r.work, outcomes(r), said], [`${other}-2`, four('pass'), []])
-  assert.deepEqual(fs.readdirSync(named).sort(), [key, 'holds'])
+test('a store of another layout, or a folder older code works in, keeps every byte where a work folder is named', () => {
+  const key = '0123456789abcdef'
+  for (const files of [{ 'layout.json': '{ "layout": 3 }' }, { 'store.git/HEAD': 'ref: refs/heads/master\n' }, { 'running/holder.json': '{}' }]) {
+    const named = tmp('compare-work')
+    const other = path.join(named, key)
+    for (const [name, body] of Object.entries({ ...files, 'cells/theirs/a.txt': 'a\n' })) write(other, name, body)
+    const whole = (): unknown => [picture(other), fs.readdirSync(other, { recursive: true })]
+    const before = whole()
+    const said: string[] = []
+    const work = taken(named, key, (line) => said.push(line))
+    assert.equal(work.dir, `${other}-2`)
+    work.release()
+    assert.deepEqual([whole(), said, fs.readdirSync(named).sort()], [before, [], [key, 'holds']])
+  }
 })
 
 test('a place that was swept and not used keeps no empty folder, and whatever else it holds', async () => {

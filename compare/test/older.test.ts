@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { keepWatch, now, pin, show } from '../src/compare.ts'
-import { openStore } from '../src/git.ts'
+import { makeStore, openStore } from '../src/git.ts'
 import { main } from '../src/main.ts'
 import { olderPlace, storePlace } from '../src/where.ts'
 import { PASS, picture, recipe, storeDir, tmp, world, write } from './helpers.ts'
@@ -148,10 +148,10 @@ test('a store that says another layout, or none, is refused by every command, an
 })
 
 test('a store folder that stands with no layout, empty or not, is refused with what to do, and stays as it is', async () => {
+  const w = world()
+  const dir = storePlace(w.data, w.root)
+  fs.mkdirSync(dir, { recursive: true })
   for (const left of [null, 'layout.json.123.tmp']) {
-    const w = world()
-    const dir = storePlace(w.data, w.root)
-    fs.mkdirSync(dir, { recursive: true })
     if (left !== null) write(dir, left, '{')
     const before = whole(dir)
     const { code, err } = await cli(w, 'pin')
@@ -163,8 +163,7 @@ test('a store folder that stands with no layout, empty or not, is refused with w
 
 test('one killed as it makes a store leaves none that is seen without its layout, and the next makes it', () => {
   for (const step of ['writeFileSync', 'renameSync']) {
-    const w = world()
-    const dir = storePlace(w.data, w.root)
+    const dir = path.join(tmp('compare-data'), 'compare-2', 'key')
     const script = `import fs from 'node:fs'
 const { makeStore } = await import(${JSON.stringify(new URL('../src/git.ts', import.meta.url).href)})
 fs.${step} = () => process.kill(process.pid, 'SIGKILL')
@@ -174,7 +173,7 @@ process.stdout.write('made')`
     assert.deepEqual([killed.status === 0, killed.stdout, killed.stderr], [false, '', ''])
     assert.equal(fs.readdirSync(path.dirname(dir)).length, 1, 'it was killed on the way')
     assert.equal(fs.existsSync(dir), false)
-    pin(w)
+    makeStore(dir)
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')).layout, 2)
   }
 })
@@ -212,7 +211,7 @@ try { pin(${JSON.stringify(w)}) } catch (e) { process.stderr.write(e.constructor
   }
 })
 
-test('where older code works, in its temporary folder, its stores or a folder named for both, nothing is swept or changed', async () => {
+test('where older code works, in its temporary folder or its stores, nothing is swept, and no work folder is made', async () => {
   const p = project()
   const temp = tmp('compare-temp')
   const key = path.basename(storeDir(p.data))
@@ -222,21 +221,12 @@ test('where older code works, in its temporary folder, its stores or a folder na
   const before = whole(theirs)
   const places = { temp, above: () => [] }
   const said: string[] = []
-  const say = (line: string): void => void said.push(line)
-  await compared(p, {}, { places, say }, PASS)
+  await compared(p, {}, { places, say: (line) => said.push(line) }, PASS)
+  assert.deepEqual(said, [])
   // Its stores are closed as a whole, and not the one of this worktree alone.
   const stores = path.dirname(olderPlace(p.data, p.root))
   for (const work of [path.dirname(theirs), stores, path.join(stores, 'another'), path.join(stores, key, 'cells')]) {
     await assert.rejects(compared(p, {}, { places, work }, PASS), /the work folder .* is inside .*: compare would write where it must only read/, work)
   }
   assert.deepEqual([whole(theirs), fs.existsSync(stores)], [before, false])
-
-  // A folder the developer names for both. Older code has its lock and its cells in `<dir>/<key>`, a name this code does not use.
-  const named = tmp('compare-work')
-  write(path.join(named, key), 'running/holder.json', '{}')
-  write(path.join(named, key), 'cells/theirs/a.txt', 'a\n')
-  const was = whole(path.join(named, key))
-  const r = await compared(p, {}, { places, work: named, say }, PASS)
-  assert.deepEqual([r.work, said], [path.join(named, `${key}-2`), []])
-  assert.deepEqual(whole(path.join(named, key)), was)
 })
