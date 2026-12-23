@@ -30,6 +30,7 @@ const USAGE = `compare: which changes, together, made a check fail
 
 <units> are numbers or names from the last \`now\`, comma separated and quoted: "#1,c4b12d". A
 number may be bare (1), but six digits alone are a name. A name holds for as long as the pin does.
+It can repeat: a change made, undone and made again has one name twice. #n always works.
 --hold none holds nothing. A recipe's path is read from --root.
 What compare writes goes under CENTIMANUS_DATA, else data/ in the main checkout.`
 
@@ -84,10 +85,9 @@ const place = (u: Unit | Held): string => plain(`${u.path}:${u.line}`)
 
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
 
-// `number` is what a unit is called by, where it may be called by one.
-function unitLine(u: Unit, wide: number, number = ordinal(u.id)): string {
+function unitLine(u: Unit, wide: number, called = `${ordinal(u.id).padStart(4)}  ${u.name}`): string {
   const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind === 'moved' ? `moved from ${plain(u.from ?? '')}` : u.kind
-  return `${number.padStart(4)}  ${u.name}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd()
+  return `${called}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd()
 }
 
 function chainLine(captures: Captured[]): string {
@@ -134,24 +134,26 @@ function chainLines(captures: Captured[], units: Listed[]): string {
   return `${lines.join('\n')}\n${LINEAGE}\n`
 }
 
-// One diff from the start to the finish. `run` takes the units of the chain, and with one edge these
-// are the same. With more a number here would mean another unit there, so none is given.
-function flatLines(captures: Captured[], units: Unit[]): string {
+// One diff from the start to the finish, over more than one edge. `run` takes the units of the chain,
+// so these have nothing it could take for one of those: no number and no name.
+function flatLines(units: Unit[]): string {
   if (!units.length) return 'the finish is the start again\n'
   const wide = widest(units.map(place))
-  const one = captures.filter((c) => c.edge !== null).length === 1
-  return `${units.map((u) => unitLine(u, wide, one ? undefined : '-')).join('\n')}\n${one ? '' : 'as one diff, to read: `run` takes the units of the chain, which `now` lists\n'}`
+  return `${units.map((u) => unitLine(u, wide, '    -')).join('\n')}\nas one diff, to read: \`run\` takes the units of the chain, which \`now\` lists\n`
 }
 
 const FILES = 5
-function captureLines(captures: ReturnType<typeof chain>): string {
-  return captures
-    .map((c) => {
-      const files = [...c.files.slice(0, FILES).map(plain), ...(c.files.length > FILES ? [`${c.files.length - FILES} more`] : [])].join(', ')
-      const what = c.number === 0 ? 'the start' : c.edge === null ? 'as the one before' : `${counted(c.units, 'unit')} in ${counted(c.files.length, 'file')}: ${files}`
-      return `${String(c.number).padStart(3)}  ${c.at}  ${what}\n`
-    })
-    .join('')
+function captureLines({ steps, finish }: ReturnType<typeof chain>): string {
+  const lines = steps.map((c) => {
+    const files = c.came?.files ?? []
+    const names = [...files.slice(0, FILES).map(plain), ...(files.length > FILES ? [`${files.length - FILES} more`] : [])].join(', ')
+    const what = c.number === 0 ? 'the start' : !c.came ? 'not listed' : c.edge === null ? 'as the one before' : `${counted(c.came.units, 'unit')} in ${counted(files.length, 'file')}: ${names}`
+    return `${String(c.number).padStart(3)}  ${c.at}  ${what}`
+  })
+  const later = steps.filter((c) => !c.came).map((c) => c.number)
+  const runs = finish === null ? '`run` has no finish yet: `now` takes one' : `\`run\` takes the chain up to capture ${finish}`
+  const warned = later.length ? [`not listed: ${later.length > 1 ? 'captures' : 'capture'} ${later.join(', ')}. A \`now\` kept ${later.length > 1 ? 'them' : 'it'} and could not list the units, so \`run\` knows nothing of ${later.length > 1 ? 'them' : 'it'}. Run \`now\` again: it lists them, or says why it cannot`] : []
+  return `${[...lines, runs, ...warned].join('\n')}\n`
 }
 
 const SHOWN = 10
@@ -224,7 +226,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         io.out(`start tree ${short(n.start.tree)}, finish tree ${short(n.finish.tree)}\n${chainLine(n.captures)}\n${lines}${leftOut(n.left)}`)
       if (flags.has('flat')) {
         const n = flat(where)
-        told(n, flatLines(n.captures, n.units))
+        told(n, n.listed ? chainLines(n.captures, n.listed) : flatLines(n.units))
       } else {
         const n = now(where)
         told(n, chainLines(n.captures, n.units))

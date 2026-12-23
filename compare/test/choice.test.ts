@@ -9,7 +9,7 @@ import { choose } from '../src/choice.ts'
 import type { Ask } from '../src/choice.ts'
 import type { RunRecord, Unit } from '../src/compare.ts'
 import { couldSit, main } from '../src/main.ts'
-import { bytesCheck, bytesIn, inShell, lines, recipe, tmp, world, write } from './helpers.ts'
+import { bytesCheck, bytesIn, inShell, lines, recipe, storeDir, tmp, world, write } from './helpers.ts'
 import { planOf, reference } from './oracle.ts'
 
 /** What a choice comes to on captures of these files: each version's units, or the words of the refusal. */
@@ -242,24 +242,74 @@ test('a printed command is run by the real shell as printed, from a folder whose
   assert.deepEqual(bytes(recordOf(out)), { neither: `${lines('a', 'b')}|g\n|h\n`, A: `${lines('A', 'b')}|g\n|h\n`, B: `${lines('a', 'b')}|G\n|h\n`, both: `${lines('A', 'b')}|G\n|h\n` })
 })
 
-test('chain lists the captures and takes none, and now --flat is the one diff, with no number that run would read otherwise', async () => {
+test('chain lists the captures and takes none, and now --flat over more than one edge has nothing run could take', async () => {
   const { root, c } = shop()
   assert.match((await c('chain', '--root', root)).err, /pin first/)
   await c('pin', '--root', root)
+  assert.match((await c('chain', '--root', root)).out, /^ +0 +\S+ +the start\n`run` has no finish yet: `now` takes one\n$/)
   write(root, 'g.txt', '2\n')
-  const single = await c('now', '--root', root, '--flat')
-  assert.match(single.out, /^ +#1 +[0-9a-f]{6} +g\.txt:1 +-1 \+1 +2$/m)
+  await c('now', '--root', root)
   await c('now', '--root', root)
   write(root, 'g.txt', '3\n')
   write(root, 'h.txt', 'H\n')
   const { out } = await c('now', '--root', root, '--flat')
-  assert.match(out, /^ +- +[0-9a-f]{6} +g\.txt:1 +-1 \+1 +3$/m)
-  assert.match(out, /^as one diff, to read: /m)
+  assert.match(out, /^ +- +g\.txt:1 +-1 \+1 +3\n +- +h\.txt:1 +-1 \+1 +H\nas one diff, to read: /m)
   // A save no capture has: chain does not look.
   write(root, 'f.txt', 'never captured\n')
   const listed = await c('chain', '--root', root)
-  assert.match(listed.out, /^ +0 +\S+ +the start\n +1 +\S+ +1 unit in 1 file: g\.txt\n +2 +\S+ +as the one before\n +3 +\S+ +2 units in 2 files: g\.txt, h\.txt\n$/)
+  assert.match(listed.out, /^ +0 +\S+ +the start\n +1 +\S+ +1 unit in 1 file: g\.txt\n +2 +\S+ +as the one before\n +3 +\S+ +2 units in 2 files: g\.txt, h\.txt\n`run` takes the chain up to capture 3\n$/)
   assert.equal((await c('chain', '--root', root)).out, listed.out)
+})
+
+test('now --flat on one edge freezes that edge before it prints numbers, and is what now prints', async () => {
+  const { root, data, c, file } = shop()
+  write(root, 'f.txt', lines('x', 'x'))
+  await c('pin', '--root', root)
+  write(root, 'f.txt', lines('x'))
+  write(root, 'g.txt', 'G\n')
+  const flat = await c('now', '--root', root, '--flat')
+  const record = fs.readdirSync(path.join(storeDir(data), 'edges'))
+  assert.equal(record.length, 1, 'written down')
+  assert.match(flat.out, /^ +#1 +[0-9a-f]{6} +f\.txt:1 .*\n +Unit [0-9a-f]{6} could remove either line 1 or 2\. Replay uses line 2\.\n +#2 /m)
+  const numbered = (out: string): string[] => out.split('\n').filter((line) => /#\d/.test(line))
+  assert.deepEqual(numbered((await c('now', '--root', root)).out), numbered(flat.out))
+  assert.equal((await c('run', '--root', root, '--a', '#1', '--b', '#2', '--recipe', file)).code, 0)
+})
+
+test('a change made, undone and made again has one name twice: it is refused, and its numbers work', async () => {
+  const { root, c, file } = shop()
+  await c('pin', '--root', root)
+  for (const text of ['b\n', 'g\n', 'b\n']) {
+    write(root, 'g.txt', text)
+    await c('now', '--root', root)
+  }
+  write(root, 'h.txt', 'H\n')
+  const { out } = await c('now', '--root', root)
+  const names = [...out.matchAll(/^ +#\d +([0-9a-f]{6}) /gm)].map((m) => m[1])
+  assert.equal(names[0], names[2])
+  const run = (a: string) => c('run', '--root', root, '--a', a, '--b', '#4', '--recipe', file)
+  assert.match((await run(names[0] as string)).err, /2 units are named [0-9a-f]{6}: use their numbers, #1 or #3/)
+  assert.deepEqual(recordOf((await run('#3')).out).a, [3])
+  assert.match((await c('--help')).out, /can repeat: a change made, undone and made again has one name twice\. #n always works\./)
+})
+
+test('a capture that was kept and could not be listed is warned of, beside the last one run takes', async () => {
+  const { root, data, c, file } = shop()
+  await c('pin', '--root', root)
+  write(root, 'f.txt', lines('A', 'b'))
+  write(root, 'g.txt', 'G\n')
+  await c('now', '--root', root)
+  const listing = path.join(storeDir(data), 'edges.json')
+  const good = fs.readFileSync(listing)
+  fs.writeFileSync(listing, 'damaged')
+  write(root, 'h.txt', 'H\n')
+  assert.equal((await c('now', '--root', root)).code, 2)
+  fs.writeFileSync(listing, good)
+  const { out, err } = await c('chain', '--root', root)
+  assert.match(out, /^ +1 +\S+ +2 units in 2 files: f\.txt, g\.txt\n +2 +\S+ +not listed\n`run` takes the chain up to capture 1\nnot listed: capture 2\. A `now` kept it and could not list the units/m, err)
+  assert.equal(recordOf((await c('run', '--root', root, '--a', '1', '--b', '2', '--recipe', file)).out).captures, 2)
+  await c('now', '--root', root)
+  assert.match((await c('chain', '--root', root)).out, /^ +2 +\S+ +1 unit in 1 file: h\.txt\n +3 +\S+ +as the one before\n`run` takes the chain up to capture 3\n$/m)
 })
 
 test('a unit that could sit elsewhere is said in the exact words, and the general sentence only where a marked unit is on', async () => {

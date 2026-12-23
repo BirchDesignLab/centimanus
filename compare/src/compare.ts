@@ -157,20 +157,44 @@ function finishWith<U>(w: Where, list: (d: Desk, start: Point, finish: Point) =>
 /** The finish: a capture, and the units of the chain since the pin. */
 export const now = (w: Where): Now => finishWith(w, (d, start, finish) => chainOf(d.store, start.commit, finish.commit))
 
-/** The same capture, and the units from the pin to it as one diff, whatever lay between. */
-export const flat = (w: Where): Now<Unit> =>
-  finishWith(w, (d, start, finish) => ({ captures: captures(d.store, start.commit, finish.commit), units: units(d.store, start.tree, finish.tree) }))
+/**
+ * The same capture, and the units from the pin to it as one diff, whatever lay between. A chain of one
+ * edge is that diff, and `run` takes its units: it is given as `now` gives it, `listed`. Otherwise
+ * these are no units of the chain.
+ */
+export const flat = (w: Where): Now<Unit> & { listed: Listed[] | null } => {
+  let listed: Listed[] | null = null
+  const found = finishWith<Unit>(w, (d, start, finish) => {
+    const list = captures(d.store, start.commit, finish.commit)
+    if (list.filter((c) => c.edge !== null).length !== 1) return { captures: list, units: units(d.store, start.tree, finish.tree) }
+    const since = chainOf(d.store, start.commit, finish.commit)
+    listed = since.units
+    return since
+  })
+  return { ...found, listed }
+}
 
-/** The captures since the pin, and what came with each. It takes none. */
-export function chain(w: Where): (Captured & { units: number; files: string[] })[] {
+/** A capture since the pin with what came with it; null: its units were never listed. */
+export type Step = Captured & { came: { units: number; files: string[] } | null }
+
+/**
+ * The captures since the pin, and which of them is the finish `run` takes; null: none yet. It takes
+ * none. A capture can be later than that finish, when a `now` kept it and then could not list its units.
+ */
+export function chain(w: Where): { steps: Step[]; finish: number | null } {
   const d = desk(w, 'chain')
   try {
-    const list = captures(d.store, readState(d).pin.commit, HEAD)
-    const edges = edgesOf(d.store, list)
-    return list.map((c) => {
+    const state = readState(d)
+    const list = captures(d.store, state.pin.commit, HEAD)
+    const finish = state.finish && (list.find((c) => c.commit === state.finish?.commit)?.number ?? null)
+    const last = finish ?? 0
+    const edges = edgesOf(d.store, list.slice(0, last + 1))
+    const steps = list.map((c): Step => {
+      if (c.number > last) return { ...c, came: null }
       const found = c.edge === null ? [] : (edges[c.edge - 1] as Unit[])
-      return { ...c, units: found.length, files: [...new Set(found.flatMap((u) => u.files.map((f) => f.path)))] }
+      return { ...c, came: { units: found.length, files: [...new Set(found.flatMap((u) => u.files.map((f) => f.path)))] } }
     })
+    return { steps, finish }
   } finally {
     d.release()
   }
