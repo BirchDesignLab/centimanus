@@ -175,13 +175,14 @@ function ownReasons(o: Ownership, told: Told[], said: Say): Reason[] {
 
 // ---------- the places the statements name ----------
 
-type Places = { pulls: PullEvidence[]; runs: RunEvidence[]; folders: string[]; reasons: Reason[] }
-const NOWHERE: Places = { pulls: [], runs: [], folders: [], reasons: [] }
+// `busy`: a run is live there, or may be.
+type Places = { pulls: PullEvidence[]; runs: RunEvidence[]; folders: string[]; reasons: Reason[]; busy: boolean }
+const NOWHERE: Places = { pulls: [], runs: [], folders: [], reasons: [], busy: false }
 
 // What is on the branches and in the worktrees named for a step, beside its own. Work given back may
 // still be there, so a released request's are looked at too.
 function placesOf(named: Named[], step: Step, folder: string, i: Input): Places {
-  const out: Places = { pulls: [], runs: [], folders: [], reasons: [] }
+  const out: Places = { pulls: [], runs: [], folders: [], reasons: [], busy: false }
   const seen = new Set([`branch ${step.branch}`, `worktree ${i.sameFolder(folder)}`])
   for (const n of named) {
     const at = path.resolve(i.program.repo, n.name)
@@ -203,6 +204,7 @@ function placesOf(named: Named[], step: Step, folder: string, i: Input): Places 
       const there = runs.known ? runs.value.map((x) => runOf(x, at.replace(/\\/g, '/'))) : []
       // As the conductor judges a step's own folder: a run that died is past once a later one there has ended.
       const newest = there.find((r) => r.is !== 'never began')
+      if (!runs.known || there.some((r) => r.is === 'live' || r.is === 'not known')) out.busy = true
       for (const r of there) {
         out.runs.push(r)
         if (r.is === 'live' || r.is === 'not known' || (r.is === 'died' && r === newest)) say('engine runs', `engine run ${r.run} ${r.is === 'live' ? 'is live' : r.is === 'died' ? 'died' : `is not known to have ended (${r.why})`} in worktree ${n.name}`)
@@ -253,8 +255,15 @@ export function viewOf(i: Input): View {
     for (const id of on) owned.get(id)?.trouble.push({ text: `request ${request} is used for two things: steps ${on.join(' and ')}. A void by who wrote the wrong one ends it`, records: (byStep.get(doneName(program, id)) ?? []).filter((s) => 'request' in s.said && s.said.request === request).map((s) => s.record).sort((a, b) => a - b) })
   }
 
-  // A ready step somebody holds is work under way that the conductor cannot see: it takes a place too.
-  const working = states.map((s): StepState => (s.kind === 'ready' && s.owner === 'conductor' && (owned.get(s.step)?.holders.length ?? 0) > 0 ? { kind: 'running', step: s.step, runId: '', reason: 'held' } : s))
+  // Where the steps are worked on, beside their own branches and folders. A step of the developer's own is nowhere.
+  const folders = new Map(program.steps.flatMap((s) => (s.kind === 'you' ? [] : [[s.id, stepFolder(s, program)] as const])))
+  const places = new Map(program.steps.map((s) => [s.id, folders.has(s.id) ? placesOf(owned.get(s.id)?.named ?? [], s, folders.get(s.id) as string, i) : NOWHERE]))
+
+  // Work under way that the conductor cannot see takes a place too: a step somebody holds, or one with
+  // a run live or not known to have ended in a worktree named for it. In whatever state the step is:
+  // a pull request open for review does not end the work. Only done does, or a release.
+  const under = (s: StepState): boolean => s.kind !== 'done' && folders.has(s.step) && ((owned.get(s.step)?.holders.length ?? 0) > 0 || places.get(s.step)?.busy === true)
+  const working = states.map((s): StepState => (under(s) ? { kind: 'running', step: s.step, runId: '', reason: 'held' } : s))
   const room = mayStart(working, program).length
   const busy = working.filter((s) => s.kind === 'running' || (s.kind === 'not known' && s.holdsSlot)).map((s) => s.step)
 
@@ -262,11 +271,11 @@ export function viewOf(i: Input): View {
     const state = stateBy.get(step.id) as StepState
     const mine = step.branch === undefined ? known([]) : pullsOf(step.branch, facts, program.base)
     const revision = revisionOf(step, state, mine)
-    const folder = step.kind === 'you' ? null : stepFolder(step, program)
+    const folder = folders.get(step.id) ?? null
     const got = facts.runs.get(step.id) ?? known([])
-    const places = folder === null ? NOWHERE : placesOf(owned.get(step.id)?.named ?? [], step, folder, i)
-    const pulls = mine.known ? known([...mine.value, ...places.pulls]) : mine
-    const runs = got.known ? known([...got.value.map((r) => runOf(r, folder ?? '')), ...places.runs]) : got
+    const named = places.get(step.id) ?? NOWHERE
+    const pulls = mine.known ? known([...mine.value, ...named.pulls]) : mine
+    const runs = got.known ? known([...got.value.map((r) => runOf(r, folder ?? '')), ...named.runs]) : got
     const ownership: Known<Ownership> = i.statements.known ? known(owned.get(step.id) as Ownership) : i.statements
     const told = ownership.known ? toldOf(ownership.value, revision, at, oldAfter) : []
 
@@ -287,7 +296,7 @@ export function viewOf(i: Input): View {
         // The conductor counts an open one into the base, and one merged into it. Any other that is not
         // closed is work on the step all the same.
         for (const p of mine.known ? mine.value : []) if (p.state !== 'CLOSED' && (p.base !== program.base || (p.state === 'MERGED' && p.mergedAt === null))) reasons.push({ source: 'pull requests', text: `pull request #${p.number} is ${p.state.toLowerCase()} from its branch into ${p.base}${p.base === program.base ? ' with no time of its merge' : `, not ${program.base}`}: ${p.url}. If that is not this step's work, give the step another branch in the program` })
-        reasons.push(...places.reasons)
+        reasons.push(...named.reasons)
       }
       reasons.push(...problems)
     }
@@ -301,7 +310,7 @@ export function viewOf(i: Input): View {
       eligibility: state,
       ownership,
       evidence: { pulls, runs },
-      process: processOf(folder === null ? [] : [folder, ...places.folders], runs),
+      process: processOf(folder === null ? [] : [folder, ...named.folders], runs),
       freshness: { ...i.read, statements: told },
       dispatch: reasons.length === 0 ? { answer: 'clear', reasons: [], command: commandFor(step, program) } : { answer: 'withheld', reasons },
     }

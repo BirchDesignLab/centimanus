@@ -36,7 +36,7 @@ These withhold as well, and this is the way out of each:
 
 | withheld because | way out |
 | --- | --- |
-| as many steps run, may be running or are held as the program runs at once (`atOnce`). An offer takes no place | one of them ends or is released |
+| as many steps run, may be running or are held as the program runs at once (`atOnce`). A held step takes its place in every state but done, with its pull request open too, and so does a run live or not known in a worktree a statement names. An offer takes none | one of them is done or is released, and its run has ended |
 | a pull request from the step's branch is open or merged into another base, or is merged with no time of it. A closed one is evidence only | if it is not this step's work, give the step another branch in the program (`conduct put`) |
 | a branch a statement names has a pull request open or merged, or a worktree it names (a relative one starts at the program's `repo`) has an engine run live or not known, or its newest one died. This holds after a release too, since what was given back may still be there | finish it, or point the step at that branch in the program. If it is not this step's work, void the statements that name it |
 | an open assignment on another step names this step's branch or folder | release it, or void it if it names the wrong one |

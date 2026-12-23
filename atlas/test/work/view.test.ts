@@ -378,3 +378,48 @@ test('the view is plain data and changes nothing it is given', () => {
   assert.deepEqual(said, before)
   assert.deepEqual(look({ said: [...said].reverse(), prs: [pr(4, 'site-a')] }), v)
 })
+
+// Two steps that need nothing of each other, one place, and A in every state it can be in.
+const pair = (over: Record<string, unknown> = {}): Program => program({ atOnce: 1, steps: [{ id: 'you', kind: 'you' }, { id: 'A', kind: 'session', branch: 'site-a', ...over }, { id: 'B', kind: 'session', branch: 'site-b' }] })
+const ended = (what: string): Run => run('en_1', { ended: known(true), how: known('returned'), what: known(what), ownerAlive: known(false) })
+const STATES: [string, With][] = [
+  ['ready', {}],
+  ['waits', { program: pair({ needs: ['done:you'] }) }],
+  ['waits', { runs: { A: known([ended('complete')]) } }],
+  ['in review', { prs: [pr(4, 'site-a')] }],
+  ['stopped', { runs: { A: known([ended('stopped')]) } }],
+  ['not known', { program: pair({ needs: ['ruled:x'] }), rulings: notKnown('x') }],
+  ['running', { runs: { A: known([run('en_1')]) } }],
+]
+
+test('an unfinished step somebody holds takes a place, whatever state it is in, until it is released or done', () => {
+  for (const [kind, w] of STATES) {
+    const at = (said: Statement[]): View => look({ program: pair(), ...w, said })
+    const b = (said: Statement[]): StepView => step(at(said), 'B')
+    assert.equal(step(at(held())).eligibility.kind, kind, 'its state is still the conductor\'s')
+    assert.match(b(held()).dispatch.reasons.map((r) => r.text).join(), /runs 1 at once, and A run, may be running or are held/, kind)
+    // The conductor counts a live run by itself. In every other state it is the holder that takes it.
+    if (kind !== 'running') for (const free of [[], [say('lead', 'offer r-1; to: x')], [...held(), say('lane two', 'release r-1')]]) assert.equal(b(free).dispatch.answer, 'clear', kind)
+  }
+  assert.equal(step(look({ program: pair(), said: held(), prs: [merged(4, 'site-a')] }), 'B').dispatch.answer, 'clear', 'done, and never released')
+  assert.equal(step(look({ program: pair(), said: held({ step: 'you' }) }), 'B').dispatch.answer, 'clear', 'a step of the developer\'s own takes none')
+})
+
+test('one place for one step: a holder, a live run and a named worktree are not counted twice', () => {
+  const p = program({ atOnce: 2, steps: [{ id: 'A', kind: 'session', branch: 'site-a' }, { id: 'B', kind: 'session', branch: 'site-b' }] })
+  const v = look({ program: p, said: held({ more: '; worktree: ../ann' }), runs: { A: known([run('en_1')]) }, in: { 'C:/work/ann': known([run('en_2')]) } })
+  assert.equal(v.room, 1)
+  assert.equal(step(v, 'B').dispatch.answer, 'clear')
+})
+
+test('a run live, or not known to have ended, in a worktree a released request names takes a place; one that died or ended does not', () => {
+  const said = [...held({ more: '; worktree: ../ann' }), say('lane two', 'release r-1')]
+  const b = (there: Known<Run[]>, more: With = {}): string => step(look({ program: pair(), said, in: { 'C:/work/ann': there }, ...more }), 'B').dispatch.answer
+  assert.equal(b(known([run('en_7')])), 'withheld')
+  assert.equal(b(known([run('en_7')]), { prs: [pr(4, 'site-a')] }), 'withheld', 'in review too')
+  assert.equal(b(known([run('en_7', { ended: notKnown('its folder is gone') })])), 'withheld')
+  assert.equal(b(notKnown('no data')), 'withheld')
+  assert.equal(b(known([run('en_7', { ownerAlive: known(false) })])), 'clear')
+  assert.equal(b(known([ended('complete')])), 'clear')
+  assert.equal(b(known([run('en_7')]), { prs: [merged(4, 'site-a')] }), 'clear', 'a step that is done takes none')
+})
