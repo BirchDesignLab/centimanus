@@ -1,5 +1,5 @@
-// Where cells are made and installs run: a folder with no `node_modules` above it, the one the
-// developer names, or the store with a warning; and what an earlier run left there.
+// Where cells are made and installs run: a folder with no `node_modules` or `package.json` above it,
+// the one the developer names, or the store with a warning; and what an earlier run left there.
 //
 // Every place is given to the code under test, and only what a test made itself counts as being above
 // one: what this machine has above its temporary folder is no matter here.
@@ -15,7 +15,7 @@ import type { RunRecord } from '../src/compare.ts'
 import { takeLock } from '../src/lock.ts'
 import { main } from '../src/main.ts'
 import { inside } from '../src/where.ts'
-import { modulesAbove } from '../src/work.ts'
+import { packagesAbove } from '../src/work.ts'
 import type { Places } from '../src/work.ts'
 import { git, PASS, picture, recipe, storeDir, tmp, write } from './helpers.ts'
 import { compared, FILES, INSTALL, installsOf, layerDir, layersIn, outcomes, project } from './packages.ts'
@@ -32,7 +32,7 @@ function host(): string {
 }
 
 /** The places of a machine where only what is in `made` is above anything. */
-const places = (temp: string, ...made: string[]): Places => ({ temp, above: (folder) => modulesAbove(folder).filter((modules) => made.some((dir) => inside(dir, modules))) })
+const places = (temp: string, ...made: string[]): Places => ({ temp, above: (folder) => packagesAbove(folder).filter((found) => made.some((dir) => inside(dir, found))) })
 
 /** A project whose check asks for that package, and whose data folder is below it. */
 function below(over: string, files: Record<string, string> = {}): Project & { key: string } {
@@ -44,6 +44,7 @@ function below(over: string, files: Record<string, string> = {}): Project & { ke
 }
 
 const CHECKED = { check: ['node', 'check.mjs'] }
+const CURE = 'Set CENTIMANUS_WORK (or --work) to a folder with no node_modules and no package.json above it to avoid this'
 const four = (o: string): string[] => [o, o, o, o]
 const lines = (out: string, start: string): string[] => out.split('\n').filter((l) => l.startsWith(start))
 const listed = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
@@ -85,7 +86,7 @@ test('a folder the developer names is used as given: one below a node_modules is
   const file = recipe('', CHECKED)
   const run = ['run', '--a', '1', '--b', '2', '--recipe', file]
   const [work, modules] = [path.join(over, 'work'), path.join(over, 'node_modules')]
-  const line = `warning: ${modules} is above the cells, so a module no cell holds can be found there and nothing records it. Set CENTIMANUS_WORK (or --work) to a folder with no node_modules above it to avoid this`
+  const line = `warning: ${modules} is above the cells, so a module no cell holds can be found there and nothing records it. ${CURE}`
   // Whatever the environment names, the flag is the last word. It is read from where the command is typed.
   for (const [argv, env] of [[run, { CENTIMANUS_WORK: work }], [[...run, '--work', 'work'], { CENTIMANUS_WORK: tmp('compare-other') }]] as const) {
     const ran = await cli(p, [...argv], env, over)
@@ -98,6 +99,20 @@ test('a folder the developer names is used as given: one below a node_modules is
     assert.deepEqual([record.work, record.above[0], outcomes(record)], [path.join(work, key), modules, four('pass')])
   }
   assert.ok(!fs.readFileSync(path.join(storeDir(p.data), 'executions.jsonl'), 'utf8').includes('above'))
+})
+
+test('a package.json above is as much as a node_modules: a place below one is passed over, and one named there is warned of', async () => {
+  const over = tmp('compare-host')
+  write(over, 'package.json', '{ "name": "host" }\n')
+  const temp = tmp('compare-temp')
+  const p = below(over)
+  const ask = { places: places(temp, over) }
+  const r = await compared(p, {}, ask, PASS)
+  assert.deepEqual([r.work, r.above], [path.join(temp, 'centimanus-work', p.key), []])
+  const named = await compared(p, {}, { ...ask, work: path.join(over, 'work') }, PASS)
+  assert.deepEqual([named.work, named.above], [path.join(over, 'work', p.key), [path.join(over, 'package.json')]])
+  const { out } = await cli(p, ['show'])
+  assert.deepEqual(lines(out, 'warning: '), [`warning: ${path.join(over, 'package.json')} is above the cells, so Node and npm can take it for a cell's own and nothing records it. ${CURE}`])
 })
 
 test('where nowhere is clean the store is used, and the warning stands', async () => {

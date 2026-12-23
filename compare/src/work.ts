@@ -1,8 +1,10 @@
 // Where a run makes its cells and runs its installs: its work folder. Node looks for a package in the
-// `node_modules` of every folder above the file that asks, so a cell below someone's checkout could
-// find a module it does not hold, and nothing would record what it gave. The work folder is the store
-// folder when nothing is above that, else a folder for this worktree under the system's temporary one,
-// else the store all the same, with a warning. Or it is the one the developer names.
+// `node_modules` of every folder above the file that asks, and takes a file's `type` and `imports` from
+// the nearest `package.json` above it, and npm works in the nearest folder with either. So a cell below
+// someone's checkout could run on what it does not hold, and nothing would record what that gave. The
+// work folder is the store folder when neither is above that, else a folder for this worktree under the
+// system's temporary one, else the store all the same, with a warning. Or it is the one the developer
+// names.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -14,20 +16,23 @@ import { inside, realPath } from './where.ts'
 
 /** What a run asks of the machine to find its work folder. A test gives its own, so it does not hang on what this machine has above its temporary folder. */
 export type Places = { temp: string; above: (folder: string) => string[] }
-export const PLACES: Places = { temp: os.tmpdir(), above: modulesAbove }
+export const PLACES: Places = { temp: os.tmpdir(), above: packagesAbove }
 
-/** `above`: every `node_modules` folder in it and above it, the nearest first. */
+/** `above`: every `node_modules` folder and `package.json` file in it and above it, the nearest first. */
 export type Work = { dir: string; above: string[]; release: () => void }
 
-/** Every `node_modules` folder in a folder and in those above it, the nearest first. */
-export function modulesAbove(folder: string): string[] {
+/** Every `node_modules` folder and `package.json` file in a folder and in those above it, the nearest first. */
+export function packagesAbove(folder: string): string[] {
   const found: string[] = []
   for (let at = folder; ; at = path.dirname(at)) {
-    const modules = path.join(at, 'node_modules')
-    try {
-      if (fs.statSync(modules).isDirectory()) found.push(modules)
-    } catch {
-      // none, or none that can be looked at
+    for (const [name, isFolder] of [['node_modules', true], ['package.json', false]] as const) {
+      const file = path.join(at, name)
+      try {
+        const stat = fs.statSync(file)
+        if (isFolder ? stat.isDirectory() : stat.isFile()) found.push(file)
+      } catch {
+        // none, or none that can be looked at
+      }
     }
     if (path.dirname(at) === at) return found
   }

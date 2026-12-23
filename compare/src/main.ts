@@ -36,8 +36,8 @@ number may be bare (1), but six digits alone are a name. A name holds for as lon
 It can repeat: a change made, undone and made again has one name twice. #n always works.
 --hold none holds nothing. A recipe's path is read from --root.
 What compare writes goes under CENTIMANUS_DATA, else data/ in the main checkout. Cells are made there
-too, or under the system's temporary folder when a node_modules is above it. CENTIMANUS_WORK names
-another folder for them, as --work does.`
+too, or under the system's temporary folder when a node_modules or a package.json is above it.
+CENTIMANUS_WORK names another folder for them, as --work does.`
 
 const OPTIONS: Record<string, { values: string[]; flags: string[]; need: string[] }> = {
   pin: { values: ['root', 'recipe'], flags: [], need: ['root'] },
@@ -171,6 +171,12 @@ function judge({ judge: j }: RunRecord): string[] {
   return [`judged by the recipe ${plain(j.recipe.path)} ${sha(j.recipe.sha256)}`, ...(pinned.length ? [`pinned: ${pinned.join(', ')}`] : [])]
 }
 
+// What was found above the cells, and what it can do to one.
+function aboveLine(found: string): string {
+  const does = path.basename(found) === 'package.json' ? "Node and npm can take it for a cell's own" : 'a module no cell holds can be found there'
+  return `warning: ${plain(found)} is above the cells, so ${does} and nothing records it. Set CENTIMANUS_WORK (or --work) to a folder with no node_modules and no package.json above it to avoid this`
+}
+
 // The outcomes of a cell whose build and check were never started.
 const IDLE: Outcome[] = ['cannot be built', 'not available', 'does not install']
 
@@ -217,7 +223,7 @@ function table(r: RunRecord): string {
     return under ? `${row}\n         ${under}` : row
   })
   return [
-    ...r.above.map((modules) => `warning: ${plain(modules)} is above the cells, so a module no cell holds can be found there and nothing records it. Set CENTIMANUS_WORK (or --work) to a folder with no node_modules above it to avoid this`),
+    ...r.above.map(aboveLine),
     ...(r.work === storeOf(r) ? [] : [`cells made in ${plain(r.work)}`]),
     `start tree ${short(r.start.tree)} (${r.start.at})`,
     `finish tree ${short(r.finish.tree)} (${r.finish.at})`,

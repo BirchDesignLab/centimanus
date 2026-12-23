@@ -34,6 +34,12 @@ const NPM_FOLDERS = ['APPDATA', 'HOME', 'LOCALAPPDATA']
 
 const random = (): string => crypto.randomBytes(6).toString('hex')
 
+// npm looks above for a project when the folder it is started in has no package.json, and installs
+// there: into a folder that is not compare's. A command that names the folder is taken at its word.
+const walksUp = (install: string[], folder: string): boolean => install[0] === 'npm' && !install.some((arg) => /^(--prefix|-C)(=|$)/.test(arg)) && kindAt(folder, 'package.json') !== 'file'
+
+const notStarted = (error: string): Exit => ({ code: null, timedOut: false, error, stdout: '', stderr: '', cut: [], ms: 0 })
+
 /** `rows`: what is in each of `packages`, in their order. `install`: the id of the install that made them. */
 export type Layer = { key: string; install: string; tree: string; packages: Package[]; rows: Row[][] }
 /** `said`: what the developer should know of it. */
@@ -147,7 +153,7 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
     const argv = resolved(recipe.install as string[])
     const start = new Date().toISOString()
     log({ kind: 'install-start', id, run: ask.run, layer: key, at: start })
-    const ran = await command(argv, from, environment(recipe.env, ask.env, from), recipe.timeoutMs)
+    const ran = walksUp(recipe.install as string[], from) ? notStarted('this version has no package.json and npm would work in a folder above') : await command(argv, from, environment(recipe.env, ask.env, from), recipe.timeoutMs)
     const end = new Date().toISOString()
 
     let made: Package[] | null = null

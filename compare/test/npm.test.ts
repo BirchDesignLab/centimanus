@@ -7,11 +7,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { now, pin, run } from '../src/compare.ts'
 import type { RunRecord } from '../src/compare.ts'
 import { sha256 } from '../src/digest.ts'
 import { inputsOf } from '../src/layer.ts'
 import { readRecipe } from '../src/recipe.ts'
-import { PASS, recipe, storeDir, tmp, write } from './helpers.ts'
+import { PASS, recipe, storeDir, tmp, world, write } from './helpers.ts'
 import { compared, installsOf, layersIn, linesOf, outcomes, project } from './packages.ts'
 import type { Project } from './packages.ts'
 
@@ -82,7 +83,15 @@ if (process.argv[2] === 'config') {
   }
   process.stdout.write(fs.readFileSync(home + '/settings', 'utf8'))
 } else if (has('fails')) process.exit(3)
-else fs.mkdirSync('node_modules')
+else {
+  // As npm: it works in the nearest folder at or above with a package.json or a node_modules, unless told.
+  const path = require('node:path')
+  const project = (at) => ['package.json', 'node_modules'].some((name) => fs.existsSync(path.join(at, name)))
+  let at = process.cwd()
+  while (!project(at) && path.dirname(at) !== at) at = path.dirname(at)
+  if (!project(at) || process.argv.some((a) => a.startsWith('--prefix'))) at = process.cwd()
+  fs.mkdirSync(path.join(at, 'node_modules'), { recursive: true })
+}
 `
 
 // A copy and no link: Windows may not let a file that is a running program be removed under any name.
@@ -152,6 +161,31 @@ for (const [what, said] of [['fails', 'npm config list exited 4'], ['prints no J
     })
   })
 }
+
+test('a version with no package.json is not installed by npm, which would do it in a folder above: unless the command says where', async () => {
+  await withNpm(async () => {
+    // The unit of B is the package.json: neither and A have none.
+    const w = world({ 'a.txt': 'a\n' })
+    pin(w)
+    write(w.root, 'a.txt', 'A\n')
+    write(w.root, 'package.json', '{ "name": "p" }\n')
+    const units = now(w).units
+    const id = (name: string): number => units.find((u) => u.path === name)?.id ?? 0
+    const host = tmp('compare-host')
+    write(host, 'package.json', '{ "name": "host" }\n')
+    const { env } = home()
+    write(env.HOME as string, 'settings', '{}')
+    const ran = (install: string[]): Promise<RunRecord> => run({ ...w, a: [id('a.txt')], b: [id('package.json')], env, work: path.join(host, 'work'), places: { temp: tmp('compare-temp'), above: () => [] }, recipe: recipe(PASS, { ...NPM_INSTALL, install, env: THREE }) })
+
+    const r = await ran(['npm', 'ci'])
+    assert.deepEqual(outcomes(r), ['does not install', 'does not install', 'pass', 'pass'])
+    assert.deepEqual(fs.readdirSync(host).sort(), ['package.json', 'work'], 'nothing was made above the work folder')
+    for (const c of r.cells.slice(0, 2)) assert.match(c.note ?? '', /^the install: this version has no package\.json and npm would work in a folder above; its output: /)
+    const [line] = installsOf(w)
+    assert.deepEqual([line?.exit, line?.timedOut, line?.packages], [null, false, null])
+    for (const install of [['npm', 'ci', '--prefix=.'], ['npm', 'ci', '-C', '.', '--prefix=.']]) assert.deepEqual(outcomes(await ran(install)), four('pass'), install.join(' '))
+  })
+})
 
 test('whose layer a set of inputs makes: any run\'s, or one run\'s alone', () => {
   const scope = (install: string[], env: string[], settings: string | null = null): unknown[] => inputsOf(readRecipe(recipe('', { install, manifests: ['x'], packages: ['y'], env })), [['x', null]], 'this-run', settings).slice(10)

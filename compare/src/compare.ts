@@ -84,7 +84,7 @@ export type RunRecord = {
   judge: Judge
   // The folder the cells were made in and the installs ran in: the store folder, or one elsewhere.
   work: string
-  // Every `node_modules` folder in it and above it, the nearest first.
+  // Every `node_modules` folder and `package.json` file in it and above it, the nearest first.
   above: string[]
   cells: Cell[]
   // Where the run stopped short and why; null: every cell is here.
