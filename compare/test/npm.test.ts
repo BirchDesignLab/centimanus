@@ -1,6 +1,6 @@
 // An npm install found again by a later run: what npm is configured with is in the key, by its digest.
 //
-// One test starts the real npm, three times to install or not. The others give compare an npm of a few
+// One test starts the real npm, through three runs, and has longer for it on a slow machine. The others give compare an npm of a few
 // lines, beside a copy of this Node, so each costs little and npm can be made to fail.
 
 import assert from 'node:assert/strict'
@@ -37,7 +37,7 @@ function holdsNone(p: Project, ...values: string[]): void {
   }
 }
 
-test('the real npm: a second run installs nothing and names the first install, and a line more in .npmrc is another key', async () => {
+test('the real npm: a second run installs nothing and names the first install, and a line more in .npmrc is another key', { timeout: 180_000 }, async () => {
   const card = { 'vendor/card/package.json': '{ "name": "card", "version": "1.0.0" }\n' }
   const top = { name: 'fixture', version: '1.0.0', dependencies: { card: 'file:vendor/card' } }
   const lock = { name: 'fixture', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': top, 'node_modules/card': { resolved: 'vendor/card', link: true }, 'vendor/card': { version: '1.0.0' } } }
