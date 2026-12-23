@@ -192,6 +192,8 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 - An install that writes its own full path into its packages leaves one that is gone: it runs in one folder, and what it made is used in others.
 - Every attempt copies all its packages, which is slow for a large `node_modules`. The time is in its line.
 - A recipe that gives its install any environment variable installs once per run, but for npm and the three it finds its folders by.
+- npm is asked what it is configured with once in a run. An `.npmrc` changed between that and a later install of the same run gives a layer under the older digest.
+- Three compare commands that meet, within milliseconds, at a lock a dead process left can leave two of them holding it. Two runs that then both hold `running` would each take the other's cells for leftovers. It takes a lock a killed command left and three commands at once, and it has not been reproduced.
 - What is pinned is looked at before and after the check, not during it. Code that changes a pinned file and puts its bytes back before it is looked at is not caught.
 - Windows may not let you make a link to a single file. One in the packages is then "unsupported link" and the cell "does not install".
 - An artifact that holds a link, or is one, is not kept: outside its project the link would point nowhere.
