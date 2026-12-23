@@ -90,8 +90,8 @@ test('9: each field of each line is what the test works out by itself', async ()
     timedOut: false,
     keyInputs,
     packages,
-    out: `layers/${key}/install.out`,
-    err: `layers/${key}/install.err`,
+    out: `runs/${r.id}/install-1.out`,
+    err: `runs/${r.id}/install-1.err`,
   })
   assert.ok(isTime(install.start) && isTime(install.end) && Number.isInteger(install.ms) && install.start <= install.end)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(layerDir(p, key), 'layer.json'), 'utf8')), { format: 1, key, install: `${r.id}/install-1`, packages })

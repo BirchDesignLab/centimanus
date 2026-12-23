@@ -108,10 +108,11 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
         why = `the install: ${e.message}`
       }
     }
-    // The folder of an install that failed is removed, so what it said is kept with the run.
-    const [out, err] = why === null ? [path.join(folder, 'install.out'), path.join(folder, 'install.err')] : [path.join(ask.dir, `install-${installs}.out`), path.join(ask.dir, `install-${installs}.err`)]
-    fs.writeFileSync(out, Buffer.from(ran.stdout).subarray(-KEPT_OUTPUT))
-    fs.writeFileSync(err, Buffer.from(ran.stderr).subarray(-KEPT_OUTPUT))
+    // What it said is kept with the run, good or failed, and no file of it is ever written again: a
+    // layer installed again at one key is another install.
+    const [out, err] = [path.join(ask.dir, `install-${installs}.out`), path.join(ask.dir, `install-${installs}.err`)]
+    fs.writeFileSync(out, Buffer.from(ran.stdout).subarray(-KEPT_OUTPUT), { flag: 'wx' })
+    fs.writeFileSync(err, Buffer.from(ran.stderr).subarray(-KEPT_OUTPUT), { flag: 'wx' })
     if (why !== null) {
       why += `; its output: ${out} and ${path.basename(err)}`
       try {

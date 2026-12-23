@@ -6,7 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { sha256 } from '../src/digest.ts'
 import { PASS, picture, storeDir, tmp } from './helpers.ts'
-import { compared, INSTALL, installsOf, layerDir, layersIn, linesOf, MANIFESTS, outcomes, project } from './packages.ts'
+import { compared, FILES, INSTALL, installsOf, layerDir, layersIn, linesOf, MANIFESTS, outcomes, project } from './packages.ts'
 import type { Project } from './packages.ts'
 
 const only = (p: Project): string => {
@@ -28,7 +28,7 @@ test('2: four cells of one set of manifests take one install and one layer', asy
   )
   // The manifests as the store has them, what the install made, and nothing else of the project.
   assert.deepEqual(Object.keys(picture(path.join(layerDir(p, key), 'tree'))).sort(), [...MANIFESTS, 'node_modules/glue/data/one.txt', 'node_modules/glue/index.js', 'node_modules/glue/package.json'].sort())
-  assert.equal(fs.readFileSync(path.join(layerDir(p, key), 'install.out'), 'utf8'), 'installing\n')
+  assert.equal(fs.readFileSync(path.join(r.dir, 'install-1.out'), 'utf8'), 'installing\n')
 })
 
 test('a changed manifest the recipe does not list is said in the row, and does not keep the cell from running', async () => {
@@ -112,6 +112,25 @@ test('7: a layer that is not as it was installed is installed again, and the fir
     const kept = JSON.parse(fs.readFileSync(path.join(layerDir(p, key), 'layer.json'), 'utf8')) as { install: string }
     assert.equal(kept.install, `${r.id}/install-1`, what)
   }
+})
+
+test('every install keeps its own output: a layer installed again at one key writes over nothing', async () => {
+  // Each install says something no other does.
+  const p = project({ 'tools/install.mjs': `${FILES['tools/install.mjs']}process.stdout.write(process.hrtime.bigint() + '\\n')\nprocess.stderr.write(process.hrtime.bigint() + '\\n')\n` })
+  const text = (from: string): string => fs.readFileSync(path.join(storeDir(p.data), from), 'utf8')
+  const first = await compared(p, INSTALL, {}, PASS)
+  const key = only(p)
+  const [one] = installsOf(p)
+  const said = [text(one?.out ?? ''), text(one?.err ?? '')]
+  fs.writeFileSync(path.join(layerDir(p, key), 'tree/node_modules/more.js'), '')
+  const second = await compared(p, INSTALL, {}, PASS)
+  const installs = installsOf(p)
+  assert.deepEqual(installs.map((l) => [l.layer, l.out, l.err]), [first, second].map((r) => [key, `runs/${r.id}/install-1.out`, `runs/${r.id}/install-1.err`]))
+  assert.deepEqual([text(one?.out ?? ''), text(one?.err ?? '')], said)
+  assert.match(text(installs[1]?.out ?? ''), /^installing\n\d+\n$/)
+  assert.notEqual(text(installs[1]?.out ?? ''), said[0])
+  assert.notEqual(text(installs[1]?.err ?? ''), said[1])
+  assert.deepEqual(fs.readdirSync(layerDir(p, key)).sort(), ['layer.json', 'tree'])
 })
 
 test('14: a layer is found again by the next run; one whose recipe reads the environment is that run\'s alone', async () => {
