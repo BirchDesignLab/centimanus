@@ -293,6 +293,22 @@ test('a run leaves no empty folder behind, and takes nothing that holds somethin
   assert.deepEqual(fs.readdirSync(storeDir(clean.data)).filter((name) => name === 'cells' || name === 'installing'), [])
 })
 
+test('a place that was swept and not used keeps no empty folder, and whatever else it holds', async () => {
+  const p = project()
+  const temp = tmp('compare-temp')
+  const above = path.join(temp, 'centimanus-work')
+  const passed = path.join(above, path.basename(storeDir(p.data)))
+  write(passed, 'cells/old/neither-1/a.txt', 'a\n')
+  write(passed, 'installing/old-1/a.txt', 'a\n')
+  // Nothing is above the store, so the cells are made there.
+  const r = await compared(p, {}, { places: places(temp) }, PASS)
+  assert.deepEqual([r.work, fs.readdirSync(above)], [storeDir(p.data), []])
+  write(passed, 'cells/old/a.txt', 'a\n')
+  write(passed, 'mine.txt', 'mine\n')
+  await compared(p, {}, { places: places(temp) }, PASS)
+  assert.deepEqual(fs.readdirSync(passed), ['mine.txt'])
+})
+
 test('a work folder that the end of another run removes as it is being taken is made again', async () => {
   const p = project()
   const [work, temp] = [tmp('compare-work'), tmp('compare-temp')]

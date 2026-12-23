@@ -67,7 +67,7 @@ function removeEmpty(folder: string): void {
   }
 }
 
-// What a run leaves of its work folder when nothing is in it: nothing, but for the store itself.
+// What a run leaves of a folder it has taken, once nothing is in it: nothing, but for the store itself.
 function tidy(work: string, store: string, release: () => void): void {
   for (const part of ['cells', 'installing']) if (kindAt(work, part) === 'folder') removeEmpty(path.join(work, part))
   release()
@@ -75,9 +75,9 @@ function tidy(work: string, store: string, release: () => void): void {
   if (work !== store) removeEmpty(work)
 }
 
-// Makes a work folder elsewhere and takes it. The end of another run removes such a folder when it is
-// empty, which can be between the two here: then it is made again. Windows can say EPERM of a folder
-// that is on its way out.
+// Makes a work folder elsewhere and takes it. Another run removes such a folder when it is empty, as it
+// ends or as it starts, which can be between the two here: then it is made again. Windows can say EPERM
+// of a folder that is on its way out.
 function madeAndTaken(folder: string, say: (line: string) => void): () => void {
   for (let left = TRIES; ; left--) {
     try {
@@ -100,9 +100,9 @@ function sweep(works: string[], say: (line: string) => void): void {
 
 /**
  * Finds the work folder of a run and takes it, and removes what earlier runs left in each place one
- * could have been. The caller has `running` and `lock` of the store. A work folder elsewhere has a
- * `running` of its own: two stores can be of one worktree (a watch's and the developer's), and would
- * share it.
+ * could have been. A place it swept and does not use is left no empty folder. The caller has `running`
+ * and `lock` of the store. A work folder elsewhere has a `running` of its own: two stores can be of one
+ * worktree (a watch's and the developer's), and would share it.
  * `closed` are the folders compare only reads.
  */
 export function takeWork(ask: { store: string; key: string; closed: string[]; named?: string; places: Places; say: (line: string) => void }): Work {
@@ -141,7 +141,8 @@ export function takeWork(ask: { store: string; key: string; closed: string[]; na
     for (const place of own) {
       if (mine.includes(place) || !leftIn(place).length) continue
       try {
-        passing.push(takeLock(place, 'run', say, 'running'))
+        const taken = takeLock(place, 'run', say, 'running')
+        passing.push(() => tidy(place, store, taken))
         mine.push(place)
       } catch (e) {
         // A run of another store is at work there: nothing in it is an earlier run's. Or one has just
