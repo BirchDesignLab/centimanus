@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { command, npmOf, resolved } from '../src/command.ts'
 import { now, pin, run } from '../src/compare.ts'
 import { readRecipe } from '../src/recipe.ts'
-import { PASS, recipe, tmp, world, write } from './helpers.ts'
+import { PASS, recipe, storeDir, tmp, world, write } from './helpers.ts'
 
 const INSTALL = { install: ['node', 'tools/install.mjs'], manifests: ['package.json'], packages: ['node_modules'] }
 
@@ -78,4 +78,46 @@ test('a packages path the capture holds is refused, before anything runs', async
   await assert.rejects(run({ ...w, a: [1], b: [2], recipe: recipe(PASS, INSTALL) }), /"packages" names node_modules, and a capture holds node_modules\/x\/index\.js/)
   // A file where a folder has to be is as bad.
   await assert.rejects(run({ ...w, a: [1], b: [2], recipe: recipe(PASS, { ...INSTALL, packages: ['a.txt/node_modules'] }) }), /a capture holds a\.txt/)
+})
+
+test('an artifact the capture already holds is refused, before any cell runs: a build that makes nothing would pass on it', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'report.txt': 'good\n', 'out/deep/kept.txt': 'x\n' })
+  pin(w)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  now(w)
+  // In one capture between the start and the finish, and in no other.
+  write(w.root, 'late.txt', 'late\n')
+  now(w)
+  fs.rmSync(path.join(w.root, 'late.txt'))
+  now(w)
+  // It makes nothing, and the check would read what was there all along.
+  const check = "import fs from 'node:fs'\nif (fs.readFileSync('report.txt', 'utf8') !== 'good\\n') process.exit(3)\n" + PASS
+  const asked = (artifact: string) => run({ ...w, a: [1], b: [2], recipe: recipe(check, { build: ['node', '-e', '0'], artifacts: [artifact] }) })
+  const refused: [string, RegExp][] = [
+    ['report.txt', /"artifacts" names report\.txt, and a capture holds report\.txt \(capture 0\)/],
+    // A folder with a captured file under it, at any depth.
+    ['out', /"artifacts" names out, and a capture holds out\/deep\/kept\.txt \(capture 0\)/],
+    ['out/deep', /a capture holds out\/deep\/kept\.txt/],
+    // A file where a folder has to be.
+    ['report.txt/made', /"artifacts" names report\.txt\/made, and a capture holds report\.txt/],
+    ['late.txt', /a capture holds late\.txt \(capture 2\)/],
+  ]
+  for (const [artifact, why] of refused) await assert.rejects(asked(artifact), why, artifact)
+  const store = storeDir(w.data)
+  assert.deepEqual([fs.existsSync(path.join(store, 'runs')), fs.existsSync(path.join(store, 'executions.jsonl'))], [false, false])
+  assert.equal(fs.readFileSync(path.join(w.root, 'report.txt'), 'utf8'), 'good\n')
+})
+
+test('an artifact in a folder the repository ignores is taken, though files beside it are captured', async () => {
+  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'web/package.json': '{}\n', '.gitignore': 'web/dist/\n' })
+  write(w.root, 'web/dist/old.txt', 'mine\n')
+  pin(w)
+  write(w.root, 'a.txt', 'A\n')
+  write(w.root, 'b.txt', 'B\n')
+  now(w)
+  const build = "const fs = require('node:fs'); fs.mkdirSync('web/dist'); fs.writeFileSync('web/dist/new.txt', 'new')"
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(PASS, { build: ['node', '-e', build], artifacts: ['web/dist'] }) })
+  assert.deepEqual(r.cells.map((c) => [c.outcome, c.note]), Array(4).fill(['pass', null]))
+  assert.equal(fs.readFileSync(path.join(w.root, 'web', 'dist', 'old.txt'), 'utf8'), 'mine\n')
 })

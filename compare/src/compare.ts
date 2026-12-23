@@ -342,6 +342,14 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     const kept = files.find((f) => under(folder, f) || under(f, folder))
     if (kept !== undefined) throw new Refused(`"packages" names ${folder}, and a capture holds ${kept}: the install makes that folder, so nothing captured can stand there`)
   }
+  // Nor where the build is to make something: a captured file would be kept as what the build made.
+  const captured = recipe.artifacts.length ? since.captures.map((c) => ({ number: c.number, files: [...listTree(d.store, c.tree).keys()].map(textOf) })) : []
+  for (const artifact of recipe.artifacts) {
+    for (const { number, files: held } of captured) {
+      const kept = held.find((f) => under(artifact, f) || under(f, artifact))
+      if (kept !== undefined) throw new Refused(`"artifacts" names ${artifact}, and a capture holds ${kept} (capture ${number}): the build makes that, so nothing captured can stand there. Leave the path out of the repository (ignore it), or do not name it as an artifact`)
+    }
+  }
 
   const judge: Judge = { recipe: { path: ownName ?? own, sha256: recipe.sha256 }, pinned: judged(d, finish.tree, pinned) }
 
