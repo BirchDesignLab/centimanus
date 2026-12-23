@@ -32,7 +32,7 @@ import { COSTS } from './costs.ts'
 import type { Costs } from './costs.ts'
 import { forecast } from './forecast.ts'
 import type { Forecast, Ranged } from './forecast.ts'
-import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
+import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
 import type { Runner } from './facts.ts'
 import { known } from './known.ts'
 import { optionArgs, order, parseProgram } from './program.ts'
@@ -159,14 +159,16 @@ export type Env = {
 
 /**
  * Gathers the facts of one program: one `gh` call (and, when its list is cut at the limit, one more for
- * each wave or session branch the list has no pull request for), the rulings and dones, the runs in
+ * each wave or session branch the list shows no merge into the base for), the rulings and dones, the runs in
  * each step's folder.
  */
 export function gather(program: Program, project: string, db: Known<DatabaseSync>, env: Pick<Env, 'data' | 'gh' | 'alive'>): Facts {
   const runs = new Map<string, Known<Run[]>>()
   for (const s of program.steps) if (s.kind !== 'you') runs.set(s.id, runsFor(stepFolder(s, program), { data: env.data, isAlive: env.alive }))
-  const branches = program.steps.flatMap((s) => (s.kind !== 'you' && s.branch !== undefined ? [s.branch] : []))
-  const prs = completeBranches(program.repo, pullRequests(program.repo, env.gh), branches, env.gh)
+  const list = pullRequests(program.repo, env.gh)
+  const settled = (branch: string): boolean => list.known && mergedInto(list.value.byBranch.get(branch), program.base) !== undefined
+  const branches = program.steps.flatMap((s) => (s.kind !== 'you' && s.branch !== undefined && !settled(s.branch) ? [s.branch] : []))
+  const prs = completeBranches(program.repo, list, branches, env.gh)
   return { prs, rulings: rulings(db, project), done: saidDone(db, project, program), runs }
 }
 

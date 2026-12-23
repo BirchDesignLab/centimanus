@@ -271,15 +271,18 @@ function cutRunner(heads: Record<string, PullRequest[] | 'fails'>): { run: Runne
   }
 }
 
-test('a cut list: each branch it has nothing for gets one targeted call, merged in and marked complete', () => {
-  const r = cutRunner({ new1: [pr(2000, 'new1', { state: 'MERGED', mergedAt: '2026-12-14T16:00:00Z' })], new2: [] })
+test('a cut list: each branch named gets one targeted call, whatever the list holds for it, merged in and marked complete', () => {
+  const lost = pr(7, 'old3', { state: 'MERGED', mergedAt: '2026-12-01T16:00:00Z' })
+  const r = cutRunner({ new1: [pr(2000, 'new1', { state: 'MERGED', mergedAt: '2026-12-14T16:00:00Z' })], new2: [], old3: [pr(1003, 'old3'), lost] })
   const first = pullRequests('repo', r.run)
   const got = ok(completeBranches('repo', first, ['new1', 'new2', 'old3'], r.run))
   assert.deepEqual(r.calls.slice(1), [
     ['pr', 'list', '--state', 'all', '--head', 'new1', '--json', PR_FIELDS],
     ['pr', 'list', '--state', 'all', '--head', 'new2', '--json', PR_FIELDS],
-  ], 'old3 is in the list: no call')
-  assert.deepEqual([...got.complete].sort(), ['new1', 'new2'])
+    ['pr', 'list', '--state', 'all', '--head', 'old3', '--json', PR_FIELDS],
+  ])
+  assert.deepEqual([...got.complete].sort(), ['new1', 'new2', 'old3'])
+  assert.deepEqual(got.byBranch.get('old3')?.map((p) => p.number), [1003, 7], 'the one cut away is there')
   assert.equal(got.byBranch.get('new1')?.[0]?.number, 2000)
   assert.equal(got.byBranch.has('new2'), false)
   assert.equal(got.truncated, true)
