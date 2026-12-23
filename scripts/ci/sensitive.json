@@ -58,7 +58,7 @@
       "proofs": ["compare/test/capture.test.ts", "compare/test/units.test.ts", "compare/test/splice.test.ts", "compare/test/run.test.ts", "compare/test/lock.test.ts", "compare/test/hold.test.ts", "compare/test/older.test.ts", "compare/test/lineage.test.ts", "compare/test/match.test.ts", "compare/test/chain.test.ts", "compare/test/store.test.ts", "compare/test/edges.test.ts", "compare/test/choice.test.ts", "compare/test/shell.test.ts", "compare/test/recipe.test.ts", "compare/test/layer.test.ts", "compare/test/packages.test.ts", "compare/test/record.test.ts", "compare/test/pinned.test.ts", "compare/test/overlap.test.ts", "compare/test/work.test.ts", "compare/test/npm.test.ts"]
     }
   ],
-  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**"],
+  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "atlas/src/**"],
   "notSensitive": [
     "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
     "server/src/reduce.ts",
@@ -67,6 +67,7 @@
     "conductor/src/costs.ts", "conductor/src/facts.ts", "conductor/src/forecast.ts", "conductor/src/known.ts", "conductor/src/main.ts", "conductor/src/program.ts", "conductor/src/runs.ts", "conductor/src/state.ts",
     "wire/src/main.ts",
     "compare/src/main.ts", "compare/src/recipe.ts", "compare/src/where.ts",
+    "atlas/src/**",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
   ],
   "notes": {
@@ -86,6 +87,7 @@
     "compare/src/recipe.ts": "Reads and checks one JSON file; runs and writes nothing. Wrong is a wrong refusal, or a command the developer wrote run with another timeout.",
     "compare/src/where.ts": "Finds the data folder and names a folder per worktree, for a store and for the one older code made, by reading files. A data folder inside the worktree is refused in compare.ts whatever this says, and a store with no layout of its own in git.ts.",
     "wire/src/main.ts": "Only parses arguments and prints; every claim and message goes through wire.ts. Wrong is a wrong line on a screen.",
+    "atlas/src/**": "Reads what the conductor and the records know, and keeps where a person is looking; it starts nothing and writes nothing. Wrong is a wrong line on a screen.",
     "conductor/src/costs.ts": "The costs table: data with a source on every figure, and two checks. Wrong is a wrong rough figure on a screen; it spends nothing.",
     "conductor/src/forecast.ts": "Pure arithmetic on a program, its states and the costs table. Wrong is a wrong forecast on a screen; it spends nothing and starts nothing.",
     "conductor/src/facts.ts": "Reads pull requests (the one process, gh, run with no shell) and the records, and writes nothing. Wrong is a wrong fact, which is a wrong state on a screen; nothing here pays or starts a run.",
