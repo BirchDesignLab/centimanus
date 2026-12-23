@@ -323,7 +323,7 @@ test('a cell that cannot be checked out stops the run: the cells before it are k
     record.cells.map((c) => [c.name, c.outcome, c.summary]),
     [['neither', 'pass', 'not both']],
   )
-  assert.deepEqual(fs.readdirSync(cells), [], 'no folder is left')
+  assert.equal(fs.existsSync(cells), false, 'no folder is left')
 })
 
 test('a recipe that would bring ignored files in is refused', () => {

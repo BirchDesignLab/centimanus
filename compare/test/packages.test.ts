@@ -59,7 +59,7 @@ ${PASS}`
   assert.deepEqual(r.cells.map((c) => [c.outcome, c.note]), Array(4).fill(['pass', null]))
   assert.deepEqual(picture(out.dir), out.before)
   assert.ok(fs.existsSync(path.join(out.dir, 'empty')))
-  assert.deepEqual(fs.readdirSync(path.join(storeDir(p.data), 'cells')), [], 'and the cells are gone')
+  assert.equal(fs.existsSync(path.join(storeDir(p.data), 'cells')), false, 'and the cells are gone')
 })
 
 // A remover that goes through links, as some do. Removing has to be safe with this one too.
