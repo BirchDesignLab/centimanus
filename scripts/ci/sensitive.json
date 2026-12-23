@@ -55,10 +55,17 @@
       "title": "Compare: the worktree it reads",
       "why": "Compare reads a worktree that agents and the developer are editing: one write to it, its index or its refs loses their work, and a version built from the wrong bytes puts the blame on the wrong change. It also runs the project's code.",
       "files": ["compare/src/compare.ts", "compare/src/capture.ts", "compare/src/git.ts", "compare/src/units.ts", "compare/src/lineage.ts", "compare/src/chain.ts", "compare/src/edges.ts", "compare/src/choice.ts", "compare/src/shell.ts", "compare/src/cell.ts", "compare/src/command.ts", "compare/src/folder.ts", "compare/src/digest.ts", "compare/src/layer.ts", "compare/src/record.ts", "compare/src/kept.ts", "compare/src/attempt.ts", "compare/src/pinned.ts", "compare/src/lock.ts", "compare/src/work.ts"],
-      "proofs": ["compare/test/capture.test.ts", "compare/test/units.test.ts", "compare/test/splice.test.ts", "compare/test/run.test.ts", "compare/test/lock.test.ts", "compare/test/hold.test.ts", "compare/test/older.test.ts", "compare/test/lineage.test.ts", "compare/test/match.test.ts", "compare/test/chain.test.ts", "compare/test/store.test.ts", "compare/test/edges.test.ts", "compare/test/choice.test.ts", "compare/test/shell.test.ts", "compare/test/recipe.test.ts", "compare/test/layer.test.ts", "compare/test/packages.test.ts", "compare/test/record.test.ts", "compare/test/pinned.test.ts", "compare/test/overlap.test.ts", "compare/test/work.test.ts", "compare/test/npm.test.ts"]
+      "proofs": ["compare/test/capture.test.ts", "compare/test/units.test.ts", "compare/test/splice.test.ts", "compare/test/run.test.ts", "compare/test/lock.test.ts", "compare/test/hold.test.ts", "compare/test/older.test.ts", "compare/test/lineage.test.ts", "compare/test/match.test.ts", "compare/test/chain.test.ts", "compare/test/store.test.ts", "compare/test/edges.test.ts", "compare/test/choice.test.ts", "compare/test/shell.test.ts", "compare/test/recipe.test.ts", "compare/test/layer.test.ts", "compare/test/packages.test.ts", "compare/test/record.test.ts", "compare/test/pinned.test.ts", "compare/test/overlap.test.ts", "compare/test/work.test.ts", "compare/test/npm.test.ts", "compare/test/doors.test.ts"]
+    },
+    {
+      "id": "S9",
+      "title": "The check: a receipt that says pass",
+      "why": "A pass on other bytes than the folder has, or a crash or a timeout called a failed check, is believed by whoever reads the receipt; a check started again over one that may still be running, or a folder removed under it, spoils both. It also runs the project's code.",
+      "files": ["check/src/**"],
+      "proofs": ["check/test/receipt.test.ts", "check/test/answers.test.ts", "check/test/recover.test.ts", "check/test/damage.test.ts", "check/test/journal.test.ts", "check/test/bounds.test.ts", "check/test/time.test.ts", "check/test/register.test.ts", "check/test/boundary.test.ts"]
     }
   ],
-  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**"],
+  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**"],
   "notSensitive": [
     "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
     "server/src/reduce.ts",
