@@ -484,3 +484,40 @@ The run of 12-22-26 (Windows 11, about 220 rollouts, the largest 44 MB):
 - **Hook address:** 1,271 posts in 40 s, none failed. Median 1.1 ms, 99th 18 ms, worst 75.5 ms.
 - **Rows:** none at 0.1 s, 9 at 0.6 s, 14 at 2.2 s and no change after. 6 in "your move", 1 working, 3 recent, 4 quiet, none in "needs you".
 - A row appeared only once its rollout had been read to the end, so no stale question showed during the read.
+
+## compare-watch.mjs
+
+Asks what work in a folder that several agents edit at once looks like: how saves bunch, how long it goes quiet, how much a capture at 5, 15, 30, 60 or 120 seconds would fold together, and, with `--capture`, how many [compare](../../compare/README.md) units pile up between captures and against the start.
+
+```
+node --disable-warning=ExperimentalWarning scripts/probes/compare-watch.mjs --root <dir> --out <dir> [--for <minutes, default 240>] [--exclude <name>]...
+node --disable-warning=ExperimentalWarning scripts/probes/compare-watch.mjs --root <dir> --out <dir> --capture [--every <seconds, default 120>] [--quiet <seconds, default 5>] [--min-gap <seconds, default 15>]
+```
+
+It costs nothing and starts no vendor. **It never reads a session's transcript or rollout, installs or calls a hook, changes the project, runs a check or a recipe, or opens a network connection.**
+
+| Mode | Reads of the watched folder | Keeps |
+|---|---|---|
+| metadata only, the default | file notifications, folder listings, size and modified time, and git's list of ignored folders. No file is opened | events and counts. No store |
+| `--capture` | every file's content, at each capture, through compare | also a private store with copies of the files, **untracked ones included**, until someone deletes it |
+
+`--out` is a new folder outside the watched folder and its git folders, or the probe refuses before making anything. Put it under this checkout's ignored `sandbox/`, which works when the watched folder is somewhere else. It writes:
+
+- `events.jsonl`: one line per notification: time, kind, id, extension, size and modified time or `gone`. `same` marks activity that is not a save.
+- `watch.jsonl`: one line per capture (why it was taken, how long it took, the tree, counts of units), and anything that went wrong.
+- `summary.json`: `observed` (counted), `inferred` (bursts, quiet periods, sampling loss, changes no event told of) and `cannot`.
+- `data/`, with `--capture` only: compare's store, and the salt.
+
+No path and no line of a file is in the three files or on standard output. A file is an id: an HMAC of its path with a salt made at the start. Without `--capture` the salt is never written, so the ids cannot be turned back into names. With it the salt is in `data/salt`.
+
+With `--capture`, a capture is taken when the folder has been quiet after a save, never closer than `--min-gap` to the last one, and every `--every` seconds with or without a save, which is how a change that no notification told of is found. A capture that takes over 10 seconds, or over a quarter of `--min-gap`, doubles that gap, up to 15 minutes.
+
+Make the file `<out>/stop`, or press Ctrl-C, to end it early.
+
+Read the numbers with these in mind:
+
+- `--exclude`, and the built-in `node_modules`, `dist`, `build`, `.next`, `coverage`, `.turbo` and `out`, leave out events only. A capture follows the repository's ignore rules alone, so such a folder that is not ignored is copied and counted in units.
+- Single ignored files are not ignored folders: their saves are in the events and in no capture.
+- A folder renamed or moved says nothing about the files in it. They count no save, and with `--capture` they can show as changes no event told of.
+
+Its tests are not part of `npm test`: `node --disable-warning=ExperimentalWarning --test scripts/probes/compare-watch.test.mjs`. Run on Windows 11 with Node 24 on throwaway repositories only, for two minutes by hand. It has not watched a real project, and it has not run on Linux or macOS.
