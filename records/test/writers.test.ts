@@ -74,6 +74,34 @@ test('six processes each add 50 entries to one list: 300 entries, none lost', { 
   check.close()
 })
 
+test('writers in a loop, each write slow: they take turns, none waits for another to run out of rows', { timeout: 40_000 }, async () => {
+  const file = path.join(tmp('writers'), 'records.db')
+  open(file).close()
+  const writers = 4
+  const each = 12
+
+  const children = Array.from({ length: writers }, (_, i) => spawn(process.execPath, [...NODE, CHILD, 'hold', file, `w${i}`, String(each)], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true }))
+  const done = children.map((child) => {
+    let err = ''
+    child.stderr?.on('data', (d: Buffer) => (err += d.toString()))
+    return new Promise<Done>((resolve) => child.on('close', (code) => resolve({ code, out: '', err })))
+  })
+  await Promise.all(children.map((child, i) => Promise.race([new Promise((ready) => child.once('message', ready)), done[i]])))
+  for (const child of children) if (child.connected) child.send('go')
+  const ended = await Promise.all(done)
+  assert.deepEqual(ended.map((d) => d.code), Array(writers).fill(0), ended.map((d) => d.err).join('|'))
+
+  const check = open(file)
+  const got = get(check, { project: 'lab', kind: 'ledger', name: 'runs' })
+  const order = got?.form === 'list' ? got.entries.map((e) => e.meta.who) : []
+  check.close()
+  assert.equal(order.length, writers * each)
+  // A turn is a run of rows by one writer. A writer that asks again at once and gets the file
+  // leaves about one turn each; writers that let the others in leave most rows a turn of their own.
+  const turns = order.filter((who, i) => who !== order[i - 1]).length
+  assert.ok(turns >= 14, `${turns} turns in ${order.length} rows: ${order.join(' ')}`)
+})
+
 test('six processes open a brand-new file at the same moment: all succeed and the schema is whole', { timeout: 40_000 }, async () => {
   const file = path.join(tmp('writers'), 'new', 'records.db')
   const done = await Promise.all(Array.from({ length: WRITERS }, () => start([CHILD, 'open', file])))
