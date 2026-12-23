@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { capture, nulList, scan, textOf } from './capture.ts'
-import type { Between, Left } from './capture.ts'
+import type { Between, Left, Machine } from './capture.ts'
 import { runCell } from './cell.ts'
 import type { Outcome, Ran } from './cell.ts'
 import { git, openStore, Refused } from './git.ts'
@@ -21,7 +21,8 @@ export type { Outcome, Unit }
 export { Refused }
 
 // `say` is told what the developer should know of beside the result.
-export type Where = { root: string; data: string; between?: Between; say?: (line: string) => void }
+// `machine` is for a test: what it says a capture may not list, look at or open.
+export type Where = { root: string; data: string; between?: Between; machine?: Machine; say?: (line: string) => void }
 // A unit as the developer names it: its number in the last `now`, or its name.
 export type Pick = number | string
 export type RunAsk = Where & {
@@ -114,7 +115,7 @@ export function pin(w: Where & { recipe?: string }): Pinned {
   const d = desk(w, 'pin')
   try {
     const exclude = w.recipe === undefined ? [] : readRecipe(path.resolve(d.root, w.recipe)).exclude
-    const taken = capture(d.store, d.root, exclude, w.between)
+    const taken = capture(d.store, d.root, exclude, w.between, w.machine)
     const start = point(taken)
     writeJson(stateFile(d), { root: d.root, pin: { ...start, exclude }, finish: null, last: lastRun(d) } satisfies State)
     return { start, left: taken.left }
@@ -137,7 +138,7 @@ export function now(w: Where): Listed {
   const d = desk(w, 'now')
   try {
     const state = readState(d)
-    const taken = capture(d.store, d.root, state.pin.exclude, w.between)
+    const taken = capture(d.store, d.root, state.pin.exclude, w.between, w.machine)
     const finish = point(taken)
     const found = units(d.store, state.pin.tree, finish.tree)
     writeJson(stateFile(d), { ...state, finish } satisfies State)
@@ -347,7 +348,7 @@ export function show(w: Where): { record: RunRecord; moved: boolean } {
     const state = readState(d)
     if (!state.last) throw new Refused('no run yet for this worktree')
     const record = JSON.parse(fs.readFileSync(path.join(d.dir, 'runs', state.last, 'run.json'), 'utf8')) as RunRecord
-    return { record, moved: scan(d.store, d.root, record.exclude).tree !== record.finish.tree }
+    return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree }
   } finally {
     d.release()
   }

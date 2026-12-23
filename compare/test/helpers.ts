@@ -8,6 +8,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after } from 'node:test'
+import { MACHINE } from '../src/capture.ts'
+import type { Machine } from '../src/capture.ts'
 import type { RunRecord } from '../src/compare.ts'
 
 const made: string[] = []
@@ -118,4 +120,54 @@ export function picture(root: string): Record<string, string> {
   }
   walk(root)
   return out
+}
+
+/** Paths from the top of the worktree that refuse. `broken` fails to be read, for a reason that is no refusal. */
+export type Refusals = { list?: string[]; look?: string[]; open?: string[]; broken?: string[] }
+
+const entries = (out: Buffer): string[] => out.toString('latin1').split('\0').filter(Boolean)
+const nulled = (items: string[]): Buffer => Buffer.from(items.map((i) => `${i}\0`).join(''), 'latin1')
+const nameIn = (entry: string): string => entry.slice(entry.indexOf('\t') + 1)
+
+/**
+ * A machine on which these paths refuse, whoever runs the test and whatever the disk allows, each
+ * answered as the system or git answers it. The lists are read at every call, so a test can let a
+ * path go between two looks.
+ */
+export function refusing(root: string, refused: Refusals): Machine {
+  const has = (list: string[] | undefined, name: string): boolean => list?.includes(name) === true
+  return {
+    ...MACHINE,
+    lstat: (file) => {
+      if (has(refused.look, path.relative(root, file).split(path.sep).join('/'))) throw Object.assign(new Error(`EPERM: operation not permitted, lstat '${file}'`), { code: 'EPERM' })
+      return MACHINE.lstat(file)
+    },
+    said: (store, args, ask = {}) => {
+      // The listing of what is untracked: git goes past a folder it may not list, and warns.
+      if (args.includes('-o')) {
+        const said = MACHINE.said(store, args, ask)
+        const folders = refused.list ?? []
+        const warned = folders.map((f) => `warning: could not open directory '${f}/': Permission denied\n`).join('')
+        const out = nulled(entries(said.out).filter((n) => !folders.some((f) => n.startsWith(`${f}/`))))
+        return { out, err: Buffer.concat([said.err, Buffer.from(warned)]) }
+      }
+      // `update-index` stops at the first file it may not open.
+      if (args.includes('update-index') && args.includes('--add')) {
+        const first = entries(ask.input as Buffer).find((n) => has(refused.open, n))
+        if (first !== undefined) throw new Error(`git update-index failed: error: open("${first}"): Permission denied\nfatal: Unable to process path ${first}`)
+      }
+      // `add --ignore-errors` goes past each, names it, and leaves its entry as it was.
+      if (args.includes('add')) {
+        const kept = entries(MACHINE.said(store, ['ls-files', '-s', '-z'], ask).out).filter((e) => has(refused.open, nameIn(e)) || has(refused.broken, nameIn(e)))
+        const said = MACHINE.said(store, args, ask)
+        if (!kept.length) return said
+        MACHINE.said(store, ['update-index', '-z', '--index-info'], { ...ask, input: nulled(kept) })
+        const errors = kept
+          .map(nameIn)
+          .map((n) => (has(refused.open, n) ? `error: open("${n}"): Permission denied\nerror: unable to index file '${n}'\n` : `error: ${n}: failed to insert into database\n`))
+        return { out: said.out, err: Buffer.concat([said.err, Buffer.from(errors.join(''))]) }
+      }
+      return MACHINE.said(store, args, ask)
+    },
+  }
 }
