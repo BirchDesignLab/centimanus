@@ -172,7 +172,8 @@ export function gather(program: Program, project: string, db: Known<DatabaseSync
 
 // ---------- the records ----------
 
-class Usage extends Error {}
+// Thrown for a refusal: `run` catches it, and so must whoever calls findProgram.
+export class Usage extends Error {}
 function refuse(message: string): never {
   throw new Usage(message)
 }
@@ -189,7 +190,7 @@ function current(db: DatabaseSync, project: string, kind: string, name: string):
 
 // The project a program is kept in, and the program: found by name across the projects, or in the
 // one named. Two with one name is a refusal that says so.
-function findProgram(db: DatabaseSync, name: string, only: string | undefined): { project: string; program: Program; id: number } {
+export function findProgram(db: DatabaseSync, name: string, only: string | undefined): { project: string; program: Program; id: number } {
   const found = list(db, { kind: PROGRAM_KIND, ...(only === undefined ? {} : { project: only }) }).filter((l) => l.name === name && !l.dropped)
   if (found.length === 0) refuse(`no program ${name}${only === undefined ? '' : ` in ${only}`}. Write one with: conduct put <file>`)
   if (found.length > 1) refuse(`a program ${name} is kept in ${found.map((f) => f.project).join(' and ')}: say which with --project`)

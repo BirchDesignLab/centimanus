@@ -75,6 +75,9 @@ export type PullRequest = {
   baseRefName: string
   mergedAt: string | null
   url: string
+  // The commit its branch stood at: what is reviewed, never what a merge made. Left out when gh did not
+  // say it. No state is judged by it.
+  headRefOid?: string
 }
 
 export type PullRequests = {
@@ -94,7 +97,7 @@ export type PullRequests = {
 export type Runner = (args: string[], cwd: string) => { ok: true; out: string } | { ok: false; why: string }
 
 export const PR_LIMIT = 300
-export const PR_FIELDS = 'number,state,headRefName,baseRefName,mergedAt,url'
+export const PR_FIELDS = 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid'
 
 // The real runner: `gh` from the PATH, no shell, at most a minute.
 export const ghRunner: Runner = (args, cwd) => {
@@ -115,7 +118,7 @@ function pullRequestOf(v: unknown): PullRequest | null {
   if (!Number.isInteger(o.number) || typeof o.state !== 'string' || !STATES.includes(o.state)) return null
   if (typeof o.headRefName !== 'string' || o.headRefName === '' || typeof o.baseRefName !== 'string' || typeof o.url !== 'string') return null
   if (o.mergedAt !== null && typeof o.mergedAt !== 'string') return null
-  return { number: o.number as number, state: o.state as PullRequest['state'], headRefName: o.headRefName, baseRefName: o.baseRefName, mergedAt: o.mergedAt, url: o.url }
+  return { number: o.number as number, state: o.state as PullRequest['state'], headRefName: o.headRefName, baseRefName: o.baseRefName, mergedAt: o.mergedAt, url: o.url, ...(typeof o.headRefOid === 'string' && o.headRefOid !== '' ? { headRefOid: o.headRefOid } : {}) }
 }
 
 // What one `gh pr list` call printed, read as a list of pull requests of the shape asked for.

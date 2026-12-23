@@ -1,7 +1,7 @@
 // The facts from outside the program: pull requests through a runner that is passed in, and the
 // developer's rulings and "done"s from a temp records file written here through the records' own API.
 // `gh` is never run: the stand-in runner is the only runner. The fixture for a pull request is the
-// JSON `gh pr list --json number,state,headRefName,baseRefName,mergedAt,url` documents (the same
+// JSON `gh pr list --json number,state,headRefName,baseRefName,mergedAt,url,headRefOid` documents (the same
 // kind of list scripts/probes/merge-waits.mjs read with number, mergedAt and baseRefName on
 // 12-14-26); the run-ends probe has nothing to say of it. Proofs for the conductor area of
 // scripts/ci/sensitive.json once task 4 wires it.
@@ -45,9 +45,9 @@ const answering = (list: unknown) => runner(JSON.stringify(list))
 test('one gh call, exactly the one asked for, in the repository folder', () => {
   const r = answering([])
   pullRequests('C:/git/mardiGras', r.run)
-  assert.deepEqual(r.calls, [{ args: ['pr', 'list', '--state', 'all', '--limit', '300', '--json', 'number,state,headRefName,baseRefName,mergedAt,url'], cwd: 'C:/git/mardiGras' }])
+  assert.deepEqual(r.calls, [{ args: ['pr', 'list', '--state', 'all', '--limit', '300', '--json', 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid'], cwd: 'C:/git/mardiGras' }])
   assert.equal(PR_LIMIT, 300)
-  assert.equal(PR_FIELDS, 'number,state,headRefName,baseRefName,mergedAt,url')
+  assert.equal(PR_FIELDS, 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid')
 })
 
 test('pull requests come back by branch', () => {
@@ -56,6 +56,15 @@ test('pull requests come back by branch', () => {
   assert.deepEqual([...got.byBranch.keys()].sort(), ['sweep-a', 'sweep-b'])
   assert.deepEqual(got.byBranch.get('sweep-a'), [list[0]])
   assert.equal(got.truncated, false)
+})
+
+test('the commit a pull request stands at is kept when gh says it; left out, or of another type, the list is still read', () => {
+  const head = 'a'.repeat(40)
+  const list = [{ ...pr(3, 'a'), headRefOid: head }, pr(2, 'b'), { ...pr(1, 'c'), headRefOid: 7 }]
+  const got = ok(pullRequests('r', answering(list).run))
+  assert.equal(got.byBranch.get('a')?.[0]?.headRefOid, head)
+  assert.deepEqual(got.byBranch.get('b'), [pr(2, 'b')])
+  assert.deepEqual(got.byBranch.get('c'), [pr(1, 'c')])
 })
 
 test('a branch with several pull requests keeps all of them, newest (highest number) first, however gh ordered them', () => {
