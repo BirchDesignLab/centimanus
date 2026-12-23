@@ -42,6 +42,8 @@ const STOP_MS = 1000
 const SAY_MS = 60_000
 const IGNORE_MS = 10 * 60_000
 const RESTART_MS = 1000
+const NATIVE_RECURSION = process.platform === 'win32' || process.platform === 'darwin'
+const RETRIES = 5
 const COALESCE_MS = 50
 const BURST_GAP_MS = 2000
 const BIN_MS = 5 * 60_000
@@ -389,30 +391,41 @@ const GIT_KEPT = new Set(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_
 
 // Keep git outside the watched folder. An empty index lets us discover even ignored directories
 // containing tracked exceptions. The real index supplies the exceptions in a separate query.
-function query(root, cwd, args, empty = false) {
+function query(root, cwd, args, { empty = false, input } = {}) {
   const env = {}
   for (const [name, value] of Object.entries(process.env)) if (!name.toUpperCase().startsWith('GIT_') || GIT_KEPT.has(name.toUpperCase())) env[name] = value
   Object.assign(env, { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' })
   if (empty) env.GIT_INDEX_FILE = path.join(cwd, 'absent-index')
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', root, '-c', 'core.fsmonitor=false', ...args], { cwd, env, windowsHide: true, timeout: 120_000, maxBuffer: 256 * 1024 * 1024 }, (error, out) => {
-      if (error) reject(error)
+    const child = execFile('git', ['-C', root, '-c', 'core.fsmonitor=false', ...args], { cwd, env, windowsHide: true, timeout: 120_000, maxBuffer: 256 * 1024 * 1024 }, (error, out) => {
+      // check-ignore exits 1 when no path matched.
+      if (error && !(args[0] === 'check-ignore' && error.code === 1)) reject(error)
       else resolve(out)
     })
+    if (input !== undefined) {
+      child.stdin.on('error', reject)
+      child.stdin.end(input)
+    }
   })
 }
 
 async function policy(root, out, excluded) {
   const [names, ignoredNames] = await Promise.all([
     query(root, out, ['ls-files', '-z', '--cached']),
-    query(root, out, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], true),
+    query(root, out, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], { empty: true }),
   ])
   const tracked = new Set(names.split('\0').filter(Boolean).map(fold))
   const parents = new Set()
   for (const name of tracked) {
     for (let at = name.indexOf('/'); at >= 0; at = name.indexOf('/', at + 1)) parents.add(name.slice(0, at))
   }
-  const ignored = new Set(ignoredNames.split('\0').filter((e) => e.endsWith('/')).map((e) => fold(e.slice(0, -1))))
+  // ls-files can also return a directory whose current contents all happen to be ignored.
+  // Check the directory itself, without a trailing slash (which could match "dir/*").
+  const candidates = ignoredNames.split('\0').filter((e) => e.endsWith('/')).map((e) => './' + e.slice(0, -1))
+  const matches = candidates.length
+    ? await query(root, out, ['check-ignore', '--no-index', '-z', '--stdin'], { input: candidates.join('\0') + '\0' })
+    : ''
+  const ignored = new Set(matches.split('\0').filter(Boolean).map((e) => fold(e.slice(2))))
   return (file) => {
     const key = fold(file)
     const parts = key.split('/')
@@ -426,10 +439,9 @@ async function policy(root, out, excluded) {
 const hasAncestor = (file, names) => fold(file).split('/').some((_, i, parts) => names.has(parts.slice(0, i + 1).join('/')))
 const below = (file, folder) => !folder || fold(file).startsWith(fold(folder) + '/')
 
-// Nonrecursive subscriptions keep ignored build traffic out of the operating system's queue.
-// A new or replaced folder can already contain files when its listener starts. Count that gap
-// from discovery, the earliest observed bound, and schedule a look even without a file callback.
-function subscriptions({ root, out, excluded, id, watchWith, heard, seed, note, doubt, ignoreMs }) {
+// Windows refuses a directory rename while a handle below it is open. Where the OS supports
+// recursive delivery, hold only the root. Elsewhere subscribe separately and measure the gaps.
+function subscriptions({ root, out, excluded, id, watchWith, recursive, heard, seed, inventory, note, doubt, ignoreMs, restartMs }) {
   const live = new Map()
   const missing = new Map()
   const gaps = []
@@ -462,7 +474,7 @@ function subscriptions({ root, out, excluded, id, watchWith, heard, seed, note, 
     item.end = stamp()
     note({ gap: outcome, id: id(folder), at: item.end.utc, start: item.start, end: item.end, ms: item.end.monoMs - item.start.monoMs })
     if (outcome === 'listening') {
-      if (item.cause === 'watcher' || item.restarting) watcher.restarts++
+      if (item.failures) watcher.restarts++
       doubt('listening')
     }
   }
@@ -474,22 +486,50 @@ function subscriptions({ root, out, excluded, id, watchWith, heard, seed, note, 
   function failed(folder, error) {
     forget(folder)
     watcher.errors++
-    note({ at: time(Date.now()), id: id(folder), watcher: reason(error) })
-    if (missing.has(folder)) {
-      missing.get(folder).restarting = true
-      doubt('watcher')
-    } else gap(folder, 'watcher')
-    refreshAt = Math.min(refreshAt, mono() + RESTART_MS)
+    // A continuing outage is one reason to capture. Retrying the same inaccessible directory
+    // should not keep scheduling fresh captures. Park it after five retries.
+    gap(folder, 'watcher')
+    const outage = missing.get(folder)
+    outage.failures = (outage.failures ?? 0) + 1
+    const retryMs = outage.failures <= RETRIES ? restartMs * 2 ** (outage.failures - 1) : null
+    outage.retryAt = retryMs === null ? Infinity : mono() + retryMs
+    note({ at: time(Date.now()), id: id(folder), watcher: reason(error), retryMs })
+    refreshAt = Math.min(refreshAt, outage.retryAt)
+  }
+
+  function identity(folder) {
+    const stat = fs.lstatSync(path.join(root, folder), { bigint: true })
+    return stat.isDirectory() ? String(stat.dev) + '/' + String(stat.ino) : null
+  }
+  function stale(folder, key, part) {
+    // A deleted handle can report its absolute path in a tight loop. Close immediately,
+    // independently of the next policy refresh, even when git is unavailable.
+    try {
+      if (!path.isAbsolute(part) && !path.win32.isAbsolute(part) && identity(folder) === key) return false
+    } catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
+        failed(folder, e)
+        return true
+      }
+    }
+    forget(folder)
+    refreshAt = 0
+    return true
   }
   function discover(folder, at) {
     if (closed || live.has(folder)) return
+    if (recursive) {
+      refreshAt = Math.min(refreshAt, mono() + RESTART_MS)
+      return
+    }
     gap(folder, 'discovery', at)
     refreshAt = 0
   }
   function listen(folder, key) {
-    const handle = watchWith(path.join(root, folder), { recursive: false }, (kind, name) => {
+    const handle = watchWith(path.join(root, folder), { recursive }, (kind, name) => {
       if (closed || live.get(folder)?.handle !== handle) return
       const part = name == null ? '' : String(name).split(path.sep).join('/')
+      if (!recursive && stale(folder, key, part)) return
       // A missing name never identifies a particular lost change.
       const file = !part || part.split('/').some((p) => !p || p === '.' || p === '..') ? null : folder ? folder + '/' + part : part
       heard(kind, file)
@@ -502,37 +542,58 @@ function subscriptions({ root, out, excluded, id, watchWith, heard, seed, note, 
     handle.on('close', () => {
       if (live.get(folder)?.handle === handle) failed(folder, new Error('closed'))
     })
-    finish(folder, 'listening')
   }
 
   function sync() {
     const wanted = new Set()
     function visit(folder) {
-      wanted.add(folder)
+      const listenHere = !recursive || !folder
+      if (listenHere) wanted.add(folder)
+      let key
       try {
-        const stat = fs.lstatSync(path.join(root, folder), { bigint: true })
-        if (!stat.isDirectory()) {
-          wanted.delete(folder)
-          return
+        let opening = false
+        if (listenHere) {
+          const outage = missing.get(folder)
+          if (outage?.failures && outage.retryAt > mono()) {
+            refreshAt = Math.min(refreshAt, outage.retryAt)
+            return
+          }
+          key = identity(folder)
+          if (!key) {
+            wanted.delete(folder)
+            return
+          }
+          opening = live.get(folder)?.key !== key
+          if (opening) {
+            if (!first) gap(folder, 'discovery')
+            forget(folder)
+            listen(folder, key)
+          }
         }
-        const key = String(stat.dev) + '/' + String(stat.ino)
-        if (live.get(folder)?.key !== key) {
-          if (!first) gap(folder, 'discovery')
-          forget(folder)
-          listen(folder, key)
+        // Native recursion needs one initial inventory. Policy updates only change its filter.
+        if (!recursive || first) {
+          const entries = fs.readdirSync(path.join(root, folder), { withFileTypes: true })
+          for (const entry of entries) {
+            const file = folder ? folder + '/' + entry.name : entry.name
+            if (leftOut(file)) continue
+            if (entry.isDirectory()) visit(file)
+            else if (entry.isFile()) {
+              if (first) seed(file)
+              else if (opening) inventory(file)
+            }
+          }
         }
-        for (const entry of fs.readdirSync(path.join(root, folder), { withFileTypes: true })) {
-          const file = folder ? folder + '/' + entry.name : entry.name
-          if (leftOut(file)) continue
-          if (entry.isDirectory()) visit(file)
-          else if (first && entry.isFile()) seed(file)
-        }
+        if (listenHere) finish(folder, 'listening')
       } catch (e) {
-        failed(folder, e)
+        if (listenHere) failed(folder, e)
+        else {
+          gap(folder, 'inventory')
+          finish(folder, 'unreadable')
+        }
       }
     }
     visit('')
-    if (live.has('')) finish('', 'listening')
+    if (first && !live.has('')) throw new Refused('Cannot listen to the root folder. The watch did not start.')
     for (const folder of live.keys()) if (!wanted.has(folder)) forget(folder)
     for (const folder of missing.keys()) if (!wanted.has(folder)) finish(folder, 'gone-or-excluded')
     first = false
@@ -546,15 +607,19 @@ function subscriptions({ root, out, excluded, id, watchWith, heard, seed, note, 
       leftOut = next
       valid = true
       ignoreList.reads++
-      sync()
-    } catch {
+    } catch (e) {
       if (closed) return
       valid = false
       ignoreList.failed++
-      note({ at: time(Date.now()), ignoreList: 'git could not list the ignored folders' })
+      const failure = Number.isInteger(e.code) ? 'exit ' + e.code : reason(e)
+      const message = 'Git could not read the tracked paths and ignored folders (' + failure + ')'
+      note({ at: time(Date.now()), ignoreList: message })
+      if (first) throw new Refused(message + '. The watch did not start.')
       gap('', 'policy')
       refreshAt = mono() + RESTART_MS
+      return
     }
+    sync()
   }
   function tick(now) {
     if (now >= nextIndex) {
@@ -649,13 +714,14 @@ function coverage(paths, id, history, scans, folders, previous, request, unread)
       collisions.has(key) || hasAncestor(file, unread) || events.some((event) => event.unreadable) ||
       folders.uncertain(file, previous.start.monoMs)
     const eligibility = unclear ? 'uncertain' : after ? 'excluded' : 'eligible'
-    const onlyInScan = events.length > 0 && events.every((e) => e.times.every((ms) =>
+    const callbacks = events.filter((event) => event.raw > 0)
+    const onlyInScan = callbacks.length > 0 && callbacks.every((e) => e.times.every((ms) =>
       scans.some((s) => s.start.monoMs <= ms && ms <= s.end?.monoMs)))
     return {
       id: key, eligibility,
       named: events.reduce((n, e) => n + e.raw, 0),
       saves: events.filter((e) => !e.same).length,
-      firstSeq: events[0]?.firstSeq ?? null, lastSeq: events.at(-1)?.lastSeq ?? null, onlyInScan,
+      firstSeq: callbacks[0]?.firstSeq ?? null, lastSeq: callbacks.at(-1)?.lastSeq ?? null, onlyInScan,
     }
   })
 }
@@ -666,7 +732,7 @@ function coverage(paths, id, history, scans, folders, previous, request, unread)
  * in tests, and `sayMs` and `ignoreMs` are how often a metadata watch says where it stands and how
  * often git is asked for the ignored folders again.
  */
-export async function watch({ root: asked, out: given, forMs, capture = false, everyMs = 120_000, quietMs = 5000, minGapMs = 15_000, exclude = [], say = () => {}, looker = inWorker, watchWith = fs.watch, sayMs = SAY_MS, ignoreMs = IGNORE_MS }) {
+export async function watch({ root: asked, out: given, forMs, capture = false, everyMs = 120_000, quietMs = 5000, minGapMs = 15_000, exclude = [], say = () => {}, looker = inWorker, watchWith = fs.watch, sayMs = SAY_MS, ignoreMs = IGNORE_MS, recursive = NATIVE_RECURSION, restartMs = RESTART_MS }) {
   let why = null
   const signalled = (signal) => void (why ??= signal === 'SIGINT' ? 'Ctrl-C' : signal)
   const { root, out } = places(asked, given)
@@ -698,16 +764,17 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
     if (capture) {
       fs.mkdirSync(data)
       fs.writeFileSync(path.join(data, 'salt'), salt.toString('hex'))
-      // Literal names, even when a name happens to be a git pattern. Never write them to a recipe.
+      // Keep exactly what scan receives privately, including escapes. No runnable check.
       const patterns = names.map((name) => name.replace(/[\\*?[\]!# ]/g, '\\$&'))
+      fs.writeFileSync(path.join(data, 'capture.json'), JSON.stringify({ exclude: patterns }) + '\n')
       engine = looker({ root, data, salt, exclude: patterns }, doubt)
     }
     const gitVersion = await query(root, out, ['--version']).catch(() => '')
     note({
       type: 'run', version: 2, started: stamp(), node: process.version, platform: process.platform,
       git: gitVersion.match(/\d+\.\d+\.\d+[\w.]*/)?.[0] ?? null,
-      settings: { capture, forMs, everyMs, quietMs, minGapMs, ignoreMs, excluded: names.map(id),
-        coalesceMs: COALESCE_MS, boundMs: debt.boundMs, tries: TRIES, tickMs: STEP_MS, restartMs: RESTART_MS },
+      settings: { capture, recursive, forMs, everyMs, quietMs, minGapMs, ignoreMs, excluded: names.map(id),
+        coalesceMs: COALESCE_MS, boundMs: debt.boundMs, tries: TRIES, tickMs: STEP_MS, restartMs, retries: RETRIES },
     })
 
     const count = { raw: 0, logged: 0, same: 0, gone: 0, transient: 0, unreadable: 0, withoutName: 0, leftOut: { git: 0, ignored: 0, excluded: 0 } }
@@ -806,7 +873,17 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       pending.set(file, { at: Date.now(), kind, firstSeq: seq, lastSeq: seq, times: [ms] })
       flushTimer ??= setTimeout(() => flush(), COALESCE_MS)
     }
-    folders = subscriptions({ root, out, excluded, id, watchWith, heard, seed, note, doubt, ignoreMs })
+    // A file created before its parent listener opened has no named callback. Record the
+    // observed state separately without inventing a callback sequence or a time of creation.
+    const inventory = (file) => {
+      const line = heardOf(file, { at: Date.now(), kind: 'inventory', firstSeq: null, lastSeq: null, times: [mono()] })
+      if (line.same) return
+      line.raw = 0
+      count.logged++
+      if (capture) history.push({ ...line, times: [] })
+      append('events.jsonl', [line])
+    }
+    folders = subscriptions({ root, out, excluded, id, watchWith, recursive, heard, seed, inventory, note, doubt, ignoreMs, restartMs })
 
     // Captures.
     let every = everyMs
@@ -840,6 +917,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
     let workerRestarts = 0
     let landed = 0
     let analysisFailures = 0
+    let reportingFailures = 0
 
     const taken = (request, { paths, leftPaths = [], ...seen }) => {
       flush(true)
@@ -873,7 +951,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
         line.unseen = missed.length
         unseen += missed.length
         previous = request
-        history = history.filter((e) => e.firstSeq > request.seq)
+        history = history.slice(request.historyAt)
         scans = seen.scans?.slice() ?? []
         savesAtLast = request.saves
         if (seen.changed || quietSince === null) {
@@ -900,6 +978,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       }
       line.completed = stamp()
       note(line)
+      request.recorded = true
       lastFailed = seen.failed
       const what = seen.failed !== undefined ? `failed: ${seen.failed}` : because === 'start' ? 'pinned' : `${seen.changed ? 'changed' : 'same'} files=${seen.files.length} units=${seen.units}`
       say(`${clock(at)} ${because} ${what} ms=${ms}${line.slower ? ` min-gap=${line.slower.minGapSeconds}s` : ''}`)
@@ -911,7 +990,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       const due = timerDue ?? start
       const mark = debt.begin()
       const attempt = looks + 1
-      const request = { start, because, mark, attempt, timerDue: due, seq: count.raw, saves: saves.length, policy: folders.snapshot() }
+      const request = { start, because, mark, attempt, timerDue: due, historyAt: history.length, saves: saves.length, policy: folders.snapshot() }
       note({ type: 'request', attempt, why: because, request: start, timerDue: due, through: mark.through, raw: count.raw })
       lastStart = start.monoMs
       timerDue = dueAt(start, every)
@@ -919,7 +998,30 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       busy = Promise.resolve()
         .then(() => engine.look())
         .catch((e) => ({ capture: 'unknown', analysis: 'not-run', failed: reason(e), scans: [], refUpdate: null }))
-        .then((seen) => taken(request, seen))
+        .then((seen) => {
+          try {
+            taken(request, seen)
+          } catch (e) {
+            // Accounting or the output sink can fail after a perfectly good capture.
+            // Keep its identity and a terminal row, without copying paths or raw exceptions.
+            reportingFailures++
+            const failed = 'could not report this look: ' + reason(e)
+            if (request.recorded) {
+              note({ type: 'report-error', attempt, failed, at: time(Date.now()) })
+              return
+            }
+            doubt('report')
+            lastFailed = failed
+            if (looks < attempt) {
+              looks = attempt
+              reasons[because]++
+            }
+            const { paths, leftPaths, ...result } = seen
+            note({ ...result, type: 'result', attempt, look: attempt - 1, why: because, at: start.utc,
+              request: start, timerDue: due, completed: stamp(), failed, coverageMissing: true,
+              status: seen.capture === 'landed' ? 'partial' : 'unknown', uncertainty: debt.stats() })
+          }
+        })
         .finally(() => void (busy = null))
     }
 
@@ -993,7 +1095,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
         uncertainty: debt.stats(),
         ...(capture && {
           captures: {
-            looks, landed, analysisFailures, workerRestarts,
+            looks, landed, analysisFailures, reportingFailures, workerRestarts,
             why: reasons,
             changed,
             failed: Object.fromEntries(failures),

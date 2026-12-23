@@ -919,7 +919,8 @@ test('v2: skip ignored trees, follow tracked exceptions and new folders, measure
   git(root, 'add', '-f', 'ignored/nested/a.txt', 'dist/kept.txt')
   const out = newOut()
   const fake = fakeWatch()
-  const run = watch({ root, out, forMs: 60_000, watchWith: fake.watchWith })
+  // Exercise the fallback explicitly even on platforms with native recursion.
+  const run = watch({ root, out, forMs: 60_000, recursive: false, watchWith: fake.watchWith })
   const listener = (folder) => fake.made.findLast((w) => w.root === path.join(root, folder) && !w.closed)
   await until('subscriptions', () => listener('src'))
   assert.deepEqual(fake.made.map((w) => path.relative(root, w.root).split(path.sep).join('/')).sort(), ['', 'dist', 'ignored', 'ignored/nested', 'src'])
@@ -1038,4 +1039,207 @@ test('v2: worker lost after update-ref recovers the exact edge and retries witho
   assert.equal(next.workerRestarts, 1)
   assert.equal(summary.observed.uncertainty.pending, 0)
   assert.equal(summary.observed.captures.workerRestarts, 1)
+})
+
+test('a live watch leaves nested folders free for fs.rename and git mv', SLOW, async () => {
+  const { root } = world({ 'src/components/deep/a.ts': 'a', 'app/components/deep/b.ts': 'b' })
+  const out = newOut()
+  const errors = []
+  let ready = false
+  const run = watch({ root, out, forMs: 15_000, say: () => { ready = true } })
+  try {
+    await until('the live listener', () => ready)
+    try {
+      await fs.promises.rename(path.join(root, 'src'), path.join(root, 'lib'))
+    } catch (e) {
+      errors.push('fs.rename ' + e.code)
+    }
+    try {
+      git(root, 'mv', 'app', 'moved')
+    } catch (e) {
+      errors.push('git mv ' + e.stderr)
+    }
+    assert.deepEqual(errors, [])
+    assert.equal(fs.readFileSync(path.join(root, 'lib/components/deep/a.ts'), 'utf8'), 'a')
+    assert.equal(git(root, 'ls-files', '--', 'moved').trim(), 'moved/components/deep/b.ts')
+  } finally {
+    stopIt(out)
+    await run
+  }
+})
+
+test('native recursion holds one root handle and filters ignored folders except tracked files', SLOW, async () => {
+  const { root } = world({ '.gitignore': 'generated/\n', 'src/child/one': '1' })
+  write(root, 'generated/kept', 'old')
+  write(root, 'generated/log', 'old')
+  git(root, 'add', '-f', 'generated/kept')
+  const out = newOut()
+  const fake = fakeWatch()
+  const run = watch({ root, out, forMs: 15_000, recursive: true, watchWith: fake.watchWith })
+  await until('the root watcher', () => fake.made.length === 1)
+  write(root, 'generated/kept', 'changed')
+  fake.hear('change', 'generated', 'kept')
+  fake.hear('change', 'generated', 'log')
+  fake.hear('rename', '.git', 'index')
+  stopIt(out)
+  const summary = await run
+  assert.equal(fake.made[0].root, root)
+  assert.equal(fake.made[0].options.recursive, true)
+  assert.equal(fake.made.length, 1)
+  assert.equal(summary.observed.events.raw, 3)
+  assert.equal(summary.observed.events.saves, 1)
+  assert.deepEqual(summary.observed.events.leftOut, { git: 1, excluded: 0, ignored: 1 })
+})
+
+test('an ignored file does not exclude its folder or hide a later README from coverage', SLOW, async () => {
+  const { root } = world({ '.gitignore': '*.log\n' })
+  write(root, 'logs/one.log', 'test')
+  const out = newOut()
+  const fake = fakeWatch()
+  let calls = 0
+  const looker = ({ salt }) => ({
+    look() {
+      if (++calls !== 2) return instant()
+      const paths = ['logs/README.md', 'logs/silent']
+      return instant({ changed: true, paths, files: paths.map((p) => fileId(salt, p)), units: 2 })
+    },
+  })
+  const run = watch({ root, out, ...quickWatch, recursive: false, watchWith: fake.watchWith, looker })
+  await until('the baseline', () => looks(out).length === 1)
+  write(root, 'logs/README.md', 'now included')
+  write(root, 'logs/silent', 'no notification')
+  const logs = fake.made.find((w) => w.root === path.join(root, 'logs'))
+  try {
+    assert.ok(logs)
+    logs.hear('rename', 'README.md')
+    await until('the next look', () => looks(out).length > 1, 5000)
+  } finally {
+    stopIt(out)
+    await run
+  }
+  const row = looks(out)[1]
+  assert.deepEqual(row.coverage.map((e) => [e.eligibility, e.named, e.saves]), [['eligible', 1, 1], ['eligible', 0, 0]])
+  assert.equal(row.unseen, 1)
+})
+
+test('unreadable initial Git policy refuses startup without saying it is watching or printing a path', SLOW, async () => {
+  const { root } = world()
+  write(root, '.git/index', 'broken-index-PLANTED')
+  const out = newOut()
+  const result = await probe(root, out, ['--for', '0.02']).done
+  assert.equal(result.code, 2)
+  assert.match(result.stderr, /Git could not read the tracked paths and ignored folders .*watch did not start/)
+  assert.doesNotMatch(result.stdout, /watching/)
+  const all = result.stderr + result.stdout + everything(out)
+  assert.ok(!all.includes(path.basename(root)))
+  assert.ok(!all.includes('broken-index-PLANTED'))
+  assert.ok(!fs.existsSync(path.join(out, 'summary.json')))
+})
+
+test('per-directory discovery inventories a burst of five files without inventing named callbacks', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const fake = fakeWatch()
+  const run = watch({ root, out, forMs: 15_000, recursive: false, watchWith: fake.watchWith })
+  await until('the listener', () => fake.made.length > 0)
+  for (let i = 0; i < 5; i++) write(root, 'fresh/sub/' + i, 'made at once')
+  fake.hear('rename', 'fresh')
+  await until('the inventory', () => events(out).filter((e) => e.kind === 'inventory').length === 5, 5000)
+  const sub = fake.made.find((w) => w.root === path.join(root, 'fresh/sub'))
+  fs.unlinkSync(path.join(root, 'fresh/sub/0'))
+  sub.hear('rename', '0')
+  stopIt(out)
+  const summary = await run
+  const rows = events(out).filter((e) => e.kind === 'inventory')
+  assert.ok(rows.every((e) => !e.same && e.raw === 0 && e.firstSeq === null && e.lastSeq === null))
+  assert.equal(events(out).at(-1).gone, true)
+  assert.equal(summary.observed.events.saves, 6)
+  assert.equal(summary.observed.filesSaved, 5)
+  assert.equal(summary.observed.events.transient, 0)
+  assert.equal(summary.observed.events.raw, 2)
+})
+
+test('per-directory listeners close on disappearance and discard stale callbacks even with a bad index', SLOW, async () => {
+  const { root } = world({ 'gone/file': 'before', 'other/file': 'also before' })
+  const out = newOut()
+  const fake = fakeWatch()
+  const run = watch({ root, out, forMs: 15_000, recursive: false, watchWith: fake.watchWith })
+  await until('three listeners', () => fake.made.length === 3)
+  write(root, '.git/index', 'unreadable')
+  fs.renameSync(path.join(root, 'gone'), path.join(root, 'elsewhere'))
+  const gone = fake.made.find((w) => w.root === path.join(root, 'gone'))
+  const other = fake.made.find((w) => w.root === path.join(root, 'other'))
+  for (let i = 0; i < 100; i++) {
+    gone.hear('rename', null)
+    other.hear('rename', path.resolve(other.root))
+  }
+  assert.equal(gone.closed, true)
+  assert.equal(other.closed, true)
+  stopIt(out)
+  const summary = await run
+  assert.deepEqual(events(out), [])
+  assert.equal(summary.observed.events.raw, 0)
+  assert.equal(summary.observed.events.withoutName, 0)
+  assert.ok(summary.observed.ignoreList.failed > 0)
+})
+
+test('per-directory refusal retries with capped backoff and creates only one reason to capture', SLOW, async () => {
+  const { root } = world({ 'denied/file': 'x' })
+  const out = newOut()
+  const fake = fakeWatch()
+  let tries = 0
+  const watchWith = (folder, ...rest) => {
+    if (folder !== root) {
+      tries++
+      throw Object.assign(new Error('denied-PLANTED'), { code: 'EPERM' })
+    }
+    return fake.watchWith(folder, ...rest)
+  }
+  const run = watch({ root, out, ...quickWatch, recursive: false, watchWith, restartMs: 10, ignoreMs: 200, looker: () => ({ look: () => instant() }) })
+  await until('the last retry', () => tries === 6, 10_000)
+  await sleep(650)
+  stopIt(out)
+  const summary = await run
+  assert.equal(tries, 6)
+  assert.deepEqual(jsonLines(out, 'watch.jsonl').filter((r) => r.watcher).map((r) => r.retryMs), [10, 20, 40, 80, 160, null])
+  assert.equal(summary.observed.uncertainty.total, 1)
+  assert.deepEqual(looks(out).map((r) => r.why), ['start'])
+  assert.ok(!JSON.stringify(jsonLines(out, 'watch.jsonl')).includes('denied-PLANTED'))
+})
+
+test('only private capture data keeps the exact escaped patterns supplied to scan', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  let scanned
+  const looker = ({ exclude }) => {
+    scanned = exclude
+    return { look: () => instant() }
+  }
+  const name = 'PRIVATE[folder]'
+  const run = watch({ root, out, ...quickWatch, exclude: [name], looker })
+  await until('first look', () => looks(out).length > 0)
+  stopIt(out)
+  await run
+  const saved = JSON.parse(fs.readFileSync(path.join(out, 'data', 'capture.json'), 'utf8'))
+  assert.deepEqual(saved.exclude, scanned)
+  assert.ok(saved.exclude.includes('PRIVATE\\[folder\\]'))
+  assert.ok(saved.exclude.includes('node_modules'))
+  for (const file of ['summary.json', 'watch.jsonl']) assert.ok(!fs.readFileSync(path.join(out, file), 'utf8').includes('PRIVATE'))
+})
+
+test('a throw while reporting a completed look leaves one terminal result and a summary', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const say = (line) => {
+    if (line.includes('start pinned')) {
+      stopIt(out)
+      throw new Error('output-PLANTED')
+    }
+  }
+  const summary = await watch({ root, out, ...quickWatch, say, looker: () => ({ look: () => instant() }) })
+  assert.deepEqual(summaryOf(out), summary)
+  assert.equal(summary.observed.captures.reportingFailures, 1)
+  assert.equal(looks(out).length, 1)
+  assert.equal(jsonLines(out, 'watch.jsonl').filter((r) => r.type === 'report-error').length, 1)
+  assert.ok(!everything(out).includes('output-PLANTED'))
 })
