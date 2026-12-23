@@ -17,8 +17,8 @@ import type { Env } from './where.ts'
 /** `attempts`: the lines of `executions.jsonl` that say how each attempt ended. */
 export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null; attempts: Attempt[] }
 
-/** `cells`: the folder the cells of this run are in. `dir`: where its output goes. `kept`: where the recipe's bytes are. */
-export type Job = { store: Store; recipe: Recipe; env: Env; run: string; cells: string; dir: string; kept: string; pins: string[]; pinned: Attempt['pinned']; log: Log }
+/** `work`: the run's work folder. `cells`: the folder in it the cells of this run are in. `dir`: where its output goes. `kept`: where the recipe's bytes are. */
+export type Job = { store: Store; recipe: Recipe; env: Env; run: string; work: string; cells: string; dir: string; kept: string; pins: string[]; pinned: Attempt['pinned']; log: Log }
 
 export const shortSha = (sha256: string): string => sha256.slice(0, 12)
 

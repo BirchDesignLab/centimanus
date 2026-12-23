@@ -9,28 +9,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { contentsOf, digestOf, fileDigest, sha256 } from './digest.ts'
 import type { Digest } from './digest.ts'
-import { copyFolder, fromTop, kindAt, removeFolder, Unsupported } from './folder.ts'
+import { copyFolder, fromTop, kindAt, move, removeFolder, Unsupported } from './folder.ts'
 import { Refused } from './git.ts'
 import type { Store } from './git.ts'
 import type { Recipe } from './recipe.ts'
 import { inStore } from './record.ts'
 import type { Artifact } from './record.ts'
-
-const TRIES = 40
-const WAIT_MS = 50
-
-// Windows refuses to move a folder while another program (a virus scanner, say) looks into it.
-function move(from: string, to: string): void {
-  for (let left = TRIES; ; left--) {
-    try {
-      fs.renameSync(from, to)
-      return
-    } catch (e) {
-      if (left <= 1 || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAIT_MS)
-    }
-  }
-}
 
 // Only for what holds no link: a kept artifact is in no project a link could be told from.
 const digestAt = (place: string, kind: 'file' | 'folder'): Digest => (kind === 'file' ? fileDigest(place) : digestOf(contentsOf(place, place)))

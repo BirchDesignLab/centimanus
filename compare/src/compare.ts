@@ -30,6 +30,8 @@ import { listTree, units } from './units.ts'
 import type { Kind, Range, Unit } from './units.ts'
 import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
 import type { Env } from './where.ts'
+import { PLACES, takeWork } from './work.ts'
+import type { Places, Work } from './work.ts'
 
 export type { Captured, Cell, Listed, Outcome, Pick, Unit }
 export { Refused }
@@ -41,6 +43,10 @@ export type RunAsk = Where & Ask & {
   recipe: string
   twice?: boolean
   env?: Env
+  // The folder the run's work folder is in, when the developer names one.
+  work?: string
+  // For a test: where the system's temporary folder is, and what is above a folder.
+  places?: Places
   // Called after each cell, so a test can save a file while cells run.
   during?: (cell: string) => void
   // For a test: how long the end of a run waits for the store's lock.
@@ -76,7 +82,9 @@ export type RunRecord = {
   exclude: string[]
   twice: boolean
   judge: Judge
-  // Every `node_modules` folder above the folder the cells were made in, the nearest first.
+  // The folder the cells were made in and the installs ran in: the store folder, or one elsewhere.
+  work: string
+  // Every `node_modules` folder in it and above it, the nearest first.
   above: string[]
   cells: Cell[]
   // Where the run stopped short and why; null: every cell is here.
@@ -86,7 +94,8 @@ export type RunRecord = {
 }
 
 type State = { root: string; pin: Point & { exclude: string[] }; finish: Point | null; last: string | null }
-type Place = { root: string; dir: string }
+// `closed`: the folders compare only reads, the worktree first.
+type Place = { root: string; dir: string; key: string; closed: string[] }
 type Desk = Place & { store: Store; release: () => void }
 
 const LAND_MS = 60_000
@@ -103,13 +112,15 @@ function placeOf(w: Where): Place {
   if (!folders) throw new Refused(`${w.root} is not the top of a git worktree (it has no .git)`)
   const data = realPath(w.data)
   // A linked worktree's git folders are outside it, in the repository it was made from.
-  const within = [root, realPath(folders.own), realPath(folders.common)].find((folder) => inside(folder, data))
+  const closed = [root, realPath(folders.own), realPath(folders.common)]
+  const within = closed.find((folder) => inside(folder, data))
   if (within !== undefined) {
     throw new Refused(`the data folder ${data} is inside ${within === root ? 'the worktree' : 'the git folder'} ${within}: compare would write where it must only read. Set CENTIMANUS_DATA to a folder outside it`)
   }
-  const dir = path.join(data, 'compare', worktreeKey(root))
+  const key = worktreeKey(root)
+  const dir = path.join(data, 'compare', key)
   fs.mkdirSync(dir, { recursive: true })
-  return { root, dir }
+  return { root, dir, key, closed }
 }
 
 // The store there, and the lock on it: whoever asks for one releases it.
@@ -301,31 +312,18 @@ function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
   return found.sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
-// Node looks for a package in the `node_modules` of every folder above the file that asks. One above
-// the cells can give a cell a module it does not hold, and nothing records what it gave.
-function modulesAbove(folder: string): string[] {
-  const found: string[] = []
-  for (let at = folder; ; at = path.dirname(at)) {
-    const modules = path.join(at, 'node_modules')
-    try {
-      if (fs.statSync(modules).isDirectory()) found.push(modules)
-    } catch {
-      // none, or none that can be looked at
-    }
-    if (path.dirname(at) === at) return found
-  }
-}
-
 /**
  * Runs the versions of a choice. The store's lock is held while all is read, chosen and built, and again
  * for the moment the run becomes the last one. While installs and cells run only `running` is held, so
- * captures land. Then a run writes under `runs/`, `layers/`, `artifacts/`, `recipes/` and `cells/`, and
- * adds lines to `executions.jsonl`: none of it is anything a capture reads or writes.
+ * captures land. Then a run writes under `runs/`, `layers/`, `artifacts/` and `recipes/`, adds lines to
+ * `executions.jsonl`, and works in its work folder: none of it is anything a capture reads or writes.
  */
 export async function run(ask: RunAsk): Promise<RunRecord> {
   const at = placeOf(ask)
   const release = takeLock(at.dir, 'run', telling(ask), 'running')
+  let work: Work | null = null
   try {
+    work = takeWork({ store: at.dir, key: at.key, closed: at.closed, named: ask.work, places: ask.places ?? PLACES, say: telling(ask) })
     const d = deskAt(at, ask, 'run')
     let plan: Plan
     try {
@@ -333,12 +331,13 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
     } finally {
       d.release()
     }
-    const record = await cellsOf(d, plan, ask)
+    const record = await cellsOf(d, plan, work, ask)
     writeJson(path.join(plan.dir, 'run.json'), record)
     await land(d, plan, ask)
     if (record.stopped !== null) throw new Error(`the run stopped ${record.stopped}. The ${record.cells.length} cells before it are kept in ${plan.dir}`)
     return record
   } finally {
+    work?.release()
     release()
   }
 }
@@ -372,6 +371,7 @@ function commandFor(d: Desk, ask: RunAsk): Parameters<typeof choose>[2]['command
       ...(hold ? units('--hold', hold) : []),
       ...(off ? units('--off', off) : []),
       '--recipe', argument(slashes(ask.recipe)),
+      ...(ask.work === undefined ? [] : ['--work', argument(slashes(ask.work))]),
       ...(ask.twice ? ['--twice'] : []),
     ].join(' ')
   }
@@ -458,17 +458,15 @@ function planned(d: Desk, ask: RunAsk): Plan {
   return { id, dir, start: state.pin, finish, recipe, since, chosen, pins: pinned, judge, versions, ms }
 }
 
-async function cellsOf(d: Desk, plan: Plan, ask: RunAsk): Promise<RunRecord> {
+async function cellsOf(d: Desk, plan: Plan, work: Work, ask: RunAsk): Promise<RunRecord> {
   const { id, dir, start, finish, recipe, since, chosen, judge } = plan
   const cells: Cell[] = []
   const ms = { build: plan.ms, run: 0 }
-  const cellsOfRun = path.join(d.dir, 'cells', id)
+  const cellsOfRun = path.join(work.dir, 'cells', id)
   fs.mkdirSync(cellsOfRun, { recursive: true })
-  // Looked for before any cell runs.
-  const above = modulesAbove(cellsOfRun)
   const store: Store = { ...d.store, scratch: cellsOfRun }
   const log = openLog(store)
-  const job: Job = { store, recipe, env: ask.env ?? process.env, run: id, cells: cellsOfRun, dir, kept: keepRecipe(store, recipe), pins: plan.pins, pinned: judge.pinned, log }
+  const job: Job = { store, recipe, env: ask.env ?? process.env, run: id, work: work.dir, cells: cellsOfRun, dir, kept: keepRecipe(store, recipe), pins: plan.pins, pinned: judge.pinned, log }
   const layerFor = recipe.install && layersFor(job)
   const cell = async ({ name, made }: Plan['versions'][number]): Promise<Cell> => {
     const none = { name, tree: null, summary: null, trace: null, attempts: [] }
@@ -530,7 +528,8 @@ async function cellsOf(d: Desk, plan: Plan, ask: RunAsk): Promise<RunRecord> {
     exclude: start.exclude,
     twice: ask.twice === true,
     judge,
-    above,
+    work: work.dir,
+    above: work.above,
     cells,
     stopped,
     dir,
@@ -555,14 +554,18 @@ export function inner(r: { units: Held[]; a: number[]; b: number[]; top?: Side |
   return [...between('A', a, b), ...between('B', b, a)]
 }
 
+/** The store folder of a run: its cells were made there when its work folder is this one. */
+export const storeOf = (r: { dir: string }): string => path.dirname(path.dirname(r.dir))
+
 // A run of the first step, which knew no chain: its units are one diff, numbered from each file's top.
 type Older = Omit<RunRecord, 'units'> & { units: (Omit<Held, 'range' | 'capture' | 'requires' | 'match' | 'depends' | 'inferred' | 'place'> & Partial<Held>)[] }
 
 function readRun(file: string): RunRecord {
   const r = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord | Older
-  // A run from before what ran was written down, or what was above its cells.
+  // A run from before what ran was written down, or what was above its cells, or where they were made.
   for (const c of r.cells) c.attempts ??= []
   r.above ??= []
+  r.work ??= storeOf(r)
   if (r.s) return r as RunRecord
   const s = r.units.map((u) => u.id).filter((x) => !r.a.includes(x) && !r.b.includes(x))
   return { ...r, captures: 2, s, off: [], top: null, requires: { a: [], b: [] }, inferred: [], units: r.units.map((u) => ({ range: null, capture: 1, requires: [], match: null, depends: [], inferred: false, place: u.id, ...u })) }

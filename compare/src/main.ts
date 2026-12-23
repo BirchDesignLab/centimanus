@@ -8,7 +8,7 @@ import path from 'node:path'
 import { shortSha } from './attempt.ts'
 import type { Left } from './capture.ts'
 import { ordinal } from './choice.ts'
-import { chain, flat, inner, interruptedLine, now, onLine, pin, Refused, run, show } from './compare.ts'
+import { chain, flat, inner, interruptedLine, now, onLine, pin, Refused, run, show, storeOf } from './compare.ts'
 import type { Captured, Cell, Held, Listed, Outcome, Pick, RunRecord, Unit } from './compare.ts'
 import type { Match } from './lineage.ts'
 import type { Artifact } from './record.ts'
@@ -23,24 +23,27 @@ const USAGE = `compare: which changes, together, made a check fail
                                           each with what it requires (--flat: as one diff)
   chain --root <dir>                      the captures since the start; it takes none
   run   --root <dir> --a <units> --b <units> --recipe <file>
-        [--hold <units> | --off <units>] [--on-top] [--twice]
+        [--hold <units> | --off <units>] [--on-top] [--twice] [--work <dir>]
                                           neither, A, B and both, with every other unit on
                                           --hold: with only these on beside
                                           --off: with every other unit on but these
                                           --on-top: one side requires the other: that other, and both
+                                          --work: make the cells and run the installs under this folder
   show  --root <dir>                      the last run's table and where its traces are
 
 <units> are numbers or names from the last \`now\`, comma separated and quoted: "#1,c4b12d". A
 number may be bare (1), but six digits alone are a name. A name holds for as long as the pin does.
 It can repeat: a change made, undone and made again has one name twice. #n always works.
 --hold none holds nothing. A recipe's path is read from --root.
-What compare writes goes under CENTIMANUS_DATA, else data/ in the main checkout.`
+What compare writes goes under CENTIMANUS_DATA, else data/ in the main checkout. Cells are made there
+too, or under the system's temporary folder when a node_modules is above it. CENTIMANUS_WORK names
+another folder for them, as --work does.`
 
 const OPTIONS: Record<string, { values: string[]; flags: string[]; need: string[] }> = {
   pin: { values: ['root', 'recipe'], flags: [], need: ['root'] },
   now: { values: ['root'], flags: ['flat'], need: ['root'] },
   chain: { values: ['root'], flags: [], need: ['root'] },
-  run: { values: ['root', 'a', 'b', 'hold', 'off', 'recipe'], flags: ['twice', 'on-top'], need: ['root', 'a', 'b', 'recipe'] },
+  run: { values: ['root', 'a', 'b', 'hold', 'off', 'recipe', 'work'], flags: ['twice', 'on-top'], need: ['root', 'a', 'b', 'recipe'] },
   show: { values: ['root'], flags: [], need: ['root'] },
 }
 
@@ -214,7 +217,8 @@ function table(r: RunRecord): string {
     return under ? `${row}\n         ${under}` : row
   })
   return [
-    ...r.above.map((modules) => `warning: ${plain(modules)} is above the cells, so a module no cell holds can be found there and nothing records it. Set CENTIMANUS_DATA to a folder with no node_modules above it to avoid this`),
+    ...r.above.map((modules) => `warning: ${plain(modules)} is above the cells, so a module no cell holds can be found there and nothing records it. Set CENTIMANUS_WORK (or --work) to a folder with no node_modules above it to avoid this`),
+    ...(r.work === storeOf(r) ? [] : [`cells made in ${plain(r.work)}`]),
     `start tree ${short(r.start.tree)} (${r.start.at})`,
     `finish tree ${short(r.finish.tree)} (${r.finish.at})`,
     `A: ${named(r.a)}`,
@@ -267,7 +271,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
     } else if (command === 'run') {
       const beside = (flag: 'hold' | 'off'): Pick[] | undefined => (value[flag] === undefined ? undefined : value[flag].trim() === 'none' ? [] : picks(value[flag], flag))
       const [hold, off] = [beside('hold'), beside('off')]
-      const r = await run({ ...where, a: picks(value.a as string, 'a'), b: picks(value.b as string, 'b'), ...(hold && { hold }), ...(off && { off }), onTop: flags.has('on-top'), recipe: value.recipe as string, twice: flags.has('twice'), env: io.env })
+      const work = value.work ?? io.env.CENTIMANUS_WORK
+      const r = await run({ ...where, ...(work ? { work: path.resolve(io.cwd, work) } : {}), a: picks(value.a as string, 'a'), b: picks(value.b as string, 'b'), ...(hold && { hold }), ...(off && { off }), onTop: flags.has('on-top'), recipe: value.recipe as string, twice: flags.has('twice'), env: io.env })
       io.out(table(r))
     } else {
       const s = show(where)

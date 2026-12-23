@@ -163,7 +163,7 @@ ${PASS}`
 })
 
 // The folders and the file a run writes beside its cells. Everything else in the store is a capture's.
-const RUNS_OWN = /^(runs|layers|artifacts|recipes|cells|running)\/|^executions\.jsonl$/
+const RUNS_OWN = /^(runs|layers|artifacts|recipes|cells|installing|running)\/|^executions\.jsonl$/
 const capturesOwn = (dir: string): Record<string, string> => Object.fromEntries(Object.entries(picture(dir)).filter(([name]) => !RUNS_OWN.test(name)))
 
 test('from its first cell to its last a run writes nothing of the store that a capture writes', async () => {

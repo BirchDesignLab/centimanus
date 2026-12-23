@@ -3,9 +3,12 @@
 // taken after the install and again before a run uses the layer. One that is not as it was digested
 // is removed and installed again.
 //
-// The install runs in a folder that holds the recipe's manifests and nothing else of the project, so
-// it can read no file of the project the recipe does not name.
+// The install runs in a folder of the run's work folder that holds the recipe's manifests and nothing
+// else of the project, so it can read no file of the project the recipe does not name, and finds no
+// package in a folder above. What it made is then put into the layer, so an install that failed or was
+// killed leaves nothing there.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { textOf } from './capture.ts'
@@ -13,7 +16,7 @@ import { command, environment, lastLine, npmOf, resolved } from './command.ts'
 import type { Exit } from './command.ts'
 import { contentsOf, digestOf, sha256 } from './digest.ts'
 import type { Row } from './digest.ts'
-import { kindAt, removeFolder, Unsupported } from './folder.ts'
+import { bring, kindAt, removed, removeFolder, Unsupported } from './folder.ts'
 import type { Store } from './git.ts'
 import type { Recipe } from './recipe.ts'
 import { inStore } from './record.ts'
@@ -46,19 +49,23 @@ function inputsOf(recipe: Recipe, manifests: [path: string, blob: string | null]
 
 export const keyOf = (inputs: unknown[]): string => sha256(JSON.stringify(inputs))
 
-// The packages as they are on disk now, or an `Unsupported` that says why they cannot be told.
-function look(tree: string, names: string[]): { packages: Package[]; rows: Row[][] } {
-  const found = names.map((name) => {
+function folders(tree: string, names: string[]): void {
+  for (const name of names) {
     const kind = kindAt(tree, name)
     if (kind === 'link') throw new Unsupported(`unsupported link ${name}`)
     if (kind !== 'folder') throw new Unsupported(`it did not make the folder ${name}`)
-    return contentsOf(tree, path.join(tree, name))
-  })
+  }
+}
+
+// The packages as they are on disk now, or an `Unsupported` that says why they cannot be told.
+function look(tree: string, names: string[]): { packages: Package[]; rows: Row[][] } {
+  folders(tree, names)
+  const found = names.map((name) => contentsOf(tree, path.join(tree, name)))
   return { packages: found.map((c, i) => ({ path: names[i] as string, ...digestOf(c) })), rows: found.map((c) => c.rows) }
 }
 
 /** Gives the layer for a tree, installed if it is not there. Each is looked at once in a run, and an install that failed is not tried again in it. */
-export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: string; dir: string; log: Log }): (tree: string) => Promise<Prepared> {
+export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: string; work: string; dir: string; log: Log }): (tree: string) => Promise<Prepared> {
   const { store, recipe, log } = ask
   const done = new Map<string, Prepared>()
   let installs = 0
@@ -83,49 +90,48 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
     }
   }
 
-  // Runs the install, and gives its id and why it failed; `why` null: the layer is there.
-  const install = async (key: string, inputs: unknown[], folder: string, files: [string, Buffer][]): Promise<{ id: string; why: string | null }> => {
+  // Runs the install, and gives its id, why it failed, and its folder when that is still there. `why`
+  // null: the layer is there.
+  const install = async (key: string, inputs: unknown[], folder: string, files: [string, Buffer][]): Promise<{ id: string; why: string | null; left: string | null }> => {
     const id = `${ask.run}/install-${++installs}`
-    const tree = path.join(folder, 'tree')
-    fs.mkdirSync(tree, { recursive: true })
+    const from = path.join(ask.work, 'installing', `${key}-${crypto.randomBytes(6).toString('hex')}`)
+    fs.mkdirSync(from, { recursive: true })
     for (const [name, bytes] of files) {
-      fs.mkdirSync(path.dirname(path.join(tree, name)), { recursive: true })
-      fs.writeFileSync(path.join(tree, name), bytes)
+      fs.mkdirSync(path.dirname(path.join(from, name)), { recursive: true })
+      fs.writeFileSync(path.join(from, name), bytes)
     }
     const argv = resolved(recipe.install as string[])
     const start = new Date().toISOString()
     log({ kind: 'install-start', id, run: ask.run, layer: key, at: start })
-    const ran = await command(argv, tree, environment(recipe.env, ask.env, tree), recipe.timeoutMs)
+    const ran = await command(argv, from, environment(recipe.env, ask.env, from), recipe.timeoutMs)
     const end = new Date().toISOString()
 
     let made: Package[] | null = null
     let why = failure(ran)
     if (why === null) {
       try {
+        const tree = path.join(folder, 'tree')
+        folders(from, recipe.packages)
+        bring(from, tree, recipe.packages)
+        // Where they live from here on.
         made = look(tree, recipe.packages).packages
       } catch (e) {
+        removeFolder(folder)
         if (!(e instanceof Unsupported)) throw e
         why = `the install: ${e.message}`
       }
     }
+    const left = removed(from) ? null : from
     // What it said is kept with the run, good or failed, and no file of it is ever written again: a
     // layer installed again at one key is another install.
     const [out, err] = [path.join(ask.dir, `install-${installs}.out`), path.join(ask.dir, `install-${installs}.err`)]
     fs.writeFileSync(out, Buffer.from(ran.stdout).subarray(-KEPT_OUTPUT), { flag: 'wx' })
     fs.writeFileSync(err, Buffer.from(ran.stderr).subarray(-KEPT_OUTPUT), { flag: 'wx' })
-    if (why !== null) {
-      why += `; its output: ${out} and ${path.basename(err)}`
-      try {
-        removeFolder(folder)
-      } catch {
-        // With no layer.json it is never used, and the next install takes its place.
-        why += `; its folder could not be removed: ${folder}`
-      }
-    }
+    if (why !== null) why += `; its output: ${out} and ${path.basename(err)}`
     log({ kind: 'install', id, run: ask.run, layer: key, start, end, ms: ran.ms, argv, exit: ran.code, timedOut: ran.timedOut, keyInputs: inputs, packages: made, out: inStore(store, out), err: inStore(store, err) })
     // Last: a layer with this file is whole, and nothing writes under its tree from here on.
     if (made) writeJson(path.join(folder, 'layer.json'), { format: FORMAT, key, install: id, packages: made } satisfies Kept)
-    return { id, why }
+    return { id, why, left }
   }
 
   const prepare = async (key: string, inputs: unknown[], files: () => [string, Buffer][]): Promise<Prepared> => {
@@ -137,10 +143,12 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
       said = `its packages were installed again: ${had.why}`
       removeFolder(folder)
     }
-    const { id, why } = await install(key, inputs, folder, files())
-    if (why !== null) return { failed: why, key, install: id }
+    const { id, why, left } = await install(key, inputs, folder, files())
+    // Something it started may hold it. The next run removes it.
+    const stays = left === null ? null : `the install's folder could not be removed: ${left}`
+    if (why !== null) return { failed: stays === null ? why : `${why}; ${stays}`, key, install: id }
     const layer = held(key, folder)
-    if (!('why' in layer)) return { layer, said }
+    if (!('why' in layer)) return { layer, said: [said, stays].filter((s) => s !== null).join('; ') || null }
     removeFolder(folder)
     return { failed: `the install ended, and then ${layer.why}: something it started may still be writing`, key, install: id }
   }

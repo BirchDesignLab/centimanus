@@ -6,8 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { inner, now, pin, run, show } from '../src/compare.ts'
-import type { Outcome, RunAsk, RunRecord } from '../src/compare.ts'
-import { main } from '../src/main.ts'
+import type { Outcome, RunAsk } from '../src/compare.ts'
 import { PASS, picture, read, recipe, says, storeDir, tmp, world, write } from './helpers.ts'
 
 function two(): { root: string; data: string } {
@@ -475,50 +474,11 @@ test('a manifest that is as it was at the start again makes no cell "not availab
 test('a run kept by the first step, which knew no chain, is still shown', async () => {
   const w = two()
   const r = await run({ ...w, a: [1], b: [2], recipe: recipe(NEEDS_BOTH) })
-  const { captures, s, off, top, requires, inferred, units, ...older } = r
+  const { captures, s, off, top, requires, inferred, units, work, above, ...older } = r
   write(r.dir, 'run.json', JSON.stringify({ ...older, units: units.map(({ range, capture, requires, match, depends, inferred, place, ...u }) => u) }))
   const { record } = show(w)
   assert.deepEqual(record.cells, r.cells)
   assert.deepEqual([record.s, record.off, record.top, inner(record)], [[], [], null, []])
-})
-
-test('a node_modules above the cells is warned of by run and show and kept in run.json, since a cell can take a module from it', async () => {
-  // A check that asks for a package the project never declared.
-  const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'check.mjs': `import 'ghost'\n${PASS}` })
-  pin(w)
-  write(w.root, 'a.txt', 'A\n')
-  write(w.root, 'b.txt', 'B\n')
-  now(w)
-  const over = tmp('compare-above')
-  write(over, 'node_modules/ghost/package.json', '{ "name": "ghost", "type": "module", "exports": "./index.js" }\n')
-  write(over, 'node_modules/ghost/index.js', 'export default 1\n')
-  const data = path.join(over, 'inner', 'data')
-  fs.mkdirSync(data, { recursive: true })
-  // The same captures, in a data folder below it.
-  fs.cpSync(path.join(w.data, 'compare'), path.join(data, 'compare'), { recursive: true })
-
-  const file = recipe('', { check: ['node', 'check.mjs'] })
-  const ran = async (folder: string): Promise<{ said: string[]; record: RunRecord }> => {
-    const said: string[] = []
-    for (const command of [['run', '--a', '1', '--b', '2', '--recipe', file], ['show']]) {
-      let out = ''
-      assert.equal(await main([...command, '--root', w.root], { cwd: w.root, env: { ...process.env, CENTIMANUS_DATA: folder }, out: (t) => void (out += t), err: (t) => void (out += t) }), 0, out)
-      said.push(out)
-    }
-    return { said, record: show({ root: w.root, data: folder }).record }
-  }
-  const clean = await ran(w.data)
-  const below = await ran(data)
-
-  const modules = path.join(over, 'node_modules')
-  // Whatever this machine has above its temporary folder is above both.
-  assert.deepEqual(below.record.above, [modules, ...clean.record.above])
-  assert.deepEqual(below.record.cells.map((c) => c.outcome), Array(4).fill('pass'))
-  const line = `warning: ${modules} is above the cells, so a module no cell holds can be found there and nothing records it. Set CENTIMANUS_DATA to a folder with no node_modules above it to avoid this\n`
-  for (const out of below.said) assert.ok(out.startsWith(line) && out.indexOf('cell     tree') > line.length, out)
-  for (const out of clean.said) assert.equal(out.split('\n').filter((l) => l.startsWith('warning: ')).length, clean.record.above.length, out)
-  if (!clean.record.above.length) assert.deepEqual(clean.record.cells.map((c) => c.outcome), Array(4).fill('crashed'), 'with none above, the package is not found')
-  const kept = JSON.parse(fs.readFileSync(path.join(below.record.dir, 'run.json'), 'utf8')) as RunRecord
-  assert.deepEqual(kept.above, below.record.above)
-  assert.ok(!fs.readFileSync(path.join(storeDir(data), 'executions.jsonl'), 'utf8').includes('above'))
+  // Its cells were made in the store: there was nowhere else.
+  assert.deepEqual([record.above, record.work], [[], storeDir(w.data)])
 })

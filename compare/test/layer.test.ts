@@ -18,7 +18,8 @@ const only = (p: Project): string => {
 const FOUR = ['pass', 'pass', 'pass', 'pass']
 
 test('2: four cells of one set of manifests take one install and one layer', async () => {
-  const p = project()
+  // It says what is there before it installs, and where that is.
+  const p = project({ 'tools/install.mjs': `import fs from 'node:fs'\nprocess.stdout.write(JSON.stringify([process.cwd(), fs.readdirSync('.', { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).length]) + '\\n')\n${(FILES['tools/install.mjs'] as string).replace("import fs from 'node:fs'\n", '')}` })
   const r = await compared(p, INSTALL, {}, PASS)
   assert.deepEqual(outcomes(r), FOUR)
   const key = only(p)
@@ -26,9 +27,13 @@ test('2: four cells of one set of manifests take one install and one layer', asy
     linesOf(p).filter((l) => l.kind.startsWith('install')).map((l) => [l.kind, l.id, 'layer' in l && l.layer]),
     [['install-start', `${r.id}/install-1`, key], ['install', `${r.id}/install-1`, key]],
   )
-  // The manifests as the store has them, what the install made, and nothing else of the project.
-  assert.deepEqual(Object.keys(picture(path.join(layerDir(p, key), 'tree'))).sort(), [...MANIFESTS, 'node_modules/glue/data/one.txt', 'node_modules/glue/index.js', 'node_modules/glue/package.json'].sort())
-  assert.equal(fs.readFileSync(path.join(r.dir, 'install-1.out'), 'utf8'), 'installing\n')
+  // It is given the manifests and nothing else of the project, in a folder of the work folder, and the
+  // layer has what it made.
+  const [first, second] = fs.readFileSync(path.join(r.dir, 'install-1.out'), 'utf8').split('\n')
+  const [cwd, files] = JSON.parse(first ?? '') as [string, number]
+  assert.deepEqual([path.dirname(cwd), path.basename(cwd).slice(0, 65), files, second], [path.join(r.work, 'installing'), `${key}-`, MANIFESTS.length, 'installing'])
+  assert.deepEqual(fs.readdirSync(path.join(r.work, 'installing')), [])
+  assert.deepEqual(Object.keys(picture(path.join(layerDir(p, key), 'tree'))).sort(), ['node_modules/glue/data/one.txt', 'node_modules/glue/index.js', 'node_modules/glue/package.json'])
 })
 
 test('a changed manifest the recipe does not list is said in the row, and does not keep the cell from running', async () => {
@@ -52,7 +57,7 @@ for (const [what, told, over, why] of failing) {
     const r = await compared(p, { ...INSTALL, ...over }, { twice: true })
     assert.deepEqual(outcomes(r), Array(4).fill('does not install'))
     for (const c of r.cells) assert.match(c.note ?? '', why)
-    assert.deepEqual(layersIn(p), [])
+    assert.deepEqual([layersIn(p), fs.readdirSync(path.join(r.work, 'installing'))], [[], []])
     const [line, ...more] = installsOf(p)
     assert.deepEqual([more.length, line?.packages, line?.timedOut], [0, null, told.how === 'hang'])
     // Each cell's line names the one install that failed, and so does run.json.
