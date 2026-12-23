@@ -5,11 +5,13 @@
 // `main` takes its folder, environment and output as arguments so a test can call it.
 
 import path from 'node:path'
+import { shortSha } from './attempt.ts'
 import type { Left } from './capture.ts'
 import { ordinal } from './choice.ts'
-import { chain, flat, inner, now, pin, Refused, run, show } from './compare.ts'
-import type { Captured, Held, Listed, Pick, RunRecord, Unit } from './compare.ts'
+import { chain, flat, inner, interruptedLine, now, pin, Refused, run, show } from './compare.ts'
+import type { Captured, Cell, Held, Listed, Outcome, Pick, RunRecord, Unit } from './compare.ts'
 import type { Match } from './lineage.ts'
+import type { Artifact } from './record.ts'
 import type { Range } from './units.ts'
 import { dataFolder } from './where.ts'
 import type { Env } from './where.ts'
@@ -166,11 +168,26 @@ function judge({ judge: j }: RunRecord): string[] {
   return [`judged by the recipe ${plain(j.recipe.path)} ${sha(j.recipe.sha256)}`, ...(pinned.length ? [`pinned: ${pinned.join(', ')}`] : [])]
 }
 
+// The outcomes of a cell whose build and check were never started.
+const IDLE: Outcome[] = ['cannot be built', 'not available', 'does not install']
+
 // What --twice came to. A cell that cannot be there is not run at all, not once and not twice.
 function twice(r: RunRecord): string {
-  const idle = r.cells.filter((c) => c.outcome === 'cannot be built' || c.outcome === 'not available').length
+  const idle = r.cells.filter((c) => IDLE.includes(c.outcome)).length
   const asked = r.top ? 2 : 4
   return `asked to run each cell twice: ${r.cells.length - idle} of ${asked} were${idle ? `, ${idle} not run at all` : ''}${r.stopped ? ', and the run stopped at the next' : ''}`
+}
+
+// What a cell ran on and what its build made, each by its digest: under --twice both, where they differ.
+function madeOf({ attempts }: Cell): string {
+  const [first, second] = attempts
+  if (!first) return ''
+  const digest = (a: Artifact): string => (a.sha256 === null ? a.kind : shortSha(a.sha256))
+  const artifacts = first.artifacts.map((a, i) => {
+    const again = second?.artifacts[i]
+    return `${plain(a.path)} ${digest(a)}${again && digest(again) !== digest(a) ? ` then ${digest(again)}` : ''}`
+  })
+  return [...(first.layer ? [`layer ${shortSha(first.layer.key)}`] : []), ...artifacts].join(', ')
 }
 
 function table(r: RunRecord): string {
@@ -192,9 +209,12 @@ function table(r: RunRecord): string {
   const wide = widest(r.cells.map((c) => c.outcome))
   const rows = r.cells.map((c) => {
     const says = plain([c.summary, c.note].filter((s) => s !== null).join('; '))
-    return `${c.name.padEnd(7)}  ${(c.tree ? short(c.tree) : '-').padEnd(12)}  ${c.outcome.padEnd(wide)}  ${says}`.trimEnd()
+    const row = `${c.name.padEnd(7)}  ${(c.tree ? short(c.tree) : '-').padEnd(12)}  ${c.outcome.padEnd(wide)}  ${says}`.trimEnd()
+    const under = madeOf(c)
+    return under ? `${row}\n         ${under}` : row
   })
   return [
+    ...r.above.map((modules) => `warning: ${plain(modules)} is above the cells, so a module no cell holds can be found there and nothing records it. Set CENTIMANUS_DATA to a folder with no node_modules above it to avoid this`),
     `start tree ${short(r.start.tree)} (${r.start.at})`,
     `finish tree ${short(r.finish.tree)} (${r.finish.at})`,
     `A: ${named(r.a)}`,
@@ -251,7 +271,9 @@ export async function main(argv: string[], io: Io): Promise<number> {
       io.out(table(r))
     } else {
       const s = show(where)
-      io.out(`${table(s.record)}${s.moved ? 'the worktree has moved on since that finish' : 'the worktree is as it was at that finish'}\n`)
+      const cut = s.interrupted.slice(-SHOWN)
+      const more = s.interrupted.length - cut.length
+      io.out(`${table(s.record)}${cut.map((i) => `${interruptedLine(i)}\n`).join('')}${more ? `and ${more} older: executions.jsonl has them all\n` : ''}${s.moved ? 'the worktree has moved on since that finish' : 'the worktree is as it was at that finish'}\n`)
     }
     return 0
   } catch (e) {

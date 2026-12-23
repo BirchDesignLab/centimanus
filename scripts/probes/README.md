@@ -532,3 +532,13 @@ At stop the listener drains an active attempt, closes and takes one final look i
 Each capture is compare's own `capture`, told to the probe through its observer, so the two cannot drift.
 
 Run the probe tests separately with `node --disable-warning=ExperimentalWarning --test scripts/probes/compare-watch.test.mjs`. They use throwaway repositories.
+
+## compare-web-build.mjs
+
+Installed packages and a build in [compare](../../compare/README.md), on this repository's own interface: the real `npm ci --ignore-scripts --offline` once, the real build in each of the four cells, and a check that reads the built bundle alone. Each of the two planted edits passes by itself; together the styles ask for a font weight the bundle has no face for. It prints the table it expects first, then the run's table, the lines of `executions.jsonl` and how long the install, each copy and each build took.
+
+```
+node scripts/probes/compare-web-build.mjs
+```
+
+It works in a throwaway copy of what is committed and downloads nothing. With a cold npm cache the install fails, and that is what it reports. Not part of `npm test`.

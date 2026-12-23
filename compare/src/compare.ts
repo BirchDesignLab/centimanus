@@ -1,29 +1,35 @@
 // The operations: pin the start, take the finish and list the units since, run the versions, show the
 // last run, list the captures. Everything written goes under <data>/compare/<key>/, one folder per worktree.
 
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { capture, HEAD, headOf, nulList, scan, textOf } from './capture.ts'
+import { capture, HEAD, headOf, scan, textOf } from './capture.ts'
 import type { Between, Left, Machine } from './capture.ts'
-import { runCell } from './cell.ts'
-import type { Outcome, Ran } from './cell.ts'
+import { attempts } from './attempt.ts'
+import type { Cell, Job } from './attempt.ts'
+import type { Outcome } from './cell.ts'
 import { captures, chainOf, edgesOf } from './chain.ts'
 import type { Captured, Listed } from './chain.ts'
 import { choose } from './choice.ts'
 import type { Ask, Pick, Side } from './choice.ts'
-import { git, gitLine, openStore, Refused } from './git.ts'
+import { resolved } from './command.ts'
+import { gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
+import { keepRecipe } from './kept.ts'
+import { layersFor } from './layer.ts'
+import type { Prepared } from './layer.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
+import { pinnedIn, under } from './pinned.ts'
 import { readRecipe } from './recipe.ts'
+import { interrupted, openLog } from './record.ts'
 import { argument, quote, SHELL } from './shell.ts'
-import { readBlobs, units } from './units.ts'
+import { listTree, units } from './units.ts'
 import type { Kind, Range, Unit } from './units.ts'
 import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
 import type { Env } from './where.ts'
 
-export type { Captured, Listed, Outcome, Pick, Unit }
+export type { Captured, Cell, Listed, Outcome, Pick, Unit }
 export { Refused }
 
 // `say` is told what the developer should know of beside the result.
@@ -38,7 +44,6 @@ export type RunAsk = Where & Ask & {
 }
 
 export type Point = { commit: string; tree: string; at: string }
-export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null }
 export type Held = { id: number; name: string; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string; range: Range | null; capture: number; requires: number[]; match: Match | null; depends: number[]; inferred: boolean; place: number | null }
 // What judged a run. A pinned file has the bytes the cells have it with; null: no cell has it.
 export type Judge = { recipe: { path: string; sha256: string }; pinned: { path: string; sha256: string | null }[] }
@@ -67,6 +72,8 @@ export type RunRecord = {
   exclude: string[]
   twice: boolean
   judge: Judge
+  // Every `node_modules` folder above the folder the cells were made in, the nearest first.
+  above: string[]
   cells: Cell[]
   // Where the run stopped short and why; null: every cell is here.
   stopped: string | null
@@ -77,7 +84,7 @@ export type RunRecord = {
 type State = { root: string; pin: Point & { exclude: string[] }; finish: Point | null; last: string | null }
 type Desk = { root: string; dir: string; store: Store; release: () => void }
 
-// A change to one of these means other installed packages, which no cell has.
+// A change to one of these means other installed packages. With no install in the recipe no cell has any.
 const MANIFESTS = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|pyproject\.toml|poetry\.lock|uv\.lock|requirements[^/]*\.txt|Gemfile(\.lock)?)$/
 
 // Where a command works, and the lock on it: whoever asks for one releases it.
@@ -269,49 +276,27 @@ export function chain(w: Where): { steps: Step[]; finish: number | null } {
   }
 }
 
-// Is this file the pinned one, or in the pinned folder? Letter case is not told apart.
-const under = (pin: string, file: string): boolean => `${file.toLowerCase()}/`.startsWith(`${pin.toLowerCase()}/`)
-
 // The pinned files with a hash of each. Every unit that touches one is on in every cell, so every cell
 // has them as the finish does.
 function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
-  const files = nulList(git(d.store, ['ls-tree', '-r', '-z', '--full-tree', finish]))
-    .map((line) => ({ oid: line.slice(0, line.indexOf('\t')).split(' ')[2] as string, path: textOf(line.slice(line.indexOf('\t') + 1)) }))
-    .filter((f) => pinned.some((p) => under(p, f.path)))
-  const found: Judge['pinned'] = pinned.filter((p) => !files.some((f) => under(p, f.path))).map((p) => ({ path: p, sha256: null }))
-  readBlobs(d.store, files.map((f) => f.oid), (bytes, i) => {
-    found.push({ path: files[i]?.path as string, sha256: crypto.createHash('sha256').update(bytes).digest('hex') })
-  })
+  const files = [...pinnedIn(d.store, finish, pinned)]
+  const found: Judge['pinned'] = pinned.filter((p) => !files.some(([f]) => under(p, f))).map((p) => ({ path: p, sha256: null }))
+  for (const [file, sha256] of files) found.push({ path: file, sha256 })
   return found.sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
-// Two attempts are the same when they came to the same outcome and said the same.
-const verdictOf = (r: Ran): string => JSON.stringify([r.outcome, r.said?.verdict, r.said?.summary])
-const shown = (r: Ran, more: boolean): string => (more && typeof r.said?.summary === 'string' ? `${r.outcome} (${r.said.summary})` : r.outcome)
-
-// What the attempts at one cell come to, their output kept beside the run.
-function told(dir: string, name: string, tree: string, first: Ran, second: Ran | null): Cell {
-  const keep = (r: Ran, label: string): string | null => {
-    fs.writeFileSync(path.join(dir, `${label}.stdout`), r.stdout)
-    fs.writeFileSync(path.join(dir, `${label}.stderr`), r.stderr)
-    if (!r.said) return null
-    const file = path.join(dir, `${label}.trace.json`)
-    writeJson(file, r.said)
-    return file
-  }
-  const trace = keep(first, name)
-  if (second) keep(second, `${name}-2`)
-  const differs = second !== null && verdictOf(first) !== verdictOf(second)
-  const why = differs ? `${shown(first, first.outcome === second.outcome)}, then ${shown(second, first.outcome === second.outcome)}` : first.note
-  const notes = [why, ...new Set([...first.beside, ...(second?.beside ?? [])])].filter((n) => n !== null)
-  return {
-    name,
-    tree,
-    outcome: differs ? 'differs between runs' : first.outcome,
-    // Only a verdict that stood is quoted: anything else says why in its note.
-    summary: !differs && first.note === null && typeof first.said?.summary === 'string' ? first.said.summary : null,
-    note: notes.length ? notes.join('; ') : null,
-    trace,
+// Node looks for a package in the `node_modules` of every folder above the file that asks. One above
+// the cells can give a cell a module it does not hold, and nothing records what it gave.
+function modulesAbove(folder: string): string[] {
+  const found: string[] = []
+  for (let at = folder; ; at = path.dirname(at)) {
+    const modules = path.join(at, 'node_modules')
+    try {
+      if (fs.statSync(modules).isDirectory()) found.push(modules)
+    } catch {
+      // none, or none that can be looked at
+    }
+    if (path.dirname(at) === at) return found
   }
 }
 
@@ -358,6 +343,8 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
         : 'this recipe captures other files than the pin did: pin again with it (`pin --recipe`)',
     )
   }
+  // A program that is not there is refused before any cell, not met in each.
+  for (const argv of [recipe.install, recipe.build, recipe.check]) if (argv) resolved(argv)
   const own = realPath(recipeFile)
   const ownName = inside(d.root, own) ? path.relative(d.root, own).split(path.sep).join('/') : null
   const pinned = [...recipe.pinned, ...(ownName === null ? [] : [ownName])]
@@ -365,6 +352,27 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const found = since.units
   const touched = (u: Unit): string | null => u.files.map((f) => f.path).find((f) => pinned.some((p) => under(p, f))) ?? null
   const chosen = choose(since.lineage, ask, { pinned: touched, shell: SHELL, command: commandFor(d, ask) })
+
+  // A version holds files of the start and of the units, and no others. So does every capture: each is
+  // the one before it with its units on.
+  const files = [...[...listTree(d.store, state.pin.tree).keys()].map(textOf), ...found.flatMap((u) => u.files.map((f) => f.path))]
+  for (const folder of recipe.packages) {
+    const kept = files.find((f) => under(folder, f) || under(f, folder))
+    if (kept !== undefined) throw new Refused(`"packages" names ${folder}, and a capture holds ${kept}: the install makes that folder, so nothing captured can stand there`)
+  }
+  // Nor where the build is to make something: a captured file would be kept as what the build made.
+  const holds = (artifact: string, held: string[]): string | undefined => held.find((f) => under(artifact, f) || under(f, artifact))
+  for (const artifact of recipe.artifacts) {
+    if (holds(artifact, files) === undefined) continue
+    // Only a refusal lists the captures, to name the first that holds it: each tree once.
+    const listed = new Set<string>()
+    for (const { number, tree } of since.captures) {
+      if (listed.has(tree)) continue
+      listed.add(tree)
+      const kept = holds(artifact, [...listTree(d.store, tree).keys()].map(textOf))
+      if (kept !== undefined) throw new Refused(`"artifacts" names ${artifact}, and a capture holds ${kept} (capture ${number}): the build makes that, so nothing captured can stand there. Leave the path out of the repository (ignore it), or do not name it as an artifact`)
+    }
+  }
 
   const judge: Judge = { recipe: { path: ownName ?? own, sha256: recipe.sha256 }, pinned: judged(d, finish.tree, pinned) }
 
@@ -380,21 +388,32 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const cells: Cell[] = []
   const ms = { build: 0, run: 0 }
   const cellsOfRun = path.join(d.dir, 'cells', id)
+  // Looked for before any cell runs.
+  const above = modulesAbove(cellsOfRun)
+  const log = openLog(d.store)
+  const job: Job = { store: d.store, recipe, env: ask.env ?? process.env, run: id, cells: cellsOfRun, dir, kept: keepRecipe(d.store, recipe), pins: pinned, pinned: judge.pinned, log }
+  const layerFor = recipe.install && layersFor(job)
   const cell = async (name: string, ids: number[]): Promise<Cell> => {
-    const none = { name, tree: null, summary: null, trace: null }
+    const none = { name, tree: null, summary: null, trace: null, attempts: [] }
     const started = Date.now()
     const made = since.build(ids)
     ms.build += Date.now() - started
     if ('cannot' in made) return { ...none, outcome: 'cannot be built', note: made.cannot }
-    const manifest = made.changed.find((file) => MANIFESTS.test(file))
-    if (manifest !== undefined) return { ...none, tree: made.tree, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
+    const changed = made.changed.filter((file) => MANIFESTS.test(file))
+    const [manifest] = changed
+    if (!layerFor && manifest !== undefined) return { ...none, tree: made.tree, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
+    const beside: string[] = []
+    let prepared: Prepared | null = null
     const ran = Date.now()
-    // Every attempt has a folder of its own, so nothing one leaves can reach another.
-    const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, ask.env ?? process.env)
-    const first = await attempt(1)
-    const second = ask.twice ? await attempt(2) : null
+    if (layerFor) {
+      const unread = changed.filter((file) => !recipe.manifests.includes(file))
+      if (unread.length) beside.push(`${unread.join(', ')} changed, and the recipe does not list ${unread.length > 1 ? 'them' : 'it'} in its manifests: the install did not read ${unread.length > 1 ? 'them' : 'it'}`)
+      prepared = await layerFor(made.tree)
+      if ('layer' in prepared && prepared.said !== null) beside.push(prepared.said)
+    }
+    const row = await attempts(job, name, made.tree, prepared, ask.twice === true, beside)
     ms.run += Date.now() - ran
-    return told(dir, name, made.tree, first, second)
+    return row
   }
   // Trouble that is no outcome of a cell ends the run there. The cells before it stand.
   let stopped: string | null = null
@@ -437,6 +456,7 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     exclude: state.pin.exclude,
     twice: ask.twice === true,
     judge,
+    above,
     cells,
     stopped,
     dir,
@@ -470,19 +490,28 @@ type Older = Omit<RunRecord, 'units'> & { units: (Omit<Held, 'range' | 'capture'
 
 function readRun(file: string): RunRecord {
   const r = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord | Older
+  // A run from before what ran was written down, or what was above its cells.
+  for (const c of r.cells) c.attempts ??= []
+  r.above ??= []
   if (r.s) return r as RunRecord
   const s = r.units.map((u) => u.id).filter((x) => !r.a.includes(x) && !r.b.includes(x))
   return { ...r, captures: 2, s, off: [], top: null, requires: { a: [], b: [] }, inferred: [], units: r.units.map((u) => ({ range: null, capture: 1, requires: [], match: null, depends: [], inferred: false, place: u.id, ...u })) }
 }
 
-/** The last run, and whether the worktree still holds what that run was made for. */
-export function show(w: Where): { record: RunRecord; moved: boolean } {
+/** Something that started in any run of this worktree and has no end. */
+export type Interrupted = { id: string; at: string }
+
+export const interruptedLine = (i: Interrupted): string => `interrupted: ${i.id}, started ${i.at}, has no end`
+
+/** The last run on record, whether the worktree still holds what it was made for, and all that was interrupted. */
+export function show(w: Where): { record: RunRecord; moved: boolean; interrupted: Interrupted[] } {
   const d = desk(w, 'show')
   try {
     const state = readState(d)
-    if (!state.last) throw new Refused('no run yet for this worktree')
+    const cut = interrupted(d.store)
+    if (!state.last) throw new Refused(cut.length ? `no run of this worktree came to its end. ${cut.map(interruptedLine).join('. ')}` : 'no run yet for this worktree')
     const record = readRun(path.join(d.dir, 'runs', state.last, 'run.json'))
-    return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree }
+    return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree, interrupted: cut }
   } finally {
     d.release()
   }

@@ -36,13 +36,13 @@ const PIPE_GRACE_MS = 15_000
 // Node's own junit reporter writes the file; spec goes to stdout for the log.
 const reporters = (name) => ({ NODE_OPTIONS: [process.env.NODE_OPTIONS, '--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=junit', `--test-reporter-destination=ci-results/junit-${name}.xml`].filter(Boolean).join(' ') })
 
-// CENTIMANUS_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run 40 s, build 4 s,
+// CENTIMANUS_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run about 7 min on the runner since compare builds and checks real cells, build 4 s,
 // mutants about 15 s on a 16-core laptop with 4 workers, 8.5 s a mutant on the runner before they ran in parallel and on only the files that reach the reducer) and under the job's own timeout-minutes, which also covers checkout and npm ci.
 // argv is [file, ...args]: node itself, or node running npm's own script (see npmArgv).
 export const CHECKS = {
   typecheck: { title: 'Typecheck', minutes: 4, argv: () => npmArgv(['run', 'typecheck']), tsc: true },
-  test: { title: 'Tests', minutes: 8, argv: () => npmArgv(['test']), env: reporters('test'), junit: 'junit-test.xml' },
-  'test-short-temp': { title: 'Tests, TEMP on a short name', minutes: 8, argv: () => [process.execPath, 'scripts/test-short-temp.mjs'], env: reporters('test-short-temp'), junit: 'junit-test-short-temp.xml' },
+  test: { title: 'Tests', minutes: 14, argv: () => npmArgv(['test']), env: reporters('test'), junit: 'junit-test.xml' },
+  'test-short-temp': { title: 'Tests, TEMP on a short name', minutes: 14, argv: () => [process.execPath, 'scripts/test-short-temp.mjs'], env: reporters('test-short-temp'), junit: 'junit-test-short-temp.xml' },
   build: { title: 'Build', minutes: 4, argv: () => npmArgv(['run', 'build']) },
   rules: { title: 'House rules', minutes: 2, argv: (rest) => [process.execPath, 'scripts/ci/rules.mjs', ...rest], reportsItself: true },
   mutants: { title: 'Mutants', minutes: 8, argv: () => npmArgv(['run', 'mutants']), onlyIfChanged: REDUCER },

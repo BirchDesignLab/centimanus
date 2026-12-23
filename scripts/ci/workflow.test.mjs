@@ -183,3 +183,11 @@ test('each check ends by its own watchdog before its job times out', () => {
     assert.ok(check.minutes + 3 <= Number(job['timeout-minutes']), `${name}: watchdog ${check.minutes} min, job ${job['timeout-minutes']} min`)
   }
 })
+
+// On the runner the suite took 7 min 6 s (the plain run) and ran past 8 min with TEMP on a short
+// name, every test so far passing, once compare built and checked real cells. The two runs are the
+// same suite, so they get the same time, and that time is well over what a healthy run takes.
+test('the two test runs have the same watchdog, with room over a seven-minute suite', () => {
+  assert.equal(CHECKS['test-short-temp'].minutes, CHECKS.test.minutes)
+  assert.ok(CHECKS.test.minutes >= 12, `the test watchdog is ${CHECKS.test.minutes} min`)
+})
