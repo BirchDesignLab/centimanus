@@ -17,6 +17,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { storePlace } from '../../compare/src/where.ts'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 const stamp = new Date().toISOString().replace(/[-:.]/g, '')
@@ -90,8 +91,7 @@ function edit(name, from, to) {
 // The run folders in the store, as full paths.
 function runsIn() {
   try {
-    const [key] = fs.readdirSync(path.join(DATA, 'compare'))
-    const runs = path.join(DATA, 'compare', key, 'runs')
+    const runs = path.join(storePlace(DATA, REPO), 'runs')
     return fs.readdirSync(runs).map((id) => path.join(runs, id))
   } catch {
     return []

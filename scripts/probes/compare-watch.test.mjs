@@ -15,6 +15,7 @@ import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { chain, pin } from '../../compare/src/compare.ts'
+import { takeLock } from '../../compare/src/lock.ts'
 import { git, lines, picture, storeDir, tmp, world, write } from '../../compare/test/helpers.ts'
 import { fileId, inWorker, makeLooker, measure, reason, slower, uncertainty, watch } from './compare-watch.mjs'
 
@@ -224,11 +225,10 @@ test('rule 2: a capture that fails is told by its reason, and a later one works'
   const pinned = looker.look()
   assert.deepEqual([pinned.failed, pinned.changed], [undefined, false])
 
-  const lock = path.join(storeDir(data), 'lock')
-  write(lock, 'holder.json', JSON.stringify({ command: 'run', pid: process.ppid, at: new Date().toISOString() }))
+  const release = takeLock(storeDir(data), 'run', () => {})
   write(root, 'a.txt', 'after\n')
   assert.equal(looker.look().failed, 'a lock is held')
-  fs.rmSync(lock, { recursive: true })
+  release()
 
   fs.renameSync(path.join(root, '.git'), path.join(root, 'aside'))
   assert.equal(looker.look().failed, 'the folder is not a git worktree')
@@ -522,7 +522,7 @@ for (const [mode, args] of [['metadata only', []], ['with captures', QUICK]]) {
     assert.deepEqual(picture(root), before.all)
     assert.deepEqual(state(root), { status: before.status, refs: before.refs, head: before.head })
     assert.deepEqual(fs.readdirSync(decoy), [], 'CENTIMANUS_DATA is not used')
-    assert.equal(fs.existsSync(path.join(out, 'data', 'compare')), args.length > 0)
+    assert.equal(fs.existsSync(path.join(out, 'data', 'compare-2')), args.length > 0)
   })
 }
 
