@@ -6,7 +6,7 @@ import type { Ref } from '../ids.ts'
 import { above, areaTo, placeOf, samePlace } from './place.ts'
 import type { Given, Place } from './place.ts'
 
-/** The place left for the overview, as it was, and where in the history it is: null once it was dropped from there. */
+/** The place left for the overview, as it was last seen, and where in the history it is: null once it was dropped from there. */
 export type Left = { readonly place: Place; readonly at: number | null }
 
 export type Nav = {
@@ -44,12 +44,16 @@ export function go(nav: Nav, ref: Ref, given: Given = {}): Nav {
   return samePlace(from, to) ? nav : enter(nav, to)
 }
 
-/** Moves the view, selects or sets the time: the place one is on is edited, and no history added. */
+/**
+ * Moves the view, selects or sets the time: the place one is on is edited, and no history added. On
+ * the place left for the overview, what is remembered of it is edited too.
+ */
 export function look(nav: Nav, to: Partial<Pick<Place, 'selection' | 'viewport' | 'time'>>): Nav {
   const from = here(nav)
   const { selection = from.selection, viewport = from.viewport, time = from.time } = to
   const place = placeOf(from.ref, { area: from.area, selection, viewport, time })
-  return samePlace(from, place) ? nav : { ...nav, places: nav.places.with(nav.at, place) }
+  if (samePlace(from, place)) return nav
+  return { places: nav.places.with(nav.at, place), at: nav.at, left: nav.left?.at === nav.at ? { place, at: nav.at } : nav.left }
 }
 
 export const back = (nav: Nav): Nav => (nav.at === 0 ? nav : { ...nav, at: nav.at - 1 })
@@ -71,7 +75,10 @@ export function overview(nav: Nav): Nav {
   return { ...to, left: to.left ?? { place, at: nav.at } }
 }
 
-/** Goes back to the place left for the overview, exactly as it was: a new place, with the detour behind it. */
+/**
+ * Goes back to the place left for the overview, as it was last seen: a new place, with the detour
+ * behind it. On it already, this only ends the detour.
+ */
 export function resume(nav: Nav): Nav {
   if (nav.left === null) return nav
   const { place } = nav.left

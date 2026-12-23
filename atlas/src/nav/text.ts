@@ -1,11 +1,11 @@
 // A place as a link, and the whole state as a text for a restart. Both hold refs by their keys.
 // Reading never throws and never mends: it gives the whole thing or the reason it did not.
 
-import { keyOf, parseKey, sameRef } from '../ids.ts'
+import { encodeId, keyOf, parseKey } from '../ids.ts'
 import type { Ref } from '../ids.ts'
 import { go } from './history.ts'
 import type { Left, Nav } from './history.ts'
-import { placeOf } from './place.ts'
+import { placeOf, samePlace } from './place.ts'
 import type { Given, Place, Viewport } from './place.ts'
 
 export type Read<T> = { ok: true; value: T } | { ok: false; why: string }
@@ -35,7 +35,7 @@ export function linkOf(place: Place): string {
   const parts = [`view=${viewport.x},${viewport.y},${viewport.zoom}`, `v=${VERSION}`]
   if (time !== null) parts.splice(1, 0, `at=${time}`)
   if (selection !== null) parts.unshift(`sel=${keyOf(selection)}`)
-  if (area !== null) parts.unshift(`area=${encodeURIComponent(area)}`)
+  if (area !== null) parts.unshift(`area=${encodeId(area)}`)
   return `${keyOf(ref)}?${parts.join('&')}`
 }
 
@@ -128,8 +128,7 @@ function savedLeft(value: unknown, places: Place[]): Left {
   if (place.ref.kind === 'project') refuse(`${what} is the project, which is never left for the overview`)
   if (at === null) return { place, at }
   if (!isIndex(at, places.length)) return refuse(`${what} has a position outside the history`)
-  const there = places[at] as Place
-  if (!sameRef(there.ref, place.ref) || there.area !== place.area) refuse(`${what} is not what the history has at its position`)
+  if (!samePlace(places[at] as Place, place)) refuse(`${what} is not what the history has at its position`)
   return { place, at }
 }
 

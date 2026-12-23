@@ -1,5 +1,5 @@
 // A few hundred random steps beside a second model written another way: it keeps what is behind and
-// what is ahead as two stacks, and knows the place left by which entry it was, not by a number.
+// what is ahead as two stacks, and the place left is the entry itself, so it is as it was last seen.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -25,11 +25,11 @@ class Model {
   behind: Entry[] = []
   now: Entry = { is: { ref: lab, area: null, selection: null, viewport: { x: 0, y: 0, zoom: 1 }, time: null } }
   ahead: Entry[] = []
-  left: { was: Place; entry: Entry } | null = null
+  left: Entry | null = null
 
   enter(is: Place): void {
     if (JSON.stringify(is) === JSON.stringify(this.now.is)) return
-    if (this.left?.entry === this.now) this.left = null
+    if (this.left === this.now) this.left = null
     this.behind.push(this.now)
     this.now = { is }
     this.ahead = []
@@ -73,12 +73,12 @@ class Model {
     if (this.now.is.ref.kind === 'project') return
     const entry = this.now
     this.go(lab)
-    this.left ??= { was: entry.is, entry }
+    this.left ??= entry
   }
 
   resume(): void {
     if (this.left === null) return
-    this.enter(this.left.was)
+    this.enter(this.left.is)
     this.left = null
   }
 }
@@ -149,7 +149,7 @@ test(`a random walk agrees with a second model (seed ${SEED})`, (t) => {
     assert.deepEqual(nav.places, [...model.behind, model.now, ...model.ahead].map((e) => e.is), say)
     assert.equal(nav.at, model.behind.length, say)
     assert.deepEqual(here(nav), model.now.is, say)
-    assert.deepEqual(nav.left?.place ?? null, model.left?.was ?? null, say)
+    assert.deepEqual(nav.left?.place ?? null, model.left?.is ?? null, say)
     assert.deepEqual(load(save(nav)), { ok: true, value: nav }, say)
   }
   assert.deepEqual([...seen].sort(), ['resume', 'resume, dropped'], 'the walk came to the rare cases')

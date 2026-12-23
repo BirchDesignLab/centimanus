@@ -1,7 +1,7 @@
 // What a source can show now, held beside a place. It is only ever read: a place that is missing stays
 // where it is, and when the thing is listed again there is nothing to mend.
 
-import { isRevision, keyOf, parseKey } from '../ids.ts'
+import { isRevision, keyOf } from '../ids.ts'
 import type { Ref } from '../ids.ts'
 import { above, areaTo } from './place.ts'
 import type { Place } from './place.ts'
@@ -15,13 +15,14 @@ export type Listing = { at: number; complete: boolean; keys: string[]; heads: Re
 
 export type Standing = {
   ref: Ref
-  /** `unknown`: there is no listing, or an incomplete one without it. */
-  is: 'there' | 'missing' | 'unknown'
-  /** Of a missing ref, the deepest thing above it that is there. To offer, never to go to. */
-  nearest: Ref | null
   /** The head of its change now, and whether that is another revision than the ref's. Null when not known, or when it has no change. */
   head: { now: string; moved: boolean } | null
-}
+} & (
+  /** `unknown`: it is not listed, and there is no complete listing of its project to say it is gone. */
+  | { is: 'there' | 'unknown'; nearest: null }
+  /** `nearest`: the deepest thing above it that is there. To offer, never to go to. */
+  | { is: 'missing'; nearest: Ref }
+)
 
 function isListing(value: unknown): value is Listing {
   if (typeof value !== 'object' || value === null) return false
@@ -42,10 +43,12 @@ function standingOf(ref: Ref, area: string | null, listing: Listing | null): Sta
   const listed = (r: Ref): boolean => listing.keys.includes(keyOf(r))
   const head = headOf(ref, listing)
   if (listed(ref)) return { ref, is: 'there', nearest: null, head }
-  if (!listing.complete) return { ref, is: 'unknown', nearest: null, head }
-  let up = above(ref, area)
-  while (up !== undefined && !listed(up)) up = above(up, area)
-  return { ref, is: 'missing', nearest: up ?? null, head }
+  // A listing without the project is of something else, and says nothing about this.
+  const project: Ref = { kind: 'project', project: ref.project }
+  if (!listing.complete || !listed(project)) return { ref, is: 'unknown', nearest: null, head }
+  let nearest = above(ref, area) ?? project
+  while (!listed(nearest)) nearest = above(nearest, area) ?? project
+  return { ref, is: 'missing', nearest, head }
 }
 
 /** How the ref in focus and the selection stand in a listing, each on its own. */
@@ -58,21 +61,13 @@ export function standing(place: Place, listing: Listing | null): { focus: Standi
   }
 }
 
-const keysIn = (l: Listing): string[] => [...new Set(l.keys.filter((k) => typeof k === 'string' && parseKey(k) !== undefined))].sort()
-const headsIn = (l: Listing): string[] => Object.entries(l.heads).filter(([, now]) => typeof now === 'string').map(([key, now]) => `${key} ${now}`).sort()
-const textOf = (l: Listing): string => JSON.stringify([keysIn(l), headsIn(l)])
-
 /**
- * Which of two listings to hold: the later one. Of two from one moment the complete one, then the one
- * that shows more, then the one whose text sorts last: no better, but the same one whichever came
- * first. What is not a listing is let go.
+ * Which of two listings to hold: the later one. Of two from one moment a complete one wins over an
+ * incomplete one, and else the one held stays. What is not a listing is let go.
  */
 export function latest(held: Listing | null, came: unknown): Listing | null {
   if (!isListing(came)) return held
   if (!isListing(held)) return came
   if (came.at !== held.at) return came.at > held.at ? came : held
-  if (came.complete !== held.complete) return came.complete ? came : held
-  const more = keysIn(came).length - keysIn(held).length
-  if (more !== 0) return more > 0 ? came : held
-  return textOf(came) > textOf(held) ? came : held
+  return came.complete && !held.complete ? came : held
 }

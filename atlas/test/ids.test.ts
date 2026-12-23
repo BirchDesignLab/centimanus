@@ -29,14 +29,14 @@ test('one result name on two revisions is two results', () => {
 })
 
 test('an id may hold what an address uses', () => {
-  for (const id of ['a/b', 'a@b', 'a b', '100%', '?x=1#y', '\u00dcn\u00ef', '...']) {
+  for (const id of ["it's", '!*()~+&=', 'a/b', 'a@b', 'a b', '100%', '?x=1#y', '\u00dcn\u00ef', '...']) {
     const ref: Ref = { kind: 'result', project: id, change: id, revision: R1, run: id, result: id }
     assert.deepEqual(parseKey(keyOf(ref)), ref, id)
   }
 })
 
 test('what is not an id is not written', () => {
-  for (const id of ['', '.', '..', '\ud800']) {
+  for (const id of ['', '.', '..', '\ud800', undefined, null, 7, ['x']] as string[]) {
     assert.equal(isId(id), false)
     assert.throws(() => keyOf({ kind: 'project', project: id }), TypeError)
   }
@@ -51,6 +51,6 @@ test('a revision is the full id of a commit, never a branch or a short id', () =
 })
 
 test('a text keyOf would not write is not a key', () => {
-  const bad = ['', 'p', 'p/', '/p/lab', 'p/lab/', 'p/lab/a', 'p/lab/x/y', 'p/lab/a/s/r/x', 'p/lab/c/w@', 'p/lab/c/w@main', `p/lab/c/w@${R1}@${R1}`, 'p/lab/c/w/r/slow', `p/lab/c/w@${R1}/r`, `p/lab/c/w@${R1}/r/s/o`, `p/lab/c/w@${R1}/r/s/o/w2/more`, 'p/%', 'p/%6cab', 'p/a b', 'p/%2e']
+  const bad = ['', 'p', 'p/', '/p/lab', 'p/lab/', 'p/lab/a', 'p/lab/x/y', 'p/lab/a/s/r/x', 'p/lab/c/w@', 'p/lab/c/w@main', `p/lab/c/w@${R1}@${R1}`, 'p/lab/c/w/r/slow', `p/lab/c/w@${R1}/r`, `p/lab/c/w@${R1}/r/s/o`, `p/lab/c/w@${R1}/r/s/o/w2/more`, 'p/%', 'p/%6cab', 'p/a b', 'p/%2e', "p/it's"]
   for (const key of bad) assert.equal(parseKey(key), undefined, key)
 })

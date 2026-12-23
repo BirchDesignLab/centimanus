@@ -36,10 +36,9 @@ test('a result of the same name on another revision is never offered for the mis
   assert.deepEqual(gone.nearest, area('storage'))
 })
 
-test('the nearest is the deepest that is there, up to nothing at all', () => {
+test('the nearest is the deepest that is there, up to the project', () => {
   assert.deepEqual(standing(old, listing([lab, change('writers', R1)])).focus.nearest, change('writers', R1))
   assert.deepEqual(standing(old, listing([lab])).focus.nearest, lab)
-  assert.equal(standing(old, listing([])).focus.nearest, null)
   assert.deepEqual(standing(placeOf(old.ref), listing([lab, area('storage')])).focus.nearest, lab)
 })
 
@@ -97,19 +96,28 @@ test('an older listing that comes late is let go', () => {
   assert.equal(latest(null, older), older)
   const cut = listing([], { at: 3, complete: false })
   assert.equal(latest(newer, cut), cut, 'newer and cut is still what is known now')
+  assert.equal(latest(cut, newer), cut)
 })
 
-test('of two from one moment the same one is kept, whichever came first', () => {
+test('of two from one moment the complete one is held, else the one that was', () => {
   const cut = listing(all, { complete: false })
   const whole = listing([lab])
-  const more = listing([lab, change('writers')])
-  const moved = listing([lab, change('writers')], { heads: { [HEAD]: R2 } })
-  const pairs = [[cut, whole], [whole, more], [more, moved]] as const
-  for (const [a, b] of pairs) assert.equal(latest(a, b), latest(b, a))
   assert.equal(latest(cut, whole), whole)
-  assert.equal(latest(whole, more), more)
-  const noisy = listing([], { keys: [keyOf(lab), keyOf(lab), keyOf(lab), 'x', 'y', 'z'] })
-  assert.equal(latest(noisy, more), more, 'repeats and junk are not more')
+  assert.equal(latest(whole, cut), whole)
+  for (const complete of [true, false]) {
+    const [one, other] = [listing([lab], { complete }), listing(all, { complete })] as const
+    assert.equal(latest(one, other), one)
+    assert.equal(latest(other, one), other)
+  }
+})
+
+test('a listing speaks only for the projects it lists', () => {
+  const place = placeOf({ ...old.ref, project: 'other' }, { selection: old.ref })
+  const both = standing(place, listing(without(old.ref)))
+  assert.deepEqual([both.focus.is, both.focus.nearest, both.selection?.is], ['unknown', null, 'missing'])
+  assert.equal(standing(placeOf({ kind: 'project', project: 'other' }), listing(all)).focus.is, 'unknown')
+  assert.equal(standing(old, listing([])).focus.is, 'unknown')
+  assert.equal(standing(old, listing([old.ref])).focus.is, 'there', 'what is listed is there')
 })
 
 test('what is not a listing is not heard', () => {

@@ -85,6 +85,16 @@ test('looking edits the place and adds no history; coming back gives it back exa
   assert.equal(look(nav, { time: 1700 }), nav)
 })
 
+test('a look that changes one thing only is still a look', () => {
+  const nav = deep()
+  const { viewport } = here(nav)
+  for (const to of [{ selection: change('writers', R1) }, { time: 1701 }, { viewport: { ...viewport, x: 1 } }, { viewport: { ...viewport, y: 1 } }, { viewport: { ...viewport, zoom: 1 } }]) {
+    const next = look(nav, to)
+    assert.deepEqual(here(next), { ...here(nav), ...to })
+    assert.equal(next.places.length, nav.places.length)
+  }
+})
+
 test('at either end, back and forward change nothing', () => {
   const nav = walk(area('storage'))
   assert.equal(forward(nav), nav)
@@ -144,8 +154,21 @@ test('stepping back onto the place left and going on from it ends the detour', (
   const on = freeze(go(glanced, change('readers', R2)))
   assert.equal(on.left, null)
   assert.deepEqual(must(overview(on).left).place.ref, change('readers', R2))
-  const moved = freeze(look(glanced, { time: 9 }))
-  assert.equal(must(overview(moved).left).place.time, 9)
+})
+
+test('the place left is as it was last seen, so an edit made back on it is kept', () => {
+  const edited = freeze(look(back(overview(deep())), { time: 9 }))
+  const seen = here(edited)
+  assert.deepEqual(resume(edited), { ...edited, left: null }, 'on it, the return only ends the detour')
+  const read = load(save(edited))
+  assert.ok(read.ok)
+  for (const nav of [edited, freeze(read.value)]) {
+    assert.deepEqual(here(resume(forward(nav))), seen)
+    assert.deepEqual(here(resume(go(forward(nav), change('waiting', R2)))), seen)
+    assert.deepEqual(here(resume(go(back(nav), change('waiting', R2)))), seen, 'and once it was dropped')
+  }
+  const elsewhere = look(overview(deep()), { time: 9 })
+  assert.deepEqual(here(resume(elsewhere)), here(deep()), 'an edit anywhere else is not one of it')
 })
 
 test('settling gives up the return and moves nothing', () => {

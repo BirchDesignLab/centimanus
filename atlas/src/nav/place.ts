@@ -22,13 +22,8 @@ export type Given = Partial<Omit<Place, 'ref'>>
 
 const inChange = (ref: Ref): ref is ChangeRef | RunRef | ResultRef => ref.kind === 'change' || ref.kind === 'run' || ref.kind === 'result'
 
-// A copy with the ref's own fields and no others. The compare is for a caller that is not held to
-// the types: keyOf writes a field that is not there as the text "undefined".
-function own(ref: Ref, what: string): Ref {
-  const mine = parseKey(keyOf(ref))
-  if (mine === undefined || Object.entries(mine).some(([k, v]) => (ref as Record<string, unknown>)[k] !== v)) throw new TypeError(`the ${what} is not a ref`)
-  return mine
-}
+// A copy with the ref's own fields and no others. keyOf throws on what is not a ref.
+const own = (ref: Ref): Ref => parseKey(keyOf(ref)) as Ref
 
 // JSON writes -0 as 0, so a place holds 0.
 function finite(n: number, what: string): number {
@@ -39,9 +34,9 @@ function finite(n: number, what: string): number {
 /** The place, checked and copied. Throws a TypeError that says which part is not one. */
 export function placeOf(ref: Ref, given: Given = {}): Place {
   const { area = null, selection = null, viewport = { x: 0, y: 0, zoom: 1 }, time = null } = given
-  const mine = own(ref, 'ref')
+  const mine = own(ref)
   if (area !== null) {
-    if (typeof area !== 'string' || !isId(area)) throw new TypeError('the area is not an id')
+    if (!isId(area)) throw new TypeError('the area is not an id')
     if (!inChange(mine)) throw new TypeError(`an area is come through to a change, a run or a result, never to ${mine.kind === 'area' ? 'an area' : 'a project'}`)
   }
   const zoom = finite(viewport.zoom, 'the zoom of the view')
@@ -49,7 +44,7 @@ export function placeOf(ref: Ref, given: Given = {}): Place {
   return {
     ref: mine,
     area,
-    selection: selection === null ? null : own(selection, 'selection'),
+    selection: selection === null ? null : own(selection),
     viewport: { x: finite(viewport.x, 'the x of the view'), y: finite(viewport.y, 'the y of the view'), zoom },
     time: time === null ? null : finite(time, 'the time'),
   }

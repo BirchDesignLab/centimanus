@@ -81,6 +81,18 @@ test('a link cut anywhere is refused, never read as a shorter name', () => {
   }
 })
 
+test('a link comes through an address as it was written', () => {
+  for (const id of ["it's", '!*()~', 'a+b&c=d', '#?', 'a b', '\u00dcn\u00ef', odd]) {
+    const place = placeOf(result(id, R1, id, id), { area: id, selection: change(id) })
+    const link = linkOf(place)
+    const read = { ok: true, value: place }
+    assert.deepEqual(readLink(new URL(`http://x.test/?${link}`).search.slice(1)), read, id)
+    assert.deepEqual(readLink(new URL(`http://x.test/#${link}`).hash.slice(1)), read, id)
+    const { pathname, search } = new URL(`http://x.test/${link}`)
+    assert.deepEqual(readLink(pathname.slice(1) + search), read, id)
+  }
+})
+
 const detour = (): Nav => {
   let nav = start(lab)
   for (const p of places.slice(1)) nav = go(nav, p.ref, p)
@@ -105,6 +117,13 @@ test('a saved text cut anywhere is refused', () => {
 // One thing wrong at a time, in a text that is otherwise good.
 type Raw = { version: unknown; at: unknown; places: Record<string, any>[]; left: any } & Record<string, unknown>
 const last = 5
+
+test('a place left that is another ref of the same area is refused', () => {
+  const nav = overview(go(go(start(lab), area('storage')), change('writers', R1)))
+  const read = load(save(nav).replace(/("left":.*writers)/, '$1-2'))
+  assert.ok(!read.ok)
+  assert.match(read.why, /place left is not what/)
+})
 
 test('a damaged, edited or newer state is refused with a reason', () => {
   const bad: [string, RegExp, (raw: Raw) => void][] = [
@@ -141,6 +160,7 @@ test('a damaged, edited or newer state is refused with a reason', () => {
     ['left as text', /place left/, (r) => (r.left = 'yes')],
     ['left points past the end', /place left/, (r) => (r.left.at = 99)],
     ['left points at something else', /place left/, (r) => (r.left.at = 0)],
+    ['left looked at in another way', /place left/, (r) => (r.left.place.time = 4)],
     ['left through another area', /place left/, (r) => (r.left.place.area = 'speed')],
     ['left was the project', /place left/, (r) => (r.left = { place: r.places[0], at: 0 })],
   ]

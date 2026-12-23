@@ -8,6 +8,8 @@ One piece of work, followed from the whole project down to a single result and b
 
 `src/ids.ts` is what every part calls a thing by: a project, an area, a change, a change at a revision, a run, a result. A revision is the full id of a commit, never a branch. An area is not part of a change's name, so a change keeps its name when it is shown under another area.
 
+In a key an id is written by `encodeId`: as `encodeURIComponent` does, and the apostrophe as `%27`, as a browser writes it in a query.
+
 ## Navigation
 
 `src/nav/` is where a person is looking, with no view: a page or a command holds the state, calls a move, and draws what it gets. It is pure and plain JSON, and it has no clock and no storage. Import it from `src/nav/index.ts`.
@@ -56,9 +58,9 @@ Moves:
 
 Overview and return:
 
-- `overview` goes to the project and remembers the place left (`nav.left`), exactly. From the project it does nothing.
+- `overview` goes to the project and remembers the place left (`nav.left`), exactly as it was last seen: what is changed on it after stepping back onto it is kept. From the project it does nothing.
 - A second `overview` in the detour keeps the first place left. The place it leaves is in the history like any other.
-- `resume` is the return. It adds the place left as a new place, so `back` leads into the detour, and then forgets it. It works after the history dropped that place.
+- `resume` is the return. It adds the place left as a new place, so `back` leads into the detour, and then forgets it. It works after the history dropped that place. On that very place it only ends the detour.
 - Stepping `back` onto the place left and going on from there ends the detour: its person is back already. `settle` ends it by hand, for somebody who stays; until one of these, the first place left goes on waiting, so a screen should show it.
 
 Links and restarts:
@@ -68,7 +70,7 @@ Links and restarts:
 
 What is still there:
 
-- `standing` reads a place against a `Listing`, for the ref in focus and for the selection: `there`, `missing` or `unknown`, and apart from that the change's `head` now and whether it `moved` from the revision looked at. Only a complete listing says `missing`.
-- `nearest` is the deepest thing above a missing one that is listed, by the same steps as `parent`, so never on another revision. It is null when not even the project is listed.
-- `latest` picks which listing to hold: the later `at`. Of two with one `at`, the complete one, then the one that shows more, then one picked by its text, so the order they came in makes no difference.
+- `standing` reads a place against a `Listing`, for the ref in focus and for the selection: `there`, `missing` or `unknown`, and apart from that the change's `head` now and whether it `moved` from the revision looked at. Only a complete listing says `missing`, and only of something in a project it lists.
+- `nearest` is the deepest thing above a missing one that is listed, by the same steps as `parent`, so never on another revision.
+- `latest` picks which listing to hold: the later `at`. Of two with one `at`, a complete one wins over an incomplete one, and otherwise the one held stays: two different listings of one moment are not told apart.
 - A text among `keys` that is not a key is passed over: a key is written one way, so it cannot be the thing looked for. A head that is not a full commit id is not known. What is not shaped as a listing at all is not heard.
