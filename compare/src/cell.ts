@@ -23,7 +23,8 @@ import type { Env } from './where.ts'
 export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available' | 'does not install' | 'no artifact' | 'indeterminate'
 
 // `note` is why there is no verdict. `beside` is what else the developer should know of the attempt.
-// `packages` is null when the cell was given none, `build` and `check` when they were not started.
+// `packages` is null when the cell was given none and says `refused` when their copy could not be made.
+// `build` and `check` are null when they were not started.
 export type Ran = {
   outcome: Outcome
   note: string | null
@@ -31,7 +32,7 @@ export type Ran = {
   said: (Record<string, unknown> & { verdict: 'pass' | 'fail' }) | null
   stdout: string
   stderr: string
-  packages: { copyMs: number; after: After } | null
+  packages: { copyMs: number; after: After } | { refused: string } | null
   build: Step | null
   artifacts: Artifact[]
   check: Attempt['check']
@@ -132,7 +133,10 @@ export function copyPackages(layer: Layer, folder: string): void {
     fs.mkdirSync(path.dirname(to), { recursive: true })
     copyFolder(layer.tree, path.join(layer.tree, name), to, (at, made) => {
       const target = targetIn(layer.tree, at)
-      if (target === null) throw new Unsupported(`unsupported link ${fromTop(layer.tree, at)}: it points outside`)
+      if (target === null) {
+        const what = `unsupported link ${fromTop(layer.tree, at)}`
+        throw new Unsupported(`${what}: it points outside`, what)
+      }
       links.push({ made, to: target })
     })
   }
@@ -174,7 +178,7 @@ async function inFolder(store: Store, folder: string, recipe: Recipe, given: Env
   try {
     copyPackages(layer, folder)
   } catch (e) {
-    if (e instanceof Unsupported) return unrun('does not install', e.message)
+    if (e instanceof Unsupported) return { ...unrun('does not install', e.message), packages: { refused: e.refused } }
     throw e
   }
   const copyMs = Math.round(performance.now() - started)

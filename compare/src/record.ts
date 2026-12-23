@@ -67,7 +67,9 @@ export type Attempt = {
   // null: the attempt did not come to the point before the check.
   pinnedSeen: PinnedSeen | null
   toolchain: { node: string; platform: string; arch: string; npm: string | null }
-  layer: { key: string; install: string; packages: { path: string; sha256: string }[]; copyMs: number; after: After } | null
+  // null: the recipe names no install. `packages`: null when the install failed. `copyMs` and `after`:
+  // null when the cell was not given them. `refused`: there only when the copy into the cell was not made.
+  layer: { key: string; install: string; packages: { path: string; sha256: string }[] | null; copyMs: number | null; after: After | null; refused?: string } | null
   build: Step | null
   artifacts: Artifact[]
   check: (Step & { verdict: 'pass' | 'fail' | null }) | null

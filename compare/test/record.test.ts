@@ -146,10 +146,11 @@ test('9: what did not run is null: no install, a cell that does not install, one
     const { layer, build, artifacts, check, outcome, trace, toolchain, pinnedSeen } = attemptsOf(p)[n * 4] as Attempt
     return [layer, build && build.exit, artifacts, check && [check.exit, check.verdict], outcome, trace === null, toolchain.npm, pinnedSeen]
   }
+  const failed = installsOf(p)[0]
   assert.deepEqual([of(0), of(1), of(2)], [
     [null, null, [], [0, 'pass'], 'pass', false, null, { beforeCheck: 'same', afterCheck: 'same', first: null }],
     [null, 4, [], null, 'does not build', true, null, null],
-    [null, null, [], null, 'does not install', true, null, null],
+    [{ key: failed?.layer, install: failed?.id, packages: null, copyMs: null, after: null }, null, [], null, 'does not install', true, null, null],
   ])
   assert.equal(installsOf(p)[0]?.packages, null)
 })

@@ -55,6 +55,10 @@ for (const [what, told, over, why] of failing) {
     assert.deepEqual(layersIn(p), [])
     const [line, ...more] = installsOf(p)
     assert.deepEqual([more.length, line?.packages, line?.timedOut], [0, null, told.how === 'hang'])
+    // Each cell's line names the one install that failed, and so does run.json.
+    const named = { key: line?.layer, install: line?.id, packages: null, copyMs: null, after: null }
+    const kept = JSON.parse(fs.readFileSync(path.join(r.dir, 'run.json'), 'utf8')) as typeof r
+    for (const run of [r, kept]) assert.deepEqual(run.cells.flatMap((c) => c.attempts.map((a) => a.layer)), Array(4).fill(named))
     // What it said outlasts the folder it ran in, and the row says where it is.
     const err = path.join(storeDir(p.data), line?.err ?? '')
     assert.equal(fs.readFileSync(err, 'utf8'), told.how === 'fail' ? 'no such version\n' : '')

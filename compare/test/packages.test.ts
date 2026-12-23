@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { copyPackages } from '../src/cell.ts'
 import { contentsOf } from '../src/digest.ts'
 import { linkInside, removeFolder, takeLinksOff } from '../src/folder.ts'
@@ -12,7 +12,7 @@ import type { Remover } from '../src/folder.ts'
 import { openStore, withFolder } from '../src/git.ts'
 import type { Layer } from '../src/layer.ts'
 import { git, PASS, picture, recipe, storeDir, tmp, write } from './helpers.ts'
-import { BUILT, CHECK, compared, FILES, INSTALL, layerDir, layersIn, MANIFESTS, outcomes, project } from './packages.ts'
+import { BUILT, CHECK, compared, FILES, INSTALL, installsOf, layerDir, layersIn, MANIFESTS, outcomes, project } from './packages.ts'
 
 const trees = (p: { data: string }): Record<string, string>[] => layersIn(p).map((key) => picture(path.join(layerDir(p, key), 'tree')))
 
@@ -168,8 +168,8 @@ for (const [what, code, why] of spoils) {
       assert.match(r.cells[3]?.note ?? '', /otherwise fail/)
       assert.equal(r.cells[0]?.summary, null)
       const [line] = r.cells[0]?.attempts ?? []
-      assert.ok((line?.layer?.after.changed ?? 0) + (line?.layer?.after.gone ?? 0) > 0)
-      assert.match(`${line?.layer?.after.first} `, new RegExp(`^${why.source.split(' ')[0]} `))
+      assert.ok((line?.layer?.after?.changed ?? 0) + (line?.layer?.after?.gone ?? 0) > 0)
+      assert.match(`${line?.layer?.after?.first} `, new RegExp(`^${why.source.split(' ')[0]} `))
       // What the check said stays on record.
       assert.deepEqual([line?.outcome, line?.check?.verdict], ['indeterminate', 'pass'])
     }
@@ -197,6 +197,30 @@ fs.writeFileSync('dist/bundle.mjs', fs.readFileSync('dist/bundle.mjs', 'utf8').r
   const r = await compared(p, { ...BUILT, manifests: [...MANIFESTS, 'packages/work/package.json'], build: ['node', 'tools/works.mjs'] }, { b: [p.id('packages/work/index.js')] })
   assert.deepEqual(r.cells.map((c) => [c.outcome, c.summary ?? c.note]), [['pass', 'the bundle says 2'], ['pass', 'the bundle says 7'], ['pass', 'the bundle says 7'], ['fail', 'the bundle says 12']])
   assert.equal(layersIn(p).length, 1)
+})
+
+test('a copy that cannot be made is "does not install", told from a failed install: the line has the digests and says what was refused', async () => {
+  const p = project({ 'install.json': JSON.stringify({ how: 'copy', links: { 'node_modules/work': 'packages/work' } }), 'packages/work/index.js': 'x\n' })
+  // As on a system that does not let this account make a link: only in a cell, so the layer is made.
+  const real = fs.symlinkSync
+  mock.method(fs, 'symlinkSync', (target: fs.PathLike, at: fs.PathLike, type?: fs.symlink.Type) => {
+    if (String(at).includes(`${path.sep}cells${path.sep}`)) throw Object.assign(new Error('EPERM: operation not permitted, symlink'), { code: 'EPERM' })
+    real(target, at, type)
+  })
+  try {
+    const r = await compared(p, INSTALL, {}, PASS)
+    assert.deepEqual(outcomes(r), Array(4).fill('does not install'))
+    assert.match(r.cells[0]?.note ?? '', /unsupported link node_modules\/work: this system does not let you make it/)
+    const [install] = installsOf(p)
+    const packages = install?.packages?.map(({ path, sha256 }) => ({ path, sha256 }))
+    assert.equal(packages?.length, 1)
+    const line = { key: install?.layer, install: install?.id, packages, copyMs: null, after: null, refused: 'unsupported link node_modules/work' }
+    const kept = JSON.parse(fs.readFileSync(path.join(r.dir, 'run.json'), 'utf8')) as typeof r
+    for (const run of [r, kept]) assert.deepEqual(run.cells.flatMap((c) => c.attempts.map((a) => [a.layer, a.build, a.check])), Array(4).fill([line, null, null]))
+    assert.equal(layersIn(p).length, 1, 'the layer is good, and stays')
+  } finally {
+    mock.restoreAll()
+  }
 })
 
 test('a copy of the packages has the rows of the layer, its links inside it, and shares no file with it', () => {

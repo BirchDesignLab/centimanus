@@ -28,7 +28,8 @@ const KEPT_OUTPUT = 64 * 1024
 /** `rows`: what is in each of `packages`, in their order. `install`: the id of the install that made them. */
 export type Layer = { key: string; install: string; tree: string; packages: Package[]; rows: Row[][] }
 /** `said`: what the developer should know of it. */
-export type Prepared = { layer: Layer; said: string | null } | { failed: string }
+// `key` and `install` of a failure: the layer that was not had, and the install that was to make it.
+export type Prepared = { layer: Layer; said: string | null } | { failed: string; key: string; install: string }
 
 type Kept = { format: number; key: string; install: string; packages: Package[] }
 
@@ -82,8 +83,8 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
     }
   }
 
-  // Runs the install, and gives why it failed; null: the layer is there.
-  const install = async (key: string, inputs: unknown[], folder: string, files: [string, Buffer][]): Promise<string | null> => {
+  // Runs the install, and gives its id and why it failed; `why` null: the layer is there.
+  const install = async (key: string, inputs: unknown[], folder: string, files: [string, Buffer][]): Promise<{ id: string; why: string | null }> => {
     const id = `${ask.run}/install-${++installs}`
     const tree = path.join(folder, 'tree')
     fs.mkdirSync(tree, { recursive: true })
@@ -123,7 +124,7 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
     log({ kind: 'install', id, run: ask.run, layer: key, start, end, ms: ran.ms, argv, exit: ran.code, timedOut: ran.timedOut, keyInputs: inputs, packages: made, out: inStore(store, out), err: inStore(store, err) })
     // Last: a layer with this file is whole, and nothing writes under its tree from here on.
     if (made) writeJson(path.join(folder, 'layer.json'), { format: FORMAT, key, install: id, packages: made } satisfies Kept)
-    return why
+    return { id, why }
   }
 
   const prepare = async (key: string, inputs: unknown[], files: () => [string, Buffer][]): Promise<Prepared> => {
@@ -135,12 +136,12 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
       said = `its packages were installed again: ${had.why}`
       removeFolder(folder)
     }
-    const failed = await install(key, inputs, folder, files())
-    if (failed !== null) return { failed }
+    const { id, why } = await install(key, inputs, folder, files())
+    if (why !== null) return { failed: why, key, install: id }
     const layer = held(key, folder)
     if (!('why' in layer)) return { layer, said }
     removeFolder(folder)
-    return { failed: `the install ended, and then ${layer.why}: something it started may still be writing` }
+    return { failed: `the install ended, and then ${layer.why}: something it started may still be writing`, key, install: id }
   }
 
   return async (tree) => {

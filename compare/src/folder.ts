@@ -7,7 +7,14 @@ import path from 'node:path'
 import { inside } from './where.ts'
 
 /** Something in a folder that compare gives no digest of and copies nowhere, with its path from the top. */
-export class Unsupported extends Error {}
+export class Unsupported extends Error {
+  /** The same without the reason: what a line says was refused. */
+  readonly refused: string
+  constructor(message: string, refused: string = message) {
+    super(message)
+    this.refused = refused
+  }
+}
 
 const slashes = (file: string): string => file.split(path.sep).join('/')
 
@@ -72,7 +79,10 @@ export function linkInside(folder: string, made: string, target: string, toFolde
     else fs.symlinkSync(path.relative(path.dirname(made), target) || '.', made)
   } catch (e) {
     // Windows lets not everyone make a link to a file.
-    if ((e as NodeJS.ErrnoException).code === 'EPERM') throw new Unsupported(`unsupported link ${fromTop(folder, made)}: this system does not let you make it`)
+    if ((e as NodeJS.ErrnoException).code === 'EPERM') {
+      const what = `unsupported link ${fromTop(folder, made)}`
+      throw new Unsupported(`${what}: this system does not let you make it`, what)
+    }
     throw e
   }
 }

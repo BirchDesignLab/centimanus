@@ -29,6 +29,16 @@ const digest = (a: Artifact | undefined): string => (a?.sha256 ? shortSha(a.sha2
 
 type Done = { ran: Ran; line: Attempt; trace: string | null }
 
+// The layer of a line: the one the cell was given, or was to be given. null: the recipe names no install.
+function layerOf(prepared: Prepared | null, given: Ran['packages']): Attempt['layer'] {
+  if (!prepared) return null
+  if ('failed' in prepared) return { key: prepared.key, install: prepared.install, packages: null, copyMs: null, after: null }
+  const { key, install, packages } = prepared.layer
+  const had = { key, install, packages: packages.map(({ path, sha256 }) => ({ path, sha256 })) }
+  if (given && 'refused' in given) return { ...had, copyMs: null, after: null, refused: given.refused }
+  return { ...had, copyMs: given?.copyMs ?? null, after: given?.after ?? null }
+}
+
 async function attempt(job: Job, name: string, n: number, tree: string, prepared: Prepared | null): Promise<Done> {
   const { store, recipe, run } = job
   // The table's A and B are `a` and `b` in a line.
@@ -63,7 +73,7 @@ async function attempt(job: Job, name: string, n: number, tree: string, prepared
     pinned: job.pinned,
     pinnedSeen: ran.pinnedSeen,
     toolchain: { node: process.version, platform: process.platform, arch: process.arch, npm: [recipe.install, recipe.build, recipe.check].some((argv) => argv?.[0] === 'npm') ? npmOf().version : null },
-    layer: layer && ran.packages && { key: layer.key, install: layer.install, packages: layer.packages.map(({ path, sha256 }) => ({ path, sha256 })), ...ran.packages },
+    layer: layerOf(prepared, ran.packages),
     build: ran.build,
     artifacts: ran.artifacts,
     check: ran.check,
