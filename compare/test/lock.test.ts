@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { now, pin, run, show } from '../src/compare.ts'
-import { PASS, recipe, storeDir, world, write } from './helpers.ts'
+import { PASS, recipe, storeDir, tmp, world, write } from './helpers.ts'
 
 const MAIN = path.join(import.meta.dirname, '..', 'src', 'main.ts')
 const cli = (data: string, ...args: string[]) =>
@@ -74,6 +74,21 @@ test('a lock whose process is gone is taken over, and that is said', () => {
   assert.match(next.stderr, new RegExp(`took over the lock of \`pin\`, process ${killed.pid}, started \\S+: that process is gone`))
   assert.deepEqual(locks(w.data), [])
   assert.equal(cli(w.data, 'now', '--root', w.root).stderr, '')
+})
+
+test('a folder a killed thread of this process left beside the lock does not stop a take', () => {
+  const dir = tmp('compare-lock')
+  // In a process of its own, so the take is the first one there, as in a new thread.
+  const script = [
+    "const fs = await import('node:fs')",
+    `const { takeLock } = await import(${JSON.stringify(new URL('../src/lock.ts', import.meta.url).href)})`,
+    `fs.mkdirSync(${JSON.stringify(path.join(dir, 'lock'))} + '-' + process.pid + '-1')`,
+    `takeLock(${JSON.stringify(dir)}, 'watch', () => {})()`,
+  ].join('\n')
+  const taken = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], { encoding: 'utf8', windowsHide: true })
+  assert.equal(taken.status, 0, taken.stderr)
+  // The left folder stays, and nothing else does.
+  assert.equal(fs.readdirSync(dir).length, 1)
 })
 
 test('a lock that does not say who holds it is refused by name, not taken', () => {

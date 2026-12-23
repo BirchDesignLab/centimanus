@@ -3,6 +3,7 @@
 // renamed into place, so it never stands there without saying whose it is. No lock is ever put in
 // the worktree: the sessions working there do not see it.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Refused } from './git.ts'
@@ -14,7 +15,6 @@ const WAIT_MS = 25
 
 // Locks this very process holds: a lock with its pid that is not one of these is an older process's.
 const mine = new Set<string>()
-let made = 0
 
 const pause = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAIT_MS)
 const named = (h: Holder): string => `\`${h.command}\`, process ${h.pid}, started ${h.at}`
@@ -54,7 +54,8 @@ const remove = (folder: string): void => fs.rmSync(folder, { recursive: true, fo
 /** Takes the lock of the store folder `dir`, or refuses and names who has it. Gives back its release. */
 export function takeLock(dir: string, command: string, say: (line: string) => void): () => void {
   const lock = path.join(dir, 'lock')
-  const aside = `${lock}-${process.pid}-${++made}`
+  // A name no other take has had. Threads share a process id, and one that was killed leaves its folder.
+  const aside = `${lock}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`
   fs.mkdirSync(aside)
   try {
     fs.writeFileSync(path.join(aside, 'holder.json'), JSON.stringify({ command, pid: process.pid, at: new Date().toISOString() } satisfies Holder))
