@@ -64,9 +64,11 @@ export function worktreeKey(realRoot: string): string {
   return crypto.createHash('sha256').update(name).digest('hex').slice(0, 16)
 }
 
-/** Written aside and renamed, so a reader never sees half of it. */
-export function writeJson(file: string, value: unknown): void {
+/** Written aside, down to the disk, and renamed, so no reader and no crash leaves half of it. Gives the text. */
+export function writeJson(file: string, value: unknown): string {
   const aside = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(aside, `${JSON.stringify(value, null, 2)}\n`)
+  const text = `${JSON.stringify(value, null, 2)}\n`
+  fs.writeFileSync(aside, text, { flush: true })
   fs.renameSync(aside, file)
+  return text
 }

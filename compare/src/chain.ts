@@ -1,22 +1,17 @@
 // The captures between a start and a finish, and the units between each two that differ.
 //
 // Every capture is a commit whose parent is the capture before it. Two in a row that hold the same
-// are one point: there is no edge between them. What git says of an edge is written down the first
-// time it is asked, under `edges/` beside the store, and read from there ever after. Git may line two
-// files up in another way one day, and the units of a chain, their names and what they require would
-// then be others than the developer was shown.
+// are one point: there is no edge between them. What git says of an edge is asked once (edges.ts).
 
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import path from 'node:path'
 import { rawOf } from './capture.ts'
+import { recordsOf } from './edges.ts'
 import { gitLine, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import { lineage } from './lineage.ts'
 import type { ChainUnit, Lineage } from './lineage.ts'
-import { listTree, treeOf, units, withContents } from './units.ts'
+import { listTree, treeOf, withContents } from './units.ts'
 import type { Content, Listing, Unit } from './units.ts'
-import { writeJson } from './where.ts'
 
 /** A capture of a chain. The first, 0, is the start. `edge` is the one that ends here, from 1; null: it holds what the capture before it held. */
 export type Captured = { number: number; commit: string; tree: string; at: string; edge: number | null }
@@ -36,38 +31,9 @@ export function captures(store: Store, start: string, finish: string): Captured[
   return out
 }
 
-// How what is written down is laid out. Another number is another layout, and is refused.
-const LAYOUT = 1
-type Kept = { layout: number; from: string; to: string; units: Unit[] }
-
-/** The units between two trees as git first told them. `derive` is for a test: a git that answers otherwise. */
-export function edgeUnits(store: Store, from: string, to: string, derive: typeof units = units): Unit[] {
-  const file = path.join(store.dir, 'edges', `${from}-${to}.json`)
-  let text: string
-  try {
-    text = fs.readFileSync(file, 'utf8')
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    const found = derive(store, from, to)
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    writeJson(file, { layout: LAYOUT, from, to, units: found } satisfies Kept)
-    return found
-  }
-  let kept: Partial<Kept> | null = null
-  try {
-    kept = JSON.parse(text) as Partial<Kept> | null
-  } catch {
-    // said below
-  }
-  // Never derived again in its place: that could give other units under names already in use.
-  if (kept?.layout !== LAYOUT || kept.from !== from || kept.to !== to || !Array.isArray(kept.units)) throw new Refused(`${file} is not the record of ranges it should be. Put it back, or pin again`)
-  return kept.units
-}
-
-/** The units on each edge. */
-export function edgesOf(store: Store, list: Captured[]): Unit[][] {
-  return list.filter((c) => c.edge !== null).map((c) => edgeUnits(store, list[c.number - 1]?.tree as string, c.tree))
-}
+/** The units on each edge, as they were first told. */
+export const edgesOf = (store: Store, list: Captured[]): Unit[][] =>
+  recordsOf(store, list.filter((c) => c.edge !== null).map((c) => [list[c.number - 1]?.tree as string, c.tree]))
 
 /** A unit with the number of the capture it came with. */
 export type Listed = ChainUnit & { capture: number }

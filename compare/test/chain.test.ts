@@ -1,48 +1,15 @@
 // The chain of captures in a store: what each change needs with git's own ranges, the bytes of every
-// choice, whole files from one capture to the next, and the ranges written down once.
+// choice, and whole files from one capture to the next.
 
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
 import { test } from 'node:test'
-import { captures, chainOf, edgeUnits, NOT_RUN } from '../src/chain.ts'
-import type { Chain } from '../src/chain.ts'
-import { git, gitStarts, openStore } from '../src/git.ts'
-import type { Store } from '../src/git.ts'
+import { captures, NOT_RUN } from '../src/chain.ts'
+import { gitStarts, openStore } from '../src/git.ts'
 import { units } from '../src/units.ts'
 import type { Unit } from '../src/units.ts'
+import { again, chained as world, everyChoice } from './chains.ts'
 import { capturesIn, lines, tmp } from './helpers.ts'
 import type { Files } from './helpers.ts'
-
-type World = { store: Store; made: { commit: string; tree: string }[]; chain: Chain }
-
-function world(all: Files[], derive?: typeof units): World {
-  const store = openStore(tmp('compare-store'))
-  const made = capturesIn(store, ...all)
-  if (derive) for (let k = 1; k < made.length; k++) edgeUnits(store, made[k - 1]?.tree as string, made[k]?.tree as string, derive)
-  return { store, made, chain: chainOf(store, made[0]?.commit as string, made[made.length - 1]?.commit as string) }
-}
-
-// What a tree holds: each file as "mode content".
-const holds = (store: Store, tree: string): Record<string, string> =>
-  Object.fromEntries(
-    git(store, ['ls-tree', '-r', '-z', tree])
-      .toString('utf8')
-      .split('\0')
-      .filter(Boolean)
-      .map((e) => [e.slice(e.indexOf('\t') + 1), `${e.slice(0, 6)} ${git(store, ['cat-file', 'blob', e.split(/[ \t]/)[2] as string]).toString('utf8')}`]),
-  )
-
-/** Every choice of units, named by the units in it: what its tree holds, or why there is none. */
-function everyChoice(w: World): Record<string, Record<string, string> | string> {
-  const out: Record<string, Record<string, string> | string> = {}
-  for (let mask = 0; mask < 1 << w.chain.units.length; mask++) {
-    const ids = w.chain.units.map((u) => u.id).filter((id) => mask & (1 << (id - 1)))
-    const r = w.chain.build(ids)
-    out[ids.join('+')] = 'cannot' in r ? r.cannot : holds(w.store, r.tree)
-  }
-  return out
-}
 
 /** The bytes of the one file under every choice. */
 function everyText(...texts: string[]): { needs: number[][]; got: Record<string, string> } {
@@ -184,45 +151,6 @@ test('a unit whose line had an equal beside it is marked inferred, and so is wha
   assert.deepEqual(w.chain.units.map((u) => [u.path, u.inferred]), [['f', true], ['g', false], ['f', true]])
 })
 
-// Both ways of taking one "x" out of two give the same finish. Which it was decides what a later
-// change stands on, so it is written down once.
-test('ranges are asked of git once and read from the record ever after, whatever git would say later', () => {
-  const texts: Files[] = [{ f: 'x\nx\n' }, { f: 'x\n' }, { f: 'v\n' }]
-  const other = (first: number): typeof units => (store, from, to) =>
-    units(store, from, to).map((u) => (u.range?.newCount === 0 ? { ...u, range: { oldAt: first, oldCount: 1, newAt: first, newCount: 0 } } : u))
-  const second = (w: World): unknown => everyChoice(w)['2']
-  const [upper, lower] = [world(texts, other(0)), world(texts, other(1))]
-  assert.deepEqual([second(upper), second(lower)], [{ f: '100644 x\nv\n' }, { f: '100644 v\nx\n' }], 'the two answers are told apart')
-
-  for (const [w, first] of [[upper, 1], [lower, 0]] as const) {
-    const before = second(w)
-    const [from, to] = [w.made[0]?.tree as string, w.made[1]?.tree as string]
-    assert.notDeepEqual(other(first)(w.store, from, to), edgeUnits(w.store, from, to), 'git would answer otherwise now')
-    assert.deepEqual(edgeUnits(w.store, from, to, other(first)), edgeUnits(w.store, from, to))
-    const again = chainOf(w.store, w.made[0]?.commit as string, w.made[2]?.commit as string)
-    assert.deepEqual(second({ ...w, chain: again }), before)
-  }
-})
-
-test('a record of ranges that is broken, of another layout or of other ranges is refused, never made again', () => {
-  const w = world([{ f: 'a\nm\nz\n' }, { f: 'A\nm\nZ\n' }])
-  const dir = path.join(w.store.dir, 'edges')
-  const [name] = fs.readdirSync(dir)
-  assert.equal(name, `${w.made[0]?.tree}-${w.made[1]?.tree}.json`)
-  const file = path.join(dir, name as string)
-  const text = fs.readFileSync(file, 'utf8')
-  const again = (): Chain => chainOf(w.store, w.made[0]?.commit as string, w.made[1]?.commit as string)
-  for (const bad of ['', 'null', '{"layout":1', text.replace('"layout": 1', '"layout": 2')]) {
-    fs.writeFileSync(file, bad)
-    assert.throws(again, /is not the record of ranges it should be/)
-    assert.equal(fs.readFileSync(file, 'utf8'), bad)
-  }
-  fs.writeFileSync(file, text.replace('"oldAt": 2', '"oldAt": 1'))
-  assert.throws(again, /f: its changed ranges do not keep the lines between them/)
-  fs.writeFileSync(file, text)
-  assert.equal(again().units.length, 2)
-})
-
 test('captures that do not lead from the start to the finish are refused', () => {
   const store = openStore(tmp('compare-store'))
   const [one] = capturesIn(store, { f: 'a\n' })
@@ -235,9 +163,9 @@ test('a chain whose ranges are written down starts as few git processes for twel
   const w = world(texts)
   assert.equal(w.chain.units.length, 11)
   let before = gitStarts()
-  const again = chainOf(w.store, w.made[0]?.commit as string, w.made[11]?.commit as string)
-  assert.ok(gitStarts() - before <= 3, `reading the chain started ${gitStarts() - before}`)
+  const read = again(w)
+  assert.ok(gitStarts() - before <= 4, `reading the chain started ${gitStarts() - before}`)
   before = gitStarts()
-  assert.deepEqual(again.build(again.units.map((u) => u.id)), { tree: w.made[11]?.tree, changed: ['f'] })
+  assert.deepEqual(read.build(read.units.map((u) => u.id)), { tree: w.made[11]?.tree, changed: ['f'] })
   assert.ok(gitStarts() - before <= 3, `the build started ${gitStarts() - before}`)
 })

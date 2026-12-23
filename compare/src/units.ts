@@ -224,47 +224,93 @@ const hintOfFile = (bytes: Buffer): string => {
   return bytes.includes(0) ? '' : clipped(lf < 0 ? bytes : bytes.subarray(0, lf))
 }
 
-export function units(store: Store, start: string, finish: string, limits: Limits = LIMITS): Unit[] {
-  const raw = nulList(git(store, ['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', start, finish]))
-  const entries: (Entry & { status: string })[] = []
-  for (let i = 0; i < raw.length; i += 2) {
-    const [fromMode, mode, fromOid, oid, status] = (raw[i] as string).slice(1).split(' ') as [string, string, string, string, string]
+/** What differs between each two of these trees, path by path, as the trees themselves have it. One git process for all of them. */
+export function deltasOf(store: Store, pairs: [from: string, to: string][]): Entry[][] {
+  const out = git(store, ['diff-tree', '--stdin', '-r', '-z', '--no-renames', '--no-abbrev'], { input: pairs.map((p) => `${p.join(' ')}\n`).join('') }).toString('latin1')
+  const found: Entry[][] = []
+  for (let at = 0; at < out.length; ) {
+    // Each pair is named on a line of its own. Then, for each path: what it was and is, and the path.
+    if (out[at] !== ':') {
+      const end = out.indexOf('\n', at)
+      if (out.slice(at, end) !== pairs[found.length]?.join(' ')) throw new Error('git did not compare the trees it was given')
+      found.push([])
+      at = end + 1
+      continue
+    }
+    const nul = out.indexOf('\0', at)
+    const end = out.indexOf('\0', nul + 1)
+    const [fromMode, mode, fromOid, oid, status] = out.slice(at + 1, nul).split(' ') as [string, string, string, string, string]
     const had = status !== 'A'
     const has = status !== 'D'
-    entries.push({ path: textOf(raw[i + 1] as string), status, fromMode: had ? fromMode : null, fromOid: had ? fromOid : null, mode: has ? mode : null, oid: has ? oid : null })
+    found[found.length - 1]?.push({ path: textOf(out.slice(nul + 1, end)), fromMode: had ? fromMode : null, fromOid: had ? fromOid : null, mode: has ? mode : null, oid: has ? oid : null })
+    at = end + 1
   }
+  if (found.length !== pairs.length) throw new Error('git did not compare all the trees it was given')
+  return found
+}
 
-  const sizes = sizesOf(store, entries.flatMap((e) => [e.fromOid, e.oid].filter((o) => o !== null)))
+const EMPTY = new Set(['sha1', 'sha256'].map((hash) => crypto.createHash(hash).update('blob 0\0').digest('hex')))
+
+/**
+ * Where units come from, in the order they are listed: a whole file, or a move. `kind` null: a
+ * changed file, which is some hunks, or one unit whole when it is binary or too large.
+ */
+export type Slot = { kind: 'added' | 'deleted' | 'mode' | 'moved' | null; path: string; from: string | null; files: Entry[] }
+
+export function slotsOf(entries: Entry[]): Slot[] {
   // A content that left one path and came to one other. With more of either, which went where is a
   // guess, and empty files are all alike.
   const ends = new Map<string, { went: Entry[]; came: Entry[] }>()
-  for (const { status, ...e } of entries) {
-    if (status !== 'A' && status !== 'D') continue
+  for (const e of entries) {
+    if (e.fromOid !== null && e.oid !== null) continue
     const oid = (e.oid ?? e.fromOid) as string
     const at = ends.get(oid) ?? { went: [], came: [] }
     ends.set(oid, at)
-    if (status === 'D') at.went.push(e)
+    if (e.oid === null) at.went.push(e)
     else at.came.push(e)
   }
-  const move = (oid: string): { went: Entry; came: Entry } | null => {
-    const at = ends.get(oid)
-    return at?.went.length === 1 && at.came.length === 1 && sizes.get(oid) !== 0 ? { went: at.went[0] as Entry, came: at.came[0] as Entry } : null
-  }
   const done = new Set<string>()
+  return entries.flatMap((e): Slot[] => {
+    const slot = { path: e.path, from: null, files: [e] }
+    if (e.fromOid !== null && e.oid !== null) return [{ ...slot, kind: e.fromMode === e.mode ? null : 'mode' }]
+    const oid = (e.oid ?? e.fromOid) as string
+    const { went, came } = ends.get(oid) as { went: Entry[]; came: Entry[] }
+    if (went.length !== 1 || came.length !== 1 || EMPTY.has(oid)) return [{ ...slot, kind: e.oid === null ? 'deleted' : 'added' }]
+    if (done.has(oid)) return []
+    done.add(oid)
+    const [a, b] = [went[0] as Entry, came[0] as Entry]
+    return [{ kind: 'moved', path: b.path, from: a.path, files: [a, b] }]
+  })
+}
+
+/** A unit of the edge between two trees. Every field but its hint follows from what is given. */
+export function unitOf(start: string, finish: string, id: number, slot: Slot, kind: Kind, range: Range | null, hint: string): Unit {
+  const { path: name, from, files } = slot
+  const ends = files.map((f) => [f.path, f.fromMode, f.mode])
+  const what = range ? [range.oldAt, range.oldCount, range.newAt, range.newCount] : files.map((f) => [f.fromOid, f.oid])
+  const hash = crypto.createHash('sha256').update(JSON.stringify([start, finish, ends, what])).digest('hex')
+  const line = !range ? 1 : range.newCount ? range.newAt + 1 : Math.max(range.newAt, 1)
+  return { id, name: hash.slice(0, 6), path: name, from, kind, line, removed: range?.oldCount ?? 0, added: range?.newCount ?? 0, hint, files, range }
+}
+
+export function units(store: Store, start: string, finish: string, limits: Limits = LIMITS): Unit[] {
+  const slots = slotsOf(deltasOf(store, [[start, finish]])[0] as Entry[])
+  const sizes = sizesOf(store, slots.flatMap((s) => s.files.flatMap((e) => [e.fromOid, e.oid].filter((o) => o !== null))))
 
   // What must be read, in one go: a file that came or went for its first line, a changed one whole,
   // both its ends one after the other.
   const over = (limit: number, ...oids: (string | null)[]): boolean => oids.some((o) => o !== null && (sizes.get(o) ?? 0) > limit)
   const tooLarge = (e: Entry): boolean => over(limits.split, e.fromOid, e.oid)
-  const isHunks = (e: Entry & { status: string }): boolean => e.status !== 'A' && e.status !== 'D' && e.fromMode === e.mode && !tooLarge(e)
-  const ranges = entries.some(isHunks) ? rangesOf(store, start, finish, limits) : new Map<string, Range[] | null>()
+  const isHunks = (s: Slot): boolean => s.kind === null && !tooLarge(s.files[0] as Entry)
+  const ranges = slots.some(isHunks) ? rangesOf(store, start, finish, limits) : new Map<string, Range[] | null>()
   const hints = new Map<string, string>()
   const wanted: { oid: string; take: (bytes: Buffer) => void }[] = []
-  for (const e of entries) {
-    if (e.status === 'A' || e.status === 'D') {
+  for (const s of slots) {
+    const e = s.files[0] as Entry
+    if (s.kind !== null && s.kind !== 'mode') {
       const oid = (e.oid ?? e.fromOid) as string
       if (!over(limits.hint, oid)) wanted.push({ oid, take: (bytes) => void hints.set(oid, hintOfFile(bytes)) })
-    } else if (isHunks(e)) {
+    } else if (isHunks(s)) {
       const pair = pairOf(e.fromOid, e.oid)
       const found = ranges.get(pair)
       if (found === undefined) throw new Refused(`git named ${e.path} as changed and then showed no change in it, so no version of it can be trusted`)
@@ -286,37 +332,17 @@ export function units(store: Store, start: string, finish: string, limits: Limit
   readBlobs(store, wanted.map((w) => w.oid), (bytes, i) => wanted[i]?.take(bytes))
 
   const out: Unit[] = []
-  const add = (u: Omit<Unit, 'id' | 'name'>): void => {
-    const ends = u.files.map((f) => [f.path, f.fromMode, f.mode])
-    const what = u.range ? [u.range.oldAt, u.range.oldCount, u.range.newAt, u.range.newCount] : u.files.map((f) => [f.fromOid, f.oid])
-    const name = crypto.createHash('sha256').update(JSON.stringify([start, finish, ends, what])).digest('hex').slice(0, 6)
-    out.push({ id: out.length + 1, name, ...u })
-  }
-  const whole = (kind: Kind, files: Entry[], name: string, hint: string, from: string | null = null): void =>
-    add({ path: name, from, kind, line: 1, removed: 0, added: 0, hint, files, range: null })
-
-  for (const { status, ...e } of entries) {
-    const oid = status === 'D' ? e.fromOid : status === 'A' ? e.oid : null
-    const pairOfEnds = oid === null ? null : move(oid)
-    if (oid !== null && pairOfEnds) {
-      if (!done.has(oid)) whole('moved', [pairOfEnds.went, pairOfEnds.came], pairOfEnds.came.path, hints.get(oid) ?? '', pairOfEnds.went.path)
-      done.add(oid)
-      continue
-    }
-    if (status === 'A') whole('added', [e], e.path, hints.get(e.oid as string) ?? '')
-    else if (status === 'D') whole('deleted', [e], e.path, hints.get(e.fromOid as string) ?? '')
-    else if (e.fromMode !== e.mode) whole('mode', [e], e.path, `${e.fromMode} to ${e.mode}`)
-    else if (tooLarge(e)) whole('large', [e], e.path, 'too large to split')
+  for (const s of slots) {
+    const e = s.files[0] as Entry
+    const add = (kind: Kind, hint: string, range: Range | null = null): void => void out.push(unitOf(start, finish, out.length + 1, s, kind, range, hint))
+    const pair = pairOf(e.fromOid, e.oid)
+    if (s.kind === 'mode') add('mode', `${e.fromMode} to ${e.mode}`)
+    else if (s.kind !== null) add(s.kind, hints.get((e.oid ?? e.fromOid) as string) ?? '')
+    else if (tooLarge(e)) add('large', 'too large to split')
     else {
-      const pair = pairOf(e.fromOid, e.oid)
       const found = ranges.get(pair)
-      if (!found) {
-        whole('binary', [e], e.path, '')
-        continue
-      }
-      found.forEach((r, i) =>
-        add({ path: e.path, from: null, kind: 'hunk', line: r.newCount ? r.newAt + 1 : Math.max(r.newAt, 1), removed: r.oldCount, added: r.newCount, hint: hints.get(`${pair} ${i}`) ?? '', files: [e], range: r }),
-      )
+      if (found) found.forEach((r, i) => add('hunk', hints.get(`${pair} ${i}`) ?? '', r))
+      else add('binary', '')
     }
   }
   return out
