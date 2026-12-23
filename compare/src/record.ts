@@ -29,7 +29,49 @@ export type Install = {
   err: string
 }
 
-export type Line = InstallStart | Install
+/** The four versions, as a line names them. */
+export type CellName = 'neither' | 'a' | 'b' | 'both'
+
+/** A command as it was started. `exit`: null when it was ended or could not start. */
+export type Step = { argv: string[]; exit: number | null; ms: number; timedOut: boolean }
+
+/** What a build made. `missing`: it is not there, or it is nothing that can be kept. `afterCheck`: null when no check ran. */
+export type Artifact = {
+  path: string
+  kind: 'file' | 'folder' | 'missing'
+  sha256: string | null
+  files: number
+  bytes: number
+  kept: string | null
+  afterCheck: 'same' | 'changed' | 'gone' | null
+}
+
+/** What became of a cell's packages. `first`: the first that was changed or is gone; when there is none, the first new one. */
+export type After = { new: number; changed: number; gone: number; first: string | null }
+
+export type AttemptStart = { kind: 'attempt-start'; id: string; run: string; cell: CellName; attempt: number; tree: string; at: string }
+export type Attempt = {
+  kind: 'attempt'
+  id: string
+  run: string
+  cell: CellName
+  attempt: number
+  start: string
+  end: string
+  tree: string
+  recipe: { sha256: string; kept: string }
+  pinned: { path: string; sha256: string | null }[]
+  toolchain: { node: string; platform: string; arch: string; npm: string | null }
+  layer: { key: string; install: string; packages: { path: string; sha256: string }[]; copyMs: number; after: After } | null
+  build: Step | null
+  artifacts: Artifact[]
+  check: (Step & { verdict: 'pass' | 'fail' | null }) | null
+  outcome: string
+  // null: the check said nothing that could be kept.
+  trace: string | null
+}
+
+export type Line = InstallStart | Install | AttemptStart | Attempt
 
 const fileOf = (store: Store): string => path.join(store.dir, 'executions.jsonl')
 
@@ -52,6 +94,29 @@ function torn(file: string): boolean {
   } finally {
     fs.closeSync(fd)
   }
+}
+
+/** The starts with no end after them, oldest first: what was running when its run was killed or stopped. */
+export function interrupted(store: Store): { id: string; at: string }[] {
+  let text: string
+  try {
+    text = fs.readFileSync(fileOf(store), 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw e
+  }
+  const open = new Map<string, string>()
+  for (const raw of text.split('\n')) {
+    let line: Line
+    try {
+      line = JSON.parse(raw) as Line
+    } catch {
+      continue // half a line
+    }
+    if (line.kind === 'install-start' || line.kind === 'attempt-start') open.set(line.id, line.at)
+    else open.delete(line.id)
+  }
+  return [...open].map(([id, at]) => ({ id, at }))
 }
 
 export type Log = (line: Line) => void

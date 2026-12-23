@@ -13,14 +13,33 @@ import type { Row, Since } from './digest.ts'
 import { copyFolder, fromTop, kindAt, linkInside, removeFolder, targetIn, Unsupported } from './folder.ts'
 import { git, withScratch } from './git.ts'
 import type { Store } from './git.ts'
+import { artifactSince, keepArtifact, missing } from './kept.ts'
 import type { Layer } from './layer.ts'
 import type { Recipe } from './recipe.ts'
+import type { After, Artifact, Attempt, Step } from './record.ts'
 import type { Env } from './where.ts'
 
-export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available' | 'does not install' | 'indeterminate'
+export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available' | 'does not install' | 'no artifact' | 'indeterminate'
 
 // `note` is why there is no verdict. `beside` is what else the developer should know of the attempt.
-export type Ran = { outcome: Outcome; note: string | null; beside: string[]; said: Record<string, unknown> | null; stdout: string; stderr: string }
+// `packages` is null when the cell was given none, `build` and `check` when they were not started.
+export type Ran = {
+  outcome: Outcome
+  note: string | null
+  beside: string[]
+  said: (Record<string, unknown> & { verdict: 'pass' | 'fail' }) | null
+  stdout: string
+  stderr: string
+  packages: { copyMs: number; after: After } | null
+  build: Step | null
+  artifacts: Artifact[]
+  check: Attempt['check']
+}
+
+/** An attempt that came to its outcome before anything of it ran. */
+export const unrun = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, beside: [], said: null, stdout: '', stderr: '', packages: null, build: null, artifacts: [], check: null })
+
+const stepOf = (argv: string[], ran: Exit): Step => ({ argv, exit: ran.code, ms: ran.ms, timedOut: ran.timedOut })
 
 /** Writes a tree's files into a folder that does not exist yet. */
 export function checkout(store: Store, tree: string, folder: string): void {
@@ -34,18 +53,25 @@ export function checkout(store: Store, tree: string, folder: string): void {
 }
 
 // The object on the last line, when it gives a verdict.
-function saidBy(stdout: string): (Record<string, unknown> & { verdict: 'pass' | 'fail' }) | null {
+function saidBy(stdout: string): Ran['said'] {
   try {
     const value = JSON.parse(stdout.trimEnd().split('\n').at(-1) ?? '') as Record<string, unknown> | null
-    return value && (value.verdict === 'pass' || value.verdict === 'fail') ? (value as Record<string, unknown> & { verdict: 'pass' | 'fail' }) : null
+    return value && (value.verdict === 'pass' || value.verdict === 'fail') ? (value as Ran['said']) : null
   } catch {
     return null
   }
 }
 
-function judged(checked: Exit): Ran {
+function judged(argv: string[], checked: Exit): Ran {
   const said = saidBy(checked.stdout)
-  const ran = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, beside: checked.cut.map((name) => `its ${name} was over ${MAX_OUTPUT_MB} MB and only its end was kept`), said, stdout: checked.stdout, stderr: checked.stderr })
+  const ran = (outcome: Outcome, note: string | null): Ran => ({
+    ...unrun(outcome, note),
+    beside: checked.cut.map((name) => `its ${name} was over ${MAX_OUTPUT_MB} MB and only its end was kept`),
+    said,
+    stdout: checked.stdout,
+    stderr: checked.stderr,
+    check: { ...stepOf(argv, checked), verdict: said?.verdict ?? null },
+  })
   if (checked.timedOut) return ran('timed out', 'the check')
   if (checked.code === 0 && said?.verdict === 'pass') return ran('pass', null)
   if (checked.code === 1 && said?.verdict === 'fail') return ran('fail', null)
@@ -54,15 +80,36 @@ function judged(checked: Exit): Ran {
   return ran('crashed', `exit ${checked.code}${said ? ` with the verdict "${said.verdict}"` : ' and no verdict line'}${error ? `: ${error}` : ''}`)
 }
 
-async function attempt(folder: string, recipe: Recipe, given: Env): Promise<Ran> {
+async function attempt(store: Store, folder: string, recipe: Recipe, given: Env): Promise<Ran> {
+  let built: Pick<Ran, 'build' | 'stdout' | 'stderr'> = { build: null, stdout: '', stderr: '' }
   if (recipe.build) {
-    const built = await command(resolved(recipe.build), folder, given, recipe.timeoutMs)
-    const ran = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, beside: [], said: null, stdout: built.stdout, stderr: built.stderr })
-    if (built.timedOut) return ran('timed out', 'the build')
-    if (built.code === null) return ran('crashed', `the build: ${built.error}`)
-    if (built.code !== 0) return ran('does not build', lastLine(built.stderr))
+    const argv = resolved(recipe.build)
+    const { stdout, stderr, ...exit } = await command(argv, folder, given, recipe.timeoutMs)
+    built = { build: stepOf(argv, { ...exit, stdout, stderr }), stdout, stderr }
+    const ran = (outcome: Outcome, note: string | null): Ran => ({ ...unrun(outcome, note), ...built })
+    if (exit.timedOut) return ran('timed out', 'the build')
+    if (exit.code === null) return ran('crashed', `the build: ${exit.error}`)
+    if (exit.code !== 0) return ran('does not build', lastLine(stderr))
   }
-  return judged(await command(resolved(recipe.check), folder, given, recipe.timeoutMs))
+  // Kept before the check, which can change them.
+  const lacks: string[] = []
+  const artifacts = recipe.artifacts.map((name) => {
+    try {
+      const made = keepArtifact(store, folder, name)
+      if (made.kind === 'missing') lacks.push(`${name} is not there after the build`)
+      return made
+    } catch (e) {
+      if (!(e instanceof Unsupported)) throw e
+      lacks.push(e.message)
+      return missing(name)
+    }
+  })
+  if (lacks.length) return { ...unrun('no artifact', lacks.join(', ')), ...built, artifacts }
+  const argv = resolved(recipe.check)
+  const ran = judged(argv, await command(argv, folder, given, recipe.timeoutMs))
+  const after = artifacts.map((a) => ({ ...a, afterCheck: artifactSince(folder, a) }))
+  const touched = after.filter((a) => a.afterCheck !== 'same').map((a) => `the check ${a.afterCheck === 'gone' ? 'removed' : 'changed'} ${a.path}, which the build had made`)
+  return { ...ran, build: built.build, artifacts: after, beside: [...ran.beside, ...touched] }
 }
 
 /** Puts the packages of a layer into a cell: the bytes, and each link made again to the same place in the cell. */
@@ -109,17 +156,20 @@ function indeterminate(ran: Ran, { changed, gone }: Since): Ran {
   return { ...ran, outcome: 'indeterminate', note: `the build or the check changed the packages it ran on: ${first}${more ? `, and ${more} more` : ''}; otherwise ${ran.outcome}${ran.note === null ? '' : ` (${ran.note})`}` }
 }
 
-async function inFolder(folder: string, recipe: Recipe, given: Env, layer: Layer | null): Promise<Ran> {
-  if (!layer) return await attempt(folder, recipe, given)
+async function inFolder(store: Store, folder: string, recipe: Recipe, given: Env, layer: Layer | null): Promise<Ran> {
+  if (!layer) return await attempt(store, folder, recipe, given)
+  const started = performance.now()
   try {
     copyPackages(layer, folder)
   } catch (e) {
-    if (e instanceof Unsupported) return { outcome: 'does not install', note: e.message, beside: [], said: null, stdout: '', stderr: '' }
+    if (e instanceof Unsupported) return unrun('does not install', e.message)
     throw e
   }
-  const ran = await attempt(folder, recipe, given)
-  const after = packagesSince(layer, folder)
-  return after.changed.length || after.gone.length ? indeterminate(ran, after) : ran
+  const copyMs = Math.round(performance.now() - started)
+  const ran = await attempt(store, folder, recipe, given)
+  const all = packagesSince(layer, folder)
+  const after: After = { new: all.new.length, changed: all.changed.length, gone: all.gone.length, first: all.changed[0] ?? all.gone[0] ?? all.new[0] ?? null }
+  return { ...(after.changed || after.gone ? indeterminate(ran, all) : ran), packages: { copyMs, after } }
 }
 
 // Whether the folder is gone. A program the check left behind can hold a file in it.
@@ -132,12 +182,12 @@ function removed(folder: string): boolean {
   }
 }
 
-export async function runCell(store: Store, tree: string, folder: string, recipe: Recipe, env: Env, layer: Layer | null = null): Promise<Ran> {
+export async function runCell(store: Store, tree: string, folder: string, recipe: Recipe, env: Env, layer: Layer | null): Promise<Ran> {
   const given = environment(recipe.env, env, folder)
   let ran: Ran
   try {
     checkout(store, tree, folder)
-    ran = await inFolder(folder, recipe, given, layer)
+    ran = await inFolder(store, folder, recipe, given, layer)
   } catch (e) {
     removed(folder)
     throw e

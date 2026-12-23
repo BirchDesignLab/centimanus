@@ -143,6 +143,7 @@ await import('./build.mjs')
   const before = trees(p)
   const r = await compared(p, { ...BUILT, build: ['node', 'tools/adds.mjs'] }, { twice: true })
   assert.deepEqual(outcomes(r), ['pass', 'pass', 'pass', 'fail'])
+  for (const a of r.cells.flatMap((c) => c.attempts)) assert.deepEqual(a.layer?.after, { new: 1, changed: 0, gone: 0, first: 'node_modules/.cache/x' })
   assert.deepEqual(trees(p), before)
 })
 
@@ -166,6 +167,11 @@ for (const [what, code, why] of spoils) {
       assert.match(r.cells[0]?.note ?? '', why)
       assert.match(r.cells[3]?.note ?? '', /otherwise fail/)
       assert.equal(r.cells[0]?.summary, null)
+      const [line] = r.cells[0]?.attempts ?? []
+      assert.ok((line?.layer?.after.changed ?? 0) + (line?.layer?.after.gone ?? 0) > 0)
+      assert.match(`${line?.layer?.after.first} `, new RegExp(`^${why.source.split(' ')[0]} `))
+      // What the check said stays on record.
+      assert.deepEqual([line?.outcome, line?.check?.verdict], ['indeterminate', 'pass'])
     }
     assert.deepEqual(trees(p), before)
   })

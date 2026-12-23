@@ -21,6 +21,8 @@ export type Recipe = {
   env: string[]
   pinned: string[]
   sha256: string
+  // The recipe as it was read.
+  bytes: Buffer
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -29,8 +31,9 @@ const MAX_TIMEOUT_MS = 30 * 60_000
 export function readRecipe(file: string): Recipe {
   let data: Record<string, unknown>
   let sha256: string
+  let bytes: Buffer
   try {
-    const bytes = fs.readFileSync(file)
+    bytes = fs.readFileSync(file)
     sha256 = crypto.createHash('sha256').update(bytes).digest('hex')
     data = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>
   } catch (e) {
@@ -93,5 +96,6 @@ export function readRecipe(file: string): Recipe {
     pinned: paths(top.pinned, 'pinned'),
     // Of the bytes that were read, so a run can say which recipe judged it.
     sha256,
+    bytes,
   }
 }

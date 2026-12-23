@@ -77,7 +77,7 @@ export function project(files: Record<string, string> = {}, edits: Record<string
 }
 
 export const compared = (p: Project, over: Record<string, unknown> = BUILT, ask: Partial<RunAsk> = {}, check: string = CHECK): Promise<RunRecord> =>
-  run({ root: p.root, data: p.data, ...ask, a: ask.a ?? [p.id('src/left.mjs')], b: ask.b ?? [p.id('src/right.mjs')], recipe: recipe(check, over) })
+  run({ root: p.root, data: p.data, ...ask, a: ask.a ?? [p.id('src/left.mjs')], b: ask.b ?? [p.id('src/right.mjs')], recipe: ask.recipe ?? recipe(check, over) })
 
 export const outcomes = (r: RunRecord): string[] => r.cells.map((c) => c.outcome)
 

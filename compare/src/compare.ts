@@ -6,8 +6,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { capture, HEAD, headOf, nulList, scan, textOf } from './capture.ts'
 import type { Between, Left, Machine } from './capture.ts'
-import { runCell } from './cell.ts'
-import type { Outcome, Ran } from './cell.ts'
+import { attempts } from './attempt.ts'
+import type { Cell, Job } from './attempt.ts'
+import type { Outcome } from './cell.ts'
 import { captures, chainOf, edgesOf } from './chain.ts'
 import type { Captured, Listed } from './chain.ts'
 import { choose } from './choice.ts'
@@ -15,19 +16,20 @@ import type { Ask, Pick, Side } from './choice.ts'
 import { resolved } from './command.ts'
 import { git, gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
+import { keepRecipe } from './kept.ts'
 import { layersFor } from './layer.ts'
-import type { Layer } from './layer.ts'
+import type { Prepared } from './layer.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
-import { openLog } from './record.ts'
+import { interrupted, openLog } from './record.ts'
 import { argument, quote, SHELL } from './shell.ts'
 import { listTree, readBlobs, units } from './units.ts'
 import type { Kind, Range, Unit } from './units.ts'
 import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
 import type { Env } from './where.ts'
 
-export type { Captured, Listed, Outcome, Pick, Unit }
+export type { Captured, Cell, Listed, Outcome, Pick, Unit }
 export { Refused }
 
 // `say` is told what the developer should know of beside the result.
@@ -42,7 +44,6 @@ export type RunAsk = Where & Ask & {
 }
 
 export type Point = { commit: string; tree: string; at: string }
-export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null }
 export type Held = { id: number; name: string; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string; range: Range | null; capture: number; requires: number[]; match: Match | null; depends: number[]; inferred: boolean; place: number | null }
 // What judged a run. A pinned file has the bytes the cells have it with; null: no cell has it.
 export type Judge = { recipe: { path: string; sha256: string }; pinned: { path: string; sha256: string | null }[] }
@@ -289,36 +290,6 @@ function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
   return found.sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
-// Two attempts are the same when they came to the same outcome and said the same.
-const verdictOf = (r: Ran): string => JSON.stringify([r.outcome, r.said?.verdict, r.said?.summary])
-const shown = (r: Ran, more: boolean): string => (more && typeof r.said?.summary === 'string' ? `${r.outcome} (${r.said.summary})` : r.outcome)
-
-// What the attempts at one cell come to, their output kept beside the run.
-function told(dir: string, name: string, tree: string, first: Ran, second: Ran | null, beside: string[]): Cell {
-  const keep = (r: Ran, label: string): string | null => {
-    fs.writeFileSync(path.join(dir, `${label}.stdout`), r.stdout)
-    fs.writeFileSync(path.join(dir, `${label}.stderr`), r.stderr)
-    if (!r.said) return null
-    const file = path.join(dir, `${label}.trace.json`)
-    writeJson(file, r.said)
-    return file
-  }
-  const trace = keep(first, name)
-  if (second) keep(second, `${name}-2`)
-  const differs = second !== null && verdictOf(first) !== verdictOf(second)
-  const why = differs ? `${shown(first, first.outcome === second.outcome)}, then ${shown(second, first.outcome === second.outcome)}` : first.note
-  const notes = [why, ...new Set([...beside, ...first.beside, ...(second?.beside ?? [])])].filter((n) => n !== null)
-  return {
-    name,
-    tree,
-    outcome: differs ? 'differs between runs' : first.outcome,
-    // Only a verdict that stood is quoted: anything else says why in its note.
-    summary: !differs && first.note === null && typeof first.said?.summary === 'string' ? first.said.summary : null,
-    note: notes.length ? notes.join('; ') : null,
-    trace,
-  }
-}
-
 export async function run(ask: RunAsk): Promise<RunRecord> {
   const d = desk(ask, 'run')
   try {
@@ -393,10 +364,11 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const cells: Cell[] = []
   const ms = { build: 0, run: 0 }
   const cellsOfRun = path.join(d.dir, 'cells', id)
-  const env = ask.env ?? process.env
-  const layerFor = recipe.install && layersFor({ store: d.store, recipe, env, run: id, dir, log: openLog(d.store) })
+  const log = openLog(d.store)
+  const job: Job = { store: d.store, recipe, env: ask.env ?? process.env, run: id, cells: cellsOfRun, dir, kept: keepRecipe(d.store, recipe), pinned: judge.pinned, log }
+  const layerFor = recipe.install && layersFor(job)
   const cell = async (name: string, ids: number[]): Promise<Cell> => {
-    const none = { name, tree: null, summary: null, trace: null }
+    const none = { name, tree: null, summary: null, trace: null, attempts: [] }
     const started = Date.now()
     const made = since.build(ids)
     ms.build += Date.now() - started
@@ -405,25 +377,17 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     const [manifest] = changed
     if (!layerFor && manifest !== undefined) return { ...none, tree: made.tree, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
     const beside: string[] = []
-    let layer: Layer | null = null
+    let prepared: Prepared | null = null
     const ran = Date.now()
     if (layerFor) {
       const unread = changed.filter((file) => !recipe.manifests.includes(file))
       if (unread.length) beside.push(`${unread.join(', ')} changed, and the recipe does not list ${unread.length > 1 ? 'them' : 'it'} in its manifests: the install did not read ${unread.length > 1 ? 'them' : 'it'}`)
-      const prepared = await layerFor(made.tree)
-      if ('failed' in prepared) {
-        ms.run += Date.now() - ran
-        return { ...none, tree: made.tree, outcome: 'does not install', note: [prepared.failed, ...beside].join('; ') }
-      }
-      layer = prepared.layer
-      if (prepared.said !== null) beside.push(prepared.said)
+      prepared = await layerFor(made.tree)
+      if ('layer' in prepared && prepared.said !== null) beside.push(prepared.said)
     }
-    // Every attempt has a folder of its own, so nothing one leaves can reach another.
-    const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, env, layer)
-    const first = await attempt(1)
-    const second = ask.twice ? await attempt(2) : null
+    const row = await attempts(job, name, made.tree, prepared, ask.twice === true, beside)
     ms.run += Date.now() - ran
-    return told(dir, name, made.tree, first, second, beside)
+    return row
   }
   // Trouble that is no outcome of a cell ends the run there. The cells before it stand.
   let stopped: string | null = null
@@ -499,19 +463,27 @@ type Older = Omit<RunRecord, 'units'> & { units: (Omit<Held, 'range' | 'capture'
 
 function readRun(file: string): RunRecord {
   const r = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord | Older
+  // A run from before what ran was written down.
+  for (const c of r.cells) c.attempts ??= []
   if (r.s) return r as RunRecord
   const s = r.units.map((u) => u.id).filter((x) => !r.a.includes(x) && !r.b.includes(x))
   return { ...r, captures: 2, s, off: [], top: null, requires: { a: [], b: [] }, inferred: [], units: r.units.map((u) => ({ range: null, capture: 1, requires: [], match: null, depends: [], inferred: false, place: u.id, ...u })) }
 }
 
-/** The last run, and whether the worktree still holds what that run was made for. */
-export function show(w: Where): { record: RunRecord; moved: boolean } {
+/** Something that started in any run of this worktree and has no end. */
+export type Interrupted = { id: string; at: string }
+
+export const interruptedLine = (i: Interrupted): string => `interrupted: ${i.id}, started ${i.at}, has no end`
+
+/** The last run on record, whether the worktree still holds what it was made for, and all that was interrupted. */
+export function show(w: Where): { record: RunRecord; moved: boolean; interrupted: Interrupted[] } {
   const d = desk(w, 'show')
   try {
     const state = readState(d)
-    if (!state.last) throw new Refused('no run yet for this worktree')
+    const cut = interrupted(d.store)
+    if (!state.last) throw new Refused(cut.length ? `no run of this worktree came to its end. ${cut.map(interruptedLine).join('. ')}` : 'no run yet for this worktree')
     const record = readRun(path.join(d.dir, 'runs', state.last, 'run.json'))
-    return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree }
+    return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree, interrupted: cut }
   } finally {
     d.release()
   }
