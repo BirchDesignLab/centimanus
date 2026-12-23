@@ -93,6 +93,10 @@ test('a record that is reordered, short of a unit, renamed, mistyped or of anoth
     ['another content', (list) => at(list, 4, file0(list[4], { oid: list[4]?.files[0]?.fromOid }))],
     ['another mode', (list) => at(list, 5, file0(list[5], { mode: '100644' }))],
     ['a hunk that says binary', (list) => at(list, 0, { kind: 'binary' })],
+    ['a binary that says hunk', (list) => at(list, 4, { kind: 'hunk' })],
+    // Named and counted as a whole file is, so that nothing but the missing range is wrong.
+    ['a hunk with no range that is right otherwise', (list) => at(list, 4, unitOf(tree(w, 0), tree(w, 1), 5, { kind: null, path: 'p.bin', from: null, files: list[4]?.files ?? [] }, 'hunk', null, ''))],
+    ['a range with one field more', (list) => at(list, 0, { range: { ...range(list[0]), more: 1 } })],
     ['a line as text', (list) => at(list, 0, { line: '1' })],
     ['a count of another range', (list) => at(list, 0, { removed: 2 })],
     ['a range with half a line', (list) => at(list, 0, { range: { ...range(list[0]), oldAt: 0.5 } })],

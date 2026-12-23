@@ -65,7 +65,11 @@ function readListing(file: string, dir: string): Map<string, string> | null {
   return new Map(all)
 }
 
-const isRange = (r: Partial<Range> | null | undefined): r is Range => [r?.oldAt, r?.oldCount, r?.newAt, r?.newCount].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)
+// A range of its own with the four fields one has, so that anything beside them is seen; null: it is none.
+function rangeIn(r: Partial<Range> | null | undefined): Range | null {
+  const { oldAt, oldCount, newAt, newCount } = r ?? {}
+  return [oldAt, oldCount, newAt, newCount].every((n) => Number.isSafeInteger(n) && (n as number) >= 0) ? ({ oldAt, oldCount, newAt, newCount } as Range) : null
+}
 
 /**
  * Whether these are units of the edge between two trees that differ so: every change of a path is
@@ -83,8 +87,9 @@ function fits(from: string, to: string, entries: Entry[], given: unknown): given
       const kind = slot.kind ?? u?.kind
       if (!u || !kind || typeof u.hint !== 'string') return false
       if (slot.kind === null && kind !== 'hunk' && kind !== 'binary' && kind !== 'large') return false
-      const range = kind === 'hunk' ? u.range : null
-      if (range !== null && !isRange(range)) return false
+      // A hunk has a range, and nothing else has one.
+      const range = kind === 'hunk' ? rangeIn(u.range) : null
+      if (kind === 'hunk' && !range) return false
       if (!isDeepStrictEqual(u, unitOf(from, to, ++at, slot, kind, range, u.hint))) return false
       // A changed file has as many hunks as follow each other. Nothing else is more than one unit.
     } while (first?.kind === 'hunk' && list[at]?.kind === 'hunk' && list[at]?.path === slot.path)
