@@ -188,13 +188,15 @@ test('a version with no package.json is not installed by npm, which would do it 
 })
 
 test('whose layer a set of inputs makes: any run\'s, or one run\'s alone', () => {
-  const scope = (install: string[], env: string[], settings: string | null = null): unknown[] => inputsOf(readRecipe(recipe('', { install, manifests: ['x'], packages: ['y'], env })), [['x', null]], 'this-run', settings).slice(10)
+  const scope = (install: string[], env: string[], settings: string | null = null, above = false): unknown[] => inputsOf(readRecipe(recipe('', { install, manifests: ['x'], packages: ['y'], env })), [['x', null]], 'this-run', settings, above).slice(10)
   const [any, one] = [[null, 'd'], ['this-run', 'd']]
   for (const env of [[], THREE, ['HOME']]) assert.deepEqual(scope(['npm', 'ci'], env, 'd'), any, env.join())
   for (const env of [[...THREE, 'PATH'], ['HOMES']]) assert.deepEqual(scope(['npm', 'ci'], env, 'd'), one, env.join())
   // Letter case makes another variable, but not on Windows.
   assert.deepEqual(scope(['npm', 'ci'], ['home', 'AppData'], 'd'), process.platform === 'win32' ? any : one)
   assert.deepEqual(scope(['npm', 'ci'], []), ['this-run', null], 'npm did not say')
+  // With something above the work folder no layer is any run's, whatever installs it.
+  assert.deepEqual([scope(['npm', 'ci'], [], 'd', true), scope(['node', 'x'], [], null, true)], [one, ['this-run', null]])
   // As before for the others: the three are npm's.
   assert.deepEqual([scope(['node', 'x'], []), scope(['node', 'x'], ['HOME']), scope(['pnpm', 'i'], [])], [[null, null], ['this-run', null], ['this-run', null]])
 })

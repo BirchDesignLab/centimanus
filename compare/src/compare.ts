@@ -473,7 +473,7 @@ async function cellsOf(d: Desk, plan: Plan, work: Work, ask: RunAsk): Promise<Ru
   fs.mkdirSync(cellsOfRun, { recursive: true })
   const store: Store = { ...d.store, scratch: cellsOfRun }
   const log = openLog(store)
-  const job: Job = { store, recipe, env: ask.env ?? process.env, run: id, work: work.dir, cells: cellsOfRun, dir, kept: keepRecipe(store, recipe), pins: plan.pins, pinned: judge.pinned, log }
+  const job: Job = { store, recipe, env: ask.env ?? process.env, run: id, work: work.dir, above: work.above, cells: cellsOfRun, dir, kept: keepRecipe(store, recipe), pins: plan.pins, pinned: judge.pinned, log }
   const layerFor = recipe.install && layersFor(job)
   const cell = async ({ name, made }: Plan['versions'][number]): Promise<Cell> => {
     const none = { name, tree: null, summary: null, trace: null, attempts: [] }

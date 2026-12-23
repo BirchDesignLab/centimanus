@@ -51,17 +51,18 @@ type Kept = { format: number; key: string; install: string; packages: Package[] 
 /**
  * The recipe's install with the manifests of one tree. Everything the key is made of is in here.
  * `settings`: the digest of what npm says it is configured with; null: it did not say, or the install is
- * another program's.
+ * another program's. `above`: something is above the folder the install runs in.
  */
-export function inputsOf(recipe: Recipe, manifests: [path: string, blob: string | null][], run: string, settings: string | null): unknown[] {
+export function inputsOf(recipe: Recipe, manifests: [path: string, blob: string | null][], run: string, settings: string | null, above: boolean): unknown[] {
   const install = recipe.install as string[]
   const [program] = install as [string]
   const installer = program === 'node' ? ['node', process.version] : program === 'npm' ? ['npm', npmOf().version] : ['other', program]
   // Windows takes no notice of letter case in a variable's name.
   const others = recipe.env.filter((name) => program !== 'npm' || !NPM_FOLDERS.includes(process.platform === 'win32' ? name.toUpperCase() : name))
   // An install that reads the environment, or is another program, or an npm that does not say what it is
-  // configured with, has inputs no key can hold: its layer is this run's alone.
-  const alone = others.length > 0 || installer[0] === 'other' || (program === 'npm' && settings === null)
+  // configured with, has inputs no key can hold. So has one with something above the folder it runs in,
+  // which it could have used and nothing records. Its layer is this run's alone.
+  const alone = above || others.length > 0 || installer[0] === 'other' || (program === 'npm' && settings === null)
   return ['centimanus-layer', FORMAT, install, installer, manifests, recipe.packages, recipe.env, process.version, process.platform, process.arch, alone ? run : null, settings]
 }
 
@@ -112,7 +113,7 @@ function look(tree: string, names: string[]): { packages: Package[]; rows: Row[]
 }
 
 /** Gives the layer for a tree, installed if it is not there. Each is looked at once in a run, and an install that failed is not tried again in it. */
-export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: string; work: string; dir: string; log: Log }): (tree: string) => Promise<Prepared> {
+export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: string; work: string; above: string[]; dir: string; log: Log }): (tree: string) => Promise<Prepared> {
   const { store, recipe, log } = ask
   const done = new Map<string, Prepared>()
   let installs = 0
@@ -211,7 +212,7 @@ export function layersFor(ask: { store: Store; recipe: Recipe; env: Env; run: st
       settings = await npmSettings(ask.work, recipe.env, ask.env)
       if ('why' in settings) unsaid = `npm config list ${settings.why}, so its packages are for this run alone`
     }
-    const inputs = inputsOf(recipe, manifests, ask.run, settings && 'sha256' in settings ? settings.sha256 : null)
+    const inputs = inputsOf(recipe, manifests, ask.run, settings && 'sha256' in settings ? settings.sha256 : null, ask.above.length > 0)
     const key = keyOf(inputs)
     const found = done.get(key)
     // Said once, in the row of the first cell it was for.

@@ -124,6 +124,19 @@ test('where nowhere is clean the store is used, and the warning stands', async (
   assert.deepEqual([lines(out, 'warning: ').length, lines(out, 'cells made in ')], [1, []])
 })
 
+test('a layer made below a node_modules is that run\'s alone: the next installs again, and so does a clean one', async () => {
+  const over = host()
+  const p = project()
+  const seen = { places: places(tmp('compare-temp'), over) }
+  const below = { ...seen, work: path.join(over, 'work') }
+  const [first, second, clean] = [await compared(p, INSTALL, below, PASS), await compared(p, INSTALL, below, PASS), await compared(p, INSTALL, seen, PASS)]
+  assert.deepEqual(clean.above, [])
+  assert.deepEqual(installsOf(p).map((l) => [l.run, l.keyInputs[10]]), [[first.id, first.id], [second.id, second.id], [clean.id, null]])
+  // The one made where nothing is above is any run's.
+  await compared(p, INSTALL, seen, PASS)
+  assert.equal(installsOf(p).length, 3)
+})
+
 test('a work folder in the worktree or its git folder is refused, through a link too, and nothing is made there', async () => {
   const p = project()
   const link = path.join(tmp('compare-link'), 'link')
