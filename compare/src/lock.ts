@@ -107,13 +107,20 @@ export function takeLock(dir: string, command: string, say: (line: string) => vo
   }
 }
 
-/** Takes the store's lock as `takeLock` does, and asks again for `ms` while another command has it. */
+/** Takes the store's lock as `takeLock` does, and asks again for `ms` while another command has it. It says once whom it waits for. */
 export async function awaitLock(dir: string, command: string, say: (line: string) => void, ms: number): Promise<() => void> {
+  let said = false
   for (const until = Date.now() + ms; ; ) {
     try {
       return takeLock(dir, command, say)
     } catch (e) {
       if (!(e instanceof Refused) || Date.now() >= until) throw e
+    }
+    // None to name: it was let go since, or the lock does not say whose it is.
+    const holder = said ? null : holderOf(dir, 'lock')
+    if (holder) {
+      say(`the store is held by ${named(holder)}: waiting for it`)
+      said = true
     }
     await sleep(AGAIN_MS)
   }

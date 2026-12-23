@@ -116,19 +116,28 @@ setTimeout(() => { fs.writeFileSync(${JSON.stringify(held)}, String(Date.now()))
   return held
 }
 
-test('a run that starts while another process has the store waits for it, and runs', async () => {
+// What a run says of its wait: once, however often it asks again.
+const WAITS = /^the store is held by `watch`, process \d+, started \d{4}-\S+: waiting for it$/
+
+test('a run that starts while another process has the store says so once, waits for it, and runs', async () => {
   const w = two()
   const held = heldElsewhere(storeDir(w.data))
-  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(PASS) })
+  const said: string[] = []
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(PASS), say: (line) => said.push(line) })
   assert.ok(Number(fs.readFileSync(held, 'utf8')) > 0, 'the run was made after the lock was let go')
+  assert.equal(said.length, 1, said.join('\n'))
+  assert.match(said[0] ?? '', WAITS)
   assert.deepEqual(r.cells.map((c) => c.outcome), four('pass'))
 })
 
 test('a run that ends while another process has the store waits for it, and is then the last run', async () => {
   const w = two()
   let held = ''
-  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(PASS), during: (cell) => void (cell === 'both' && (held = heldElsewhere(storeDir(w.data)))) })
+  const said: string[] = []
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(PASS), say: (line) => said.push(line), during: (cell) => void (cell === 'both' && (held = heldElsewhere(storeDir(w.data)))) })
   assert.ok(Number(fs.readFileSync(held, 'utf8')) > 0, 'the run came to its end after the lock was let go')
+  assert.equal(said.length, 1, said.join('\n'))
+  assert.match(said[0] ?? '', WAITS)
   assert.equal(show(w).record.id, r.id)
 })
 
