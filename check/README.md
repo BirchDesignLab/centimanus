@@ -13,22 +13,22 @@ It is one command in the foreground, started by you. When it ends nothing is lef
 The folder that is checked must not be able to change what checks it. So the command runs from a clean checkout of its own, outside that folder. A detached worktree at a merged commit will do:
 
 ```
-git -C C:\git\onetool fetch origin
-git -C C:\git\onetool worktree add --detach C:\git\centimanus-check origin/main
+git -C C:\code\centimanus fetch origin
+git -C C:\code\centimanus worktree add --detach C:\code\centimanus-check origin/main
 ```
 
-To move it on later: `git -C C:\git\centimanus-check checkout --detach origin/main`. Not while a check runs or waits: the copy is looked at again before each look at the folder, and one that has moved on gives no look.
+To move it on later: `git -C C:\code\centimanus-check checkout --detach origin/main`. Not while a check runs or waits: the copy is looked at again before each look at the folder, and one that has moved on gives no look.
 
 Its data folder is `CENTIMANUS_DATA`, else `data/` in the main checkout of that copy. It must be outside the folder you check. For this repository itself that means setting it, in PowerShell:
 
 ```
-$env:CENTIMANUS_DATA = 'C:\git\centimanus-check-data'
+$env:CENTIMANUS_DATA = 'C:\code\centimanus-check-data'
 ```
 
 Start it with Node and the full path, never through `npm run`: npm would run the project's own `precheck` first. There is no npm script for it. In PowerShell you can give it a short name for the session:
 
 ```
-function check { node --disable-warning=ExperimentalWarning C:\git\centimanus-check\check\src\main.ts @args }
+function check { node --disable-warning=ExperimentalWarning C:\code\centimanus-check\check\src\main.ts @args }
 ```
 
 Every command looks at its copy first and refuses one that has an edit or an untracked file, or that is inside the checked folder or holds it. It refuses when `NODE_OPTIONS` is set.
@@ -38,7 +38,7 @@ Every command looks at its copy first and refuses one that has an edit or an unt
 A check is a [recipe](../compare/README.md#a-recipe) in the folder. This version takes one form: `node`, then a script that is under `pinned`. Before the script only `--disable-warning=<name>` is allowed. `timeoutMs` is 60,000 at most. There is no install, no build, no packages and no artifacts.
 
 ```
-check register inbox-permission --root C:\git\onetool --recipe compare/recipes/inbox-permission.json
+check register inbox-permission --root C:\code\centimanus --recipe compare/recipes/inbox-permission.json
 ```
 
 That writes nothing. It prints the recipe, each pinned file with its SHA-256, what is left out, the limits, the exact command and a digest of all that. Read it, then run the same command with `--approve <digest>`. It looks again and refuses if anything is different.
@@ -49,7 +49,7 @@ That writes nothing. It prints the recipe, each pinned file with its SHA-256, wh
 ## Run it
 
 ```
-check run inbox-permission --root C:\git\onetool
+check run inbox-permission --root C:\code\centimanus
 ```
 
 `--root` is the nearest folder at or above the current one with a `.git`, when you leave it out. The id is printed on standard error as soon as it is on the disk. You can give your own with `--id`.
