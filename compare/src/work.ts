@@ -70,35 +70,30 @@ export function takeWork(ask: { store: string; key: string; closed: string[]; na
   const own = [store, ...(within(temp) === undefined ? [temp] : [])]
   const dir = named ?? own.find((place) => !places.above(place).length) ?? store
 
-  const locks: (() => void)[] = []
-  const release = (): void => {
-    for (const undo of locks.splice(0)) undo()
+  let release = (): void => {}
+  if (dir !== store) {
+    fs.mkdirSync(dir, { recursive: true })
+    release = takeLock(dir, 'run', say, 'running')
   }
+  const mine = [store, ...(dir === store ? [] : [dir])]
+  const passing: (() => void)[] = []
   try {
-    if (dir !== store) {
-      fs.mkdirSync(dir, { recursive: true })
-      locks.push(takeLock(dir, 'run', say, 'running'))
-    }
-    const swept = [store, ...(dir === store ? [] : [dir])]
-    const passing: (() => void)[] = []
     for (const place of own) {
-      if (swept.includes(place) || !leftIn(place).length) continue
+      if (mine.includes(place) || !leftIn(place).length) continue
       try {
         passing.push(takeLock(place, 'run', say, 'running'))
-        swept.push(place)
+        mine.push(place)
       } catch (e) {
         // A run of another store is at work there: nothing in it is an earlier run's.
         if (!(e instanceof Refused)) throw e
       }
     }
-    try {
-      sweep(swept, say)
-    } finally {
-      for (const undo of passing) undo()
-    }
+    sweep(mine, say)
     return { dir, above: places.above(dir), release }
   } catch (e) {
     release()
     throw e
+  } finally {
+    for (const undo of passing) undo()
   }
 }
