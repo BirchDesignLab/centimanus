@@ -87,9 +87,21 @@ function edit(name, from, to) {
   fs.writeFileSync(file, text.replace(from, () => to))
 }
 
+// The run folders in the store, as full paths.
+function runsIn() {
+  try {
+    const [key] = fs.readdirSync(path.join(DATA, 'compare'))
+    const runs = path.join(DATA, 'compare', key, 'runs')
+    return fs.readdirSync(runs).map((id) => path.join(runs, id))
+  } catch {
+    return []
+  }
+}
+
 // The run, with a third save written into the shared folder while its cells are still running.
 function runWithASave(args, save) {
   return new Promise((resolve, reject) => {
+    const earlier = new Set(runsIn())
     const started = Date.now()
     const child = spawn(process.execPath, argv(args), { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
@@ -98,16 +110,11 @@ function runWithASave(args, save) {
     let done = false
     child.stdout.on('data', (d) => (out += d))
     child.stderr.on('data', (d) => (err += d))
-    const cells = () => {
-      try {
-        const [key] = fs.readdirSync(path.join(DATA, 'compare'))
-        return fs.readdirSync(path.join(DATA, 'compare', key, 'cells'))
-      } catch {
-        return []
-      }
-    }
+    // Cells can be made outside the store. The run's own folder is there once its plan is made, and has
+    // no run.json until they are over.
+    const running = () => runsIn().some((dir) => !earlier.has(dir) && !fs.existsSync(path.join(dir, 'run.json')))
     const watch = setInterval(() => {
-      if (savedAt === null && !done && cells().length) {
+      if (savedAt === null && !done && running()) {
         save()
         savedAt = Date.now() - started
       }

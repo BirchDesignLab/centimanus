@@ -17,7 +17,9 @@ const KEPT = new Set(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSY
 
 export class Refused extends Error {}
 
-export type Store = { dir: string; git: string }
+// `scratch`: where scratch folders are made, when that is not `dir`. The cells of a run have it: they go
+// on while captures land, and write nothing beside the store. A store that has it is only read.
+export type Store = { dir: string; git: string; scratch?: string }
 // `past`: the command goes past what it cannot do, so its exit 1 is an answer, with the reason on
 // standard error.
 export type GitAsk = { workTree?: string; index?: string; input?: Buffer | string; past?: boolean }
@@ -92,7 +94,7 @@ export const gitLine = (store: Store, args: string[], ask: GitAsk = {}): string 
 
 /** A scratch folder of its own for one job, removed afterwards. */
 export function withFolder<T>(store: Store, job: (folder: string) => T): T {
-  const dir = fs.mkdtempSync(path.join(store.dir, 'scratch-'))
+  const dir = fs.mkdtempSync(path.join(store.scratch ?? store.dir, 'scratch-'))
   try {
     return job(dir)
   } finally {

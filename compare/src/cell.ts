@@ -10,7 +10,7 @@ import { command, environment, lastLine, MAX_OUTPUT_MB, resolved } from './comma
 import type { Exit } from './command.ts'
 import { contentsOf, since } from './digest.ts'
 import type { Row, Since } from './digest.ts'
-import { copyFolder, fromTop, kindAt, linkInside, removeFolder, targetIn, Unsupported } from './folder.ts'
+import { copyFolder, fromTop, isFolder, kindAt, linkInside, removed, targetIn, Unsupported } from './folder.ts'
 import { git, withScratch } from './git.ts'
 import type { Store } from './git.ts'
 import { artifactSince, keepArtifact, missing } from './kept.ts'
@@ -145,15 +145,6 @@ export function copyPackages(layer: Layer, folder: string): void {
   for (const { made, to } of links) linkInside(folder, made, path.join(folder, to), isFolder(path.join(folder, to)) ?? isFolder(path.join(layer.tree, to)) ?? true)
 }
 
-// null: nothing is there, or nothing that can be told.
-function isFolder(place: string): boolean | null {
-  try {
-    return fs.statSync(place).isDirectory()
-  } catch {
-    return null
-  }
-}
-
 // What became of a cell's packages, by their paths from the top of the tree.
 function packagesSince(layer: Layer, folder: string): Since {
   const all: Since = { new: [], changed: [], gone: [] }
@@ -187,16 +178,6 @@ async function inFolder(store: Store, folder: string, recipe: Recipe, given: Env
   const all = packagesSince(layer, folder)
   const after: After = { new: all.new.length, changed: all.changed.length, gone: all.gone.length, first: all.changed[0] ?? all.gone[0] ?? all.new[0] ?? null }
   return { ...(after.changed || after.gone ? indeterminate(ran, all) : ran), packages: { copyMs, after } }
-}
-
-// Whether the folder is gone. A program the check left behind can hold a file in it.
-function removed(folder: string): boolean {
-  try {
-    removeFolder(folder)
-    return true
-  } catch {
-    return false
-  }
 }
 
 /** `pins`: the paths that judge, the recipe's own among them when it is in the tree. */

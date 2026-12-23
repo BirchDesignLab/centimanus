@@ -1,5 +1,5 @@
-// Folders that can hold links: where a link points, copying one folder into another, making a link,
-// and taking a folder away. A junction on Windows is a link like any other. None of these ever goes
+// Folders that can hold links: where a link points, copying one folder into another, moving one, making
+// a link, and taking a folder away. A junction on Windows is a link like any other. None of these ever goes
 // through a link: what it points at can be the developer's own.
 
 import fs from 'node:fs'
@@ -15,6 +15,9 @@ export class Unsupported extends Error {
     this.refused = refused
   }
 }
+
+const TRIES = 40
+const WAIT_MS = 50
 
 const slashes = (file: string): string => file.split(path.sep).join('/')
 
@@ -71,6 +74,28 @@ export function copyFolder(root: string, from: string, to: string, link: (at: st
   }
 }
 
+/** Whether a folder is at a place, through a link or not. null: nothing is there, or nothing that can be told. */
+export function isFolder(place: string): boolean | null {
+  try {
+    return fs.statSync(place).isDirectory()
+  } catch {
+    return null
+  }
+}
+
+/** Moves a file or a folder. Windows refuses to while another program (a virus scanner, say) looks into it, so it is asked again for a while. */
+export function move(from: string, to: string): void {
+  for (let left = TRIES; ; left--) {
+    try {
+      fs.renameSync(from, to)
+      return
+    } catch (e) {
+      if (left <= 1 || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAIT_MS)
+    }
+  }
+}
+
 /** Makes a link inside `folder` to another place inside it. Any other is never made. */
 export function linkInside(folder: string, made: string, target: string, toFolder: boolean): void {
   if (!inside(folder, made) || !inside(folder, target)) throw new Error(`no link is made from ${made} to ${target}: it would leave ${folder}`)
@@ -118,4 +143,47 @@ export function removeFolder(folder: string, last: Remover = fs.rmSync): void {
   takeLinksOff(folder)
   // A program can hold a file in it for a moment.
   last(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+}
+
+/** Removes a folder, and gives whether it is gone. A program that was left behind can hold a file in it. */
+export function removed(folder: string): boolean {
+  try {
+    removeFolder(folder)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Puts folders of one project into another, at the same paths from the top: moved where the system
+ * lets them be, copied where it does not (to another drive). Each link is made again to the same place
+ * in the other project, since Windows writes down the full path a junction points at. A link out of the
+ * project throws, before anything is moved.
+ */
+export function bring(from: string, to: string, names: string[]): void {
+  const links: { at: string; target: string; toFolder: boolean }[] = []
+  const look = (dir: string): void => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      const at = path.join(dir, d.name)
+      if (d.isDirectory()) look(at)
+      if (!d.isSymbolicLink()) continue
+      const target = targetIn(from, at)
+      const what = `unsupported link ${fromTop(from, at)}`
+      if (target === null) throw new Unsupported(`${what}: it points outside`, what)
+      links.push({ at: fromTop(from, at), target, toFolder: isFolder(path.join(from, target)) ?? true })
+    }
+  }
+  for (const name of names) look(path.join(from, name))
+  for (const name of names) {
+    const [source, place] = [path.join(from, name), path.join(to, name)]
+    takeLinksOff(source)
+    fs.mkdirSync(path.dirname(place), { recursive: true })
+    try {
+      move(source, place)
+    } catch {
+      copyFolder(from, source, place, () => {})
+    }
+  }
+  for (const { at, target, toFolder } of links) linkInside(to, path.join(to, at), path.join(to, target), toFolder)
 }

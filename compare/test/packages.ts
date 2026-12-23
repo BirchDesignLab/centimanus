@@ -3,6 +3,7 @@
 // `node_modules`, and two edits that fail the check only together. No network and no package manager.
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { now, pin, run } from '../src/compare.ts'
 import type { RunAsk, RunRecord } from '../src/compare.ts'
@@ -76,8 +77,12 @@ export function project(files: Record<string, string> = {}, edits: Record<string
   }
 }
 
+// A machine with nothing above any folder: a layer made below a `node_modules` or a `package.json` is
+// its run's alone, and what a test expects to be found again must not hang on what this machine has.
+const CLEAN = { temp: os.tmpdir(), above: () => [] }
+
 export const compared = (p: Project, over: Record<string, unknown> = BUILT, ask: Partial<RunAsk> = {}, check: string = CHECK): Promise<RunRecord> =>
-  run({ root: p.root, data: p.data, ...ask, a: ask.a ?? [p.id('src/left.mjs')], b: ask.b ?? [p.id('src/right.mjs')], recipe: ask.recipe ?? recipe(check, over) })
+  run({ root: p.root, data: p.data, places: CLEAN, ...ask, a: ask.a ?? [p.id('src/left.mjs')], b: ask.b ?? [p.id('src/right.mjs')], recipe: ask.recipe ?? recipe(check, over) })
 
 export const outcomes = (r: RunRecord): string[] => r.cells.map((c) => c.outcome)
 
