@@ -15,8 +15,9 @@ import { git, withScratch } from './git.ts'
 import type { Store } from './git.ts'
 import { artifactSince, keepArtifact, missing } from './kept.ts'
 import type { Layer } from './layer.ts'
+import { pinnedChange, pinnedIn } from './pinned.ts'
 import type { Recipe } from './recipe.ts'
-import type { After, Artifact, Attempt, Step } from './record.ts'
+import type { After, Artifact, Attempt, PinnedSeen, Step } from './record.ts'
 import type { Env } from './where.ts'
 
 export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available' | 'does not install' | 'no artifact' | 'indeterminate'
@@ -34,10 +35,11 @@ export type Ran = {
   build: Step | null
   artifacts: Artifact[]
   check: Attempt['check']
+  pinnedSeen: PinnedSeen | null
 }
 
 /** An attempt that came to its outcome before anything of it ran. */
-export const unrun = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, beside: [], said: null, stdout: '', stderr: '', packages: null, build: null, artifacts: [], check: null })
+export const unrun = (outcome: Outcome, note: string | null): Ran => ({ outcome, note, beside: [], said: null, stdout: '', stderr: '', packages: null, build: null, artifacts: [], check: null, pinnedSeen: null })
 
 const stepOf = (argv: string[], ran: Exit): Step => ({ argv, exit: ran.code, ms: ran.ms, timedOut: ran.timedOut })
 
@@ -80,7 +82,9 @@ function judged(argv: string[], checked: Exit): Ran {
   return ran('crashed', `exit ${checked.code}${said ? ` with the verdict "${said.verdict}"` : ' and no verdict line'}${error ? `: ${error}` : ''}`)
 }
 
-async function attempt(store: Store, folder: string, recipe: Recipe, given: Env): Promise<Ran> {
+// `changed` says, at the moment it is asked, the first path where the cell does not have what is
+// pinned as its tree has it.
+async function attempt(store: Store, folder: string, recipe: Recipe, given: Env, changed: () => string | null): Promise<Ran> {
   let built: Pick<Ran, 'build' | 'stdout' | 'stderr'> = { build: null, stdout: '', stderr: '' }
   if (recipe.build) {
     const argv = resolved(recipe.build)
@@ -105,11 +109,19 @@ async function attempt(store: Store, folder: string, recipe: Recipe, given: Env)
     }
   })
   if (lacks.length) return { ...unrun('no artifact', lacks.join(', ')), ...built, artifacts }
+  // Last before the check: a build can have put another judge where the pinned one was.
+  const before = changed()
+  if (before !== null) return { ...unrun('indeterminate', `the build changed what is pinned: ${before}, so the check did not run`), ...built, artifacts, pinnedSeen: { beforeCheck: 'changed', afterCheck: null, first: before } }
   const argv = resolved(recipe.check)
-  const ran = judged(argv, await command(argv, folder, given, recipe.timeoutMs))
+  const checked = await command(argv, folder, given, recipe.timeoutMs)
+  const first = changed()
+  const pinnedSeen: PinnedSeen = { beforeCheck: 'same', afterCheck: first === null ? 'same' : 'changed', first }
+  let ran = judged(argv, checked)
+  // Whatever it said: what judged is not what is on record.
+  if (first !== null) ran = { ...ran, outcome: 'indeterminate', note: `the check changed what is pinned: ${first}; otherwise ${ran.outcome}${ran.note === null ? '' : ` (${ran.note})`}` }
   const after = artifacts.map((a) => ({ ...a, afterCheck: artifactSince(folder, a) }))
   const touched = after.filter((a) => a.afterCheck !== 'same').map((a) => `the check ${a.afterCheck === 'gone' ? 'removed' : 'changed'} ${a.path}, which the build had made`)
-  return { ...ran, build: built.build, artifacts: after, beside: [...ran.beside, ...touched] }
+  return { ...ran, build: built.build, artifacts: after, pinnedSeen, beside: [...ran.beside, ...touched] }
 }
 
 /** Puts the packages of a layer into a cell: the bytes, and each link made again to the same place in the cell. */
@@ -156,8 +168,8 @@ function indeterminate(ran: Ran, { changed, gone }: Since): Ran {
   return { ...ran, outcome: 'indeterminate', note: `the build or the check changed the packages it ran on: ${first}${more ? `, and ${more} more` : ''}; otherwise ${ran.outcome}${ran.note === null ? '' : ` (${ran.note})`}` }
 }
 
-async function inFolder(store: Store, folder: string, recipe: Recipe, given: Env, layer: Layer | null): Promise<Ran> {
-  if (!layer) return await attempt(store, folder, recipe, given)
+async function inFolder(store: Store, folder: string, recipe: Recipe, given: Env, layer: Layer | null, changed: () => string | null): Promise<Ran> {
+  if (!layer) return await attempt(store, folder, recipe, given, changed)
   const started = performance.now()
   try {
     copyPackages(layer, folder)
@@ -166,7 +178,7 @@ async function inFolder(store: Store, folder: string, recipe: Recipe, given: Env
     throw e
   }
   const copyMs = Math.round(performance.now() - started)
-  const ran = await attempt(store, folder, recipe, given)
+  const ran = await attempt(store, folder, recipe, given, changed)
   const all = packagesSince(layer, folder)
   const after: After = { new: all.new.length, changed: all.changed.length, gone: all.gone.length, first: all.changed[0] ?? all.gone[0] ?? all.new[0] ?? null }
   return { ...(after.changed || after.gone ? indeterminate(ran, all) : ran), packages: { copyMs, after } }
@@ -182,12 +194,14 @@ function removed(folder: string): boolean {
   }
 }
 
-export async function runCell(store: Store, tree: string, folder: string, recipe: Recipe, env: Env, layer: Layer | null): Promise<Ran> {
+/** `pins`: the paths that judge, the recipe's own among them when it is in the tree. */
+export async function runCell(store: Store, tree: string, folder: string, recipe: Recipe, env: Env, layer: Layer | null, pins: string[]): Promise<Ran> {
   const given = environment(recipe.env, env, folder)
   let ran: Ran
   try {
     checkout(store, tree, folder)
-    ran = await inFolder(store, folder, recipe, given, layer)
+    const held = pinnedIn(store, tree, pins)
+    ran = await inFolder(store, folder, recipe, given, layer, () => pinnedChange(folder, pins, held))
   } catch (e) {
     removed(folder)
     throw e

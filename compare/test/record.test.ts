@@ -117,6 +117,7 @@ test('9: each field of each line is what the test works out by itself', async ()
       tree: cell.tree,
       recipe: { sha256: sha(bytes), kept: `recipes/${sha(bytes)}.json` },
       pinned: [{ path: 'gone.mjs', sha256: null }, { path: 'tools/build.mjs', sha256: sha(fs.readFileSync(path.join(p.root, 'tools/build.mjs'))) }],
+      pinnedSeen: { beforeCheck: 'same', afterCheck: 'same', first: null },
       toolchain: { node: process.version, platform: process.platform, arch: process.arch, npm: null },
       layer: { key, install: `${r.id}/install-1`, packages: packages.map(({ path, sha256 }) => ({ path, sha256 })), copyMs: line.layer?.copyMs, after: { new: 0, changed: 0, gone: 0, first: null } },
       build: { argv: [process.execPath, 'tools/build.mjs'], exit: 0, ms: line.build?.ms, timedOut: false },
@@ -142,13 +143,13 @@ test('9: what did not run is null: no install, a cell that does not install, one
   await compared(p, { build: ['node', '-e', 'process.exit(4)'], artifacts: ['dist'] })
   await compared(p, { ...BUILT, packages: ['modules'] })
   const of = (n: number): unknown[] => {
-    const { layer, build, artifacts, check, outcome, trace, toolchain } = attemptsOf(p)[n * 4] as Attempt
-    return [layer, build && build.exit, artifacts, check && [check.exit, check.verdict], outcome, trace === null, toolchain.npm]
+    const { layer, build, artifacts, check, outcome, trace, toolchain, pinnedSeen } = attemptsOf(p)[n * 4] as Attempt
+    return [layer, build && build.exit, artifacts, check && [check.exit, check.verdict], outcome, trace === null, toolchain.npm, pinnedSeen]
   }
   assert.deepEqual([of(0), of(1), of(2)], [
-    [null, null, [], [0, 'pass'], 'pass', false, null],
-    [null, 4, [], null, 'does not build', true, null],
-    [null, null, [], null, 'does not install', true, null],
+    [null, null, [], [0, 'pass'], 'pass', false, null, { beforeCheck: 'same', afterCheck: 'same', first: null }],
+    [null, 4, [], null, 'does not build', true, null, null],
+    [null, null, [], null, 'does not install', true, null, null],
   ])
   assert.equal(installsOf(p)[0]?.packages, null)
 })

@@ -49,6 +49,9 @@ export type Artifact = {
 /** What became of a cell's packages. `first`: the first that was changed or is gone; when there is none, the first new one. */
 export type After = { new: number; changed: number; gone: number; first: string | null }
 
+/** Whether the cell held what is pinned as its tree has it: just before the check, and right after it. `afterCheck`: null when no check ran. `first`: the first path that differed. */
+export type PinnedSeen = { beforeCheck: 'same' | 'changed'; afterCheck: 'same' | 'changed' | null; first: string | null }
+
 export type AttemptStart = { kind: 'attempt-start'; id: string; run: string; cell: CellName; attempt: number; tree: string; at: string }
 export type Attempt = {
   kind: 'attempt'
@@ -61,6 +64,8 @@ export type Attempt = {
   tree: string
   recipe: { sha256: string; kept: string }
   pinned: { path: string; sha256: string | null }[]
+  // null: the attempt did not come to the point before the check.
+  pinnedSeen: PinnedSeen | null
   toolchain: { node: string; platform: string; arch: string; npm: string | null }
   layer: { key: string; install: string; packages: { path: string; sha256: string }[]; copyMs: number; after: After } | null
   build: Step | null

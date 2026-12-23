@@ -18,7 +18,7 @@ import type { Env } from './where.ts'
 export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null; attempts: Attempt[] }
 
 /** `cells`: the folder the cells of this run are in. `dir`: where its output goes. `kept`: where the recipe's bytes are. */
-export type Job = { store: Store; recipe: Recipe; env: Env; run: string; cells: string; dir: string; kept: string; pinned: Attempt['pinned']; log: Log }
+export type Job = { store: Store; recipe: Recipe; env: Env; run: string; cells: string; dir: string; kept: string; pins: string[]; pinned: Attempt['pinned']; log: Log }
 
 export const shortSha = (sha256: string): string => sha256.slice(0, 12)
 
@@ -38,7 +38,7 @@ async function attempt(job: Job, name: string, n: number, tree: string, prepared
   job.log({ kind: 'attempt-start', id, run, cell, attempt: n, tree, at: start })
   const layer = prepared && 'layer' in prepared ? prepared.layer : null
   // Every attempt has a folder of its own, so nothing one leaves can reach another.
-  const ran = prepared && 'failed' in prepared ? unrun('does not install', prepared.failed) : await runCell(store, tree, path.join(job.cells, `${name}-${n}`), recipe, job.env, layer)
+  const ran = prepared && 'failed' in prepared ? unrun('does not install', prepared.failed) : await runCell(store, tree, path.join(job.cells, `${name}-${n}`), recipe, job.env, layer, job.pins)
 
   const label = path.join(job.dir, n === 1 ? name : `${name}-${n}`)
   let trace: string | null = null
@@ -61,6 +61,7 @@ async function attempt(job: Job, name: string, n: number, tree: string, prepared
     tree,
     recipe: { sha256: recipe.sha256, kept: job.kept },
     pinned: job.pinned,
+    pinnedSeen: ran.pinnedSeen,
     toolchain: { node: process.version, platform: process.platform, arch: process.arch, npm: [recipe.install, recipe.build, recipe.check].some((argv) => argv?.[0] === 'npm') ? npmOf().version : null },
     layer: layer && ran.packages && { key: layer.key, install: layer.install, packages: layer.packages.map(({ path, sha256 }) => ({ path, sha256 })), ...ran.packages },
     build: ran.build,

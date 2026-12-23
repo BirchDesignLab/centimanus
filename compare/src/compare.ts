@@ -1,10 +1,9 @@
 // The operations: pin the start, take the finish and list the units since, run the versions, show the
 // last run, list the captures. Everything written goes under <data>/compare/<key>/, one folder per worktree.
 
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { capture, HEAD, headOf, nulList, scan, textOf } from './capture.ts'
+import { capture, HEAD, headOf, scan, textOf } from './capture.ts'
 import type { Between, Left, Machine } from './capture.ts'
 import { attempts } from './attempt.ts'
 import type { Cell, Job } from './attempt.ts'
@@ -14,17 +13,18 @@ import type { Captured, Listed } from './chain.ts'
 import { choose } from './choice.ts'
 import type { Ask, Pick, Side } from './choice.ts'
 import { resolved } from './command.ts'
-import { git, gitLine, openStore, Refused } from './git.ts'
+import { gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import { keepRecipe } from './kept.ts'
 import { layersFor } from './layer.ts'
 import type { Prepared } from './layer.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
+import { pinnedIn, under } from './pinned.ts'
 import { readRecipe } from './recipe.ts'
 import { interrupted, openLog } from './record.ts'
 import { argument, quote, SHELL } from './shell.ts'
-import { listTree, readBlobs, units } from './units.ts'
+import { listTree, units } from './units.ts'
 import type { Kind, Range, Unit } from './units.ts'
 import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
 import type { Env } from './where.ts'
@@ -274,19 +274,12 @@ export function chain(w: Where): { steps: Step[]; finish: number | null } {
   }
 }
 
-// Is this file the pinned one, or in the pinned folder? Letter case is not told apart.
-const under = (pin: string, file: string): boolean => `${file.toLowerCase()}/`.startsWith(`${pin.toLowerCase()}/`)
-
 // The pinned files with a hash of each. Every unit that touches one is on in every cell, so every cell
 // has them as the finish does.
 function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
-  const files = nulList(git(d.store, ['ls-tree', '-r', '-z', '--full-tree', finish]))
-    .map((line) => ({ oid: line.slice(0, line.indexOf('\t')).split(' ')[2] as string, path: textOf(line.slice(line.indexOf('\t') + 1)) }))
-    .filter((f) => pinned.some((p) => under(p, f.path)))
-  const found: Judge['pinned'] = pinned.filter((p) => !files.some((f) => under(p, f.path))).map((p) => ({ path: p, sha256: null }))
-  readBlobs(d.store, files.map((f) => f.oid), (bytes, i) => {
-    found.push({ path: files[i]?.path as string, sha256: crypto.createHash('sha256').update(bytes).digest('hex') })
-  })
+  const files = [...pinnedIn(d.store, finish, pinned)]
+  const found: Judge['pinned'] = pinned.filter((p) => !files.some(([f]) => under(p, f))).map((p) => ({ path: p, sha256: null }))
+  for (const [file, sha256] of files) found.push({ path: file, sha256 })
   return found.sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
@@ -365,7 +358,7 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const ms = { build: 0, run: 0 }
   const cellsOfRun = path.join(d.dir, 'cells', id)
   const log = openLog(d.store)
-  const job: Job = { store: d.store, recipe, env: ask.env ?? process.env, run: id, cells: cellsOfRun, dir, kept: keepRecipe(d.store, recipe), pinned: judge.pinned, log }
+  const job: Job = { store: d.store, recipe, env: ask.env ?? process.env, run: id, cells: cellsOfRun, dir, kept: keepRecipe(d.store, recipe), pins: pinned, pinned: judge.pinned, log }
   const layerFor = recipe.install && layersFor(job)
   const cell = async (name: string, ids: number[]): Promise<Cell> => {
     const none = { name, tree: null, summary: null, trace: null, attempts: [] }
