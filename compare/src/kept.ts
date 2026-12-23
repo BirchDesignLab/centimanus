@@ -85,17 +85,22 @@ export const missing = (name: string): Artifact => ({ path: name, kind: 'missing
 export function keepArtifact(store: Store, cell: string, name: string): Artifact {
   const kind = kindAt(cell, name)
   if (kind === 'missing') return missing(name)
-  if (kind === 'link') throw new Unsupported(`unsupported link ${name}`)
+  if (kind === 'link') {
+    // The path itself, or the folder on the way to it. It is not followed, so nothing is said of what is there.
+    const parts = name.split('/')
+    const link = parts.map((_, i) => parts.slice(0, i + 1).join('/')).find((p) => kindAt(cell, p) === 'link') as string
+    return { ...missing(name), kind: 'link', refused: `unsupported link ${link}` }
+  }
   if (kind === 'other') throw new Unsupported(`unsupported file ${name}`)
   return aside(store, 'artifacts', (copy) => {
     const from = path.join(cell, name)
+    // The copy goes past each link, so what is counted in it is the files.
+    const links: string[] = []
     if (kind === 'file') fs.copyFileSync(from, copy)
-    else {
-      copyFolder(cell, from, copy, (at) => {
-        throw new Unsupported(`unsupported link ${fromTop(cell, at)}: what holds a link is not kept`)
-      })
-    }
+    else copyFolder(cell, from, copy, (at) => void links.push(fromTop(cell, at)))
     const digest = digestAt(copy, kind)
+    const [link] = links.sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')))
+    if (link !== undefined) return { ...missing(name), kind, files: digest.files, bytes: digest.bytes, refused: `unsupported link ${link}` }
     const place = path.join(store.dir, 'artifacts', kind, digest.sha256, 'content')
     put(store, copy, place, kind, digest.sha256)
     return { path: name, kind, ...digest, kept: inStore(store, place), afterCheck: null }

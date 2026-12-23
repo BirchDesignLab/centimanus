@@ -269,6 +269,34 @@ test('11: a declared artifact the build did not make, or one that holds a link, 
   assert.equal(fs.existsSync(ran), false)
 })
 
+test('11: an artifact that holds a link, or is one, is said to be what it is, with what was refused', async () => {
+  const p = project()
+  const ran = path.join(tmp('compare-seen'), 'ran')
+  const check = `import fs from 'node:fs'\nfs.writeFileSync(${JSON.stringify(ran)}, '')\n${PASS}`
+  const made = (code: string): string[] => ['node', '-e', `const fs = require('node:fs'); const link = (to, at) => fs.symlinkSync(require('node:path').resolve(to), at, 'junction'); ${code}`]
+  const nothing = { sha256: null, kept: null, afterCheck: null }
+  const linesFor = async (build: string[], artifacts: string[]): Promise<Attempt> => {
+    const r = await compared(p, { build, artifacts }, {}, check)
+    assert.deepEqual(outcomes(r), Array(4).fill('no artifact'))
+    // The first cell of the four this run wrote down.
+    const line = attemptsOf(p).at(-4) as Attempt
+    assert.deepEqual(r.cells[0]?.attempts, [line])
+    return line
+  }
+
+  // Two links, and the first by its bytes is named. The files beside them are counted.
+  const held = await linesFor(made("fs.mkdirSync('dist/sub', { recursive: true }); fs.writeFileSync('dist/a', 'abc'); fs.writeFileSync('dist/sub/b', 'de'); link('src', 'dist/sub/z'); link('src', 'dist/src'); fs.writeFileSync('fine.txt', 'x')"), ['dist', 'fine.txt'])
+  assert.deepEqual(held.artifacts[0], { path: 'dist', kind: 'folder', ...nothing, files: 2, bytes: 5, refused: 'unsupported link dist/src' })
+  assert.deepEqual([held.artifacts[1]?.kind, Object.keys(held.artifacts[1] ?? {}).includes('refused'), held.check], ['file', false, null])
+  assert.deepEqual(fs.readdirSync(path.join(storeDir(p.data), 'artifacts')), ['file'], 'nothing of the folder is kept')
+
+  // The path itself is a link, to a folder of the same cell: its files are not told as the artifact's.
+  const is = await linesFor(made("fs.mkdirSync('real'); fs.writeFileSync('real/x', 'x'); link('real', 'dist')"), ['dist', 'dist/x'])
+  assert.deepEqual(is.artifacts, ['dist', 'dist/x'].map((name) => ({ path: name, kind: 'link', ...nothing, files: 0, bytes: 0, refused: 'unsupported link dist' })))
+  assert.match((await compared(p, { build: made("fs.mkdirSync('real'); link('real', 'dist')"), artifacts: ['dist'] }, {}, check)).cells[0]?.note ?? '', /^unsupported link dist: a link is not followed$/)
+  assert.equal(fs.existsSync(ran), false)
+})
+
 test('11: a file that holds exactly [] and an empty folder have one digest, and each is kept at a place of its own', async () => {
   const p = project()
   await compared(p, { build: ['node', '-e', "fs.mkdirSync('empty'); fs.writeFileSync('list.json', '[]')"], artifacts: ['empty', 'list.json'] }, {}, PASS)

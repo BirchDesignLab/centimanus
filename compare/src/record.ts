@@ -35,15 +35,21 @@ export type CellName = 'neither' | 'a' | 'b' | 'both'
 /** A command as it was started. `exit`: null when it was ended or could not start. */
 export type Step = { argv: string[]; exit: number | null; ms: number; timedOut: boolean }
 
-/** What a build made. `missing`: it is not there, or it is nothing that can be kept. `afterCheck`: null when no check ran. */
+/**
+ * What a build made. `missing`: it is not there, or it is nothing that can be kept. `link`: the path
+ * is a link, or goes through one. `afterCheck`: null when no check ran. `refused`: there only when a
+ * link kept it from being kept; a folder then has no digest, and its files and bytes are those of the
+ * files in it.
+ */
 export type Artifact = {
   path: string
-  kind: 'file' | 'folder' | 'missing'
+  kind: 'file' | 'folder' | 'link' | 'missing'
   sha256: string | null
   files: number
   bytes: number
   kept: string | null
   afterCheck: 'same' | 'changed' | 'gone' | null
+  refused?: string
 }
 
 /** What became of a cell's packages. `first`: the first that was changed or is gone; when there is none, the first new one. */

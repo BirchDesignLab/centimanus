@@ -101,7 +101,8 @@ async function attempt(store: Store, folder: string, recipe: Recipe, given: Env,
   const artifacts = recipe.artifacts.map((name) => {
     try {
       const made = keepArtifact(store, folder, name)
-      if (made.kind === 'missing') lacks.push(`${name} is not there after the build`)
+      if (made.refused !== undefined) lacks.push(`${made.refused}: ${made.kind === 'link' ? 'a link is not followed' : 'what holds a link is not kept'}`)
+      else if (made.kind === 'missing') lacks.push(`${name} is not there after the build`)
       return made
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e
