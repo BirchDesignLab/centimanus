@@ -99,9 +99,9 @@ test('what a killed run left of its lock is taken over, and that is said', async
   assert.deepEqual(said, [`took over the lock of \`run\`, process ${pid}, started 2026-01-01T00:00:00.000Z: that process is gone`])
 })
 
-test('a run that ends while another process has the store waits for it, and is then the last run', async () => {
-  const w = two()
-  const dir = storeDir(w.data)
+// Another process takes the store's lock, as a capture does, and lets it go after a second. It is held
+// when this returns, and the file says when it was let go.
+function heldElsewhere(dir: string): string {
   const held = path.join(tmp('compare-seen'), 'held')
   const holds = `import fs from 'node:fs'
 const { takeLock } = await import(${JSON.stringify(new URL('../src/lock.ts', import.meta.url).href)})
@@ -109,18 +109,25 @@ const release = takeLock(${JSON.stringify(dir)}, 'watch', () => {})
 fs.writeFileSync(${JSON.stringify(held)}, '')
 setTimeout(() => { fs.writeFileSync(${JSON.stringify(held)}, String(Date.now())); release() }, 1000)
 `
-  const r = await run({
-    ...w,
-    a: [1],
-    b: [2],
-    recipe: recipe(PASS),
-    during: (cell) => {
-      if (cell !== 'both') return
-      spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', holds], { stdio: 'ignore', windowsHide: true })
-      const until = Date.now() + 20_000
-      while (!fs.existsSync(held) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
-    },
-  })
+  spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', holds], { stdio: 'ignore', windowsHide: true })
+  const until = Date.now() + 20_000
+  while (!fs.existsSync(held) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+  assert.ok(fs.existsSync(held), 'the other process has the lock')
+  return held
+}
+
+test('a run that starts while another process has the store waits for it, and runs', async () => {
+  const w = two()
+  const held = heldElsewhere(storeDir(w.data))
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(PASS) })
+  assert.ok(Number(fs.readFileSync(held, 'utf8')) > 0, 'the run was made after the lock was let go')
+  assert.deepEqual(r.cells.map((c) => c.outcome), four('pass'))
+})
+
+test('a run that ends while another process has the store waits for it, and is then the last run', async () => {
+  const w = two()
+  let held = ''
+  const r = await run({ ...w, a: [1], b: [2], recipe: recipe(PASS), during: (cell) => void (cell === 'both' && (held = heldElsewhere(storeDir(w.data)))) })
   assert.ok(Number(fs.readFileSync(held, 'utf8')) > 0, 'the run came to its end after the lock was let go')
   assert.equal(show(w).record.id, r.id)
 })
@@ -129,7 +136,7 @@ test('a run that cannot have the store at its end says where it is kept, and mov
   const w = two()
   const before = stateOf(w)
   let release = (): void => {}
-  const ended = run({ ...w, a: [1], b: [2], recipe: recipe(PASS), landMs: 100, during: (cell) => void (cell === 'both' && (release = takeLock(storeDir(w.data), 'watch', () => {}))) })
+  const ended = run({ ...w, a: [1], b: [2], recipe: recipe(PASS), waitMs: 100, during: (cell) => void (cell === 'both' && (release = takeLock(storeDir(w.data), 'watch', () => {}))) })
   await assert.rejects(ended, (e: Error) => {
     const [id, ...more] = fs.readdirSync(path.join(storeDir(w.data), 'runs'))
     const dir = path.join(storeDir(w.data), 'runs', id as string)

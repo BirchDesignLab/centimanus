@@ -33,7 +33,8 @@ test('a second command on one worktree is refused, from this process or another,
     ...w,
     between: () => {
       for (const job of [() => pin(w), () => now(w), () => show(w)]) assert.throws(job, first)
-      refused.push(assert.rejects(run({ ...w, a: [1], b: [2], recipe: recipe(PASS) }), first))
+      // A run waits for the store, so one that is not to wait says so.
+      refused.push(assert.rejects(run({ ...w, a: [1], b: [2], recipe: recipe(PASS), waitMs: 0 }), first))
       const other = cli(w.data, 'now', '--root', w.root)
       assert.equal(other.status, 2)
       assert.match(other.stderr, first)

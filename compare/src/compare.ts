@@ -49,8 +49,8 @@ export type RunAsk = Where & Ask & {
   places?: Places
   // Called after each cell, so a test can save a file while cells run.
   during?: (cell: string) => void
-  // For a test: how long the end of a run waits for the store's lock.
-  landMs?: number
+  // For a test: how long a run waits for the store's lock, at its start and at its end.
+  waitMs?: number
 }
 
 export type Point = { commit: string; tree: string; at: string }
@@ -98,7 +98,8 @@ type State = { root: string; pin: Point & { exclude: string[] }; finish: Point |
 type Place = { root: string; dir: string; key: string; closed: string[] }
 type Desk = Place & { store: Store; release: () => void }
 
-const LAND_MS = 60_000
+// How long a run waits for a capture to let the store go.
+const WAIT_MS = 60_000
 
 // A change to one of these means other installed packages. With no install in the recipe no cell has any.
 const MANIFESTS = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|pyproject\.toml|poetry\.lock|uv\.lock|requirements[^/]*\.txt|Gemfile(\.lock)?)$/
@@ -123,9 +124,8 @@ function placeOf(w: Where): Place {
   return { root, dir, key, closed }
 }
 
-// The store there, and the lock on it: whoever asks for one releases it.
-function deskAt(at: Place, w: Where, command: string): Desk {
-  const release = takeLock(at.dir, command, telling(w))
+// The store there, under a lock that is already held: whoever asks for one releases it.
+function openDesk(at: Place, release: () => void): Desk {
   try {
     return { ...at, store: openStore(at.dir), release }
   } catch (e) {
@@ -134,7 +134,10 @@ function deskAt(at: Place, w: Where, command: string): Desk {
   }
 }
 
-const desk = (w: Where, command: string): Desk => deskAt(placeOf(w), w, command)
+function desk(w: Where, command: string): Desk {
+  const at = placeOf(w)
+  return openDesk(at, takeLock(at.dir, command, telling(w)))
+}
 
 const stateFile = (store: Store): string => path.join(store.dir, 'state.json')
 const watchFile = (store: Store): string => path.join(store.dir, 'watch.json')
@@ -324,7 +327,8 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
   let work: Work | null = null
   try {
     work = takeWork({ store: at.dir, key: at.key, closed: at.closed, named: ask.work, places: ask.places ?? PLACES, say: telling(ask) })
-    const d = deskAt(at, ask, 'run')
+    // A capture has the store for a moment, and beside a watch a run can well start in one.
+    const d = openDesk(at, await awaitLock(at.dir, 'run', telling(ask), ask.waitMs ?? WAIT_MS))
     let plan: Plan
     try {
       plan = planned(d, ask)
@@ -345,7 +349,7 @@ export async function run(ask: RunAsk): Promise<RunRecord> {
 // Makes a run the last one, in the state as it is by now: a finish or a pin that came meanwhile stays.
 async function land(d: Desk, { id, dir }: Plan, ask: RunAsk): Promise<void> {
   try {
-    const release = await awaitLock(d.dir, 'run', telling(ask), ask.landMs ?? LAND_MS)
+    const release = await awaitLock(d.dir, 'run', telling(ask), ask.waitMs ?? WAIT_MS)
     try {
       writeJson(stateFile(d.store), { ...readState(d), last: id } satisfies State)
     } finally {
