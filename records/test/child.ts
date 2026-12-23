@@ -33,7 +33,7 @@ if (mode === 'add') {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, HOLD_MS)
     })
   }
-  process.disconnect()
+  process.disconnect?.()
 } else {
   const tables = (db.prepare("select name from sqlite_master where type in ('table', 'trigger', 'index') order by name").all() as { name: string }[]).map((r) => r.name)
   const version = (db.prepare('pragma user_version').get() as { user_version: number }).user_version
