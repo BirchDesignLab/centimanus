@@ -23,6 +23,7 @@
     "conduct": "node --disable-warning=ExperimentalWarning conductor/src/main.ts",
     "wire": "node --disable-warning=ExperimentalWarning wire/src/main.ts",
     "compare": "node --disable-warning=ExperimentalWarning compare/src/main.ts",
+    "atlas": "node --disable-warning=ExperimentalWarning atlas/src/main.ts",
     "engine": "node --disable-warning=ExperimentalWarning engine/src/main.ts",
     "demo": "node --disable-warning=ExperimentalWarning scripts/demo.mjs"
   },
