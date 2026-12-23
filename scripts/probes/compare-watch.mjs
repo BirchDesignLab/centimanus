@@ -9,8 +9,10 @@
 // and stats files (size and modified time), and never opens a file of the watched folder. No store
 // is made and nothing is captured. It asks git which folders are ignored. --capture adds captures
 // of the content through compare, into a private store under <out>/data: copies of the files,
-// untracked ones included, which stay until someone deletes them. --exclude and the built-in names
-// leave out events only. They keep no file out of a capture: the repository's ignore rules do that.
+// untracked ones included, which stay until someone deletes them. What --exclude and the built-in
+// names leave out of the events they leave out of every capture too, at any depth, and so do the
+// repository's ignore rules. None of these keeps out a file the repository tracks: that is captured.
+// If a save was seen since the last capture, one more is taken when the watch ends.
 //
 // It never reads a session's transcript or rollout, installs or calls a hook, changes the project,
 // runs a check or a recipe, or opens a network connection. It pays for nothing and starts no vendor.
@@ -45,7 +47,7 @@ const BIN_MS = 5 * 60_000
 const INTERVALS = [5, 15, 30, 60, 120]
 const LEFT_SHOWN = 10
 const SIGNALS = ['SIGINT', 'SIGBREAK', 'SIGTERM', 'SIGHUP']
-// Anything with a part of this name is left out of the events, at any depth.
+// Anything with a part of this name is left out of the events and the captures, at any depth.
 const EXCLUDED = ['node_modules', 'dist', 'build', '.next', 'coverage', '.turbo', 'out']
 const CANNOT = [
   'It cannot say who made a save.',
@@ -183,8 +185,8 @@ function counted(found, id) {
  * the one before and since the pin. `between` is compare's hook between its two scans, for tests.
  * `paths` in what comes back is for the caller's own use and is never written.
  */
-export function makeLooker({ root, data, salt, between }) {
-  const where = { root, data, between, say: (line) => process.stderr.write(`compare-watch: ${line}\n`) }
+export function makeLooker({ root, data, salt, between, recipe }) {
+  const where = { root, data, between, recipe, say: (line) => process.stderr.write(`compare-watch: ${line}\n`) }
   const id = (file) => fileId(salt, file)
   // The tree of the last look that had one.
   let last = null
@@ -246,6 +248,13 @@ function inWorker(ask) {
   }
 }
 
+// Compare takes what to leave out from a recipe, as ignore patterns: each name is written so that
+// git reads it as that name and nothing else. It asks for a check, which the probe never runs.
+function leftOutRecipe(names) {
+  const exclude = names.filter(Boolean).map((name) => name.replace(/[\\*?[\]!# ]/g, '\\$&'))
+  return `${JSON.stringify({ capture: { exclude }, check: ['never-run'] })}\n`
+}
+
 // What a caller's environment may still say to git, as in compare.
 const GIT_KEPT = new Set(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM', 'GIT_EXEC_PATH'])
 
@@ -287,7 +296,9 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
     if (capture) {
       fs.mkdirSync(data, { recursive: true })
       fs.writeFileSync(path.join(data, 'salt'), salt.toString('hex'))
-      engine = looker({ root, data, salt })
+      const recipe = path.join(data, 'recipe.json')
+      fs.writeFileSync(recipe, leftOutRecipe([...EXCLUDED, ...exclude]))
+      engine = looker({ root, data, salt, recipe })
     }
     const id = (file) => fileId(salt, file)
 
@@ -449,6 +460,8 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
     let gap = minGapMs
     let busy = null
     let lastStart = 0
+    // Why the newest capture failed, if it did.
+    let lastFailed
     let timerDue = 0
     let savesAtStart = 0
     // The saves seen when the last capture that worked began.
@@ -465,7 +478,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
     let quietLooks = 0
     const longestNoChange = { looks: 0, seconds: 0 }
     const times = []
-    const reasons = { start: 0, quiet: 0, timer: 0 }
+    const reasons = { start: 0, quiet: 0, timer: 0, stop: 0 }
     const failures = new Map()
     const changedFiles = new Map()
 
@@ -504,6 +517,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
         line.slower = { minGapSeconds: gap / 1000, everySeconds: every / 1000, because: `the capture took ${ms} ms` }
       }
       note(line)
+      lastFailed = seen.failed
       const what = seen.failed !== undefined ? `failed: ${seen.failed}` : because === 'start' ? 'pinned' : `${seen.changed ? 'changed' : 'same'} files=${seen.files.length} units=${seen.units}`
       say(`${clock(at)} ${because} ${what} ms=${ms}${line.slower ? ` min-gap=${line.slower.minGapSeconds}s` : ''}`)
     }
@@ -575,12 +589,20 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       await sleep(Math.max(1, Math.min(STEP_MS, end - t)))
     }
 
+    // A save made just before the stop may still be on its way here.
+    await sleep(STEP_MS)
     watcher?.close()
     watcher = null
     flush(true)
     await busy
+    let lastCapture
+    if (capture && saves.length > savesAtLast) {
+      take('stop')
+      await busy
+      if (lastFailed !== undefined) lastCapture = `failed: ${lastFailed}`
+    }
     const to = Date.now()
-    note({ at: time(to), ended: why })
+    note({ at: time(to), ended: why, lastCapture })
     const measured = measure(saves, from, to)
     const summary = {
       mode: capture ? 'capture' : 'metadata',

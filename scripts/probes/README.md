@@ -506,17 +506,18 @@ It costs nothing and starts no vendor. **It never reads a session's transcript o
 - `events.jsonl`: one line per notification: time, kind, id, extension, size and modified time or `gone`. `same` marks activity that is not a save.
 - `watch.jsonl`: one line per capture (why it was taken, how long it took, the tree, counts of units), and anything that went wrong.
 - `summary.json`: `observed` (counted), `inferred` (bursts, quiet periods, sampling loss, changes no event told of) and `cannot`.
-- `data/`, with `--capture` only: compare's store, and the salt.
+- `data/`, with `--capture` only: compare's store, the salt, and `recipe.json`, which tells compare what to leave out. Its check is never run.
 
 No path and no line of a file is in the three files or on standard output. A file is an id: an HMAC of its path with a salt made at the start. Without `--capture` the salt is never written, so the ids cannot be turned back into names. With it the salt is in `data/salt`.
 
-With `--capture`, a capture is taken when the folder has been quiet after a save, never closer than `--min-gap` to the last one, and every `--every` seconds with or without a save, which is how a change that no notification told of is found. A capture that takes over 10 seconds, or over a quarter of `--min-gap`, doubles that gap, up to 15 minutes.
+With `--capture`, a capture is taken when the folder has been quiet after a save, never closer than `--min-gap` to the last one, and every `--every` seconds with or without a save, which is how a change that no notification told of is found. When the watch ends (time limit, stop file or interrupt) and a save was seen since the last capture, one more is taken before the last line and the summary. If it fails, the last line of `watch.jsonl` says so in `lastCapture`, and the probe still exits 0. A capture that takes over 10 seconds, or over a quarter of `--min-gap`, doubles that gap, up to 15 minutes.
 
 Make the file `<out>/stop`, or press Ctrl-C, to end it early.
 
 Read the numbers with these in mind:
 
-- `--exclude`, and the built-in `node_modules`, `dist`, `build`, `.next`, `coverage`, `.turbo` and `out`, leave out events only. A capture follows the repository's ignore rules alone, so such a folder that is not ignored is copied and counted in units.
+- What `--exclude`, and the built-in `node_modules`, `dist`, `build`, `.next`, `coverage`, `.turbo` and `out`, leave out of the events is left out of every capture too: a file or folder of such a name, at any depth, ignored by the repository or not.
+- **A file the repository tracks is captured whatever its name or folder**: compare always takes tracked files.
 - Single ignored files are not ignored folders: their saves are in the events and in no capture.
 - A folder renamed or moved says nothing about the files in it. They count no save, and with `--capture` they can show as changes no event told of.
 

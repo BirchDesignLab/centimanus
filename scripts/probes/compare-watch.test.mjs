@@ -290,7 +290,7 @@ test('rule 7: the summary counts the captures, with what is observed and what is
   assert.deepEqual(summary, summaryOf(out))
   const c = summary.observed.captures
   assert.equal(c.looks, 6)
-  assert.deepEqual(c.why, { start: 1, quiet: 0, timer: 5 })
+  assert.deepEqual(c.why, { start: 1, quiet: 0, timer: 5, stop: 0 })
   assert.equal(c.changed, 2)
   assert.deepEqual(c.failed, { 'files still changing': 1 })
   assert.equal(c.filesChanged, 2)
@@ -601,9 +601,9 @@ test('rules 4 and 8: with captures, no path and no line of a file is kept or pri
   assert.ok(looks(out).some((l) => l.files?.includes(id)))
   assert.deepEqual(looks(out)[0].left.first, [{ id: fileId(salt, `${name}-inner`), why: 'a repository of its own' }])
 
-  const perLook = ran.stdout.split('\n').filter((l) => / (start|quiet|timer) /.test(l))
+  const perLook = ran.stdout.split('\n').filter((l) => / (start|quiet|timer|stop) /.test(l))
   assert.equal(perLook.length, looks(out).length, 'one line per capture')
-  for (const line of perLook) assert.match(line, /^\d\d:\d\d:\d\dZ (start pinned|(quiet|timer) (changed|same) files=\d+ units=\d+|(start|quiet|timer) failed: [a-z ]+) ms=\d+( min-gap=[\d.]+s)?$/)
+  for (const line of perLook) assert.match(line, /^\d\d:\d\d:\d\dZ (start pinned|(quiet|timer|stop) (changed|same) files=\d+ units=\d+|(start|quiet|timer|stop) failed: [a-z ]+) ms=\d+( min-gap=[\d.]+s)?$/)
 })
 
 test('a save is captured once the folder is quiet, and captures keep their distance', SLOW, async () => {
@@ -688,4 +688,82 @@ process.exitCode = await probe.main(process.argv.slice(1))`
   assert.equal(ended(out), 'Ctrl-C')
   assert.equal(looks(out).length, 1)
   assert.equal(summaryOf(out).observed.captures.looks, 1)
+})
+
+/** The paths, and one file, of the newest capture in the store under `out`. */
+function newest(out) {
+  const store = path.join(storeDir(path.join(out, 'data')), 'store.git')
+  const inStore = (...args) => execFileSync('git', ['--git-dir', store, ...args], { encoding: 'utf8', windowsHide: true })
+  return {
+    names: inStore('ls-tree', '-r', '-z', '--name-only', 'refs/captures/head').split('\0').filter(Boolean).sort(),
+    read: (file) => inStore('cat-file', 'blob', `refs/captures/head:${file}`),
+  }
+}
+
+test('what is left out of the events is left out of every capture, at any depth', SLOW, async () => {
+  const { root } = world({ 'a.txt': 'one\n' })
+  // None of these is ignored by the repository, which has no ignore file.
+  const upper = process.platform === 'win32' ? 'Build' : 'build'
+  for (const file of ['node_modules/x.js', 'src/deep/dist/y.js', `${upper}/z.js`, 'vendor/v.js', 'src/vendor/w.js', '[gen]/g.js']) write(root, file, 'left out\n')
+  write(root, 'src/a.js', 'a\n')
+  // A name is a name and not a pattern: `[gen]` does not leave out `g`.
+  write(root, 'g/kept.js', 'kept\n')
+  const out = newOut()
+  const { printed, done } = probe(root, out, [...QUICK, '--exclude', 'vendor', '--exclude', '[gen]'])
+  await until('the pin', () => printed.stdout.includes('pinned'))
+  const kept = ['a.txt', 'g/kept.js', 'src/a.js']
+  assert.deepEqual(newest(out).names, kept)
+  write(root, 'src/a.js', 'a changed\n')
+  write(root, 'node_modules/later.js', 'left out\n')
+  await until('a changed capture', () => looks(out).some((l) => l.changed))
+  stopIt(out)
+  const ran = await done
+  assert.equal(ran.code, 0, ran.stderr)
+  assert.deepEqual(newest(out).names, kept)
+})
+
+test('a save made just before the stop is in the newest capture', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  // Neither quiet nor the timer can capture it before the stop.
+  const { printed, done } = probe(root, out, ['--capture', '--every', '600', '--quiet', '600', '--min-gap', '600'])
+  await until('the pin', () => printed.stdout.includes('pinned'))
+  write(root, 'a.txt', 'the last save\n')
+  stopIt(out)
+  const ran = await done
+  assert.equal(ran.code, 0, ran.stderr)
+  assert.equal(newest(out).read('a.txt'), 'the last save\n')
+  assert.deepEqual(looks(out).map((l) => l.why), ['start', 'stop'])
+  assert.equal(ended(out), 'stop file')
+  assert.equal(jsonLines(out, 'watch.jsonl').at(-1).lastCapture, undefined)
+  assert.equal(summaryOf(out).observed.captures.why.stop, 1)
+})
+
+test('a last capture that fails is told in the last line, and the watch still ends well', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const fake = fakeWatch()
+  let calls = 0
+  const looker = () => ({
+    look: async () => (++calls === 1 ? { tree: 'aaaaaaaaaaaa', changed: false, files: [], paths: [], units: 0, ms: 1 } : { failed: 'files still changing', ms: 1 }),
+  })
+  const run = watch({ root, out, forMs: 60_000, capture: true, everyMs: 600_000, quietMs: 600_000, minGapMs: 600_000, looker, watchWith: fake.watchWith })
+  await until('the pin', () => looks(out).length === 1)
+  write(root, 'a.txt', 'two\n')
+  fake.hear('change', 'a.txt')
+  stopIt(out)
+  const summary = await run
+  assert.equal(calls, 2)
+  assert.equal(jsonLines(out, 'watch.jsonl').at(-1).lastCapture, 'failed: files still changing')
+  assert.deepEqual(summary.observed.captures.failed, { 'files still changing': 1 })
+})
+
+test('with no save since the last capture, the stop takes none', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const { printed, done } = probe(root, out, ['--capture', '--every', '600'])
+  await until('the pin', () => printed.stdout.includes('pinned'))
+  stopIt(out)
+  assert.equal((await done).code, 0)
+  assert.equal(looks(out).length, 1)
 })
