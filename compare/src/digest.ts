@@ -59,7 +59,14 @@ export function contentsOf(root: string, folder: string, past = false): Contents
     return [name, 'link', to === null ? null : `root:${to}`]
   }
   const walk = (dir: string, before: string): void => {
-    const list = fs.readdirSync(dir, { withFileTypes: true })
+    let list: fs.Dirent[]
+    try {
+      list = fs.readdirSync(dir, { withFileTypes: true })
+    } catch (e) {
+      if (!past) throw e
+      if (before) rows.push([before.slice(0, -1), 'other'])
+      return
+    }
     if (!list.length && before) rows.push([before.slice(0, -1), 'dir'])
     for (const d of list) {
       const [name, at] = [`${before}${d.name}`, path.join(dir, d.name)]

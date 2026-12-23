@@ -16,6 +16,7 @@ import { resolved } from './command.ts'
 import { git, gitLine, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
 import { layersFor } from './layer.ts'
+import type { Layer } from './layer.ts'
 import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
@@ -404,6 +405,7 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     const [manifest] = changed
     if (!layerFor && manifest !== undefined) return { ...none, tree: made.tree, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
     const beside: string[] = []
+    let layer: Layer | null = null
     const ran = Date.now()
     if (layerFor) {
       const unread = changed.filter((file) => !recipe.manifests.includes(file))
@@ -413,10 +415,11 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
         ms.run += Date.now() - ran
         return { ...none, tree: made.tree, outcome: 'does not install', note: [prepared.failed, ...beside].join('; ') }
       }
+      layer = prepared.layer
       if (prepared.said !== null) beside.push(prepared.said)
     }
     // Every attempt has a folder of its own, so nothing one leaves can reach another.
-    const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, env)
+    const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, env, layer)
     const first = await attempt(1)
     const second = ask.twice ? await attempt(2) : null
     ms.run += Date.now() - ran

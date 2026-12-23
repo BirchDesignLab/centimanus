@@ -1,5 +1,5 @@
-// Running one cell: its tree checked out into a fresh folder of its own, then the recipe's build
-// and check, each a new process with that folder to work in, a timeout, and only the environment
+// Running one cell: its tree checked out into a fresh folder of its own, a copy of the installed
+// packages put in when the recipe names an install, then the recipe's build and check, each a new process with that folder to work in, a timeout, and only the environment
 // the recipe names. A check says its verdict: its last line of standard output is a JSON object
 // with "verdict": "pass" or "fail", and the exit code agrees (0 or 1). Anything else is "crashed",
 // since Node exits 1 on an error nobody caught.
@@ -8,13 +8,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { command, environment, lastLine, MAX_OUTPUT_MB, resolved } from './command.ts'
 import type { Exit } from './command.ts'
-import { removeFolder } from './folder.ts'
+import { contentsOf, since } from './digest.ts'
+import type { Row, Since } from './digest.ts'
+import { copyFolder, fromTop, kindAt, linkInside, removeFolder, targetIn, Unsupported } from './folder.ts'
 import { git, withScratch } from './git.ts'
 import type { Store } from './git.ts'
+import type { Layer } from './layer.ts'
 import type { Recipe } from './recipe.ts'
 import type { Env } from './where.ts'
 
-export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available' | 'does not install'
+export type Outcome = 'pass' | 'fail' | 'does not build' | 'timed out' | 'crashed' | 'differs between runs' | 'cannot be built' | 'not available' | 'does not install' | 'indeterminate'
 
 // `note` is why there is no verdict. `beside` is what else the developer should know of the attempt.
 export type Ran = { outcome: Outcome; note: string | null; beside: string[]; said: Record<string, unknown> | null; stdout: string; stderr: string }
@@ -62,6 +65,63 @@ async function attempt(folder: string, recipe: Recipe, given: Env): Promise<Ran>
   return judged(await command(resolved(recipe.check), folder, given, recipe.timeoutMs))
 }
 
+/** Puts the packages of a layer into a cell: the bytes, and each link made again to the same place in the cell. */
+export function copyPackages(layer: Layer, folder: string): void {
+  const links: { made: string; to: string }[] = []
+  for (const { path: name } of layer.packages) {
+    const to = path.join(folder, name)
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    copyFolder(layer.tree, path.join(layer.tree, name), to, (at, made) => {
+      const target = targetIn(layer.tree, at)
+      if (target === null) throw new Unsupported(`unsupported link ${fromTop(layer.tree, at)}: it points outside`)
+      links.push({ made, to: target })
+    })
+  }
+  // Last, when what they point at is there: Windows has one kind of link for a folder and one for a file.
+  for (const { made, to } of links) linkInside(folder, made, path.join(folder, to), isFolder(path.join(folder, to)) ?? isFolder(path.join(layer.tree, to)) ?? true)
+}
+
+// null: nothing is there, or nothing that can be told.
+function isFolder(place: string): boolean | null {
+  try {
+    return fs.statSync(place).isDirectory()
+  } catch {
+    return null
+  }
+}
+
+// What became of a cell's packages, by their paths from the top of the tree.
+function packagesSince(layer: Layer, folder: string): Since {
+  const all: Since = { new: [], changed: [], gone: [] }
+  layer.packages.forEach(({ path: name }, i) => {
+    const was = layer.rows[i] as Row[]
+    // Taken away, or something else in its place: all that was in it is gone.
+    const found = kindAt(folder, name) === 'folder' ? since(was, contentsOf(folder, path.join(folder, name), true).rows) : { new: [], changed: [], gone: was.length ? was.map((r) => r[0]) : [''] }
+    for (const what of ['new', 'changed', 'gone'] as const) for (const at of found[what]) all[what].push(at ? `${name}/${at}` : name)
+  })
+  return all
+}
+
+// The build or the check changed the packages it ran on: what the check saw is not what is on record.
+function indeterminate(ran: Ran, { changed, gone }: Since): Ran {
+  const first = changed.length ? `${changed[0]} was changed` : `${gone[0]} is gone`
+  const more = changed.length + gone.length - 1
+  return { ...ran, outcome: 'indeterminate', note: `the build or the check changed the packages it ran on: ${first}${more ? `, and ${more} more` : ''}; otherwise ${ran.outcome}${ran.note === null ? '' : ` (${ran.note})`}` }
+}
+
+async function inFolder(folder: string, recipe: Recipe, given: Env, layer: Layer | null): Promise<Ran> {
+  if (!layer) return await attempt(folder, recipe, given)
+  try {
+    copyPackages(layer, folder)
+  } catch (e) {
+    if (e instanceof Unsupported) return { outcome: 'does not install', note: e.message, beside: [], said: null, stdout: '', stderr: '' }
+    throw e
+  }
+  const ran = await attempt(folder, recipe, given)
+  const after = packagesSince(layer, folder)
+  return after.changed.length || after.gone.length ? indeterminate(ran, after) : ran
+}
+
 // Whether the folder is gone. A program the check left behind can hold a file in it.
 function removed(folder: string): boolean {
   try {
@@ -72,12 +132,12 @@ function removed(folder: string): boolean {
   }
 }
 
-export async function runCell(store: Store, tree: string, folder: string, recipe: Recipe, env: Env): Promise<Ran> {
+export async function runCell(store: Store, tree: string, folder: string, recipe: Recipe, env: Env, layer: Layer | null = null): Promise<Ran> {
   const given = environment(recipe.env, env, folder)
   let ran: Ran
   try {
     checkout(store, tree, folder)
-    ran = await attempt(folder, recipe, given)
+    ran = await inFolder(folder, recipe, given, layer)
   } catch (e) {
     removed(folder)
     throw e
