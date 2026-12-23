@@ -16,12 +16,30 @@ import { Refused } from './git.ts'
 import { checkRanges, linesOf, slice } from './units.ts'
 import type { Content, Entry, Lines, Range, Unit } from './units.ts'
 
+// The first and the last, counted from 0.
+type Span = [first: number, last: number]
+
+/**
+ * Where else a hunk could sit with every other hunk of its edge where it is: anywhere from `up` lines
+ * above its place to `down` lines below it, each giving the same two files. `lines` are the lines that
+ * stayed and that one of those places would have made its own, or told apart otherwise; `joins` are
+ * the places between lines it could have been at, each named by the line below it. Both are counted
+ * in the file as the edge left it.
+ */
+export type Match = { up: number; down: number; lines: Span[]; joins: Span }
+
 /** A unit of a chain. `id` is its place in the chain, from 1, and so is its edge's. */
 export type ChainUnit = Unit & {
   edge: number
   // The units it reads, each of an earlier edge. What those require comes with them.
   requires: number[]
-  // One of its lines, or one it reads, had an equal elsewhere in the file: another match was possible.
+  // It could sit elsewhere, and that was seen. null: it could not, with the other hunks as they are.
+  match: Match | null
+  // The units with a match that this one goes by: it requires them, itself or through others, or it
+  // reads a line that stayed and that another place of theirs would have touched.
+  depends: number[]
+  // The wider suspicion: one of its lines, or one it reads, had an equal somewhere in the file, near
+  // or not. It marks many that could sit nowhere else, so it is kept and not printed.
   inferred: boolean
 }
 
@@ -42,8 +60,9 @@ export type Lineage = {
   places: (ids: Iterable<number>) => number[]
 }
 
-// `weak`: the lines an equal was seen for.
-type Source = { producer: number | null; oid: string | null; lines: Lines | null; weak: Set<number> }
+// `weak`: the lines an equal was seen for. `near`: the lines another place of some unit would have
+// touched, with those units.
+type Source = { producer: number | null; oid: string | null; lines: Lines | null; weak: Set<number>; near: Map<number, number[]> }
 type Run = { of: Source; from: number; to: number }
 type Row = { of: Source; line: number }
 // `owner` is the unit that made the file whole, null for one of the first capture. A file is `whole`
@@ -251,13 +270,34 @@ const isWeak = (r: Run): boolean => {
   return false
 }
 
+const nearIn = (r: Run): number[] => [...r.of.near].flatMap(([line, ids]) => (line >= r.from && line < r.to ? ids : []))
+
+// Where else one of these ranges could lie, the others staying. It moves up a line when the line
+// above it is one that stayed and the last line it takes is, byte for byte, the last one it gives:
+// for a range that only puts lines in or only takes them out that is the line above itself. It moves
+// down likewise. A line that stayed must be left between it and the next range.
+function matchOf(before: Lines, after: Lines, ranges: Range[], k: number): Match | null {
+  const { oldAt, oldCount, newAt, newCount } = ranges[k] as Range
+  const [prev, next] = [ranges[k - 1], ranges[k + 1]]
+  const top = prev ? prev.oldAt + prev.oldCount + 1 : 0
+  const end = next ? next.oldAt - 1 : before.count
+  const same = (a: number, b: number): boolean => slice(before, a, a + 1).equals(slice(after, b, b + 1))
+  let [up, down] = [0, 0]
+  while (oldAt - up > top && same(oldAt + oldCount - 1 - up, newAt + newCount - 1 - up)) up++
+  while (oldAt + oldCount + down < end && same(oldAt + down, newAt + down)) down++
+  if (!up && !down) return null
+  const below = newAt + newCount
+  const lines: Span[] = [...(up ? [[newAt - up, newAt - 1] satisfies Span] : []), ...(down ? [[below, below + down - 1] satisfies Span] : [])]
+  return { up, down, lines, joins: [newAt - up, below + down] }
+}
+
 /**
  * The lineage of a chain. `base` is the first capture: every file a unit touches, at the least; the
  * others are the caller's. `edges` are the units of each edge as units.ts lists them. `read` gives a
  * content the store has: it is asked only for the ends of files that are split.
  */
 export function lineage(base: Map<string, { mode: string; oid: string }>, edges: Unit[][], read: (oid: string) => Buffer): Lineage {
-  const whole = (producer: number | null, mode: string, oid: string): Whole => ({ owner: producer, mode, whole: { producer, oid, lines: null, weak: new Set() } })
+  const whole = (producer: number | null, mode: string, oid: string): Whole => ({ owner: producer, mode, whole: { producer, oid, lines: null, weak: new Set(), near: new Map() } })
   const first: Files = new Map([...base].map(([path, e]) => [path, whole(null, e.mode, e.oid)]))
   const files: Files = new Map(first)
   // What each path holds by now, as the edges say it, and the unit that last emptied it.
@@ -265,11 +305,16 @@ export function lineage(base: Map<string, { mode: string; oid: string }>, edges:
   const emptied = new Map<string, number>()
   const units: ChainUnit[] = []
   const steps: Op[][] = []
+  // For each unit, those with a match among all it requires.
+  const matched: Set<number>[] = []
 
-  const add = (u: Unit, edge: number, needs: Set<number | null>, weak: boolean): ChainUnit => {
+  const add = (u: Unit, edge: number, needs: Set<number | null>, reads: Run[], weak: boolean, match: Match | null): ChainUnit => {
     const requires = [...needs].filter((id) => id !== null).sort((a, b) => a - b)
-    const unit: ChainUnit = { ...u, id: units.length + 1, edge, requires, inferred: weak || requires.some((id) => units[id - 1]?.inferred) }
+    const through = new Set(requires.flatMap((id) => [...(units[id - 1]?.match ? [id] : []), ...(matched[id - 1] as Set<number>)]))
+    const depends = [...new Set([...through, ...reads.flatMap(nearIn)])].sort((a, b) => a - b)
+    const unit: ChainUnit = { ...u, id: units.length + 1, edge, requires, match, depends, inferred: weak || reads.some(isWeak) || requires.some((id) => units[id - 1]?.inferred) }
     units.push(unit)
+    matched.push(through)
     return unit
   }
 
@@ -277,18 +322,18 @@ export function lineage(base: Map<string, { mode: string; oid: string }>, edges:
     const before = files.get(u.from ?? u.path) ?? null
     const came = u.files.find((f) => f.oid !== null)
     const needs = new Set<number | null>()
-    let weak = false
+    let reads: Run[] = []
     if (before) {
       needs.add(before.owner)
       // One never read has no line anything was seen for.
       const lines = 'whole' in before && !before.whole.lines ? null : split(before)
-      for (const r of lines?.runs ?? []) needs.add(r.of.producer)
+      reads = lines?.runs ?? []
+      for (const r of reads) needs.add(r.of.producer)
       for (const id of lines?.joins.flat() ?? []) needs.add(id)
-      weak = lines?.runs.some(isWeak) === true
     }
     // A path that was taken once is free only since the unit that took its file away.
     if (came?.fromOid === null) needs.add(emptied.get(u.path) ?? null)
-    const unit = add(u, edge, needs, weak)
+    const unit = add(u, edge, needs, reads, false, null)
     if (u.files.some((f) => f.oid === null)) emptied.set(u.from ?? u.path, unit.id)
     return { unit, before, after: came ? whole(unit.id, came.mode as string, came.oid as string) : null }
   }
@@ -306,7 +351,7 @@ export function lineage(base: Map<string, { mode: string; oid: string }>, edges:
     checkApart(path, before, after, ranges)
     checkRanges(path, start, bytes, ranges)
     const both = alike(file, before, after, ranges)
-    const ops = list.map((u): Hunk => {
+    const ops = list.map((u, k): Hunk => {
       const { oldAt, oldCount, newAt, newCount } = rangeOf(u)
       const end = oldAt + oldCount
       const old = runsIn(file, oldAt, end)
@@ -318,11 +363,21 @@ export function lineage(base: Map<string, { mode: string; oid: string }>, edges:
       // Lines put in read the place between their neighbours. Lines taken out read the places
       // between them, and the one below too when what comes has no last LF: only an end may follow.
       const joins = oldCount ? joinsIn(file, oldAt + 1, last ? end : end - 1) : joinsIn(file, oldAt, oldAt)
-      let weak = reads.some(isWeak)
+      let weak = false
       for (let i = 0; lines && both.size && !weak && i < lines.count; i++) weak = both.has(textAt(lines, i))
-      const unit = add(u, edge, new Set([file.owner, ...reads.map((r) => r.of.producer), ...joins]), weak)
-      return { unit, owner: file.owner, old, oldCount, put: lines && { of: { producer: unit.id, oid: null, lines, weak: new Set() }, from: 0, to: lines.count }, left, right, last }
+      const unit = add(u, edge, new Set([file.owner, ...reads.map((r) => r.of.producer), ...joins]), reads, weak, matchOf(before, after, ranges, k))
+      return { unit, owner: file.owner, old, oldCount, put: lines && { of: { producer: unit.id, oid: null, lines, weak: new Set(), near: new Map() }, from: 0, to: lines.count }, left, right, last }
     })
+    // The lines a later edge must know of. Whoever reads a place between two lines reads those lines
+    // too, or requires the unit that brought them together, so the joins need no mark of their own.
+    for (const { unit } of ops) {
+      if (!unit.match) continue
+      const { oldAt, oldCount } = rangeOf(unit)
+      const end = oldAt + oldCount
+      for (const r of [...runsIn(file, oldAt - unit.match.up, oldAt), ...runsIn(file, end, end + unit.match.down)]) {
+        for (let line = r.from; line < r.to; line++) r.of.near.set(line, [...(r.of.near.get(line) ?? []), unit.id])
+      }
+    }
     return { ops, path, bytes }
   }
 

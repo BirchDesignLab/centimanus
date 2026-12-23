@@ -9,7 +9,7 @@
 // must come back byte for byte. Then every pair of units is asked whether both can be switched: when
 // neither requires the other, the four versions (what the two require, with neither, one, the other
 // and both) are replayed. Review 4 measured the same with the reference, at the commit that is the
-// default here; the table to compare with is in EXPECTED.
+// default here; the table to compare with is in EXPECTED. Review 5 counted the marks: MARKS.
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -25,6 +25,12 @@ const EXPECTED = {
   'server/src/view.ts': '12 captures, 63 units, 33 requiring another, largest closure 6, 1898 of 1953 pairs independent',
   'engine/src/runtime.ts': '27 captures, 226 units, 169 requiring another, largest closure 10, 24942 of 25425 pairs independent',
   'wire/src/wire.ts': '3 captures, 75 units, 3 requiring another, largest closure 2, 2772 of 2775 pairs independent',
+}
+// Review 5 measured these, at the same commit.
+const MARKS = {
+  'server/src/view.ts': '4 could sit elsewhere, 1 depending on one through what they require',
+  'engine/src/runtime.ts': '13 could sit elsewhere, 26 depending on one through what they require',
+  'wire/src/wire.ts': '3 could sit elsewhere, 0 depending on one through what they require',
 }
 
 const git = (...args) => execFileSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: ROOT, windowsHide: true, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, maxBuffer: 64 << 20 })
@@ -90,10 +96,17 @@ try {
     const pairs = (units.length * (units.length - 1)) / 2
     const found = `${captures.length} captures, ${units.length} units, ${units.filter((u) => u.requires.length).length} requiring another, largest closure ${Math.max(...[...needs.values()].map((s) => s.size))}, ${independent} of ${pairs} pairs independent`
     console.log(`\n${name}\n  ${found} (${((100 * independent) / pairs).toFixed(2)}%)`)
-    console.log(`  every capture came back; ${replayed.size} choices replayed; ${units.filter((u) => u.inferred).length} units inferred`)
+    // Three reasons, told apart: it could sit elsewhere itself; it requires one that could; it only reads a line beside one.
+    const direct = new Set(units.filter((u) => u.match).map((u) => u.id))
+    const through = units.filter((u) => !direct.has(u.id) && [...needs.get(u.id)].some((id) => direct.has(id)))
+    const reading = units.filter((u) => !direct.has(u.id) && u.depends.length && !through.includes(u))
+    const marks = `${direct.size} could sit elsewhere, ${through.length} depending on one through what they require`
+    console.log(`  every capture came back; ${replayed.size} choices replayed`)
+    console.log(`  ${marks}, ${reading.length} by a line they read alone; ${units.filter((u) => u.inferred).length} with an equal line somewhere`)
     if (head === REVIEWED) {
       console.log(found === expected ? '  as review 4 has it' : `  REVIEW 4 HAS: ${expected}`)
-      differs ||= found !== expected
+      console.log(marks === MARKS[name] ? '  as review 5 has it' : `  REVIEW 5 HAS: ${MARKS[name]}`)
+      differs ||= found !== expected || marks !== MARKS[name]
     }
   }
   console.log(`\n${all} choices replayed in all`)

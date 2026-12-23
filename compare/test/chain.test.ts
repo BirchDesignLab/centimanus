@@ -146,9 +146,9 @@ test('a choice whose files no folder could hold is said as that, not as somethin
   assert.deepEqual(w.chain.build([2]), { cannot: 'x is a file in one of these and a folder in another' })
 })
 
-test('a unit whose line had an equal beside it is marked inferred, and so is what is made on it', () => {
+test('a unit with an equal line beside its own could sit elsewhere, and what reads the one that stayed goes by it', () => {
   const w = world([{ f: 'x\nx\n', g: 'a\n' }, { f: 'x\n', g: 'b\n' }, { f: 'v\n', g: 'b\n' }])
-  assert.deepEqual(w.chain.units.map((u) => [u.path, u.inferred]), [['f', true], ['g', false], ['f', true]])
+  assert.deepEqual(w.chain.units.map((u) => [u.path, u.match && u.match.up + u.match.down, u.depends, u.inferred]), [['f', 1, [], true], ['g', null, [], false], ['f', null, [1], true]])
 })
 
 test('captures that do not lead from the start to the finish are refused', () => {

@@ -13,7 +13,10 @@ type Hint = [number, number, number, number]
 type Hints = Record<string, Hint[]>
 type Reference = {
   lines: (bytes: Uint8Array) => Uint8Array[]
-  lineage: (captures: Rows[], hints?: Hints[]) => { units: { edge: number; kind: string; path: string; range: Hint; requires: number[]; inferred: boolean }[] }
+  lineage: (captures: Rows[], hints?: Hints[]) => {
+    units: { edge: number; kind: string; path: string; from?: string; range: Hint; requires: number[]; inferred: boolean }[]
+    replay: (ids: Iterable<number>) => { ok: true; files: Rows } | { ok: false }
+  }
 }
 type Verifier = { verify: (port: unknown) => Record<string, number | string> }
 

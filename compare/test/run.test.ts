@@ -475,7 +475,7 @@ test('a run kept by the first step, which knew no chain, is still shown', async 
   const w = two()
   const r = await run({ ...w, a: [1], b: [2], recipe: recipe(NEEDS_BOTH) })
   const { captures, s, off, top, requires, inferred, units, ...older } = r
-  write(r.dir, 'run.json', JSON.stringify({ ...older, units: units.map(({ capture, requires, inferred, place, ...u }) => u) }))
+  write(r.dir, 'run.json', JSON.stringify({ ...older, units: units.map(({ range, capture, requires, match, depends, inferred, place, ...u }) => u) }))
   const { record } = show(w)
   assert.deepEqual(record.cells, r.cells)
   assert.deepEqual([record.s, record.off, record.top, inner(record)], [[], [], null, []])

@@ -14,10 +14,11 @@ import { choose } from './choice.ts'
 import type { Ask, Pick, Side } from './choice.ts'
 import { git, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
+import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
 import { readBlobs, units } from './units.ts'
-import type { Kind, Unit } from './units.ts'
+import type { Kind, Range, Unit } from './units.ts'
 import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
 import type { Env } from './where.ts'
 
@@ -37,7 +38,7 @@ export type RunAsk = Where & Ask & {
 
 export type Point = { commit: string; tree: string; at: string }
 export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null }
-export type Held = { id: number; name: string; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string; capture: number; requires: number[]; inferred: boolean; place: number | null }
+export type Held = { id: number; name: string; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string; range: Range | null; capture: number; requires: number[]; match: Match | null; depends: number[]; inferred: boolean; place: number | null }
 // What judged a run. A pinned file has the bytes the cells have it with; null: no cell has it.
 export type Judge = { recipe: { path: string; sha256: string }; pinned: { path: string; sha256: string | null }[] }
 export type RunRecord = {
@@ -58,7 +59,7 @@ export type RunRecord = {
   top: Side | null
   // All that each side requires outside itself.
   requires: { a: number[]; b: number[] }
-  // The units of A, B and S whose lineage is inferred.
+  // The units of A, B and S under the wider suspicion: an equal line somewhere in the file. Not printed.
   inferred: number[]
   units: Held[]
   // What the recipe left out of the captures, so `show` looks the same way.
@@ -336,7 +337,7 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
     top: chosen.top,
     requires: { a: outside(chosen.a), b: outside(chosen.b) },
     inferred: found.filter((u) => u.inferred && on.has(u.id)).map((u) => u.id),
-    units: found.map(({ files, range, edge, ...u }) => ({ ...u, place: places.get(u.id) ?? null })),
+    units: found.map(({ files, edge, ...u }) => ({ ...u, place: places.get(u.id) ?? null })),
     exclude: state.pin.exclude,
     twice: ask.twice === true,
     judge,
@@ -369,13 +370,13 @@ export function inner(r: { units: Held[]; a: number[]; b: number[]; top?: Side |
 }
 
 // A run of the first step, which knew no chain: its units are one diff, numbered from each file's top.
-type Older = Omit<RunRecord, 'units'> & { units: (Omit<Held, 'capture' | 'requires' | 'inferred' | 'place'> & Partial<Held>)[] }
+type Older = Omit<RunRecord, 'units'> & { units: (Omit<Held, 'range' | 'capture' | 'requires' | 'match' | 'depends' | 'inferred' | 'place'> & Partial<Held>)[] }
 
 function readRun(file: string): RunRecord {
   const r = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord | Older
   if (r.s) return r as RunRecord
   const s = r.units.map((u) => u.id).filter((x) => !r.a.includes(x) && !r.b.includes(x))
-  return { ...r, captures: 2, s, off: [], top: null, requires: { a: [], b: [] }, inferred: [], units: r.units.map((u) => ({ capture: 1, requires: [], inferred: false, place: u.id, ...u })) }
+  return { ...r, captures: 2, s, off: [], top: null, requires: { a: [], b: [] }, inferred: [], units: r.units.map((u) => ({ range: null, capture: 1, requires: [], match: null, depends: [], inferred: false, place: u.id, ...u })) }
 }
 
 /** The last run, and whether the worktree still holds what that run was made for. */

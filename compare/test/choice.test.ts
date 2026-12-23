@@ -8,8 +8,8 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { choose } from '../src/choice.ts'
 import type { Ask } from '../src/choice.ts'
-import type { RunRecord } from '../src/compare.ts'
-import { main } from '../src/main.ts'
+import type { RunRecord, Unit } from '../src/compare.ts'
+import { couldSit, main } from '../src/main.ts'
 import { bytesCheck, bytesIn, lines, recipe, tmp, world, write } from './helpers.ts'
 import { planOf, reference } from './oracle.ts'
 
@@ -219,18 +219,45 @@ test('chain lists the captures and takes none, and now --flat is the one diff, w
   assert.equal((await c('chain', '--root', root)).out, listed.out)
 })
 
-test('an inferred unit is said once, in the exact words, and named', async () => {
+test('a unit that could sit elsewhere is said in the exact words, and the general sentence only where a marked unit is on', async () => {
+  const general = 'Lineage is reconstructed from snapshots. Unmarked matches may also have alternatives. This does not identify the writer.\n'
+  const times = (text: string, part: string): number => text.split(part).length - 1
   const { root, c, file } = shop()
   write(root, 'f.txt', lines('x', 'x'))
   await c('pin', '--root', root)
   write(root, 'f.txt', lines('x'))
   write(root, 'g.txt', 'G\n')
   write(root, 'h.txt', 'H\n')
-  assert.match((await c('now', '--root', root)).out, /^ +1 .*\n +inferred$/m)
-  const words = 'Inferred lineage. We found the same bytes in more than one place and used the highlighted match. This does not identify the writer.\ninferred: 1 f.txt:1\n'
-  const held = await c('run', '--root', root, '--a', '2', '--b', '3', '--recipe', file)
-  assert.equal(held.out.split(words).length, 2, held.out)
-  assert.deepEqual(recordOf(held.out).inferred, [1])
-  const without = await c('run', '--root', root, '--a', '2', '--b', '3', '--off', '1', '--recipe', file)
-  assert.doesNotMatch(without.out, /Inferred/)
+  await c('now', '--root', root)
+  write(root, 'f.txt', lines('v'))
+  const { out } = await c('now', '--root', root)
+  const name = (id: number): string => new RegExp(`^ *${id} +([0-9a-f]{6}) `, 'm').exec(out)?.[1] ?? ''
+  const sits = `Unit ${name(1)} could remove either line 1 or 2. Replay uses line 2.\n`
+  assert.ok(out.includes(`     ${sits}`), out)
+  assert.ok(out.includes(`     depends on a match at unit 1 ${name(1)}\n`), out)
+  assert.ok(out.endsWith(general) && times(out, general) === 1, out)
+  assert.doesNotMatch(out, /inferred/i)
+
+  const run = async (...more: string[]): Promise<string> => (await c('run', '--root', root, '--a', '2', '--b', '3', '--recipe', file, ...more)).out
+  const goes = `Unit ${name(4)} depends on a match at unit ${name(1)}.\n`
+  const held = await run()
+  assert.ok(held.includes(`${sits}${goes}${general}`) && times(held, general) === 1, held)
+  assert.deepEqual(recordOf(held).units.map((u) => [u.match && [u.match.up, u.match.down], u.depends, u.inferred]), [[[1, 0], [], true], [null, [], false], [null, [], false], [null, [1], true]])
+  // Only the one that goes by it, though it is off itself.
+  const by = await run('--off', '1')
+  assert.ok(by.includes(goes + general) && !by.includes(sits), by)
+  assert.doesNotMatch(await run('--off', '1,4'), /Lineage|could remove/)
+  assert.ok((await c('show', '--root', root)).out.includes('off in every cell: 2 units'))
+})
+
+test('where else a unit could sit is said by what it does, in lines as they apply', () => {
+  const said = (range: [number, number, number, number], up: number, down: number): string => {
+    const [oldAt, oldCount, newAt, newCount] = range
+    return couldSit({ range: { oldAt, oldCount, newAt, newCount } } as Unit, { up, down, lines: [], joins: [0, 0] }, 'c4b12d')
+  }
+  assert.equal(said([1, 1, 1, 0], 1, 0), 'Unit c4b12d could remove either line 1 or 2. Replay uses line 2.')
+  assert.equal(said([4, 0, 6, 1], 0, 1), 'Unit c4b12d could add either line 7 or 8. Replay uses line 7.')
+  assert.equal(said([4, 1, 6, 2], 1, 1), 'Unit c4b12d could change either line 4, 5 or 6. Replay uses line 5.')
+  assert.equal(said([4, 2, 4, 0], 0, 1), 'Unit c4b12d could remove either lines 5-6 or 6-7. Replay uses lines 5-6.')
+  assert.equal(said([4, 0, 4, 1], 4, 10), 'Unit c4b12d could add line 1 or any place down to 15. Replay uses line 5.')
 })

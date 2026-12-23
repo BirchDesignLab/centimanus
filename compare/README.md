@@ -37,7 +37,18 @@ A change made on top of another cannot be there without it. `now` says which: `r
 - **A unit left on requires A or B.** `--off` leaves such units off and everything else on. `--hold` keeps only what A and B themselves require, the smallest common context, and leaves everything else off.
 - **A unit lies between two of A.** It requires one and the other requires it, so it has to be in A too.
 
-The table says how many units are held, what A and B require, and what is off. A unit is marked "inferred" when one of its lines, or one it stands on, had an equal elsewhere in the file: git matched one of them, and another match was possible.
+The table says how many units are held, what A and B require, and what is off.
+
+### Where a unit could sit elsewhere
+
+Lineage is reconstructed from snapshots. Unmarked matches may also have alternatives. This does not identify the writer.
+
+Take one of two equal lines out and either could be the one that went. Git says one, and what is made later stands on that. Two marks tell where this was seen:
+
+- `Unit c4b12d could remove either line 1 or 2. Replay uses line 2.` The unit's own place could be another, with every other unit of its edge where it is: the same two files come of it. Lines it removes or changes are counted in the file before it, lines it only adds in the file after.
+- `depends on a match at unit 1 c4b12d`. A later unit that requires such a unit, itself or through others, or that reads a line another place of it would have touched. The second can be with nothing required.
+
+`now` prints both under the unit and the sentence above once, under the list. `run` prints them for the units in A, in B or held, and the sentence only when there is such a unit. The marks change nothing in what a unit requires or in any version. `run.json` has the offsets, lines and joins of each (`match`), and a wider suspicion (`inferred`): an equal line somewhere in the file, near or not. That one is said of many units that could sit nowhere else, since a blank line or a closing brace has equals all over a file, so it is not printed.
 
 When a unit of one side lies between two of the other side in one file, the table warns that this side alone may run somewhere it was not written for: a line changed inside a function that the other side put around it runs, alone, outside any function.
 
@@ -91,9 +102,9 @@ A check says its verdict. The last line of its standard output is one JSON objec
 
 ## Proofs
 
-The tests are in `compare/test/`, one or more for each rule: nothing in the worktree or its repository changes, byte for byte; a capture is the working bytes; a save between the two looks gives another try, one of the same length and time included; "B alone" holds B's edit and not A's; every choice of units gives the expected bytes, with lines inserted, deleted, repeated or lacking a last newline; every choice of units along a chain gives the bytes of an independent model or is refused; the commands a refusal prints are run as printed; each outcome is told apart; a save made while cells run survives and the table still names its own finish; `compare/src` imports only Node's modules and itself.
+The tests are in `compare/test/`, one or more for each rule: nothing in the worktree or its repository changes, byte for byte; a capture is the working bytes; a save between the two looks gives another try, one of the same length and time included; "B alone" holds B's edit and not A's; every choice of units gives the expected bytes, with lines inserted, deleted, repeated or lacking a last newline; every choice of units along a chain gives the bytes of an independent model or is refused; every place a unit is said to have is every place there is, by a second model that tries them all, and a choice with no marked unit holds the same bytes at each; the commands a refusal prints are run as printed; each outcome is told apart; a save made while cells run survives and the table still names its own finish; `compare/src` imports only Node's modules and itself.
 
-`node --disable-warning=ExperimentalWarning scripts/probes/compare-lineage-history.mjs` runs the rule on three files of this repository's history, each commit a capture: 364 units, every capture back byte for byte, and 97.2, 98.1 and 99.9 percent of the pairs of units free to be switched apart.
+`node --disable-warning=ExperimentalWarning scripts/probes/compare-lineage-history.mjs` runs the rule on three files of this repository's history, each commit a capture: 364 units, every capture back byte for byte, 97.2, 98.1 and 99.9 percent of the pairs of units free to be switched apart, and 20 units that could sit elsewhere.
 
 ## Limits
 
@@ -106,7 +117,7 @@ The tests are in `compare/test/`, one or more for each rule: nothing in the work
 - Units are the differ's hunks: two edits on neighbouring lines between two captures are one unit. Two changes to one line are told apart only when a capture was taken between them. What was saved and saved over between two captures is not known at all.
 - "Requires" is about lines, not about meaning. A call can be on without the function it calls: that version is built, and its check says what comes of it.
 - It does not say who wrote a change. Nothing here reads a session of either vendor.
-- "Inferred" is said of many units: a blank line or a closing brace has equals all over a file. It means another match was possible, not that this one is wrong.
+- A mark says another place was found by moving one unit with the others of its edge where they are. A file lined up in quite another way, several units at once, is not looked for.
 - It does not look for the failing pair. You name A and B.
 - The repository's `.git/info/exclude` and your own global ignore file apply. A `core.excludesFile` set in the repository's own config does not.
 - No line of a file over 1 MB that came, went or moved is shown beside its unit. A changed file over 64 MB is one unit whole, "too large to split".

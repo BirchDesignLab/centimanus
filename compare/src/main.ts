@@ -8,6 +8,8 @@ import path from 'node:path'
 import type { Left } from './capture.ts'
 import { chain, flat, inner, now, pin, Refused, run, show } from './compare.ts'
 import type { Captured, Held, Listed, Pick, RunRecord, Unit } from './compare.ts'
+import type { Match } from './lineage.ts'
+import type { Range } from './units.ts'
 import { dataFolder } from './where.ts'
 import type { Env } from './where.ts'
 
@@ -90,6 +92,24 @@ function chainLine(captures: Captured[]): string {
   return `the chain: ${counted(captures.length, 'capture')} with the start's, ${counted(captures.filter((c) => c.edge !== null).length, 'edge')} between those that differ`
 }
 
+// How a unit is called in a sentence: by its name, or its number where another has the name too.
+const called = (u: { id: number; name: string }, units: { name: string }[]): string => (units.filter((x) => x.name === u.name).length > 1 ? String(u.id) : u.name)
+
+const LISTED = 5
+/** Where else a unit could sit, in one sentence. Lines it takes out are counted in the file before it, lines it only puts in after. */
+export function couldSit(u: Unit | Held, match: Match, name: string): string {
+  const range = u.range as Range
+  const [count, at] = range.oldCount ? [range.oldCount, range.oldAt + 1] : [range.newCount, range.newAt + 1]
+  const [what, does] = [count === 1 ? 'line' : 'lines', !range.oldCount ? 'add' : range.newCount ? 'change' : 'remove']
+  const from = (line: number): string => (count === 1 ? String(line) : `${line}-${line + count - 1}`)
+  const all = match.up + match.down + 1
+  const each = Array.from({ length: Math.min(all, LISTED) }, (_, i) => from(at - match.up + i))
+  const places = all > LISTED ? `${what} ${from(at - match.up)} or any place down to ${from(at + match.down)}` : `either ${what} ${each.slice(0, -1).join(', ')} or ${each.at(-1)}`
+  return `Unit ${name} could ${does} ${places}. Replay uses ${what} ${from(at)}.`
+}
+
+const LINEAGE = 'Lineage is reconstructed from snapshots. Unmarked matches may also have alternatives. This does not identify the writer.'
+
 function chainLines(captures: Captured[], units: Listed[]): string {
   if (!units.length) return 'nothing has changed since the start\n'
   const wide = widest(units.map(place))
@@ -100,11 +120,16 @@ function chainLines(captures: Captured[], units: Listed[]): string {
       ...units
         .filter((u) => u.capture === c.number)
         .flatMap((u) => {
-          const under = [...(u.requires.length ? [`requires ${u.requires.map((id) => `${id} ${units[id - 1]?.name}`).join(', ')}`] : []), ...(u.inferred ? ['inferred'] : [])]
-          return [unitLine(u, wide), ...(under.length ? [`     ${under.join('; ')}`] : [])]
+          const others = (ids: number[]): string => ids.map((id) => `${id} ${units[id - 1]?.name}`).join(', ')
+          const under = [
+            ...(u.requires.length ? [`requires ${others(u.requires)}`] : []),
+            ...(u.match ? [couldSit(u, u.match, called(u, units))] : []),
+            ...(u.depends.length ? [`depends on a match at unit ${others(u.depends)}`] : []),
+          ]
+          return [unitLine(u, wide), ...under.map((line) => `     ${line}`)]
         }),
     ])
-  return `${lines.join('\n')}\n`
+  return `${lines.join('\n')}\n${LINEAGE}\n`
 }
 
 // One diff from the start to the finish. `run` takes the units of the chain, and with one edge these
@@ -127,7 +152,6 @@ function captureLines(captures: ReturnType<typeof chain>): string {
     .join('')
 }
 
-const INFERRED = 'Inferred lineage. We found the same bytes in more than one place and used the highlighted match. This does not identify the writer.'
 const SHOWN = 10
 
 const sha = (hash: string): string => `(sha256 ${hash.slice(0, 12)})`
@@ -143,7 +167,13 @@ function table(r: RunRecord): string {
   // What is held may be hundreds of units: run.json has them all.
   const some = (list: number[]): string => `${named(list.slice(0, SHOWN))}${list.length > SHOWN ? ` and ${list.length - SHOWN} more` : ''}`
   const sides = [...r.a, ...r.b]
-  const guessed = [...r.inferred.filter((id) => sides.includes(id)), ...r.inferred.filter((id) => !sides.includes(id))]
+  const marked = [...r.units].filter((u) => (u.match || u.depends.length) && (sides.includes(u.id) || r.s.includes(u.id)))
+  marked.sort((x, y) => Number(sides.includes(y.id)) - Number(sides.includes(x.id)))
+  const name = (id: number): string => called(r.units.find((u) => u.id === id) as Held, r.units)
+  const matches = marked.slice(0, SHOWN).flatMap((u) => [
+    ...(u.match ? [couldSit(u, u.match, name(u.id))] : []),
+    ...(u.depends.length ? [`Unit ${name(u.id)} depends on a match at unit ${u.depends.map(name).join(', ')}.`] : []),
+  ])
   const wide = widest(r.cells.map((c) => c.outcome))
   const rows = r.cells.map((c) => {
     const says = plain([c.summary, c.note].filter((s) => s !== null).join('; '))
@@ -163,7 +193,9 @@ function table(r: RunRecord): string {
     'cell     tree          outcome',
     ...rows,
     ...inner(r).map(({ side, path: file }) => `${side} alone may run somewhere it was not written for: ${plain(file)} has a unit of ${side} between two of ${side === 'A' ? 'B' : 'A'}`),
-    ...(guessed.length ? [INFERRED, `inferred: ${some(guessed)}`] : []),
+    ...matches,
+    ...(marked.length > SHOWN ? [`and ${marked.length - SHOWN} more such units: run.json has them all`] : []),
+    ...(marked.length ? [LINEAGE] : []),
     ...(r.stopped ? [`stopped ${plain(r.stopped)}`] : []),
     '',
     `built in ${r.ms.build} ms, ran in ${r.ms.run} ms${r.twice ? ', each cell twice' : ''}`,
