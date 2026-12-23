@@ -6,6 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { command, npmOf, resolved } from '../src/command.ts'
 import { now, pin, run } from '../src/compare.ts'
+import { gitStarts } from '../src/git.ts'
 import { readRecipe } from '../src/recipe.ts'
 import { PASS, recipe, storeDir, tmp, world, write } from './helpers.ts'
 
@@ -107,6 +108,49 @@ test('an artifact the capture already holds is refused, before any cell runs: a 
   const store = storeDir(w.data)
   assert.deepEqual([fs.existsSync(path.join(store, 'runs')), fs.existsSync(path.join(store, 'executions.jsonl'))], [false, false])
   assert.equal(fs.readFileSync(path.join(w.root, 'report.txt'), 'utf8'), 'good\n')
+})
+
+test('captures that hold one tree are listed once for the artifacts, and the first that holds the path is named', async () => {
+  // How many git processes the refusal takes, with this many captures of each tree.
+  const asked = async (same: number): Promise<number> => {
+    const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+    pin(w)
+    write(w.root, 'a.txt', 'A\n')
+    write(w.root, 'b.txt', 'B\n')
+    for (let i = 0; i < same; i++) now(w)
+    write(w.root, 'late.txt', 'late\n')
+    for (let i = 0; i < same; i++) now(w)
+    const file = recipe(PASS, { artifacts: ['late.txt'] })
+    const before = gitStarts()
+    await assert.rejects(run({ ...w, a: [1], b: [2], recipe: file }), new RegExp(`a capture holds late\\.txt \\(capture ${same + 1}\\)`))
+    return gitStarts() - before
+  }
+  assert.equal(await asked(6), await asked(1))
+})
+
+test('an artifact no capture holds costs no git call, however many captures and trees the chain has', async () => {
+  // How many git processes naming the artifact adds to a run, with this many more captures, each of a tree of its own.
+  const added = async (more: number): Promise<number> => {
+    const w = world({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+    pin(w)
+    write(w.root, 'a.txt', 'A\n')
+    write(w.root, 'b.txt', 'B\n')
+    now(w)
+    for (let i = 0; i < more; i++) {
+      write(w.root, `more-${i}.txt`, `${i}\n`)
+      now(w)
+    }
+    const starts = async (over: Record<string, unknown>): Promise<number> => {
+      const file = recipe(PASS, { build: ['node', '-e', "require('node:fs').writeFileSync('made', '')"], ...over })
+      const before = gitStarts()
+      const r = await run({ ...w, a: [1], b: [2], recipe: file })
+      assert.deepEqual(r.cells.map((c) => c.outcome), Array(4).fill('pass'))
+      return gitStarts() - before
+    }
+    const without = await starts({})
+    return (await starts({ artifacts: ['made'] })) - without
+  }
+  assert.deepEqual([await added(0), await added(8)], [0, 0])
 })
 
 test('an artifact in a folder the repository ignores is taken, though files beside it are captured', async () => {

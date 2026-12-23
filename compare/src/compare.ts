@@ -336,17 +336,23 @@ async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const touched = (u: Unit): string | null => u.files.map((f) => f.path).find((f) => pinned.some((p) => under(p, f))) ?? null
   const chosen = choose(since.lineage, ask, { pinned: touched, shell: SHELL, command: commandFor(d, ask) })
 
-  // A version holds files of the start and of the units, and no others.
+  // A version holds files of the start and of the units, and no others. So does every capture: each is
+  // the one before it with its units on.
   const files = [...[...listTree(d.store, state.pin.tree).keys()].map(textOf), ...found.flatMap((u) => u.files.map((f) => f.path))]
   for (const folder of recipe.packages) {
     const kept = files.find((f) => under(folder, f) || under(f, folder))
     if (kept !== undefined) throw new Refused(`"packages" names ${folder}, and a capture holds ${kept}: the install makes that folder, so nothing captured can stand there`)
   }
   // Nor where the build is to make something: a captured file would be kept as what the build made.
-  const captured = recipe.artifacts.length ? since.captures.map((c) => ({ number: c.number, files: [...listTree(d.store, c.tree).keys()].map(textOf) })) : []
+  const holds = (artifact: string, held: string[]): string | undefined => held.find((f) => under(artifact, f) || under(f, artifact))
   for (const artifact of recipe.artifacts) {
-    for (const { number, files: held } of captured) {
-      const kept = held.find((f) => under(artifact, f) || under(f, artifact))
+    if (holds(artifact, files) === undefined) continue
+    // Only a refusal lists the captures, to name the first that holds it: each tree once.
+    const listed = new Set<string>()
+    for (const { number, tree } of since.captures) {
+      if (listed.has(tree)) continue
+      listed.add(tree)
+      const kept = holds(artifact, [...listTree(d.store, tree).keys()].map(textOf))
       if (kept !== undefined) throw new Refused(`"artifacts" names ${artifact}, and a capture holds ${kept} (capture ${number}): the build makes that, so nothing captured can stand there. Leave the path out of the repository (ignore it), or do not name it as an artifact`)
     }
   }
