@@ -16,6 +16,8 @@ export type Left = { path: string; why: string }
 export type Scan = { tree: string; left: Left[] }
 export type Capture = Scan & { commit: string }
 export type Between = (attempt: number) => void
+/** Whether two looks show one state. A caller can ask for more than the same tree, never for less. */
+export type Agree = (first: Scan, second: Scan) => boolean
 
 /** Which look a capture is at: `retry` counts from 0, `pass` is 1 or 2. */
 export type Pass = { retry: number; pass: number }
@@ -295,7 +297,7 @@ function telling(call: () => void): void {
  * read once, before the looks, and the ref moves only from it: a head someone else put there since
  * stays, and this capture fails with git's words for it.
  */
-export function capture(store: Store, root: string, exclude: string[], between?: Between, machine: Machine = MACHINE, observer: Observer = {}): Capture {
+export function capture(store: Store, root: string, exclude: string[], between?: Between, machine: Machine = MACHINE, observer: Observer = {}, agree: Agree = () => true): Capture {
   const head = headOf(store)
   observer.onParent?.({ ...head })
   const look = (retry: number, pass: number): Scan => {
@@ -314,7 +316,7 @@ export function capture(store: Store, root: string, exclude: string[], between?:
     const first = look(retry, 1)
     between?.(retry + 1)
     const second = look(retry, 2)
-    if (first.tree !== second.tree) continue
+    if (first.tree !== second.tree || !agree(first, second)) continue
     const commit = gitLine(store, ['commit-tree', second.tree, ...(head.commit === null ? [] : ['-p', head.commit]), '-m', 'capture'])
     const move: RefMove = { retry, parent: head.commit, tree: second.tree, candidate: commit }
     observer.onRefStart?.({ ...move })

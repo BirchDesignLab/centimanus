@@ -130,6 +130,7 @@ test('a test run passes only with a readable report that has cases from every te
     assert.match(junitProblem(partial.file), /conductor\/test/, 'the conductor tests are one of the folders a passing run must have reported')
     assert.match(junitProblem(partial.file), /wire\/test/, 'the wire tests are one of the folders a passing run must have reported')
     assert.match(junitProblem(partial.file), /compare\/test/, 'the compare tests are one of the folders a passing run must have reported')
+    assert.match(junitProblem(partial.file), /check\/test/, 'the check tests are one of the folders a passing run must have reported')
     assert.equal(junitProblem(partial.file, ['server/test', 'engine/test']), '')
   } finally {
     for (const j of [whole, partial, empty, junk]) j.done()
