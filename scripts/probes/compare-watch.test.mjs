@@ -15,7 +15,7 @@ import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { git, lines, picture, storeDir, tmp, world, write } from '../../compare/test/helpers.ts'
-import { fileId, makeLooker, measure, reason, slower, watch } from './compare-watch.mjs'
+import { fileId, inWorker, makeLooker, measure, reason, slower, uncertainty, watch } from './compare-watch.mjs'
 
 const PROBE = path.join(import.meta.dirname, 'compare-watch.mjs')
 const SLOW = { timeout: 180_000 }
@@ -82,12 +82,14 @@ function fakeWatch() {
   const made = []
   const watchWith = (root, options, listener) => {
     const watcher = new EventEmitter()
+    watcher.root = root
+    watcher.options = options
     watcher.hear = listener
     watcher.close = () => void (watcher.closed = true)
     made.push(watcher)
     return watcher
   }
-  return { watchWith, made, hear: (kind, ...parts) => made.at(-1).hear(kind, parts.length ? path.join(...parts) : null) }
+  return { watchWith, made, hear: (kind, ...parts) => made.findLast((w) => w.root === made[0].root).hear(kind, parts.length ? path.join(...parts) : null) }
 }
 
 // Captures in this thread, so a test can put a hook between compare's two scans.
@@ -158,7 +160,9 @@ test('rule 3: every changed capture stays in the chain, parent to child, with wh
   const commits = chain()
   assert.equal(commits.length, 4, 'the pin and three captures')
   commits.forEach((commit, i) => {
-    assert.equal(inStore('rev-parse', `${commit}^{tree}`).slice(0, 12), seen[i].tree)
+    assert.equal(inStore('rev-parse', `${commit}^{tree}`), seen[i].tree)
+    assert.equal(seen[i].commit, commit)
+    assert.equal(seen[i].parent, commits[i - 1] ?? null)
     assert.equal(inStore('cat-file', 'blob', `${commit}:a.txt`), String(i))
     assert.equal(inStore('ls-tree', '--name-only', commit).split('\n').length, 1 + i, 'the files of that moment')
     assert.equal(inStore('log', '-1', '--format=%P', commit), i ? commits[i - 1] : '')
@@ -168,7 +172,10 @@ test('rule 3: every changed capture stays in the chain, parent to child, with wh
   const same = looker.look()
   assert.equal(same.changed, false)
   assert.equal(chain().length, 5)
-  assert.equal(inStore('rev-parse', 'refs/captures/head^{tree}').slice(0, 12), seen[3].tree)
+  assert.equal(same.tree, seen[3].tree)
+  assert.equal(same.parent, seen[3].commit)
+  assert.notEqual(same.commit, seen[3].commit)
+  assert.equal(inStore('rev-parse', 'refs/captures/head^{tree}'), seen[3].tree)
 })
 
 test('a capture says counts of what changed since the last one and since the start, by id', SLOW, () => {
@@ -208,6 +215,8 @@ test('rule 2: a capture that fails is told by its reason, and a later one works'
 
   const first = looker.look()
   assert.equal(first.failed, 'files still changing')
+  assert.deepEqual(first.scans.map((s) => s.retry), [0, 0, 1, 1, 2, 2])
+  assert.deepEqual([first.capture, first.analysis, first.before, first.after], ['failed', 'not-run', null, null])
   assert.equal(first.tree, undefined)
   // The pin that failed is tried again.
   saving = false
@@ -290,7 +299,7 @@ test('rule 7: the summary counts the captures, with what is observed and what is
   assert.deepEqual(summary, summaryOf(out))
   const c = summary.observed.captures
   assert.equal(c.looks, 6)
-  assert.deepEqual(c.why, { start: 1, quiet: 0, timer: 5, stop: 0 })
+  assert.deepEqual(c.why, { start: 1, quiet: 0, timer: 5, reconcile: 0, stop: 0 })
   assert.equal(c.changed, 2)
   assert.deepEqual(c.failed, { 'files still changing': 1 })
   assert.equal(c.filesChanged, 2)
@@ -300,8 +309,8 @@ test('rule 7: the summary counts the captures, with what is observed and what is
   assert.equal(c.medianMs, 35)
   assert.equal(c.longestMs, 100)
   assert.equal(c.longestNoChange.looks, 2)
-  // Both changes came with no save heard.
-  assert.equal(summary.inferred.unseen, 2)
+  // v2 counts missed paths (two, then one) rather than looks (two).
+  assert.equal(summary.inferred.unseen, 3)
   assert.deepEqual(Object.keys(summary), ['mode', 'observed', 'inferred', 'cannot'])
   assert.deepEqual(Object.keys(summary.inferred), ['bursts', 'quietPeriods', 'filesSavedInMoreThanOneBurst', 'sampling', 'unseen'])
   assert.deepEqual(summary.cannot.slice(0, 3), ['It cannot say who made a save.', 'It cannot say whether a capture caught a half-made change.', 'It cannot say that every event was delivered.'])
@@ -318,7 +327,7 @@ test('a change no event told of is captured on the timer and counted as unseen',
   stopIt(out)
   const summary = await run
   const found = looks(out).find((l) => l.changed)
-  assert.deepEqual([found.why, found.unseen], ['timer', true])
+  assert.deepEqual([found.why, found.unseen], ['timer', 1])
   assert.equal(summary.inferred.unseen, 1)
   assert.equal(summary.observed.events.saves, 0)
 })
@@ -329,7 +338,7 @@ test('events: repeats are one, a save is told from activity, and what is ignored
   const out = newOut()
   const fake = fakeWatch()
   const run = watch({ root, out, forMs: 60_000, exclude: ['vendor'], watchWith: fake.watchWith })
-  await until('the watcher', () => fake.made.length === 1)
+  await until('the watcher', () => fake.made.length >= 1)
   let count = 0
   const next = async (kind, ...parts) => {
     fake.hear(kind, ...parts)
@@ -341,15 +350,16 @@ test('events: repeats are one, a save is told from activity, and what is ignored
   write(root, 'a.txt', 'two\n')
   for (let i = 0; i < 4; i++) fake.hear('change', 'a.txt')
   const saved = await next('change', 'a.txt')
-  assert.deepEqual(Object.keys(saved), ['at', 'kind', 'id', 'ext', 'size', 'mtimeMs'])
-  assert.deepEqual([saved.kind, saved.ext, saved.size], ['change', '.txt', 4])
+  // v2 drops free-form extensions and retains raw callback counts before coalescing.
+  assert.deepEqual(Object.keys(saved), ['at', 'kind', 'id', 'firstSeq', 'lastSeq', 'raw', 'firstMonoMs', 'lastMonoMs', 'size', 'mtimeMs'])
+  assert.deepEqual([saved.kind, saved.raw, saved.firstSeq, saved.lastSeq, saved.size], ['change', 5, 1, 5, 4])
   assert.match(saved.id, /^[0-9a-f]{10}$/)
   const again = await next('change', 'a.txt')
   assert.deepEqual([again.id, again.same], [saved.id, true])
 
   write(root, 'New.TS', 'n\n')
   const added = await next('rename', 'New.TS')
-  assert.deepEqual([added.ext, added.same], ['.ts', undefined])
+  assert.deepEqual([added.ext, added.same], [undefined, undefined])
   fs.rmSync(path.join(root, 'New.TS'))
   const removed = await next('rename', 'New.TS')
   assert.deepEqual([removed.gone, removed.same, removed.id], [true, undefined, added.id])
@@ -365,7 +375,7 @@ test('events: repeats are one, a save is told from activity, and what is ignored
   stopIt(out)
   const summary = await run
   assert.equal(events(out).length, count)
-  assert.deepEqual(summary.observed.events, { logged: 7, saves: 3, same: 3, gone: 2, transient: 1, unreadable: 0, withoutName: 1, leftOut: { git: 1, ignored: 1, excluded: 3 } })
+  assert.deepEqual(summary.observed.events, { raw: 16, logged: 7, saves: 3, same: 3, gone: 2, transient: 1, unreadable: 0, withoutName: 1, leftOut: { git: 1, ignored: 1, excluded: 3 } })
   assert.deepEqual(summary.observed.savedBytes, { median: 3, largest: 4 })
   assert.equal(summary.observed.filesSaved, 2)
 })
@@ -376,7 +386,7 @@ test('git is asked again for the ignored folders, and a metadata watch says wher
   const fake = fakeWatch()
   const said = []
   const run = watch({ root, out, forMs: 60_000, watchWith: fake.watchWith, ignoreMs: 200, sayMs: 200, say: (line) => said.push(line) })
-  await until('the watcher', () => fake.made.length === 1)
+  await until('the watcher', () => fake.made.length >= 1)
   // Ignored, but not there when git was first asked.
   write(root, 'logs/new.log', 'n\n')
   await sleep(1500)
@@ -396,7 +406,7 @@ test('a watcher that fails is started again, and both are counted', SLOW, async 
   const out = newOut()
   const fake = fakeWatch()
   const run = watch({ root, out, forMs: 60_000, watchWith: fake.watchWith })
-  await until('the watcher', () => fake.made.length === 1)
+  await until('the watcher', () => fake.made.length >= 1)
   fake.made[0].emit('error', Object.assign(new Error(`EPERM: ${root}`), { code: 'EPERM' }))
   await until('a new watcher', () => fake.made.length === 2)
   assert.equal(fake.made[0].closed, true)
@@ -406,7 +416,7 @@ test('a watcher that fails is started again, and both are counted', SLOW, async 
   stopIt(out)
   const summary = await run
   assert.deepEqual(summary.observed.watcher, { errors: 1, restarts: 1 })
-  assert.equal(jsonLines(out, 'watch.jsonl')[0].watcher, 'the system said EPERM')
+  assert.equal(jsonLines(out, 'watch.jsonl').find((l) => l.watcher).watcher, 'the system said EPERM')
 })
 
 test('metadata only: no file is opened, no store is made, and no name or line is kept', SLOW, async (t) => {
@@ -591,7 +601,9 @@ test('rules 4 and 8: with captures, no path and no line of a file is kept or pri
   // In JSON a backslash is written twice.
   for (const word of [secret, name, path.basename(root)]) assert.ok(!kept.includes(word), word)
 
-  const allowed = ['at', 'look', 'why', 'ms', 'tree', 'changed', 'files', 'units', 'perFile', 'kinds', 'sincePin', 'left', 'failed', 'slower', 'unseen']
+  const allowed = ['at', 'look', 'why', 'ms', 'tree', 'changed', 'files', 'units', 'perFile', 'kinds', 'sincePin', 'left', 'failed', 'slower', 'unseen',
+    'type', 'attempt', 'request', 'completed', 'timerDue', 'workerRestarts', 'scans', 'refUpdate', 'capture', 'analysis', 'before',
+    'beforeTree', 'candidate', 'after', 'commit', 'parent', 'status', 'uncertainty', 'raw', 'coverage']
   for (const line of looks(out)) for (const key of Object.keys(line)) assert.ok(allowed.includes(key), key)
 
   // The salt is beside the store, so an id can be joined to its name later.
@@ -601,9 +613,9 @@ test('rules 4 and 8: with captures, no path and no line of a file is kept or pri
   assert.ok(looks(out).some((l) => l.files?.includes(id)))
   assert.deepEqual(looks(out)[0].left.first, [{ id: fileId(salt, `${name}-inner`), why: 'a repository of its own' }])
 
-  const perLook = ran.stdout.split('\n').filter((l) => / (start|quiet|timer|stop) /.test(l))
+  const perLook = ran.stdout.split('\n').filter((l) => / (start|quiet|timer|reconcile|stop) /.test(l))
   assert.equal(perLook.length, looks(out).length, 'one line per capture')
-  for (const line of perLook) assert.match(line, /^\d\d:\d\d:\d\dZ (start pinned|(quiet|timer|stop) (changed|same) files=\d+ units=\d+|(start|quiet|timer|stop) failed: [a-z ]+) ms=\d+( min-gap=[\d.]+s)?$/)
+  for (const line of perLook) assert.match(line, /^\d\d:\d\d:\d\dZ (start pinned|(quiet|timer|reconcile|stop) (changed|same) files=\d+ units=\d+|(start|quiet|timer|reconcile|stop) failed: [a-z ]+) ms=\d+( min-gap=[\d.]+s)?$/)
 })
 
 test('a save is captured once the folder is quiet, and captures keep their distance', SLOW, async () => {
@@ -686,6 +698,7 @@ process.exitCode = await probe.main(process.argv.slice(1))`
   const ran = await node(['--input-type=module', '-e', script, '--', '--root', root, '--out', out, '--capture']).done
   assert.equal(ran.code, 0, ran.stderr)
   assert.equal(ended(out), 'Ctrl-C')
+  assert.equal(looks(out)[0].capture, 'landed')
   assert.equal(looks(out).length, 1)
   assert.equal(summaryOf(out).observed.captures.looks, 1)
 })
@@ -766,4 +779,263 @@ test('with no save since the last capture, the stop takes none', SLOW, async () 
   stopIt(out)
   assert.equal((await done).code, 0)
   assert.equal(looks(out).length, 1)
+})
+
+// v2 regression cases. Drive the scheduler with a deterministic watcher. Keep real git where
+// commit identity, retries, diff errors or the bytes in the captured tree are under test.
+const instant = (extra = {}) => ({ tree: 'a'.repeat(40), changed: false, files: [], paths: [], units: 0, ms: 1, ...extra })
+const quickWatch = { forMs: 60_000, capture: true, everyMs: 60_000, minGapMs: 100, quietMs: 75 }
+
+test('v2: noisy Y cannot hide silent X, and a callback seen only inside a scan is marked', SLOW, async () => {
+  const { root } = world({ 'x.txt': 'x\n', 'y.txt': 'y\n', 'z.txt': 'z\n' })
+  const out = newOut()
+  const fake = fakeWatch()
+  let calls = 0
+  const looker = ({ salt }) => ({
+    look() {
+      if (++calls !== 2) return instant()
+      const paths = ['x.txt', 'y.txt', 'z.txt', 'dist/a.js']
+      const start = { monoMs: Number(process.hrtime.bigint()) / 1e6 }
+      fake.hear('change', 'z.txt')
+      const end = { monoMs: Number(process.hrtime.bigint()) / 1e6 }
+      return instant({ changed: true, files: paths.map((p) => fileId(salt, p)), paths, units: 4, scans: [{ start, end }] })
+    },
+  })
+  const run = watch({ root, out, ...quickWatch, watchWith: fake.watchWith, looker })
+  await until('the pin', () => looks(out).length === 1)
+  write(root, 'x.txt', 'changed X')
+  write(root, 'y.txt', 'changed Y')
+  for (let i = 0; i < 5; i++) fake.hear('change', 'y.txt')
+  await until('the changed look', () => looks(out).length >= 2)
+  stopIt(out)
+  const summary = await run
+  const row = looks(out)[1]
+  const [x, y, z, excluded] = row.coverage
+  assert.deepEqual(row.coverage.map((p) => p.id), row.files)
+  assert.deepEqual([x.eligibility, x.named, x.saves, x.firstSeq, x.lastSeq, x.onlyInScan], ['eligible', 0, 0, null, null, false])
+  assert.deepEqual([y.named, y.saves, y.firstSeq, y.lastSeq, y.onlyInScan], [5, 1, 1, 5, false])
+  assert.deepEqual([z.named, z.saves, z.onlyInScan], [1, 0, true])
+  assert.equal(excluded.eligibility, 'excluded')
+  assert.equal(row.unseen, 2)
+  assert.equal(summary.inferred.unseen, 2)
+  assert.equal(summary.observed.events.raw, 6)
+})
+
+test('v2: analysis fails after publication, then a fresh worker compares with that commit and the original pin', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const fake = fakeWatch()
+  let n = 0
+  const looker = (ask) => ({
+    look() {
+      if (++n === 2) return makeLooker({ ...ask, analyze: () => { throw new Error('private-analysis-error') } }).look()
+      return makeLooker(ask).look()
+    },
+  })
+  const run = watch({ root, out, ...quickWatch, watchWith: fake.watchWith, looker })
+  await until('the pin', () => looks(out).length === 1)
+  write(root, 'a.txt', 'different\n')
+  fake.hear('change', 'a.txt')
+  await until('partial success', () => looks(out).length === 2)
+  write(root, 'b.txt', 'new\n')
+  fake.hear('rename', 'b.txt')
+  await until('recovery', () => looks(out).length === 3)
+  stopIt(out)
+  const summary = await run
+  const [pin, partial, result] = looks(out)
+  const rows = jsonLines(out, 'watch.jsonl')
+  assert.equal(rows[0].version, 2)
+  assert.equal(rows[0].settings.capture, true)
+  assert.deepEqual(rows.filter((r) => r.type === 'request').map((r) => r.attempt), [1, 2, 3])
+  assert.deepEqual([partial.capture, partial.analysis, partial.status], ['landed', 'failed', 'partial'])
+  const store = path.join(storeDir(path.join(out, 'data')), 'store.git')
+  const actual = git(store, 'log', '-3', '--format=%H %T', 'refs/captures/head').trim().split('\n')
+  assert.deepEqual(actual, [result, partial, pin].map((r) => r.commit + ' ' + r.tree))
+  assert.equal(partial.parent, pin.commit)
+  assert.equal(partial.before, pin.commit)
+  assert.equal(partial.after, partial.commit)
+  assert.equal(partial.coverage[0].saves, 1)
+  assert.equal(result.parent, partial.commit)
+  assert.deepEqual([result.units, result.sincePin.units], [1, 2])
+  assert.equal(summary.observed.captures.analysisFailures, 1)
+  assert.equal(summary.observed.captures.landed, 3)
+  assert.ok(!JSON.stringify(rows).includes('private-analysis-error'))
+  for (const row of [pin, partial, result]) {
+    const [a, b] = row.scans
+    assert.deepEqual([a.retry, a.pass, b.retry, b.pass], [0, 1, 0, 2])
+    assert.ok(Number.isFinite(row.timerDue.monoMs))
+    const stamps = [row.request, a.start, a.end, b.start, b.end, row.refUpdate.start, row.refUpdate.end, row.completed]
+    for (const [i, s] of stamps.entries()) {
+      assert.ok(Number.isFinite(Date.parse(s.utc)))
+      assert.ok(s.monoMs >= (stamps[i - 1]?.monoMs ?? 0))
+    }
+  }
+})
+
+test('v2: a nameless burst gets one look, another callback mid-scan gets the final look at stop', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const fake = fakeWatch()
+  let n = 0
+  const looker = () => ({
+    async look() {
+      if (++n === 2) {
+        fake.hear('change')
+        stopIt(out)
+        await sleep(1200)
+      }
+      return instant()
+    },
+  })
+  const run = watch({ root, out, ...quickWatch, watchWith: fake.watchWith, looker })
+  await until('the pin', () => looks(out).length === 1)
+  for (let i = 0; i < 50; i++) fake.hear('change')
+  const summary = await run
+  assert.deepEqual(looks(out).map((r) => r.why), ['start', 'reconcile', 'stop'])
+  assert.deepEqual(looks(out).map((r) => r.uncertainty.recovered), [0, 50, 1])
+  assert.deepEqual([summary.observed.events.raw, summary.observed.events.saves], [51, 0])
+  assert.equal(summary.observed.uncertainty.pending, 0)
+})
+
+test('v2: continuous uncertainty has a fixed deadline and a failed attempt never clears it', () => {
+  const debt = uncertainty(5000)
+  for (let i = 0; i < 10000; i++) debt.add('unnamed', i)
+  assert.equal(debt.due(), 10000)
+  const first = debt.begin()
+  debt.add('capture', 10010)
+  debt.finish(first, false)
+  assert.equal(debt.due(), 10000)
+  const second = debt.begin()
+  debt.add('watcher', 10020)
+  debt.finish(second, true)
+  assert.equal(debt.stats().pending, 1)
+  assert.equal(debt.due(), 15020)
+  assert.equal(uncertainty(60000).boundMs, 15000)
+})
+
+test('v2: skip ignored trees, follow tracked exceptions and new folders, measure listening gaps', SLOW, async () => {
+  const { root } = world({ '.gitignore': 'ignored/\ntemp/\n', 'src/one.txt': '1' })
+  for (const file of ['ignored/nested/a.txt', 'ignored/noise/b.txt', 'dist/other/t.txt', 'dist/kept.txt', 'temp/a.txt']) write(root, file, 'base')
+  git(root, 'add', '-f', 'ignored/nested/a.txt', 'dist/kept.txt')
+  const out = newOut()
+  const fake = fakeWatch()
+  const run = watch({ root, out, forMs: 60_000, watchWith: fake.watchWith })
+  const listener = (folder) => fake.made.findLast((w) => w.root === path.join(root, folder) && !w.closed)
+  await until('subscriptions', () => listener('src'))
+  assert.deepEqual(fake.made.map((w) => path.relative(root, w.root).split(path.sep).join('/')).sort(), ['', 'dist', 'ignored', 'ignored/nested', 'src'])
+  assert.ok(fake.made.every((w) => w.options.recursive === false))
+  write(root, 'ignored/nested/a.txt', 'changed')
+  listener('ignored/nested').hear('change', 'a.txt')
+  write(root, 'dist/kept.txt', 'changed')
+  listener('dist').hear('change', 'kept.txt')
+  write(root, 'fresh/sub/a.txt', 'new')
+  fake.hear('rename', 'fresh')
+  await until('a new subfolder', () => listener('fresh/sub'))
+  listener('fresh/sub').hear('change', 'a.txt')
+  await until('all three saves', () => events(out).filter((e) => !e.same).length === 3)
+  // A previously ignored subtree becomes relevant when a tracked exception appears.
+  git(root, 'add', '-f', 'temp/a.txt')
+  await until('newly tracked exception', () => listener('temp'), 10_000)
+  stopIt(out)
+  const summary = await run
+  const rows = jsonLines(out, 'watch.jsonl')
+  assert.ok(rows.some((r) => r.gap === 'listening' && r.ms >= 0))
+  assert.ok(summary.observed.listening.gaps >= 3)
+  assert.equal(summary.observed.ignoreList.failed, 0)
+  assert.equal(fs.existsSync(path.join(out, 'data')), false)
+  assert.ok(!everything(out).includes('fresh'))
+})
+
+test('v2: watcher loss, restart and a failed scan each trigger reconciliation without a save', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const fake = fakeWatch()
+  let calls = 0
+  const looker = () => ({
+    look() {
+      if (++calls === 2) return { failed: 'files still changing', ms: 1 }
+      if (calls === 3) return instant({ changed: true, paths: ['a.txt'], units: 1 })
+      return instant()
+    },
+  })
+  const run = watch({ root, out, ...quickWatch, watchWith: fake.watchWith, looker })
+  await until('the pin', () => looks(out).length === 1)
+  fake.made[0].emit('error', new Error('private-error'))
+  await until('reconciliation after restart', () => looks(out).length >= 4, 10_000)
+  stopIt(out)
+  const summary = await run
+  const [, failed, duringGap, recovered] = looks(out)
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.uncertainty.pending, 2)
+  assert.equal(duringGap.coverage[0].eligibility, 'uncertain')
+  assert.equal(duringGap.unseen, 0)
+  assert.equal(recovered.why, 'reconcile')
+  assert.equal(summary.observed.uncertainty.pending, 0)
+  assert.deepEqual(summary.observed.uncertainty.reasons, { watcher: 1, capture: 1, listening: 1 })
+  assert.equal(summary.observed.watcher.restarts, 1)
+  assert.equal(summary.observed.events.raw, 0)
+})
+
+test('v2: the scheduler reconciles under continuous noise before the periodic timer', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const fake = fakeWatch()
+  const run = watch({ root, out, ...quickWatch, quietMs: 250, watchWith: fake.watchWith, looker: () => ({ look: () => instant() }) })
+  await until('the pin', () => looks(out).length === 1)
+  fake.hear('change')
+  const noise = setInterval(() => fake.hear('change'), 20)
+  try {
+    await until('a bounded reconciliation', () => looks(out).length >= 2, 5000)
+  } finally {
+    clearInterval(noise)
+    stopIt(out)
+  }
+  await run
+  const [header] = jsonLines(out, 'watch.jsonl')
+  const [, first] = looks(out)
+  assert.equal(first.why, 'reconcile')
+  assert.ok(first.raw >= 3)
+  assert.equal(header.settings.boundMs, 500)
+  // The exact deadline is covered by the deterministic test. Allow dispatch jitter here.
+  assert.ok(first.request.monoMs - events(out)[0].firstMonoMs < header.settings.boundMs + 500)
+})
+
+test('v2: worker lost after update-ref recovers the exact edge and retries without a named save', SLOW, async () => {
+  const { root } = world()
+  const out = newOut()
+  const fake = fakeWatch()
+  let calls = 0
+  // Drop the worker's answer and its final checkpoint once. The commit really lands in git.
+  const create = (ask) => {
+    const worker = new EventEmitter()
+    const looker = makeLooker({ ...ask, progress(value) {
+      if (value.after === undefined) worker.emit('message', { progress: structuredClone(value) })
+    } })
+    worker.postMessage = () => {
+      const result = looker.look()
+      if (++calls === 2) worker.emit('exit', 1)
+      else worker.emit('message', { result })
+    }
+    worker.terminate = () => worker.emit('exit', 0)
+    return worker
+  }
+  const looker = (ask, doubt) => inWorker(ask, doubt, create)
+  const run = watch({ root, out, ...quickWatch, watchWith: fake.watchWith, looker })
+  await until('the pin', () => looks(out).length === 1)
+  write(root, 'a.txt', 'edited')
+  fake.hear('change')
+  await until('the new worker', () => looks(out).length >= 3)
+  stopIt(out)
+  const summary = await run
+  const [pin, lost, next] = looks(out)
+  assert.deepEqual([lost.capture, lost.status, lost.workerLost], ['landed', 'partial', true])
+  assert.equal(lost.parent, pin.commit)
+  assert.equal(lost.coverage[0].named, 0)
+  assert.equal(lost.unseen, 1)
+  assert.equal(next.parent, lost.commit)
+  assert.equal(next.tree, lost.tree)
+  assert.equal(next.sincePin.units, 1)
+  assert.equal(next.workerRestarts, 1)
+  assert.equal(summary.observed.uncertainty.pending, 0)
+  assert.equal(summary.observed.captures.workerRestarts, 1)
 })

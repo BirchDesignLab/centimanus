@@ -12,13 +12,13 @@
 // untracked ones included, which stay until someone deletes them. What --exclude and the built-in
 // names leave out of the events they leave out of every capture too, at any depth, and so do the
 // repository's ignore rules. None of these keeps out a file the repository tracks: that is captured.
-// If a save was seen since the last capture, one more is taken when the watch ends.
+// A pending save or uncertainty gets one more look when the watch ends.
 //
 // It never reads a session's transcript or rollout, installs or calls a hook, changes the project,
 // runs a check or a recipe, or opens a network connection. It pays for nothing and starts no vendor.
 //
 // The watched folder is only read. --out is a new folder outside it and its git folders, and gets
-// events.jsonl (one line per notification), watch.jsonl (one line per capture, and what went wrong)
+// events.jsonl (coalesced notifications), watch.jsonl (header, requests, results and gaps)
 // and summary.json. None of them, and no line of output, holds a path or a line of a file: a file
 // is an id made with a salt of this watch alone. The numbers may be fractions. Make the file
 // <out>/stop, or press Ctrl-C, to end it early.
@@ -29,8 +29,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
-import { now, pin } from '../../compare/src/compare.ts'
-import { openStore } from '../../compare/src/git.ts'
+import { scan } from '../../compare/src/capture.ts'
+import { takeLock } from '../../compare/src/lock.ts'
+import { git, gitLine, openStore } from '../../compare/src/git.ts'
 import { units } from '../../compare/src/units.ts'
 import { gitFolders, inside, realPath, worktreeKey } from '../../compare/src/where.ts'
 
@@ -53,7 +54,11 @@ const CANNOT = [
   'It cannot say who made a save.',
   'It cannot say whether a capture caught a half-made change.',
   'It cannot say that every event was delivered.',
-  'It cannot see a rewrite that leaves the size and the modified time as they were.',
+  'Metadata cannot see a rewrite that leaves the size and the modified time as they were.',
+  'It cannot identify the cause of a nameless callback or see every intermediate version.',
+  'Matching notifications can belong to either side of a scan. They do not prove which write was captured.',
+  'An interruption can leave a request without a result. Failed writes can leave the logs incomplete.',
+  'A listening gap can begin before discovery. New ignore rules and tracked exceptions take time to reach listeners.',
 ]
 
 class Refused extends Error {}
@@ -152,16 +157,16 @@ export function measure(saves, from, to) {
 function places(root, out) {
   const folder = realPath(root)
   const git = gitFolders(folder)
-  if (!git) throw new Refused(`${root} is not the top of a git worktree (it has no .git)`)
+  if (!git) throw new Refused('the folder is not the top of a git worktree (it has no .git)')
   const kept = realPath(out)
   const watched = [folder, realPath(git.own), realPath(git.common)]
   // Each thing written, since any one of them may be a link.
   for (const name of ['', 'data', 'events.jsonl', 'watch.jsonl', 'summary.json']) {
     const at = realPath(path.join(kept, name))
-    if (watched.some((w) => inside(w, at))) throw new Refused(`--out ${out} is inside the watched folder or its git folders: give a folder outside them`)
+    if (watched.some((w) => inside(w, at))) throw new Refused('--out is inside the watched folder or its git folders')
   }
-  for (const name of ['events.jsonl', 'watch.jsonl', 'stop']) {
-    if (fs.existsSync(path.join(kept, name))) throw new Refused(`${path.join(kept, name)} is there already: give --out a new folder`)
+  for (const name of ['data', 'events.jsonl', 'watch.jsonl', 'summary.json', 'stop', 'absent-index']) {
+    if (fs.existsSync(path.join(kept, name))) throw new Refused('output is there already, give --out a new folder')
   }
   return { root: folder, out: kept }
 }
@@ -180,96 +185,478 @@ function counted(found, id) {
   return { files: [...perFile.keys()].sort(), units: found.length, perFile: Object.fromEntries(perFile), kinds: Object.fromEntries(kinds) }
 }
 
-/**
- * Captures of one folder, one at each `look`: the first pins, each later one says what changed since
- * the one before and since the pin. `between` is compare's hook between its two scans, for tests.
- * `paths` in what comes back is for the caller's own use and is never written.
- */
-export function makeLooker({ root, data, salt, between, recipe }) {
-  const where = { root, data, between, recipe, say: (line) => process.stderr.write(`compare-watch: ${line}\n`) }
+// These timestamps share one monotonic time base across the worker and the listener.
+const mono = () => Number(process.hrtime.bigint()) / 1e6
+const time = (ms) => new Date(ms).toISOString()
+const stamp = () => ({ utc: time(Date.now()), monoMs: mono() })
+const dueAt = (anchor, delay) => ({ utc: time(Date.parse(anchor.utc) + delay), monoMs: anchor.monoMs + delay })
+const REF = 'refs/captures/head'
+const TRIES = 3
+
+function head(store) {
+  const row = gitLine(store, ['for-each-ref', '--format=%(objectname) %(tree) %(parent)', REF])
+  if (!row) return null
+  const [commit, tree, parent] = row.split(' ')
+  if (!/^[0-9a-f]+ [0-9a-f]+( [0-9a-f]+)?$/.test(row)) throw new Error('unexpected capture ref')
+  return { commit, tree, parent: parent ?? null }
+}
+
+// The ref, not the return value of a diff, decides whether this attempt landed. Also used on
+// worker death. Do not give this attempt credit for another writer's commit.
+function reconcile(store, seen) {
+  const after = head(store)
+  seen.after = after?.commit ?? null
+  if (after && after.commit === seen.candidate && after.parent === seen.before) {
+    Object.assign(seen, after, { capture: 'landed', changed: seen.before !== null && after.tree !== seen.beforeTree })
+  } else if (seen.after === seen.before) {
+    seen.capture = 'failed'
+  } else {
+    seen.capture = 'unknown'
+  }
+}
+
+// Keep compare's two matching scans and three tries. Its capture() only exposes the midpoint.
+// Bracket scan and update-ref here so no timestamp is inferred from how long analysis took.
+function publish(store, root, exclude, seen, between, progress) {
+  const read = (retry, pass) => {
+    const record = { retry, pass, start: stamp() }
+    seen.scans.push(record)
+    progress(seen)
+    try {
+      const result = scan(store, root, exclude)
+      record.tree = result.tree
+      return result
+    } catch (e) {
+      record.failed = reason(e)
+      throw e
+    } finally {
+      record.end = stamp()
+      progress(seen)
+    }
+  }
+  for (let retry = 0; retry < TRIES; retry++) {
+    const first = read(retry, 1)
+    between?.(retry + 1)
+    const second = read(retry, 2)
+    if (first.tree !== second.tree) continue
+    const parent = seen.before ? ['-p', seen.before] : []
+    seen.candidate = gitLine(store, ['commit-tree', second.tree, ...parent, '-m', 'capture'])
+    seen.refUpdate = { start: stamp() }
+    progress(seen)
+    try {
+      git(store, ['update-ref', REF, seen.candidate, seen.before ?? '0'.repeat(seen.candidate.length)])
+    } finally {
+      seen.refUpdate.end = stamp()
+      progress(seen)
+    }
+    return second
+  }
+  throw new Error('files still changing')
+}
+
+const storeDir = ({ root, data }) => path.join(data, 'compare', worktreeKey(root))
+
+// A broken hunk analysis or a lost worker may leave a perfectly usable path list.
+function recoverPaths(store, seen, id) {
+  if (!seen.changed || seen.paths) return
+  try {
+    const names = git(store, ['diff-tree', '-r', '--no-renames', '--name-only', '-z', seen.beforeTree, seen.tree])
+    seen.paths = names.toString().split('\0').filter(Boolean)
+    seen.files = seen.paths.map(id).sort()
+  } catch {
+    seen.coverageMissing = true
+  }
+}
+
+/** The first commit is the baseline, even after a worker restart. Paths stay in memory only. */
+export function makeLooker({ root, data, salt, between, exclude = [], analyze = units, progress = () => {} }) {
+  const dir = storeDir({ root, data })
   const id = (file) => fileId(salt, file)
-  // The tree of the last look that had one.
-  let last = null
+  let baseline
 
   function look() {
-    const started = performance.now()
-    const start = last === null
-    const seen = {}
-    let tree = null
+    const started = mono()
+    const seen = { scans: [], refUpdate: null, capture: 'failed', analysis: 'not-run' }
+    let release
     try {
-      // The first look pins, and so does each one after it until a pin has worked.
-      const taken = start ? pin(where) : now(where)
-      tree = start ? taken.start.tree : taken.finish.tree
-      const since = start ? [] : taken.units
-      seen.tree = tree.slice(0, 12)
-      seen.changed = !start && tree !== last
-      const found = seen.changed ? units(openStore(path.join(data, 'compare', worktreeKey(root))), last, tree) : []
-      Object.assign(seen, counted(found, id))
-      seen.paths = pathsOf(found)
-      seen.sincePin = { files: pathsOf(since).length, units: since.length }
-      seen.left = { count: taken.left.length, first: taken.left.slice(0, LEFT_SHOWN).map((l) => ({ id: id(l.path), why: l.why })) }
+      if (!gitFolders(root)) throw new Error('root is not the top of a git worktree')
+      fs.mkdirSync(dir, { recursive: true })
+      release = takeLock(dir, 'watch', () => {})
+      const store = openStore(dir)
+      const before = head(store)
+      seen.before = before?.commit ?? null
+      seen.beforeTree = before?.tree ?? null
+      let result
+      try {
+        result = publish(store, root, exclude, seen, between, progress)
+      } finally {
+        seen.capture = 'unknown'
+        reconcile(store, seen)
+        progress(seen)
+      }
+      if (seen.capture !== 'landed') throw new Error('unexpected capture ref')
+      seen.leftPaths = result.left.map((entry) => entry.path)
+      const omitted = result.left.map(({ path, why }) => ({ id: id(path), why: why.split(':')[0] }))
+      seen.left = { count: omitted.length, first: omitted.slice(0, LEFT_SHOWN) }
+      seen.analysis = 'failed'
+      try {
+        baseline ??= before ? gitLine(store, ['log', '--max-parents=0', '--format=%T', seen.commit]) : seen.tree
+        const found = seen.changed ? analyze(store, before.tree, seen.tree) : []
+        Object.assign(seen, counted(found, id))
+        seen.paths = pathsOf(found)
+        const since = seen.tree === baseline ? [] : before?.tree === baseline ? found : analyze(store, baseline, seen.tree)
+        seen.sincePin = { files: pathsOf(since).length, units: since.length }
+        seen.analysis = 'ok'
+      } catch (e) {
+        recoverPaths(store, seen, id)
+        throw e
+      }
     } catch (e) {
       seen.failed = reason(e)
+    } finally {
+      try {
+        release?.()
+      } catch (e) {
+        seen.failed ??= reason(e)
+      }
     }
-    if (tree !== null) last = tree
-    seen.ms = Math.round(performance.now() - started)
+    seen.ms = Math.round(mono() - started)
     return seen
   }
 
   return { look }
 }
 
-// Compare waits on git, so it runs in a thread of its own: a notification that nobody is there to
-// take is soon lost.
-function inWorker(ask) {
-  let worker = null
+// Git is synchronous. Keep the listener on the main thread and a checkpoint there in case the
+// worker dies between publishing a commit and answering. One request at a time.
+// A file worker cannot inherit --input-type from a caller using node -e or standard input.
+const newWorker = (ask) => new Worker(new URL(import.meta.url), {
+  execArgv: ['--disable-warning=ExperimentalWarning'], workerData: { compareWatch: ask },
+})
+
+export function inWorker(ask, doubt, create = newWorker) {
+  let closing = false
+  let worker
+  let pending
+  let starts = 0
+  function start() {
+    const w = create(ask)
+    worker = w
+    starts++
+    w.on('message', ({ progress, result }) => {
+      if (progress) pending.progress = progress
+      else {
+        pending.resolve({ ...result, workerRestarts: starts - 1 })
+        pending = null
+      }
+    })
+    w.on('error', () => {}) // exit follows, after any messages already sent
+    w.on('exit', () => {
+      worker = null
+      if (closing) return
+      if (!pending) return doubt('worker')
+      const seen = pending.progress ?? { scans: [], refUpdate: null, capture: 'failed' }
+      if (seen.candidate) {
+        try {
+          const store = openStore(storeDir(ask))
+          reconcile(store, seen)
+          recoverPaths(store, seen, (file) => fileId(ask.salt, file))
+        } catch {
+          seen.capture = 'unknown'
+        }
+      }
+      pending.resolve({ ...seen, workerRestarts: starts - 1, workerLost: true, analysis: 'not-run', failed: 'the capture thread ended' })
+      pending = null
+    })
+  }
   return {
     look() {
-      worker ??= new Worker(new URL(import.meta.url), { workerData: { compareWatch: ask } })
-      const w = worker
+      if (!worker) start()
       return new Promise((resolve) => {
-        const done = (seen) => {
-          w.off('message', done)
-          w.off('error', ended)
-          w.off('exit', ended)
-          resolve(seen)
-        }
-        const ended = () => {
-          worker = null
-          done({ failed: 'the capture thread ended', ms: 0 })
-        }
-        w.once('message', done)
-        w.once('error', ended)
-        w.once('exit', ended)
-        w.postMessage('look')
+        pending = { resolve }
+        worker.postMessage('look')
       })
     },
-    close: async () => void (await worker?.terminate()),
+    async close() {
+      closing = true
+      await worker?.terminate()
+    },
   }
-}
-
-// Compare takes what to leave out from a recipe, as ignore patterns: each name is written so that
-// git reads it as that name and nothing else. It asks for a check, which the probe never runs.
-function leftOutRecipe(names) {
-  const exclude = names.filter(Boolean).map((name) => name.replace(/[\\*?[\]!# ]/g, '\\$&'))
-  return `${JSON.stringify({ capture: { exclude }, check: ['never-run'] })}\n`
 }
 
 // What a caller's environment may still say to git, as in compare.
 const GIT_KEPT = new Set(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM', 'GIT_EXEC_PATH'])
 
-// The folders the repository ignores. It only reads, and git is never started from inside the
-// watched folder: on Windows a bare program name is looked for in the working folder first.
-function ignoredFolders(root, cwd) {
+// Keep git outside the watched folder. An empty index lets us discover even ignored directories
+// containing tracked exceptions. The real index supplies the exceptions in a separate query.
+function query(root, cwd, args, empty = false) {
   const env = {}
   for (const [name, value] of Object.entries(process.env)) if (!name.toUpperCase().startsWith('GIT_') || GIT_KEPT.has(name.toUpperCase())) env[name] = value
   Object.assign(env, { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' })
-  const args = ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']
+  if (empty) env.GIT_INDEX_FILE = path.join(cwd, 'absent-index')
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, env, windowsHide: true, timeout: 120_000, maxBuffer: 256 * 1024 * 1024 }, (error, out) => {
+    execFile('git', ['-C', root, '-c', 'core.fsmonitor=false', ...args], { cwd, env, windowsHide: true, timeout: 120_000, maxBuffer: 256 * 1024 * 1024 }, (error, out) => {
       if (error) reject(error)
-      else resolve(new Set(out.split('\0').filter((e) => e.endsWith('/')).map((e) => fold(e.slice(0, -1)))))
+      else resolve(out)
     })
+  })
+}
+
+async function policy(root, out, excluded) {
+  const [names, ignoredNames] = await Promise.all([
+    query(root, out, ['ls-files', '-z', '--cached']),
+    query(root, out, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], true),
+  ])
+  const tracked = new Set(names.split('\0').filter(Boolean).map(fold))
+  const parents = new Set()
+  for (const name of tracked) {
+    for (let at = name.indexOf('/'); at >= 0; at = name.indexOf('/', at + 1)) parents.add(name.slice(0, at))
+  }
+  const ignored = new Set(ignoredNames.split('\0').filter((e) => e.endsWith('/')).map((e) => fold(e.slice(0, -1))))
+  return (file) => {
+    const key = fold(file)
+    const parts = key.split('/')
+    if (parts.includes('.git')) return 'git'
+    if (tracked.has(key) || parents.has(key)) return null
+    if (parts.some((p) => excluded.has(p))) return 'excluded'
+    return hasAncestor(file, ignored) ? 'ignored' : null
+  }
+}
+
+const hasAncestor = (file, names) => fold(file).split('/').some((_, i, parts) => names.has(parts.slice(0, i + 1).join('/')))
+const below = (file, folder) => !folder || fold(file).startsWith(fold(folder) + '/')
+
+// Nonrecursive subscriptions keep ignored build traffic out of the operating system's queue.
+// A new or replaced folder can already contain files when its listener starts. Count that gap
+// from discovery, the earliest observed bound, and schedule a look even without a file callback.
+function subscriptions({ root, out, excluded, id, watchWith, heard, seed, note, doubt, ignoreMs }) {
+  const live = new Map()
+  const missing = new Map()
+  const gaps = []
+  const watcher = { errors: 0, restarts: 0 }
+  const ignoreList = { reads: 0, failed: 0 }
+  const index = path.join(gitFolders(root).own, 'index')
+  let indexTime
+  let leftOut
+  let valid = false
+  let refreshing
+  let closed = false
+  let refreshAt = Infinity
+  let nextIndex = 0
+  let nextRead = 0
+  let first = true
+  let stopped
+
+  function gap(folder, cause, at = stamp()) {
+    if (missing.has(folder)) return
+    const item = { folder, start: at, cause }
+    missing.set(folder, item)
+    gaps.push(item)
+    note({ gap: 'open', id: id(folder), cause, at: at.utc, start: at })
+    doubt(cause)
+  }
+  function finish(folder, outcome) {
+    const item = missing.get(folder)
+    if (!item) return
+    missing.delete(folder)
+    item.end = stamp()
+    note({ gap: outcome, id: id(folder), at: item.end.utc, start: item.start, end: item.end, ms: item.end.monoMs - item.start.monoMs })
+    if (outcome === 'listening') {
+      if (item.cause === 'watcher' || item.restarting) watcher.restarts++
+      doubt('listening')
+    }
+  }
+  function forget(folder) {
+    const current = live.get(folder)
+    live.delete(folder)
+    current?.handle.close()
+  }
+  function failed(folder, error) {
+    forget(folder)
+    watcher.errors++
+    note({ at: time(Date.now()), id: id(folder), watcher: reason(error) })
+    if (missing.has(folder)) {
+      missing.get(folder).restarting = true
+      doubt('watcher')
+    } else gap(folder, 'watcher')
+    refreshAt = Math.min(refreshAt, mono() + RESTART_MS)
+  }
+  function discover(folder, at) {
+    if (closed || live.has(folder)) return
+    gap(folder, 'discovery', at)
+    refreshAt = 0
+  }
+  function listen(folder, key) {
+    const handle = watchWith(path.join(root, folder), { recursive: false }, (kind, name) => {
+      if (closed || live.get(folder)?.handle !== handle) return
+      const part = name == null ? '' : String(name).split(path.sep).join('/')
+      // A missing name never identifies a particular lost change.
+      const file = !part || part.split('/').some((p) => !p || p === '.' || p === '..') ? null : folder ? folder + '/' + part : part
+      heard(kind, file)
+      if (file && (fold(path.posix.basename(file)) === '.gitignore' || (kind === 'rename' && live.has(file)))) refreshAt = 0
+    })
+    live.set(folder, { handle, key })
+    handle.on('error', (e) => {
+      if (live.get(folder)?.handle === handle) failed(folder, e)
+    })
+    handle.on('close', () => {
+      if (live.get(folder)?.handle === handle) failed(folder, new Error('closed'))
+    })
+    finish(folder, 'listening')
+  }
+
+  function sync() {
+    const wanted = new Set()
+    function visit(folder) {
+      wanted.add(folder)
+      try {
+        const stat = fs.lstatSync(path.join(root, folder), { bigint: true })
+        if (!stat.isDirectory()) {
+          wanted.delete(folder)
+          return
+        }
+        const key = String(stat.dev) + '/' + String(stat.ino)
+        if (live.get(folder)?.key !== key) {
+          if (!first) gap(folder, 'discovery')
+          forget(folder)
+          listen(folder, key)
+        }
+        for (const entry of fs.readdirSync(path.join(root, folder), { withFileTypes: true })) {
+          const file = folder ? folder + '/' + entry.name : entry.name
+          if (leftOut(file)) continue
+          if (entry.isDirectory()) visit(file)
+          else if (first && entry.isFile()) seed(file)
+        }
+      } catch (e) {
+        failed(folder, e)
+      }
+    }
+    visit('')
+    if (live.has('')) finish('', 'listening')
+    for (const folder of live.keys()) if (!wanted.has(folder)) forget(folder)
+    for (const folder of missing.keys()) if (!wanted.has(folder)) finish(folder, 'gone-or-excluded')
+    first = false
+  }
+  async function refresh() {
+    refreshAt = Infinity
+    nextRead = mono() + ignoreMs
+    try {
+      const next = await policy(root, out, excluded)
+      if (closed) return
+      leftOut = next
+      valid = true
+      ignoreList.reads++
+      sync()
+    } catch {
+      if (closed) return
+      valid = false
+      ignoreList.failed++
+      note({ at: time(Date.now()), ignoreList: 'git could not list the ignored folders' })
+      gap('', 'policy')
+      refreshAt = mono() + RESTART_MS
+    }
+  }
+  function tick(now) {
+    if (now >= nextIndex) {
+      nextIndex = now + RESTART_MS
+      let current
+      try {
+        const stat = fs.lstatSync(index, { bigint: true })
+        current = String(stat.ino) + '/' + String(stat.mtimeNs)
+      } catch {
+        current = null
+      }
+      if (current !== indexTime) refreshAt = 0
+      indexTime = current
+    }
+    if (!refreshing && now >= Math.min(nextRead, refreshAt)) refreshing = refresh().finally(() => { refreshing = null })
+    return refreshing
+  }
+  return {
+    tick, discover, watcher, ignoreList,
+    leftOut: (file) => leftOut?.(file),
+    refreshSoon() { refreshAt = Math.min(refreshAt, mono() + RESTART_MS) },
+    snapshot: () => valid ? leftOut : null,
+    uncertain(file, from) {
+      return !valid || gaps.some((g) => (!g.end || g.end.monoMs >= from) && below(file, g.folder))
+    },
+    close() {
+      if (closed) return
+      closed = true
+      stopped = stamp()
+      for (const folder of live.keys()) forget(folder)
+      for (const folder of missing.keys()) finish(folder, 'stopped')
+    },
+    stats: () => ({ stopped, gaps: gaps.length, longestMs: largest(gaps.map((g) => (g.end?.monoMs ?? mono()) - g.start.monoMs)) }),
+  }
+}
+
+// Keep a high-water mark. Taking work moves its oldest timestamp into the request. An
+// unsuccessful capture puts it back. In-flight events always have a later generation.
+export function uncertainty(quietMs) {
+  let total = 0
+  let cleared = 0
+  let first = null
+  let last = null
+  const reasons = {}
+  const boundMs = Math.min(15_000, 2 * quietMs)
+  return {
+    boundMs,
+    add(why, at = mono()) {
+      total++
+      reasons[why] = (reasons[why] ?? 0) + 1
+      first ??= at
+      last = at
+      return total
+    },
+    due: () => first === null ? Infinity : Math.min(last + quietMs, first + boundMs),
+    begin() {
+      const mark = { through: total, first, cleared }
+      first = null
+      return mark
+    },
+    finish(mark, ok) {
+      if (ok) cleared = mark.through
+      else first = mark.first ?? first
+    },
+    pending: () => total > cleared,
+    stats: () => ({ total, cleared, pending: total - cleared, reasons: { ...reasons } }),
+  }
+}
+
+// Include notifications during either endpoint's scans. They may describe bytes already
+// captured or ones that first appear on the next edge. A matching ID cannot settle that.
+function coverage(paths, id, history, scans, folders, previous, request, unread) {
+  const matched = new Map()
+  for (const event of history) {
+    const list = matched.get(event.id) ?? []
+    list.push(event)
+    matched.set(event.id, list)
+  }
+  const seen = new Set()
+  const collisions = new Set()
+  for (const file of paths) {
+    const key = id(file)
+    if (seen.has(key)) collisions.add(key)
+    seen.add(key)
+  }
+  return paths.map((file) => {
+    const key = id(file)
+    const events = matched.get(key) ?? []
+    const before = previous?.policy?.(file)
+    const after = request.policy?.(file)
+    const unclear = !previous?.policy || !request.policy || before !== after || after !== folders.leftOut(file) ||
+      collisions.has(key) || hasAncestor(file, unread) || events.some((event) => event.unreadable) ||
+      folders.uncertain(file, previous.start.monoMs)
+    const eligibility = unclear ? 'uncertain' : after ? 'excluded' : 'eligible'
+    const onlyInScan = events.length > 0 && events.every((e) => e.times.every((ms) =>
+      scans.some((s) => s.start.monoMs <= ms && ms <= s.end?.monoMs)))
+    return {
+      id: key, eligibility,
+      named: events.reduce((n, e) => n + e.raw, 0),
+      saves: events.filter((e) => !e.same).length,
+      firstSeq: events[0]?.firstSeq ?? null, lastSeq: events.at(-1)?.lastSeq ?? null, onlyInScan,
+    }
   })
 }
 
@@ -284,89 +671,60 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
   const signalled = (signal) => void (why ??= signal === 'SIGINT' ? 'Ctrl-C' : signal)
   const { root, out } = places(asked, given)
   for (const s of SIGNALS) process.on(s, signalled)
-  let watcher = null
-  let engine = null
-  let flushTimer = null
+  let folders
+  let engine
+  let flushTimer
   try {
     fs.mkdirSync(out, { recursive: true })
     const salt = crypto.randomBytes(32)
-    // Compare's data folder is the watch's own, whatever CENTIMANUS_DATA says. The salt stays with
-    // the store, which holds the names anyway; without captures it is never written.
-    const data = path.join(out, 'data')
-    if (capture) {
-      fs.mkdirSync(data, { recursive: true })
-      fs.writeFileSync(path.join(data, 'salt'), salt.toString('hex'))
-      const recipe = path.join(data, 'recipe.json')
-      fs.writeFileSync(recipe, leftOutRecipe([...EXCLUDED, ...exclude]))
-      engine = looker({ root, data, salt, recipe })
-    }
     const id = (file) => fileId(salt, file)
-
+    const names = [...EXCLUDED, ...exclude].filter(Boolean)
+    const excluded = new Set(names.map(fold))
+    const debt = uncertainty(quietMs)
+    const doubt = (why) => debt.add(why)
+    let writeFailures = 0
     const append = (name, lines) => {
       if (!lines.length) return
       try {
-        fs.appendFileSync(path.join(out, name), lines.map((l) => `${JSON.stringify(l)}\n`).join(''))
+        fs.appendFileSync(path.join(out, name), lines.map((l) => JSON.stringify(l) + '\n').join(''))
       } catch (e) {
-        process.stderr.write(`compare-watch: cannot write ${name}: ${e.code ?? 'unknown error'}\n`)
+        writeFailures++
+        process.stderr.write('compare-watch: cannot write ' + name + ': ' + reason(e) + '\n')
       }
     }
     const note = (line) => append('watch.jsonl', [line])
-    const time = (ms) => new Date(ms).toISOString()
-    const clock = (ms) => `${time(ms).slice(11, 19)}Z`
+    const clock = (ms) => time(ms).slice(11, 19) + 'Z'
+    const data = path.join(out, 'data')
+    if (capture) {
+      fs.mkdirSync(data)
+      fs.writeFileSync(path.join(data, 'salt'), salt.toString('hex'))
+      // Literal names, even when a name happens to be a git pattern. Never write them to a recipe.
+      const patterns = names.map((name) => name.replace(/[\\*?[\]!# ]/g, '\\$&'))
+      engine = looker({ root, data, salt, exclude: patterns }, doubt)
+    }
+    const gitVersion = await query(root, out, ['--version']).catch(() => '')
+    note({
+      type: 'run', version: 2, started: stamp(), node: process.version, platform: process.platform,
+      git: gitVersion.match(/\d+\.\d+\.\d+[\w.]*/)?.[0] ?? null,
+      settings: { capture, forMs, everyMs, quietMs, minGapMs, ignoreMs, excluded: names.map(id),
+        coalesceMs: COALESCE_MS, boundMs: debt.boundMs, tries: TRIES, tickMs: STEP_MS, restartMs: RESTART_MS },
+    })
 
-    const count = { logged: 0, same: 0, gone: 0, transient: 0, unreadable: 0, withoutName: 0, leftOut: { git: 0, ignored: 0, excluded: 0 } }
-    const watcherCount = { errors: 0, restarts: 0 }
-    const ignoreList = { reads: 0, failed: 0 }
+    const count = { raw: 0, logged: 0, same: 0, gone: 0, transient: 0, unreadable: 0, withoutName: 0, leftOut: { git: 0, ignored: 0, excluded: 0 } }
     const saves = []
     const savedBytes = []
     let lastSaveAt = 0
-
-    // What is left out of the events.
-    let ignored = new Set()
-    const excluded = new Set([...EXCLUDED, ...exclude].map(fold))
-    const leftOut = (file) => {
-      const parts = fold(file).split('/')
-      if (parts.includes('.git')) return 'git'
-      if (parts.some((p) => excluded.has(p))) return 'excluded'
-      return parts.some((_, i) => ignored.has(parts.slice(0, i + 1).join('/'))) ? 'ignored' : null
-    }
-    const readIgnored = async () => {
-      try {
-        ignored = await ignoredFolders(root, out)
-        ignoreList.reads++
-      } catch {
-        ignoreList.failed++
-        note({ at: time(Date.now()), ignoreList: 'git could not list the ignored folders' })
-      }
-    }
-
-    // The size and time last seen for each id; null when it was seen to be gone.
     const records = new Map()
-    const walk = (folder) => {
-      let entries = []
+    const seed = (file) => {
       try {
-        entries = fs.readdirSync(path.join(root, folder), { withFileTypes: true })
+        const { size, mtimeMs } = fs.lstatSync(path.join(root, file))
+        records.set(id(file), { size, mtimeMs })
       } catch {
-        // not to be listed: its files are new when they are first heard of
-      }
-      for (const entry of entries) {
-        const file = folder ? `${folder}/${entry.name}` : entry.name
-        if (leftOut(file)) continue
-        if (entry.isDirectory()) walk(file)
-        else if (entry.isFile()) {
-          try {
-            const { size, mtimeMs } = fs.lstatSync(path.join(root, file))
-            records.set(id(file), { size, mtimeMs })
-          } catch {
-            // gone already
-          }
-        }
+        // A file can disappear during the initial inventory.
       }
     }
-
-    // One line of events.jsonl, from one look at the file.
-    const heardOf = (file, at, kind) => {
-      const line = { at, kind, id: id(file), ext: path.posix.extname(file).toLowerCase() }
+    const heardOf = (file, { at, kind, firstSeq, lastSeq, times }) => {
+      const line = { at, kind, id: id(file), firstSeq, lastSeq, raw: times.length, firstMonoMs: times[0], lastMonoMs: times.at(-1) }
       const had = records.get(line.id)
       let stat = null
       try {
@@ -374,7 +732,8 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       } catch (e) {
         if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
           count.unreadable++
-          return Object.assign(line, { unreadable: e.code, same: true })
+          doubt('stat')
+          return Object.assign(line, { unreadable: reason(e), same: true })
         }
       }
       if (stat === null) {
@@ -386,6 +745,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
         if (!had) line.same = true
         records.set(line.id, null)
       } else if (stat.isDirectory()) {
+        folders.discover(file, { utc: time(at), monoMs: times[0] })
         Object.assign(line, { dir: true, same: true })
       } else {
         Object.assign(line, { size: stat.size, mtimeMs: stat.mtimeMs })
@@ -394,66 +754,59 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       }
       if (!line.same) {
         saves.push({ at, id: line.id })
-        lastSaveAt = at
+        lastSaveAt = Math.max(lastSaveAt, times.at(-1))
         if (stat) savedBytes.push(stat.size)
       }
       return line
     }
 
-    // Repeats of one path inside 50 ms are one event. Oldest first, so the first young one ends it.
+    // Flush at both ends of a request, so the 50 ms reduction never crosses a boundary.
+    let history = []
     const pending = new Map()
     const flush = (all = false) => {
       clearTimeout(flushTimer)
       flushTimer = null
       const lines = []
-      const at = Date.now()
+      const now = mono()
       for (const [file, event] of pending) {
-        if (!all && at - event.at < COALESCE_MS) break
+        if (!all && now - event.times[0] < COALESCE_MS) break
         pending.delete(file)
-        lines.push(heardOf(file, event.at, event.kind))
+        const line = heardOf(file, event)
+        lines.push(line)
+        if (capture) history.push({ ...line, times: event.times })
       }
       count.logged += lines.length
       count.same += lines.filter((l) => l.same).length
       append('events.jsonl', lines)
-      if (pending.size) flushTimer = setTimeout(() => flush(), Math.max(1, COALESCE_MS - (at - pending.values().next().value.at)))
+      if (pending.size) flushTimer = setTimeout(() => flush(), Math.max(1, COALESCE_MS - (now - pending.values().next().value.times[0])))
     }
-    const heard = (kind, name) => {
-      // No name: the system had more to say than there was room for.
-      if (name === null || name === undefined) {
+    const heard = (kind, file) => {
+      const seq = ++count.raw
+      const ms = mono()
+      if (file === null) {
         count.withoutName++
         count.logged++
-        append('events.jsonl', [{ at: Date.now(), kind, unnamed: true }])
+        const generation = doubt('unnamed')
+        append('events.jsonl', [{ at: Date.now(), kind, unnamed: true, raw: 1, firstSeq: seq, lastSeq: seq, firstMonoMs: ms, lastMonoMs: ms, generation }])
+        folders.refreshSoon()
         return
       }
-      const file = String(name).split(path.sep).join('/')
-      const left = leftOut(file)
+      const left = folders.leftOut(file)
       if (left) {
         count.leftOut[left]++
         return
       }
       const event = pending.get(file)
       if (event) {
+        event.times.push(ms)
+        event.lastSeq = seq
         if (kind === 'rename') event.kind = kind
         return
       }
-      pending.set(file, { at: Date.now(), kind })
+      pending.set(file, { at: Date.now(), kind, firstSeq: seq, lastSeq: seq, times: [ms] })
       flushTimer ??= setTimeout(() => flush(), COALESCE_MS)
     }
-
-    let restartAt = null
-    const startWatcher = () => {
-      const started = watchWith(root, { recursive: true }, heard)
-      watcher = started
-      started.on('error', (e) => {
-        // A watcher already given up may still complain.
-        if (watcher !== started) return
-        watcherCount.errors++
-        note({ at: time(Date.now()), watcher: reason(e) })
-        started.close()
-        watcher = null
-        restartAt = Date.now() + RESTART_MS
-      })
-    }
+    folders = subscriptions({ root, out, excluded, id, watchWith, heard, seed, note, doubt, ignoreMs })
 
     // Captures.
     let every = everyMs
@@ -462,7 +815,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
     let lastStart = 0
     // Why the newest capture failed, if it did.
     let lastFailed
-    let timerDue = 0
+    let timerDue
     let savesAtStart = 0
     // The saves seen when the last capture that worked began.
     let savesAtLast = 0
@@ -478,22 +831,51 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
     let quietLooks = 0
     const longestNoChange = { looks: 0, seconds: 0 }
     const times = []
-    const reasons = { start: 0, quiet: 0, timer: 0, stop: 0 }
+    const reasons = { start: 0, quiet: 0, timer: 0, reconcile: 0, stop: 0 }
     const failures = new Map()
     const changedFiles = new Map()
 
-    const taken = (because, at, mark, { paths, ms, ...seen }) => {
+    let previous
+    let scans = []
+    let workerRestarts = 0
+    let landed = 0
+    let analysisFailures = 0
+
+    const taken = (request, { paths, leftPaths = [], ...seen }) => {
       flush(true)
-      const line = { at: time(at), look: looks++, why: because, ms, ...seen }
+      const { start, because, mark, attempt } = request
+      const at = Date.parse(start.utc)
+      const ms = seen.ms ?? Math.round(mono() - start.monoMs)
+      const captured = seen.capture === 'landed' || (!seen.capture && seen.tree !== undefined)
+      if (seen.workerLost) doubt('worker')
+      if (!captured) doubt('capture')
+      else if (seen.scans?.some((s) => s.failed)) doubt('scan')
+      if (seen.analysis === 'failed') analysisFailures++
+      workerRestarts = seen.workerRestarts ?? workerRestarts
+      debt.finish(mark, captured)
+      const status = !seen.failed ? 'ok' : captured ? 'partial' : seen.capture === 'unknown' ? 'unknown' : 'failed'
+      const line = {
+        type: 'result', attempt, at: start.utc, look: looks++, why: because,
+        request: start, timerDue: request.timerDue, workerRestarts, ...seen, ms, status,
+        uncertainty: { ...debt.stats(), through: mark.through, recovered: captured ? mark.through - mark.cleared : 0 },
+        raw: count.raw, coverage: [],
+      }
       reasons[because]++
       times.push(ms)
-      if (seen.tree !== undefined) {
-        // Changed, and no save was heard of since the last capture began: events were lost.
-        if (seen.changed && saves.length === savesAtLast && (paths ?? []).some((p) => !leftOut(p))) {
-          line.unseen = true
-          unseen++
-        }
-        savesAtLast = mark
+      scans.push(...(seen.scans ?? []))
+      if (captured) {
+        landed++
+        request.left = new Set(leftPaths.map(fold))
+        const unread = new Set([...(previous?.left ?? []), ...request.left])
+        line.coverage = coverage(paths ?? [], id, history, scans, folders, previous, request, unread)
+        if (seen.changed && !paths) line.coverageMissing = true
+        const missed = line.coverage.filter((row) => row.eligibility === 'eligible' && row.saves === 0)
+        line.unseen = missed.length
+        unseen += missed.length
+        previous = request
+        history = history.filter((e) => e.firstSeq > request.seq)
+        scans = seen.scans?.slice() ?? []
+        savesAtLast = request.saves
         if (seen.changed || quietSince === null) {
           quietSince = at
           quietLooks = 0
@@ -508,7 +890,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
       mostUnits = Math.max(mostUnits, seen.units ?? 0)
       allUnits += seen.units ?? 0
       for (const [kind, n] of Object.entries(seen.kinds ?? {})) allKinds.set(kind, (allKinds.get(kind) ?? 0) + n)
-      sincePin = seen.sincePin ?? sincePin
+      if (captured) sincePin = seen.sincePin ?? null
       for (const file of seen.files ?? []) changedFiles.set(file, (changedFiles.get(file) ?? 0) + 1)
       const next = slower(ms, gap)
       if (next !== gap) {
@@ -516,6 +898,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
         every = Math.max(every, gap)
         line.slower = { minGapSeconds: gap / 1000, everySeconds: every / 1000, because: `the capture took ${ms} ms` }
       }
+      line.completed = stamp()
       note(line)
       lastFailed = seen.failed
       const what = seen.failed !== undefined ? `failed: ${seen.failed}` : because === 'start' ? 'pinned' : `${seen.changed ? 'changed' : 'same'} files=${seen.files.length} units=${seen.units}`
@@ -523,86 +906,75 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
     }
 
     const take = (because) => {
-      const at = Date.now()
-      const mark = saves.length
-      lastStart = at
-      timerDue = at + every
-      savesAtStart = mark
+      flush(true)
+      const start = stamp()
+      const due = timerDue ?? start
+      const mark = debt.begin()
+      const attempt = looks + 1
+      const request = { start, because, mark, attempt, timerDue: due, seq: count.raw, saves: saves.length, policy: folders.snapshot() }
+      note({ type: 'request', attempt, why: because, request: start, timerDue: due, through: mark.through, raw: count.raw })
+      lastStart = start.monoMs
+      timerDue = dueAt(start, every)
+      savesAtStart = request.saves
       busy = Promise.resolve()
         .then(() => engine.look())
-        .catch((e) => ({ failed: reason(e), ms: Date.now() - at }))
-        .then((seen) => taken(because, at, mark, seen))
-        .catch((e) => void process.stderr.write(`compare-watch: a capture could not be counted: ${reason(e)}\n`))
+        .catch((e) => ({ capture: 'unknown', analysis: 'not-run', failed: reason(e), scans: [], refUpdate: null }))
+        .then((seen) => taken(request, seen))
         .finally(() => void (busy = null))
     }
 
-    await readIgnored()
-    walk('')
-    startWatcher()
+    await folders.tick(mono())
     const from = Date.now()
-    const end = from + forMs
+    note({ type: 'listening', started: stamp() })
+    const end = mono() + forMs
     const stop = path.join(out, 'stop')
     let stopAt = 0
-    let sayAt = from + sayMs
-    let ignoreAt = from + ignoreMs
-    say(`${clock(from)} watching, ${capture ? 'with captures' : 'metadata only'}`)
+    let sayAt = mono() + sayMs
+    say(clock(from) + ' watching, ' + (capture ? 'with captures' : 'metadata only'))
     if (capture) take('start')
 
     for (;;) {
-      const t = Date.now()
+      const t = mono()
       if (why === null && t >= stopAt) {
         stopAt = t + STOP_MS
         if (fs.existsSync(stop)) why = 'stop file'
       }
       if (why === null && t >= end) why = 'time limit'
       if (why !== null) break
-      if (restartAt !== null && t >= restartAt) {
-        restartAt = null
-        try {
-          startWatcher()
-          watcherCount.restarts++
-        } catch (e) {
-          watcherCount.errors++
-          note({ at: time(t), watcher: reason(e) })
-          restartAt = t + RESTART_MS
-        }
-      }
-      if (t >= ignoreAt) {
-        ignoreAt = t + ignoreMs
-        void readIgnored()
-      }
+      void folders.tick(t)
       if (capture) {
-        // The timer came due while a capture was still running: passed over, never made up.
-        if (busy && t >= timerDue) {
+        if (busy && t >= timerDue.monoMs) {
           skipped++
-          note({ at: time(timerDue), skipped: 'the last capture was still running' })
-          timerDue += every
+          note({ at: timerDue.utc, timerDue, skipped: 'the last capture was still running' })
+          timerDue = dueAt(timerDue, every)
         }
         if (!busy && t >= lastStart + gap) {
-          if (saves.length > savesAtStart && t - lastSaveAt >= quietMs) take('quiet')
-          else if (t >= timerDue) take('timer')
+          if (t >= timerDue.monoMs) take('timer')
+          else if (t >= debt.due()) take('reconcile')
+          else if (saves.length > savesAtStart && t - lastSaveAt >= quietMs) take('quiet')
         }
       } else if (t >= sayAt) {
         sayAt += sayMs
-        say(`${clock(t)} events=${count.logged} saves=${saves.length} files=${new Set(saves.map((s) => s.id)).size}`)
+        say(clock(Date.now()) + ' events=' + count.logged + ' saves=' + saves.length + ' files=' + new Set(saves.map((s) => s.id)).size)
       }
-      await sleep(Math.max(1, Math.min(STEP_MS, end - t)))
+      const next = capture && !busy ? Math.max(lastStart + gap, Math.min(debt.due(), timerDue.monoMs)) : Infinity
+      await sleep(Math.max(1, Math.min(STEP_MS, end - t, next - t)))
     }
 
-    // A save made just before the stop may still be on its way here.
+    // Drain a running scan with the listeners still open. One final attempt, including when
+    // no named save arrived. A failed last attempt leaves visible debt, never a retry loop.
     await sleep(STEP_MS)
-    watcher?.close()
-    watcher = null
-    flush(true)
     await busy
+    flush(true)
+    folders.close()
     let lastCapture
-    if (capture && saves.length > savesAtLast) {
+    if (capture && (saves.length > savesAtLast || debt.pending())) {
       take('stop')
       await busy
-      if (lastFailed !== undefined) lastCapture = `failed: ${lastFailed}`
+      if (lastFailed !== undefined) lastCapture = 'failed: ' + lastFailed
     }
     const to = Date.now()
-    note({ at: time(to), ended: why, lastCapture })
+    note({ at: time(to), ended: why, lastCapture, completed: stamp(), raw: count.raw, uncertainty: debt.stats(), writeFailures })
     const measured = measure(saves, from, to)
     const summary = {
       mode: capture ? 'capture' : 'metadata',
@@ -610,15 +982,18 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
         from: time(from),
         to: time(to),
         seconds: Math.round((to - from) / 1000),
-        events: { logged: count.logged, saves: saves.length, same: count.same, gone: count.gone, transient: count.transient, unreadable: count.unreadable, withoutName: count.withoutName, leftOut: count.leftOut },
+        events: { raw: count.raw, logged: count.logged, saves: saves.length, same: count.same, gone: count.gone, transient: count.transient, unreadable: count.unreadable, withoutName: count.withoutName, leftOut: count.leftOut },
         savedBytes: { median: median(savedBytes), largest: largest(savedBytes) },
         filesSaved: measured.filesSaved,
         savesPerMinute: measured.savesPerMinute,
-        watcher: watcherCount,
-        ignoreList,
+        watcher: folders.watcher,
+        listening: folders.stats(),
+        ignoreList: folders.ignoreList,
+        writeFailures,
+        uncertainty: debt.stats(),
         ...(capture && {
           captures: {
-            looks,
+            looks, landed, analysisFailures, workerRestarts,
             why: reasons,
             changed,
             failed: Object.fromEntries(failures),
@@ -650,7 +1025,7 @@ export async function watch({ root: asked, out: given, forMs, capture = false, e
   } finally {
     for (const s of SIGNALS) process.off(s, signalled)
     clearTimeout(flushTimer)
-    watcher?.close()
+    folders?.close()
     await engine?.close?.()
   }
 }
@@ -665,7 +1040,7 @@ function parse(argv) {
       capture = true
       continue
     }
-    if (!['root', 'out', 'every', 'quiet', 'min-gap', 'for', 'exclude'].includes(name)) throw new Refused(`no option ${argv[i]}`)
+    if (!['root', 'out', 'every', 'quiet', 'min-gap', 'for', 'exclude'].includes(name)) throw new Refused('unknown option')
     const given = argv[++i]
     if (given === undefined) throw new Refused(`--${name} needs a value`)
     if (name === 'exclude') exclude.push(given)
@@ -675,7 +1050,7 @@ function parse(argv) {
   for (const name of ['every', 'quiet', 'min-gap']) if (!capture && value[name] !== undefined) throw new Refused(`--${name} is about captures: add --capture, or leave it out`)
   const positive = (name, fallback) => {
     const n = value[name] === undefined ? fallback : Number(value[name])
-    if (!(n > 0 && Number.isFinite(n))) throw new Refused(`--${name} is a number over 0, not "${value[name]}"`)
+    if (!(n > 0 && Number.isFinite(n))) throw new Refused(`--${name} needs a number over 0`)
     return n
   }
   return {
@@ -695,12 +1070,12 @@ export async function main(argv) {
     await watch({ ...parse(argv), say: (line) => void process.stdout.write(`${line}\n`) })
     return 0
   } catch (e) {
-    process.stderr.write(`compare-watch: ${e.message}\n`)
+    process.stderr.write(`compare-watch: ${e instanceof Refused ? e.message : reason(e)}\n`)
     return 2
   }
 }
 
 if (!isMainThread && workerData?.compareWatch) {
-  const looker = makeLooker(workerData.compareWatch)
-  parentPort.on('message', () => parentPort.postMessage(looker.look()))
+  const looker = makeLooker({ ...workerData.compareWatch, progress: (progress) => parentPort.postMessage({ progress }) })
+  parentPort.on('message', () => parentPort.postMessage({ result: looker.look() }))
 } else if (isMainThread && import.meta.main) process.exitCode = await main(process.argv.slice(2))
