@@ -146,7 +146,7 @@ try {
   const listed = compare('now', ['now', '--root', REPO])
   say(listed.trim())
   const unit = (mark) => {
-    const line = listed.split('\n').find((l) => /^ *\d+ /.test(l) && l.includes(mark))
+    const line = listed.split('\n').find((l) => /^ *#\d+ /.test(l) && l.includes(mark))
     if (!line) throw new Error(`no unit with "${mark}"`)
     return line.trim().split(' ')[0]
   }
