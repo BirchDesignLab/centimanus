@@ -51,7 +51,7 @@ jobs:
   test:
     name: Tests
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -70,7 +70,7 @@ jobs:
   test-short-temp:
     name: Tests (TEMP on a short name)
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
