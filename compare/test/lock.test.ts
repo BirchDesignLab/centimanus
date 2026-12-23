@@ -52,7 +52,7 @@ test('a second command on one worktree is refused, from this process or another,
 test('the lock is given back when a command ends, refused or not', async () => {
   const w = two()
   assert.deepEqual(locks(w.data), [])
-  await assert.rejects(run({ ...w, a: [1], b: [9], recipe: recipe(PASS) }), /no unit 9/)
+  await assert.rejects(run({ ...w, a: [1], b: [9], recipe: recipe(PASS) }), /no unit #9/)
   assert.throws(() => show(w), /no run yet/)
   let n = 0
   assert.throws(() => now({ ...w, between: () => write(w.root, 'a.txt', `${++n}\n`) }), /still changing/)

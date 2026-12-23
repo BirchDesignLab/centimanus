@@ -6,26 +6,39 @@
 
 import path from 'node:path'
 import type { Left } from './capture.ts'
-import { inner, now, pin, Refused, run, show } from './compare.ts'
-import type { Held, Pick, RunRecord } from './compare.ts'
+import { ordinal } from './choice.ts'
+import { chain, flat, inner, now, pin, Refused, run, show } from './compare.ts'
+import type { Captured, Held, Listed, Pick, RunRecord, Unit } from './compare.ts'
+import type { Match } from './lineage.ts'
+import type { Range } from './units.ts'
 import { dataFolder } from './where.ts'
 import type { Env } from './where.ts'
 
 const USAGE = `compare: which changes, together, made a check fail
 
-  pin  --root <dir> [--recipe <file>]                the start: capture now
-  now  --root <dir>                                  the finish: capture, and list the units since the start
-  run  --root <dir> --a <units> --b <units> --recipe <file> [--twice]
-  show --root <dir>                                  the last run's table and where its traces are
+  pin   --root <dir> [--recipe <file>]    the start: capture now
+  now   --root <dir> [--flat]             the finish: capture, and list the units since the start,
+                                          each with what it requires (--flat: as one diff)
+  chain --root <dir>                      the captures since the start; it takes none
+  run   --root <dir> --a <units> --b <units> --recipe <file>
+        [--hold <units> | --off <units>] [--on-top] [--twice]
+                                          neither, A, B and both, with every other unit on
+                                          --hold: with only these on beside
+                                          --off: with every other unit on but these
+                                          --on-top: one side requires the other: that other, and both
+  show  --root <dir>                      the last run's table and where its traces are
 
-<units> are numbers or names from the last \`now\`, comma separated. The next \`now\` may give a
-number to another unit; a name it does not know is refused. A recipe's path is read from --root.
+<units> are numbers or names from the last \`now\`, comma separated and quoted: "#1,c4b12d". A
+number may be bare (1), but six digits alone are a name. A name holds for as long as the pin does.
+It can repeat: a change made, undone and made again has one name twice. #n always works.
+--hold none holds nothing. A recipe's path is read from --root.
 What compare writes goes under CENTIMANUS_DATA, else data/ in the main checkout.`
 
 const OPTIONS: Record<string, { values: string[]; flags: string[]; need: string[] }> = {
   pin: { values: ['root', 'recipe'], flags: [], need: ['root'] },
-  now: { values: ['root'], flags: [], need: ['root'] },
-  run: { values: ['root', 'a', 'b', 'recipe'], flags: ['twice'], need: ['root', 'a', 'b', 'recipe'] },
+  now: { values: ['root'], flags: ['flat'], need: ['root'] },
+  chain: { values: ['root'], flags: [], need: ['root'] },
+  run: { values: ['root', 'a', 'b', 'hold', 'off', 'recipe'], flags: ['twice', 'on-top'], need: ['root', 'a', 'b', 'recipe'] },
   show: { values: ['root'], flags: [], need: ['root'] },
 }
 
@@ -51,13 +64,14 @@ function parse(argv: string[]): { command: string; value: Record<string, string>
   return { command, value, flags }
 }
 
-function picks(text: string, flag: string): Pick[] {
+export function picks(text: string, flag: string): Pick[] {
   return text.split(',').map((part) => {
     const given = part.trim().toLowerCase()
-    // Six digits are a name: that many units would be numbered only in a list of 100,000.
+    // Six digits alone are a name, for a name can be that. With its sign a number is always one.
     if (/^[0-9a-f]{6}$/.test(given)) return given
-    if (!/^[1-9]\d*$/.test(given)) throw new Refused(`--${flag} is unit numbers or names from \`now\`, comma separated: not "${text}"`)
-    return Number(given)
+    const number = /^#?([1-9]\d*)$/.exec(given)?.[1]
+    if (number === undefined) throw new Refused(`--${flag} is unit numbers or names from \`now\`, comma separated: not "${text}"`)
+    return Number(number)
   })
 }
 
@@ -67,18 +81,82 @@ const widest = (texts: string[]): number => texts.reduce((most, t) => Math.max(m
 
 const short = (tree: string): string => tree.slice(0, 12)
 const leftOut = (left: Left[]): string => (left.length ? `left out: ${left.map((l) => `${plain(l.path)} (${l.why})`).join(', ')}\n` : '')
-const place = (u: Held): string => plain(`${u.path}:${u.line}`)
+const place = (u: Unit | Held): string => plain(`${u.path}:${u.line}`)
 
-function unitLines(found: Held[]): string {
-  if (!found.length) return 'nothing has changed since the start\n'
-  const wide = widest(found.map(place))
-  return found
-    .map((u) => {
-      const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind === 'moved' ? `moved from ${plain(u.from ?? '')}` : u.kind
-      return `${String(u.id).padStart(3)}  ${u.name}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd() + '\n'
-    })
-    .join('')
+const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
+
+function unitLine(u: Unit, wide: number, called = `${ordinal(u.id).padStart(4)}  ${u.name}`): string {
+  const count = u.kind === 'hunk' ? `-${u.removed} +${u.added}` : u.kind === 'moved' ? `moved from ${plain(u.from ?? '')}` : u.kind
+  return `${called}  ${place(u).padEnd(wide)}  ${count.padEnd(7)}  ${plain(u.hint)}`.trimEnd()
 }
+
+function chainLine(captures: Captured[]): string {
+  return `the chain: ${counted(captures.length, 'capture')} with the start's, ${counted(captures.filter((c) => c.edge !== null).length, 'edge')} between those that differ`
+}
+
+// How a unit is called in a sentence: by its name, or its number where another has the name too.
+const called = (u: { id: number; name: string }, units: { name: string }[]): string => (units.filter((x) => x.name === u.name).length > 1 ? ordinal(u.id) : u.name)
+
+const LISTED = 5
+/** Where else a unit could sit, in one sentence. Lines it takes out are counted in the file before it, lines it only puts in after. */
+export function couldSit(u: Unit | Held, match: Match, name: string): string {
+  const range = u.range as Range
+  const [count, at] = range.oldCount ? [range.oldCount, range.oldAt + 1] : [range.newCount, range.newAt + 1]
+  const [what, does] = [count === 1 ? 'line' : 'lines', !range.oldCount ? 'add' : range.newCount ? 'change' : 'remove']
+  const from = (line: number): string => (count === 1 ? String(line) : `${line}-${line + count - 1}`)
+  const all = match.up + match.down + 1
+  const each = Array.from({ length: Math.min(all, LISTED) }, (_, i) => from(at - match.up + i))
+  const places = all > LISTED ? `${what} ${from(at - match.up)} or any place down to ${from(at + match.down)}` : `either ${what} ${each.slice(0, -1).join(', ')} or ${each.at(-1)}`
+  return `Unit ${name} could ${does} ${places}. Replay uses ${what} ${from(at)}.`
+}
+
+const LINEAGE = 'Lineage is reconstructed from snapshots. Unmarked matches may also have alternatives. This does not identify the writer.'
+
+function chainLines(captures: Captured[], units: Listed[]): string {
+  if (!units.length) return 'nothing has changed since the start\n'
+  const wide = widest(units.map(place))
+  const lines = captures
+    .filter((c) => c.edge !== null)
+    .flatMap((c) => [
+      `capture ${c.number}, ${c.at}`,
+      ...units
+        .filter((u) => u.capture === c.number)
+        .flatMap((u) => {
+          const others = (ids: number[]): string => ids.map((id) => `${ordinal(id)} ${units[id - 1]?.name}`).join(', ')
+          const under = [
+            ...(u.requires.length ? [`requires ${others(u.requires)}`] : []),
+            ...(u.match ? [couldSit(u, u.match, called(u, units))] : []),
+            ...(u.depends.length ? [`depends on a match at unit ${others(u.depends)}`] : []),
+          ]
+          return [unitLine(u, wide), ...under.map((line) => `     ${line}`)]
+        }),
+    ])
+  return `${lines.join('\n')}\n${LINEAGE}\n`
+}
+
+// One diff from the start to the finish, over more than one edge. `run` takes the units of the chain,
+// so these have nothing it could take for one of those: no number and no name.
+function flatLines(units: Unit[]): string {
+  if (!units.length) return 'the finish is the start again\n'
+  const wide = widest(units.map(place))
+  return `${units.map((u) => unitLine(u, wide, '    -')).join('\n')}\nas one diff, to read: \`run\` takes the units of the chain, which \`now\` lists\n`
+}
+
+const FILES = 5
+function captureLines({ steps, finish }: ReturnType<typeof chain>): string {
+  const lines = steps.map((c) => {
+    const files = c.came?.files ?? []
+    const names = [...files.slice(0, FILES).map(plain), ...(files.length > FILES ? [`${files.length - FILES} more`] : [])].join(', ')
+    const what = c.number === 0 ? 'the start' : !c.came ? 'not listed' : c.edge === null ? 'as the one before' : `${counted(c.came.units, 'unit')} in ${counted(files.length, 'file')}: ${names}`
+    return `${String(c.number).padStart(3)}  ${c.at}  ${what}`
+  })
+  const later = steps.filter((c) => !c.came).map((c) => c.number)
+  const runs = finish === null ? '`run` has no finish yet: `now` takes one' : `\`run\` takes the chain up to capture ${finish}`
+  const warned = later.length ? [`not listed: ${later.length > 1 ? 'captures' : 'capture'} ${later.join(', ')}. A \`now\` kept ${later.length > 1 ? 'them' : 'it'} and could not list the units, so \`run\` knows nothing of ${later.length > 1 ? 'them' : 'it'}. Run \`now\` again: it lists all there is, or says why it cannot`] : []
+  return `${[...lines, runs, ...warned].join('\n')}\n`
+}
+
+const SHOWN = 10
 
 const sha = (hash: string): string => `(sha256 ${hash.slice(0, 12)})`
 
@@ -88,8 +166,29 @@ function judge({ judge: j }: RunRecord): string[] {
   return [`judged by the recipe ${plain(j.recipe.path)} ${sha(j.recipe.sha256)}`, ...(pinned.length ? [`pinned: ${pinned.join(', ')}`] : [])]
 }
 
+// What --twice came to. A cell that cannot be there is not run at all, not once and not twice.
+function twice(r: RunRecord): string {
+  const idle = r.cells.filter((c) => c.outcome === 'cannot be built' || c.outcome === 'not available').length
+  const asked = r.top ? 2 : 4
+  return `asked to run each cell twice: ${r.cells.length - idle} of ${asked} were${idle ? `, ${idle} not run at all` : ''}${r.stopped ? ', and the run stopped at the next' : ''}`
+}
+
 function table(r: RunRecord): string {
-  const named = (list: number[]): string => list.map((id) => `${id} ${place(r.units.find((u) => u.id === id) as Held)}`).join(', ')
+  const low = r.top === 'A' ? 'B' : 'A'
+  // With units off a cell can still hold what the finish does: a change and the change back, say.
+  const equal = r.cells.filter((c) => c.tree === r.finish.tree).map((c) => c.name)
+  const finish = equal.length ? `, and still ${equal.length > 1 ? 'the cells' : 'the cell'} ${equal.join(' and ')} ${equal.length > 1 ? 'are' : 'is'} the finish` : r.stopped ? '' : ', so no cell is the finish'
+  const named = (list: number[]): string => list.map((id) => `${ordinal(id)} ${place(r.units.find((u) => u.id === id) as Held)}`).join(', ')
+  // What is held may be hundreds of units: run.json has them all.
+  const some = (list: number[]): string => `${named(list.slice(0, SHOWN))}${list.length > SHOWN ? ` and ${list.length - SHOWN} more` : ''}`
+  const sides = [...r.a, ...r.b]
+  const marked = [...r.units].filter((u) => (u.match || u.depends.length) && (sides.includes(u.id) || r.s.includes(u.id)))
+  marked.sort((x, y) => Number(sides.includes(y.id)) - Number(sides.includes(x.id)))
+  const name = (id: number): string => called(r.units.find((u) => u.id === id) as Held, r.units)
+  const matches = marked.slice(0, SHOWN).flatMap((u) => [
+    ...(u.match ? [couldSit(u, u.match, name(u.id))] : []),
+    ...(u.depends.length ? [`Unit ${name(u.id)} depends on a match at unit ${u.depends.map(name).join(', ')}.`] : []),
+  ])
   const wide = widest(r.cells.map((c) => c.outcome))
   const rows = r.cells.map((c) => {
     const says = plain([c.summary, c.note].filter((s) => s !== null).join('; '))
@@ -100,14 +199,21 @@ function table(r: RunRecord): string {
     `finish tree ${short(r.finish.tree)} (${r.finish.at})`,
     `A: ${named(r.a)}`,
     `B: ${named(r.b)}`,
-    `held in every cell: ${r.held} units`,
+    ...(r.requires.a.length ? [`A requires: ${some(r.requires.a)}`] : []),
+    ...(r.requires.b.length ? [`B requires: ${some(r.requires.b)}`] : []),
+    ...(r.top ? [`${low} is on in both versions: ${r.top} is made on ${low}, so it is never on alone`, `other edits held in both: ${counted(r.held, 'unit')}`] : [`held in every cell: ${counted(r.held, 'unit')}`]),
+    ...(r.off.length ? [`off in every cell: ${counted(r.off.length, 'unit')}${finish}: ${some(r.off)}`] : []),
     '',
     'cell     tree          outcome',
     ...rows,
     ...inner(r).map(({ side, path: file }) => `${side} alone may run somewhere it was not written for: ${plain(file)} has a unit of ${side} between two of ${side === 'A' ? 'B' : 'A'}`),
+    ...matches,
+    ...(marked.length > SHOWN ? [`and ${marked.length - SHOWN} more such units: run.json has them all`] : []),
+    ...(marked.length ? [LINEAGE] : []),
     ...(r.stopped ? [`stopped ${plain(r.stopped)}`] : []),
     '',
-    `built in ${r.ms.build} ms, ran in ${r.ms.run} ms${r.twice ? ', each cell twice' : ''}`,
+    `built in ${r.ms.build} ms, ran in ${r.ms.run} ms`,
+    ...(r.twice ? [twice(r)] : []),
     ...judge(r),
     `traces: ${r.dir}`,
     '',
@@ -127,10 +233,21 @@ export async function main(argv: string[], io: Io): Promise<number> {
       const p = pin({ ...where, ...(value.recipe === undefined ? {} : { recipe: value.recipe }) })
       io.out(`pinned the start: tree ${short(p.start.tree)}\n${leftOut(p.left)}`)
     } else if (command === 'now') {
-      const n = now(where)
-      io.out(`start tree ${short(n.start.tree)}, finish tree ${short(n.finish.tree)}\n${unitLines(n.units)}${leftOut(n.left)}`)
+      const told = (n: { start: { tree: string }; finish: { tree: string }; captures: Captured[]; left: Left[] }, lines: string): void =>
+        io.out(`start tree ${short(n.start.tree)}, finish tree ${short(n.finish.tree)}\n${chainLine(n.captures)}\n${lines}${leftOut(n.left)}`)
+      if (flags.has('flat')) {
+        const n = flat(where)
+        told(n, n.listed ? chainLines(n.captures, n.listed) : flatLines(n.units))
+      } else {
+        const n = now(where)
+        told(n, chainLines(n.captures, n.units))
+      }
+    } else if (command === 'chain') {
+      io.out(captureLines(chain(where)))
     } else if (command === 'run') {
-      const r = await run({ ...where, a: picks(value.a as string, 'a'), b: picks(value.b as string, 'b'), recipe: value.recipe as string, twice: flags.has('twice'), env: io.env })
+      const beside = (flag: 'hold' | 'off'): Pick[] | undefined => (value[flag] === undefined ? undefined : value[flag].trim() === 'none' ? [] : picks(value[flag], flag))
+      const [hold, off] = [beside('hold'), beside('off')]
+      const r = await run({ ...where, a: picks(value.a as string, 'a'), b: picks(value.b as string, 'b'), ...(hold && { hold }), ...(off && { off }), onTop: flags.has('on-top'), recipe: value.recipe as string, twice: flags.has('twice'), env: io.env })
       io.out(table(r))
     } else {
       const s = show(where)

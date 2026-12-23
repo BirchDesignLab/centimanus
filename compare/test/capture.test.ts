@@ -125,8 +125,9 @@ test('a file that becomes ignored after the pin leaves the capture; a recipe lea
   assert.deepEqual(
     now(w).units.map((u) => [u.path, u.kind]),
     [
-      ['.gitignore', 'added'],
+      // The capture before this one had it, so it is listed before what came since.
       ['logs/tracked.log', 'hunk'],
+      ['.gitignore', 'added'],
       ['loose.txt', 'deleted'],
     ],
   )

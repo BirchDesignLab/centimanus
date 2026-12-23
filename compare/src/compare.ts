@@ -1,33 +1,35 @@
-// The four operations: pin the start, take the finish and list the units, run the four versions,
-// show the last run. Everything written goes under <data>/compare/<key>/, one folder per worktree.
+// The operations: pin the start, take the finish and list the units since, run the versions, show the
+// last run, list the captures. Everything written goes under <data>/compare/<key>/, one folder per worktree.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { capture, nulList, scan, textOf } from './capture.ts'
+import { capture, HEAD, nulList, scan, textOf } from './capture.ts'
 import type { Between, Left, Machine } from './capture.ts'
 import { runCell } from './cell.ts'
 import type { Outcome, Ran } from './cell.ts'
+import { captures, chainOf, edgesOf } from './chain.ts'
+import type { Captured, Listed } from './chain.ts'
+import { choose } from './choice.ts'
+import type { Ask, Pick, Side } from './choice.ts'
 import { git, openStore, Refused } from './git.ts'
 import type { Store } from './git.ts'
+import type { Match } from './lineage.ts'
 import { takeLock } from './lock.ts'
 import { readRecipe } from './recipe.ts'
-import { build, readBlobs, units } from './units.ts'
-import type { Kind, Unit } from './units.ts'
-import { gitFolders, inside, realPath, worktreeKey } from './where.ts'
+import { argument, quote, SHELL } from './shell.ts'
+import { readBlobs, units } from './units.ts'
+import type { Kind, Range, Unit } from './units.ts'
+import { gitFolders, inside, realPath, worktreeKey, writeJson } from './where.ts'
 import type { Env } from './where.ts'
 
-export type { Outcome, Unit }
+export type { Captured, Listed, Outcome, Pick, Unit }
 export { Refused }
 
 // `say` is told what the developer should know of beside the result.
 // `machine` is for a test: what it says a capture may not list, look at or open.
 export type Where = { root: string; data: string; between?: Between; machine?: Machine; say?: (line: string) => void }
-// A unit as the developer names it: its number in the last `now`, or its name.
-export type Pick = number | string
-export type RunAsk = Where & {
-  a: Pick[]
-  b: Pick[]
+export type RunAsk = Where & Ask & {
   recipe: string
   twice?: boolean
   env?: Env
@@ -37,7 +39,7 @@ export type RunAsk = Where & {
 
 export type Point = { commit: string; tree: string; at: string }
 export type Cell = { name: string; tree: string | null; outcome: Outcome; summary: string | null; note: string | null; trace: string | null }
-export type Held = { id: number; name: string; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string }
+export type Held = { id: number; name: string; path: string; from: string | null; line: number; kind: Kind; removed: number; added: number; hint: string; range: Range | null; capture: number; requires: number[]; match: Match | null; depends: number[]; inferred: boolean; place: number | null }
 // What judged a run. A pinned file has the bytes the cells have it with; null: no cell has it.
 export type Judge = { recipe: { path: string; sha256: string }; pinned: { path: string; sha256: string | null }[] }
 export type RunRecord = {
@@ -46,16 +48,27 @@ export type RunRecord = {
   root: string
   start: Point
   finish: Point
+  // How many captures the chain has, the start's among them.
+  captures: number
   a: number[]
   b: number[]
+  // What is on in every version beside, and what is off in all.
+  s: number[]
+  off: number[]
   held: number
+  // The side made on top of the other: only the other alone and both are run. null: all four are.
+  top: Side | null
+  // All that each side requires outside itself.
+  requires: { a: number[]; b: number[] }
+  // The units of A, B and S under the wider suspicion: an equal line somewhere in the file. Not printed.
+  inferred: number[]
   units: Held[]
   // What the recipe left out of the captures, so `show` looks the same way.
   exclude: string[]
   twice: boolean
   judge: Judge
   cells: Cell[]
-  // Where the run stopped short and why; null: all four cells are here.
+  // Where the run stopped short and why; null: every cell is here.
   stopped: string | null
   dir: string
   ms: { build: number; run: number }
@@ -100,13 +113,6 @@ function readState(d: Desk): State {
   }
 }
 
-// Written aside and renamed, so a reader never sees half of it.
-function writeJson(file: string, value: unknown): void {
-  const aside = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(aside, `${JSON.stringify(value, null, 2)}\n`)
-  fs.renameSync(aside, file)
-}
-
 const point = (c: { commit: string; tree: string }): Point => ({ commit: c.commit, tree: c.tree, at: new Date().toISOString() })
 
 export type Pinned = { start: Point; left: Left[] }
@@ -132,45 +138,73 @@ function lastRun(d: Desk): string | null {
   }
 }
 
-export type Listed = { start: Point; finish: Point; units: Unit[]; left: Left[] }
+export type Now<U = Listed> = { start: Point; finish: Point; captures: Captured[]; units: U[]; left: Left[] }
 
-export function now(w: Where): Listed {
+function finishWith<U>(w: Where, list: (d: Desk, start: Point, finish: Point) => { captures: Captured[]; units: U[] }): Now<U> {
   const d = desk(w, 'now')
   try {
     const state = readState(d)
     const taken = capture(d.store, d.root, state.pin.exclude, w.between, w.machine)
     const finish = point(taken)
-    const found = units(d.store, state.pin.tree, finish.tree)
+    const { captures, units } = list(d, state.pin, finish)
     writeJson(stateFile(d), { ...state, finish } satisfies State)
-    return { start: state.pin, finish, units: found, left: taken.left }
+    return { start: state.pin, finish, captures, units, left: taken.left }
   } finally {
     d.release()
   }
 }
 
-function choose(found: Unit[], a: Pick[], b: Pick[]): { a: Unit[]; b: Unit[]; held: Unit[] } {
-  const one = (pick: Pick): Unit => {
-    const [u, ...more] = found.filter((u) => (typeof pick === 'number' ? u.id : u.name) === pick)
-    if (more.length) throw new Refused(`${more.length + 1} units are named ${pick}: use their numbers`)
-    if (u) return u
-    throw new Refused(typeof pick === 'number' ? `there is no unit ${pick}: \`now\` lists ${found.length}` : `there is no unit named ${pick} in the last \`now\`: a name holds for one start and one finish, so list again and choose from that`)
+/** The finish: a capture, and the units of the chain since the pin. */
+export const now = (w: Where): Now => finishWith(w, (d, start, finish) => chainOf(d.store, start.commit, finish.commit))
+
+/**
+ * The same capture, and the units from the pin to it as one diff, whatever lay between. A chain of one
+ * edge is that diff, and `run` takes its units: it is given as `now` gives it, `listed`. Otherwise
+ * these are no units of the chain.
+ */
+export const flat = (w: Where): Now<Unit> & { listed: Listed[] | null } => {
+  let listed: Listed[] | null = null
+  const found = finishWith<Unit>(w, (d, start, finish) => {
+    const list = captures(d.store, start.commit, finish.commit)
+    if (list.filter((c) => c.edge !== null).length !== 1) return { captures: list, units: units(d.store, start.tree, finish.tree) }
+    const since = chainOf(d.store, start.commit, finish.commit)
+    listed = since.units
+    return since
+  })
+  return { ...found, listed }
+}
+
+/** A capture since the pin with what came with it; null: its units were never listed. */
+export type Step = Captured & { came: { units: number; files: string[] } | null }
+
+/**
+ * The captures since the pin, and which of them is the finish `run` takes; null: none yet. It takes
+ * none. A capture can be later than that finish, when a `now` kept it and then could not list its units.
+ */
+export function chain(w: Where): { steps: Step[]; finish: number | null } {
+  const d = desk(w, 'chain')
+  try {
+    const state = readState(d)
+    const list = captures(d.store, state.pin.commit, HEAD)
+    const finish = state.finish && (list.find((c) => c.commit === state.finish?.commit)?.number ?? null)
+    const last = finish ?? 0
+    const edges = edgesOf(d.store, list.slice(0, last + 1))
+    const steps = list.map((c): Step => {
+      if (c.number > last) return { ...c, came: null }
+      const found = c.edge === null ? [] : (edges[c.edge - 1] as Unit[])
+      return { ...c, came: { units: found.length, files: [...new Set(found.flatMap((u) => u.files.map((f) => f.path)))] } }
+    })
+    return { steps, finish }
+  } finally {
+    d.release()
   }
-  const take = (picks: Pick[], name: string): Unit[] => {
-    if (!picks.length) throw new Refused(`${name} names no unit`)
-    return [...new Set(picks.map(one))]
-  }
-  const inA = take(a, 'A')
-  const inB = take(b, 'B')
-  const named = new Set([...inA, ...inB])
-  for (const u of inA) if (inB.includes(u)) throw new Refused(`unit ${u.id} is in both A and B`)
-  return { a: inA, b: inB, held: found.filter((u) => !named.has(u)) }
 }
 
 // Is this file the pinned one, or in the pinned folder? Letter case is not told apart.
 const under = (pin: string, file: string): boolean => `${file.toLowerCase()}/`.startsWith(`${pin.toLowerCase()}/`)
 
-// The pinned files with a hash of each. No unit of A or B touches one, so every cell has them as the
-// finish does.
+// The pinned files with a hash of each. Every unit that touches one is on in every cell, so every cell
+// has them as the finish does.
 function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
   const files = nulList(git(d.store, ['ls-tree', '-r', '-z', '--full-tree', finish]))
     .map((line) => ({ oid: line.slice(0, line.indexOf('\t')).split(' ')[2] as string, path: textOf(line.slice(line.indexOf('\t') + 1)) }))
@@ -180,15 +214,6 @@ function judged(d: Desk, finish: string, pinned: string[]): Judge['pinned'] {
     found.push({ path: files[i]?.path as string, sha256: crypto.createHash('sha256').update(bytes).digest('hex') })
   })
   return found.sort((a, b) => (a.path < b.path ? -1 : 1))
-}
-
-// The check is the same in every cell, or a cell's verdict says nothing about the change. A unit that
-// touches one of the check's own files can only be held.
-function keepCheck(side: Unit[], name: string, pinned: string[]): void {
-  for (const u of side) {
-    const file = u.files.map((f) => f.path).find((f) => pinned.some((p) => under(p, f)))
-    if (file !== undefined) throw new Refused(`unit ${u.id} in ${name} touches ${file}, which is pinned: the check must be the same in every cell. Leave the unit out of A and B, and every cell has it`)
-  }
 }
 
 // Two attempts are the same when they came to the same outcome and said the same.
@@ -224,13 +249,33 @@ function told(dir: string, name: string, tree: string, first: Ran, second: Ran |
 export async function run(ask: RunAsk): Promise<RunRecord> {
   const d = desk(ask, 'run')
   try {
-    return await fourCells(d, ask)
+    return await cellsOf(d, ask)
   } finally {
     d.release()
   }
 }
 
-async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
+const slashes = (file: string): string => file.split(path.sep).join('/')
+
+function commandFor(d: Desk, ask: RunAsk): Parameters<typeof choose>[2]['command'] {
+  return ({ a, b, hold, off, onTop }) => {
+    // Quoted always: PowerShell reads a bare list as an array, and a bare # begins a comment.
+    const units = (flag: string, names: string[]): string[] => [flag, quote(names.length ? names.join(',') : 'none')]
+    return [
+      'npm run compare -- run',
+      '--root', argument(slashes(d.root)),
+      ...units('--a', a),
+      ...units('--b', b),
+      ...(onTop ? ['--on-top'] : []),
+      ...(hold ? units('--hold', hold) : []),
+      ...(off ? units('--off', off) : []),
+      '--recipe', argument(slashes(ask.recipe)),
+      ...(ask.twice ? ['--twice'] : []),
+    ].join(' ')
+  }
+}
+
+async function cellsOf(d: Desk, ask: RunAsk): Promise<RunRecord> {
   const state = readState(d)
   if (!state.finish) throw new Refused('no finish since the pin: run `now` first, and name units from its list')
   const finish = state.finish
@@ -239,19 +284,20 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
   if (JSON.stringify([...recipe.exclude].sort()) !== JSON.stringify([...state.pin.exclude].sort())) {
     throw new Refused('this recipe captures other files than the pin did: pin again with it (`pin --recipe`)')
   }
-  const found = units(d.store, state.pin.tree, finish.tree)
-  const chosen = choose(found, ask.a, ask.b)
   const own = realPath(recipeFile)
   const ownName = inside(d.root, own) ? path.relative(d.root, own).split(path.sep).join('/') : null
   const pinned = [...recipe.pinned, ...(ownName === null ? [] : [ownName])]
-  keepCheck(chosen.a, 'A', pinned)
-  keepCheck(chosen.b, 'B', pinned)
+  const since = chainOf(d.store, state.pin.commit, finish.commit)
+  const found = since.units
+  const touched = (u: Unit): string | null => u.files.map((f) => f.path).find((f) => pinned.some((p) => under(p, f))) ?? null
+  const chosen = choose(since.lineage, ask, { pinned: touched, shell: SHELL, command: commandFor(d, ask) })
 
   const judge: Judge = { recipe: { path: ownName ?? own, sha256: recipe.sha256 }, pinned: judged(d, finish.tree, pinned) }
 
-  const all = build(d.store, state.pin.tree, found)
-  if (!('tree' in all) || all.tree !== finish.tree) {
-    throw new Refused(`all ${found.length} units laid on the start do not give the finish tree, so no version can be trusted (${'cannot' in all ? all.cannot : `${all.tree} for ${finish.tree}`})`)
+  // Every unit gives the finish and none the start, or no version between them can be trusted.
+  for (const [ids, tree, what] of [[found.map((u) => u.id), finish.tree, `all ${found.length} units laid on the start do not give the finish tree`], [[], state.pin.tree, 'the start with no unit laid on it does not give its own tree']] as const) {
+    const made = since.build([...ids])
+    if (!('tree' in made) || made.tree !== tree) throw new Refused(`${what}, so no version can be trusted (${'cannot' in made ? made.cannot : `${made.tree} for ${tree}`})`)
   }
 
   const id = `${new Date().toISOString().replace(/[-:.]/g, '')}-${process.pid}`
@@ -259,21 +305,15 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
   fs.mkdirSync(dir, { recursive: true })
   const cells: Cell[] = []
   const ms = { build: 0, run: 0 }
-  const four: [string, Unit[]][] = [
-    ['neither', chosen.held],
-    ['A', [...chosen.held, ...chosen.a]],
-    ['B', [...chosen.held, ...chosen.b]],
-    ['both', [...chosen.held, ...chosen.a, ...chosen.b]],
-  ]
   const cellsOfRun = path.join(d.dir, 'cells', id)
-  const cell = async (name: string, list: Unit[]): Promise<Cell> => {
+  const cell = async (name: string, ids: number[]): Promise<Cell> => {
     const none = { name, tree: null, summary: null, trace: null }
-    const manifest = list.flatMap((u) => u.files).find((f) => MANIFESTS.test(f.path))
-    if (manifest) return { ...none, outcome: 'not available', note: `${manifest.path} changed, and no cell has other installed packages` }
     const started = Date.now()
-    const made = build(d.store, state.pin.tree, list)
+    const made = since.build(ids)
     ms.build += Date.now() - started
     if ('cannot' in made) return { ...none, outcome: 'cannot be built', note: made.cannot }
+    const manifest = made.changed.find((file) => MANIFESTS.test(file))
+    if (manifest !== undefined) return { ...none, tree: made.tree, outcome: 'not available', note: `${manifest} changed, and no cell has other installed packages` }
     const ran = Date.now()
     // Every attempt has a folder of its own, so nothing one leaves can reach another.
     const attempt = (n: number): Promise<Ran> => runCell(d.store, made.tree, path.join(cellsOfRun, `${name}-${n}`), recipe, ask.env ?? process.env)
@@ -284,9 +324,9 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
   }
   // Trouble that is no outcome of a cell ends the run there. The cells before it stand.
   let stopped: string | null = null
-  for (const [name, list] of four) {
+  for (const { name, ids } of chosen.versions) {
     try {
-      cells.push(await cell(name, list))
+      cells.push(await cell(name, ids))
     } catch (e) {
       stopped = `at ${name}: ${(e as Error).message}`
       break
@@ -300,16 +340,26 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
     // never made, or a folder a program still holds
   }
 
+  const numbers = (list: { id: number }[]): number[] => list.map((u) => u.id).sort((x, y) => x - y)
+  const outside = (side: { id: number }[]): number[] => since.lineage.closure(numbers(side)).filter((x) => !side.some((u) => u.id === x))
+  const on = new Set(numbers([...chosen.a, ...chosen.b, ...chosen.s]))
+  const places = new Map(since.lineage.places(on).map((x, i) => [x, i]))
   const record: RunRecord = {
     id,
     at: new Date().toISOString(),
     root: d.root,
     start: { commit: state.pin.commit, tree: state.pin.tree, at: state.pin.at },
     finish,
+    captures: since.captures.length,
     a: chosen.a.map((u) => u.id),
     b: chosen.b.map((u) => u.id),
-    held: chosen.held.length,
-    units: found.map(({ id, name, path: p, from, line, kind, removed, added, hint }) => ({ id, name, path: p, from, line, kind, removed, added, hint })),
+    s: numbers(chosen.s),
+    off: numbers(chosen.off),
+    held: chosen.s.length,
+    top: chosen.top,
+    requires: { a: outside(chosen.a), b: outside(chosen.b) },
+    inferred: found.filter((u) => u.inferred && on.has(u.id)).map((u) => u.id),
+    units: found.map(({ files, edge, ...u }) => ({ ...u, place: places.get(u.id) ?? null })),
     exclude: state.pin.exclude,
     twice: ask.twice === true,
     judge,
@@ -326,19 +376,29 @@ async function fourCells(d: Desk, ask: RunAsk): Promise<RunRecord> {
 
 /**
  * The sides with a unit between two units of the other side, in one file. Such a side alone may run
- * where it was not written to: a line changed inside a function the other side put around it.
+ * where it was not written to: a line changed inside a function the other side put around it. A side
+ * that is never on alone is not among them.
  */
-export function inner(r: { units: Held[]; a: number[]; b: number[] }): { side: 'A' | 'B'; path: string }[] {
+export function inner(r: { units: Held[]; a: number[]; b: number[]; top?: Side | null }): { side: Side; path: string }[] {
   const of = (ids: number[]): Map<string, number[]> => {
     const files = new Map<string, number[]>()
-    for (const u of r.units) if (ids.includes(u.id)) files.set(u.path, [...(files.get(u.path) ?? []), u.id])
+    for (const u of r.units) if (ids.includes(u.id) && u.place !== null) files.set(u.path, [...(files.get(u.path) ?? []), u.place])
     return files
   }
   const [a, b] = [of(r.a), of(r.b)]
-  // The units of one file are numbered from its top.
-  const between = (mine: Map<string, number[]>, other: Map<string, number[]>): string[] =>
-    [...mine].filter(([file, ids]) => ids.some((id) => other.get(file)?.some((o) => o < id) && other.get(file)?.some((o) => o > id))).map(([file]) => file)
-  return [...between(a, b).map((p) => ({ side: 'A' as const, path: p })), ...between(b, a).map((p) => ({ side: 'B' as const, path: p }))]
+  const between = (side: Side, mine: Map<string, number[]>, other: Map<string, number[]>): { side: Side; path: string }[] =>
+    r.top === side ? [] : [...mine].filter(([file, at]) => at.some((x) => other.get(file)?.some((o) => o < x) && other.get(file)?.some((o) => o > x))).map(([file]) => ({ side, path: file }))
+  return [...between('A', a, b), ...between('B', b, a)]
+}
+
+// A run of the first step, which knew no chain: its units are one diff, numbered from each file's top.
+type Older = Omit<RunRecord, 'units'> & { units: (Omit<Held, 'range' | 'capture' | 'requires' | 'match' | 'depends' | 'inferred' | 'place'> & Partial<Held>)[] }
+
+function readRun(file: string): RunRecord {
+  const r = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord | Older
+  if (r.s) return r as RunRecord
+  const s = r.units.map((u) => u.id).filter((x) => !r.a.includes(x) && !r.b.includes(x))
+  return { ...r, captures: 2, s, off: [], top: null, requires: { a: [], b: [] }, inferred: [], units: r.units.map((u) => ({ range: null, capture: 1, requires: [], match: null, depends: [], inferred: false, place: u.id, ...u })) }
 }
 
 /** The last run, and whether the worktree still holds what that run was made for. */
@@ -347,7 +407,7 @@ export function show(w: Where): { record: RunRecord; moved: boolean } {
   try {
     const state = readState(d)
     if (!state.last) throw new Refused('no run yet for this worktree')
-    const record = JSON.parse(fs.readFileSync(path.join(d.dir, 'runs', state.last, 'run.json'), 'utf8')) as RunRecord
+    const record = readRun(path.join(d.dir, 'runs', state.last, 'run.json'))
     return { record, moved: scan(d.store, d.root, record.exclude, w.machine).tree !== record.finish.tree }
   } finally {
     d.release()
