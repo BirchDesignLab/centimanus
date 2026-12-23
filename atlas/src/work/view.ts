@@ -21,6 +21,7 @@ import { mayStart, stateOf } from '../../../conductor/src/state.ts'
 import type { Facts, StepState } from '../../../conductor/src/state.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { ChangeRef } from '../ids.ts'
+import type { Listing } from '../nav/index.ts'
 import { settle } from './assignments.ts'
 import type { Holder, Named, Offer, Ownership, Statement } from './assignments.ts'
 
@@ -316,27 +317,22 @@ export function viewOf(i: Input): View {
   return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, steps: views }
 }
 
-// ---------- for whoever keeps an address ----------
-
-export type Listing = { at: number; complete: boolean; keys: string[]; heads: Record<string, string> }
+// ---------- for the navigation ----------
 
 /**
  * The keys of every ref the view can show, every head among its evidence with them, and the head known
- * of each change. Not complete when a
- * source was not known or was cut, the program was not settled, or a pull request was read without its
- * head: a key that is not in it may still name something. The engine's registration of a run carries no commit, so no run has a
- * ref and none is listed.
+ * of each change. Never complete: it is of one program, and it has no area, no head a branch stood at
+ * before, and no run, since the engine's registration of one carries no commit. What is not in it may
+ * be there all the same.
  */
 export function listingOf(view: View): Listing {
   const keys = [keyOf({ kind: 'project', project: view.project })]
   const heads: Record<string, string> = {}
-  let complete = view.sources.every((s) => s.known && !s.cut) && !view.problems.some((p) => p.source === 'program')
   for (const s of view.steps) {
     const key = keyOf(s.change)
     const pulls = s.evidence.pulls.known ? s.evidence.pulls.value : []
     if (s.revision.known) heads[key] = s.revision.value.id
-    if (pulls.some((p) => p.head === null)) complete = false
     keys.push(key, ...[...new Set(pulls.flatMap((p) => (p.head === null ? [] : [p.head])))].map((revision) => keyOf({ ...s.change, revision })))
   }
-  return { at: view.at, complete, keys, heads }
+  return { at: view.at, complete: false, keys, heads }
 }

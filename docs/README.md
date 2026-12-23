@@ -25,7 +25,7 @@
 | [Engine](../engine/README.md) | [Commands](../engine/README.md#commands), seats and [run files](../engine/README.md#files-a-run-leaves) | [Runtime](../engine/src/runtime.ts) |
 | [Records](../records/README.md) | Versions, splits, search and import | [Writer](../records/src/records.ts) |
 | [Conductor](../conductor/README.md) | Program format, dependencies and forecasts | [Step states](../conductor/src/state.ts) |
-| [Atlas](../atlas/README.md) | Names for a project, a change, a run and a result | [Names](../atlas/src/ids.ts) |
+| [Atlas](../atlas/README.md) | Who has a step and whether it may be started, and a place to look at and the way back | [Work view](../atlas/src/work/view.ts) |
 | [Wire](../wire/README.md) | Claims, messages and asks between sessions of both vendors | [Claim rule](../wire/src/wire.ts) |
 
 ## Change the project

@@ -116,7 +116,6 @@ test('a source that is not known withholds, and names itself', () => {
   assert.deepEqual(s.ownership, { known: false, why: 'the file is locked' })
   assert.equal(lost.sources.find((r) => r.source === 'records')?.known, false)
   withheld(look({ runs: { A: notKnown('no data folder') } }), /conductor: not known: .*no data folder/)
-  for (const v of [look({ prs: 'x' }), lost, look({ runs: { A: notKnown('x') } }), look({ rulings: notKnown('x') })]) assert.equal(listingOf(v).complete, false)
 })
 
 test('a list cut at its limit: the branch is not known until it is asked for by name', () => {
@@ -128,7 +127,6 @@ test('a list cut at its limit: the branch is not known until it is asked for by 
   assert.ok(step(look({ cut: true, prs: [merged(900, 'site-a')] })).revision.known, 'a merge into the base settles it')
   const asked = look({ cut: true, complete: ['site-a', 'site-b'] })
   assert.equal(step(asked).dispatch.answer, 'clear')
-  assert.equal(listingOf(asked).complete, false)
 })
 
 test('offered and not accepted: withheld, and nobody is said to hold it', () => {
@@ -199,7 +197,6 @@ test('the revision is a pull request\'s head, and is never said to be the merge\
   const s = step(look({ prs: [older] }))
   assert.match(s.revision.known ? '' : s.revision.why, /#4 was read without its head commit/)
   assert.equal(s.eligibility.kind, 'in review')
-  assert.equal(listingOf(look({ prs: [older] })).complete, false)
   const open = step(look({ prs: [pr(9, 'site-a', { state: 'CLOSED' }), pr(8, 'site-a', { headRefOid: NEXT })] }))
   assert.ok(open.revision.known && open.revision.value.pull === 8, 'an open one follows the branch, a closed one does not')
   const two = step(look({ prs: [pr(9, 'site-a'), pr(8, 'site-a', { headRefOid: NEXT, baseRefName: 'next' })] }))
@@ -272,7 +269,6 @@ test('a ready step somebody holds takes one of the places; an offer does not', (
 test('a program that is not settled, or an open assignment under a name that is no step, withholds every step', () => {
   const odd = look({ problem: 'two versions' })
   withheld(odd, /^program: two versions$/)
-  assert.equal(listingOf(odd).complete, false)
   for (const name of ['site/a', 'Site/A', 'site', 'site/A/', 'site /A', 'site/more/A']) {
     const v = look({ said: held({ name }), prs: [merged(4, 'site-a')] })
     withheld(v, /is filed as ".*", which is no step of a program kept there.*release it, void it/, 'B')
@@ -346,20 +342,18 @@ test('a step whose branch or folder an open assignment on another step names is 
   }
 })
 
-test('the listing: the project, every change, and a change at its head where the head is known', () => {
+test('the listing: the project, every change, and a change at its head where the head is known; never complete, since it is of one program', () => {
   const v = look({ prs: [merged(4, 'site-a')], runs: { A: known([run('en_1', { ended: known(true), how: known('returned'), ownerAlive: known(false) })]) } })
   const change = (name: string, revision?: string): string => keyOf({ kind: 'change', project: 'example', change: `site/${name}`, ...(revision === undefined ? {} : { revision }) })
   const l = listingOf(v)
-  assert.deepEqual(l, { at: NOW, complete: true, keys: ['p/example', change('A'), change('A', REV), change('B'), change('C')], heads: { [change('A')]: REV } })
+  assert.deepEqual(l, { at: NOW, complete: false, keys: ['p/example', change('A'), change('A', REV), change('B'), change('C')], heads: { [change('A')]: REV } })
   for (const k of l.keys) assert.ok(parseKey(k))
 })
 
-test('the listing has every head shown, and is not complete when one was read without', () => {
+test('the listing has every head shown, and leaves out one that is not a commit', () => {
   const two = look({ prs: [pr(9, 'site-a', { state: 'CLOSED' }), pr(8, 'site-a', { state: 'CLOSED', headRefOid: NEXT })] })
   assert.deepEqual(listingOf(two).keys.slice(0, 4), ['p/example', 'p/example/c/site%2FA', `p/example/c/site%2FA@${REV}`, `p/example/c/site%2FA@${NEXT}`])
-  assert.equal(listingOf(two).complete, true)
-  assert.equal(listingOf(look({ prs: [pr(9, 'site-a'), pr(8, 'site-a', { headRefOid: NEXT, baseRefName: 'next' })] })).complete, true, 'two heads are both known')
-  for (const headRefOid of ['', 'abc123']) assert.equal(listingOf(look({ prs: [pr(9, 'site-a', { state: 'CLOSED' }), pr(8, 'site-a', { state: 'CLOSED', headRefOid })] })).complete, false)
+  for (const headRefOid of ['', 'abc123']) assert.equal(listingOf(look({ prs: [pr(9, 'site-a', { state: 'CLOSED' }), pr(8, 'site-a', { state: 'CLOSED', headRefOid })] })).keys.filter((k) => k.includes('@')).length, 1)
 })
 
 test('a step done by a merge stands at what was merged, whatever came after', () => {

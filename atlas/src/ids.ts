@@ -22,8 +22,8 @@ export const isRevision = (s: string): boolean => REVISION.test(s)
 
 // An id is any text that survives being written in an address: not empty, no half of a character, and
 // not one of the two names an address takes for a step.
-export const isId = (s: string): boolean => {
-  if (s === '' || s === '.' || s === '..') return false
+export const isId = (s: unknown): s is string => {
+  if (typeof s !== 'string' || s === '' || s === '.' || s === '..') return false
   try {
     encodeURIComponent(s)
     return true
@@ -32,9 +32,12 @@ export const isId = (s: string): boolean => {
   }
 }
 
+/** An id as an address writes it. The apostrophe too: a browser writes it so in a query, and an id has one text. */
+export const encodeId = (id: string): string => encodeURIComponent(id).replaceAll("'", '%27')
+
 function part(s: string, what: string): string {
   if (!isId(s)) throw new TypeError(`not a ${what} id: ${JSON.stringify(s)}`)
-  return encodeURIComponent(s)
+  return encodeId(s)
 }
 
 function at(revision: string): string {
