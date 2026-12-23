@@ -184,6 +184,26 @@ test('status: a session step may start and prints the brief command, placeholder
   assert.ok(w.cli(['status', 'sweep']).out.includes(`npm run engine -- brief briefs/key.md --on codex --repo ${folder} --cap 12 --then push\n`))
 })
 
+test('status: on a cut list a branch is asked for by name unless the list shows its merge into the base', () => {
+  const closed = pr(2000, 'sweep-a', { state: 'CLOSED' })
+  const elsewhere = { ...merged(1998, 'other-base'), baseRefName: 'next' }
+  const cut = [closed, merged(1999, 'live-key'), elsewhere, ...Array.from({ length: 297 }, (_, i) => pr(1000 + i, `old${i}`))]
+  const heads: string[] = []
+  const w = world((args) => {
+    const at = args.indexOf('--head')
+    if (at < 0) return { ok: true, out: JSON.stringify(cut) }
+    heads.push(args[at + 1] as string)
+    return { ok: true, out: JSON.stringify(args[at + 1] === 'sweep-a' ? [closed, pr(5, 'sweep-a')] : [elsewhere, merged(4, 'other-base')]) }
+  })
+  w.write(program(w.root, { steps: [{ id: 'SW-A', kind: 'wave', tasks: 'SW1', branch: 'sweep-a', cap: 5 }, { id: 'key', kind: 'session', branch: 'live-key' }, { id: 'other', kind: 'session', branch: 'other-base' }] }))
+  w.put()
+  const s = w.cli(['status', 'sweep'])
+  assert.deepEqual(heads, ['sweep-a', 'other-base'])
+  assert.match(s.out, /SW-A\s+in review\s+pull request #5 is open/)
+  assert.match(s.out, /key\s+done/)
+  assert.match(s.out, /other\s+done\s+pull request #4/)
+})
+
 test('status: a pull request list cut at its limit still lets a new step start; a failed targeted call keeps only that step not known', () => {
   const cut = Array.from({ length: 300 }, (_, i) => pr(1000 + i, `old${i}`))
   const heads: string[] = []

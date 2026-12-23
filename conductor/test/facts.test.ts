@@ -1,7 +1,7 @@
 // The facts from outside the program: pull requests through a runner that is passed in, and the
 // developer's rulings and "done"s from a temp records file written here through the records' own API.
 // `gh` is never run: the stand-in runner is the only runner. The fixture for a pull request is the
-// JSON `gh pr list --json number,state,headRefName,baseRefName,mergedAt,url` documents (the same
+// JSON `gh pr list --json number,state,headRefName,baseRefName,mergedAt,url,headRefOid` documents (the same
 // kind of list scripts/probes/merge-waits.mjs read with number, mergedAt and baseRefName on
 // 12-14-26); the run-ends probe has nothing to say of it. Proofs for the conductor area of
 // scripts/ci/sensitive.json once task 4 wires it.
@@ -45,9 +45,9 @@ const answering = (list: unknown) => runner(JSON.stringify(list))
 test('one gh call, exactly the one asked for, in the repository folder', () => {
   const r = answering([])
   pullRequests('C:/git/mardiGras', r.run)
-  assert.deepEqual(r.calls, [{ args: ['pr', 'list', '--state', 'all', '--limit', '300', '--json', 'number,state,headRefName,baseRefName,mergedAt,url'], cwd: 'C:/git/mardiGras' }])
+  assert.deepEqual(r.calls, [{ args: ['pr', 'list', '--state', 'all', '--limit', '300', '--json', 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid'], cwd: 'C:/git/mardiGras' }])
   assert.equal(PR_LIMIT, 300)
-  assert.equal(PR_FIELDS, 'number,state,headRefName,baseRefName,mergedAt,url')
+  assert.equal(PR_FIELDS, 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid')
 })
 
 test('pull requests come back by branch', () => {
@@ -56,6 +56,15 @@ test('pull requests come back by branch', () => {
   assert.deepEqual([...got.byBranch.keys()].sort(), ['sweep-a', 'sweep-b'])
   assert.deepEqual(got.byBranch.get('sweep-a'), [list[0]])
   assert.equal(got.truncated, false)
+})
+
+test('the commit a pull request stands at is kept when gh says it; left out, or of another type, the list is still read', () => {
+  const head = 'a'.repeat(40)
+  const list = [{ ...pr(3, 'a'), headRefOid: head }, pr(2, 'b'), { ...pr(1, 'c'), headRefOid: 7 }]
+  const got = ok(pullRequests('r', answering(list).run))
+  assert.equal(got.byBranch.get('a')?.[0]?.headRefOid, head)
+  assert.deepEqual(got.byBranch.get('b'), [pr(2, 'b')])
+  assert.deepEqual(got.byBranch.get('c'), [pr(1, 'c')])
 })
 
 test('a branch with several pull requests keeps all of them, newest (highest number) first, however gh ordered them', () => {
@@ -262,15 +271,18 @@ function cutRunner(heads: Record<string, PullRequest[] | 'fails'>): { run: Runne
   }
 }
 
-test('a cut list: each branch it has nothing for gets one targeted call, merged in and marked complete', () => {
-  const r = cutRunner({ new1: [pr(2000, 'new1', { state: 'MERGED', mergedAt: '2026-12-14T16:00:00Z' })], new2: [] })
+test('a cut list: each branch named gets one targeted call, whatever the list holds for it, merged in and marked complete', () => {
+  const lost = pr(7, 'old3', { state: 'MERGED', mergedAt: '2026-12-01T16:00:00Z' })
+  const r = cutRunner({ new1: [pr(2000, 'new1', { state: 'MERGED', mergedAt: '2026-12-14T16:00:00Z' })], new2: [], old3: [pr(1003, 'old3'), lost] })
   const first = pullRequests('repo', r.run)
   const got = ok(completeBranches('repo', first, ['new1', 'new2', 'old3'], r.run))
   assert.deepEqual(r.calls.slice(1), [
-    ['pr', 'list', '--state', 'all', '--head', 'new1', '--json', PR_FIELDS],
-    ['pr', 'list', '--state', 'all', '--head', 'new2', '--json', PR_FIELDS],
-  ], 'old3 is in the list: no call')
-  assert.deepEqual([...got.complete].sort(), ['new1', 'new2'])
+    ['pr', 'list', '--state', 'all', '--head', 'new1', '--limit', String(PR_LIMIT), '--json', PR_FIELDS],
+    ['pr', 'list', '--state', 'all', '--head', 'new2', '--limit', String(PR_LIMIT), '--json', PR_FIELDS],
+    ['pr', 'list', '--state', 'all', '--head', 'old3', '--limit', String(PR_LIMIT), '--json', PR_FIELDS],
+  ])
+  assert.deepEqual([...got.complete].sort(), ['new1', 'new2', 'old3'])
+  assert.deepEqual(got.byBranch.get('old3')?.map((p) => p.number), [1003, 7], 'the one cut away is there')
   assert.equal(got.byBranch.get('new1')?.[0]?.number, 2000)
   assert.equal(got.byBranch.has('new2'), false)
   assert.equal(got.truncated, true)
@@ -280,6 +292,14 @@ test('a cut list: a targeted call that fails leaves only that branch not complet
   const r = cutRunner({ new1: 'fails', new2: [] })
   const got = ok(completeBranches('repo', pullRequests('repo', r.run), ['new1', 'new2'], r.run))
   assert.deepEqual([...got.complete], ['new2'])
+})
+
+test('a cut list: a branch whose own list comes back at the limit is not complete either', () => {
+  const full = Array.from({ length: PR_LIMIT }, (_, i) => pr(1000 + i, 'busy', { state: 'CLOSED' }))
+  const r = answering(full)
+  const got = ok(completeBranches('repo', pullRequests('repo', r.run), ['busy'], r.run))
+  assert.equal(r.calls.length, 2)
+  assert.equal(got.complete.has('busy'), false)
 })
 
 test('a list that is not cut, or not known, makes no targeted call', () => {

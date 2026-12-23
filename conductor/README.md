@@ -119,13 +119,13 @@ States:
 | `waits` | a need does not hold, or a finished run has no pull request yet; each blocker is named |
 | `not known` | a fact it leans on could not be read |
 
-For a wave or session step the first rule that applies wins: pull request list not known, then a merge into `base` (done whatever the runs say), then a list cut at its limit that does not hold the branch, then the newest run not known, then a live run (running), then an open pull request (in review), then a run that did not finish (stopped), then the needs. A run that ended at `precondition` never began and is ignored.
+For a wave or session step the first rule that applies wins: pull request list not known, then a merge into `base` (done whatever the runs say), then a list cut at its limit when the branch was not asked for by name (whatever the list holds for it), then the newest run not known, then a live run (running), then an open pull request (in review), then a run that did not finish (stopped), then the needs. A run that ended at `precondition` never began and is ignored.
 
 Facts it reads, each of which may be not known:
 
 | fact | from |
 | --- | --- |
-| pull requests | `gh pr list --state all --limit 300`, and one `--head <branch>` call per step branch when the list is cut at the limit |
+| pull requests | `gh pr list --state all --limit 300`, and when the list is cut at the limit one `--head <branch>` call per step branch that shows no merge into `base` in it |
 | rulings | records of kind `ruling` in the project |
 | dones | records of kind `done`, named `<program>/<step>` |
 | runs | `engine-runs/*.json` registrations whose repo is the step's folder, each run's `journal.jsonl` and `result.json` (from the copy the engine keeps under `engine-runs/<run id>/` once the run folder is gone), and whether its owner process is alive |
@@ -152,7 +152,7 @@ A step that is not known only through a need does not hold a slot. A step not kn
 - A fact that cannot be read is not known, never done and never not done, and a step that leans on it is not known. Proved in `conductor/test/state.test.ts`.
 - The state is pure: the same program and facts give the same states, and the inputs are not changed. Proved in `conductor/test/state.test.ts`.
 - A merged pull request into `base` makes a step done whatever the runs say; one merged elsewhere, or closed, does not. Proved in `conductor/test/state.test.ts`.
-- A pull request list cut at its limit never makes a step with no pull request in it look finished; a targeted call per branch settles it, and a failed call leaves only that step not known. Proved in `conductor/test/state.test.ts`, `conductor/test/facts.test.ts` and `conductor/test/main.test.ts`.
+- A pull request list cut at its limit never makes a step look ready or in review when another pull request of its branch may be cut away; a targeted call per branch settles it, and a failed call leaves only that step not known. Proved in `conductor/test/state.test.ts`, `conductor/test/facts.test.ts` and `conductor/test/main.test.ts`.
 - Nothing starts when the pull request list is not known, and no more than `atOnce` start. Proved in `conductor/test/state.test.ts`.
 - A program that fails its check is refused with every problem, as a value and never a throw: bad JSON, unknown keys, wrong types, wrong fields for a kind, duplicate ids or branches, bad task names, needs on missing steps, and cycles (exactly the steps in the circle are named). Proved in `conductor/test/program.test.ts`.
 - Reading runs writes nothing, and a run that cannot be read is never taken for no run. Proved in `conductor/test/runs.test.ts`.

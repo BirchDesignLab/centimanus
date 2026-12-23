@@ -15,9 +15,10 @@
 // PRECEDENCE for a wave or session step, first that applies wins:
 //   1. its PR list is not known                          -> not known
 //   2. a pull request on its branch merged into program.base (mergedInto) -> done, whatever the runs say
-//   3. the list is cut at its limit (truncated) and the branch has no pull request in it, and the
-//      branch was not asked for by name (facts.ts completeBranches puts it in `complete`)
-//                                                        -> not known (a merged one may be cut away)
+//   3. the list is cut at its limit (truncated) and the branch was not asked for by name (facts.ts
+//      completeBranches puts it in `complete`), whatever the list holds for it
+//                                                        -> not known (a merged or an open one may be
+//                                                           cut away)
 //   4. the newest run's end, owner or outcome is not known, or the run list is not known
 //                                                        -> not known
 //   5. the newest run is live (not ended, owner alive)   -> running
@@ -115,7 +116,7 @@ const uniq = (xs: string[]): string[] => [...new Set(xs)]
 // ---------- facts about one step ----------
 
 // The pull request merged into the base, or undefined when none; not known when the list is not
-// known, or is cut and the branch is not in it.
+// known, or is cut, shows no such merge and the branch was not asked for by name.
 function mergeFact(step: Step | undefined, program: Program, facts: Facts): Known<PullRequest | undefined> {
   if (step === undefined) return notKnown('there is no such step')
   if (step.branch === undefined) return notKnown(`step ${step.id} has no branch to find a pull request by`)
@@ -123,7 +124,7 @@ function mergeFact(step: Step | undefined, program: Program, facts: Facts): Know
   const prs = facts.prs.value.byBranch.get(step.branch)
   const merged = mergedInto(prs, program.base)
   if (merged !== undefined) return known(merged)
-  if ((prs === undefined || prs.length === 0) && facts.prs.value.truncated && !facts.prs.value.complete.has(step.branch)) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} is not in it, so whether it has a pull request is not known`)
+  if (facts.prs.value.truncated && !facts.prs.value.complete.has(step.branch)) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} was not asked for by name, so whether it has another pull request is not known`)
   return known(undefined)
 }
 

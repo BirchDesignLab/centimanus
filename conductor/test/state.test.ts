@@ -190,13 +190,16 @@ test('not known: the PR list is not known, for wave and session steps; a you ste
   assert.match(a.reason, /gh could not be run/)
 })
 
-test('not known: the list is cut at its limit and the branch is not in it', () => {
+test('not known: the list is cut at its limit, and the branch was not asked for by name and shows no merge', () => {
   const cut = stateOf(small, facts({ prs: prList([pr(1, 'other')], true) }))
   assert.equal(at(cut, 'A').kind, 'not known')
   assert.match(at(cut, 'A').reason, /cut at its limit/)
-  // The same list, whole: no pull request, so ready. And a cut list that does hold the branch is known.
+  // The same list, whole: no pull request, so ready. A cut list that holds an open or a
+  // closed one may have lost the merged one, or an open one; only a merge into the base settles it.
   assert.equal(at(stateOf(small, facts({ prs: prList([pr(1, 'other')], false) })), 'A').kind, 'ready')
-  assert.equal(at(stateOf(small, facts({ prs: prList([pr(1, 'a')], true) })), 'A').kind, 'in review')
+  for (const held of [pr(1, 'a'), pr(1, 'a', { state: 'CLOSED' }), { ...merged(1, 'a'), baseRefName: 'next' }]) assert.equal(at(stateOf(small, facts({ prs: prList([held], true) })), 'A').kind, 'not known')
+  assert.equal(at(stateOf(small, facts({ prs: prList([pr(1, 'a')], true, ['a']) })), 'A').kind, 'in review')
+  assert.equal(at(stateOf(small, facts({ prs: prList([pr(1, 'a', { state: 'CLOSED' })], true, ['a']) })), 'A').kind, 'ready')
   assert.equal(at(stateOf(small, facts({ prs: prList([merged(1, 'a')], true) })), 'A').kind, 'done')
 })
 
@@ -255,9 +258,9 @@ const chain = program({
 })
 
 test('poison: a need whose merge state is not known makes the step not known, not waits', () => {
-  // The list is cut and A is not in it: A's merge state is not known. B has a (closed) pull request in
-  // the list, so its own facts are known and only its need on A poisons it.
-  const s = stateOf(chain, facts({ prs: prList([pr(2, 'b', { state: 'CLOSED' })], true) }))
+  // The list is cut and A is not in it: A's merge state is not known. B has a (closed) pull request
+  // and was asked for by name, so its own facts are known and only its need on A poisons it.
+  const s = stateOf(chain, facts({ prs: prList([pr(2, 'b', { state: 'CLOSED' })], true, ['b']) }))
   assert.deepEqual(kinds(s), { A: 'not known', B: 'not known', C: 'not known', D: 'not known' })
   assert.match(at(s, 'B').reason, /merged:A/)
   assert.equal(at(s, 'B').kind === 'not known' && (at(s, 'B') as { holdsSlot: boolean }).holdsSlot, false)
@@ -265,14 +268,14 @@ test('poison: a need whose merge state is not known makes the step not known, no
 
 test('poison: a step needing a known-merged step is not poisoned by an unknown one further back', () => {
   // The list is cut, A is merged (in the list), B is not in it (unknown), C leans on B, D on C.
-  const s = stateOf(chain, facts({ prs: prList([merged(1, 'a'), pr(9, 'c')], true) }))
+  const s = stateOf(chain, facts({ prs: prList([merged(1, 'a'), pr(9, 'c')], true, ['c']) }))
   assert.deepEqual(kinds(s), { A: 'done', B: 'not known', C: 'in review', D: 'not known' })
 })
 
 test('poison: not known wins over a need known not to hold', () => {
-  // D has its own (closed) pull request in the list; ruled:x fails (known), merged:C is not known
+  // D has its own (closed) pull request and was asked for by name; ruled:x fails (known), merged:C is not known
   // (C is not in the cut list) -> not known, never waits.
-  const s = stateOf(chain, facts({ prs: prList([merged(1, 'a'), merged(2, 'b'), pr(9, 'd', { state: 'CLOSED' })], true), rulings: [] }))
+  const s = stateOf(chain, facts({ prs: prList([merged(1, 'a'), merged(2, 'b'), pr(9, 'd', { state: 'CLOSED' })], true, ['d']), rulings: [] }))
   assert.equal(at(s, 'C').kind, 'not known')
   assert.equal(at(s, 'D').kind, 'not known')
   assert.match(at(s, 'D').reason, /merged:C/)
