@@ -5,7 +5,9 @@ import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { test as nodeTest } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -38,6 +40,7 @@ export const copy = (): string => (shared ??= copyOf())
 // Does what `a.txt` says. With a gate it says that it is there, and waits to go on.
 export const JUDGE = `import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 const word = fs.readFileSync('a.txt', 'utf8').trim()
 const more = fs.existsSync('b.txt') ? ', b.txt ' + fs.readFileSync('b.txt', 'utf8').trim() : ''
@@ -57,8 +60,12 @@ if (what === 'holds' || what === 'sits') {
   for (const until = Date.now() + 50000; !fs.existsSync(path.join(gate, 'runs')) && Date.now() < until;) pause(10)
   if (end === 'hangs') pause(100000)
 } else if (gate) {
+  // Where a test has a door, this and what it starts are each connected to it for as long as they run.
+  const door = fs.existsSync(path.join(gate, 'door')) && JSON.stringify(fs.readFileSync(path.join(gate, 'door'), 'utf8'))
+  const stays = door ? "require('node:net').connect(" + door + ").on('error', () => {}); " : ''
+  if (door) await new Promise((resolve) => net.connect(JSON.parse(door), resolve).on('error', () => {}))
   // Not in the cell: there Windows would keep the cell whole, whatever this code does.
-  if (word === 'parent') there('grandchild', String(spawn(process.execPath, ['-e', 'setTimeout(() => {}, 50000)'], { cwd: gate, stdio: 'inherit', windowsHide: true, detached: process.platform === 'win32' }).pid))
+  if (word === 'parent') there('grandchild', String(spawn(process.execPath, ['-e', stays + 'setTimeout(() => {}, 50000)'], { cwd: gate, stdio: 'inherit', windowsHide: true, detached: process.platform === 'win32' }).pid))
   there('started-' + word, String(process.pid))
   for (const until = Date.now() + 50000; !fs.existsSync(path.join(gate, 'go')) && Date.now() < until;) pause(10)
   there('went-on', '')
@@ -218,6 +225,28 @@ const saidAt = (w: World, name: string): string | false => fs.existsSync(path.jo
 export const judging = async (w: World, word: string, going?: Going): Promise<number> => Number(await until(`the judge of ${word}`, () => saidAt(w, `started-${word}`), going))
 export const grandchild = (w: World): number => Number(saidAt(w, 'grandchild'))
 export const open = (w: World): void => write(w.gate, 'go', '')
+/**
+ * Where the judge and what it starts stay connected while they run: the system closes that as each ends.
+ * It tells one that has ended from another program with its id, which Windows gives again within seconds,
+ * so `isThere` is only for a process that has not been ended yet, or that is watched as it ends.
+ */
+export async function doorOf(w: World): Promise<{ came: () => number; left: () => number }> {
+  const at = process.platform === 'win32' ? `\\\\.\\pipe\\check-${crypto.randomUUID()}` : path.join(w.gate, 'd')
+  const on = new Set<net.Socket>()
+  let came = 0
+  const server = net.createServer((one) => {
+    came++
+    on.add(one)
+    one.on('error', () => {}).on('close', () => on.delete(one)).resume()
+  })
+  await new Promise<void>((resolve) => server.listen(at, resolve))
+  undo(() => {
+    server.close()
+    for (const one of on) one.destroy()
+  })
+  write(w.gate, 'door', at)
+  return { came: () => came, left: () => on.size }
+}
 export const isThere = (pid: number): boolean => {
   try {
     return process.kill(pid, 0)

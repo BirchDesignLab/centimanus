@@ -5,21 +5,25 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { moved, SETTLE_MS } from '../src/stage.ts'
-import { approve, asked, cells, drive, ends, grandchild, held, interruptedAs, isThere, judging, kindsOf, lineOf, open, refused, start, storeOf, test, tmp, undo, until, world, write } from './helpers.ts'
+import { approve, asked, cells, doorOf, drive, ends, grandchild, held, interruptedAs, isThere, judging, kindsOf, lineOf, open, refused, start, storeOf, test, tmp, undo, until, world, write } from './helpers.ts'
 
 describe('stopping and attaching', { concurrency: 2 }, () => {
   test('Ctrl+C while a check runs that has started another: both are ended, it is written, and nothing waits', async () => {
     const w = world({ files: { 'a.txt': 'parent' } })
     await approve(w)
+    const door = await doorOf(w)
     const one = drive(w, {}, ['run', 'judge', '--id', 'one'], { env: { CHECK_GATE: w.gate } })
-    const judge = await judging(w, 'parent', one)
-    const second = grandchild(w)
-    assert.ok(isThere(judge) && isThere(second))
+    await judging(w, 'parent', one)
+    await until('the judge and what it started', () => door.came() === 2, one)
+    assert.equal(door.left(), 2)
     one.tell('SIGINT')
     const r = held(await one.done, 3)
     assert.deepEqual([r.status, r.outcome], ['interrupted', 'crashed'])
-    assert.deepEqual([isThere(judge), isThere(second)], [false, false])
+    // They would be there for 50 s. The wait is for the word of their end to reach this test, not for the end.
+    for (const by = Date.now() + 5000; door.left() > 0 && Date.now() < by; ) await sleep(15)
+    assert.equal(door.left(), 0, `something the check started is still there, and the journal has ${JSON.stringify(lineOf(w, 'one', 'interrupted'))}`)
     assert.deepEqual([kindsOf(w, 'one').slice(-2), interruptedAs(w, 'one')], [['stage-end', 'interrupted'], ['stage', 'gone']])
     assert.deepEqual([lineOf(w, 'one', 'stage-end')?.exit, lineOf(w, 'one', 'stage-end')?.verdict], [null, null])
     assert.deepEqual(cells(w), [])

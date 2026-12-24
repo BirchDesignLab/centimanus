@@ -4,9 +4,24 @@
 
 Start with **Needs you** for a blocked session. Check **Your move** for a finished turn you haven't read. When a run looks expensive, follow it down to the individual attempts in **The books**.
 
-[Walk through the demo](../docs/tour.md) · [Session details](#a-sessions-sheet) · [Run charts](#a-run) · [Room](#the-room) · [Wire](#the-wire) · [Components](#components)
+[Walk through the demo](../docs/tour.md) · [Atlas](#atlas) · [Session details](#a-sessions-sheet) · [Run charts](#a-run) · [Room](#the-room) · [Wire](#the-wire) · [Components](#components)
 
 ![Illustrated demo. A request to push a branch appears alongside the instruction to stop before publishing.](../docs/img/inbox.svg)
+
+## Atlas
+
+Open **Atlas** in the inbox or visit `/?atlas` in the web app. The page works without an inbox connection. It opens a historical Centimanus example on the first visit.
+
+- **Explore** through Records, change #147, the six writers and the saved result for w2. Each dial track shows one writer's longest write. **Whole system** remembers the original result, revision and viewport while you look elsewhere. Use **Return** to go back.
+- **New atlas** opens a personal map. Type, double-click, draw or drop a text file. Drag notes or use the arrow keys on a focused note. The contours follow your arrangement. Use **Link** and choose two items to connect them. Repeat to unlink. Press `0` to fit your work.
+- **Thread** stores text about the current subject. Paste a reply or write a thought. Try `Sketch → Rehearse → Decide` and choose **Try on map**. Move the drafts and compare with **Before**. **Undo** takes back a draft's moves first. Opening the thread or a panel turns the map to keep the draft in sight, and closing it brings your own view back. **Keep** adds the group as one undoable edit. **Discard** leaves existing work alone. Up to twelve pieces can be previewed at once. Longer lists stay together. A brief is for copying into another session. This page makes no model calls and starts no work.
+- **Import** accepts text, Markdown, a saved atlas or a report from [`atlas since --json`](../atlas/README.md). A report opens as an evidence atlas of its own.
+
+An **evidence atlas** has a marker for each change and a panel for what the report says of the thing in front. Five things stay apart, each by a word and a mark as well as a color: the result you saved, anything newer beside it (of the same commit or of another, and whether it ran again), what is not known, what waits on a person, and what was only read. **Return** opens the exact place you left, with its view and time, wherever you have been since. **What changed** has every entry of the report. A report whose newer results, heads or place left do not agree with the refs they name is refused with the reason, and so is one with more than 2,000 entries, 500 changes or 10,000 refs. Only `https` addresses become links, and each says the site it goes to. An outcome in words that are not GitHub's own is shown as a quotation. It is a snapshot: it asks no source, it can be stale, and nothing in it is a permission. Verify against the original source before acting.
+
+The dial in the Centimanus example is marked **Historical example** wherever it shows. A report never gets one.
+
+Saved maps, threads and places live in this browser under `centimanus.atlas.v1`. Unkept drafts and undo history last for the visit. Open the **Atlas** menu to switch projects or export the current one. A file contains the text on that map, including imported evidence and replies. Keep it private if the contents are private.
 
 ## Keyboard
 
@@ -202,6 +217,20 @@ Design conventions follow [the stylesheet](src/styles.css).
 | `time.ts` | How long ago, a clock time, and a day-aware stamp. |
 | `gather.ts` | Joins calls that arrive close together into one. |
 | `styles.css` | Every token and every rule. |
+
+`src/atlas/` is the page at `/?atlas`.
+
+| File | What it is |
+| --- | --- |
+| `Atlas.tsx` | The page: the masthead, the panel, the thread, the dialogs, undo, import, export and what is kept in the browser. |
+| `Map.tsx` | The map and what is on it: pan, zoom, drag, draw and the arrow keys, by mouse, touch and keyboard. |
+| `Details.tsx`, `Gauge.tsx` | The historical example in words, and its dial. |
+| `Evidence.tsx` | What an imported report says of the thing in front. |
+| `Icons.tsx` | The icons and the seal. |
+| `evidence.ts` | A report checked whole, and asked what is saved, newer, not known or to be decided. Pure. |
+| `workspace.ts` | An atlas as it is kept, checked when it is read again, and the example. |
+| `geometry.ts` | Between the screen and the ground, where new pieces go, and the view that has them in sight. Pure. |
+| `islands.ts`, `relief.ts` | The contours of a personal map, and the survey of the example. |
 
 `src/run/` is pure: no DOM, no network, no clock. It takes a run and a moment and returns data or words.
 
