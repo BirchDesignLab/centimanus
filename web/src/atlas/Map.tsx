@@ -170,7 +170,8 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
     const a = arrows[e.key]
     if (!a) return
     e.preventDefault()
-    if (grip.current) return
+    // A key that was held as the focus came here, or through a drag, began something else.
+    if (grip.current || e.repeat && stroke.current.id !== id) return
     const again = stroke.current.id === id && (e.repeat || e.timeStamp - stroke.current.at < 500)
     stroke.current = { id, at: e.timeStamp }
     const p = offsets.get(id)!, to = at({ x: p.x + a.x * 16, y: p.y + a.y * 16 })
@@ -246,6 +247,7 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
     if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest('.at-map-ui')) return
     const id = e.target.closest<HTMLElement>('[data-item]')?.dataset.item
     const p = point(e), note = slips.find(n => n.id === id), back = [saved, shown]
+    stroke.current.id = ''
     pointers.current.set(e.pointerId, p)
     e.currentTarget.setPointerCapture(e.pointerId)
     const [one, two] = pointers.current.values()
