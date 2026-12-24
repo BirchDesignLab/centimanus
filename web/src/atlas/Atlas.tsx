@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { keyOf } from '../../../atlas/src/ids.ts'
+import { keyOf, parseKey } from '../../../atlas/src/ids.ts'
 import type { Ref } from '../../../atlas/src/ids.ts'
 import { back, forward, go, here, look, overview, resume } from '../../../atlas/src/nav/index.ts'
 import type { Nav, Viewport } from '../../../atlas/src/nav/index.ts'
 import { areas } from './relief.ts'
 import type { Area, Point } from './relief.ts'
-import { areaRef, blank, decode, directory, encode, initial, keep, label, link, project, propose, readReport, removeNote, result, storageKey, thoughts } from './workspace.ts'
+import { areaRef, blank, decode, directory, encode, fromReport, initial, isExample, keep, label, link, project, propose, removeNote, result, storageKey, thoughts } from './workspace.ts'
 import type { Board, Collection, Entry, Note, Proposal, Workspace } from './workspace.ts'
+import { changeOf, isReport, isThere, markers, nameOf, placeLeft, returned, said, toReport, when } from './evidence.ts'
+import { Evidence } from './Evidence.tsx'
 import { arrange, fit, focusOn, frame } from './geometry.ts'
 import { defaultView, MapSurface } from './Map.tsx'
 import type { Tool } from './Map.tsx'
@@ -68,6 +70,7 @@ export function Atlas() {
   const [linked, setLinked] = useState<string | null>(null)
   const [selected, select] = useState<string | null>(null)
   const [thread, discuss] = useState(false)
+  const [summary, summarize] = useState(true)
   const [draft, compose] = useState('')
   const [entry, type] = useState<Record<string, string>>({})
   const [voice, speak] = useState<'You' | 'Reply'>('You')
@@ -86,18 +89,32 @@ export function Atlas() {
   const reading = { before: control, compare: showControl, writer, choose: chooseWriter }
   const threadEnd = useRef<HTMLDivElement>(null)
   const file = collection.workspaces.find(w => w.id === collection.active)!
-  const sample = here(file.nav).ref.project === project
-  const { board, nav } = file, current = here(nav), focus = current.ref
+  const sample = isExample(file), { board, nav, report } = file
+  const current = here(nav), focus = current.ref
+  const called = (ref: Ref) => report ? nameOf(report, ref) : label(ref)
   const note = board.notes.find(n => n.id === selected)
   const subject = note?.id ?? keyOf(focus)
-  const title = note?.text.slice(0, 64) ?? (focus.kind === 'project' ? file.name : label(focus))
+  const title = note?.text.slice(0, 64) ?? (focus.kind === 'project' ? file.name : called(focus))
   const inDetail = focus.kind !== 'project'
-  const open = inDetail || !!note || thread
-  const selection = note?.id ?? subjectOf(focus)
+  const open = inDetail || !!note || thread || !!report && summary
+  // An evidence atlas: the change looked at, its marker on the map, and the place its report was left at.
+  const change = changeOf(focus), mark = report && change ? board.notes.find(n => n.ref === keyOf(change)) : undefined
+  const left = report ? placeLeft(report) : null, there = !!report && isThere(report, nav)
+  const selection = note?.id ?? (report ? mark?.id ?? null : subjectOf(focus))
+  const dated = sample && !thread && !note && (focus.kind === 'run' || focus.kind === 'result')
+  const panel = useRef<HTMLDivElement>(null), seen = useRef(subject)
   const entries = board.entries.filter(m => m.subject === subject)
   const subjectName = (key: string) => areas.includes(key as Area) ? directory[key as Area].title : board.notes.find(n => n.id === key)?.text ?? key
   const connected = board.links.flatMap(([a,b]) => a === selection ? [b] : b === selection ? [a] : [])
   const bounds = () => frame(field.current!.clientWidth, field.current!.clientHeight, file.flat)
+  // The map as the panel will leave it. It is measured, since where the panel goes hangs on the window.
+  const beside = () => {
+    const stage = field.current!.parentElement!, shut = !stage.classList.contains('with-panel')
+    stage.classList.add('with-panel')
+    const f = bounds()
+    if (shut) stage.classList.remove('with-panel')
+    return f
+  }
   const spots = (count = 1, at?: Point) => arrange(board.notes, sample, count, current.viewport, bounds(), at)
   const center = () => spots()[0]!
   const setFile = (patch: Partial<Workspace>) => store(c => ({
@@ -133,6 +150,12 @@ export function Atlas() {
     if (thread && threadEnd.current) threadEnd.current.scrollTop = threadEnd.current.scrollHeight
   }, [thread, subject, entries.length])
 
+  // A step taken in the panel takes the button it was on away. The panel keeps the keyboard's place.
+  useEffect(() => {
+    if (seen.current !== subject && document.activeElement === document.body) panel.current?.focus({ preventScroll: true })
+    seen.current = subject
+  }, [subject])
+
   function dismiss() { modal(null); complain(''); copyState(false) }
   function mode(next: Tool) { choose(next); setLinked(null); tell('') }
   function navigate(n: Nav) {
@@ -144,6 +167,13 @@ export function Atlas() {
     view(sample ? defaultView : fit([...board.notes, ...board.paths.flat(), ...(preview?.notes ?? [])], bounds()))
   }
   function zoomTo(ref: Ref) {
+    if (report) {
+      // Its marker comes to the middle, closer for a run or a result. The report names no area.
+      const change = changeOf(ref), at = change && board.notes.find(n => n.ref === keyOf(change))
+      const near = at ? fit([at], bounds()) : current.viewport
+      navigate(go(nav, ref, { viewport: at && ref.kind !== 'change' ? { ...near, zoom: 2.45 } : near }))
+      return
+    }
     const region = subjectOf(ref) as Area
     const deep = ref.kind === 'run' || ref.kind === 'result'
     const viewport = subjectOf(focus) === region && deep === (focus.kind === 'run' || focus.kind === 'result')
@@ -151,12 +181,14 @@ export function Atlas() {
     navigate(go(nav, ref, { area: ref.kind === 'area' ? null : region, viewport }))
   }
   function home() {
-    navigate(look(overview(nav), { viewport: defaultView }))
+    summarize(true)
+    navigate(look(overview(nav), { viewport: report ? fit([...board.notes, ...board.paths.flat()], bounds()) : defaultView }))
   }
   function closePanel() {
     if (thread) discuss(false)
     else if (note) select(null)
     else if (inDetail) home()
+    else summarize(false)
   }
   function edit(next: Board) {
     remember(arr => [...arr.slice(-39), board])
@@ -177,9 +209,10 @@ export function Atlas() {
   function switchTo(w: Workspace) {
     stage(null); compare(false); showControl(false); chooseWriter(2)
     store(c => ({ active: w.id, workspaces: c.workspaces.includes(w) ? c.workspaces : [...c.workspaces, w] }))
-    select(null); discuss(false); mode('move'); remember([]); restore([]); dismiss()
+    select(null); discuss(false); mode('move'); remember([]); restore([]); dismiss(); summarize(true)
   }
   function visit(key: string) {
+    const marked = board.notes.find(n => n.id === key)?.ref
     if (preview?.notes.some(n => n.id === key)) { tell('Drag to position, then keep the draft'); return }
     if (tool === 'link') {
       if (!linked) setLinked(key)
@@ -188,6 +221,7 @@ export function Atlas() {
         mode('move')
       }
     } else if (areas.includes(key as Area)) zoomTo(areaRef(key as Area))
+    else if (marked) zoomTo(parseKey(marked)!)
     else { discuss(false); select(key); mode('move') }
   }
   function write(pt: Point, text = '', replacing: string | null = null) {
@@ -239,19 +273,21 @@ export function Atlas() {
       if (input.size > 2_000_000) throw Error('Choose a file under 2 MB.')
       const raw = await input.text()
       if (/\.json$/i.test(input.name)) {
-        const report = readReport(raw)
-        if (report) {
-          if (report.length > 300) throw Error('This report has more than 300 entries. Use a smaller report.')
-          const positions = spots(report.length, pt)
-          const notes: Note[] = report.map((text, i) => ({ text, id: id(), ...positions[i]! }))
-          edit({ ...board, notes: [...board.notes, ...notes] })
-          tell('Added ' + notes.length + ' snapshot notes. Pan to explore.')
+        let data: unknown
+        try { data = JSON.parse(raw) } catch { throw Error('This file is not whole JSON.') }
+        if (isReport(data)) {
+          const got = toReport(data)
+          if (!got.ok) throw Error('This report was not opened. ' + got.why + '.')
+          // An atlas of its own, so that it is never mixed with ideas or with another report.
+          const points = arrange([], false, markers(got.report).length, defaultView, { ...beside(), flat: false })
+          switchTo(fromReport(got.report, id(), points, () => id()))
+          tell('Opened as an atlas of its own')
         } else {
           const saved = decode(raw)
           if (!saved || saved.workspaces.length !== 1) throw Error('Choose a saved atlas or an Atlas since report.')
           const restored = saved.workspaces[0]!
           if (collection.workspaces.some(w => w.id === restored.id)) {
-            if (here(restored.nav).ref.project !== project) throw Error('That atlas is already here. Existing work has been preserved.')
+            if (!isExample(restored)) throw Error('That atlas is already here. Existing work has been preserved.')
             switchTo({ ...restored, id: id(), name: restored.name + ' · imported' })
           } else switchTo(restored)
         }
@@ -282,7 +318,7 @@ export function Atlas() {
     return () => window.removeEventListener('keydown', key)
   })
 
-  const brief = [file.name, note?.text ?? label(focus), note ? '' : keyOf(focus),
+  const brief = [file.name, note?.text ?? called(focus), note ? '' : keyOf(focus), ...(report && !note ? said(report, focus) : []),
     ...connected.map(i => 'Linked · ' + subjectName(i)),
     ...entries.map(m => m.voice + '\n' + m.text)].filter(Boolean).join('\n\n')
   const announce = tool === 'link' ? (linked ? 'Choose its other end · repeat a link to remove it' : 'Choose two things to connect')
@@ -308,17 +344,19 @@ export function Atlas() {
     <div className={'at-stage' + (open ? ' with-panel' : '')}>
       <div className="at-field" ref={field}>
         <MapSurface key={file.id} file={file} day={day} tool={tool} linking={linked} selected={selection}
-          reading={reading} inspect={() => zoomTo(result)} showGauge={!thread && !note && tool === 'move' && !preview}
+          reading={reading} inspect={() => zoomTo(result)} showGauge={dated && tool === 'move' && !preview}
           draft={before ? null : preview} reposition={reposition}
           view={view} visit={visit} edit={edit} write={write} add={add} drop={importFile}
           flatten={() => setFile({flat:!file.flat})} reset={reset}
           title={!open && !preview && current.viewport.zoom <= 1.1 && !board.notes.length && !board.paths.length} leave={() => { if (thread) discuss(false); else select(null) }}/>
         <div className="at-corner">
-          {inDetail && <button className="at-action" onClick={home}><Icon name="map"/>Whole system</button>}
-          {nav.left && <button className="at-action at-hot" onClick={() => navigate(resume(nav))}><Icon name="undo"/>Return to {label(nav.left.place.ref)}</button>}
+          {inDetail && <button className="at-action" onClick={home}><Icon name="map"/>{report ? 'What changed' : 'Whole system'}</button>}
+          {report && left && !there && <button className="at-action at-hot" onClick={() => navigate(returned(report, nav))}><Icon name="undo"/>Return to {called(left.ref)}</button>}
+          {report && !open && <button className="at-action" onClick={() => summarize(true)}><Icon name="file" size={15}/>What changed</button>}
+          {!report && nav.left && <button className="at-action at-hot" onClick={() => navigate(resume(nav))}><Icon name="undo"/>Return to {label(nav.left.place.ref)}</button>}
           {!inDetail && !nav.left && sample && !open && <button className="at-action" onClick={() => zoomTo(result)}><Icon name="pin" size={15}/>Records · w2<Icon name="go" size={15}/></button>}
         </div>
-        {!preview && <div className="at-local">{sample ? 'Historical example' : 'Saved locally'}</div>}
+        {!preview && <div className={'at-local' + (dated || report && !open ? ' is-dated' : '')}>{sample ? 'Historical example' : report ? 'Snapshot · ' + when(report.to) : 'Saved locally'}</div>}
         {preview && <div className="at-review" role="group" aria-label="Proposal">
           <span className="at-kicker">Draft · {preview.notes.length}</span>
           <button className="at-action" onClick={() => compare(!before)}>{before ? 'Preview' : 'Before'}</button>
@@ -332,7 +370,7 @@ export function Atlas() {
         <div className="at-panel-head">
           <ToolButton icon="back" name="Back" off={nav.at === 0 && !thread && !note} onClick={() => thread || note ? closePanel() : navigate(back(nav))}/>
           <ToolButton icon="next" name="Forward" off={nav.at === nav.places.length - 1 || thread || !!note} onClick={() => navigate(forward(nav))}/>
-          <span>{thread ? 'Thread' : note ? 'Idea' : label(focus)}</span>
+          <span>{thread ? 'Thread' : note ? 'Idea' : report && !inDetail ? 'What changed' : called(focus)}</span>
           <ToolButton icon="close" name="Close panel" onClick={closePanel}/>
         </div>
         {thread ? <>
@@ -360,13 +398,15 @@ export function Atlas() {
               <ToolButton icon="add" name="Add to thread" off={!entry[subject]?.trim()} onClick={message}/>
             </div>
           </div>
-        </> : <div className="at-scroll" key={subject}>
+        </> : <div className="at-scroll" key={subject} ref={panel} tabIndex={-1}>
           {note ? <>
             <div className="at-kicker">Idea</div><p className="at-note-text">{note.text}</p>
             <div className="at-row"><button className="at-action" onClick={() => write(note, note.text, note.id)}>Edit idea</button>
               <ToolButton name="Remove idea" icon="trash" onClick={() => { edit(removeNote(board, note.id)); select(null); tell('Removed · Undo to restore') }}/></div>
             {source && <><div className="at-kicker at-related">From the thread · {source.voice}</div><p>{source.text}</p></>}
-          </> : <Details focus={focus} go={zoomTo} reading={reading}/>}
+          </> : report ? <Evidence report={report} focus={focus} go={zoomTo} back={() => navigate(returned(report, nav))} there={there}
+            marker={focus.kind === 'change' && change ? { on: !!mark, toggle: () => edit(mark ? removeNote(board, mark.id) : { ...board, notes: [...board.notes, { ...center(), id: id(), text: markers(report).find(m => m.ref === keyOf(change))?.text ?? called(change), ref: keyOf(change) }] }) } : null}/>
+            : <Details focus={focus} go={zoomTo} reading={reading}/>}
           {connected.length > 0 && <><div className="at-kicker at-related">Your links</div>{connected.map(id => <button className="at-step" key={id} onClick={() => visit(id)}><span>{subjectName(id).slice(0, 70)}</span><Icon name="next"/></button>)}</>}
           <button className="at-inline at-related" onClick={() => modal('brief')}><Icon name="copy" size={15}/>Prepare a brief</button>
         </div>}
@@ -389,7 +429,7 @@ export function Atlas() {
     {pop && <Modal key={pop} name={panels[pop]} close={dismiss}>
       {pop === 'workspaces' && <>
         {collection.workspaces.map(w => <button key={w.id} className="at-step" onClick={() => switchTo(w)}>
-          <span><small>{here(w.nav).ref.project === project ? 'Example project' : 'Local project'}</small>{w.name}</span>{file.id === w.id && <Icon name="check"/>}
+          <span><small>{w.report ? 'Evidence · ' + when(w.report.from) + ' to ' + when(w.report.to) : isExample(w) ? 'Example project' : 'Local project'}</small>{w.name}</span>{file.id === w.id && <Icon name="check"/>}
         </button>)}
         <div className="at-row at-related"><button className="at-action" onClick={exportFile}>Export current</button>
           <button className="at-action at-hot" onClick={() => { compose(''); modal('create') }}>New atlas</button></div>
@@ -411,7 +451,7 @@ export function Atlas() {
           <button className="at-action at-hot" disabled={!draft.trim()}>{pop === 'create' ? 'Create atlas' : editing ? 'Keep edit' : 'Place idea'}<Icon name="next"/></button></div>
       </form>}
       {pop === 'import' && <>
-        <p>Drop a text file, Markdown note, saved atlas or <code>atlas since --json</code> report onto the map. Imported reports are snapshots. Files stay in this browser.</p>
+        <p>Drop a text file, Markdown note, saved atlas or <code>atlas since --json</code> report onto the map. A report opens as an atlas of its own, on what changed and where you left off. Files stay in this browser.</p>
         <input type="file" aria-label="Choose local file" accept=".txt,.md,.json" onChange={e => { const f = e.target.files?.[0]; if (f) void importFile(f, center()) }}/>
         {problem && <p role="alert">{problem}</p>}
       </>}
@@ -428,6 +468,7 @@ export function Atlas() {
         <p><b>Explore.</b> Drag the map to pan. Pinch or scroll to zoom. Open Records and follow the change down to writer w2. Whole system keeps your place.</p>
         <p><b>Create.</b> Type anywhere, double-click a spot, or drop a text file. Drag ideas or move them with the arrow keys. Choose Link and pick two items. Repeat to unlink. Use 0 to fit a personal map.</p>
         <p><b>Discuss.</b> Open a thread for the current subject. Add notes or pasted replies. Try a draft on the map, drag the pieces into place, then keep or discard it. Copy a brief to take into your next session.</p>
+        <p><b>Come back.</b> Import a report from <code>atlas since --json</code>. Follow a marker down to its runs and results. What you saved stays as it was, with newer evidence beside it. Return opens the exact place you left.</p>
         <p><b>Navigate.</b> Esc steps back. Use +, − and 0 for zoom. Undo edits with Ctrl or ⌘ Z. Find your workspaces and export a copy under Atlas.</p>
       </>}
     </Modal>}

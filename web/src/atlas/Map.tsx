@@ -5,7 +5,7 @@ import type { Viewport } from '../../../atlas/src/nav/index.ts'
 import { areas, relief, project, summit } from './relief.ts'
 import type { Area, Point } from './relief.ts'
 import { frame, move, screen, under } from './geometry.ts'
-import { directory, project as example } from './workspace.ts'
+import { directory, isExample } from './workspace.ts'
 import type { Board, Proposal, Workspace } from './workspace.ts'
 import { islands } from './islands.ts'
 import { Gauge } from './Gauge.tsx'
@@ -66,7 +66,7 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
   const [over, highlight] = useState<Area | null>(null)
   const [dragging, setDragging] = useState(false)
   const grip = useRef<Grab | null>(null), pointers = useRef(new Map<number, Point>())
-  const { board, nav, flat } = file, sample = here(nav).ref.project === example
+  const { board, nav, flat } = file, sample = isExample(file)
   const { w, h } = size, f = frame(w, h, flat), { tall } = f
   const v = useCamera(here(nav).viewport, nav.at), k = v.zoom * f.unit
   const slips = draft ? [...board.notes, ...draft.notes] : board.notes
@@ -238,7 +238,7 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
         const pt = offsets.get(n.id)!
         const to = at({ x: pt.x + a.x * 16, y: pt.y + a.y * 16 })
         reposition({ id: n.id, ...to })
-      }}><span className="at-kicker">{draft?.notes.includes(n) ? 'Draft' : n.source ? 'From thread' : 'Idea'}</span><span>{n.text}</span></button>)}
+      }}><span className="at-kicker">{draft?.notes.includes(n) ? 'Draft' : n.ref ? 'Evidence' : n.source ? 'From thread' : 'Idea'}</span><span>{n.text}</span></button>)}
     <button className="at-map-ui at-angle" type="button" onClick={flatten} aria-label={flat ? 'Show relief' : 'Show topographic plan'}>
       <Compass tall={tall}/><span><Icon name={flat ? 'relief' : 'map'} size={15}/>{flat ? 'Relief' : 'Top down'}</span>
     </button>

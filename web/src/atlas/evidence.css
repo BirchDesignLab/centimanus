@@ -1,0 +1,30 @@
+/* Each kind of evidence has its own edge: a thick one for what was saved, a double one for what is
+   newer, a dashed one for what is not known, a filled count for what waits on a person. */
+.at-tag { display: inline-block; font: 11px/1.45 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 3px 9px; border: 1px solid var(--rule); color: var(--sub) }
+.at-tag.is-saved { border-color: var(--land); border-left-width: 5px; color: var(--land) }
+.at-tag.is-newer { border: 3px double var(--gold); padding: 1px 8px; color: var(--gold) }
+.at-tag.is-unknown { border: 0; padding: 0; color: var(--dim) }
+.at-came { font: 34px/1.1 var(--serif); letter-spacing: -.04em; margin: -8px 0 18px; overflow-wrap: anywhere }
+.at-scroll ul { list-style: none; margin: 0; padding: 0 }
+.at-place { border: 1px solid var(--rule); border-left: 5px solid var(--land); padding: 16px 18px; margin: 24px 0 }
+.at-place h3 { margin-top: 12px }
+.at-place .at-tag { border: 0; padding: 0 }
+.atlas .at-place .at-caption { margin: 6px 0 14px }
+.at-newer { border-left: 3px double var(--gold); padding: 2px 0 6px 16px; margin: 20px 0 }
+.atlas .at-newer .at-step { border-top: 0; margin-top: 4px; padding: 10px 0 }
+.at-unknown { border: 1px dashed var(--dim); padding: 12px 14px; margin: 12px 0 }
+.at-unknown li { font: 15px/1.45 var(--serif); color: var(--sub); margin-top: 8px; overflow-wrap: anywhere }
+.at-found { border-top: 1px solid var(--rule); margin-top: 22px }
+.at-found summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 0; cursor: pointer; font: 22px/1.2 var(--serif); letter-spacing: -.03em; list-style: none }
+.at-found summary::-webkit-details-marker { display: none }
+.at-found summary small { font: 12px var(--mono); letter-spacing: 0; min-width: 26px; text-align: center; padding: 3px 7px; border: 1px solid var(--rule) }
+.at-found summary:hover { color: var(--gold) }
+.at-found.is-decisions summary small { background: var(--gold); border-color: var(--gold); color: var(--deep) }
+.at-found.is-unknowns summary small { border-style: dashed; border-color: var(--dim) }
+.at-found li { border-top: 1px solid var(--hairline); padding: 12px 0 }
+.at-found.is-decisions li { border-left: 3px solid var(--gold); padding-left: 14px }
+.at-found.is-unknowns li { border-left: 1px dashed var(--dim); padding-left: 14px }
+.atlas .at-found li p { font-size: 16px; margin: 5px 0 6px }
+.atlas .at-ways { justify-content: flex-start; gap: 4px 16px }
+/* The example says that it is one wherever its dial shows, on a narrow map too. */
+.at-field .at-local.is-dated { display: block; bottom: auto; top: 14px; padding: 4px 10px; border: 1px solid var(--rule); background: var(--deep); color: var(--sub); white-space: nowrap }

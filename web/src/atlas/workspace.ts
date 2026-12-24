@@ -1,7 +1,9 @@
-import { keyOf, parseKey } from '../../../atlas/src/ids.ts'
+import { keyOf } from '../../../atlas/src/ids.ts'
 import type { Ref } from '../../../atlas/src/ids.ts'
 import { here, load, save, start } from '../../../atlas/src/nav/index.ts'
 import type { Nav } from '../../../atlas/src/nav/index.ts'
+import { isThere, markers, named, opened, toReport } from './evidence.ts'
+import type { Report } from './evidence.ts'
 import { areas } from './relief.ts'
 import type { Area, Point } from './relief.ts'
 
@@ -56,10 +58,12 @@ export function label(ref: Ref) {
   }
 }
 
-export type Note = Point & { id: string; text: string; source?: string }
+// `ref` is there for a marker of something in the atlas's report: it opens that, and is no idea of its own.
+export type Note = Point & { id: string; text: string; source?: string; ref?: string }
 export type Entry = { id: string; subject: string; text: string; voice: 'You' | 'Reply' | 'Example' | 'Import' }
 export type Board = { notes: Note[]; links: [string, string][]; paths: Point[][]; entries: Entry[] }
-export type Workspace = { id: string; name: string; nav: Nav; board: Board; flat: boolean }
+/** `report` is there for an evidence atlas: what `atlas since` found, as it was imported. */
+export type Workspace = { id: string; name: string; nav: Nav; board: Board; flat: boolean; report?: Report }
 export type Collection = { active: string; workspaces: Workspace[] }
 
 export function blank(name: string, id: string): Workspace {
@@ -75,6 +79,15 @@ export function initial(): Collection {
     { id: 'test', subject: keyOf(result), voice: 'Example', text: 'Writer w2 finished all 50 writes. Would the same be true if a seventh writer joined?' },
   ]
   return { active: project, workspaces: [example] }
+}
+
+/** The historical example, or a copy of it. A report of this very project is not. */
+export const isExample = (file: Workspace): boolean => !file.report && here(file.nav).ref.project === project
+
+/** An atlas of its own for a report, with a marker for each change at the points given. */
+export function fromReport(report: Report, id: string, points: Point[], newId: (i: number) => string): Workspace {
+  const notes: Note[] = markers(report).map((m, i) => ({ ...points[i] ?? { x: 0, y: 0 }, id: newId(i), ...m }))
+  return { id, name: (report.program ?? report.project).slice(0, 60), nav: opened(report), flat: false, report, board: { notes, links: [], paths: [], entries: [] } }
 }
 
 export function link(board: Board, a: string, b: string): Board {
@@ -123,8 +136,10 @@ export function encode(collection: Collection): string {
 }
 const point = (v: Point) => Number.isFinite(v?.x) && Number.isFinite(v?.y)
 const text = (s: unknown): s is string => typeof s === 'string' && s.length > 0
-function validRef(ref: Ref, id: string) {
+function validRef(ref: Ref, id: string, seen: Set<string> | null) {
   if (ref.project !== id) return false
+  // An evidence atlas goes only to what its report names.
+  if (seen) return seen.has(keyOf(ref))
   if (ref.kind === 'project') return true
   if (id !== project) return false
   if (ref.kind === 'area') return areas.includes(ref.area as Area)
@@ -139,67 +154,28 @@ export function decode(raw: string): Collection | null {
       const b = w.board, loaded = load(w.nav)
       if (!text(w.name) || !text(w.id) || typeof w.flat !== 'boolean' || !loaded.ok) throw Error()
       const nav = loaded.value, owner = here(nav).ref.project
+      const held = w.report === undefined ? null : toReport(w.report)
+      if (held && !held.ok) throw Error()
+      const report = held?.report, seen = report ? named(report) : null
       // An imported copy of the example has its own file id but keeps the historical refs.
-      if (owner !== w.id && owner !== project) throw Error()
+      if (report ? owner !== report.project : owner !== w.id && owner !== project) throw Error()
       for (const place of [...nav.places, ...(nav.left ? [nav.left.place] : [])]) {
-        if (!validRef(place.ref, owner) || place.viewport.zoom < .38 || place.viewport.zoom > 5) throw Error()
+        // The place a report was left at keeps its own view, however close.
+        const exact = report && isThere(report, { places: [place], at: 0, left: null })
+        if (!validRef(place.ref, owner, seen) || !exact && (place.viewport.zoom < .38 || place.viewport.zoom > 5)) throw Error()
       }
-      if (!b.notes.every(n => text(n.id) && !areas.includes(n.id as Area) && point(n) && text(n.text) && (n.source === undefined || text(n.source)))) throw Error()
+      if (!b.notes.every(n => text(n.id) && !areas.includes(n.id as Area) && point(n) && text(n.text) && (n.source === undefined || text(n.source)) && (n.ref === undefined || seen?.has(n.ref)))) throw Error()
       const ids = new Set(b.notes.map(n => n.id))
       if (ids.size !== b.notes.length) throw Error()
-      if (owner === project) for (const key of areas) ids.add(key)
+      if (owner === project && !report) for (const key of areas) ids.add(key)
       if (!b.entries.every(e => text(e.id) && text(e.subject) && text(e.text) && ['You', 'Reply', 'Import', 'Example'].includes(e.voice))) throw Error()
       const sources = new Set(b.entries.map(e => e.id))
       if (sources.size !== b.entries.length || b.notes.some(n => n.source && !sources.has(n.source))) throw Error()
       if (!b.paths.every(p => p.length >= 2 && p.every(point))) throw Error()
       if (!b.links.every(l => Array.isArray(l) && l.length === 2 && l[0] !== l[1] && l.every(id => ids.has(id)))) throw Error()
-      return { ...w, nav }
+      return { ...w, nav, ...(report ? { report } : {}) }
     })
     if (new Set(workspaces.map(w => w.id)).size !== workspaces.length) return null
     return { active: files.active, workspaces }
-  } catch { return null }
-}
-
-// A saved "atlas since --json" report is a snapshot, never an instruction.
-// Keep the provenance and uncertainties with it. Only plain text reaches the page.
-export function readReport(raw: string): string[] | null {
-  try {
-    const data = JSON.parse(raw)
-    if (data?.v !== 1 || !Number.isFinite(data.from) || !Number.isFinite(data.to) || data.to < data.from) return null
-    if (!text(data.extent) || !Array.isArray(data.independent?.clear)) return null
-    const out = [[
-      'Atlas snapshot · ' + (text(data.project) ? data.project : 'Project unknown'),
-      new Date(data.from).toISOString() + ' – ' + new Date(data.to).toISOString(),
-      data.extent,
-    ].join('\n')]
-    if (data.back) {
-      const ref = parseKey(data.back.place.ref)
-      if (!ref) return null
-      out.push('Place left\n' + keyOf(ref))
-      if (!Array.isArray(data.back.subjects)) return null
-      for (const subject of data.back.subjects) {
-        if (!text(subject.text) || !Array.isArray(subject.newer)) return null
-        out.push('Saved evidence\n' + subject.text)
-        for (const newer of subject.newer) {
-          if (!text(newer.text) || !Array.isArray(newer.cannotTell) || !newer.cannotTell.every(text)) return null
-          out.push(['Newer evidence', newer.text, ...newer.cannotTell.map((s: string) => 'Unknown · ' + s)].join('\n'))
-        }
-      }
-    }
-    for (const [key, title] of [['decisions', 'Decision'], ['changes', 'Change'], ['next', 'Next move'], ['unknowns', 'Unknown']] as const) {
-      if (!Array.isArray(data[key])) return null
-      for (const item of data[key]) {
-        if (!text(item?.text)) return null
-        const lines = [title, item.text]
-        if (key === 'next' && text(item.move)) lines.push('Next move · ' + item.move)
-        if (Array.isArray(item.refs) && item.refs.every(text)) lines.push(...item.refs)
-        out.push(lines.join('\n'))
-      }
-    }
-    for (const item of data.independent.clear) {
-      if (!text(item?.text)) return null
-      out.push('Clear when read\n' + item.text + '\nCheck again before starting. This snapshot grants no permission.')
-    }
-    return out
   } catch { return null }
 }

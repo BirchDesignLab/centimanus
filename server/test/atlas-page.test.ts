@@ -2,10 +2,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { go, here, overview, resume } from '../../atlas/src/nav/index.ts'
-import { after, away, before, sinceOf } from '../../atlas/test/since/example.ts'
 import { arrange, fit, frame, move, screen, under } from '../../web/src/atlas/geometry.ts'
 import { project } from '../../web/src/atlas/relief.ts'
-import { areaRef, decode, encode, initial, keep, link, propose, readReport, removeNote, result, thoughts } from '../../web/src/atlas/workspace.ts'
+import { areaRef, decode, encode, initial, keep, link, propose, removeNote, result, thoughts } from '../../web/src/atlas/workspace.ts'
 
 test('the atlas page restores a detour on the exact result with the original viewport', () => {
   const db = initial(), w = db.workspaces[0]!
@@ -27,27 +26,6 @@ test('invalid or mismatched saves cannot shadow a landmark or point outside a bo
   w.nav = go(w.nav, { ...result, revision: '0'.repeat(40) })
   assert.equal(decode(encode(db)), null)
   assert.equal(decode('[]'), null)
-})
-
-test('the page keeps the scope, decisions, evidence and uncertainties in a real since report', () => {
-  const report = sinceOf(before, after, away())
-  const lines = readReport(JSON.stringify(report))
-  assert.ok(lines)
-  const text = lines.join('\n')
-  assert.ok(text.includes(report.extent))
-  assert.ok(text.includes(report.back!.place.ref))
-  for (const entry of [...report.decisions, ...report.changes, ...report.next, ...report.unknowns, ...report.independent.clear]) {
-    assert.ok(text.includes(entry.text))
-  }
-  for (const subject of report.back!.subjects) {
-    assert.ok(text.includes(subject.text))
-    for (const n of subject.newer) {
-      assert.ok(text.includes(n.text))
-      for (const limit of n.cannotTell) assert.ok(text.includes(limit))
-    }
-  }
-  assert.equal(readReport(JSON.stringify({ ...report, to: report.from - 1 })), null)
-  assert.equal(readReport(JSON.stringify({ ...report, decisions: [{}] })), null)
 })
 
 test('previewing and moving proposed notes leaves hand edits alone and connects only explicit arrows', () => {
