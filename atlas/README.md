@@ -237,7 +237,7 @@ node -e "const r = (f) => JSON.parse(fs.readFileSync(f, 'utf8')); console.log(JS
 
 `--nav` is the text `save` gives (Navigation, above).
 
-An observation is refused, with the path to what is wrong, when a field that is used is missing or of another kind, when it is of two projects, when a run or a job is under the name of another commit, run or job, when a time in it has no zone, or when its work calls a step clear against the view's own rules (one that is held, done or waiting). Two are refused when they are of two projects or programs, in the wrong order, of one moment and different, or when the later one holds an older reading of the work. Exit codes: 0 they were compared, 2 refused or wrong usage.
+An observation is refused, with the path to what is wrong, when a field that is used is missing or of another kind, when it is of two projects, when a run or a job is under the name of another commit, run or job, when a time in it has no zone, or when its work calls a step clear against the view's own rules (one that is held, done or waiting, or that something is seen at), or says of what runs for a step what its engine runs do not say. Two are refused when they are of two projects or programs, in the wrong order, of one moment and different, or when the later one holds an older reading of the work. Exit codes: 0 they were compared, 2 refused or wrong usage.
 
 It keeps five things apart. Every entry says in words what it is about, and has the keys, record ids or links it comes from where there are any. A source that was not read has none, and neither has a change of how many steps the program runs at once:
 

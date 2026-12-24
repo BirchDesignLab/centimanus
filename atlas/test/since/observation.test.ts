@@ -102,6 +102,37 @@ test('a view that breaks its own rules for what is clear is refused', () => {
   assert.match(clear('docs', (s) => s.evidence.runs.value.push({ run: 'x', folder: 'y', is: 'live', how: null, cameTo: null })), /an engine run is live there/)
   assert.match(clear('docs', (_, view) => view.problems.push({ source: 'program', text: 'x' })), /the program has a problem/)
   assert.match(clear('docs', (_, view) => (view.room = 0)), /has room for none/)
+  // What runs for it is said twice, by its runs and by its process, and a clear is refused by either.
+  for (const seen of ['live', 'not known']) assert.match(clear('docs', (s) => Object.assign(s.process, { seen, runs: ['new'], text: 'engine run in progress' })), /step docs contradicts itself: a start is clear, and something is at it, or may be: "engine run in progress"/)
+  const named = (name: string, open: boolean, what = 'branch', by = 'receipt') => (s: Loose, view: Loose): void => {
+    s.branch = 'docs'
+    view.steps.find((x: Loose) => x.step === by).ownership.value.named = [{ what, name, request: 'R-9', open, records: [9] }]
+  }
+  assert.match(clear('docs', named('docs', true)), /a start is clear, and its branch is named by an open request on step receipt/)
+  for (const fine of [named('docs', false), named('other', true), named('docs', true, 'worktree'), named('docs', true, 'branch', 'hold'), named('docs', true, 'branch', 'docs')]) assert.equal(clear('docs', fine), 'it was read')
+  const died = (...is: string[]) => (s: Loose): void => {
+    s.process = { seen: 'ended', runs: ['r9'], lookedIn: ['C:/lab', 'C:/lab-2'], text: 'x' }
+    s.evidence.runs.value = is.map((x, i) => ({ run: `r${9 - i}`, folder: 'C:/lab-2', is: x, how: null, cameTo: null }))
+  }
+  assert.match(clear('docs', died('died', 'ended')), /an engine run died in a worktree named for it/)
+  assert.match(clear('docs', died('never began', 'died')), /an engine run died in a worktree named for it/)
+  assert.equal(clear('docs', died('ended', 'died')), 'it was read')
+})
+
+test('what a step says of its process is held to its runs, clear or not', () => {
+  const said = (seen: string, runs: unknown, lookedIn = ['C:/lab']): string => {
+    const o = raw()
+    const s = o.work.steps.find((x: Loose) => x.step === 'receipt')
+    s.process = { seen, runs: [], lookedIn, text: 'x' }
+    s.evidence.runs = Array.isArray(runs) ? { known: true, value: runs.map((is, i) => ({ run: `r${i}`, folder: 'C:/lab', is, how: null, cameTo: null })) } : { known: false, why: 'x' }
+    return why(o)
+  }
+  const fits: [string, unknown][] = [['live', ['ended', 'live', 'not known']], ['not known', ['not known', 'ended']], ['not known', null], ['ended', ['never began', 'died']], ['none', ['never began']], ['none', []]]
+  for (const [seen, runs] of fits) {
+    assert.equal(said(seen, runs), 'it was read', `${seen} ${runs}`)
+    for (const other of ['live', 'ended', 'none', 'not known']) if (other !== seen) assert.match(said(other, runs), new RegExp(`step receipt contradicts itself: what is seen at it is ${other}, and its engine runs come to ${seen}`))
+  }
+  for (const runs of [[], null]) assert.equal(said('none', runs, []), 'it was read', "the developer's own step is looked for nowhere")
 })
 
 test('taking any one field out of an observation never throws', () => {

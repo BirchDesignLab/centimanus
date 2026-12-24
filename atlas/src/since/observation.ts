@@ -15,7 +15,7 @@ import { momentOf } from '../evidence/words.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { Ref } from '../ids.ts'
 import type { Read } from '../nav/index.ts'
-import type { View } from '../work/view.ts'
+import type { Process, View } from '../work/view.ts'
 
 export type Observation = { at: number; work: Known<View>; evidence: Evidence[] }
 
@@ -168,6 +168,15 @@ function once(names: string[], what: string): void {
   if (twice !== undefined) refuse(`${what} ${JSON.stringify(twice)} is there twice`)
 }
 
+// What a step's runs come to together, as the view says it in `process.seen`.
+function seenOf(s: View['steps'][number]): Process['seen'] {
+  const { runs } = s.evidence
+  if (s.process.lookedIn.length === 0) return 'none'
+  if (!runs.known) return 'not known'
+  const is = new Set(runs.value.map((r) => r.is))
+  return is.has('live') ? 'live' : is.has('not known') ? 'not known' : is.has('ended') || is.has('died') ? 'ended' : 'none'
+}
+
 // The view has rules for what is clear, and a file that breaks them was not printed by it.
 function whyNotClear(s: View['steps'][number], v: View): string | null {
   const { pulls, runs } = s.evidence
@@ -177,6 +186,13 @@ function whyNotClear(s: View['steps'][number], v: View): string | null {
   if (holders.length + offers.length + trouble.length > 0) return 'it is held, offered, or what was said of it does not add up'
   if (!pulls.known || pulls.value.some((p) => p.state !== 'CLOSED')) return 'its pull requests are not known, or one is not closed'
   if (!runs.known || runs.value.some((r) => r.is === 'live' || r.is === 'not known')) return 'an engine run is live there, or may be'
+  if (s.process.seen === 'live' || s.process.seen === 'not known') return `something is at it, or may be: ${JSON.stringify(s.process.text)}`
+  // The first folder is the step's own, and the conductor judges its runs. In another, named for the
+  // step, a run that died is past once a later one there has ended. The newest is first.
+  const elsewhere = s.process.lookedIn.slice(1).map((folder) => runs.value.find((r) => r.folder === folder && r.is !== 'never began'))
+  if (elsewhere.some((r) => r?.is === 'died')) return 'an engine run died in a worktree named for it'
+  const other = v.steps.find((x) => x.step !== s.step && x.eligibility.kind !== 'done' && x.ownership.known && x.ownership.value.named.some((n) => n.open && n.what === 'branch' && n.name === s.branch))
+  if (other !== undefined) return `its branch is named by an open request on step ${other.step}`
   return v.problems.length > 0 ? 'the program has a problem' : v.room < 1 ? 'the program has room for none' : null
 }
 
@@ -193,6 +209,7 @@ function checkView(v: View, at: number): void {
     if (s.change.project !== v.project || s.change.change !== `${v.program}/${s.step}`) refuse(`work: step ${s.step} is under the name of another change, ${mine}`)
     const why = s.dispatch.answer === 'clear' ? whyNotClear(s, v) : null
     if (why !== null) refuse(`work: step ${s.step} contradicts itself: a start is clear, and ${why}`)
+    if (s.process.seen !== seenOf(s)) refuse(`work: step ${s.step} contradicts itself: what is seen at it is ${s.process.seen}, and its engine runs come to ${seenOf(s)}`)
   }
 }
 
