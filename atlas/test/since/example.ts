@@ -88,7 +88,8 @@ export const readingOf = (revision: string, runs: RunFacts[], at = LATER, over: 
 
 export const HELD: Said[] = [['writers', 'lead', 'offer w-1; to: lane two'], ['writers', 'lane two', `accept w-1; revision: ${HEAD}`]]
 export const TAKEN: Said[] = [['receipt', 'lead', 'offer r-1; to: another session'], ['receipt', 'another session', 'accept r-1; worktree: ../lab-receipt']]
-export const onNext = runAt(NEXT, '701', 1, '2026-12-10T14:00:00Z', [['slow', null], ['quick', 'success']], { status: 'in_progress', conclusion: null })
+const going = runAt(NEXT, '701', 1, '2026-12-10T14:00:00Z', [['slow', null], ['quick', 'success']], { status: 'in_progress', conclusion: null })
+export const onNext: RunFacts = { ...going, jobs: going.jobs.known ? known({ ...going.jobs.value, complete: false, why: 'the run goes on, and GitHub makes a job that needs others only when those end' }) : going.jobs }
 /** The first attempt, while there was no other. */
 export const alone: RunFacts = { ...first, newestAttempt: known(1) }
 

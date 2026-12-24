@@ -731,8 +731,8 @@
        "jobs": {
         "known": true,
         "value": {
-         "complete": true,
-         "why": null,
+         "complete": false,
+         "why": "the run goes on, and GitHub makes a job that needs others only when those end",
          "total": 2,
          "jobs": [
           {
