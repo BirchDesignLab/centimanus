@@ -35,8 +35,9 @@ export type Reason = { source: Source; text: string; records?: number[] }
 export type Revision = { id: string; pull: number; state: PullRequest['state']; url: string }
 // `branch` is the step's own, or one a statement names. `head` is null when it was read without one.
 export type PullEvidence = { branch: string; number: number; url: string; state: PullRequest['state']; base: string; head: string | null; mergedAt: string | null }
-// `cameTo` is what the run's own reader reported. It is not a check that somebody ran.
-export type RunEvidence = { run: string; folder: string; is: 'live' | 'ended' | 'died' | 'never began' | 'not known'; how: string | null; cameTo: string | null; why?: string }
+// `cameTo` is what the run's own reader reported. It is not a check that somebody ran. `review` is there
+// for a finished review of the engine's that did not approve: what it says is next, and why.
+export type RunEvidence = { run: string; folder: string; is: 'live' | 'ended' | 'died' | 'never began' | 'not known'; how: string | null; cameTo: string | null; why?: string; review?: { next: 'adjudicate' | 'fresh-review'; why: string | null } }
 export type Process = { seen: 'live' | 'ended' | 'none' | 'not known'; runs: string[]; lookedIn: string[]; text: string }
 
 // How a statement stands beside the head known now. Said of another revision, it accepts nothing about
@@ -126,7 +127,11 @@ function runOf(r: Run, folder: string): RunEvidence {
   const cameTo = r.what.known ? r.what.value : null
   const unknown = (why: string): RunEvidence => ({ run: r.runId, folder, is: 'not known', how, cameTo, why })
   if (!r.ended.known) return unknown(r.ended.why)
-  if (r.ended.value) return r.how.known ? { run: r.runId, folder, is: how === 'precondition' ? 'never began' : 'ended', how, cameTo } : unknown(r.how.why)
+  if (r.ended.value) {
+    if (!r.how.known) return unknown(r.how.why)
+    const next = r.next.known && how === 'returned' && (r.next.value === 'adjudicate' || r.next.value === 'fresh-review') ? r.next.value : null
+    return { run: r.runId, folder, is: how === 'precondition' ? 'never began' : 'ended', how, cameTo, ...(next === null ? {} : { review: { next, why: r.review?.why ?? null } }) }
+  }
   if (!r.ownerAlive.known) return unknown(r.ownerAlive.why)
   return { run: r.runId, folder, is: r.ownerAlive.value ? 'live' : 'died', how, cameTo }
 }

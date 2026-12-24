@@ -83,8 +83,8 @@ const BY_STATE = new Map<string, Check>([
   ['waits', fields({ blockers: list(blocker) })],
   ['ready', fields({ owner: one('conductor', 'developer') })],
   ['running', fields({ runId: text })],
-  ['stopped', fields({ runId: text, how: text, asks: list(text), died: flag, stopPoint: orNull(text) })],
-  ['in review', fields({ pr })],
+  ['stopped', fields({ runId: text, how: text, asks: list(text), died: flag, stopPoint: orNull(text), next: optional(orNull(text)), review: optional(fields({ why: text })) })],
+  ['in review', fields({ pr, note: optional(text) })],
   ['not known', fields({ because: list(text) })],
 ])
 const state: Check = (v, at) => {
@@ -106,7 +106,7 @@ const step = fields({
   ownership: knownOr(ownership),
   evidence: fields({
     pulls: knownOr(list(fields({ branch: text, number: whole, url: text, state: text, base: text, head: orNull(commit), mergedAt: orNull(text) }))),
-    runs: knownOr(list(fields({ run: text, folder: text, is: one('live', 'ended', 'died', 'never began', 'not known'), how: orNull(text), cameTo: orNull(text), why: optional(text) }))),
+    runs: knownOr(list(fields({ run: text, folder: text, is: one('live', 'ended', 'died', 'never began', 'not known'), how: orNull(text), cameTo: orNull(text), why: optional(text), review: optional(fields({ next: one('adjudicate', 'fresh-review'), why: orNull(text) })) }))),
   }),
   process: fields({ seen: one('live', 'ended', 'none', 'not known'), runs: list(text), lookedIn: list(text), text }),
   freshness: fields({ statements: list(fields({ who: text, request: text, says: one('offer', 'accept'), records: ids, about: one('this head', 'another revision', 'no revision said', 'head not known') })) }),

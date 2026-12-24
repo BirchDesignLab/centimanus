@@ -428,3 +428,14 @@ test('a run live, or not known to have ended, in a worktree a released request n
   assert.equal(b(known([ended('complete')])), 'clear')
   assert.equal(b(known([run('en_7')]), { prs: [merged(4, 'site-a')] }), 'clear', 'a step that is done takes none')
 })
+
+test('a run carries that it is a review which did not approve, by what it says to do next, and no other run does', () => {
+  const over: Partial<Run> = { ended: known(true), how: known('returned'), what: known('stopped'), ownerAlive: known(false) }
+  const reviewIn = (r: Partial<Run>): unknown => {
+    const { runs } = step(look({ runs: { A: known([run('r1', { ...over, ...r })]) } })).evidence
+    return runs.known && 'review' in (runs.value[0] ?? {}) ? runs.value[0]?.review : 'none'
+  }
+  assert.deepEqual(reviewIn({ next: known('adjudicate'), isReview: true, review: { why: 'one critical', args: 'new', head: REV } }), { next: 'adjudicate', why: 'one critical' })
+  assert.deepEqual(reviewIn({ next: known('fresh-review'), isReview: true }), { next: 'fresh-review', why: null })
+  for (const r of [{ next: known('nothing'), isReview: true as const }, { next: known('answer') }, { next: notKnown('x') }, { next: known('adjudicate'), how: known('threw') }]) assert.equal(reviewIn(r), 'none')
+})

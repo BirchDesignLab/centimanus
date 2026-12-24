@@ -27,7 +27,20 @@ export type Next = Entry & { move: Move; who: string[]; read: number }
 
 // ---------- decisions ----------
 
+const REVIEWS = ['review to rule on', 'fresh review'] as const
+
 type Asked = { id: string; step: StepView | null; entry: Entry }
+
+// The review of the engine's that a step stands at and that did not approve it. The conductor says it of a
+// stopped step. Beside an open pull request it has only words, so there it is the newest run of the step's
+// own folder, if that is such a review: a run after it may have answered it.
+function reviewLeft(s: StepView): { run: string; next: string; why: string | null } | null {
+  const state = s.eligibility
+  if (state.kind === 'stopped') return state.review !== undefined && (state.next === 'adjudicate' || state.next === 'fresh-review') ? { run: state.runId, next: state.next, why: state.review.why } : null
+  if (state.kind !== 'in review' || !s.evidence.runs.known) return null
+  const newest = s.evidence.runs.value.find((r) => r.folder === s.process.lookedIn[0] && r.is !== 'never began')
+  return newest?.review === undefined ? null : { run: newest.run, ...newest.review }
+}
 
 function decisionsIn(view: View): Asked[] {
   const out: Asked[] = []
@@ -37,7 +50,12 @@ function decisionsIn(view: View): Asked[] {
     const change = nameOf(s)
     const say = (kind: string, id: string[], text: string, urls: string[] = []): unknown => out.push({ id: JSON.stringify([kind, change, ...id]), step: s, entry: entry(kind, change, `${idText(change)}: ${text}`, { refs: [keyOf(s.change)], urls }) })
     if (state.kind === 'ready' && state.owner === 'developer') say('to do', [], `it is the developer's own to do: ${told(state.reason)}`)
-    if (state.kind === 'stopped' && state.asks.length > 0) say('question', [state.runId, ...state.asks], `engine run ${idText(state.runId)} stopped and asks: ${state.asks.map(told).join(' and ')}`)
+    const left = reviewLeft(s)
+    if (left !== null) {
+      const said = `engine run ${idText(left.run)} is a review that did not approve it${left.why ? `: ${told(left.why)}` : ', with no reason given'}`
+      if (left.next === 'adjudicate') say(REVIEWS[0], [left.run], `${said}. What becomes of its findings is to be decided`)
+      else say(REVIEWS[1], [left.run], `${said}. It asks for a fresh review`)
+    } else if (state.kind === 'stopped' && state.asks.length > 0) say('question', [state.runId, ...state.asks], `engine run ${idText(state.runId)} stopped and asks: ${state.asks.map(told).join(' and ')}`)
     else if (state.kind === 'stopped' && state.stopPoint !== null) say('question', [state.runId, state.stopPoint], `engine run ${idText(state.runId)} stopped at ${told(state.stopPoint)}, with no question of its own`)
     if (state.kind !== 'waits') continue
     for (const b of state.blockers) {
@@ -61,8 +79,12 @@ export function decisionsOf(b: View | null, a: View, index: Index): { decisions:
   const read = workRead(a)
   const out: { decisions: Decision[]; against: Entry[] } = { decisions: [], against: [] }
   for (const { id, step, entry: e } of decisionsIn(a)) {
-    const pulls = e.kind === 'pull request to open' && step !== null ? unseen(step, index) : []
-    if (step !== null && pulls.length > 0) out.against.push(against(step, pulls, index, read, 'has its pull request still to be opened', 'whether one is still to be opened'))
+    const later = step === null ? [] : unseen(step, index)
+    const toOpen = e.kind === 'pull request to open' ? later : []
+    // One merged or closed since may have ended it. One opened does not.
+    const review = REVIEWS.some((k) => k === e.kind) ? later.filter((p) => p.state !== 'open') : []
+    if (step !== null && toOpen.length > 0) out.against.push(against(step, toOpen, index, read, 'has its pull request still to be opened', 'whether one is still to be opened'))
+    else if (step !== null && review.length > 0) out.against.push(against(step, review, index, read, 'has a review of it to be answered', 'whether that still waits'))
     else out.decisions.push({ ...e, before: before.has(id) ? 'yes' : b === null || e.refs.some((r) => dim.has(r)) ? 'not known' : 'no', read })
   }
   return out
@@ -76,7 +98,7 @@ const against = (s: StepView, pulls: Pull[], index: Index, read: number, has: st
 
 // ---------- the next move ----------
 
-const REVIEW = 'Nothing read says who reviews it, or whether anybody approved it'
+const REVIEW = "GitHub's reviews are not read, so nothing says who reviews it, or whether anybody approved it there"
 
 function nextOf(s: StepView, view: View, index: Index): Next | null {
   const state = s.eligibility
@@ -104,7 +126,9 @@ function nextOf(s: StepView, view: View, index: Index): Next | null {
   if (pulls.length > 0) return is('cannot be told', who, `${holds}, and ${pullsText(pulls, index)}, which is not as the work has it. So whose move is next cannot be told`, records, pulls.map((p) => p.url))
   if (state.kind === 'not known') return is('cannot be told', who, `${holds}, and ${stands}`, records)
   const urls = s.evidence.pulls.known ? s.evidence.pulls.value.filter((p) => p.state === 'OPEN').map((p) => p.url) : []
-  if (urls.length > 0) return is('cannot be told', who, `${holds}, and a pull request is open. ${REVIEW}, so whose move is next cannot be told`, records, urls)
+  // The conductor's words beside the merge, which begin as the end of its sentence.
+  const own = state.kind === 'in review' && state.note !== undefined ? ` The conductor says of the engine's own review: ${told(state.note.replace(/^[;, ]+/, ''))}.` : ''
+  if (urls.length > 0) return is('cannot be told', who, `${holds}, and a pull request is open.${own} ${REVIEW}. So whose move is next cannot be told`, records, urls)
 
   const offeredTo = o.offers.length === 0 ? '' : `it is offered to ${people(o.offers.map((f) => f.to))}`
   if (o.holders.length > 0) {
