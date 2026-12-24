@@ -63,6 +63,7 @@ export function sight(points: Point[], view: Viewport, f: Frame, covers: Box[]):
 // that stands there when no panel says it.
 export function glance(points: Point[], rest: Point[], f: Frame, head = 0): Viewport {
   const v = fit([...points, ...rest], f), foot = 76
+  if (!points.length || f.unit <= 0) return v
   return sight(points, { ...v, zoom: Math.max(1, v.zoom) }, f, [{ x: 0, y: f.h - foot, w: f.w, h: foot }, { x: 0, y: 0, w: f.w, h: head }])
 }
 

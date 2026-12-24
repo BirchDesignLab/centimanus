@@ -69,7 +69,7 @@ function reportIn(raw: Fields): Report {
     const o = object(v, at)
     const out: Item = {
       kind: words(o.kind, at + '.kind'), change: orNull(o.change, x => change(x, at + '.change')), text: words(o.text, at + '.text'),
-      refs: list(o.refs, at + '.refs', ref), records: list(o.records, at + '.records', whole), urls: list(o.urls, at + '.urls', url).filter(Boolean),
+      refs: list(o.refs, at + '.refs', ref), records: o.records === undefined ? [] : list(o.records, at + '.records', whole), urls: list(o.urls, at + '.urls', url).filter(Boolean),
     }
     if (o.between !== undefined && o.between !== null) {
       const b = object(o.between, at + '.between')
@@ -133,6 +133,12 @@ function reportIn(raw: Fields): Report {
     // This is the head of the place's change. What was picked there may be of another one.
     const same = subjects.filter(s => { const r = parseKey(s.ref)!; return 'change' in at && 'change' in r && r.change === at.change })
     if (head) for (const n of same.flatMap(s => s.newer)) if (n.head !== 'not known' && (n.head === 'yes') !== (n.revision === head.now)) refuse('A newer run and back.head disagree about the head')
+    const heads = new Map<string, string>()
+    for (const n of subjects.flatMap(s => s.newer)) if (n.head === 'yes') {
+      const of = keyOf(changeOf(parseKey(n.run)!)!)
+      if ((heads.get(of) ?? n.revision) !== n.revision) refuse('back says that two commits are the head of one change')
+      heads.set(of, n.revision)
+    }
     return { link, place, head, subjects }
   })
 
@@ -149,7 +155,7 @@ function reportIn(raw: Fields): Report {
   }
   if (sections.reduce((n, s) => n + s.of(report).length, 0) > 2000) refuse('It has more than 2,000 entries')
   if (sections.reduce((n, s) => n + s.of(report).reduce((m, i) => m + i.refs.length, 0), 0) > 10_000) refuse('Its entries name more than 10,000 things')
-  if ([...named(report)].filter(k => parseKey(k)!.kind === 'change').length > 500) refuse('It names more than 500 changes')
+  if ([...named(report)].filter(k => { const r = parseKey(k)!; return r.kind === 'change' && !r.revision }).length > 500) refuse('It names more than 500 changes')
   return report
 }
 
@@ -283,10 +289,10 @@ export function markers(report: Report): { ref: string; text: string }[] {
 
 // ---------- the way back ----------
 
-/** The place the report says was left, with its selection, view and time as they were. */
+/** The place the report says was left, with its selection, view and time as they were. The whole map with nothing picked is none. */
 export function placeLeft(report: Report): Place | null {
   const got = report.back && readLink(report.back.link)
-  return got?.ok && got.value.ref.kind !== 'project' ? got.value : null
+  return got?.ok && (got.value.ref.kind !== 'project' || got.value.selection) ? got.value : null
 }
 export type Left = { ref: Ref; subject: Subject | null }
 /** Where one left off, and what was picked there when that is another thing. */

@@ -84,6 +84,12 @@ test('what was left and what was picked there are told apart, and neither is los
   assert.deepEqual([leftAt(report)!.ref, leftAt(report)!.subject!.name, leftAt(report)!.picked], [slow, 'slow', null], 'picking the place itself is no second thing')
   assert.deepEqual(leftAt(since(before, after, place(writers, docs)))!.picked, { ref: docs, subject: null })
   assert.equal(leftAt(since(before, after, look(start({ kind: 'project', project: 'lab' }), { viewport: { x: 5, y: 5, zoom: 2 } }))), null, 'the whole map is no place to return to')
+  // Something picked on the whole map is one, with the map as it was.
+  const over = since(before, after, look(start({ kind: 'project', project: 'lab' }), { selection: slow, viewport: { x: 5, y: 5, zoom: 2 } }))
+  assert.deepEqual([leftAt(over)!.ref.kind, leftAt(over)!.picked!.ref, leftAt(over)!.picked!.subject!.name], ['project', slow, 'slow'])
+  const away2 = go(opened(over), second.ref), home = returned(over, away2)
+  assert.ok(!isThere(over, away2) && isThere(over, home))
+  assert.deepEqual(here(home).viewport, { x: 5, y: 5, zoom: 2 })
 })
 
 test('the latest reading is the latest by its time, not by which observation holds it', () => {
@@ -104,6 +110,8 @@ test('a run of many jobs is read whole, and a report has a bound on what it name
   assert.ok(r.changes.some(c => c.text.length > 24000))
   assert.match(why(r => { r.changes[0].text = 'x'.repeat(200_001) }), /changes\[0\]\.text is too long/)
   assert.match(why(r => { r.changes[0].refs = Array.from({ length: 501 }, (_, i) => 'p/lab/c/' + i) }), /more than 500 changes/)
+  // A change and the commits it was at have one marker.
+  assert.equal(why(r => { r.back = null; r.changes[0].refs = Array.from({ length: 480 }, (_, i) => ['p/lab/c/' + i + '@' + HEAD, 'p/lab/c/' + i + '@' + NEXT]).flat() }), 'it was read')
   assert.match(why(r => { r.changes[0].refs = Array.from({ length: 10_001 }, () => 'p/lab/c/a') }), /more than 10,000 things/)
   assert.match(why(r => { r.changes[0].change = '..' }), /changes\[0\]\.change names nothing/)
 })
@@ -113,6 +121,10 @@ test('when a decision was read, what it rests on and how much room there was are
   assert.deepEqual(report.next.map(d => d.read), source.next.map(d => d.read))
   assert.ok(report.decisions.every(d => typeof d.read === 'number'))
   assert.equal(since(before, { ...after, work: known(work({ at: LATER, atOnce: 1 })) }).independent.room, 1)
+  // One entry that says nothing of records does not cost a person every atlas they keep.
+  const r = raw()
+  delete r.decisions[0].records
+  assert.deepEqual(read(r).decisions[0]!.records, [])
 })
 
 test('an outcome in words that are not the source\'s own is shown as a quotation', () => {
@@ -203,6 +215,7 @@ test('a report that contradicts itself about a commit, a run or a place is refus
   assert.match(why(r => { r.back.head.moved = !r.back.head.moved }), /whether it moved/)
   assert.match(why(r => { n(r).head = n(r).head === 'yes' ? 'no' : 'yes' }), /disagree about the head/)
   assert.match(why(r => { n(r).read = r.to + 1 }), /after the report/)
+  assert.match(why(r => { r.back.head = null; for (const x of r.back.subjects[0].newer) x.head = 'yes' }), /two commits are the head of one change/)
   assert.match(why(r => { n(r).job.ref = n(r).run }), /no result of that run/)
   assert.match(why(r => { n(r).attempt = 9 }), /says attempt 9, and its run is attempt 2/)
   assert.match(why(r => { r.back.subjects.push(structuredClone(r.back.subjects[0])) }), /says what was left twice/)

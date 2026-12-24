@@ -393,7 +393,7 @@ export function Atlas() {
           title={!open && !preview && current.viewport.zoom <= 1.1 && !board.notes.length && !board.paths.length} leave={() => { if (thread) discuss(false); else select(null) }}/>
         <div className="at-corner">
           {inDetail && <button className="at-action" onClick={home}><Icon name="map"/>{report ? 'What changed' : 'Whole system'}</button>}
-          {report && left && !there && <button className="at-action at-hot" onClick={() => navigate(returned(report, nav))}><Icon name="undo"/>Return to {called(left.ref)}</button>}
+          {report && left && !there && <button className="at-action at-hot" onClick={() => navigate(returned(report, nav))}><Icon name="undo"/>Return to {left.ref.kind === 'project' ? 'where you were' : called(left.ref)}</button>}
           {report && !open && <button className="at-action" onClick={() => summarize(true)}><Icon name="file" size={15}/>What changed</button>}
           {!report && nav.left && <button className="at-action at-hot" onClick={() => navigate(resume(nav))}><Icon name="undo"/>Return to {label(nav.left.place.ref)}</button>}
           {!inDetail && !nav.left && sample && !open && <button className="at-action" onClick={() => zoomTo(result)}><Icon name="pin" size={15}/>Records · w2<Icon name="go" size={15}/></button>}

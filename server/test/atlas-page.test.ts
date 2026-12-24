@@ -93,3 +93,8 @@ test('at a glance the first markers of a report are in sight and none lies on an
     for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) assert.ok(Math.abs(a.x - b.x) >= size.w - 1 || Math.abs(a.y - b.y) >= size.h - 1, 'they cover each other at ' + w)
   }
 })
+
+test('at a glance a map with drawings and no marker is framed whole', () => {
+  const f = frame(816, 738, false), drawn = [{ x: -1800, y: -900 }, { x: 1700, y: 1100 }]
+  assert.deepEqual(glance([], drawn, f), fit(drawn, f))
+})

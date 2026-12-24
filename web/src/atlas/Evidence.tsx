@@ -66,6 +66,13 @@ function Beside({ n, go, report, left }: { n: Newer; go: Go; report: Report; lef
   </li>
 }
 
+function Picked({ left, go, report }: { left: Left; go: Go; report: Report }) {
+  return <>
+    <div className="at-kicker at-related">You had picked</div>
+    <button className="at-step" onClick={() => go(left.ref)}><span><small>{summed(left)}</small>{nameOf(report, left.ref)}</span><Icon name="next" size={21}/></button>
+  </>
+}
+
 function Saved({ subject, report, focus, go }: { subject: Subject | null; report: Report; focus: Ref; go: Go }) {
   const read = subject && readings(subject), run = runOf(focus), commit = commitOf(focus), left = leftAt(report)
   const head = left && keyOf(left.ref) === keyOf(focus) ? report.back!.head : null
@@ -80,10 +87,7 @@ function Saved({ subject, report, focus, go }: { subject: Subject | null; report
       read ? ['Later observation', read.later] : null,
       head ? ['Head of its change', <>{commit ? head.moved ? 'moved on to ' : 'still ' : ''}<Commit id={head.now}/> · {when(head.read)}</>] : null,
     ]}/>
-    {left?.picked && keyOf(left.ref) === keyOf(focus) && <>
-      <div className="at-kicker at-related">You had picked</div>
-      <button className="at-step" onClick={() => go(left.picked!.ref)}><span><small>{summed(left.picked)}</small>{nameOf(report, left.picked.ref)}</span><Icon name="next" size={21}/></button>
-    </>}
+    {left?.picked && keyOf(left.ref) === keyOf(focus) && <Picked left={left.picked} go={go} report={report}/>}
     {subject?.then && !subject.now && <p className="at-caption">The later observation does not have it, and does not say that it is gone.</p>}
     {subject && <>
       <div className="at-kicker at-related">Newer evidence</div>
@@ -121,10 +125,10 @@ function Later({ newer: n, report, focus, back }: { newer: Newer; report: Report
 
 const summed = ({ subject }: Left) => {
   const latest = subject && readings(subject).latest
-  return [latest && came(latest), subject && subject.newer.length + ' newer beside it'].filter(Boolean).join(' · ')
+  return [latest && came(latest), subject && subject.newer.length + (subject.newer.length === 1 ? ' newer run' : ' newer runs') + ' beside it'].filter(Boolean).join(' · ')
 }
 
-function Away({ report, there, back }: Pick<Props, 'report' | 'there' | 'back'>) {
+function Away({ report, there, back, go }: Pick<Props, 'report' | 'there' | 'back' | 'go'>) {
   const left = leftAt(report)
   return <>
     <Tag is="read">Imported snapshot</Tag>
@@ -133,9 +137,9 @@ function Away({ report, there, back }: Pick<Props, 'report' | 'there' | 'back'>)
     <p>{report.extent}</p>
     {left && <div className="at-place">
       <Tag is="saved">Where you left off</Tag>
-      <h3>{nameOf(report, left.ref)}</h3>
+      <h3>{left.ref.kind === 'project' ? 'The whole map' : nameOf(report, left.ref)}</h3>
       <p className="at-caption">{summed(left)}</p>
-      {left.picked && <p className="at-caption">With {nameOf(report, left.picked.ref)} picked{left.picked.subject ? ': ' + summed(left.picked) : ''}</p>}
+      {left.picked && <Picked left={left.picked} go={go} report={report}/>}
       {!there && <button className="at-action at-hot" onClick={back}><Icon name="undo"/>Return to it</button>}
     </div>}
   </>
@@ -143,9 +147,12 @@ function Away({ report, there, back }: Pick<Props, 'report' | 'there' | 'back'>)
 
 export function Evidence({ report, focus, go, back, there, marker }: Props) {
   const role = roleOf(report, keyOf(focus)), inside = parts(report, focus), commit = commitOf(focus)
-  const word = { saved: 'Saved', newer: 'Newer', read: 'Read' }
+  const word = (r: Ref) => {
+    const role = roleOf(report, keyOf(r))
+    return role.is === 'newer' ? beside(role.newer, r).tag.split(' · ')[0] : role.is === 'saved' ? 'Saved' : 'Read'
+  }
   return <>
-    {focus.kind === 'project' ? <Away report={report} there={there} back={back}/>
+    {focus.kind === 'project' ? <Away report={report} there={there} back={back} go={go}/>
       : role.is === 'saved' ? <Saved subject={role.subject} report={report} focus={focus} go={go}/>
         : role.is === 'newer' ? <Later newer={role.newer} report={report} focus={focus} back={back}/>
           : <>
@@ -155,7 +162,7 @@ export function Evidence({ report, focus, go, back, there, marker }: Props) {
           </>}
     {inside.length > 0 && <div className="at-kicker at-related">{focus.kind === 'run' ? 'Results named' : 'Runs named'}</div>}
     {inside.map(r => <button key={keyOf(r)} className="at-step" onClick={() => go(r)}>
-      <span><small>{word[roleOf(report, keyOf(r)).is]} · {short(commitOf(r)!)}</small>{nameOf(report, r)}</span><Icon name="next" size={21}/>
+      <span><small>{word(r)} · {short(commitOf(r)!)}</small>{nameOf(report, r)}</span><Icon name="next" size={21}/>
     </button>)}
     {about(report, focus).map(s => <Section key={s.id} id={s.id} title={s.title} items={s.items} report={report} focus={focus} go={go}/>)}
     {marker && <button className="at-inline at-related" onClick={marker.toggle}><Icon name={marker.on ? 'trash' : 'pin'} size={15}/>{marker.on ? 'Take its marker off the map' : 'Put a marker on the map'}</button>}
