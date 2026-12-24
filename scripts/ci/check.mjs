@@ -10,12 +10,16 @@
 //   checks: typecheck  test  test-short-temp  build  rules  mutants
 //   rules:   --base <rev> | --all     (see rules.mjs)
 //   mutants: --base <rev> | --always  runs only when server/src/reduce.ts changed since <rev>
+//   test, test-short-temp: --shard <i>  runs that shard of the suite, as CI does (see shards.mjs);
+//                                     without it, all of it
 //
 // Every check: output goes to the terminal and to ci-results/<check>.log; a watchdog ends the
 // whole process tree when the check outlasts its time, so nothing hangs; TypeScript errors become
 // annotations; the test checks write a junit file that report.mjs turns into the summary, and pass
-// only when that file holds test cases from every test folder. Nothing runs through a shell:
-// cmd.exe rewrites arguments (it eats the caret in HEAD^1). The summary goes to
+// only when that file holds test cases from every test folder. A shard may rightly miss a folder: it
+// leaves ci-results/ran-<check>-shard-<i>.json, the files that ran, when it passed and only then, and
+// shards.mjs holds the lists of all the shards to every folder and every file. Nothing runs through
+// a shell: cmd.exe rewrites arguments (it eats the caret in HEAD^1). The summary goes to
 // $GITHUB_STEP_SUMMARY, or to the terminal when there is none.
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -24,11 +28,12 @@ import path from 'node:path'
 import { readJunit, summarize as summarizeTests, annotateFailures } from './report.mjs'
 import { defaultBase } from './rules.mjs'
 import { annotate, cell, fence, npmArgv, repoPath, root, seconds, writeSummary } from './lib.mjs'
+import { SHARDS, SPLIT, TEST_DIRS, againCommand, listOf } from './shards.mjs'
+
+export { TEST_DIRS }
 
 const OUT = path.join(root, 'ci-results')
 const REDUCER = 'server/src/reduce.ts'
-// The test folders a passing run must have reported cases from (the globs of `npm test`).
-export const TEST_DIRS = ['server/test', 'engine/test', 'scripts/ci', 'records/test', 'conductor/test', 'wire/test', 'compare/test', 'check/test', 'atlas/test']
 // How long the output pipes may stay open after the process ended or was killed, before they are cut.
 const PIPE_GRACE_MS = 15_000
 
@@ -36,7 +41,7 @@ const PIPE_GRACE_MS = 15_000
 // Node's own junit reporter writes the file; spec goes to stdout for the log.
 const reporters = (name) => ({ NODE_OPTIONS: [process.env.NODE_OPTIONS, '--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=junit', `--test-reporter-destination=ci-results/junit-${name}.xml`].filter(Boolean).join(' ') })
 
-// CENTIMANUS_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run about 7 min on the runner since compare builds and checks real cells, build 4 s,
+// CENTIMANUS_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run about 12 min on the runner in one go and about half of that a shard, build 4 s,
 // mutants about 15 s on a 16-core laptop with 4 workers, 8.5 s a mutant on the runner before they ran in parallel and on only the files that reach the reducer) and under the job's own timeout-minutes, which also covers checkout and npm ci.
 // argv is [file, ...args]: node itself, or node running npm's own script (see npmArgv).
 export const CHECKS = {
@@ -48,6 +53,29 @@ export const CHECKS = {
   mutants: { title: 'Mutants', minutes: 8, argv: () => npmArgv(['run', 'mutants']), onlyIfChanged: REDUCER },
 }
 const ORDER = ['typecheck', 'test', 'test-short-temp', 'build', 'rules', 'mutants']
+
+/**
+ * One shard of a test check: the same command, under names of its own. The split goes in
+ * NODE_OPTIONS as the reporters do, so `npm test` and its globs stay the one place that says what
+ * the suite is. A third reporter names the files that ran (and makes node print one harmless
+ * MaxListenersExceededWarning).
+ */
+export function shardOf(name, shard) {
+  const check = CHECKS[name]
+  const key = `${name}-shard-${shard}`
+  const ran = `ran-${key}.ndjson`
+  const env = reporters(key)
+  env.NODE_OPTIONS += ` --test-reporter=./scripts/ci/ran-reporter.mjs --test-reporter-destination=ci-results/${ran} --test-shard=${shard}/${SHARDS}`
+  return { ...check, title: `${check.title}, shard ${shard} of ${SHARDS}`, key, env, junit: `junit-${key}.xml`, ran, list: `ran-${key}.json`, shard, again: againCommand(name, shard) }
+}
+
+/** The shard a test check's options name: { shard }, {} for the whole suite, or { error }. */
+export function shardAsked(name, rest) {
+  if (!Object.hasOwn(SPLIT, name) || !rest.length) return {}
+  const shard = Number(rest[1])
+  if (rest.length !== 2 || rest[0] !== '--shard' || !/^\d+$/.test(rest[1]) || shard < 1 || shard > SHARDS) return { error: `${name} takes --shard <1 to ${SHARDS}>, or nothing for the whole suite; it was given: ${rest.join(' ')}` }
+  return { shard }
+}
 
 // Ends a process and everything it started. Bounded: taskkill gets 10 s, and a failed kill falls
 // back to killing the one process. Does nothing for a process that has already ended.
@@ -177,7 +205,8 @@ export function shouldRun(check, rest) {
 }
 
 async function runCheck(name, rest) {
-  const check = CHECKS[name]
+  const { shard } = shardAsked(name, rest)
+  const check = shard ? shardOf(name, shard) : CHECKS[name]
   const decision = shouldRun(check, rest)
   if (decision.error) {
     console.error(`${check.title}: ${decision.error}`)
@@ -192,9 +221,11 @@ async function runCheck(name, rest) {
   }
 
   fs.mkdirSync(OUT, { recursive: true })
-  const logFile = path.join(OUT, `${name}.log`)
+  const logFile = path.join(OUT, `${check.key ?? name}.log`)
   const junitFile = check.junit ? path.join(OUT, check.junit) : ''
-  for (const f of [logFile, junitFile]) if (f) fs.rmSync(f, { force: true })
+  const ranFile = check.ran ? path.join(OUT, check.ran) : ''
+  const listFile = check.list ? path.join(OUT, check.list) : ''
+  for (const f of [logFile, junitFile, ranFile, listFile]) if (f) fs.rmSync(f, { force: true })
   const log = fs.createWriteStream(logFile)
 
   const argv = check.argv(rest)
@@ -211,13 +242,26 @@ async function runCheck(name, rest) {
   })
   await new Promise((resolve) => log.end(resolve))
   const ms = Date.now() - started
-  // A test run passes only with a readable report that holds cases from every test folder.
-  const problem = check.junit && code === 0 && !timedOut && !stuck ? junitProblem(junitFile) : ''
+  // A test run passes only with a readable report that holds cases from every test folder. A shard
+  // passes with a readable report that holds cases, and only then leaves its list.
+  let problem = check.junit && code === 0 && !timedOut && !stuck ? junitProblem(junitFile, shard ? [] : undefined) : ''
+  if (shard && code === 0 && !timedOut && !stuck && !problem) {
+    try {
+      fs.writeFileSync(listFile, JSON.stringify(listOf(name, shard, fs.readFileSync(ranFile, 'utf8')), null, 1) + '\n')
+    } catch (e) {
+      problem = `the list of the files that ran could not be made: ${e.message}`
+    }
+  }
   const ok = code === 0 && !timedOut && !stuck && !problem
 
   // The summary
   const status = ok ? 'passed' : timedOut ? `TIMED OUT after ${check.minutes} min` : stuck ? 'FAILED (the output pipes stayed open after the process ended)' : problem ? `FAILED (${problem})` : `FAILED (exit ${code})`
   const parts = [`## ${check.title}: ${status} in ${seconds(ms)}`, '']
+  if (!ok && check.again) {
+    console.error(`To run this shard again: ${check.again}`)
+    annotate('notice', { title: check.title }, `To run this shard again: ${check.again}`)
+    parts.push(`To run this shard again: \`${check.again}\``, '')
+  }
   let explained = false
   const text = fs.readFileSync(logFile, 'utf8')
 
@@ -266,6 +310,11 @@ async function main() {
   const rest = raw[0] === '--' ? raw.slice(1) : raw
   if (what !== 'all' && !CHECKS[what ?? '']) {
     console.error(`usage: node scripts/ci/check.mjs <${ORDER.join('|')}|all> [-- options]`)
+    process.exit(2)
+  }
+  const asked = what === 'all' ? {} : shardAsked(what, rest)
+  if (asked.error) {
+    console.error(asked.error)
     process.exit(2)
   }
   const names = what === 'all' ? ORDER : [what]

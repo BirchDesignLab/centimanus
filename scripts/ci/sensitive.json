@@ -33,8 +33,8 @@
       "id": "S5",
       "title": "Hangs, and flakes that block every pull request",
       "why": "A hung run holds its checkout; a flaky test or a hung check blocks every pull request, and six runs make six times the pull requests.",
-      "files": ["engine/src/seats/proc.ts", "engine/src/strays.ts", "engine/src/checkout.ts", ".github/workflows/ci.yml", ".github/actions/**", "scripts/ci/check.mjs", "scripts/test-short-temp.mjs"],
-      "proofs": ["engine/test/seats.test.ts", "engine/test/checkout.test.ts", "scripts/ci/check.test.mjs", "scripts/ci/workflow.test.mjs"]
+      "files": ["engine/src/seats/proc.ts", "engine/src/strays.ts", "engine/src/checkout.ts", ".github/workflows/ci.yml", ".github/actions/**", "scripts/ci/check.mjs", "scripts/ci/shards.mjs", "scripts/ci/ran-reporter.mjs", "scripts/test-short-temp.mjs"],
+      "proofs": ["engine/test/seats.test.ts", "engine/test/checkout.test.ts", "scripts/ci/check.test.mjs", "scripts/ci/shards.test.mjs", "scripts/ci/workflow.test.mjs"]
     },
     {
       "id": "S6",
