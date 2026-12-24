@@ -17,7 +17,7 @@ import { refusedDir, runsDir } from './paths.ts'
 import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
-import { readResult } from './reader.ts'
+import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { beatLine } from './seats/heartbeat.ts'
@@ -99,6 +99,9 @@ export type RunSpec = {
   // paid for, until the first call that is not, as the vendor's own resume does. From then on
   // every call runs: what comes after a call that ran again cannot be taken from before it.
   replay?: Map<string, unknown>
+  // The run follows another and takes nothing from it (a fresh review): it is checked as a first launch
+  // is, the tree clean and HEAD the one its args name.
+  fresh?: boolean
   // The run is a branch of the one `follows` names, from one of its calls (`branch.key`). The first
   // call it must pay for has to be that one, and the seat map has to name its seat (`calls`): any
   // other ends the run before anything is reserved. A checked branch starts exactly at `branch.commit`.
@@ -359,7 +362,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       meter.look('codex', l)
       return l
     } }
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch, ...(o.branch ? { at: o.branch.commit } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh, ...(o.branch ? { at: o.branch.commit } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
     if (checked.reasons.length) {
       // A vendor's window that refused the launch is signalled before the refusal's own lines.
       const at = now()
@@ -552,7 +555,9 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     }
     if (end.how === 'threw' || end.how === 'unkept') fs.writeFileSync(path.join(o.runDir, 'result.json'), JSON.stringify({ error: end.error }, null, 2))
     // Then it is read, if a reader knows it.
-    const reading = end.how === 'returned' ? readResult(st.root, end.result) : null
+    const read = end.how === 'returned' ? readResult(st.root, end.result) : null
+    // A review is held to the commit checked out now, while the run still has the checkout.
+    const reading = end.how === 'returned' && st.root === REVIEW ? reviewEnd(read, headOf(o.cwd)) : read
     // What a brief's calls came to in the tree, when it has anything to say.
     const finish = st.finish.commits.length || st.finish.left.length || st.finish.moved?.length ? st.finish : null
     if (end.how === 'returned' && finish) end = { ...end, finish }

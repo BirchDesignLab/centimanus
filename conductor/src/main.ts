@@ -7,6 +7,8 @@
 //   dry <name> [--project <p>]           what is left, rough: calls, minutes, window points, sittings, earliest finish
 //   done <name> <step> [--text <note>]   the developer says a you step is done
 //   rule <name> <ruling> --text <words>  the developer makes a ruling
+//   whatif <file> --facts <file> --change <file> [--json]
+//                                        what a change would unlock, from three files and nothing else
 //
 // It starts nothing and pays for nothing: the engine commands it prints are for the developer or a
 // session to run. The only process the package starts is `gh` (facts.ts); this file starts none.
@@ -21,6 +23,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { parseArgs as parseOptions } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { open as openFile } from '../../records/src/db.ts'
 import { parseArgs } from '../../records/src/main.ts'
@@ -30,10 +33,12 @@ import type { Meta, Row } from '../../records/src/records.ts'
 import { branchOf, dataDir, projectOf, recordsFile } from '../../records/src/where.ts'
 import { COSTS } from './costs.ts'
 import type { Costs } from './costs.ts'
-import { forecast } from './forecast.ts'
-import type { Forecast, Ranged } from './forecast.ts'
+import { forecast, minutesText, rangeText } from './forecast.ts'
+import type { Forecast } from './forecast.ts'
 import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
 import type { Runner } from './facts.ts'
+import { flat, parseChange, parseFacts, textFaults } from './given.ts'
+import type { Checked } from './given.ts'
 import { known } from './known.ts'
 import { optionArgs, order, parseProgram } from './program.ts'
 import type { Problem, Program, Step } from './program.ts'
@@ -42,6 +47,8 @@ import type { Run } from './runs.ts'
 import { mayStart, queue, stateOf } from './state.ts'
 import type { Facts, QueueItem, StepState } from './state.ts'
 import type { Known } from './known.ts'
+import { whatIfText } from './whatif-text.ts'
+import { whatIf } from './whatif.ts'
 
 export const PROGRAM_KIND = 'program'
 
@@ -53,7 +60,9 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
   dry <name> [--project <p>]
   done <name> <step> [--text <note>]
   rule <name> <ruling> --text <words>
+  whatif <file> --facts <facts.json> --change <change.json> [--json]
 
+whatif reads the three files it is given and nothing else: what the change would unlock, supposed.
 dry is a rough figure from few runs, every figure with its source; it pays for nothing.
 put, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
 machine's). A program is found by its name; --project <p> says which when two projects have one.
@@ -124,9 +133,14 @@ export const commandFor = (step: Step, program: Program): string => (step.kind =
  *     --answer it is refused ("that is ruled on, not answered").
  *   returned, next answer: bare continue is refused ("waits for an answer") unless a call failed,
  *     which is not known here; --answer is accepted when the outcome is stopped with a stop point
- *     that is not a fixer round (/^fixer-r/); otherwise the answer goes in the args: --args <file>.
- *   any other end (capped, broke, interrupted, unkept, threw, returned with next rule or
- *     fresh-review): accepted bare, replaying the calls it made; a capped run gets --cap <n>.
+ *     that is not a fixer round (/^fixer-r/) and the run is no branch review, which planOf refuses an
+ *     answer for; otherwise the answer goes in the args: --args <file>.
+ *   returned, next fresh-review (read 12-23-26): accepted bare, with nothing replayed, while the branch is at
+ *     the head the run's args name; past it, or with no args kept, only --args with the new head.
+ *   returned, next adjudicate: bare is refused; the findings are ruled on, and --args with a new head is a
+ *     new review. (A call that failed may let it on bare. That is not known here, and not said.)
+ *   any other end (capped, broke, interrupted, unkept, threw, returned with next rule): accepted
+ *     bare, replaying the calls it made; a capped run gets --cap <n>.
  * A run that ended at precondition never gets here (state.ts leaves it out).
  */
 export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave: string): string[] {
@@ -137,8 +151,18 @@ export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave
   if (item.next === 'new-wave') return [cont]
   if (item.returned && item.next === 'answer') {
     const at = item.how === 'stopped' ? item.stopPoint : null
-    if (at !== null && !/^fixer-r/.test(at)) return [`${cont} --answer <text>`]
+    // An answer is added for the kit's task and wave scripts and a brief: a review takes it in its args.
+    if (at !== null && !/^fixer-r/.test(at) && !item.isReview) return [`${cont} --answer <text>`]
     return [`${cont} --args <file>   (the answer goes in that file${at === null ? '' : `: stopped at ${at}`})`]
+  }
+  if (item.returned && item.next === 'adjudicate') return [`npm run engine -- wait ${id}   (says what it left, and the file to rule on it from)`, `${cont} --args <file>   (once the branch has a new head, named in that file)`]
+  if (item.returned && item.next === 'fresh-review') {
+    const said = item.review?.args ?? 'either'
+    // Minors alone never start a fix pass, so the branch is where the review began unless it is seen not to be.
+    const way = said === 'either' && item.stopPoint === 'minorsOnly' ? 'same' : said
+    const head = item.review?.head
+    if (way === 'new') return [`${cont} --args <file>   (the file names the branch's head${head ? `: ${head.slice(0, 12)}, or a newer one` : ''})`]
+    if (way === 'either') return [`${cont}   (while the branch is at the head that run's args name)`, `${cont} --args <file>   (once it is past it: the file names the branch's head)`]
   }
   if (item.how === 'capped') return [`${cont} --cap <n>`]
   return [cont]
@@ -316,6 +340,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
       const step = program.steps.find((x) => x.id === item.step)
       for (const l of continueLines(item, step === undefined ? '<the wave command>' : commandFor(step, program))) out.push(`      ${l}`)
     }
+    if (item.kind === 'look') out.push(`      npm run engine -- wait ${item.runId}   (reads its result again; if it approved, a pull request is to be opened)`)
     if (item.kind === 'you') out.push(`      npm run conduct -- done ${program.name} ${item.step}`)
     if (item.kind === 'ruling') out.push(`      npm run conduct -- rule ${program.name} ${quote(item.ruling)} --text <words>`)
   }
@@ -350,8 +375,6 @@ function status(io: Io, p: Parsed, name: string): number {
   return 0
 }
 
-const mins = (n: number): string => (n < 90 ? `${Math.round(n)} min` : `${(n / 60).toFixed(1)} h`)
-const span = (r: Ranged, unit: (n: number) => string = String): string => (r.lo === r.hi ? unit(r.lo) : `${unit(r.lo)} to ${unit(r.hi)}`)
 const paren = (xs: string[]): string => (xs.length === 0 ? '' : ` (${xs.join(', ')})`)
 
 /** The forecast as text: every figure on a line with its source; nothing is printed without one. */
@@ -363,14 +386,14 @@ export function dryText(program: Program, f: Forecast): string {
   }
   out.push(`Left: ${f.remaining.join(', ')}`, '')
   out.push('Work')
-  out.push(`  calls    ${f.calls === null ? 'no figure' : span(f.calls)}${f.calls === null ? '' : `\n      source: ${f.calls.source}`}`)
-  out.push(`  minutes  ${f.minutes === null ? 'no figure' : span(f.minutes, mins)}${f.minutes === null ? '' : `\n      source: ${f.minutes.source}`}`)
+  out.push(`  calls    ${f.calls === null ? 'no figure' : rangeText(f.calls)}${f.calls === null ? '' : `\n      source: ${f.calls.source}`}`)
+  out.push(`  minutes  ${f.minutes === null ? 'no figure' : rangeText(f.minutes, minutesText)}${f.minutes === null ? '' : `\n      source: ${f.minutes.source}`}`)
   if (f.noFigure.length > 0) out.push(`  no figure for: ${f.noFigure.join(', ')} (a session step has no figure yet, so it adds nothing above)`)
   out.push('', 'Five-hour window points, by vendor')
   if (f.windows.length === 0) out.push('  none: no wave or session step has work left')
   for (const w of f.windows) {
     if (w.points === null) out.push(`  ${w.vendor}: no figure${w.vendor === 'not said' ? ' (the step names no vendor in builds or on)' : ''}${paren(w.steps)}`)
-    else out.push(`  ${w.vendor}: ${span(w.points)} points${paren(w.steps)}\n      source: ${w.points.source}`)
+    else out.push(`  ${w.vendor}: ${rangeText(w.points)} points${paren(w.steps)}\n      source: ${w.points.source}`)
     if (w.perCallHigh !== null) out.push(`      one call has moved it ${w.perCallHigh.points} points; that is not in the range`)
   }
   const s = f.sittings
@@ -380,7 +403,7 @@ export function dryText(program: Program, f: Forecast): string {
   out.push('', 'Earliest finish')
   if (f.finish === null) out.push('  no figure')
   else {
-    out.push(`  ${span(f.finish, mins)}${f.finish.atLeast ? ' at least (a step in the chain has no figure)' : ''}, if each merge takes ${mins(f.finish.mergeWait)}`)
+    out.push(`  ${rangeText(f.finish, minutesText)}${f.finish.atLeast ? ' at least (a step in the chain has no figure)' : ''}, if each merge takes ${minutesText(f.finish.mergeWait)}`)
     out.push(`      chain: ${f.finish.chain.join(' -> ')}`)
     out.push(`      source: ${f.finish.source}`)
   }
@@ -427,8 +450,73 @@ function rule(io: Io, p: Parsed, name: string, ruling: string): number {
   }
 }
 
+const WHATIF_USAGE = 'usage: conduct whatif <program.json> --facts <facts.json> --change <change.json> [--json]'
+
+/**
+ * What a change would unlock, from three files. It takes no Env: the records, `gh`, the run folders and
+ * the clock are not here to be read. The problems of all three files are reported at once.
+ */
+export function whatif(argv: string[], io: Pick<Io, 'cwd' | 'out' | 'err'>): number {
+  const wrong = (why: string): number => {
+    io.err(`${why}\n${WHATIF_USAGE}\n`)
+    return 2
+  }
+  let got
+  try {
+    got = parseOptions({ args: argv, allowPositionals: true, options: { facts: { type: 'string', multiple: true }, change: { type: 'string', multiple: true }, json: { type: 'boolean' }, help: { type: 'boolean' } } })
+  } catch (e) {
+    return wrong(e instanceof Error ? e.message : String(e))
+  }
+  const { positionals, values } = got
+  if (values.help) {
+    io.out(`${WHATIF_USAGE}\n`)
+    return 0
+  }
+  if (positionals.length !== 1 || values.facts?.length !== 1 || values.change?.length !== 1) return wrong('whatif takes one program, one --facts and one --change')
+  const files = [positionals[0], values.facts[0], values.change[0]] as [string, string, string]
+
+  const problems: string[] = []
+  const read = <T>(file: string, parse: (text: string) => Checked<T>): T | null => {
+    let bytes: Buffer
+    try {
+      bytes = fs.readFileSync(path.resolve(io.cwd, file))
+    } catch {
+      problems.push(`cannot read ${file}`)
+      return null
+    }
+    let text: string
+    try {
+      // Bytes read as a stand-in character could make two names one. The mark Windows writes first is let through.
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    } catch {
+      problems.push(`${file} is not UTF-8. In Windows PowerShell 5.1 write it with: Set-Content -Encoding utf8`)
+      return null
+    }
+    const r = parse(text)
+    if (r.ok) return r.value
+    problems.push(`${file} does not pass its check, ${r.faults.length} problem${r.faults.length === 1 ? '' : 's'}:\n${r.faults.map((f) => `  ${flat(`${f.where}: ${f.message}`)}`).join('\n')}`)
+    return null
+  }
+  const program = read(files[0], (text) => {
+    const p = parseProgram(text)
+    const faults = [...textFaults(text, ['what']), ...(p.ok ? [] : p.problems)]
+    return p.ok && faults.length === 0 ? { ok: true, value: p.program } : { ok: false, faults }
+  })
+  const given = read(files[1], (text) => parseFacts(text, program))
+  const changes = read(files[2], (text) => parseChange(text, program, given))
+  if (program === null || given === null || changes === null) {
+    io.err(`${problems.join('\n')}\n`)
+    return 2
+  }
+  const result = whatIf(program, given, changes)
+  io.out(values.json ? `${JSON.stringify(result, null, 2)}\n` : whatIfText(result))
+  return 0
+}
+
 /** Runs one command line. Returns the exit code. */
 export function run(argv: string[], io: Io): number {
+  // Before anything else is looked at: it has options of its own, and no use for the records file.
+  if (argv[0] === 'whatif') return whatif(argv.slice(1), io)
   const parsed = parseArgs(argv)
   if (!parsed.ok) {
     io.err(`${parsed.error}\n`)
@@ -470,7 +558,7 @@ export function run(argv: string[], io: Io): number {
         arity(2, '<name> <ruling> --text <words>')
         return rule(here, p, a, b)
     }
-    return refuse(`unknown command ${p.command}. Commands: check, put, status, dry, done, rule`)
+    return refuse(`unknown command ${p.command}. Commands: check, put, status, dry, done, rule, whatif`)
   } catch (e) {
     if (e instanceof Usage) {
       io.err(`${e.message}\n`)

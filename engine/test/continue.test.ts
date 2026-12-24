@@ -19,6 +19,7 @@ import type { Limits } from '../src/seats/room.ts'
 import type { Seat, SeatRequest } from '../src/seats/types.ts'
 import { fixture, guard, limits, repo, sh, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
+import { R1, approved, left, unwritten } from './review-shape.ts'
 
 type Reply = (req: SeatRequest, nth: number) => FakeReply
 type Ran = { id: string; end: RunEnd; lines: Line[]; of: (type: string) => Line[]; logs: string[]; seat: FakeSeat }
@@ -205,6 +206,10 @@ test('an answer is refused where the kit would not take it: a fixer round, no st
   assert.match(refusal(planOf('sdd-wave', { ...base, next: 'nothing', args: {} }, { answers: [], head: null })), /is complete/)
   // A stop with no answer given: the same args would only stop there again, for nothing.
   assert.match(refusal(planOf('sdd-wave', { ...base, outcome: stop, args: {} }, { answers: [], head: null })), /stopped at implementer and waits for an answer/)
+  // A review takes its answer in the args only, so --answer is not what it is told to pass.
+  const review = refusal(planOf('branch-review', { ...approved, next: 'answer', outcome: { what: 'stopped', stopPoint: 'reviewer' } }, { answers: [], head: null }))
+  assert.match(review, /stopped at reviewer and waits for an answer/)
+  assert.doesNotMatch(review, /--answer/)
   // Unless a call failed in it: that call is made again, so the same args may get past the stop.
   assert.deepEqual(planned(planOf('sdd-wave', { ...base, outcome: stop, args: { wave: 'w' }, failed: 1 }, { answers: [], head: null })), { args: { wave: 'w' }, replay: true, says: ['the same args as the run before'] })
 })
@@ -236,6 +241,58 @@ test('a wave that left a task parked goes on as a new wave of the tasks not done
   assert.match(refusal(planOf('sdd-wave', p, { answers: ['x'], head: 'h' })), /ruled on, not answered/)
   const none: Prior = { ...p, args: { wave: 'w', tasks: [{ task: 13 }, { task: 14 }] } }
   assert.match(refusal(planOf('sdd-wave', none, { answers: [], head: 'h' })), /no task left to run; task 14 stays parked/)
+})
+
+// ---------- a branch review: what goes on from one that returned ----------
+test('going on from a review that wants a fresh one starts it with nothing replayed and no old answer', () => {
+  const answers = [{ at: 'ruler', decisions: [{ item: 'F1', decision: 'stands', reason: 'as ruled' }] }]
+  const got = planned(planOf('branch-review', { ...unwritten, args: { ...(approved.args as object), answers } }, { answers: [], head: R1 }))
+  assert.equal(got.replay, false)
+  assert.equal(got.fresh, true)
+  assert.deepEqual(got.args, approved.args, 'a decision on F1 was on the last review\'s F1, and a fresh review numbers its own')
+  assert.match(got.says.join('\n'), /fresh review.*nothing.*answered from/)
+  // Known by what its reader said and not by where the script is: a copy outside an installed kit too.
+  assert.equal(planned(planOf(null, unwritten, { answers: [], head: R1 })).replay, false)
+  // The same when its result could not be read.
+  assert.equal(planned(planOf('branch-review', { ...approved, next: null, unread: true }, { answers: [], head: R1 })).replay, false)
+  assert.equal(planned(planOf('branch-review', { ...approved, next: null, unread: true }, { answers: [], args: { head: R1 }, head: R1 })).replay, false, 'nor by --args')
+  // The same after minors only, which the kit says is run again fresh.
+  assert.equal(planned(planOf('branch-review', { ...unwritten, outcome: { what: 'stopped', stopPoint: 'minorsOnly' } }, { answers: [], head: R1 })).replay, false)
+})
+
+test('a fresh review is not started over a branch that moved since, nor by an answer', () => {
+  // The kit reviews the head its args name, so the same args would review the old one again.
+  assert.match(refusal(planOf('branch-review', unwritten, { answers: [], head: '2'.repeat(40) })), /HEAD is 222222222222.*args name 111111111111.*--args/)
+  assert.match(refusal(planOf('branch-review', unwritten, { answers: ['approved'], head: R1 })), /wants a fresh review, which no answer stands in for/)
+})
+
+test('args given for a review that wants a fresh one, or is complete, replay nothing either', () => {
+  for (const p of [unwritten, { ...approved, outcome: { what: 'complete' } }]) {
+    const got = planned(planOf('branch-review', p, { answers: [], args: { head: R1 }, head: R1 }))
+    assert.deepEqual([got.args, got.replay, got.fresh], [{ head: R1 }, false, true])
+  }
+  assert.match(planned(planOf('branch-review', unwritten, { answers: [], args: { answers: [{ at: 'ruler' }] }, head: R1 })).says.join('\n'), /answers.*this review's own findings/)
+  // A stop is still answered through the args, over what was replayed: the kit's own way.
+  assert.equal(planned(planOf('branch-review', { ...approved, next: 'answer', outcome: { what: 'stopped', stopPoint: 'ruler' } }, { answers: [], args: {}, head: R1 })).replay, true)
+})
+
+test('a review that left findings is adjudicated: the same args are refused, and so is an answer', () => {
+  assert.match(refusal(planOf('branch-review', left, { answers: [], head: R1 })), /left 3 finding\(s\).*Rule on each.*result\.json/)
+  assert.match(refusal(planOf('branch-review', left, { answers: ['fine as it is'], head: R1 })), /left 3 finding\(s\)/)
+  assert.match(refusal(planOf('branch-review', { ...left, failed: 1 }, { answers: ['x'], head: R1 })), /is a review that was not approved/)
+  // A call that failed in it is made again, and the script may get past it, as at any stop.
+  assert.equal(planned(planOf('branch-review', { ...left, failed: 1 }, { answers: [], head: R1 })).replay, true)
+  // Not once it has a fix commit: the calls before the fix would be answered again, and speak of the old head.
+  const R2 = '2'.repeat(40)
+  for (const [p, head] of [
+    [{ ...left, failed: 1, result: { fixCommits: [{ sha: R2 }] } }, R1],
+    [{ ...left, failed: 1, outcome: { ...left.outcome, head: R2 } }, R1],
+    [{ ...left, failed: 1 }, R2],
+  ] as const) assert.match(refusal(planOf('branch-review', p, { answers: [], head })), /is a review that was not approved/)
+  // Args at the same head may carry decisions on its findings; at another head it is a new review.
+  assert.equal(planned(planOf('branch-review', left, { answers: [], args: { head: R1, answers: [] }, head: R1 })).replay, true)
+  const next = planned(planOf('branch-review', left, { answers: [], args: { head: '2'.repeat(40) }, head: '2'.repeat(40) }))
+  assert.deepEqual([next.replay, next.fresh], [false, true])
 })
 
 // ---------- Codex refuses a call for usage ----------

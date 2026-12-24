@@ -30,6 +30,10 @@ export type Vendor = 'claude' | 'codex' | 'not said'
 
 export type Ranged = { lo: number; hi: number; source: string }
 
+// How `dry` and `whatif` print a figure.
+export const minutesText = (n: number): string => (n < 90 ? `${Math.round(n)} min` : `${(n / 60).toFixed(1)} h`)
+export const rangeText = (r: { lo: number; hi: number }, unit: (n: number) => string = String): string => (r.lo === r.hi ? unit(r.lo) : `${unit(r.lo)} to ${unit(r.hi)}`)
+
 export type WindowForecast = {
   vendor: Vendor
   steps: string[]

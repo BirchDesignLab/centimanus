@@ -170,6 +170,23 @@ test('status: a stopped run prints its continue command; a merged step is done; 
   assert.match(s.out, /npm run conduct -- done sweep drill/)
 })
 
+test('status: a review an older engine called complete is there to be looked at, by the command that reads it again', () => {
+  const w = world()
+  w.write(program(w.root))
+  w.put()
+  const folder = w.folder('key', 'live-key')
+  const runId = 'en_aaaaaaaaaaaaaaaa'
+  const runDir = path.join(w.root, 'runs', runId)
+  fs.mkdirSync(runDir, { recursive: true })
+  fs.mkdirSync(path.join(w.data, 'engine-runs'), { recursive: true })
+  fs.writeFileSync(path.join(w.data, 'engine-runs', `${runId}.json`), JSON.stringify({ runId, runDir, repo: folder, lock: path.join(w.root, 'lock.json') }))
+  fs.writeFileSync(path.join(runDir, 'journal.jsonl'), [{ seq: 1, type: 'run_start', runId, pid: 1, script: 'branch-review.js' }, { seq: 2, type: 'run_end', how: 'returned', outcome: { what: 'complete', questions: 0, escalated: 0, parked: 0 }, next: 'nothing' }].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  fs.mkdirSync(folder, { recursive: true })
+  const s = w.cli(['status', 'sweep'])
+  assert.match(s.out, /key\s+not known/)
+  assert.ok(s.out.includes(`the engine's wait command reads its result again\n      npm run engine -- wait ${runId}   (`), s.out)
+})
+
 test('status: a session step may start and prints the brief command, placeholders where the step names nothing', () => {
   const w = world()
   w.write(program(w.root))
@@ -398,6 +415,34 @@ test('continueLines: stopped at a fixer round, or at no point, takes its answer 
     assert.equal(l.length, 1)
     assert.match(l[0] as string, new RegExp(`^${C} --args <file>`))
     assert.ok(!l[0]?.includes('--answer'))
+  }
+})
+
+test('continueLines: a branch review stopped at a question takes its answer in --args, wherever it stopped', () => {
+  for (const stopPoint of ['fixer', 'reviewer', 'precondition', 'ruler', 're-review']) {
+    assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'answer', stopPoint, isReview: true }), WAVE), [`${C} --args <file>   (the answer goes in that file: stopped at ${stopPoint})`])
+  }
+})
+
+// next adjudicate and fresh-review: engine/src/reader.ts and planOf in engine/src/continue.ts, read 12-23-26.
+test('continueLines: a review goes on by a command the engine takes, with a word on the head to name', () => {
+  const way = (next: string, review?: { why: string; args: 'same' | 'new' | 'either'; head: string | null }): string[] => continueLines(answer({ returned: true, how: 'stopped', next, ...(review ? { review } : {}) }), WAVE)
+  const R2 = '2'.repeat(40)
+  assert.deepEqual(way('fresh-review', { why: 'w', args: 'same', head: null }), [C])
+  assert.deepEqual(way('fresh-review', { why: 'w', args: 'new', head: R2 }), [`${C} --args <file>   (the file names the branch's head: 222222222222, or a newer one)`])
+  assert.deepEqual(way('fresh-review', { why: 'w', args: 'new', head: null }), [`${C} --args <file>   (the file names the branch's head)`])
+  const both = [`${C}   (while the branch is at the head that run's args name)`, `${C} --args <file>   (once it is past it: the file names the branch's head)`]
+  assert.deepEqual(way('fresh-review', { why: 'w', args: 'either', head: null }), both)
+  assert.deepEqual(way('fresh-review'), both)
+  // Minors alone ran no fix pass, so bare is enough, unless its args are gone or the branch has moved.
+  const minors = (args: 'same' | 'new' | 'either', head: string | null): string[] => continueLines(answer({ returned: true, how: 'stopped', next: 'fresh-review', stopPoint: 'minorsOnly', review: { why: 'w', args, head } }), WAVE)
+  for (const args of ['same', 'either'] as const) assert.deepEqual(minors(args, null), [C], args)
+  assert.deepEqual(minors('new', null), [`${C} --args <file>   (the file names the branch's head)`])
+  // One that left findings is ruled on first, and never continued bare.
+  for (const review of [undefined, { why: 'w', args: 'same' as const, head: null }]) {
+    const l = way('adjudicate', review)
+    assert.match(l[0] ?? '', /^npm run engine -- wait en_x .*rule on/)
+    assert.deepEqual(l.slice(1), [`${C} --args <file>   (once the branch has a new head, named in that file)`])
   }
 })
 

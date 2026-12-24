@@ -149,7 +149,7 @@ function call(run: Runner, args: string[], repo: string): ReturnType<Runner> {
   }
 }
 
-const byBranchOf = (prs: PullRequest[]): Map<string, PullRequest[]> => {
+export const byBranchOf = (prs: PullRequest[]): Map<string, PullRequest[]> => {
   const byBranch = new Map<string, PullRequest[]>()
   for (const pr of [...prs].sort((a, b) => b.number - a.number)) byBranch.set(pr.headRefName, [...(byBranch.get(pr.headRefName) ?? []), pr])
   return byBranch

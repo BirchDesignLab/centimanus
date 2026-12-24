@@ -17,6 +17,10 @@
 //                 (engine/src/checkout.ts, clearReport).
 //   run_end       { how, outcome?, next?, error?, reason? }: how is returned, capped, broke,
 //                 interrupted, unkept, threw or precondition; outcome is from engine/src/reader.ts.
+//   a review      a branch-review's next is fresh-review or adjudicate when it is not approved; its
+//                 outcome's problem, residual, residualBlocking, strayArtifact, head and checkedOut, and the
+//                 result's fixCommits, are read as engine/src/continue.ts branchMoved and engine/src/wave.ts
+//                 whatNow read them. args.json is the run's kept args (KEPT_ARGS, engine/src/preflight.ts).
 //   result.json   a stopped or parked wave keeps its questions in `stop.questions`, a task's in
 //                 `questions`: engine/src/continue.ts, whatNow.
 //   lock          engine-locks/<hash>.json = { runId, repo, runDir, pid, startedAt, touchedAt }:
@@ -38,6 +42,13 @@ import path from 'node:path'
 import { known, message, notKnown } from './known.ts'
 import type { Known } from './known.ts'
 
+// A review that is not approved: `why` in the engine's words, and what a `continue` of it takes. `args`:
+// `same`, bare, the branch is at the head the run's args name; `new`, --args only, since the branch is
+// past it (`head`, where that is known) or no args were kept; `either`, it cannot be told.
+export type Review = { why: string; args: 'same' | 'new' | 'either'; head: string | null }
+// The two nexts of a run that say a review is not approved. Each is a reason and asks no question.
+export const notApproved = (next: string | null): boolean => next === 'fresh-review' || next === 'adjudicate'
+
 export type Run = {
   runId: string
   // The run's journal has its last line (run_end). False: it has not ended yet, or died.
@@ -47,15 +58,21 @@ export type Run = {
   // What the run came to as the kit's reader worded it (outcome.what: complete, parked or stopped);
   // null when it has not ended or its script has no reader.
   what: Known<string | null>
-  // The questions a stopped or parked run asks of the developer; empty for any other.
+  // The questions a stopped or parked run asks of the developer; empty for any other, and for a review
+  // that is not approved, whose words are in `review`.
   asks: Known<string[]>
   // Whether the process that owns the run is alive. A run that ended has no owner: false.
   ownerAlive: Known<boolean>
   // run_end's `next` (what the script's reader said to do next: answer, new-wave, rule, nothing,
-  // fresh-review); null when it has none or the run has not ended.
+  // fresh-review, adjudicate); null when it has none or the run has not ended.
   next: Known<string | null>
   // run_end's outcome.stopPoint: where a stopped run stopped; null when it names none.
   stopPoint: Known<string | null>
+  // There for a review that is not approved, and for no other run.
+  review?: Review
+  // There for a branch review whose journal could be read, however it ended. Left out, the run is no review
+  // or is not known to be one.
+  isReview?: true
 }
 
 export type RunsFrom = {
@@ -133,7 +150,7 @@ function readJournal(text: string): { lines: Line[]; damaged: number; missing: n
   return { lines, damaged: written - lines.length, missing }
 }
 
-type Seen = { start: Line; end: Line | undefined }
+type Seen = { start: Line; end: Line | undefined; root: string }
 
 // The run's own journal, or why it tells nothing.
 function journalOf(runDir: string, runId: string): Known<Seen> {
@@ -151,7 +168,11 @@ function journalOf(runDir: string, runId: string): Known<Seen> {
   const end = read.lines.find((l) => l.type === 'run_end')
   // Without its last line a damaged or gapped journal may have lost it: not known to have no end.
   if (!end && (read.damaged > 0 || read.missing > 0)) return notKnown(`its journal is incomplete (${read.damaged} line(s) cannot be read, ${read.missing} line number(s) are missing), so it is not known whether it ended`)
-  return known({ start, end })
+  // The script's own name, as the run wrote it, or its file's when it wrote none: as readPrior of
+  // engine/src/continue.ts has it.
+  const trail = read.lines.find((l) => l.type === 'workflow_start')?.trail
+  const root = typeof trail === 'string' ? trail : String(start.script ?? '').split(/[\\/]/).at(-1)?.replace(/\.js$/, '') ?? ''
+  return known({ start, end, root })
 }
 
 function pidFromLock(lock: unknown, runId: string): number | null {
@@ -185,6 +206,35 @@ function folderNow(data: string, fileId: string, runDir: string): string {
   return fs.existsSync(path.join(kept, 'journal.jsonl')) ? kept : runDir
 }
 
+// Why a review is not approved, and what a `continue` of it takes, from the run's end, its kept args and
+// its result.
+function reviewOf(runDir: string, next: string, outcome: Obj): Review {
+  const left = typeof outcome.residual === 'number' ? outcome.residual : null
+  const said = typeof outcome.problem === 'string' && outcome.problem ? outcome.problem : null
+  const words = next === 'adjudicate'
+    ? [`${left === null ? '' : `${left} `}finding(s) left${typeof outcome.residualBlocking === 'number' ? `, ${outcome.residualBlocking} of them critical or important` : ''}`, ...(said ? [said] : [])]
+    : [said ?? (outcome.stopPoint === 'minorsOnly' ? 'only minor findings, and no fix pass ran' : 'a fresh review is needed')]
+  if (typeof outcome.strayArtifact === 'string') words.push(`it reports a stray artifact: ${outcome.strayArtifact}`)
+  const why = words.join('; ')
+
+  const result = resultOf(runDir)
+  const commits = result.known && Array.isArray(result.value.fixCommits) ? result.value.fixCommits : []
+  const lastFix = obj(commits.at(-1))?.sha
+  const at = typeof outcome.head === 'string' ? outcome.head : null
+  const out = typeof outcome.checkedOut === 'string' ? outcome.checkedOut : null
+  const past = out ?? at ?? (typeof lastFix === 'string' ? lastFix : null)
+  let named: string | null = null
+  try {
+    const head = obj(JSON.parse(fs.readFileSync(path.join(runDir, 'args.json'), 'utf8')))?.head
+    if (typeof head === 'string' && head.trim()) named = head.trim().toLowerCase()
+  } catch {
+    // Not there or not to be read: the engine then takes only new args.
+  }
+  if (named === null || out !== null || commits.length > 0 || (at !== null && !at.toLowerCase().startsWith(named))) return { why, args: 'new', head: past }
+  // At the head its args name, or it names none: then only a result with no fix commit can tell.
+  return { why, args: at !== null || result.known ? 'same' : 'either', head: null }
+}
+
 function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, data: string, fileId: string): Run {
   const runDir = typeof reg.runDir === 'string' ? folderNow(data, fileId, reg.runDir) : reg.runDir
   if (typeof runDir !== 'string') {
@@ -197,16 +247,22 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
     // Nothing is known of the end. Its owner may still be asked of by its lock, if that is there.
     return { runId, ended: seen, how: seen, what: seen, asks: seen, ownerAlive: alive(pidFromLock(reg.lock, runId), seen.why), next: seen, stopPoint: seen }
   }
-  const { start, end } = seen.value
+  const { start, end, root } = seen.value
+  const isReview = root === 'branch-review' ? { isReview: true as const } : {}
   if (!end) {
     const pid = typeof start.pid === 'number' ? start.pid : pidFromLock(reg.lock, runId)
-    return { runId, ended: known(false), how: known(null), what: known(null), asks: known([]), next: known(null), stopPoint: known(null), ownerAlive: alive(pid, 'no pid is kept for it: its start names none and its lock is not there') }
+    return { runId, ended: known(false), how: known(null), what: known(null), asks: known([]), next: known(null), stopPoint: known(null), ownerAlive: alive(pid, 'no pid is kept for it: its start names none and its lock is not there'), ...isReview }
   }
   const how: Known<string | null> = typeof end.how === 'string' ? known(end.how) : notKnown('its last line names no way it ended')
   const outcome = obj(end.outcome)
-  const what: Known<string | null> = known(typeof outcome?.what === 'string' ? outcome.what : null)
+  let what: Known<string | null> = known(typeof outcome?.what === 'string' ? outcome.what : null)
+  // An engine before 12-23-26 called an approval complete with its artifact reported unwritten. One since
+  // counts what is left (`residual`) in every review it calls complete, so without the count the word is
+  // the old engine's.
+  if (root === 'branch-review' && what.known && what.value === 'complete' && typeof outcome?.residual !== 'number') what = notKnown('it is a review called complete by an engine that could not tell an approval whose artifact was not written: the engine\'s wait command reads its result again')
+  const review = end.how === 'returned' && outcome && typeof end.next === 'string' && notApproved(end.next) ? reviewOf(runDir, end.next, outcome) : undefined
   let asks: Known<string[]> = known([])
-  if (what.known && (what.value === 'stopped' || what.value === 'parked')) {
+  if (!review && what.known && (what.value === 'stopped' || what.value === 'parked')) {
     const result = resultOf(runDir)
     if (!result.known) asks = result
     else {
@@ -220,7 +276,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   // stop point is outcome.stopPoint when a string.
   const next: Known<string | null> = known(typeof end.next === 'string' ? end.next : null)
   const stopPoint: Known<string | null> = known(typeof outcome?.stopPoint === 'string' ? outcome.stopPoint : null)
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint }
+  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...isReview, ...(review ? { review } : {}) }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any
@@ -229,7 +285,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
 // as hex. A .json file in engine-runs of any other name is not a registration.
 export const RUN_FILE = /^en_[0-9a-z]{8}[0-9a-f]{8}\.json$/
 
-const madeAt = (runId: string): number | null => {
+export const madeAt = (runId: string): number | null => {
   const m = /^en_([0-9a-z]{8})/.exec(runId)
   const t = m ? parseInt(m[1] as string, 36) : NaN
   return Number.isFinite(t) ? t : null
