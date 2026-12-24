@@ -4,15 +4,17 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { keyOf, parseKey } from '../../atlas/src/ids.ts'
 import type { Ref } from '../../atlas/src/ids.ts'
-import { go, here, linkOf, look, overview, resume } from '../../atlas/src/nav/index.ts'
-import { HEAD, NEXT, after, away, before, changeKey, second, sinceOf, slow } from '../../atlas/test/since/example.ts'
-import { about, isReport, isThere, markers, named, nameOf, opened, parts, placeLeft, returned, roleOf, runOf, said, toReport, ways } from '../../web/src/atlas/evidence.ts'
+import { go, here, linkOf, look, overview, resume, start } from '../../atlas/src/nav/index.ts'
+import { AT, HEAD, LATER, NEXT, after, alone, away, before, changeKey, evidence, hold, jobIn, pr, readingOf, runAt, second, sinceOf, slow, work } from '../../atlas/test/since/example.ts'
+import { first } from '../../atlas/test/evidence/example.ts'
+import { known } from '../../conductor/src/known.ts'
+import { about, beside, came, isReport, isThere, leftAt, markers, named, nameOf, opened, parts, placeLeft, readings, returned, roleOf, runOf, said, toReport, ways } from '../../web/src/atlas/evidence.ts'
 import type { Report } from '../../web/src/atlas/evidence.ts'
-import { decode, encode, fromReport, initial, isExample } from '../../web/src/atlas/workspace.ts'
+import { decode, encode, fromReport, initial, isExample, within } from '../../web/src/atlas/workspace.ts'
 
 type Loose = Record<string, any>
 const source = sinceOf(before, after, away())
-const raw = (): Loose => JSON.parse(JSON.stringify(source)) as Loose
+const raw = (of: unknown = source): Loose => JSON.parse(JSON.stringify(of)) as Loose
 const read = (v: unknown): Report => { const got = toReport(v); return got.ok ? got.report : assert.fail(got.why) }
 const why = (change: (r: Loose) => void): string => { const r = raw(); change(r); const got = toReport(r); return got.ok ? 'it was read' : got.why }
 const report = read(raw())
@@ -45,6 +47,78 @@ test('the saved result, a newer one of the same commit and one of another commit
   assert.equal(nameOf(report, slow), 'slow')
   assert.equal(nameOf(report, second.ref), 'Run 700 · attempt 2')
   assert.equal(nameOf(report, at(changeKey('receipt'))), 'receipt')
+})
+
+const place = (ref: Ref, selection: Ref | null = null) => overview(look(go(start({ kind: 'project', project: 'lab' }), ref), { selection }))
+const since = (b: Parameters<typeof sinceOf>[0], a: Parameters<typeof sinceOf>[1], nav?: Parameters<typeof sinceOf>[2]) => read(JSON.parse(JSON.stringify(sinceOf(b, a, nav))))
+const writers = at(changeKey('writers')), docs = at(changeKey('docs'))
+
+test('what is newer says whether the result ran again, and is no result where the source has none to match', () => {
+  const said = (jobs: Parameters<typeof runAt>[4]) => {
+    const n = since(before, { ...after, evidence: [readingOf(NEXT, [runAt(NEXT, '701', 1, '2026-12-10T14:00:00Z', jobs, { conclusion: 'success' })])] }, away()).back!.subjects[0]!.newer[0]!
+    return [beside(n, slow), n.text] as const
+  }
+  assert.deepEqual(said([['slow', 'success']])[0], { tag: 'Newer · another revision', is: 'success', run: null })
+  // The run came to success each time. The result that was saved did not.
+  for (const jobs of [[['quick', 'success']], [['slow', 'skipped', 'not started'], ['quick', 'success']], [['slow', 'failure'], ['slow', 'success']]] as Parameters<typeof runAt>[4][]) {
+    const [b, text] = said(jobs)
+    assert.deepEqual(b, { tag: 'Newer run · another revision', is: 'no result to put beside it', run: 'success' })
+    assert.match(text, /Looked for by its name alone/)
+  }
+  assert.equal(said([['slow', 'success', 'not known']])[0].is, 'success, whether it ran there is not known')
+  const quick = since(before, after, away(jobIn(first, 'quick').ref)).back!.subjects[0]!.newer.find(n => n.covers === 'the same revision')!
+  assert.deepEqual(beside(quick, slow), { tag: 'Listed again · the same revision', is: 'success, from an earlier attempt', run: null })
+  assert.deepEqual(beside(quick, runOf(slow)!), { tag: 'Newer · the same revision', is: came(quick.outcome), run: null }, 'of a run left, the run is what is newer')
+})
+
+test('a place in one change with a selection in another is read, and each keeps its own head', () => {
+  const heads = { ...after, work: known(work({ at: LATER, prs: [hold, pr(2, 'writers', NEXT), pr(3, 'docs', '4'.repeat(40))] })) }
+  const r = since(before, heads, place(docs, slow))
+  assert.equal(r.back!.head!.now, '4'.repeat(40))
+  assert.deepEqual(r.back!.subjects.flatMap(s => s.newer.map(n => n.head)), ['yes', 'no'])
+})
+
+test('what was left and what was picked there are told apart, and neither is lost', () => {
+  const r = since(before, after, place(docs, slow)), left = leftAt(r)!
+  assert.deepEqual([left.ref, left.subject, left.picked!.ref, left.picked!.subject!.then!.conclusion], [docs, null, slow, 'failure'])
+  assert.deepEqual([leftAt(report)!.ref, leftAt(report)!.subject!.name, leftAt(report)!.picked], [slow, 'slow', null], 'picking the place itself is no second thing')
+  assert.deepEqual(leftAt(since(before, after, place(writers, docs)))!.picked, { ref: docs, subject: null })
+  assert.equal(leftAt(since(before, after, look(start({ kind: 'project', project: 'lab' }), { viewport: { x: 5, y: 5, zoom: 2 } }))), null, 'the whole map is no place to return to')
+})
+
+test('the latest reading is the latest by its time, not by which observation holds it', () => {
+  const job = { ...jobIn(first, 'slow'), status: 'in_progress', conclusion: null, completedAt: null }
+  const running = { ...alone, status: 'in_progress', conclusion: null, jobs: known({ complete: false, why: 'goes on', total: 3, jobs: [job] }) } as unknown as typeof alone
+  const older = since(before, { ...after, evidence: [evidence([running], { at: AT - 3600e3, recorded: true })] }, away()).back!.subjects[0]!
+  assert.equal(readings(older).latest!.conclusion, 'failure')
+  assert.match(readings(older).later, /^in_progress, no result yet · .* · an older reading$/)
+  const same = since(before, { ...after, evidence: before.evidence }, away()).back!.subjects[0]!
+  assert.match(readings(same).later, /^the same reading, not read again$/)
+  const gone = report.back!.subjects[0]!
+  assert.deepEqual([readings(gone).latest!.conclusion, readings({ ...gone, now: null }).later, readings({ ...gone, then: null, now: null })], ['failure', 'not read', { latest: null, earlier: 'not read', later: 'not read' }])
+})
+
+test('a run of many jobs is read whole, and a report has a bound on what it names', () => {
+  const jobs = Array.from({ length: 256 }, (_, i): [string, string] => ['test (windows-latest, node 24, shard ' + i + ' of 256, chromium, some longer configuration name here)', 'success'])
+  const r = since(before, { ...after, evidence: [readingOf(NEXT, [runAt(NEXT, '701', 1, '2026-12-10T14:00:00Z', jobs)])] }, away())
+  assert.ok(r.changes.some(c => c.text.length > 24000))
+  assert.match(why(r => { r.changes[0].text = 'x'.repeat(200_001) }), /changes\[0\]\.text is too long/)
+  assert.match(why(r => { r.changes[0].refs = Array.from({ length: 501 }, (_, i) => 'p/lab/c/' + i) }), /more than 500 changes/)
+  assert.match(why(r => { r.changes[0].refs = Array.from({ length: 10_001 }, () => 'p/lab/c/a') }), /more than 10,000 things/)
+  assert.match(why(r => { r.changes[0].change = '..' }), /changes\[0\]\.change names nothing/)
+})
+
+test('when a decision was read, what it rests on and how much room there was are kept', () => {
+  assert.deepEqual(report.decisions.map(d => [d.read, d.records]), source.decisions.map(d => [d.read, d.records]))
+  assert.deepEqual(report.next.map(d => d.read), source.next.map(d => d.read))
+  assert.ok(report.decisions.every(d => typeof d.read === 'number'))
+  assert.equal(since(before, { ...after, work: known(work({ at: LATER, atOnce: 1 })) }).independent.room, 1)
+})
+
+test('an outcome in words that are not the source\'s own is shown as a quotation', () => {
+  assert.equal(came({ status: 'completed', conclusion: 'timed_out' }), 'timed_out')
+  assert.equal(came({ status: 'completed', conclusion: 'approved by the developer' }), '"approved by the developer"')
+  assert.equal(came({ status: 'done', conclusion: null }), '"done", no result yet')
 })
 
 test('an entry leads past a result known by its number alone when its run is there', () => {
@@ -130,6 +204,18 @@ test('a report that contradicts itself about a commit, a run or a place is refus
   assert.match(why(r => { n(r).head = n(r).head === 'yes' ? 'no' : 'yes' }), /disagree about the head/)
   assert.match(why(r => { n(r).read = r.to + 1 }), /after the report/)
   assert.match(why(r => { n(r).job.ref = n(r).run }), /no result of that run/)
+  assert.match(why(r => { n(r).attempt = 9 }), /says attempt 9, and its run is attempt 2/)
+  assert.match(why(r => { r.back.subjects.push(structuredClone(r.back.subjects[0])) }), /says what was left twice/)
+  // The attempt before the one that was saved is not newer than it.
+  const later = raw(JSON.parse(JSON.stringify(sinceOf(before, after, away(jobIn(second, 'slow').ref)))) as Loose)
+  const old = structuredClone(raw().back.subjects[0].newer[1])
+  Object.assign(old, { run: keyOf(first.ref), attempt: 1, job: null, head: 'no' })
+  later.back.subjects[0].newer = [old]
+  const got = toReport(later)
+  assert.match(got.ok ? 'read' : got.why, /is an earlier attempt than the one left/)
+  // The first attempt of a run made later is newer than the second of the one before it.
+  const other = since(before, after, away(jobIn(second, 'slow').ref)).back!.subjects[0]!.newer
+  assert.deepEqual(other.map(n => [n.attempt, n.revision]), [[1, NEXT]])
   assert.match(why(r => { r.back.place.selection = null }), /opens another place/)
   assert.equal(why(r => { for (const x of r.back.subjects[0].newer) x.head = 'not known' }), 'it was read', 'a head that is not known disagrees with nothing')
 })
@@ -141,7 +227,7 @@ const bare = (change: (r: Loose) => void = () => {}): Report => {
   change(r)
   return read(r)
 }
-const entry = (more: Loose): Loose => ({ kind: 'x', change: null, text: 'said', refs: [], urls: [], ...more })
+const entry = (more: Loose): Loose => ({ kind: 'x', change: null, text: 'said', refs: [], records: [], urls: [], ...more })
 
 test('what a report names is every thing in it with the run, the commit and the change it is of, and nothing else', () => {
   const n = bare().back!.subjects[0]!.newer
@@ -251,6 +337,14 @@ test('a saved evidence atlas that was changed to name what its report does not i
     w.report.back.link = w.report.back.link.replace('view=12,-3,5', 'view=12,-3,40')
     w.nav = w.nav.replaceAll('"zoom":5', '"zoom":40')
   }))
+})
+
+test('a step from a place left very close stays in reach of the map, so the file opens again', () => {
+  const close = since(before, after, overview(look(go(start({ kind: 'project', project: 'lab' }), slow), { viewport: { x: 1, y: 1, zoom: 40 } })))
+  const w = file(close, 'mine')
+  const nav = returned(close, w.nav), step = go(nav, second.ref, { viewport: within(here(nav).viewport) })
+  assert.deepEqual([here(nav).viewport.zoom, here(step).viewport], [40, { x: 1, y: 1, zoom: 5 }])
+  assert.ok(decode(encode({ active: 'mine', workspaces: [{ ...w, nav: step }] })))
 })
 
 test('a report of this very project gets none of the example with it, even damaged', () => {

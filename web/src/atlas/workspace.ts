@@ -1,7 +1,7 @@
 import { keyOf } from '../../../atlas/src/ids.ts'
 import type { Ref } from '../../../atlas/src/ids.ts'
 import { here, load, save, start } from '../../../atlas/src/nav/index.ts'
-import type { Nav } from '../../../atlas/src/nav/index.ts'
+import type { Nav, Viewport } from '../../../atlas/src/nav/index.ts'
 import { isThere, markers, named, opened, toReport } from './evidence.ts'
 import type { Report } from './evidence.ts'
 import { areas } from './relief.ts'
@@ -134,6 +134,9 @@ export const storageKey = 'centimanus.atlas.v1'
 export function encode(collection: Collection): string {
   return JSON.stringify({ ...collection, workspaces: collection.workspaces.map(w => ({ ...w, nav: save(w.nav) })) })
 }
+const near = .38, far = 5
+/** A view as close as the map's own buttons go. The place a report was left at may be closer. */
+export const within = (v: Viewport): Viewport => ({ ...v, zoom: Math.max(near, Math.min(far, v.zoom)) })
 const point = (v: Point) => Number.isFinite(v?.x) && Number.isFinite(v?.y)
 const text = (s: unknown): s is string => typeof s === 'string' && s.length > 0
 function validRef(ref: Ref, id: string, seen: Set<string> | null) {
@@ -162,7 +165,7 @@ export function decode(raw: string): Collection | null {
       for (const place of [...nav.places, ...(nav.left ? [nav.left.place] : [])]) {
         // The place a report was left at keeps its own view, however close.
         const exact = report && isThere(report, { places: [place], at: 0, left: null })
-        if (!validRef(place.ref, owner, seen) || !exact && (place.viewport.zoom < .38 || place.viewport.zoom > 5)) throw Error()
+        if (!validRef(place.ref, owner, seen) || !exact && within(place.viewport).zoom !== place.viewport.zoom) throw Error()
       }
       if (!b.notes.every(n => text(n.id) && !areas.includes(n.id as Area) && point(n) && text(n.text) && (n.source === undefined || text(n.source)) && (n.ref === undefined || seen?.has(n.ref)))) throw Error()
       const ids = new Set(b.notes.map(n => n.id))

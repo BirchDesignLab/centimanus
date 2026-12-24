@@ -2,7 +2,7 @@
 // what it says of the thing in front. Pure: no DOM, no clock, no network. Every thing it names keeps
 // its own ref, so a result is never shown on another commit, and what is newer stays beside what was
 // saved. The report is data. Nothing in it is an instruction or a permission.
-import { keyOf, parseKey } from '../../../atlas/src/ids.ts'
+import { isId, keyOf, parseKey } from '../../../atlas/src/ids.ts'
 import type { Ref } from '../../../atlas/src/ids.ts'
 import { go, here, linkOf, overview, readLink, resume, start } from '../../../atlas/src/nav/index.ts'
 import type { Nav, Place } from '../../../atlas/src/nav/index.ts'
@@ -10,7 +10,7 @@ import type { Nav, Place } from '../../../atlas/src/nav/index.ts'
 export type Outcome = { status: string; conclusion: string | null }
 export type Seen = Outcome & { read: number }
 export type Item = {
-  kind: string; change: string | null; text: string; refs: string[]; urls: string[]
+  kind: string; change: string | null; text: string; refs: string[]; records: number[]; urls: string[]; read?: number
   between?: { from: number; to: number }; before?: string; move?: string; who?: string[]
 }
 export type Job = Seen & { ref: string; url: string; name: string; ran: string }
@@ -36,7 +36,10 @@ const refuse = (why: string): never => { throw new Refused(why) }
 type Fields = Record<string, unknown>
 const object = (v: unknown, at: string): Fields => typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Fields : refuse(at + ' is not an object')
 const list = <T>(v: unknown, at: string, one: (x: unknown, at: string) => T): T[] => Array.isArray(v) ? v.map((x, i) => one(x, at + '[' + i + ']')) : refuse(at + ' is not a list')
-const words = (v: unknown, at: string): string => typeof v === 'string' && v.trim() && v.length <= 24000 ? v : refuse(at + ' is not a text')
+const words = (v: unknown, at: string): string => typeof v !== 'string' || !v.trim() ? refuse(at + ' is not a text')
+  : v.length <= 200_000 ? v : refuse(at + ' is too long')
+const whole = (v: unknown, at: string): number => Number.isSafeInteger(v) ? v as number : refuse(at + ' is not a whole number')
+const attemptOf = (run: string): number | null => { const m = /^actions-\d+-(\d+)$/.exec(run); return m && Number(m[1]) }
 const orNull = <T>(v: unknown, read: (x: unknown) => T): T | null => v === null ? null : read(v)
 const oneOf = <T extends string>(v: unknown, at: string, ...of: T[]): T => of.includes(v as T) ? v as T : refuse(at + ' is not one of ' + of.join(', '))
 const time = (v: unknown, at: string): number => typeof v === 'number' && Math.abs(v) <= 8.64e15 ? v : refuse(at + ' is not a time')
@@ -57,16 +60,22 @@ function reportIn(raw: Fields): Report {
     if (!got) return refuse(at + ' names nothing')
     return got.project === project ? v as string : refuse(at + ' is of another project')
   }
+  const change = (v: unknown, at: string): string => {
+    const name = words(v, at)
+    // A name that no ref can be made of could be neither marked nor opened.
+    return isId(name) ? name : refuse(at + ' names nothing')
+  }
   const item = (v: unknown, at: string): Item => {
     const o = object(v, at)
     const out: Item = {
-      kind: words(o.kind, at + '.kind'), change: orNull(o.change, x => words(x, at + '.change')), text: words(o.text, at + '.text'),
-      refs: list(o.refs, at + '.refs', ref), urls: list(o.urls, at + '.urls', url).filter(Boolean),
+      kind: words(o.kind, at + '.kind'), change: orNull(o.change, x => change(x, at + '.change')), text: words(o.text, at + '.text'),
+      refs: list(o.refs, at + '.refs', ref), records: list(o.records, at + '.records', whole), urls: list(o.urls, at + '.urls', url).filter(Boolean),
     }
     if (o.between !== undefined && o.between !== null) {
       const b = object(o.between, at + '.between')
       out.between = { from: read(b.from, at + '.between.from'), to: read(b.to, at + '.between.to') }
     }
+    if (o.read !== undefined) out.read = read(o.read, at + '.read')
     if (o.before !== undefined) out.before = words(o.before, at + '.before')
     if (o.move !== undefined) out.move = words(o.move, at + '.move')
     if (o.who !== undefined) out.who = list(o.who, at + '.who', words)
@@ -84,14 +93,16 @@ function reportIn(raw: Fields): Report {
     const covers = oneOf(o.covers, at + '.covers', 'the same revision', 'another revision')
     if ((covers === 'the same revision') !== (r.revision === left.revision)) refuse(at + ' says it covers ' + covers + ', and it does not')
     if (run === keyOf(runOf(left)!)) refuse(at + ' is the run that was left')
+    const attempt = whole(o.attempt, at + '.attempt'), its = attemptOf(r.run), mine = attemptOf(left.run)
+    if (its !== null && its !== attempt) refuse(at + ' says attempt ' + attempt + ', and its run is attempt ' + its)
+    if (its !== null && mine !== null && its < mine && r.run.replace(/\d+$/, '') === left.run.replace(/\d+$/, '')) refuse(at + ' is an earlier attempt than the one left')
     const job = orNull(o.job, x => {
       const j = object(x, at + '.job'), key = ref(j.ref, at + '.job.ref')
       if (parseKey(key)!.kind !== 'result' || !under(key, run)) refuse(at + '.job is no result of that run')
       return { ...seen(j, at + '.job'), ref: key, url: url(j.url, at + '.job.url'), name: words(j.name, at + '.job.name'), ran: words(j.ran, at + '.job.ran') }
     })
     return {
-      run, url: url(o.url, at + '.url'), revision: r.revision, covers, job, head: oneOf(o.head, at + '.head', 'yes', 'no', 'not known'),
-      attempt: Number.isSafeInteger(o.attempt) ? o.attempt as number : refuse(at + '.attempt is not a number'),
+      run, url: url(o.url, at + '.url'), revision: r.revision, attempt, covers, job, head: oneOf(o.head, at + '.head', 'yes', 'no', 'not known'),
       outcome: outcome(object(o.outcome, at + '.outcome'), at + '.outcome'), text: words(o.text, at + '.text'),
       cannotTell: list(o.cannotTell, at + '.cannotTell', words), read: read(o.read, at + '.read'),
     }
@@ -116,9 +127,12 @@ function reportIn(raw: Fields): Report {
       const h = object(x, 'back.head')
       return { now: words(h.now, 'back.head.now'), moved: h.moved === true, read: read(h.read, 'back.head.read') }
     })
+    if (new Set(subjects.map(s => s.of)).size !== subjects.length) refuse('back says what was left twice')
     const mine = 'revision' in at ? at.revision : undefined
     if (head && head.moved !== (mine !== undefined && head.now !== mine)) refuse('back.head does not say whether it moved')
-    if (head) for (const n of subjects.flatMap(s => s.newer)) if (n.head !== 'not known' && (n.head === 'yes') !== (n.revision === head.now)) refuse('A newer run and back.head disagree about the head')
+    // This is the head of the place's change. What was picked there may be of another one.
+    const same = subjects.filter(s => { const r = parseKey(s.ref)!; return 'change' in at && 'change' in r && r.change === at.change })
+    if (head) for (const n of same.flatMap(s => s.newer)) if (n.head !== 'not known' && (n.head === 'yes') !== (n.revision === head.now)) refuse('A newer run and back.head disagree about the head')
     return { link, place, head, subjects }
   })
 
@@ -129,11 +143,13 @@ function reportIn(raw: Fields): Report {
     changes: list(raw.changes, 'changes', item), next: list(raw.next, 'next', item),
     independent: {
       read: orNull(free.read, x => read(x, 'independent.read')), clear: list(free.clear, 'independent.clear', item),
-      room: orNull(free.room, x => Number.isSafeInteger(x) ? x as number : refuse('independent.room is not a number')),
+      room: orNull(free.room, x => whole(x, 'independent.room')),
     },
     back,
   }
   if (sections.reduce((n, s) => n + s.of(report).length, 0) > 2000) refuse('It has more than 2,000 entries')
+  if (sections.reduce((n, s) => n + s.of(report).reduce((m, i) => m + i.refs.length, 0), 0) > 10_000) refuse('Its entries name more than 10,000 things')
+  if ([...named(report)].filter(k => parseKey(k)!.kind === 'change').length > 500) refuse('It names more than 500 changes')
   return report
 }
 
@@ -213,7 +229,25 @@ export function roleOf(report: Report, key: string): Role {
 
 export const short = (revision: string) => revision.slice(0, 7)
 export const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-export const came = (o: Outcome) => o.conclusion ?? o.status + ', no result yet'
+// GitHub's own words. Another source's, or somebody's, are only quoted: an outcome is never an approval.
+const own = ['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required', 'stale', 'startup_failure', 'queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending']
+const plain = (s: string) => own.includes(s) ? s : '"' + s + '"'
+export const came = (o: Outcome) => o.conclusion !== null ? plain(o.conclusion) : plain(o.status) + ', no result yet'
+
+/** What the two observations read of a thing, and the latest of it by the time it was read. */
+export function readings({ then, now }: Pick<Subject, 'then' | 'now'>): { latest: Seen | null; earlier: string; later: string } {
+  const one = (s: Seen | null) => s ? came(s) + ' · ' + when(s.read) : 'not read'
+  const again = then && now ? now.read - then.read : 1
+  return { latest: again < 0 ? then : now ?? then, earlier: one(then), later: again === 0 ? 'the same reading, not read again' : one(now) + (again < 0 ? ' · an older reading' : '') }
+}
+
+/** What to call a newer run beside the thing left. It has a result to compare only where the source matched one, and `run` is what the whole run came to where it has none. */
+export function beside(n: Newer, left: Ref): { tag: string; is: string; run: string | null } {
+  if (left.kind !== 'result') return { tag: 'Newer · ' + n.covers, is: came(n.outcome), run: null }
+  if (!n.job) return { tag: 'Newer run · ' + n.covers, is: 'no result to put beside it', run: came(n.outcome) }
+  if (n.job.ran === 'in an earlier attempt') return { tag: 'Listed again · ' + n.covers, is: came(n.job) + ', from an earlier attempt', run: null }
+  return { tag: 'Newer · ' + n.covers, is: came(n.job) + (n.job.ran === 'in this attempt' ? '' : ', whether it ran there is not known'), run: null }
+}
 
 /** What a person calls a thing. A result goes by its job's name where the report has it. */
 export function nameOf(report: Report, ref: Ref): string {
@@ -253,6 +287,14 @@ export function markers(report: Report): { ref: string; text: string }[] {
 export function placeLeft(report: Report): Place | null {
   const got = report.back && readLink(report.back.link)
   return got?.ok && got.value.ref.kind !== 'project' ? got.value : null
+}
+export type Left = { ref: Ref; subject: Subject | null }
+/** Where one left off, and what was picked there when that is another thing. */
+export function leftAt(report: Report): Left & { picked: Left | null } | null {
+  const place = placeLeft(report)
+  if (!place) return null
+  const one = (ref: Ref): Left => ({ ref, subject: report.back!.subjects.find(s => s.ref === keyOf(ref)) ?? null })
+  return { ...one(place.ref), picked: place.selection && keyOf(place.selection) !== keyOf(place.ref) ? one(place.selection) : null }
 }
 /** A fresh atlas opens on the whole program, with the place that was left waiting. */
 export function opened(report: Report): Nav {

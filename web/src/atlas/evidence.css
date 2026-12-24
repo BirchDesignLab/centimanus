@@ -13,6 +13,10 @@
 .at-newer { border-left: 3px double var(--gold); padding: 2px 0 6px 16px; margin: 20px 0 }
 .atlas .at-newer .at-step { border-top: 0; margin-top: 4px; padding: 10px 0 }
 .at-unknown { border: 1px dashed var(--dim); padding: 12px 14px; margin: 12px 0 }
+.at-long summary { cursor: pointer; font: 16px/1.47 var(--serif); color: var(--sub); overflow-wrap: anywhere }
+.at-long[open] summary span { display: none }
+.at-long summary span { color: var(--gold) }
+.atlas .at-newer > p, .atlas .at-newer .at-long p { font-size: 15px; margin: 4px 0 10px }
 .at-unknown li { font: 15px/1.45 var(--serif); color: var(--sub); margin-top: 8px; overflow-wrap: anywhere }
 .at-found { border-top: 1px solid var(--rule); margin-top: 22px }
 .at-found summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 0; cursor: pointer; font: 22px/1.2 var(--serif); letter-spacing: -.03em; list-style: none }
@@ -28,3 +32,5 @@
 .atlas .at-ways { justify-content: flex-start; gap: 4px 16px }
 /* The example says that it is one wherever its dial shows, on a narrow map too. */
 .at-field .at-local.is-dated { display: block; bottom: auto; top: 14px; padding: 4px 10px; border: 1px solid var(--rule); background: var(--deep); color: var(--sub); white-space: nowrap }
+/* The panel holds the keyboard after a step, and its ring stays inside it. */
+.at-panel .at-scroll:focus-visible { outline-offset: -2px }

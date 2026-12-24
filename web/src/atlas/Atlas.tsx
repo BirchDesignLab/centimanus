@@ -6,7 +6,7 @@ import { back, forward, go, here, look, overview, resume } from '../../../atlas/
 import type { Nav, Viewport } from '../../../atlas/src/nav/index.ts'
 import { areas } from './relief.ts'
 import type { Area, Point } from './relief.ts'
-import { areaRef, blank, decode, directory, encode, fromReport, initial, isExample, keep, label, link, project, propose, removeNote, result, storageKey, thoughts } from './workspace.ts'
+import { areaRef, blank, decode, directory, encode, fromReport, initial, isExample, keep, label, link, project, propose, removeNote, result, storageKey, thoughts, within } from './workspace.ts'
 import type { Board, Collection, Entry, Note, Proposal, Workspace } from './workspace.ts'
 import { changeOf, isReport, isThere, markers, nameOf, placeLeft, returned, said, toReport, when } from './evidence.ts'
 import { Evidence } from './Evidence.tsx'
@@ -102,7 +102,9 @@ export function Atlas() {
   const left = report ? placeLeft(report) : null, there = !!report && isThere(report, nav)
   const selection = note?.id ?? (report ? mark?.id ?? null : subjectOf(focus))
   const dated = sample && !thread && !note && (focus.kind === 'run' || focus.kind === 'result')
-  const panel = useRef<HTMLDivElement>(null), seen = useRef(subject)
+  // Two atlases can hold one thing. What is typed about it in one stays there.
+  const unsent = file.id + ' ' + subject, shown = open ? subject : ''
+  const panel = useRef<HTMLDivElement>(null), seen = useRef(shown)
   const entries = board.entries.filter(m => m.subject === subject)
   const subjectName = (key: string) => areas.includes(key as Area) ? directory[key as Area].title : board.notes.find(n => n.id === key)?.text ?? key
   const connected = board.links.flatMap(([a,b]) => a === selection ? [b] : b === selection ? [a] : [])
@@ -152,9 +154,9 @@ export function Atlas() {
 
   // A step taken in the panel takes the button it was on away. The panel keeps the keyboard's place.
   useEffect(() => {
-    if (seen.current !== subject && document.activeElement === document.body) panel.current?.focus({ preventScroll: true })
-    seen.current = subject
-  }, [subject])
+    if (seen.current !== shown && document.activeElement === document.body) panel.current?.focus({ preventScroll: true })
+    seen.current = shown
+  }, [shown])
 
   function dismiss() { modal(null); complain(''); copyState(false) }
   function mode(next: Tool) { choose(next); setLinked(null); tell('') }
@@ -170,7 +172,7 @@ export function Atlas() {
     if (report) {
       // Its marker comes to the middle, closer for a run or a result. The report names no area.
       const change = changeOf(ref), at = change && board.notes.find(n => n.ref === keyOf(change))
-      const near = at ? fit([at], bounds()) : current.viewport
+      const near = at ? fit([at], bounds()) : within(current.viewport)
       navigate(go(nav, ref, { viewport: at && ref.kind !== 'change' ? { ...near, zoom: 2.45 } : near }))
       return
     }
@@ -256,10 +258,10 @@ export function Atlas() {
     else edit({ ...board, notes: board.notes.map(move) })
   }
   function message() {
-    const text = entry[subject]?.trim()
+    const text = entry[unsent]?.trim()
     if (!text) return
     edit({ ...board, entries: [...board.entries, { id: id(), voice, text, subject }] })
-    type({ ...entry, [subject]: '' })
+    type({ ...entry, [unsent]: '' })
   }
   function exportFile() {
     const link = document.createElement('a')
@@ -392,10 +394,10 @@ export function Atlas() {
               <button className="at-inline" onClick={() => modal('brief')}>View brief <Icon name="go" size={15}/></button>
             </div>
             <div className="at-entry">
-              <textarea rows={3} maxLength={6000} value={entry[subject] ?? ''} onChange={e => type({ ...entry, [subject]: e.target.value })}
+              <textarea rows={3} maxLength={6000} value={entry[unsent] ?? ''} onChange={e => type({ ...entry, [unsent]: e.target.value })}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) message() }}
                 aria-label="Thread entry" placeholder={voice === 'You' ? 'Write a thought…' : 'Paste a reply…'}/>
-              <ToolButton icon="add" name="Add to thread" off={!entry[subject]?.trim()} onClick={message}/>
+              <ToolButton icon="add" name="Add to thread" off={!entry[unsent]?.trim()} onClick={message}/>
             </div>
           </div>
         </> : <div className="at-scroll" key={subject} ref={panel} tabIndex={-1}>
