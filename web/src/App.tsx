@@ -368,6 +368,7 @@ export function App() {
         <div className="masthead__name">Inbox</div>
         <Tally inbox={inbox} stops={stops} wire={wire} />
         <div className="masthead__tools">
+          <a className="btn btn--bare" href="?atlas">Atlas ↗</a>
           {lost && <span className="lost">Not reaching the inbox</span>}
           <button type="button" className="btn btn--bare" onClick={() => void cycleAlerts()} title={ALERT_HELP[alerts]}>
             {ALERT_WORDS[alerts]}

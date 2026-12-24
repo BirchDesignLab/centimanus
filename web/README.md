@@ -4,9 +4,20 @@
 
 Start with **Needs you** for a blocked session. Check **Your move** for a finished turn you haven't read. When a run looks expensive, follow it down to the individual attempts in **The books**.
 
-[Walk through the demo](../docs/tour.md) · [Session details](#a-sessions-sheet) · [Run charts](#a-run) · [Room](#the-room) · [Wire](#the-wire) · [Components](#components)
+[Walk through the demo](../docs/tour.md) · [Atlas](#atlas) · [Session details](#a-sessions-sheet) · [Run charts](#a-run) · [Room](#the-room) · [Wire](#the-wire) · [Components](#components)
 
 ![Illustrated demo. A request to push a branch appears alongside the instruction to stop before publishing.](../docs/img/inbox.svg)
+
+## Atlas
+
+Open **Atlas** in the inbox or visit `/?atlas` in the web app. The page works without an inbox connection. It opens a historical Centimanus example on the first visit.
+
+- **Explore** through Records, change #147, the six writers and the saved result for w2. Each dial track shows one writer's longest write. **Whole system** remembers the original result, revision and viewport while you look elsewhere. Use **Return** to go back.
+- **New atlas** opens a personal map. Type, double-click, draw or drop a text file. Drag notes or use the arrow keys on a focused note. The contours follow your arrangement. Use **Link** and choose two items to connect them. Repeat to unlink. Press `0` to fit your work.
+- **Thread** stores text about the current subject. Paste a reply or write a thought. Try `Sketch → Rehearse → Decide` and choose **Try on map**. Move the drafts and compare with **Before**. **Keep** adds the group as one undoable edit. **Discard** leaves existing work alone. Up to twelve pieces can be previewed at once. Longer lists stay together. A brief is for copying into another session. This page makes no model calls and starts no work.
+- **Import** accepts text, Markdown, a saved atlas or a report from [`atlas since --json`](../atlas/README.md). Reports become editable notes from that snapshot. A note can be stale. Verify against the original source before acting.
+
+Saved maps, threads and places live in this browser under `centimanus.atlas.v1`. Unkept drafts and undo history last for the visit. Open the **Atlas** menu to switch projects or export the current one. A file contains the text on that map, including imported evidence and replies. Keep it private if the contents are private.
 
 ## Keyboard
 
