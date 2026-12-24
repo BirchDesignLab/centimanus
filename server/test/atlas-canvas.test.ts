@@ -195,6 +195,21 @@ test('Keep, where it is off, says what is true', () => {
   assert.deepEqual([standing(asks).state, choices(asks).length, keepOff(asks)], ['whole', 1, 'There is nothing to keep but a choice to make.'])
 })
 
+test('an answer that broke off with words alone is not said to have brought nothing', () => {
+  const at = { turn: 't1', attempt: 0 }, begun = all(none, events(0).slice(0, 1)), said = all(none, events(0).slice(0, 2))
+  assert.equal(said.turns.turns[0]!.events[1]!.type, 'say')
+  const nothing = 'The answer had changed nothing here.'
+  assert.equal(stateLine(told(said, { ...at, what: 'lost', why: 'It stopped.' })), 'The answer broke off: \u2068It stopped.\u2069 ' + nothing)
+  assert.equal(stateLine(told(said, { ...at, what: 'lost' })), 'Connection lost. ' + nothing)
+  assert.equal(stateLine(told(said, { ...at, what: 'cancelled' })), 'Cancelled. ' + nothing)
+  assert.equal(stateLine(said, true), 'Nobody answers here any more. ' + nothing)
+  // A part that waits for one before it did arrive, though nothing of it counts yet.
+  assert.equal(stateLine(told(all(begun, events(0).slice(2, 3)), { ...at, what: 'lost' })), 'Connection lost. ' + nothing)
+  // Only opened, or with no words in what was said, it had brought nothing.
+  assert.equal(stateLine(told(begun, { ...at, what: 'lost' })), 'Connection lost. Nothing had arrived.')
+  assert.equal(stateLine(told(all(begun, [{ ...events(0)[1]!, type: 'say', text: ' ' } as CanvasEvent]), { ...at, what: 'lost' })), 'Connection lost. Nothing had arrived.')
+})
+
 test('what is off, or passed over, says why', () => {
   const two = told(ask(all(none, events(0).slice(0, 3)), 't2'), { turn: 't2', attempt: 0, what: 'cancelled' })
   assert.match(stateLine(two), /arriving/)
