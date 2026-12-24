@@ -42,15 +42,22 @@ export function suite(cwd = root) {
   const [node, ...rest] = [...script.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2])
   const flags = rest.filter((a) => a.startsWith('-'))
   const globs = rest.slice(flags.length)
-  // Every glob has a star, so the value of a flag written with a space is not taken for one.
-  if (node !== 'node' || !flags.includes('--test') || !globs.length || globs.some((g) => g.startsWith('-') || !g.includes('*')) || /[&|<>^%$;']/.test(script)) throw new Error(`the test script is not node, then its flags, then its globs: ${script}`)
+  // Every glob has a star, so the value of a flag written with a space is not taken for one. A quote
+  // inside a flag (--name="x") would stay in it here and not in a shell, so it is refused.
+  if (node !== 'node' || !flags.includes('--test') || !globs.length || globs.some((g) => g.startsWith('-') || !g.includes('*')) || flags.some((f) => f.includes('"')) || /[&|<>^%$;']/.test(script)) throw new Error(`the test script is not node, then its flags, then its globs: ${script}`)
   return { flags, globs }
 }
+
+// In a file's name: what a shell reads in quotes too, and a comma in braces, which node splits however it is escaped.
+const MISREAD = /[$`"!]|\{[^}]*,/
 
 /** The files `npm test` runs: what its globs match on disk. Node looks in no node_modules, so neither does this. */
 export function inventory(cwd = root) {
   const files = suite(cwd).globs.flatMap((g) => fs.globSync(g, { cwd })).map((f) => f.split(path.sep).join('/'))
-  return [...new Set(files)].filter((f) => !f.split('/').includes('node_modules')).sort()
+  const found = [...new Set(files)].filter((f) => !f.split('/').includes('node_modules')).sort()
+  const odd = found.filter((f) => MISREAD.test(f))
+  if (odd.length) throw new Error(`rename ${odd.join(' and ')}: a test file's name holds no $, \`, " or !, and no comma in braces, which node or a shell reads as something else`)
+  return found
 }
 
 /** The files of one shard: all of them sorted, by code unit as sort() does on every machine, and every SHARDS-th one taken. */

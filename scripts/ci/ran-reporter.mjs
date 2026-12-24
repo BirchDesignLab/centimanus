@@ -30,7 +30,14 @@ export default async function* ranReporter(source) {
     if (type === 'test:summary') {
       if (!data.file) continue
       const { tests: cases, skipped, failed, cancelled } = data.counts
-      Object.assign(of(data.file), { cases, skipped, failed: failed + cancelled, whole: true })
+      // A hook that failed after the cases is in no count: the file itself was reported as failed.
+      const f = of(data.file)
+      Object.assign(f, { cases, skipped, failed: failed + cancelled || f.failed, whole: true })
+    } else if (data?.file && data.name && data.nesting === 0 && path.resolve(data.name) === path.resolve(data.file)) {
+      // The file itself, which node runs as a test of its own.
+      const f = of(data.file)
+      if (type === 'test:complete') f.ms = Math.round(data.details?.duration_ms ?? 0)
+      if (type === 'test:fail' && !f.failed) f.failed = 1
     } else if (data?.entryFile) {
       // A case, or a suite, that a file reported: entryFile is the file node ran, and file is where
       // the case was written.
@@ -40,11 +47,6 @@ export default async function* ranReporter(source) {
       f.cases += 1
       if (data.skip !== undefined) f.skipped += 1
       if (type === 'test:fail') f.failed += 1
-    } else if (data?.file && data.name && data.nesting === 0 && path.resolve(data.name) === path.resolve(data.file)) {
-      // The file itself, which node runs as a test of its own.
-      const f = of(data.file)
-      if (type === 'test:complete') f.ms = Math.round(data.details?.duration_ms ?? 0)
-      if (type === 'test:fail' && !f.failed) f.failed = 1
     }
   }
   for (const f of files.values()) yield JSON.stringify(f) + '\n'

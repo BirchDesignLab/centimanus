@@ -175,7 +175,7 @@ test('the whole suite is the command of npm test and the reporters, read from it
   assert.equal(['node', ...flags, ...globs.map((g) => `"${g}"`)].join(' '), JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.test)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-ci-suite-'))
   try {
-    for (const bad of ['node --test', 'node "a/*.ts"', 'tsc && node --test "a/*.ts"', 'node --test "a/*.ts" --test-only', 'node --test $X "a/*.ts"', 'node --test --import ./x.mjs "a/*.ts"', 'npx x --test "a/*.ts"', 'tsx --test "a/*.ts"']) {
+    for (const bad of ['node --test', 'node "a/*.ts"', 'tsc && node --test "a/*.ts"', 'node --test "a/*.ts" --test-only', 'node --test $X "a/*.ts"', 'node --test --import ./x.mjs "a/*.ts"', 'npx x --test "a/*.ts"', 'tsx --test "a/*.ts"', 'node --test --test-name-pattern="passes" "a/*.ts"', 'node --test --test-name-pattern="it passes" "a/*.ts"']) {
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: bad } }))
       assert.throws(() => suite(dir), /the test script is not/, bad)
     }
@@ -235,6 +235,23 @@ test('a glob that both the shards and the look lose is still found, by the names
 
 test('a file whose name is a glob is given to node as itself', () => {
   assert.equal(suiteArgv({ files: ['a/test/[x]{y}(z).test.ts'] }).at(-1), 'a/test/[[]x[]][{]y[}][(]z[)].test.ts')
+})
+
+test('a test file whose name node or a shell would read as something else is refused, and the odd names that work are not', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-ci-names-'))
+  const holds = (name) => {
+    fs.rmSync(path.join(dir, 'a'), { recursive: true, force: true })
+    fs.mkdirSync(path.join(dir, 'a'))
+    fs.writeFileSync(path.join(dir, 'a', name), '')
+    return () => inventory(dir)
+  }
+  try {
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node --test "a/*.test.ts"' } }))
+    for (const bad of ['{x,y}.test.ts', 'a$b.test.ts', 'a`b.test.ts', 'a!b.test.ts']) assert.throws(holds(bad), /rename/, bad)
+    for (const good of ['[odd] {name}.test.ts', 'a,b.test.ts', "it's & 5%.test.ts"]) assert.deepEqual(holds(good)(), [`a/${good}`])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 const RUN = JSON.stringify({ temp: TEMP.test })
@@ -418,6 +435,15 @@ test('a failure planted in one shard of the small repo fails that shard, takes i
   assert.equal(held.code, 1)
   assert.match(held.out, new RegExp(`test: no list from shard ${holder} of ${SHARDS}`))
   write('wire/test/a.test.ts', PASSES)
+})
+
+test('a file that fails only in a hook after its cases is named among the files that failed', () => {
+  write('server/test/hook.test.ts', "import { after, test } from 'node:test'\nafter(() => { throw new Error('in the hook') })\ntest('passes', () => {})\n")
+  const holder = Array.from({ length: SHARDS }, (_, i) => i + 1).find((i) => filesOf(i, world).includes('server/test/hook.test.ts'))
+  const r = shard('test', holder)
+  fs.rmSync(path.join(world, 'server/test/hook.test.ts'))
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, /To run just the files that failed: node .* server\/test\/hook\.test\.ts$/m)
 })
 
 test('a flag added to the test script reaches the shards of both runs, and a glob taken away from it fails the look', () => {
