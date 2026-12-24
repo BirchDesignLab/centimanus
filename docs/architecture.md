@@ -60,6 +60,7 @@ The default data folder is `data/` in the main Centimanus checkout. Linked workt
 | Surface | Local evidence | Outside the process |
 | --- | --- | --- |
 | Demo | Recreates `sandbox/demo-data/` at startup. Sample Room is read-only. | Loopback traffic. No vendor model call. |
+| Talk | Each conversation under `talk/` in the data folder: what you typed, the exact text that was shared (the design as you saw it is in that text), and the answer | Nothing. A script answers, and only with `CENTIMANUS_TALK=offline` set. |
 | Inbox | `journal.db` can include prompts, paths, commands, replies and user marks. Old events and sessions are pruned at startup on a 30-day policy. | Browser on `127.0.0.1`. Optional hooks add token-bearing URLs to Claude settings. |
 | Standalone Codex | Selected facts from recent exec and desktop thread rollouts, a thread's messages, questions and answers included. The reader omits reasoning, tool output and account IDs. | Reads local files. Room has a separate account check. |
 | Live Room | `limits.json`, last known windows and active calls | Engine subprocess checks sign-ins and can request live Codex usage. Claude freshness can involve a paid call. |

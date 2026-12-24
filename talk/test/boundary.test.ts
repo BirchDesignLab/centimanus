@@ -1,0 +1,49 @@
+// The boundary, by reading the source. The conversations import node's own modules, themselves and the
+// contract, and nothing else. No other part imports them: the server starts them as a process.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { isBuiltin } from 'node:module'
+import path from 'node:path'
+import { test } from 'node:test'
+
+const ROOT = path.resolve(import.meta.dirname, '..', '..')
+const SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"`])([^'"`\n]+)\1/g
+const CONTRACT = 'atlas/src/canvas/events.ts'
+
+// Comments are prose, and prose says `from` too.
+const code = (source: string): string => source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '')
+const specs = (source: string): string[] => [...code(source).matchAll(SPEC)].map((m) => m[2] as string)
+const target = (file: string, spec: string): string => path.relative(ROOT, path.resolve(path.dirname(file), spec)).split(path.sep).join('/')
+const sources = (dir: string): string[] =>
+  fs
+    .readdirSync(path.join(ROOT, dir), { recursive: true, withFileTypes: true })
+    .filter((d) => d.isFile() && /\.(ts|tsx|mjs)$/.test(d.name))
+    .map((d) => path.join(d.parentPath, d.name))
+
+const allowed = (file: string, spec: string): boolean =>
+  spec.startsWith('node:') ? isBuiltin(spec) : spec.startsWith('.') && (target(file, spec).startsWith('talk/src/') || target(file, spec) === CONTRACT)
+
+test('talk/src imports only node, itself and the contract', () => {
+  let seen = 0
+  for (const file of sources('talk/src')) {
+    for (const spec of specs(fs.readFileSync(file, 'utf8'))) {
+      seen++
+      assert.ok(allowed(file, spec), `${path.relative(ROOT, file)} imports ${spec}`)
+    }
+  }
+  assert.ok(seen >= 20, 'the imports were found')
+  const file = path.join(ROOT, 'talk', 'src', 'x.ts')
+  for (const spec of ['../../engine/src/seats/proc.ts', '../../server/src/http.ts', '../../atlas/src/ids.ts', '../../atlas/src/canvas/other.ts', '../../records/src/db.ts', 'left-pad']) assert.ok(!allowed(file, spec), spec)
+})
+
+test('no part behind the page imports the conversations, and they open no connection themselves', () => {
+  for (const file of ['server/src', 'engine/src', 'records/src', 'conductor/src', 'wire/src', 'compare/src', 'check/src', 'atlas/src'].flatMap(sources)) {
+    for (const spec of specs(fs.readFileSync(file, 'utf8'))) assert.ok(!spec.startsWith('.') || !target(file, spec).startsWith('talk/'), `${path.relative(ROOT, file)} imports ${spec}`)
+  }
+  for (const file of sources('talk/src')) assert.doesNotMatch(code(fs.readFileSync(file, 'utf8')), /node:(?:https?|http2|net|tls|dgram|dns)\b|\bfetch\s*\(|\bWebSocket\b/, file)
+})
+
+test('nothing here starts a program', () => {
+  for (const file of sources('talk/src')) assert.doesNotMatch(code(fs.readFileSync(file, 'utf8')), /node:(?:child_process|cluster|worker_threads)\b/, file)
+})

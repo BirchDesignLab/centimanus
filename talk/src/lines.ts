@@ -1,0 +1,258 @@
+// What is kept of a conversation: one object a line, and what the lines come to. Pure. The page gets
+// these very lines, each with its number, so what it sees is what is on the disk.
+//
+// `take` is the one place that says which line may follow which. A line is held to it before it is
+// written, and every line again when a file is read, so a file whose lines do not go together is seen.
+//
+// The contract's events (`atlas/src/canvas/events.ts`) are lines of kind `event`, whole and as they
+// are. What only the transport knows is in the other kinds, never inside an event.
+
+import { readEvent } from '../../atlas/src/canvas/events.ts'
+import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
+
+export type ProviderName = 'offline' | 'codex'
+
+/** Why an answer did not come, or stopped. Each has words of its own in `words.ts`. */
+export const PROBLEMS = [
+  'not signed in', 'no room', 'other version', 'not found', 'closed', 'child died', 'no answer', 'turn failed', 'interrupted',
+  'thread gone', 'thread archived', 'thread busy', 'thread moved on', 'other tool', 'limits not taken', 'past its limits',
+  'part missing', 'too long', 'restarted', 'shut down', 'script',
+] as const
+export type Problem = (typeof PROBLEMS)[number]
+
+/** A thread of the provider's own, as it was when we last had it. `tool` is the version of the tool it was born with. */
+export type Thread = { id: string; createdAt: number; tool: number }
+
+export const NOTES = ['refused a proposal', 'refused a request', 'late', 'another model', 'loaded instructions', 'text differs'] as const
+export type Note = (typeof NOTES)[number]
+
+/**
+ * done        The answer is whole.
+ * failed      The provider said it gives up, or was never asked.
+ * cancelled   The person stopped it. `confirmed` is false when the provider never said it had stopped.
+ * broken off  The answer stopped with nobody saying it was over.
+ */
+export type End =
+  | { how: 'done' }
+  | { how: 'failed' | 'broken off'; problem: Problem; words: string }
+  | { how: 'cancelled'; confirmed: boolean; words: string }
+
+export type Body =
+  /** Always line 1. */
+  | { kind: 'conversation'; v: 1; conversation: string; project: string; subject: string; label: string }
+  /** What the person typed, and `shared`, the exact text the provider is given for it. It begins attempt 0. */
+  | { kind: 'message'; turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string }
+  /** The same turn again. */
+  | { kind: 'retry'; turn: string; attempt: number }
+  /** Which thread answers, and whether it was made now or gone on with. */
+  | { kind: 'thread'; turn: string; attempt: number; how: 'new' | 'resumed'; thread: Thread; model: string; effort: string; version: string }
+  /** The provider has the message, as its own turn `id`. */
+  | { kind: 'taken'; turn: string; attempt: number; id: string }
+  | { kind: 'event'; event: CanvasEvent }
+  /** Something about the attempt that a person may want to know. It changes nothing. */
+  | { kind: 'note'; turn: string; attempt: number; what: Note; words: string }
+  /** The person asked for a stop. Nothing more of the answer is let in. */
+  | { kind: 'stopping'; turn: string; attempt: number }
+  | ({ kind: 'ended'; turn: string; attempt: number } & End)
+  /** The person asked for a new thread: the next message starts one. */
+  | { kind: 'new thread' }
+  /** Line `of` was cut short by a crash and says nothing. With `from`, so was every line from that one on. */
+  | { kind: 'cut'; of: number; from?: number }
+
+/** `line` is its place in the file, from 1. `provider` is on every line, so nothing scripted is ever taken for an answer. */
+export type Line = { line: number; at: number; provider: ProviderName } & Body
+
+/** `next` is the number the next event has. `closed` is the contract's own last event, once it is there. */
+export type Attempt = { attempt: number; next: number; closed: 'done' | 'failed' | 'cancelled' | null; stopping: boolean; taken: string | null; end: End | null }
+export type Turn = { turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string; attempts: Attempt[] }
+export type State = {
+  lines: number
+  conversation: string
+  project: string
+  provider: ProviderName
+  turns: Turn[]
+  /** The thread the next message goes on with, or null for a new one. `last` is the last turn of it that we kept. */
+  thread: (Thread & { last: string | null }) | null
+  /** How many turns came before the person last asked for a new thread. */
+  fresh: number
+}
+
+export class Damaged extends Error {}
+const wrong = (why: string): never => { throw new Damaged(why) }
+
+const CONVERSATION = /^c-[0-9a-f]{32}$/
+/** Our own id of a conversation. It names a folder, so nothing else is ever joined to a path. */
+export const isConversation = (v: unknown): v is string => typeof v === 'string' && CONVERSATION.test(v)
+
+const text = (v: unknown, what: string): string => (typeof v === 'string' ? v : wrong(`${what} is not a text`))
+const whole = (v: unknown, what: string): number => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : wrong(`${what} is not a whole number`))
+const known = (list: readonly unknown[], v: unknown): boolean => list.includes(v)
+
+export const runningOf = (s: State): { turn: Turn; attempt: Attempt } | null => {
+  const turn = s.turns.at(-1)
+  const attempt = turn?.attempts.at(-1)
+  return turn && attempt && !attempt.end ? { turn, attempt } : null
+}
+
+const attemptOf = (attempt: number): Attempt => ({ attempt, next: 0, closed: null, stopping: false, taken: null, end: null })
+
+function readEnd(l: Record<string, unknown>): End {
+  if (l.how === 'done') return { how: 'done' }
+  const words = text(l.words, 'the words of an end')
+  if (l.how === 'cancelled') return { how: 'cancelled', confirmed: typeof l.confirmed === 'boolean' ? l.confirmed : wrong('a cancel does not say whether it was confirmed'), words }
+  if (l.how !== 'failed' && l.how !== 'broken off') return wrong('an end of a kind this version does not know')
+  return known(PROBLEMS, l.problem) ? { how: l.how, problem: l.problem as Problem, words } : wrong('an end for a reason this version does not know')
+}
+
+/** The state before any line. Only `take` fills it. */
+export const nothing = (): State => ({ lines: 0, conversation: '', project: '', provider: 'offline', turns: [], thread: null, fresh: 0 })
+
+/** One more line. Throws `Damaged`, with the state as it was, when the line does not go with those before it. */
+export function take(s: State, v: unknown): void {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return wrong('a line is not an object')
+  const l = v as Record<string, unknown>
+  if (l.line !== s.lines + 1) wrong('a line has the number of another')
+  whole(l.at, 'the time of a line')
+  if (s.lines === 0) {
+    if (l.kind !== 'conversation' || l.v !== 1) wrong('the first line is not the start of a conversation of this version')
+    if (!isConversation(l.conversation)) wrong('a conversation has no usable id')
+    if (!known(['offline', 'codex'], l.provider)) wrong('a conversation is with nobody this version knows')
+    const project = text(l.project, 'the project')
+    text(l.subject, 'the subject')
+    text(l.label, 'the label')
+    Object.assign(s, { lines: 1, conversation: l.conversation, project, provider: l.provider })
+    return
+  }
+  if (l.provider !== s.provider) wrong('a line is from another provider')
+  const running = runningOf(s)
+  // The attempt a line is about: only the one that is under way.
+  const mine = (): { turn: Turn; attempt: Attempt } =>
+    running && running.turn.turn === l.turn && running.attempt.attempt === l.attempt ? running : wrong('a line is about an answer that is not under way')
+  switch (l.kind) {
+    case 'message': {
+      if (running) wrong('a message came while an answer was under way')
+      const turn: Turn = {
+        turn: text(l.turn, 'the turn'), message: text(l.message, 'the message id'), subject: text(l.subject, 'the subject'), label: text(l.label, 'the label'),
+        base: whole(l.base, 'the base'), text: text(l.text, 'the message'), shared: text(l.shared, 'what was shared'), attempts: [attemptOf(0)],
+      }
+      if (s.turns.some((t) => t.turn === turn.turn || t.message === turn.message)) wrong('a message is there twice')
+      s.turns.push(turn)
+      break
+    }
+    case 'retry': {
+      const turn = s.turns.at(-1)
+      const last = turn?.attempts.at(-1)
+      if (!turn || !last?.end || turn.turn !== l.turn || l.attempt !== last.attempt + 1 || last.end.how === 'done') return wrong('a retry of what cannot be tried again')
+      turn.attempts.push(attemptOf(last.attempt + 1))
+      break
+    }
+    case 'thread': {
+      mine()
+      const t = (l.thread ?? {}) as Record<string, unknown>
+      const thread = { id: text(t.id, 'the thread'), createdAt: whole(t.createdAt, 'the time of the thread'), tool: whole(t.tool, 'the version of the tool') }
+      for (const k of ['model', 'effort', 'version']) text(l[k], `the ${k}`)
+      if (l.how === 'resumed') {
+        if (s.thread?.id !== thread.id || s.thread.createdAt !== thread.createdAt) return wrong('a thread is gone on with that was not kept')
+        s.thread = { ...thread, last: s.thread.last }
+      } else if (l.how === 'new') s.thread = { ...thread, last: null }
+      else wrong('a thread is neither new nor gone on with')
+      break
+    }
+    case 'taken': {
+      const { attempt } = mine()
+      if (!s.thread || attempt.taken !== null) return wrong('a message was taken with no thread, or twice')
+      attempt.taken = s.thread.last = text(l.id, "the provider's turn")
+      break
+    }
+    case 'event': {
+      const heard = readEvent(l.event)
+      if (!heard.ok) return wrong(heard.why)
+      const e = heard.event
+      if (e.project !== s.project || e.conversation !== s.conversation) wrong('an event is of another conversation')
+      if (!running || e.turn !== running.turn.turn || e.attempt !== running.attempt.attempt) return wrong('an event is about an answer that is not under way')
+      const a = running.attempt
+      if (e.seq !== a.next || a.closed) wrong('an event is out of its place')
+      if (a.stopping && (e.type === 'say' || e.type === 'propose')) wrong('an event came after the stop')
+      a.next++
+      if (e.type === 'done' || e.type === 'failed' || e.type === 'cancelled') a.closed = e.type
+      break
+    }
+    case 'note':
+      mine()
+      if (!known(NOTES, l.what)) wrong('a note this version does not know')
+      text(l.words, 'the words of a note')
+      break
+    case 'stopping':
+      mine().attempt.stopping = true
+      break
+    case 'ended': {
+      const { attempt } = mine()
+      const end = readEnd(l)
+      if (attempt.closed ? end.how !== attempt.closed : end.how === 'done') wrong('an end is not the one the last event says')
+      attempt.end = end
+      break
+    }
+    case 'new thread':
+      if (running) wrong('a new thread was asked for while an answer was under way')
+      s.thread = null
+      s.fresh = s.turns.length
+      break
+    case 'cut':
+      if (l.of !== s.lines) wrong('a line says that another was cut short, and it was not')
+      if (l.from !== undefined && whole(l.from, 'the first line that was cut') >= s.lines) wrong('a line says that more were cut short, and does not say which')
+      break
+    default:
+      wrong('a line of a kind this version does not know')
+  }
+  s.lines++
+}
+
+/**
+ * What a file holds. Lines that cannot be read count as cut short when they are the last ones, or when
+ * the one after them says so of all of them: a crash can cut the line that says it, too. Then they are
+ * passed over. Anything else that does not go is damage.
+ *   `cut`: the first of the last lines that nothing has said yet, or 0.
+ *   `open`: the file does not end with the end of a line.
+ *   `lines`: each as it is in the file, or null for one that was cut short.
+ */
+export function readLines(content: Uint8Array): { state: State; lines: (string | null)[]; cut: number; open: boolean } {
+  const rows: Uint8Array[] = []
+  for (let at = 0, to = 0; to >= 0; at = to + 1) {
+    to = content.indexOf(10, at)
+    rows.push(content.subarray(at, to < 0 ? undefined : to))
+  }
+  // Bytes that are no text are not read as another text.
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const lines: (string | null)[] = []
+  const open = rows.at(-1)!.length > 0
+  if (!open) rows.pop()
+  const state = nothing()
+  let cut = 0
+  for (const [i, bytes] of rows.entries()) {
+    let row: string
+    let v: unknown
+    try {
+      row = decoder.decode(bytes)
+      v = JSON.parse(row)
+    } catch {
+      if (i === 0) wrong('its first line cannot be read')
+      cut ||= i + 1
+      state.lines++
+      lines.push(null)
+      continue
+    }
+    const l = v as { kind?: unknown; from?: unknown; of?: unknown } | null
+    const says = l?.kind === 'cut'
+    if (cut && (!says || (l.from ?? l.of) !== cut)) wrong(`line ${cut} cannot be read`)
+    if (!cut && says) wrong(`line ${i + 1} says that a line was cut short, and it was not`)
+    cut = 0
+    try {
+      take(state, v)
+    } catch (e) {
+      wrong(`line ${i + 1}: ${(e as Error).message}`)
+    }
+    lines.push(row)
+  }
+  if (!state.lines) wrong('it is empty')
+  return { state, lines, cut, open }
+}

@@ -27,6 +27,7 @@
 | [Conductor](../conductor/README.md) | Program format, dependencies and forecasts | [Step states](../conductor/src/state.ts) |
 | [Check](../check/README.md) | Approving a check, exits, reading a receipt | [Receipt](../check/src/receipt.ts) |
 | [Atlas](../atlas/README.md) | Who has a step and whether it may be started, what GitHub Actions has about a commit, what changed while you were away, and the way back | [Work view](../atlas/src/work/view.ts) |
+| [Talk](../talk/README.md) | Who answers on the canvas, what is shared, what is kept | [What is let in](../talk/src/talk.ts) |
 | [Wire](../wire/README.md) | Claims, messages and asks between sessions of both vendors | [Claim rule](../wire/src/wire.ts) |
 
 ## Change the project
