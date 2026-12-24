@@ -1,0 +1,86 @@
+{
+ "version": 1,
+ "places": [
+  {
+   "ref": "p/lab",
+   "area": null,
+   "selection": null,
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+   },
+   "time": null
+  },
+  {
+   "ref": "p/lab/a/storage",
+   "area": null,
+   "selection": null,
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+   },
+   "time": null
+  },
+  {
+   "ref": "p/lab/c/first%2Fwriters@1111111111111111111111111111111111111111",
+   "area": "storage",
+   "selection": null,
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+   },
+   "time": null
+  },
+  {
+   "ref": "p/lab/c/first%2Fwriters@1111111111111111111111111111111111111111/r/actions-700-1/o/7001",
+   "area": "storage",
+   "selection": "p/lab/c/first%2Fwriters@1111111111111111111111111111111111111111/r/actions-700-1/o/7001",
+   "viewport": {
+    "x": 12,
+    "y": -3,
+    "zoom": 5
+   },
+   "time": 1484
+  },
+  {
+   "ref": "p/lab",
+   "area": null,
+   "selection": null,
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+   },
+   "time": 1484
+  },
+  {
+   "ref": "p/lab/c/first%2Freceipt",
+   "area": null,
+   "selection": null,
+   "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+   },
+   "time": 1484
+  }
+ ],
+ "at": 5,
+ "left": {
+  "place": {
+   "ref": "p/lab/c/first%2Fwriters@1111111111111111111111111111111111111111/r/actions-700-1/o/7001",
+   "area": "storage",
+   "selection": "p/lab/c/first%2Fwriters@1111111111111111111111111111111111111111/r/actions-700-1/o/7001",
+   "viewport": {
+    "x": 12,
+    "y": -3,
+    "zoom": 5
+   },
+   "time": 1484
+  },
+  "at": 3
+ }
+}
