@@ -1,10 +1,12 @@
 // What a stop, a time that is over and a second command with the same id come to. Real processes.
 
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe } from 'node:test'
-import { approve, asked, cells, drive, ends, grandchild, held, interruptedAs, isThere, judging, kindsOf, lineOf, open, refused, start, storeOf, test, undo, until, world, write } from './helpers.ts'
+import { moved, SETTLE_MS } from '../src/stage.ts'
+import { approve, asked, cells, drive, ends, grandchild, held, interruptedAs, isThere, judging, kindsOf, lineOf, open, refused, start, storeOf, test, tmp, undo, until, world, write } from './helpers.ts'
 
 describe('stopping and attaching', { concurrency: 2 }, () => {
   test('Ctrl+C while a check runs that has started another: both are ended, it is written, and nothing waits', async () => {
@@ -62,6 +64,31 @@ describe('stopping and attaching', { concurrency: 2 }, () => {
     const sits = process.platform === 'win32' ? [ending('sits hangs', 'time'), ending('sits', 'itself')] : []
     await Promise.all([ending('holds hangs', 'stopped'), ending('holds', 'itself'), ...sits])
   })
+
+  // Only Windows keeps a folder where it is for a process that has it.
+  if (process.platform === 'win32')
+    test('a process the check started last of all, which has its folder only a moment later: the cell waits for that before it is asked to move', async () => {
+      const [dir, gate] = [tmp('check-cells'), tmp('check-gate')]
+      const cell = path.join(dir, 'one-cell')
+      fs.mkdirSync(cell)
+      let ended = async (): Promise<unknown> => null
+      // It comes to have its folder within the wait, however long that takes here.
+      const settle = async (): Promise<void> => {
+        const left = spawn(process.execPath, ['-e', "require('node:fs').writeFileSync(process.argv[1], ''); setTimeout(() => {}, 100000)", path.join(gate, 'runs')], { cwd: cell, stdio: 'ignore', windowsHide: true })
+        const gone = new Promise((resolve) => left.once('exit', resolve))
+        undo(() => left.kill('SIGKILL'))
+        await until('the process in the cell', () => fs.existsSync(path.join(gate, 'runs')))
+        ended = async () => (left.kill('SIGKILL'), await gone)
+      }
+      assert.equal(await moved(cell, 'one', settle), null)
+      assert.deepEqual(fs.readdirSync(dir), ['one-cell'], 'it keeps the name the journal has')
+      await ended()
+      const from = performance.now()
+      const to = await moved(cell, 'one')
+      assert.ok(performance.now() - from >= 245, 'without a wait of its own it takes the one of the code')
+      assert.equal(SETTLE_MS, 250)
+      assert.deepEqual([to === null, to === cell, fs.readdirSync(dir)], [false, false, [path.basename(to as string)]])
+    })
 
   test('stopped before it is bound, as it waits, and as it looks again', async () => {
     const w = world()
