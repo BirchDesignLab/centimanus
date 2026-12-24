@@ -9,7 +9,7 @@ import type { Read } from '../nav/index.ts'
 import { listingOf } from '../work/view.ts'
 import { compare } from './compare.ts'
 import { readObservation } from './observation.ts'
-import { sinceText } from './text.ts'
+import { plain, sinceText } from './text.ts'
 
 export type Io = { cwd: string; out: (text: string) => void; err: (text: string) => void }
 
@@ -63,7 +63,7 @@ export function since(io: Io, argv: string[]): number {
     const file = args.files.get(name) as string
     const got = textOf(path.resolve(io.cwd, file))
     const value = got.ok ? as(got.value) : got
-    return value.ok ? value : { ok: false, why: `--${name} ${file}: ${value.why}` }
+    return value.ok ? value : { ok: false, why: `--${name} ${file}: ${plain(value.why)}` }
   }
   const before = read('before', readObservation)
   if (!before.ok) return refuse(before.why)
@@ -72,7 +72,7 @@ export function since(io: Io, argv: string[]): number {
   const nav = args.files.has('nav') ? read('nav', load) : null
   if (nav?.ok === false) return refuse(nav.why)
   const got = compare(before.value, after.value, nav === null ? null : nav.value, listingOf)
-  if (!got.ok) return refuse(`the two cannot be compared: ${got.why}`)
+  if (!got.ok) return refuse(`the two cannot be compared: ${plain(got.why)}`)
   io.out(args.json ? `${JSON.stringify(got.value, null, 2)}\n` : sinceText(got.value))
   return 0
 }

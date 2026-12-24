@@ -47,21 +47,21 @@ test('what is newer is offered with what it covers: the same revision or another
   assert.equal(s.newer[1]?.job?.ref, keyOf(jobIn(second, 'slow').ref))
   assert.match(s.newer[0]?.text ?? '', /it was started there and has no result yet/)
   assert.ok(s.newer.every((n) => n.cannotTell.some((c) => /which commits this run and the one left worked on/.test(c))))
-  assert.deepEqual(back.head, { now: NEXT, moved: true })
+  assert.deepEqual(back.head, { now: NEXT, moved: true, read: LATER })
 })
 
 test('a job that was carried over is offered as what it is: not run again', () => {
   const quick = jobIn(first, 'quick').ref
   const n = only(backOf(before, at([second]), away(quick))).newer[0]
   assert.equal(n?.job?.ran, 'in an earlier attempt')
-  assert.match(n?.text ?? '', /By its name alone, the job of that name is success; it was not run again there/)
+  assert.match(n?.text ?? '', /Looked for by its name alone: the job of that name is success; it was not run again there/)
 })
 
 test('a job that never started is not offered as a newer result', () => {
   const skipped = runAt(HEAD, '700', 2, '2026-12-10T13:00:00Z', [['slow', 'skipped', 'not started']], { createdAt: first.createdAt })
   const n = only(backOf(before, at([skipped]))).newer[0]
   assert.equal(n?.job, null)
-  assert.match(n?.text ?? '', /the job of that name did not start in that attempt \(skipped\), so there is no result of it there/)
+  assert.match(n?.text ?? '', /the job of that name did not start in that attempt \(skipped, read 2026-12-10T15:00:00Z\), so there is no result of it there/)
 })
 
 test('a name that is there twice, on either side, or not at all, offers no job', () => {
@@ -75,7 +75,7 @@ test('a name that is there twice, on either side, or not at all, offers no job',
   assert.match(text(before, at([newer([['quick', 'success']])])), /it has no job of that name/)
   const twins = runAt(HEAD, '690', 1, '2026-12-10T09:00:00Z', [['slow', 'failure'], ['slow', 'success']])
   assert.match(text(at([twins], AT), at([newer([['slow', 'success']])]), away(jobIn(twins, 'slow').ref)), /the run left has more than one job of that name/)
-  assert.match(text(before, at([{ ...newer([]), jobs: notKnown('no network') }])), /its jobs were not read, so none can be looked for by its name: no network/)
+  assert.match(text(before, at([{ ...newer([]), jobs: notKnown('no network') }])), /its jobs were not read, so there is none to look at: "no network"/)
 })
 
 test('among jobs that were not all read, a match is offered with that doubt', () => {
@@ -88,7 +88,7 @@ test('among jobs that were not all read, a match is offered with that doubt', ()
 
 test('a job is not said to be missing from a run that goes on, nor to be the only one of its name', () => {
   const going = runAt(HEAD, '702', 1, '2026-12-10T13:00:00Z', [['quick', 'success']], { status: 'in_progress', conclusion: null })
-  assert.match(only(backOf(before, at([going]))).newer[0]?.text ?? '', /no job of that name is among the jobs read, which are not all: the run has not ended, and more jobs may come/)
+  assert.match(only(backOf(before, at([going]))).newer[0]?.text ?? '', /no job of that name is among the jobs read, which are not all: "the run has not ended, and more jobs may come"/)
   const n = only(backOf(before, at([going]), away(jobIn(first, 'quick').ref))).newer[0]
   assert.ok(n?.cannotTell.some((c) => /only one job of that name/.test(c)))
 })
@@ -99,7 +99,7 @@ test('a run of another workflow, an older one and an older attempt are not newer
   assert.deepEqual(only(backOf(before, at([other, old, alone]))).newer, [])
   const s = only(backOf(at([second], AT), at([first, second]), away(jobIn(second, 'slow').ref)))
   assert.deepEqual([s.is, s.newer], ['there', []])
-  assert.match(s.why ?? '', /nothing newer was read of it\. That does not say there is nothing newer/)
+  assert.match(s.why ?? '', /no later attempt of it was read, and no run of its workflow that was made or began later\. That does not say there is none/)
 })
 
 test('one revision worked on as two commits is said, and so is a run started by something else', () => {
@@ -149,7 +149,7 @@ test('a run that was left is offered newer runs and no job, and a change or a pr
   assert.deepEqual(run.newer.map((n) => [n.attempt, n.job]), [[1, null], [2, null]])
   assert.equal(run.newer[0]?.run, keyOf(onNext.ref))
   const change = backOf(before, after, start({ kind: 'change', project: 'lab', change: 'first/writers', revision: HEAD }))
-  assert.deepEqual([change.subjects, change.head], [[], { now: NEXT, moved: true }])
+  assert.deepEqual([change.subjects, change.head], [[], { now: NEXT, moved: true, read: LATER }])
   assert.deepEqual(backOf(before, after, start({ kind: 'project', project: 'lab' })).subjects, [])
 })
 
@@ -172,7 +172,7 @@ test('looking moves nobody: the state given is the state that is left', () => {
 })
 
 test('the work view\'s own listing says what is there, and the readings add runs and jobs', () => {
-  const a: Observation = { at: LATER, work: known(work({ at: LATER })), evidence: [readingOf(HEAD, [first])] }
+  const a: Observation = { at: LATER, work: known(work({ at: LATER })), evidence: [evidence([first], { at: LATER })] }
   assert.equal(only(backOf(before, a)).is, 'there')
-  assert.deepEqual(backOf(before, a).head, { now: HEAD, moved: false })
+  assert.deepEqual(backOf(before, a).head, { now: HEAD, moved: false, read: LATER })
 })

@@ -18,7 +18,7 @@ test('somebody holds the work while its pull request is open: they are named, an
   const s = read({ said: HELD, prs: open() })
   const n = next(s, 'writers')
   assert.deepEqual([n.move, n.who, n.records], ['cannot be told', ['lane two'], [2]])
-  assert.match(n.text, /lane two says they hold it \(request w-1\), and a pull request is open\. Nothing read says who reviews it, or whether anybody approved it/)
+  assert.match(n.text, /"lane two" says they hold it \(request w-1\), and a pull request is open\. Nothing read says who reviews it, or whether anybody approved it/)
 })
 
 test('nobody is said to review, nobody to have approved, and an open pull request is no decision of the developer\'s', () => {
@@ -40,7 +40,7 @@ test('a green run is no approval and moves nobody', () => {
 
 test('a word said of an earlier head is no word about this one', () => {
   const n = next(read({ said: HELD, prs: open(NEXT) }), 'writers')
-  assert.match(n.text, /said of another commit than its head now and so no word about this one/)
+  assert.match(n.text, /said of another commit than its head, 2222222222 as read 2026-12-10T15:00:00Z, and so no word about that one/)
   assert.doesNotMatch(next(read({ said: HELD, prs: open(HEAD) }), 'writers').text, /another commit/)
 })
 
@@ -49,7 +49,7 @@ test('work given back with a run still live there: who goes on cannot be told, a
   const s = read({ said, runs: { '/elsewhere': known([engineRun('20261210-a')]) } })
   const n = next(s, 'docs')
   assert.deepEqual([n.move, n.who], ['cannot be told', []])
-  assert.match(n.text, /it was given back \(request d-1\), and yet engine run 20261210-a is live/)
+  assert.match(n.text, /it was given back \(request d-1\), and yet something may be at it: "engine run 20261210-a is live"/)
   assert.ok(!s.independent.clear.some((c) => c.change === 'first/docs'))
 })
 
@@ -57,7 +57,7 @@ test('conflicting statements name everybody who says they hold it, and give the 
   const s = read({ said: [['docs', 'lane two', 'accept d-1'], ['docs', 'lane three', 'accept d-2']] })
   const n = next(s, 'docs')
   assert.deepEqual([n.move, n.who, n.records], ['cannot be told', ['lane three', 'lane two'], [1, 2]])
-  assert.match(n.text, /does not add up: 2 say they hold it at once/)
+  assert.match(n.text, /does not add up: "2 say they hold it at once/)
 })
 
 test('a statement that may be about any step leaves every step in doubt', () => {
@@ -85,7 +85,7 @@ test('a decision is outstanding only where a source shows it, and says whether i
   const asks = engineRun('20261210-a', { ended: known(true), how: known('returned'), what: known('stopped'), asks: known(['Which of the two?']) })
   const s = read({ runs: { docs: known([asks]) } })
   assert.deepEqual(s.decisions.map((d) => [d.kind, d.change, d.before]).sort(), [['question', 'first/docs', 'no'], ['ruling', 'first/format', 'yes'], ['to do', 'first/release', 'yes']])
-  assert.match(s.decisions.find((d) => d.kind === 'question')?.text ?? '', /engine run 20261210-a stopped and asks: Which of the two\?/)
+  assert.match(s.decisions.find((d) => d.kind === 'question')?.text ?? '', /engine run 20261210-a stopped and asks: "Which of the two\?"/)
   const ruled = read({ rulings: ['one-format'] })
   assert.equal(ruled.decisions.some((d) => d.kind === 'ruling'), false)
 })

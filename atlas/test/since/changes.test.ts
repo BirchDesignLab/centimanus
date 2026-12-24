@@ -36,14 +36,14 @@ test('two readings that differ only in their times are quiet, and say how far th
   const s = sinceOf(at(AT, view, [evidence([second])]), at(week, view, [evidence([second], { at: week })]))
   assert.deepEqual(s.changes, [])
   assert.equal(s.quiet, true)
-  assert.match(s.extent, /^Nothing was seen to change\. What both observations read is the work of 6 steps and the runs of 1 commit\. A change that was undone in between/)
+  assert.match(s.extent, /^Nothing was seen to change\. What was read in both is the engine runs, pull requests and records of 6 steps, every run of 1 commit and the pull requests of 1 commit\. A change that was undone in between/)
 })
 
 test('quiet with nothing read in both does not say that nothing changed', () => {
   const s = sinceOf(at(AT, null), at(LATER, {}))
   assert.equal(s.quiet, true)
-  assert.match(s.extent, /^Nothing was read in both/)
-  has(s.unknowns, /^known again: the work is known now, and was not read before: no such program/)
+  assert.match(s.extent, /^Nothing was read anew in both, so nothing can be said to have changed or not/)
+  has(s.unknowns, /^known again: the work is known now, and was not read before: "no such program"/)
 })
 
 test('the same observation twice says so, and that this proves nothing', () => {
@@ -64,6 +64,9 @@ test('two that cannot be set side by side are refused with the reason', () => {
   assert.match(why(before, at(LATER, { name: 'second' })), /two programs, first and second/)
   assert.match(why(before, { ...before, evidence: [] }), /differ, so which came later cannot be told/)
   assert.match(why({ ...before, at: LATER }, { ...at(AT - 5, {}), at: LATER + 1 }), /older reading of the work/)
+  const mixed = work({ at: LATER })
+  mixed.sources = mixed.sources.map((s) => (s.source === 'pull requests' ? { ...s, at: AT - 5 } : s))
+  assert.match(why(before, { at: LATER, work: known(mixed), evidence: [] }), /older reading of the work \(its pull requests are of 2026-12-10T11:59:59Z\)/)
   assert.match(why(before, { ...at(AT, {}), at: LATER }), /two different readings of the work/)
 })
 
@@ -81,11 +84,11 @@ test('an offer, an acceptance and a release are each seen, with their records', 
   const accepted = at(AT + 2, { said: [['docs', 'lead', 'offer d-1; to: lane two'], ['docs', 'lane two', 'accept d-1']] })
   const released = at(AT + 3, { said: [['docs', 'lead', 'offer d-1; to: lane two'], ['docs', 'lane two', 'accept d-1'], ['docs', 'lane two', 'release d-1']] })
   const none = at(AT, {})
-  has(sinceOf(none, offered).changes, /^offered: first\/docs: lead offered it to lane two \(request d-1\)/)
+  has(sinceOf(none, offered).changes, /^offered: first\/docs: "lead" offered it to "lane two" \(request d-1\)/)
   const took = sinceOf(offered, accepted).changes
   assert.deepEqual(took.map((c) => [c.kind, c.records]), [['accepted', [2]]])
-  has(sinceOf(accepted, released).changes, /^released: first\/docs: lane two gave it back \(request d-1\)/)
-  has(sinceOf(none, released).changes, /^released: first\/docs: request d-1 was accepted and given back in between/)
+  has(sinceOf(accepted, released).changes, /^released: first\/docs: "lane two" gave it back \(request d-1\)/)
+  has(sinceOf(none, released).changes, /^released: first\/docs: it was accepted and given back in between \(request d-1\)/)
 })
 
 test('an offer voided, a hold voided and a word that changes nobody\'s hold are each said', () => {
@@ -94,14 +97,30 @@ test('an offer voided, a hold voided and a word that changes nobody\'s hold are 
   const held: Facts['said'] = [...offer, ['docs', 'lane two', 'accept d-1']]
   has(sinceOf(at(AT, { said: held }), at(LATER, { said: [...held, ['docs', 'lane two', 'void 2']] })).changes, /^no longer held: .*lane two.*voided/)
   const more = sinceOf(at(AT, { said: held }), at(LATER, { said: [...held, ['docs', 'lane two', `accept d-1; revision: ${HEAD}`]] })).changes
-  assert.deepEqual(more.map((c) => [c.kind, c.records]), [['statement', [3]]])
+  assert.deepEqual(more.map((c) => [c.kind, c.records]), [['accepted again', [3]]])
+})
+
+test('a new acceptance is told whatever else was said at the time, and an offer made again is too', () => {
+  const later: Facts['said'] = [...HELD, ['writers', 'lane two', `accept w-1; revision: ${NEXT}`], ['writers', 'lead', 'offer w-2; to: lane three']]
+  const s = sinceOf(at(AT, { said: HELD }), at(LATER, { said: later }))
+  has(s.changes, /^accepted again: first\/writers: "lane two" said again that they hold it \(request w-1\), now at commit 2222222222$/)
+  has(s.changes, /^offered: first\/writers: "lead" offered it to "lane three" \(request w-2\)$/)
+  const offer: Facts['said'] = [['docs', 'lead', 'offer d-1; to: lane two']]
+  const twice = sinceOf(at(AT, { said: offer }), at(LATER, { said: [...offer, ['docs', 'lead', 'offer d-1; to: lane two']] })).changes
+  assert.deepEqual(twice.map((c) => [c.kind, c.records]), [['offered again', [2]]])
+})
+
+test('a record that no told change names is told by itself, though something else changed too', () => {
+  const was: Facts['said'] = [['docs', 'lane two', 'accept d-1'], ['docs', 'lane two', 'release d-1']]
+  const s = sinceOf(at(AT, { said: was }), at(LATER, { said: [...was, ['docs', 'lane two', 'release d-1; branch: docs-old'], ['docs', 'lead', 'offer d-2; to: lane three']] }))
+  assert.deepEqual(s.changes.filter((c) => c.kind === 'offered' || c.kind === 'statement').map((c) => [c.kind, c.records]).sort(), [['offered', [4]], ['statement', [3]]])
 })
 
 test('statements that come to conflict are a change, and so is their end', () => {
   const one: Facts['said'] = [['docs', 'lane two', 'accept d-1']]
   const two: Facts['said'] = [...one, ['docs', 'lane three', 'accept d-2']]
   const s = sinceOf(at(AT, { said: one }), at(LATER, { said: two }))
-  has(s.changes, /^does not add up: first\/docs: 2 say they hold it at once: lane three and lane two/)
+  has(s.changes, /^does not add up: first\/docs: what was said does not add up: "2 say they hold it at once: lane three and lane two"/)
   has(sinceOf(at(AT, { said: two }), at(LATER, { said: [...two, ['docs', 'lane three', 'release d-2']] })).changes, /^adds up again: .*2 say they hold it at once/)
 })
 
@@ -115,9 +134,27 @@ test('a pull request that opened, merged or closed is seen, once, though two sou
   const done = at(LATER + 1, { prs: [hold, pr(2, 'writers', HEAD, merged)] }, [evidence([], { at: LATER + 1, pulls: known([{ number: 2, url: 'https://example.test/example/lab/pull/2', state: 'closed', head: HEAD, mergedAs: notKnown('it is not said') }]) })])
   const s = sinceOf(open, done)
   assert.deepEqual(s.changes.filter((c) => c.kind.startsWith('pull request')).map((c) => c.text), ['pull request #2 is merged, and was open'])
-  has(s.unknowns, /which commit the merge of pull request #2 made is not known: it is not said/)
+  has(s.unknowns, /which commit the merge of pull request #2 made is not known: "it is not said"/)
   const closed = at(LATER + 1, { prs: [hold, pr(2, 'writers', HEAD, { state: 'CLOSED' })] })
   has(sinceOf(at(LATER, { prs: [hold, pr(2, 'writers', HEAD)] }), closed).changes, /^pull request closed: pull request #2 is closed, and was open/)
+})
+
+test('a pull request that is opened again is a change', () => {
+  const closed = at(AT, { prs: [hold, pr(2, 'writers', HEAD, { state: 'CLOSED' })] })
+  has(sinceOf(closed, at(LATER, {})).changes, /^pull request opened again: pull request #2 is open, and was closed$/)
+})
+
+test('a merge outlives any later word that it is open', () => {
+  const open = readingOf(HEAD, [], LATER, { pulls: known([{ number: 2, url: 'https://example.test/example/lab/pull/2', state: 'open', head: HEAD, mergedAs: null }]) })
+  const s = sinceOf(at(AT, {}), at(LATER, { prs: [hold, pr(2, 'writers', HEAD, merged)] }, [open]))
+  has(s.changes, /^pull request merged: pull request #2 is merged, and was open$/)
+})
+
+test('open and closed at one moment is a state that is not known, and no change', () => {
+  const shut = readingOf(HEAD, [], LATER, { pulls: known([{ number: 2, url: 'https://example.test/example/lab/pull/2', state: 'closed', head: HEAD, mergedAs: null }]) })
+  const s = sinceOf(at(AT, {}), at(LATER, {}, [shut]))
+  hasNot(s.changes, /pull request/)
+  has(s.unknowns, /^not known: pull request #2: it is (open|closed) \(read .*\) and (open|closed) \(read .*\), and which came later cannot be told/)
 })
 
 test('a pull request the earlier observation could not have shown is first seen, and not new', () => {
@@ -142,8 +179,8 @@ test('a pull request that goes into another branch than before is a change', () 
 test('a source that goes offline is known before and not now, and is no change', () => {
   const s = sinceOf(before, { ...at(LATER, { said: HELD, prs: null }), evidence: [evidence([], { at: LATER, runs: notKnown('no network'), pulls: notKnown('no network') })] })
   assert.deepEqual(s.changes, [])
-  has(s.unknowns, /^known before, not now: the pull requests were not read: gh is not signed in/)
-  has(s.unknowns, /^known before, not now: the runs of first\/writers at 1111111111 were not read: no network/)
+  has(s.unknowns, /^known before, not now: the pull requests were not read: "gh is not signed in"/)
+  has(s.unknowns, /^known before, not now: the runs of first\/writers at 1111111111 were not read: "no network"/)
   hasNot(s.unknowns, /^not seen/)
   assert.deepEqual(s.independent.clear, [])
 })
@@ -158,8 +195,8 @@ test('a source that comes back is known again, and nothing it shows is called ne
 
 test('work that could not be read leaves nothing outstanding, nothing clear and nobody named, and says why', () => {
   const s = sinceOf(before, at(LATER, null), away())
-  assert.deepEqual([s.changes, s.decisions, s.next, s.independent], [[], [], [], { room: null, clear: [] }])
-  has(s.unknowns, /^known before, not now: the work was not read: no such program/)
+  assert.deepEqual([s.changes, s.decisions, s.next, s.independent], [[], [], [], { read: null, room: null, clear: [] }])
+  has(s.unknowns, /^known before, not now: the work was not read: "no such program"/)
   assert.equal(s.program, 'first')
 })
 
@@ -168,6 +205,22 @@ test('a branch the cut list does not answer for is not known, of that step alone
   has(s.unknowns, /^read in part: the list of pull requests is cut/)
   has(s.unknowns, /^known before, not now: first\/writers: its pull requests are not known/)
   hasNot(s.unknowns, /first\/hold/)
+})
+
+test('a start withheld over a folder that could not be read is known again once it is read, and is no change', () => {
+  const said: Facts['said'] = [['docs', 'lead', 'offer d-1; to: x; worktree: ../elsewhere'], ['docs', 'x', 'accept d-1'], ['docs', 'x', 'release d-1']]
+  const unread: Facts = { said, runs: { '/elsewhere': notKnown('EPERM') } }
+  const back = sinceOf(at(AT, unread), at(LATER, { said }))
+  assert.deepEqual(back.changes, [])
+  has(back.unknowns, /^known again: first\/docs: a start of it was withheld, since something was not read: ".*EPERM.*"\. That is not so any more, and what of it is new cannot be told/)
+  const gone = sinceOf(at(AT, { said }), at(LATER, unread))
+  assert.deepEqual(gone.changes, [])
+  has(gone.unknowns, /^known before, not now: first\/docs: something that bears on a start of it was not read: ".*EPERM.*"/)
+  // Another step that waited only for room is in the same case.
+  const steps = [{ id: 'docs', kind: 'session', branch: 'docs' }, { id: 'more', kind: 'session', branch: 'more' }]
+  hasNot(sinceOf(at(AT, { ...unread, steps, atOnce: 1 }), at(LATER, { said, steps, atOnce: 1 })).changes, /./)
+  // Where all was read, a start that came to be clear is a change.
+  has(sinceOf(at(AT, { said: said.slice(0, 2) }), at(LATER, { said })).changes, /^dispatch: first\/docs: a start is clear now, and was withheld/)
 })
 
 // ---------- runs, attempts, jobs ----------
@@ -210,8 +263,8 @@ test('a run is new when the earlier reading had every run, or when the source sa
 test('a run missing from a list that is not whole may be there all the same', () => {
   const s = sinceOf(runsOf([alone], AT), runsOf([], LATER, { runs: some([], 'only the first page was read') }))
   assert.deepEqual(s.changes, [])
-  has(s.unknowns, /^not seen: run 700 attempt 1 .*which has not every run \(only the first page was read\)\. That does not say it is gone/)
-  has(s.unknowns, /^read in part: not every run of first\/writers at 1111111111 was read: only the first page was read/)
+  has(s.unknowns, /^not seen: run 700 attempt 1 .*which has not every run \("only the first page was read"\)\. That does not say it is gone/)
+  has(s.unknowns, /^read in part: not every run of first\/writers at 1111111111 was read: "only the first page was read"/)
 })
 
 test('a conclusion that came is a change of the run and of the job, and of no other job', () => {
@@ -221,6 +274,11 @@ test('a conclusion that came is a change of the run and of the job, and of no ot
   assert.deepEqual(lines(s.changes).sort(), ['conclusion: job 70211 of run 702 attempt 1 came to failure: "slow"', 'conclusion: run 702 attempt 1 came to failure'])
 })
 
+test('a conclusion that is another now is a change, of a run and of a job', () => {
+  const flipped: RunFacts = { ...alone, conclusion: 'success', jobs: known({ complete: true, why: null, total: 3, jobs: (alone.jobs.known ? alone.jobs.value.jobs : []).map((j) => (j.name === 'slow' ? { ...j, conclusion: 'success' } : j)) }) }
+  assert.deepEqual(lines(sinceOf(runsOf([alone], AT), runsOf([flipped], LATER)).changes).sort(), ['conclusion: job 7001 of run 700 attempt 1 is success, and was failure: "slow"', 'conclusion: run 700 attempt 1 is success, and was failure'])
+})
+
 test('while a run goes on its list of jobs is open, though the reading calls it complete', () => {
   const going = runAt(HEAD, '702', 1, '2026-12-10T11:00:00Z', [['quick', 'success']], { status: 'in_progress', conclusion: null })
   const more = (began: string): RunFacts => {
@@ -228,7 +286,7 @@ test('while a run goes on its list of jobs is open, though the reading calls it 
     const jobs = run.jobs.known ? run.jobs.value.jobs.map((j) => (j.name === 'gate' ? { ...j, startedAt: began } : j)) : []
     return { ...run, jobs: known({ complete: true, why: null, total: 2, jobs }) }
   }
-  has(sinceOf(runsOf([going], AT), runsOf([going], LATER)).unknowns, /^read in part: not every job of run 702 attempt 1 was read: the run has not ended, and more jobs may come/)
+  has(sinceOf(runsOf([going], AT), runsOf([going], LATER)).unknowns, /^read in part: not every job of run 702 attempt 1 was read: "the run has not ended, and more jobs may come"/)
   has(sinceOf(runsOf([going], AT), runsOf([more('2026-12-10T13:00:00Z')], LATER)).changes, /^new job: job 70212 of run 702 attempt 1 is new, and is success: "gate"/)
   // Began before the earlier observation and not listed in it: that list was open, so nothing is made of it.
   has(sinceOf(runsOf([going], AT), runsOf([more('2026-12-10T11:30:00Z')], LATER)).unknowns, /^first seen: job 70212/)
@@ -237,7 +295,7 @@ test('while a run goes on its list of jobs is open, though the reading calls it 
 test('jobs that could not be read are not gone, and are said once', () => {
   const s = sinceOf(runsOf([alone], AT), runsOf([{ ...alone, jobs: notKnown('the source answered 502') }], LATER))
   assert.deepEqual(s.changes, [])
-  has(s.unknowns, /^known before, not now: the jobs of run 700 attempt 1 were not read: the source answered 502/)
+  has(s.unknowns, /^known before, not now: the jobs of run 700 attempt 1 were not read: "the source answered 502"/)
   hasNot(s.unknowns, /^not seen/)
 })
 
@@ -256,8 +314,8 @@ test('a run asked for and filed under another commit says nothing about this one
 test('a recording is said to be one, and an older reading inside a later observation is no news', () => {
   const s = sinceOf(runsOf([second], AT), { ...runsOf([{ ...second, status: 'in_progress', conclusion: null }], AT - 60_000, { recorded: true }), at: LATER })
   assert.deepEqual(s.changes, [])
-  has(s.unknowns, /^from a recording: the later observation has the runs of first\/writers at 1111111111 from a recording begun at 2026-12-10T11:59:00Z/)
-  has(s.unknowns, /^older reading: run 700 attempt 2: the later observation holds a reading of 2026-12-10T11:59:00Z, from a recording/)
+  has(s.unknowns, /^from a recording: the later observation has the runs of first\/writers at 1111111111 from a recording begun 2026-12-10T11:59:00Z, and not from the source\. No answer in it is older/)
+  has(s.unknowns, /^older reading: run 700 attempt 2: the later observation has it from a recording begun 2026-12-10T11:59:00Z, and the earlier one read it 2026-12-10T12:00:00Z, so which of the two came later cannot be told/)
 })
 
 test('of two readings in one observation the later is heard, and of two from one moment always the same one', () => {
@@ -288,7 +346,7 @@ test('engine runs that cannot be read are said of their step, once', () => {
 test('an engine run that is new and one that ended are seen, and one in a folder nobody looked in is not new', () => {
   const live = sinceOf(at(AT, {}), at(LATER, { runs: { docs: known([engineRun('20261210-a')]) } }))
   has(live.changes, /^engine run: first\/docs: engine run 20261210-a is new: live/)
-  has(live.changes, /^state: first\/docs: it is running by the conductor's rules, and was ready/)
+  has(live.changes, /^state: first\/docs: it is running by the conductor's rules: "run 20261210-a is running"\. Before, it was ready/)
   const ended = engineRun('20261210-a', { ended: known(true), how: known('returned'), what: known('complete') })
   has(sinceOf(at(AT, { runs: { docs: known([engineRun('20261210-a')]) } }), at(LATER, { runs: { docs: known([ended]) } })).changes, /engine run 20261210-a is ended \(returned\), reported complete, and was live/)
   const s = sinceOf(at(AT, {}), at(LATER, { said: [['receipt', 'lane two', 'accept r-1; worktree: ../elsewhere']], runs: { '/elsewhere': known([engineRun('20261210-b')]) } }))

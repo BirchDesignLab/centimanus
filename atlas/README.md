@@ -229,7 +229,7 @@ An **observation** is one JSON text, made of what the two readers print:
 { "v": 1, "at": <ms>, "work": <what `atlas work --json` prints>, "evidence": [<what `atlas evidence --json` prints>, ...] }
 ```
 
-`at` is when it was finished, so nothing in it was read later. Where the work could not be read, `work` is `{ "known": false, "why": "..." }`. `evidence` may be empty, and may hold several commits and several readings of one. Nothing keeps observations: whoever wants to come back to one keeps the file. With both outputs in files (`npm run --silent`, since npm writes a line of its own):
+`at` is when it was finished, so nothing in it was read later. What is in it may have been read much earlier, each part at its own time, so what is said has that time beside it. Where the work could not be read, `work` is `{ "known": false, "why": "..." }`. `evidence` may be empty, and may hold several commits and several readings of one. Nothing keeps observations: whoever wants to come back to one keeps the file. With both outputs in files (`npm run --silent`, since npm writes a line of its own):
 
 ```
 node -e "const r = (f) => JSON.parse(fs.readFileSync(f, 'utf8')); console.log(JSON.stringify({ v: 1, at: Date.now(), work: r('work.json'), evidence: [r('evidence.json')] }))" > before.json
@@ -237,28 +237,31 @@ node -e "const r = (f) => JSON.parse(fs.readFileSync(f, 'utf8')); console.log(JS
 
 `--nav` is the text `save` gives (Navigation, above).
 
-An observation is refused, with the path to what is wrong, when a field that is used is missing or of another kind, when it is of two projects, or when a run or a job is under the name of another commit, run or job. Two are refused when they are of two projects or programs, in the wrong order, of one moment and different, or when the later one holds an older reading of the work. Exit codes: 0 they were compared, 2 refused or wrong usage.
+An observation is refused, with the path to what is wrong, when a field that is used is missing or of another kind, when it is of two projects, when a run or a job is under the name of another commit, run or job, when a time in it has no zone, or when its work calls a step clear against the view's own rules (one that is held, done or waiting). Two are refused when they are of two projects or programs, in the wrong order, of one moment and different, or when the later one holds an older reading of the work. Exit codes: 0 they were compared, 2 refused or wrong usage.
 
 It keeps five things apart. Every entry has its reason, and the keys, record ids or links it comes from:
 
 | field (`--json`) | what it holds |
 | --- | --- |
 | `changes` | what both sides could have shown and only one does: a statement, a head, a pull request, an engine run, a run, an attempt, a job, a conclusion. `between` is when the two readings were made |
-| `decisions` | what a source shows to wait on a person: a ruling not made, a step of the developer's own, a question a stopped run asks, a finished run with no pull request. `before` says whether it waited before |
-| `next` | for each step that is not done, whose move it is by the assignments (`move`, `who`), or that it cannot be told |
-| `independent` | the steps the work view says are `clear`, and how many it has room for. It is an observation and no permission, so no command is given: read `atlas work` again before a start |
+| `decisions` | what the work shows to wait on a person: a ruling not made, a step of the developer's own, a question a stopped run asks, a finished run with no pull request. `before` says whether it waited before |
+| `next` | for each step that is not done, whose move it is by the assignments (`move`, `who`), or that it cannot be told. `read` is when the work was read, by the oldest of its sources |
+| `independent` | the steps the work view says are `clear`, and how many it had room for when the work was `read`. One that an open or merged pull request read elsewhere stands against is not here but among the unknowns. Nothing is ever added to what the view has. It is an observation and no permission, so no command is given: read `atlas work` again before a start |
 | `unknowns` | what was not read, what was read in part, what was known before and is not now |
 
 What it does not say:
 
 - Nothing read says who reviews a pull request or whether anybody approved it. So an open one is no decision of the developer's, and whose move is next cannot be told, even when somebody holds the step. A green run is no approval. An acceptance that names another commit than the head is no word about this head.
-- A thing in the later observation that the earlier one could not have shown is `first seen`, and not new. A run is new when the earlier reading had every run of that commit, or when it began after the earlier observation by the source's own clock.
+- The head of a change is that of the pull request the work view has for it, as it was last read, by the work or by the runs' source. The older reading is said. Where two that differ cannot be put in order, of one moment or one of them from a recording, the head is not known.
+- A thing in the later observation that the earlier one could not have shown is `first seen`, and not new. A run is new when the earlier reading had every run of that commit in that repository, or when it began after the earlier observation by the source's own clock.
 - A thing that is not in the later observation is `not seen`, and never gone.
 - While a run goes on its list of jobs is open: one that needs others is made only when those end.
-- Two observations that differ only in their times are `quiet`. `extent` says what both of them read, which is as far as that goes: what changed and changed back in between is not seen.
-- A reading from a recording is said to be one, and an older reading inside a later observation is no news.
+- Two observations that differ only in their times are `quiet`. `extent` says what was read anew on both sides, which is as far as that goes: a source that failed on one side, or a reading that asked for less, is not in it, and what changed and changed back in between is not seen.
+- A reading from a recording is said to be one. No answer in it is older than when it was begun, and how much later they are is not said. An older reading inside a later observation is no news.
+- What somebody else wrote stands in quotes: names of people, jobs and workflows, reasons a source gave, and whatever is taken over from the work view.
+- An engine run whose two words for how it ended and what it came to change places is not told as a change of that run.
 
-**The way back** (`back`, with `--nav`) is the place left for the overview, or the one stood on: its link, with the same revision, run, attempt, job, selection, view and time. What is newer is offered beside it and never in its stead: a later attempt of that run, or a later run of the same workflow on the same change. Each says whether it covers the same revision or another, whether that is the head now, and what cannot be told, such as which commit its jobs worked on. No source ties a job of one run to a job of another, so they are matched by name, and that is said. No job is offered when the name is there twice on either side, or when it did not start in that attempt. `ran` says whether it was run again there or only listed again.
+**The way back** (`back`, with `--nav`) is the place left for the overview, or the one stood on: its link, with the same revision, run, attempt, job, selection, view and time. What is newer is offered beside it and never in its stead: a later attempt of that run, or a run of the same workflow on the same change that was made or that began later. Each says when it began and was read, whether it covers the same revision or another, whether that is the head as last read, and what cannot be told, such as which commit its jobs worked on. No source ties a job of one run to a job of another, so they are matched by name, and that is said. No job is offered when either observation has the name twice on either side, or when it did not start in that attempt. `ran` says whether it was run again there or only listed again. A job read before its run was read again says so.
 
 `atlas/src/since/` but for `command.ts` is pure: no file, no clock, none of Node's modules, down to the last file it loads (`atlas/test/boundary.test.ts`). `compare` takes two observations and does not know where they come from.
 

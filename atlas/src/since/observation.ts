@@ -11,6 +11,7 @@ import { known } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import { runIdOf } from '../evidence/shape.ts'
 import type { Evidence } from '../evidence/shape.ts'
+import { momentOf } from '../evidence/words.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { Ref } from '../ids.ts'
 import type { Read } from '../nav/index.ts'
@@ -39,7 +40,8 @@ const flag = test((v) => typeof v === 'boolean', 'true or false')
 const whole = test((v) => Number.isSafeInteger(v), 'a whole number')
 // No date can be written for a time beyond this.
 const ms = test((v) => Number.isFinite(v) && Math.abs(v as number) <= 8.64e15, 'a time in ms')
-const stamp = test((v) => typeof v === 'string' && Number.isFinite(Date.parse(v)), 'a time')
+// A time with no zone would be read as this machine's.
+const stamp = test((v) => momentOf(v) !== null, 'a time in UTC, as 2026-12-10T12:00:00Z')
 const commit = test((v) => typeof v === 'string' && isRevision(v), 'the full id of a commit')
 const one = (...of: unknown[]): Check => test((v) => of.includes(v), `one of ${of.map((x) => JSON.stringify(x)).join(', ')}`)
 const absent = test((v) => v === undefined, 'absent, as it is in what the view prints')
@@ -62,7 +64,7 @@ const knownOr = (check: Check): Check => (v, at) => {
 }
 
 const ids = list(whole)
-const reason = fields({ source: text, text, records: optional(ids) })
+const reason = fields({ source: one('conductor', 'pull requests', 'engine runs', 'assignments', 'program'), text, records: optional(ids) })
 const pr = fields({ number: whole, url: text })
 const common = { request: text, branch: orNull(text), worktree: orNull(text), records: ids, at: ms, words: text }
 const ownership = fields({
@@ -166,6 +168,18 @@ function once(names: string[], what: string): void {
   if (twice !== undefined) refuse(`${what} ${JSON.stringify(twice)} is there twice`)
 }
 
+// The view has rules for what is clear, and a file that breaks them was not printed by it.
+function whyNotClear(s: View['steps'][number], v: View): string | null {
+  const { pulls, runs } = s.evidence
+  if (s.kind === 'you' || s.eligibility.kind !== 'ready' || s.eligibility.owner !== 'conductor') return `it is ${s.eligibility.kind === 'ready' ? "the developer's own" : s.eligibility.kind}`
+  if (!s.ownership.known) return 'who holds it is not known'
+  const { holders, offers, trouble } = s.ownership.value
+  if (holders.length + offers.length + trouble.length > 0) return 'it is held, offered, or what was said of it does not add up'
+  if (!pulls.known || pulls.value.some((p) => p.state !== 'CLOSED')) return 'its pull requests are not known, or one is not closed'
+  if (!runs.known || runs.value.some((r) => r.is === 'live' || r.is === 'not known')) return 'an engine run is live there, or may be'
+  return v.problems.length > 0 ? 'the program has a problem' : v.room < 1 ? 'the program has room for none' : null
+}
+
 function checkView(v: View, at: number): void {
   key({ kind: 'project', project: v.project }, 'work.project')
   if (v.at > at) refuse('the work was read after the observation says it was finished')
@@ -177,6 +191,8 @@ function checkView(v: View, at: number): void {
   for (const s of v.steps) {
     const mine = key(s.change, `work: step ${s.step}`)
     if (s.change.project !== v.project || s.change.change !== `${v.program}/${s.step}`) refuse(`work: step ${s.step} is under the name of another change, ${mine}`)
+    const why = s.dispatch.answer === 'clear' ? whyNotClear(s, v) : null
+    if (why !== null) refuse(`work: step ${s.step} contradicts itself: a start is clear, and ${why}`)
   }
 }
 
@@ -198,6 +214,16 @@ function checkReading(e: Evidence, at: number, what: string): void {
   once(e.runs.value.runs.map((r) => keyOf(r.ref)), `${what}: the run`)
 }
 
+// Nothing the two commands print is nested nearly this deep, and what is could not be compared.
+const DEEPEST = 60
+function checkDepth(v: unknown): void {
+  let level = [v]
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > DEEPEST) refuse(`it is nested more than ${DEEPEST} deep`)
+    level = level.flatMap((x) => (typeof x === 'object' && x !== null ? Object.values(x) : []))
+  }
+}
+
 function observationIn(source: string): Observation {
   let raw: unknown
   try {
@@ -205,6 +231,7 @@ function observationIn(source: string): Observation {
   } catch {
     refuse('it is not whole JSON')
   }
+  checkDepth(raw)
   const o = object(raw, 'the observation')
   // Before the rest: another version may have other fields.
   if (o.v !== VERSION) refuse(o.v === undefined ? 'it has no version (v)' : `it is of version ${JSON.stringify(o.v)}, and this reads version ${VERSION}`)

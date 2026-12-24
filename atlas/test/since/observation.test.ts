@@ -67,8 +67,41 @@ test('every part that is used is looked at: a field gone or of another kind is r
   assert.match(broken((o) => o.work.sources.pop()), /nothing says when the engine runs were read/)
   assert.match(broken((o) => (o.evidence[0].recorded = undefined)), /evidence\[0\]\.recorded is not true or false/)
   assert.match(broken((o) => (o.evidence[0].runs.value.runs[0].jobs.value.jobs[0].ran = 'yes')), /jobs\[0\]\.ran is not one of/)
-  assert.match(broken((o) => (o.evidence[0].runs.value.runs[0].createdAt = 'yesterday')), /createdAt is not a time/)
+  assert.match(broken((o) => (o.evidence[0].runs.value.runs[0].createdAt = 'yesterday')), /createdAt is not a time in UTC/)
   assert.match(broken((o) => (o.evidence[0].source = 'another source')), /source is not one of "github actions"/)
+})
+
+test('a time with no zone, or a day there is not, is refused: this machine would read it as its own', () => {
+  for (const time of ['2026-12-10T14:00:00', 'Dec 10 2026 14:00', '2026-02-31T12:00:00Z', '2026-12-10T14:00:00+02:00']) {
+    const o = raw()
+    o.evidence[0].runs.value.runs[0].startedAt = time
+    assert.match(why(o), /startedAt is not a time in UTC/, time)
+  }
+})
+
+test('a field nested deeper than anything the commands print is a refusal, and no crash', () => {
+  for (const deep of [100, 5000, 100_000]) assert.match(why(writeObservation(after).replace('"holders":', `"more":${'['.repeat(deep)}${']'.repeat(deep)},"holders":`)), /nested more than 60 deep/)
+})
+
+test('a view that breaks its own rules for what is clear is refused', () => {
+  const clear = (name: string, change: (s: Loose, view: Loose) => void = () => undefined): string => {
+    const o = raw()
+    const s = o.work.steps.find((x: Loose) => x.step === name)
+    s.dispatch = { answer: 'clear', reasons: [], command: 'x' }
+    change(s, o.work)
+    return why(o)
+  }
+  assert.equal(clear('docs'), 'it was read')
+  assert.match(clear('hold'), /step hold contradicts itself: a start is clear, and it is done/)
+  assert.match(clear('format'), /step format contradicts itself: a start is clear, and it is waits/)
+  assert.match(clear('release'), /contradicts itself: a start is clear, and it is the developer's own/)
+  assert.match(clear('receipt'), /contradicts itself: a start is clear, and it is held, offered/)
+  assert.match(clear('docs', (s) => (s.ownership = { known: false, why: 'x' })), /who holds it is not known/)
+  assert.match(clear('docs', (s) => (s.evidence.pulls = { known: false, why: 'x' })), /its pull requests are not known/)
+  assert.match(clear('docs', (s) => s.evidence.pulls.value.push({ branch: 'docs', number: 9, url: 'u', state: 'OPEN', base: 'main', head: null, mergedAt: null })), /or one is not closed/)
+  assert.match(clear('docs', (s) => s.evidence.runs.value.push({ run: 'x', folder: 'y', is: 'live', how: null, cameTo: null })), /an engine run is live there/)
+  assert.match(clear('docs', (_, view) => view.problems.push({ source: 'program', text: 'x' })), /the program has a problem/)
+  assert.match(clear('docs', (_, view) => (view.room = 0)), /has room for none/)
 })
 
 test('taking any one field out of an observation never throws', () => {

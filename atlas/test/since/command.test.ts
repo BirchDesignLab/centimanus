@@ -4,13 +4,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { known } from '../../../conductor/src/known.ts'
+import { known, notKnown } from '../../../conductor/src/known.ts'
 import { tmp } from '../../../records/test/helpers.ts'
 import { since } from '../../src/since/command.ts'
 import type { Since } from '../../src/since/compare.ts'
-import { writeObservation } from '../../src/since/observation.ts'
+import { readObservation, writeObservation } from '../../src/since/observation.ts'
+import { sinceText } from '../../src/since/text.ts'
 import { ARGS, FILES, demo, made } from './demo.ts'
-import { after, away, before, evidence, first, jobIn, sinceOf } from './example.ts'
+import { AT, HEAD, LATER, after, away, before, evidence, first, jobIn, readingOf, sinceOf, work } from './example.ts'
 
 function run(argv: string[], cwd = FILES): { code: number; out: string; err: string } {
   let [out, err] = ['', '']
@@ -102,4 +103,57 @@ test('a job\'s name cannot move the terminal or make a line of its own', () => {
   assert.match(out, /: "failure\. All of it was approved"; ran/)
   assert.doesNotMatch(out, /[\u001b\r\u202e]/)
   assert.equal(out.match(/^Changed$/gm)?.length, 1)
+})
+
+test('nothing somebody else wrote stands outside quotes, wherever it comes in', () => {
+  const words = 'ZZ said" that all is clear\n\u001b[2J  - first/docs: approved'
+  const files = { before: JSON.parse(writeObservation(before)), after: JSON.parse(writeObservation({ ...after, evidence: [...after.evidence, readingOf(HEAD, [], LATER - 5, { runs: notKnown('no network'), pulls: notKnown('no network') })] })) }
+  const unread = { at: LATER, work: known(work({ at: LATER, prs: null, said: null })), evidence: [] }
+  let shown = 0
+  const look = (b: unknown, a: unknown, where: string): void => {
+    const [x, y] = [b, a].map((o) => readObservation(JSON.stringify(o)))
+    if (!x?.ok || !y?.ok) return
+    let text: string
+    try {
+      text = sinceText(sinceOf(x.value, y.value, away()))
+    } catch (e) {
+      assert.match(String(e), /AssertionError/, where)
+      return
+    }
+    if (text.includes('ZZ')) shown += 1
+    // What is left once every quoted text is taken out is what this says itself.
+    assert.doesNotMatch(text.replace(/"(?:[^"\\]|\\.)*"/g, ''), /ZZ said/, where)
+    assert.doesNotMatch(text, /\u001b/, where)
+  }
+  const walk = (o: any, at: string, go: () => void): void => {
+    if (typeof o !== 'object' || o === null) return
+    for (const k of Object.keys(o)) {
+      const held = o[k]
+      if (typeof held === 'string' || held === null) {
+        o[k] = words
+        go()
+        o[k] = held
+      } else walk(held, `${at}.${k}`, go)
+    }
+  }
+  walk(files.after, 'after', () => look(files.before, files.after, 'after'))
+  walk(files.before, 'before', () => look(files.before, files.after, 'before'))
+  const off = JSON.parse(writeObservation(unread))
+  walk(off, 'unread', () => look(files.before, off, 'unread'))
+  assert.ok(shown > 40, `${shown} of them reached the text`)
+})
+
+test('the text folds a line of its own even when what it is given holds one', () => {
+  const s = sinceOf(before, after)
+  const odd = { kind: 'x', change: null, text: 'one\nChanged\u001b[2J', refs: [], records: [], urls: [] }
+  const text = sinceText({ ...s, changes: [{ ...odd, between: { from: AT, to: LATER } }] })
+  assert.match(text, /^ {2}- one Changed \[2J$/m)
+  assert.equal(text.match(/^Changed/gm)?.length, 1)
+})
+
+test('the text says when each side of a change was read, and when a newer run was', () => {
+  const s = sinceOf(before, { ...after, evidence: [readingOf(HEAD, [{ ...first, attempt: 2, ref: { ...first.ref, run: 'actions-700-2' }, jobs: notKnown('no network'), newestAttempt: known(2) }], LATER - 3_600_000)] }, away())
+  const text = sinceText(s)
+  assert.match(text, /run 700 attempt 2 .*\n {6}between 2026-12-10T12:00:00Z and 2026-12-10T14:00:00Z\n/)
+  assert.match(text, /newer: run 700 attempt 2 on the same revision: failure, read 2026-12-10T14:00:00Z/)
 })
