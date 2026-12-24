@@ -44,7 +44,13 @@ export function stateLine(d: Design, idle = false): string {
   return ['arriving', 'waiting'].includes(standing(d).state) ? `${NOBODY} ${leftOf(d)}` : `${about(d, true)} ${NOBODY}`
 }
 export const NOBODY = 'Nobody answers here any more.'
-const leftOf = (d: Design): string => { const brought = summary(d); return brought ? `Still here: ${brought}.` : 'Nothing had arrived.' }
+/** What there is of an answer that will not go on. One that came with words alone is in the thread, and changed no design. */
+function leftOf(d: Design): string {
+  const brought = summary(d), { turn } = standing(d)
+  if (brought) return `Still here: ${brought}.`
+  const came = turn?.held.length || turn?.events.some((e) => e.type === 'propose' || e.type === 'say' && e.text.trim())
+  return came ? 'The answer had changed nothing here.' : 'Nothing had arrived.'
+}
 function about(d: Design, idle: boolean): string {
   const s = standing(d), n = d.mine.kept.n, brought = summary(d), kept = n ? `Revision ${n} is kept.` : 'Nothing is kept yet.'
   const earlier = offerOf(d)?.before ? ' The one before it is not kept yet either.' : ''
