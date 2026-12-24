@@ -219,6 +219,9 @@ test('a shard gives node every flag of npm test, and beside them only reporters'
     const argv = shardOf('test', i).argv()
     assert.deepEqual(argv.slice(1).filter((a) => a.startsWith('-') && !a.startsWith('--test-reporter')), flags)
     assert.deepEqual(argv.filter((a) => a.endsWith('.test.ts') || a.endsWith('.test.mjs')), filesOf(i))
+    // The short-name run adds the flags of npm test itself, and gets the same reporters and files.
+    const mine = argv.slice(1 + flags.length).map((a) => a.replace(`test-shard-${i}`, `test-short-temp-shard-${i}`))
+    assert.deepEqual(shardOf('test-short-temp', i).argv(), [process.execPath, 'scripts/test-short-temp.mjs', ...mine])
   }
   assert.ok(flags.some((f) => f.startsWith('--test-timeout=')))
 })
