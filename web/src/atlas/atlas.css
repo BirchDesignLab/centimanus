@@ -243,7 +243,7 @@
 .at-talk small { font: 12px var(--mono); color: var(--gold) }
 .at-talk[aria-pressed=true] small, .at-hot svg { color: inherit }
 .atlas .at-hot:hover { filter: brightness(1.08) }
-.at-review, .at-warn {
+.at-review {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -259,8 +259,9 @@
   background: var(--panel);
   border-radius: 6px;
 }
-.at-review .at-kicker, .at-warn { color: var(--gold) }
-.at-warn { bottom: auto; top: 18px }
+.at-review .at-kicker { color: var(--gold) }
+.atlas:has(> .at-warn) { grid-template-rows: auto auto minmax(0,1fr) auto }
+.at-warn { max-height: 28vh; overflow: auto; padding: 9px var(--pad); font-size: 14px; line-height: 1.4; color: var(--gold); background: var(--panel); border-bottom: 1px solid var(--rule) }
 .at-review .at-action { padding: 6px 12px; min-height: 34px; font-size: 13px }
 .at-review .at-inline { font-size: 13px }
 @container atlas-map (max-width: 990px) {

@@ -270,6 +270,7 @@ setInterval(() => app.notify(), 1000).unref()
 app.server.listen(door, () => {
   console.log(`demo inbox  http://127.0.0.1:${port}/`)
   console.log('one session ("Live example") changes every few seconds; two show a workflow run; one is an engine run; the rest stand still')
+  console.log(`the atlas   http://127.0.0.1:${port}/?atlas  (open Thread and say what you need; a script answers, and no model is called)`)
   console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; to pair this browser paste ${'demo'.repeat(8)})`)
 })
 

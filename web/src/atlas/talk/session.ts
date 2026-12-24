@@ -1,0 +1,526 @@
+// The conversations of one atlas, for as long as the page is open: what is asked of the server, what comes
+// back, and what the browser keeps. No React and nothing of the browser's: all of that is handed in.
+//
+// TWO SOURCES. The server's journal says what was said; the thread is made of its lines alone. The browser
+// has the design, with what the person did to it by hand, and the number of the last line that is in it.
+// Every change goes through the design as it is at that moment, never one that somebody held on to, so an
+// event that comes in the middle of a drag does not write over the hand.
+//
+// NOTHING IS ASKED TWICE BY ITSELF. A message, a stop and a retry are sent once for each click. Where the
+// answer to one was lost, that is said, and the person decides. Only the stream is taken up again.
+//
+// An atlas that is out of sight keeps its session. What was asked for it still lands here, in its own
+// record, and never in the one that is in sight.
+import { begin, brief, find, isLive, load, see, told } from '../../../../atlas/src/canvas/index.ts'
+import type { Design, Turns } from '../../../../atlas/src/canvas/index.ts'
+import type { Client, Reply } from './client.ts'
+import { createKeeper } from './keeper.ts'
+import type { Store } from './keeper.ts'
+import type { Named, Sending, View } from './kept.ts'
+import { again, next, nothing, onto, read, readLine, running, takeBack } from './lines.ts'
+import type { At, Heard, Line, ProviderName } from './lines.ts'
+import { held, idle, pickedIn } from './sight.ts'
+import { announced, label, refusal, unfit, UNKNOWN, unsure } from './words.ts'
+import type { Notice, Refused } from './words.ts'
+
+export type Who = { provider: ProviderName | null; ready: boolean; why: string }
+export type Now = {
+  /** Who would answer. Null until somebody asked. */
+  who: Who | null
+  /** Every conversation of this atlas, the newest first. */
+  talks: readonly Named[]
+  current: string | null
+  heard: Heard
+  /** The design with its last line and the picked piece: saved together, so changed together. */
+  design: Design | null; line: number; picked: string | null
+  view: View; shown: boolean
+  /** Something came to the design while it was not in sight. */
+  unseen: boolean
+  link: 'none' | 'asking' | 'open' | 'lost'
+  draft: string
+  sending: Sending | null
+  /** `posting`: on its way. `sent`: the server has it. `unknown`: nobody knows, and `why` says so. */
+  post: { state: 'posting' | 'sent' } | { state: 'unknown'; why: string } | null
+  /** A stop or a retry that the server has not answered yet. */
+  asking: 'stop' | 'retry' | null
+  notice: Notice | null
+  /** Why nothing more can be said in this conversation. */
+  shut: Notice | null
+  warning: string
+  /** The last answer that ended while the page was open, to be said aloud once, with the line that ended it. */
+  spoken: { line: number; text: string } | null
+}
+
+export type Options = {
+  atlas: string; project: string
+  /** Null where there is no server to ask: a page opened as a file. */
+  client: Client | null
+  storage: Store
+  newId: () => string
+  clock: () => number
+  /** Calls later. Returns how to call it off. */
+  after: (ms: number, then: () => void) => () => void
+  hidden: () => boolean
+}
+export type Session = ReturnType<typeof createSession>
+
+/** How soon what changed is written: what a person did, and what only came from the journal, which has it. */
+export const SAVES = { hand: 120, lines: 2_500 }
+/** So long after a stop or an end, a press on what asks for more is still the press before it. */
+export const DOUBLE_MS = 600
+/** The wait before the stream is asked for again, each time twice as long. */
+export const WAITS = { first: 1_000, most: 60_000 }
+const HELD = 'Not while a message is on its way: it was written for the revision that is kept now. Keep when its answer is there, or take the message back.'
+
+export function createSession(o: Options) {
+  const { project } = o
+  const listeners = new Set<() => void>()
+  const keeper = createKeeper(o), kept = keeper.first()
+
+  type Open = Pick<Now, 'current' | 'heard' | 'design' | 'line' | 'picked' | 'view' | 'shown' | 'unseen' | 'link' | 'notice' | 'shut' | 'asking'>
+  const none: Open = { current: null, heard: nothing, design: null, line: 0, picked: null, view: 'map', shown: false, unseen: false, link: 'none', notice: null, shut: null, asking: null }
+  function opened(t: Named | undefined): Open {
+    if (!t) {
+      keeper.begun()
+      return none
+    }
+    const { conversation: current } = t
+    let design = null as Design | null
+    const was = keeper.open(t, (saved) => {
+      const is = load(saved.design, project)
+      if (!is.ok) return is.why
+      if (is.design.turns.conversation !== current) return 'It is of another conversation.'
+      design = is.design
+      return null
+    })
+    if (!was || !design) return { ...none, current, design: begin(project, current) }
+    const is = { ...none, current, design, line: was.line, picked: was.picked, view: was.view, shown: was.shown }
+    keeper.loaded(is)
+    return is
+  }
+  let now: Now = {
+    ...opened(kept.talks.find((t) => t.conversation === kept.current)), who: null, talks: kept.talks, draft: kept.draft, sending: kept.sending, warning: keeper.warning(), spoken: null,
+    post: kept.sending && {
+      state: 'unknown', why: kept.sending.conversation === null ? 'This was not sent: the page was closed before.' : 'The page was closed before it was known whether this arrived.',
+    },
+  }
+
+  let call: (() => void) | null = null, due = 0
+  /** `by`: who changed it, so how soon it is written. False for what is not kept at all. */
+  function set(patch: Partial<Now>, by: 'hand' | 'lines' | false = 'hand'): void {
+    now = { ...now, ...patch }
+    const design = stood()
+    if (design !== now.design) {
+      now = { ...now, design }
+      by ||= 'lines'
+    }
+    if (by === 'hand' && ('design' in patch || 'picked' in patch || 'view' in patch)) keeper.touch()
+    if (by && !(call && SAVES[by] >= due)) {
+      call?.()
+      due = SAVES[by]
+      call = o.after(due, flush)
+    }
+    for (const l of [...listeners]) l()
+  }
+  /**
+   * The design, told how it stands with the answer that is being written: whether its connection is there, and
+   * whether anybody can still be asked about it. That is news of this answer and of no other.
+   */
+  function stood(): Design | null {
+    const { design, heard, link } = now, at = design && running(heard)
+    if (!at) return design
+    return idle(now) ? told(design, { ...at, what: 'lost', why: UNKNOWN }) : link === 'lost' || link === 'open' ? told(design, { ...at, what: link === 'open' ? 'back' : 'lost' }) : design
+  }
+  /** Writes what is to be kept. `hiding`: the page is just going out of sight, and what came of the journal goes too. */
+  function flush(hiding = false): void {
+    call?.()
+    call = null
+    const { warning, talks } = keeper.keep(now, o.hidden() && !hiding)
+    if (warning !== now.warning || talks !== now.talks) set({ warning, talks }, false)
+  }
+
+  // The stream. One at a time, only while the atlas is in sight, and only for the conversation that is open.
+  let here = false, stream: { stop: () => void } | null = null, wait: (() => void) | null = null, tries = 0, caught = false, loaded = false
+  /** The stop or retry that is out, with the lines that came since: see `takeBack`. */
+  type Out = { what: 'stop' | 'retry'; at: At; before: Turns | null; since: Line[]; wish: Wish | null }
+  /** A stop that was asked for while a retry was out. It is told as soon as that one is answered. */
+  type Wish = { at: At; before: Turns | null; since: Line[] }
+  let out: Out | null = null
+  /** The last stop or end of an answer, and the last stop alone. See `DOUBLE_MS`. */
+  let ended: { turn: string; at: number } | null = null, stoppedAt: number | null = null
+  const justNow = (at: number | null | undefined): boolean => typeof at === 'number' && o.clock() - at >= 0 && o.clock() - at < DOUBLE_MS
+  /** Whether a press for more is the second one of a double press on what ended that turn. */
+  const isDouble = (turn: string): boolean => ended?.turn === turn && justNow(ended.at)
+  /** A stop that the server answered with "it is over". Whether the stop did that is in the lines, before or after. */
+  let met: At | null = null
+  function meet(): void {
+    const a = met && now.heard.turns.find((t) => t.turn === met!.turn)?.answers.find((a) => a.attempt === met!.attempt)
+    if (!a || a.state === 'arriving' || a.state === 'stopping') return
+    met = null
+    // One that was put away meanwhile is not here as it came, and nobody asks after it.
+    if (a.state !== 'cancelled' && !(now.design && find(now.design.turns, now.heard.turns.at(-1)!.turn)?.settled)) set({ notice: { says: 'The answer had ended before the stop. It is here as it came.', way: null } }, false)
+  }
+  /** The turns before the last change by hand, for an act of the canvas that comes after its change. Null once a line came. */
+  let prior: Turns | null = null
+  /** Whether the person has a hand on the map, so that it may not be taken from under it. */
+  let busy = (): boolean => false
+
+  function cut(): void {
+    wait?.()
+    wait = null
+    const s = stream
+    stream = null
+    s?.stop()
+  }
+  /** The server answered something, so it is there: a wait for the next look at it is over. */
+  function reached(): void {
+    if (!wait) return
+    wait()
+    wait = null
+    tries = 0
+    connect()
+  }
+  function connect(): void {
+    const { client } = o, conversation = now.current
+    if (!client || !here || stream || wait || conversation === null || now.shut || o.hidden()) return
+    const mine = stream = { stop: () => {} }, where = { project, conversation }
+    set({ link: now.link === 'lost' ? 'lost' : 'asking' }, false)
+    if (caught) return follow()
+    void client.kept(where).then((r) => {
+      if (stream !== mine) return
+      if (!r.ok) {
+        stream = null
+        const no = refusal(r)
+        if (no.way === 'another') return set({ link: 'none', shut: no }, false)
+        if (r.code === 'nobody') return set({ link: 'none', who: { provider: null, ready: false, why: no.says } }, false)
+        return lost()
+      }
+      caught = true
+      const lines = Array.isArray(r.lines) ? r.lines : [], end = readLine(lines.at(-1))?.line ?? 0
+      // The file may be shorter than it was: a machine that lost its power. The thread is what the file has, and
+      // the design goes on from its end.
+      const shorter = end < now.heard.line
+      if (shorter) set({ heard: nothing }, false)
+      if (now.line > end) set({ line: end }, 'lines')
+      // What was said before the page was here is not news.
+      take(lines, loaded && !shorter)
+      loaded = true
+      if (now.post?.state === 'unknown' && now.sending?.conversation === conversation) set({ post: { state: 'unknown', why: 'This did not arrive.' } }, false)
+      // It can be read and nothing more can be written in it. No stream would say why.
+      if (typeof r.closed === 'string') {
+        stream = null
+        return set({ link: 'none', shut: refusal({ ok: false, code: 'not written', error: r.closed }) }, false)
+      }
+      follow()
+    })
+    function follow(): void {
+      let open = false
+      const stop = client!.follow(where, now.heard.line, {
+        open() {
+          if (stream !== mine) return
+          open = true
+          set({ link: 'open' }, false)
+          // Another process may have it now, and so somebody else who answers.
+          void ask()
+        },
+        line(text) {
+          if (stream !== mine) return
+          tries = 0
+          take([text], true)
+        },
+        gone() {
+          if (stream !== mine) return
+          stream = null
+          // Why there is no more is told with the lines that were kept.
+          caught = false
+          lost()
+        },
+        lost() {
+          if (stream !== mine) return
+          stream = null
+          // Refused, for all a stream can say. The next look goes where the reason is told.
+          if (!open) caught = false
+          lost()
+        },
+      })
+      if (stream === mine) mine.stop = stop
+      else stop()
+    }
+  }
+  function lost(): void {
+    set({ link: 'lost' }, false)
+    if (!here || o.hidden()) return
+    wait = o.after(Math.min(WAITS.most, WAITS.first * 2 ** tries++), () => {
+      wait = null
+      connect()
+    })
+  }
+
+  /** Lines of the journal. The thread takes each once; the design takes those it has not saved. */
+  function take(lines: readonly unknown[], live: boolean): void {
+    let { heard, design, line, view, shown, unseen, spoken, sending, post } = now
+    for (const raw of lines) {
+      const l = readLine(raw)
+      if (!l || l.line <= heard.line) continue
+      heard = read(heard, l)
+      out?.since.push(l)
+      out?.wish?.since.push(l)
+      if (live && l.kind === 'ended') ended = { turn: l.turn, at: o.clock() }
+      if (design && l.line > line) {
+        const was = design
+        design = onto(design, l)
+        line = l.line
+        if (l.kind === 'event' && l.event.type === 'propose' && design !== was) {
+          unseen ||= !sight
+          // Once, for the first piece of a conversation, and not from under a hand that is on the map. After that
+          // what is in sight is the person's to say.
+          if (!shown && see(design).length) [shown, view] = [true, busy() ? view : 'design']
+        }
+      }
+      if (live && l.kind === 'ended') spoken = { line: l.line, text: announced(heard) }
+      if (l.kind === 'message' && l.message === sending?.message) [sending, post] = [null, null]
+    }
+    if (heard === now.heard) return
+    prior = null
+    set({ heard, design, line, view, shown, unseen, spoken, sending, post }, 'lines')
+    meet()
+  }
+
+  /** Each change is made to the design as it is now. */
+  function change(to: (d: Design) => Design): void {
+    if (!now.design) return
+    const was = now.design, design = to(was)
+    if (design === was) return
+    // A message says which revision it was written for. Another one meanwhile would leave its answer out. The canvas
+    // holds its Keep then; an Undo of a keep comes here too.
+    if (held(now) && design.mine.kept.n !== was.mine.kept.n) return set({ notice: { says: HELD, way: null } }, false)
+    prior = was.turns
+    set({ design })
+  }
+
+  let sight = false
+  const refused = (r: Refused): void => {
+    // Who it is now is said in the head, and the next press is for them.
+    if (r.code === 'other provider') void ask()
+    const no = refusal(r)
+    if (no.way === 'another' && now.current !== null) {
+      cut()
+      set({ shut: no, link: 'none', notice: null }, false)
+    } else set({ notice: { ...no, way: no.way === 'another' ? null : no.way }, ...(r.code === 'nobody' ? { who: { provider: now.who?.provider ?? null, ready: false, why: no.says } } : {}) }, false)
+  }
+  /** Words that go back to where they were typed, before what was typed since. */
+  const returned = (text: string): string => [text, now.draft].filter((s) => s.trim()).join('\n\n')
+
+  async function deliver(): Promise<void> {
+    const { client } = o, provider = now.who?.provider
+    if (!client || !now.sending || !provider) return
+    set({ post: { state: 'posting' }, notice: null })
+    flush()
+    let s = now.sending
+    if (s.conversation === null) {
+      const r = await client.post({ do: 'start', provider, project, subject: s.subject, label: s.label })
+      if (!r.ok || typeof r.conversation !== 'string') return undelivered(s, r.ok ? { ok: false, code: 'unknown', error: '' } : r)
+      const conversation = r.conversation, design = begin(project, conversation)
+      s = { ...s, conversation }
+      caught = loaded = false
+      keeper.begun()
+      set({ ...none, current: conversation, design, sending: s, talks: [{ conversation, about: s.text.slice(0, 120), at: o.clock() }, ...now.talks] }, 'lines')
+      // A page that is closed now still knows what it began.
+      flush()
+      connect()
+    }
+    const { message, text, subject, label, base, design, conversation } = s
+    const r = await client.post({ do: 'send', provider, project, conversation, message, subject, label, base, text, ...(design ? { design } : {}) })
+    if (!r.ok) return undelivered(s, r)
+    // Its line may have come before this did. Then there is nothing left to say.
+    if (now.sending?.message === message) set({ post: { state: 'sent' } }, false)
+    reached()
+  }
+  function undelivered(s: Sending, r: Refused): void {
+    if (now.sending?.message !== s.message) return
+    if (unsure(r.code)) {
+      const says = s.conversation === null ? 'This was not sent.' : 'It is not known whether this arrived.'
+      return set({ post: { state: 'unknown', why: `${says} ${refusal(r).says}` } })
+    }
+    set({ sending: null, post: null, draft: returned(s.text) })
+    refused(r)
+  }
+
+  /** Tells the server of an act the design knew at once, and goes back to the journal if it did not hold. */
+  async function tell(what: 'stop' | 'retry', at: At, before: Turns | null, since: Line[] = []): Promise<void> {
+    const { client } = o, conversation = now.current
+    if (!client || conversation === null) return
+    met = null
+    const mine: Out = out = { what, at, before, since, wish: null }
+    set({ asking: what, notice: null }, false)
+    const post = (what: 'stop' | 'retry', at: At): Promise<Reply> => client.post({ do: what === 'stop' ? 'cancel' : 'retry', project, conversation, ...at })
+    const r = await post(what, at), { wish } = mine
+    // Another conversation is open by now. A stop that was asked for in this one still holds.
+    if (out !== mine) return void (wish && (r.ok || unsure(r.code)) && post('stop', wish.at))
+    out = null
+    set({ asking: null }, false)
+    if (r.ok) reached()
+    if (r.ok && r.over !== true) return wish ? tell('stop', wish.at, wish.before, wish.since) : undefined
+    // It may have got through all the same, and is then not wanted.
+    if (!r.ok && wish && unsure(r.code)) return tell('stop', wish.at, before, mine.since)
+    if (before) change((d) => takeBack(d, at.turn, before, mine.since))
+    if (r.ok) {
+      met = at
+      return meet()
+    }
+    if (!unsure(r.code)) return refused(r)
+    set({ notice: { says: (what === 'stop' ? 'It is not known whether the stop got through. ' : 'It is not known whether this was asked again. ') + refusal(r).says, way: null } }, false)
+  }
+  /** A stop is told at once, or after the retry that is out. A second one is the same one. */
+  async function stopAt(at: At, before: Turns | null): Promise<void> {
+    stoppedAt = o.clock()
+    ended = { turn: at.turn, at: stoppedAt }
+    if (!out) return tell('stop', at, before)
+    if (out.what === 'stop' || out.wish) return
+    out.wish = { at: { turn: at.turn, attempt: out.at.attempt }, before, since: [] }
+    set({ asking: 'stop' }, false)
+  }
+  /** The turns as they were before the canvas's own change, when that change is what this act is about. */
+  const beforeAct = (turn: string): Turns | null => {
+    const was = prior && find(prior, turn), is = now.design && find(now.design.turns, turn)
+    return was && is && is !== was && (is.attempt !== was.attempt || is.end === 'cancelled' && isLive(was)) ? prior : null
+  }
+
+  function put(t: Named | undefined): void {
+    if (now.post?.state === 'posting') return
+    flush()
+    cut()
+    out = prior = met = ended = null
+    caught = loaded = false
+    tries = 0
+    const { sending, post } = now
+    // A message nobody knows the end of stays with the person, not with a conversation it was not meant for. One
+    // that the server has is in its conversation.
+    const back = sending && post?.state === 'unknown' ? { draft: returned(sending.text) } : {}
+    set({ ...opened(t), sending: null, post: null, ...back }, 'lines')
+    flush()
+    connect()
+  }
+
+  /** Asks who answers. The last one asked is the one that counts. */
+  let asked = 0
+  async function ask(): Promise<void> {
+    if (!o.client) return set({ who: { provider: null, ready: false, why: 'This page was opened as a file, so there is nobody to ask.' } }, false)
+    const mine = ++asked, r = await o.client.state()
+    if (mine !== asked) return
+    if (!r.ok) return set({ who: { provider: null, ready: false, why: r.code === 'unknown' ? 'Nobody answers here: there is no server to ask.' : refusal(r).says } }, false)
+    const provider = r.provider === 'offline' || r.provider === 'codex' ? r.provider : null
+    set({ who: { provider, ready: provider !== null && r.ready === true, why: typeof r.why === 'string' ? r.why : '' } }, false)
+    reached()
+    // A conversation that nobody could read before may be read now.
+    connect()
+  }
+
+  return {
+    subscribe: (heard: () => void) => { listeners.add(heard); return () => void listeners.delete(heard) },
+    now: () => now,
+    change,
+    pick: (picked: string | null) => { if (picked !== now.picked) set({ picked }) },
+    /** The person says what is in sight. From then on the page does not. */
+    show: (view: View) => set({ view, shown: true }),
+    /** Whether the design is on the screen, for what comes to it unseen. */
+    sight(on: boolean) {
+      sight = on
+      if (on && now.unseen) set({ unseen: false }, false)
+    },
+    type: (draft: string) => set({ draft }),
+
+    /** The atlas is in sight. */
+    enter() {
+      here = true
+      connect()
+    },
+    leave() {
+      here = false
+      cut()
+      flush()
+    },
+    /** The page was hidden or shown. */
+    seen() {
+      if (o.hidden()) {
+        wait?.()
+        wait = null
+        return flush(true)
+      }
+      tries = 0
+      wait?.()
+      wait = null
+      connect()
+    },
+    flush: () => flush(),
+    /** Says when the person has a hand on the map. */
+    mind(is: () => boolean) { busy = is },
+
+    ask,
+    /** Sends what is typed, about a subject, with the design as it is now, to who is shown. */
+    async send(subject: string, name: string): Promise<void> {
+      const text = now.draft.trim(), { design } = now
+      if (!text || now.sending || now.shut || running(now.heard) || !now.who?.ready || justNow(stoppedAt)) return
+      const no = unfit(text)
+      if (no) return set({ notice: { says: no, way: null } }, false)
+      const goes = design && (design.turns.turns.length || design.past.length || design.next.length) ? { brief: brief(design), picked: pickedIn(now) } : null
+      set({ draft: '', sending: { message: o.newId(), text, subject, label: label(name), base: design?.mine.kept.n ?? 0, design: goes, conversation: now.current } })
+      await deliver()
+    },
+    /** The same message once more, under its own id. */
+    async resend(): Promise<void> { if (now.post?.state === 'unknown' && now.who?.ready) await deliver() },
+    /** The words of a message that may not have arrived, back to be typed on. */
+    withdraw() { if (now.sending && now.post?.state === 'unknown') set({ draft: returned(now.sending.text), sending: null, post: null }) },
+
+    /** Stops the answer, from the thread. */
+    async stop(): Promise<void> {
+      const at = running(now.heard)
+      if (!at || out && (out.what === 'stop' || out.wish)) return
+      const before = now.design?.turns ?? null
+      change((d) => told(d, { ...at, what: 'cancelled' }))
+      await stopAt(at, before)
+    },
+    /** Asks for the last message again, from the thread. */
+    async retry(): Promise<void> {
+      const at = next(now.heard)
+      if (!at || out || isDouble(at.turn)) return
+      const before = now.design?.turns ?? null
+      change((d) => again(d, at))
+      await tell('retry', at, before)
+    },
+    /** The canvas stopped a turn. Its design knows; so does the journal, if that answer has ended. */
+    async stopped(turn: string, attempt: number): Promise<void> {
+      const at = { turn, attempt }, going = running(now.heard)
+      if (!out && caught && going?.turn !== turn) return
+      await stopAt(caught && going ? going : at, beforeAct(turn))
+    },
+    /** The canvas asked for a turn again. The number is the journal's to give. */
+    async retried(turn: string, attempt: number): Promise<void> {
+      const before = beforeAct(turn), at = next(now.heard)
+      if (out || (caught && at?.turn !== turn)) {
+        if (before) change((d) => takeBack(d, turn, before, []))
+        return set({ notice: running(now.heard) ? refusal({ ok: false, code: 'under way', error: '' }) : { says: 'Only the last message can be tried again, and only while its answer is not whole.', way: null } }, false)
+      }
+      if (caught && at && at.attempt !== attempt) change((d) => again(before ? takeBack(d, turn, before, []) : d, at))
+      await tell('retry', caught && at ? at : { turn, attempt }, before)
+    },
+    /** A new thread of the provider's own, for the same conversation. */
+    async rethread(): Promise<void> {
+      if (!o.client || now.current === null) return
+      const r = await o.client.post({ do: 'new thread', project, conversation: now.current })
+      if (r.ok) set({ notice: { says: 'The next message begins a new thread. What was said before is not known there.', way: null } }, false)
+      else refused(r)
+    },
+
+    /** Another conversation. The one that was open stays in the list. */
+    fresh: () => put(undefined),
+    /** Takes an earlier conversation out of this browser. */
+    forget(conversation: string) {
+      if (conversation === now.current) return
+      keeper.forget(conversation)
+      set({ talks: now.talks.filter((t) => t.conversation !== conversation) })
+      flush()
+    },
+    resume: (conversation: string) => { if (conversation !== now.current) put(now.talks.find((t) => t.conversation === conversation)) },
+  }
+}

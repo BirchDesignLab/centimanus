@@ -1,5 +1,5 @@
 const paths = {
-  add: 'M5 12h14M12 5v14', minus: 'M5 12h14', close: 'm6 6 12 12M6 18 18 6',
+  add: 'M5 12h14M12 5v14', minus: 'M5 12h14', close: 'm6 6 12 12M6 18 18 6', stop: 'M7 7h10v10H7z',
   next: 'M4 12h16m-7-7 7 7-7 7', back: 'M20 12H4m7-7-7 7 7 7',
   go: 'M5 19 19 5M6 5h13v13', down: 'm6 9 6 6 6-6',
   ink: 'm4 15 12-12 5 5L9 20l-6 1 1-6Zm9-9 5 5M4 15l5 5',
