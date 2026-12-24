@@ -127,6 +127,24 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   }
 }
 
+// Is this commit the one the args name? Not when either is not said.
+const named = (args: unknown, sha: unknown): boolean => {
+  const head = obj(args)?.head
+  return typeof head === 'string' && head.trim() !== '' && typeof sha === 'string' && sha.toLowerCase().startsWith(head.trim().toLowerCase())
+}
+
+// Where a review's branch went past the head its args name: the commit its fix pass left, or the one
+// that was checked out as it ended. Null when nothing says it did. `fixed`: a fix pass left a commit.
+export function branchMoved(p: Pick<Prior, 'args' | 'outcome' | 'result'>): { to: string | null; fixed: boolean } | null {
+  const commits = obj(p.result)?.fixCommits
+  const of = p.outcome?.head
+  const past = typeof of === 'string' && !named(p.args, of)
+  const fixed = past || (Array.isArray(commits) && commits.length > 0)
+  const out = p.outcome?.checkedOut
+  if (typeof out === 'string') return { to: out, fixed }
+  return fixed ? { to: past ? of : null, fixed } : null
+}
+
 // `fresh`: the run is a new review, so it is checked as a first launch is: on the head its args name,
 // in a clean tree.
 export type Plan = { args: unknown; replay: boolean; says: string[]; fresh?: boolean }
@@ -182,15 +200,15 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
     if (o.answers.length) return { refused: `run ${p.runId} wants a fresh review, which no answer stands in for: go on without --answer` }
     if (!a) return { refused: `run ${p.runId}'s args cannot be read: write them for a fresh review and pass --args` }
     // The review reads the head its args name, whatever is checked out.
-    const named = typeof a.head === 'string' ? a.head.trim().toLowerCase() : ''
-    if (o.head && named && !o.head.startsWith(named)) return { refused: `HEAD is ${o.head.slice(0, 12)} and run ${p.runId}'s args name ${named.slice(0, 12)}: a fresh review with them would review the old head. Write the args for the new one and pass --args` }
+    if (o.head && typeof a.head === 'string' && a.head.trim() && !named(a, o.head)) return { refused: `HEAD is ${o.head.slice(0, 12)} and run ${p.runId}'s args name ${a.head.trim().slice(0, 12)}: a fresh review with them would review the old head. Write the args for the new one and pass --args` }
     // A decision is by a finding's id, and a fresh review gives its own findings the same ids.
     const { answers: _, ...args } = a
     return { args, replay: false, fresh: true, says: ['a fresh review, with the same args and none of the answers: nothing is answered from the run before'] }
   }
-  // As at a stop, only a call that failed can bring the same args further.
-  if (p.how === 'returned' && p.next === 'adjudicate' && (o.answers.length || p.failed === 0)) {
-    return { refused: `run ${p.runId} is a review that was not approved: it left ${String(p.outcome?.residual ?? 'its')} finding(s) after its one fix pass, and the same args would come to the same. Rule on each: ${path.join(p.runDir, 'result.json')}. To review a new head, pass the args that name it as --args` }
+  // As at a stop, only a call that failed can bring the same args further, and only while no fix is
+  // committed: after one, the calls answered from the journal speak of the commit before it.
+  if (p.how === 'returned' && p.next === 'adjudicate' && (o.answers.length || p.failed === 0 || branchMoved(p) || (o.head !== null && !named(a, o.head)))) {
+    return { refused: `run ${p.runId} is a review that was not approved: it left ${String(p.outcome?.residual ?? 'its')} finding(s), and the same args cannot settle them. Rule on each: ${path.join(p.runDir, 'result.json')}. To review a new head, pass the args that name it as --args` }
   }
 
   const at = p.outcome?.what === 'stopped' && typeof p.outcome.stopPoint === 'string' ? p.outcome.stopPoint : null

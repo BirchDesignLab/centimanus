@@ -294,8 +294,8 @@ const NEXT: Record<string, string> = {
   answer: 'Answer it: run again with the same args and every answer so far, this one added.',
   rule: 'Rule on what is parked.',
   'new-wave': 'Start a new wave from the returned head and the carried lines.',
-  'fresh-review': 'Run a fresh review.',
-  adjudicate: 'Rule on each finding the review left. It is not approved, and its one fix pass is used.',
+  'fresh-review': 'Run a fresh review. It is paid for again and can end the same way: if it does, look at how the review is set up, not at the branch.',
+  adjudicate: 'Rule on each finding the review left. It is not approved.',
 }
 
 function engine(prev: SessionState, e: HookEvent, at: number): SessionState {

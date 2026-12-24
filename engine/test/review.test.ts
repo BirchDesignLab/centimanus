@@ -24,14 +24,14 @@ const none = { questions: 0, escalated: 0, parked: 0 }
 
 // ---------- a run that ended before this was read ----------
 const T = '2026-12-18T12:00:00.000Z'
-function ended(end: Record<string, unknown>, result?: unknown, script = 'C:/kit/branch-review.js'): { data: string; id: string } {
+function ended(end: Record<string, unknown>, result?: unknown, script = 'C:/kit/branch-review.js', name?: string): { data: string; id: string } {
   const data = tmp('engine-review-data-')
   const id = 'en_old'
   const runDir = path.join(data, 'runs', id)
   fs.mkdirSync(runsDir(data), { recursive: true })
   fs.mkdirSync(runDir, { recursive: true })
   fs.writeFileSync(path.join(runsDir(data), `${id}.json`), JSON.stringify({ runId: id, runDir, repo: data, lock: null }))
-  const lines = [{ type: 'run_start', runId: id, script, cwd: 'C:/repo', cap: 9, pid: 1 }, { type: 'preflight_ok' }, { type: 'run_end', how: 'returned', ...end }]
+  const lines = [{ type: 'run_start', runId: id, script, cwd: 'C:/repo', cap: 9, pid: 1 }, { type: 'preflight_ok' }, ...(name ? [{ type: 'workflow_start', trail: name, script }] : []), { type: 'run_end', how: 'returned', ...end }]
   fs.writeFileSync(path.join(runDir, JOURNAL_FILE), lines.map((l, i) => JSON.stringify({ seq: i + 1, t: T, ...l })).join('\n') + '\n')
   if (result !== undefined) fs.writeFileSync(path.join(runDir, 'result.json'), JSON.stringify(result))
   return { data, id }
@@ -78,6 +78,9 @@ test('a review whose result cannot be read is not said to have ended well', () =
   const said = endedSays(o.data, o.id)
   assert.equal(said.code, 3)
   assert.match(said.lines.join('\n'), /cannot be read, so it is not an approval/)
+  // The reader is chosen by the script's own name, as the run wrote it, and not by its file's.
+  const renamed = ended({}, { verdict: 'fixes' }, 'C:/other/my-review.js', 'branch-review')
+  assert.equal(endedSays(renamed.data, renamed.id).code, 3)
   // A script no reader knows only returned, as before.
   const other = ended({}, { verdict: 'fixes' }, 'C:/other/pair-smoke.js')
   assert.equal(endedSays(other.data, other.id).code, 0)
@@ -107,7 +110,7 @@ function start(r: Repo): string[] {
 
 test('a review that reports its artifact unwritten ends its run at 3, and continue pays for a new review instead of replaying the old', async () => {
   const r = repo()
-  const seat = reviews(reviewOf({ verdict: 'approve', artifactPath: ART }), reviewOf({ verdict: 'approve', artifactPath: ART, artifactWritten: true }))
+  const seat = reviews(reviewOf({ verdict: 'approve', artifactPath: ART }), reviewOf({ verdict: 'approve', artifactPath: ART, artifactWritten: true, reviewedSha: r.head }))
   const first = await command(r, seat, () => runCommand(start(r)))
   assert.equal(first.code, 3, first.said)
   assert.match(first.said, /not approved: a fresh review is needed\n {2}why: the review reports that its artifact was not written/)
@@ -152,7 +155,77 @@ test('an ordinary fixes, and a result that cannot be read, end their runs at 3; 
   await assert.rejects(command(r, reviews(reviewOf()), () => continueCommand([fixes.id])), /left 1 finding\(s\)/)
   const bare = await command(r, reviews({ verdict: 'fixes' }), () => runCommand(start(r)))
   assert.equal(bare.code, 3, bare.said)
-  assert.equal('outcome' in (bare.lines.find((l) => l.type === 'run_end') ?? {}), false)
-  const whole = await command(r, reviews(reviewOf({ verdict: 'approve' })), () => runCommand(start(r)))
+  // The inbox reads the journal alone, so the run's end says it there too.
+  const end = bare.lines.find((l) => l.type === 'run_end')
+  assert.deepEqual([end?.next, (end?.outcome as Record<string, unknown> | undefined)?.problem], ['fresh-review', 'the review returned a result that cannot be read, so it is not an approval'])
+  const whole = await command(r, reviews(reviewOf({ verdict: 'approve', reviewedSha: r.head })), () => runCommand(start(r)))
   assert.equal(whole.code, 0, whole.said)
+})
+
+// ---------- an approval is of one commit ----------
+const approves = (r: Repo, more: () => void = () => {}): FakeSeat => fakeSeat('claude', () => {
+  more()
+  return { output: JSON.stringify(reviewOf({ verdict: 'approve', reviewedSha: r.head })) }
+})
+const commit = (r: Repo, name: string): string => {
+  fs.writeFileSync(path.join(r.dir, name), 'x\n')
+  sh(r.dir, 'add', '.')
+  sh(r.dir, 'commit', '-q', '-m', name)
+  return sh(r.dir, 'rev-parse', 'HEAD')
+}
+
+test('an approval of another commit than the one checked out as the run ends is not complete, and says both', async () => {
+  const r = repo()
+  const got = await command(r, approves(r, () => void commit(r, 'meanwhile.txt')), () => runCommand(start(r)))
+  const now = sh(r.dir, 'rev-parse', 'HEAD')
+  assert.equal(got.code, 3, got.said)
+  const end = got.lines.find((l) => l.type === 'run_end')
+  const outcome = end?.outcome as Record<string, unknown>
+  assert.deepEqual([outcome.what, end?.next, outcome.checkedOut], ['stopped', 'fresh-review', now])
+  assert.equal(outcome.problem, `the review approves ${r.head.slice(0, 12)}, and ${now.slice(0, 12)} was checked out when the run ended`)
+  assert.equal(endedSays(r.data, got.id).code, 3)
+  assert.match(got.said, new RegExp(`to run it fresh on ${now.slice(0, 12)}, write the args with that head: .* --args <file>`))
+})
+
+test('an approval is not complete when the commit checked out as the run ends cannot be read', async () => {
+  const r = repo()
+  const file = path.join(r.dir, '.git', 'HEAD')
+  const was = fs.readFileSync(file, 'utf8')
+  const got = await command(r, approves(r, () => fs.writeFileSync(file, 'ref: refs/heads/none\n')), () => runCommand(start(r)))
+  fs.writeFileSync(file, was)
+  assert.equal(got.code, 3, got.said)
+  assert.match(got.said, /the review approves \w{12}, and the commit checked out when the run ended could not be read/)
+})
+
+// The path a review found: the ruler's call fails, the fixer commits, the re-review leaves the finding.
+// Going on answered the first review from the journal and approved the commit from before the fix.
+test('a review that left a finding after its fix commit cannot be brought to approve the commit before it', async () => {
+  const r = repo()
+  let round = 1
+  const seat = fakeSeat('claude', (req) => {
+    if (req.label === 'ruler') return round === 1 ? { fail: 'the vendor hung up' } : { output: 'stands' }
+    if (req.label === 'fixer') return { output: commit(r, 'fix.txt') }
+    if (req.label === 're-reviewer') return { output: round === 1 ? 'fixes' : 'approve' }
+    return { output: 'found F1' }
+  })
+  const args = start(r)
+  args[0] = fixture('review-fixes.js')
+  const first = await command(r, seat, () => runCommand(args))
+  assert.equal(first.lines.find((l) => l.type === 'run_end')?.next, 'adjudicate', first.said)
+  // With every finding ruled in the args, at the same head: it is replayed, approves, and is not complete.
+  round = 2
+  const ruled = path.join(r.runDir, 'ruled.json')
+  fs.writeFileSync(ruled, JSON.stringify({ base: r.head, head: r.head, branch: 'main', answers: [{ at: 'ruler', decisions: [{ item: 'F1', decision: 'stands' }] }] }))
+  const second = await command(r, seat, () => continueCommand([first.id, '--args', ruled]))
+  assert.ok(second.lines.some((l) => l.type === 'agent_replayed'), second.said)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(second.dir, 'result.json'), 'utf8')).verdict, 'approve')
+  assert.equal(second.code, 3, second.said)
+  assert.equal(second.lines.find((l) => l.type === 'run_end')?.next, 'fresh-review')
+  assert.equal(endedSays(r.data, second.id).code, 3)
+  // Bare, though a call failed in the first run: refused, and not offered.
+  const paid = seat.calls.length
+  assert.doesNotMatch(first.said, /failed in it; going on/)
+  await assert.rejects(command(r, seat, () => continueCommand([first.id])), /is a review that was not approved/)
+  await assert.rejects(command(r, seat, () => continueCommand([second.id, '--cap', '9'])), /HEAD is .*args name/)
+  assert.equal(seat.calls.length, paid)
 })

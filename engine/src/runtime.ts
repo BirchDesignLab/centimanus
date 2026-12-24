@@ -17,7 +17,7 @@ import { refusedDir, runsDir } from './paths.ts'
 import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard } from './preflight.ts'
-import { readResult } from './reader.ts'
+import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { beatLine } from './seats/heartbeat.ts'
@@ -555,7 +555,9 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     }
     if (end.how === 'threw' || end.how === 'unkept') fs.writeFileSync(path.join(o.runDir, 'result.json'), JSON.stringify({ error: end.error }, null, 2))
     // Then it is read, if a reader knows it.
-    const reading = end.how === 'returned' ? readResult(st.root, end.result) : null
+    const read = end.how === 'returned' ? readResult(st.root, end.result) : null
+    // A review is held to the commit checked out now, while the run still has the checkout.
+    const reading = end.how === 'returned' && st.root === REVIEW ? reviewEnd(read, headOf(o.cwd)) : read
     // What a brief's calls came to in the tree, when it has anything to say.
     const finish = st.finish.commits.length || st.finish.left.length || st.finish.moved?.length ? st.finish : null
     if (end.how === 'returned' && finish) end = { ...end, finish }

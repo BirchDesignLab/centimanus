@@ -98,8 +98,13 @@ test('an approval with no artifact configured, or with its artifact written, is 
   const minors = [finding('F1', 'minor'), finding('F2', 'minor')]
   const written = readResult('branch-review', reviewOf({ verdict: 'approve', artifactPath: ART, artifactWritten: true, findings: minors, residual: minors }))
   assert.deepEqual([written?.outcome.what, written?.next, written?.outcome.residual, written?.outcome.residualBlocking], ['complete', 'nothing', 2, 0])
-  // `findings` is what the first review found, those a fix pass settled included. It decides nothing.
-  assert.equal(readResult('branch-review', reviewOf({ verdict: 'approve', findings: [finding('F1', 'critical')] }))?.next, 'nothing')
+  // After a re-review `findings` is still what the first review found, those it settled included. The kit
+  // returns `fixCommits` then, and only then: an empty list when every finding was ruled, and also when the
+  // fix pass committed nothing and the re-review found the defect gone. The result does not say which, so an
+  // unruled finding beside an empty list is let through.
+  const settled = { verdict: 'approve', findings: [finding('F1', 'critical')], fixCommits: [] }
+  assert.equal(readResult('branch-review', reviewOf(settled))?.next, 'nothing')
+  assert.equal(readResult('branch-review', reviewOf({ ...settled, fixCommits: [{ sha: R1 }] }))?.next, 'nothing')
   // A kit older than 1.7.7 returned no `concerns`: the one field of the shape that came later.
   assert.equal(readResult('branch-review', reviewOf({ verdict: 'approve', concerns: undefined }))?.next, 'nothing')
 })
@@ -127,6 +132,19 @@ test('an approval is never complete on a field that is missing, of the wrong typ
   freshBecause(approve({ artifactPath: null }), /written.*names none/)
   freshBecause(approve({ residual: [finding('F1', 'important')] }), /not known to be minor/)
   freshBecause(approve({ residual: [{ id: 'F1' }] }), /not known to be minor/)
+})
+
+test('an approval beside a question, an escalation, a stop or a finding nothing settled contradicts itself, and wants a fresh review', () => {
+  const approve = (over: Record<string, unknown>) => reviewOf({ verdict: 'approve', ...over })
+  freshBecause(approve({ escalated: [{ finding: finding('F1', 'critical'), decision: 'escalate' }] }), /says approve, and beside it: escalated/)
+  freshBecause(approve({ questions: ['which way?'] }), /beside it: questions/)
+  freshBecause(approve({ problem: 'the tree was dirty', stopPoint: 'precondition:reviewer' }), /beside it: problem, stopPoint/)
+  freshBecause(approve({ escalated: 'yes' }), /beside it: escalated/)
+  // The first review approves only with no critical or important finding, and returns no fixCommits.
+  freshBecause(approve({ findings: [finding('F1', 'critical')] }), /finding.*not known to be minor/)
+  freshBecause(approve({ findings: [finding('F1', 'important')] }), /finding.*not known to be minor/)
+  freshBecause(approve({ fixCommits: 'none' }), /cannot be read.*fixCommits/)
+  assert.equal(readResult('branch-review', approve({ escalated: [], questions: [] }))?.next, 'nothing', 'empty lists say nothing against it')
 })
 
 test('a stray artifact is told on every ending that reports one, and an approval that has one wants a fresh review', () => {

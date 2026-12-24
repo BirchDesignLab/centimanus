@@ -251,6 +251,7 @@ test('going on from a review that wants a fresh one starts it with nothing repla
   assert.equal(planned(planOf(null, unwritten, { answers: [], head: R1 })).replay, false)
   // The same when its result could not be read.
   assert.equal(planned(planOf('branch-review', { ...approved, next: null, unread: true }, { answers: [], head: R1 })).replay, false)
+  assert.equal(planned(planOf('branch-review', { ...approved, next: null, unread: true }, { answers: [], args: { head: R1 }, head: R1 })).replay, false, 'nor by --args')
   // The same after minors only, which the kit says is run again fresh.
   assert.equal(planned(planOf('branch-review', { ...unwritten, outcome: { what: 'stopped', stopPoint: 'minorsOnly' } }, { answers: [], head: R1 })).replay, false)
 })
@@ -274,8 +275,16 @@ test('args given for a review that wants a fresh one, or is complete, replay not
 test('a review that left findings is adjudicated: the same args are refused, and so is an answer', () => {
   assert.match(refusal(planOf('branch-review', left, { answers: [], head: R1 })), /left 3 finding\(s\).*Rule on each.*result\.json/)
   assert.match(refusal(planOf('branch-review', left, { answers: ['fine as it is'], head: R1 })), /left 3 finding\(s\)/)
+  assert.match(refusal(planOf('branch-review', { ...left, failed: 1 }, { answers: ['x'], head: R1 })), /is a review that was not approved/)
   // A call that failed in it is made again, and the script may get past it, as at any stop.
   assert.equal(planned(planOf('branch-review', { ...left, failed: 1 }, { answers: [], head: R1 })).replay, true)
+  // Not once it has a fix commit: the calls before the fix would be answered again, and speak of the old head.
+  const R2 = '2'.repeat(40)
+  for (const [p, head] of [
+    [{ ...left, failed: 1, result: { fixCommits: [{ sha: R2 }] } }, R1],
+    [{ ...left, failed: 1, outcome: { ...left.outcome, head: R2 } }, R1],
+    [{ ...left, failed: 1 }, R2],
+  ] as const) assert.match(refusal(planOf('branch-review', p, { answers: [], head })), /is a review that was not approved/)
   // Args at the same head may carry decisions on its findings; at another head it is a new review.
   assert.equal(planned(planOf('branch-review', left, { answers: [], args: { head: R1, answers: [] }, head: R1 })).replay, true)
   const next = planned(planOf('branch-review', left, { answers: [], args: { head: '2'.repeat(40) }, head: '2'.repeat(40) }))

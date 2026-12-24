@@ -179,7 +179,7 @@ const MUTANTS = [
   ["engine-stop-next", "A stop says what to do next", "detail: [text(outcome.problem), stray, NEXT[run.next] ?? '']", "detail: [text(outcome.problem), stray, '']"],
   ["engine-stop-why", "A stop says its reason", "detail: [text(outcome.problem), stray, NEXT[run.next] ?? '']", "detail: [stray, NEXT[run.next] ?? '']"],
   ["engine-review-known", "A review to adjudicate is a next the inbox knows", " || next === 'adjudicate' ? next : null", " ? next : null"],
-  ["engine-review-adjudicate-says", "It says to rule on each finding, and that nothing is approved", "adjudicate: 'Rule on each finding the review left. It is not approved, and its one fix pass is used.'", "adjudicate: ''"],
+  ["engine-review-adjudicate-says", "It says to rule on each finding, and that nothing is approved", "adjudicate: 'Rule on each finding the review left. It is not approved.'", "adjudicate: ''"],
   ["engine-review-left", "A review that was not approved is headed by the findings it left", "run.next === 'adjudicate' ? `Not approved: ${count(", "false ? `Not approved: ${count("],
   ["engine-review-blocking", "How many of them block is said", "`, ${outcome.residualBlocking} blocking` : ''", "'' : ''"],
   ["engine-review-blocking-unknown", "How many block is not said when it is not known", "typeof outcome.residualBlocking === 'number' ? `", "true ? `"],

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { reduce } from '../src/reduce.ts'
+import { REDUCER_VERSION, reduce } from '../src/reduce.ts'
 import type { HookEvent, SessionState } from '../src/types.ts'
 
 // An engine run's lines, as the inbox journals them: names that begin Engine., the run's id as
@@ -126,11 +126,23 @@ const ART = 'docs/reviews/lantern-signal.md'
 const none = { questions: 0, escalated: 0, parked: 0 }
 const UNWRITTEN = `the review reports that its artifact was not written: ${ART}`
 
+const FRESH = 'Run a fresh review. It is paid for again and can end the same way: if it does, look at how the review is set up, not at the branch.'
+
+test('a review whose result could not be read asks for the developer and says so', () => {
+  // The run's end as the engine writes it when the reader does not know the result (engine/src/reader.ts).
+  const problem = 'the review returned a result that cannot be read, so it is not an approval'
+  const s = run(start, end('returned', { outcome: { what: 'stopped', problem, ...none }, next: 'fresh-review' }))
+  assert.deepEqual([s.status, s.need?.headline], ['waiting', 'Not approved: a fresh review is needed'])
+  assert.ok(s.need?.detail.startsWith(problem))
+  // An inbox that kept rows made by older rules would not show it: the version says to make them again.
+  assert.equal(REDUCER_VERSION, 10)
+})
+
 test('an approval without its artifact is never shown as complete: it asks for a fresh review and says the reason', () => {
   const s = run(start, end('returned', { outcome: { what: 'stopped', problem: UNWRITTEN, ...none, head: '1'.repeat(40), residual: 0, residualBlocking: 0 }, next: 'fresh-review' }))
   assert.equal(s.need?.kind, 'question')
   assert.equal(s.need?.headline, 'Not approved: a fresh review is needed')
-  assert.equal(s.need?.detail, `${UNWRITTEN}\n\nRun a fresh review.`)
+  assert.equal(s.need?.detail, `${UNWRITTEN}\n\n${FRESH}`)
   assert.equal(s.lastMessage, 'Not approved: a fresh review is needed')
   assert.equal(s.status, 'waiting')
   assert.deepEqual([s.engine?.what, s.engine?.next], ['stopped', 'fresh-review'])
@@ -140,7 +152,7 @@ test('a review that left findings says how many and how many block, and asks for
   const left = (more: Record<string, unknown>) => run(start, end('returned', { outcome: { what: 'stopped', ...none, ...more }, next: 'adjudicate' }))
   const s = left({ residual: 3, residualBlocking: 2 })
   assert.equal(s.need?.headline, 'Not approved: 3 findings left, 2 blocking')
-  assert.match(String(s.need?.detail), /^Rule on each finding the review left\. It is not approved/)
+  assert.match(String(s.need?.detail), /^Rule on each finding the review left\. It is not approved\.$/)
   assert.deepEqual([s.status, s.engine?.next], ['waiting', 'adjudicate'])
   assert.equal(left({ residual: 1, residualBlocking: 1 }).need?.headline, 'Not approved: 1 finding left, 1 blocking')
   // How many block is said only when the engine could tell.
@@ -153,7 +165,7 @@ test('a review that left findings says how many and how many block, and asks for
 test('a stray artifact is shown, with its path, on every ending that reports one', () => {
   const said = `The review reports a stray artifact, which stands for no approval. Delete it: ${ART}`
   const of = (outcome: Record<string, unknown>, next: string) => String(run(start, end('returned', { outcome: { what: 'stopped', ...none, strayArtifact: ART, ...outcome }, next })).need?.detail)
-  assert.equal(of({ problem: 'why' }, 'fresh-review'), `why\n\n${said}\n\nRun a fresh review.`)
+  assert.equal(of({ problem: 'why' }, 'fresh-review'), `why\n\n${said}\n\n${FRESH}`)
   assert.ok(of({ residual: 1, residualBlocking: 1 }, 'adjudicate').startsWith(`${said}\n\nRule on each`))
   assert.ok(of({ stopPoint: 'minorsOnly', residual: 1, residualBlocking: 0 }, 'fresh-review').includes(said))
   assert.ok(of({ stopPoint: 'ruler', escalated: 1 }, 'answer').startsWith(`${said}\n\nAnswer it`))
@@ -186,6 +198,8 @@ test('a next this inbox does not know is not taken for nothing to do', () => {
     assert.equal(s.status, 'waiting')
     assert.equal(s.engine?.next, null)
   }
+  const long = run(start, end('returned', { outcome: { what: 'stopped', ...none }, next: 'x'.repeat(200) }))
+  assert.ok((long.need?.headline.length ?? 999) < 160, 'a long one is cut')
   // An outcome that says no next at all is read as before.
   assert.equal(run(start, end('returned', { outcome: { what: 'stopped', ...none } })).lastMessage, 'Ended stopped')
 })

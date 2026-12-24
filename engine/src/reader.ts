@@ -28,6 +28,8 @@ export type Outcome = {
   residual?: number
   residualBlocking?: number
   strayArtifact?: string
+  // The commit that was checked out when the run ended, when it is not the one the review approves.
+  checkedOut?: string
 }
 
 export type Reading = { outcome: Outcome; next: Next }
@@ -90,7 +92,12 @@ export const REVIEW = 'branch-review'
 function doubt(r: Record<string, unknown>): string | null {
   const bad = Object.entries(REVIEW_FIELDS).filter(([k, ok]) => !ok(r[k])).map(([k]) => k)
   for (const k of ['stopped', 'strayArtifact']) if (r[k] !== undefined && !text(r[k])) bad.push(k)
+  // Returned by a review that got past its first look, and by no other.
+  if (r.fixCommits !== undefined && !Array.isArray(r.fixCommits)) bad.push('fixCommits')
   if (bad.length) return `the review says approve, and its result is missing or cannot be read at: ${bad.join(', ')}`
+  // What only a stop returns. An empty list says nothing.
+  const against = [...['escalated', 'questions'].filter((k) => r[k] !== undefined && !(Array.isArray(r[k]) && r[k].length === 0)), ...['problem', 'stopPoint'].filter((k) => r[k] !== undefined)]
+  if (against.length) return `the review says approve, and beside it: ${against.join(', ')}`
   const path = r.artifactPath as string | null
   // Set when the reviewer's own sha was not git's, so the file names another head, or when the file is
   // from before the fix pass. The kit never says written beside it.
@@ -98,6 +105,11 @@ function doubt(r: Record<string, unknown>): string | null {
   if (path === null && r.artifactWritten) return 'the review reports an artifact as written and names none'
   if (path !== null && !r.artifactWritten) return `the review reports that its artifact was not written: ${path}`
   if (!(r.residual as unknown[]).every(minor)) return 'the review says approve, and a finding it leaves is not known to be minor'
+  // The first look approves only with minor findings. After a re-review `findings` still holds what the
+  // first look found, and nothing in the result shows each one settled: a ruling is listed, a fix is not,
+  // and `fixCommits` is empty too when a finding was seen to be gone with nothing committed. So a blocking
+  // finding beside `fixCommits` is let through, and what the re-review left of it is in `residual`.
+  if (r.fixCommits === undefined && !(r.findings as unknown[]).every(minor)) return 'the review says approve, and a finding is not known to be minor, with no re-review to settle it'
   return null
 }
 
@@ -124,6 +136,19 @@ function review(r: Record<string, unknown>): Reading | null {
   if (r.stopped !== undefined || !Object.entries(REVIEW_FIELDS).every(([k, ok]) => ok(r[k]))) return null
   const none = left?.length === 0 ? { problem: 'the review did not approve, and names no finding that is left' } : {}
   return { outcome: { what: 'stopped', ...none, ...base, ...residual }, next: 'adjudicate' }
+}
+
+// How a review's run ends, from what its reader made of the result and the commit checked out at that
+// moment (null when it could not be read). An approval is of one commit: with another one checked out it is
+// not complete, whether the review answered was an old one or somebody committed meanwhile. A result the
+// reader does not know is no approval, and is said so in the run's end, which is all the inbox reads. Pure.
+export function reviewEnd(reading: Reading | null, head: string | null): Reading {
+  if (!reading) return { outcome: { what: 'stopped', problem: 'the review returned a result that cannot be read, so it is not an approval', questions: 0, escalated: 0, parked: 0 }, next: 'fresh-review' }
+  const of = reading.outcome.head
+  if (reading.outcome.what !== 'complete' || (of && head && of.toLowerCase() === head.toLowerCase())) return reading
+  const approves = `the review approves ${of?.slice(0, 12)}, and `
+  const problem = head ? `${approves}${head.slice(0, 12)} was checked out when the run ended` : `${approves}the commit checked out when the run ended could not be read`
+  return { outcome: { ...reading.outcome, what: 'stopped', problem, ...(head ? { checkedOut: head } : {}) }, next: 'fresh-review' }
 }
 
 const READERS: Record<string, (r: Record<string, unknown>) => Reading | null> = { 'sdd-task': task, 'sdd-wave': wave, [REVIEW]: review }
