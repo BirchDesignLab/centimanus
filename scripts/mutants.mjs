@@ -15,7 +15,7 @@
 //
 // Speed, without checking less. The workers take mutants from one queue and the lines are printed
 // in list order. A mutant runs only the server test files that reach the reducer, found from the
-// imports at startup; the baseline runs them all, and `--full` keeps every file for every mutant
+// imports at startup; the baseline runs the same ones, and `--full` keeps every file for every mutant
 // (it is the check on the import graph). A mutant's files run one at a time and stop at the first
 // failure (node's runner has no bail option); the file that killed the last mutant goes first.
 //
@@ -342,10 +342,13 @@ const narrow = reaching(copies[0], allTests)
 const chosenTests = full || narrow.length === 0 ? allTests : narrow
 console.log(`${jobs} worker${jobs === 1 ? '' : 's'}, ${chosenTests.length} of ${allTests.length} server test files per mutant${full ? ' (--full)' : ': ' + chosenTests.map((t) => t.replace('server/test/', '')).join(' ')}`)
 
-// The baseline: every server test file, in the first copy. The engine's tests do not touch the
-// reducer and the Tests job runs them, so they are not run here.
-const base = spawnSync(NODE, [...NODE_FLAGS, '--test', ...allTests], { cwd: copies[0], encoding: 'utf8' })
+// The baseline: the test files a mutant is run on, in the first copy. The others do not touch the
+// reducer and the Tests job runs them. One of them needs an npm package, which the CI's mutants job
+// does not install.
+const base = spawnSync(NODE, [...NODE_FLAGS, '--test', '--test-reporter=spec', ...chosenTests], { cwd: copies[0], encoding: 'utf8' })
 if (base.status !== 0) {
+  const at = base.stdout.indexOf('failing tests:')
+  console.error((at === -1 ? base.stdout + base.stderr : base.stdout.slice(at)).slice(0, 4000))
   console.error('The tests fail before any mutant is applied. Fix that first.')
   process.exit(1)
 }
