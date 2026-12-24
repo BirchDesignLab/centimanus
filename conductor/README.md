@@ -207,11 +207,15 @@ Places
   supposed: 2 at once; taken by lens (held by lane two)
   review-signal: a place would be free. As given it was not ready
   docs: crowded out by lens (held by lane two), review-signal (ahead of it in the order). There was a place for it before
+
+Further on, each line assuming the ones before it
+  1. if review-signal were merged: docs would have a place
+  2. if all that, and docs were merged: nothing more
 ```
 
 ### The facts file
 
-`version` (1), and five facts. Each is a list, or `{ "notKnown": "<why>" }`. One that is left out is not known. Only an empty list says that there is none. Unknown keys are refused, and every problem of all three files is reported at once with exit 2.
+`version` (1), and five facts. Each is a list, or `{ "notKnown": "<why>" }`. One that is left out is not known. Only an empty list says that there is none. Unknown keys are refused, and every problem of all three files is reported at once with exit 2. Each file is UTF-8. A key given twice in one object is refused, and so is a line break or another control character in a name; a question, a `what` and a `notKnown` may have them, and are printed on one line.
 
 | key | holds |
 | --- | --- |
@@ -232,10 +236,10 @@ All the changes in the list are applied together, and their order makes no diffe
 | `{ "merged": "<step>" }` | its pull request is merged into `base`. It says whether one is open now: with none open it supposes the work and the review as well. A run of the step stops counting, as for any merge |
 | `{ "order": [<every step id>] }` | the steps stand in this order in the program |
 | `{ "atOnce": <n> }` | that many run at once |
-| `{ "held": "<step>", "who": "<who>" }` | somebody takes it |
+| `{ "held": "<step>", "who": "<who>" }` | somebody takes it. If somebody else holds it already both are named, and the step still has one place |
 | `{ "released": "<step>" }` | whoever holds it gives it back |
 
-Refused: a step or a ruling the program does not name, a wave said done, a step merged already, a step released that nobody holds, an order that is not every step once, and the same thing twice. A change that is so already is allowed, and is said to alter nothing.
+Refused: a step or a ruling the program does not name, a wave said done, a step merged already, a step released that nobody holds, an order that is not every step once, and the same thing twice. A change that is so already is allowed, and is said to alter nothing. Where that is not known, `altered` is `"not known"`.
 
 The conductor does not follow the file's order as it stands. Of the steps whose needs are all placed it takes the one earliest in the file, again and again, so no step goes before one it needs. `order` moves the steps in the file, and the order followed is printed on both sides. Only who gets a place, and the order of your queue, hang on it.
 
@@ -243,8 +247,10 @@ The conductor does not follow the file's order as it stands. Of the steps whose 
 
 - **Ready and room are two things.** Ready is the state, as `status` has it. Room is `atOnce` less what runs and what is held. A held step takes a place in every state but done and is never an opening itself, as in the atlas. Who is crowded out is named, with everything that has a place or is ahead for one.
 - **Not known stays not known.** A step that is not known neither opens nor closes, and is listed with what keeps it so. Where a step that may be running, may be held, or may be ready and is ahead in the order could take the last place, whether there is a place is not known. `status` passes over a step that is not known, so it can offer a start where this holds back.
-- **Further on** supposes that what opened is then done, layer by layer, each layer assuming the ones before it. Room is not worked out there, and what was open already is not assumed done.
-- **The forecast** is the one of `dry`, on both sides, with the costs table. A difference is never one range taken from the other: it is the forecast of just the steps whose work is no longer counted. If one of those has no figure, or may be done already, or a side has no figure, the difference is not known. Two finishes are compared only when the longest chain is the same one. `atOnce`, the order, holds and the wait for a ruling are not in the forecast, so a change to those moves no figure, which does not say that nothing gets faster.
+- **As given** may be not known too. `placeBefore` says what place a step had, and `before` whether an item was on your queue; each says `not known` where that is so, never no.
+- **Further on** supposes what opened done, layer by layer, each layer assuming the ones before it. It says who would become ready, who would get a place or lose it, and who would still have none. Opened is what became ready or got a place. A step with no place is not supposed done until it has one. A held step is named with who holds it: it is no opening, and is supposed done by its holder. What had a place as given and kept it is not supposed done. "Nothing more" means that no state and no place would move.
+- **Would wait on you** is the queue of `status`, named and not ordered: there is nothing to do yet.
+- **The forecast** is the one of `dry`, on both sides, with the costs table. A difference is never one range taken from the other: it is the forecast of just the steps whose work is no longer counted. If one of those has no figure, or may be done already, or a side has no figure, the difference is not known. Two finishes are compared only when the longest chain is the same one and every step in it is known. `atOnce`, the order, holds and the wait for a ruling are not in the forecast, so a change to those moves no figure, which does not say that nothing gets faster.
 
 A pull request from the step's branch into another base is not looked at, as in `status`. The atlas withholds a start for one.
 
@@ -260,7 +266,7 @@ A pull request from the step's branch into another base is not looked at, as in 
 - `gh` is the only process started, and by `facts.ts` alone; the conductor imports `records/` and never `engine/` or `server/`. Proved in `conductor/test/main.test.ts`.
 - `status` prints the engine command with only the flags the step names, a plan path resolved against the repo, and a continue command that matches what the engine accepts. Proved in `conductor/test/main.test.ts`.
 - Every forecast figure carries its source, and a costs table with a figure that has none is refused. Proved in `conductor/test/forecast.test.ts`.
-- What `whatif` says would open opens in every world its facts allow, and what it says is shut is shut in every one. Made-up programs with holes in their facts are held to every way of filling the holes. Proved in `conductor/test/whatif-worlds.test.ts`.
+- What `whatif` says would open opens in every world its facts allow, and what it says is shut is shut in every one. Made-up programs with holes in their facts are held to every way of filling the holes, further on as well. Proved in `conductor/test/whatif-worlds.test.ts`.
 - `whatif` prints no command, changes nothing it is given, and does its work in a process that may not write, start a process or read the records. Proved in `conductor/test/whatif.test.ts` and `conductor/test/whatif-command.test.ts`.
 - `done` and `rule` write through the records' own `put`, so who, when and where are kept; saying done twice writes once. Proved in `conductor/test/main.test.ts`.
 
