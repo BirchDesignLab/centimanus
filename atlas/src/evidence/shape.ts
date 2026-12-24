@@ -24,8 +24,9 @@ export type JobFacts = Outcome & {
   /**
    * Whether it was executed in this attempt. When some jobs of a run are run again, GitHub lists the
    * others in the new attempt too, under new ids, with the outcome and times they had before.
+   * `not started`: it was skipped, or it still waits, so no attempt has executed it.
    */
-  ran: 'in this attempt' | 'in an earlier attempt' | 'not known'
+  ran: 'in this attempt' | 'in an earlier attempt' | 'not started' | 'not known'
 }
 
 export type RunFacts = Outcome & {
@@ -45,8 +46,8 @@ export type RunFacts = Outcome & {
   filedUnder: string
   /** The commit its jobs worked on. For a pull request that is mostly a merge made for the run, and is not `filedUnder`. */
   checkedOut: Known<string>
-  /** `complete`: every job the source counts of this attempt is here. If not, one that is missing may be there. */
-  jobs: Known<{ complete: boolean; total: number | null; jobs: JobFacts[] }>
+  /** `complete`: every job the source counts of this attempt is here. If not, one that is missing may be there, and `why` says why. */
+  jobs: Known<{ complete: boolean; why: string | null; total: number | null; jobs: JobFacts[] }>
 }
 
 /** A pull request the source ties to the revision. `head` is its head now; `mergedAs` the commit its merge made, null while it is not merged. */
@@ -55,11 +56,13 @@ export type PullFacts = { number: number; url: string; state: string; head: stri
 export type Evidence = {
   v: 1
   source: 'github actions'
-  /** When it was read. */
+  /** When the source answered. For a reading from a recording that is when the recording was begun, not when it was read. */
   at: number
+  /** Read from a recording, not from the source. */
+  recorded: boolean
   asked: Asked
-  /** `complete`: every run the source has under the revision is here, each at the attempt read. */
-  runs: Known<{ complete: boolean; runs: RunFacts[] }>
+  /** `complete`: every run the source has under the revision is here, each at the attempt read. If not, `why` says why. */
+  runs: Known<{ complete: boolean; why: string | null; runs: RunFacts[] }>
   /** A run that was asked for and is filed under another commit. It has no ref: it is no evidence about the revision asked for. */
   elsewhere: { run: string; attempt: number; filedUnder: string; url: string }[]
   pulls: Known<PullFacts[]>

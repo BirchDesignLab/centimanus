@@ -26,7 +26,7 @@ const run = (attempt: number, conclusion: string, startedAt: string, jobs: JobFa
   event: 'pull_request', branch: 'writers', status: 'completed', conclusion,
   url: `${url}/attempts/${attempt}`, createdAt: '2026-12-10T10:00:00Z', startedAt, filedUnder: HEAD,
   checkedOut: notKnown('a pull request run works on a merge made for it, and the source does not say which commit that was'),
-  jobs: known({ complete: true, total: jobs.length, jobs }),
+  jobs: known({ complete: true, why: null, total: jobs.length, jobs }),
 })
 
 export const first = run(1, 'failure', '2026-12-10T10:00:00Z', [
@@ -42,8 +42,8 @@ export const second = run(2, 'success', '2026-12-10T11:00:00Z', [
 ])
 
 export const evidence = (runs: RunFacts[], over: Partial<Evidence> = {}): Evidence => ({
-  v: 1, source: 'github actions', at: AT, asked,
-  runs: known({ complete: true, runs }), elsewhere: [],
+  v: 1, source: 'github actions', at: AT, recorded: false, asked,
+  runs: known({ complete: true, why: null, runs }), elsewhere: [],
   pulls: known([{ number: 2, url: `https://example.test/${asked.repo}/pull/2`, state: 'open', head: HEAD, mergedAs: null }]),
   ...over,
 })
