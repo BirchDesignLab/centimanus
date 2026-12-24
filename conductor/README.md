@@ -54,6 +54,11 @@ npm run conduct -- rule <name> <ruling> --text <words>
 ```
 The developer makes a ruling, which unlocks every step that needs `ruled:<ruling>`. Ruling again writes over the first.
 
+```
+npm run conduct -- whatif <program.json> --facts <facts.json> --change <change.json> [--json]
+```
+What a decision would unlock, from three files and nothing else. See [What if](#what-if).
+
 Exit codes are the records': 0 done, 2 refused or wrong usage, 3 a write landed and the record is now split.
 
 ## The model
@@ -147,6 +152,102 @@ flowchart TD
 
 A step that is not known only through a need does not hold a slot. A step not known through its own pull requests or runs may be running, so it does.
 
+## What if
+
+Several things wait on you. `whatif` says what one decision would open, now and further on, and what would still not open. It reads a program, a file of facts and a file with the change, works everything out as given and again as supposed, and prints the difference. It opens no records, runs no `gh`, looks in no run folder and reads no clock, so the same three files always give the same bytes.
+
+It is a projection. It gives no permission, prints no command and starts nothing. `status` and the [atlas](../atlas/README.md) say what is so now.
+
+With this program, where the review needs both the merge and a ruling:
+
+```json
+{ "version": 1, "name": "lantern", "repo": ".", "base": "main", "atOnce": 2, "steps": [
+  { "id": "signal", "kind": "wave", "tasks": "1,2", "branch": "lantern-signal", "cap": 20 },
+  { "id": "review-signal", "kind": "session", "branch": "lantern-review", "needs": ["merged:signal", "ruled:evidence-format"] },
+  { "id": "lens", "kind": "session", "branch": "lantern-lens" },
+  { "id": "docs", "kind": "wave", "tasks": "3", "branch": "lantern-docs", "cap": 10 }
+] }
+```
+
+these facts, where `lens` is worked on outside the engine:
+
+```json
+{ "version": 1, "rulings": [], "done": [], "runs": [], "holds": [{ "step": "lens", "who": "lane two" }],
+  "pullRequests": [{ "number": 41, "state": "OPEN", "headRefName": "lantern-signal", "baseRefName": "main", "mergedAt": null, "url": "https://example.com/lantern/pull/41" }] }
+```
+
+and this change:
+
+```json
+{ "version": 1, "changes": [{ "ruled": "evidence-format" }] }
+```
+
+nothing becomes ready, and it says why:
+
+```
+Still waits
+  review-signal: ruled:evidence-format would hold, and that alone does not free it. Left
+      merged:signal (a person): signal has pull request #41 open, not yet merged into main
+```
+
+With the merge supposed as well:
+
+```json
+{ "version": 1, "changes": [{ "ruled": "evidence-format" }, { "merged": "signal" }] }
+```
+
+the review opens, and takes the one place left:
+
+```
+Would become ready
+  review-signal  (waits before); a place would be free
+
+Places
+  as given: 2 at once; taken by lens (held by lane two)
+  supposed: 2 at once; taken by lens (held by lane two)
+  review-signal: a place would be free. As given it was not ready
+  docs: crowded out by lens (held by lane two), review-signal (ahead of it in the order). There was a place for it before
+```
+
+### The facts file
+
+`version` (1), and five facts. Each is a list, or `{ "notKnown": "<why>" }`. One that is left out is not known. Only an empty list says that there is none. Unknown keys are refused, and every problem of all three files is reported at once with exit 2.
+
+| key | holds |
+| --- | --- |
+| `pullRequests` | what `gh pr list --state all --json number,state,headRefName,baseRefName,mergedAt,url` gives (`headRefOid` may be there). For a list that was cut: `{ "list": [...], "truncated": true, "complete": [<branches asked for by name>] }`. A plain list of 300 or more is taken as cut. A shorter one is taken as whole, and `gh` gives 30 unless it is told a limit |
+| `rulings` | names of the rulings made |
+| `done` | ids of the `you` steps said done |
+| `runs` | per step id a list of runs, newest first: `runId`, `ended`, `how`, `what`, `asks`, `ownerAlive`, `next`, `stopPoint`, each but the id a value or `{ "notKnown": "<why>" }`. `{ "runId": "r1", "ended": false, "ownerAlive": true }` is a run at work. A step left out is not known; `[]` in place of the object says that no step has a run |
+| `holds` | who holds a step outside the engine: `step`, `who`, and `from` for where that was said |
+
+### The change
+
+All the changes in the list are applied together, and their order makes no difference.
+
+| change | supposes |
+| --- | --- |
+| `{ "ruled": "<ruling>" }` | the ruling is made |
+| `{ "done": "<you step>" }` | the developer said it is done |
+| `{ "merged": "<step>" }` | its pull request is merged into `base`. It says whether one is open now: with none open it supposes the work and the review as well. A run of the step stops counting, as for any merge |
+| `{ "order": [<every step id>] }` | the steps stand in this order in the program |
+| `{ "atOnce": <n> }` | that many run at once |
+| `{ "held": "<step>", "who": "<who>" }` | somebody takes it |
+| `{ "released": "<step>" }` | whoever holds it gives it back |
+
+Refused: a step or a ruling the program does not name, a wave said done, a step merged already, a step released that nobody holds, an order that is not every step once, and the same thing twice. A change that is so already is allowed, and is said to alter nothing.
+
+The conductor does not follow the file's order as it stands. Of the steps whose needs are all placed it takes the one earliest in the file, again and again, so no step goes before one it needs. `order` moves the steps in the file, and the order followed is printed on both sides. Only who gets a place, and the order of your queue, hang on it.
+
+### What it says
+
+- **Ready and room are two things.** Ready is the state, as `status` has it. Room is `atOnce` less what runs and what is held. A held step takes a place in every state but done and is never an opening itself, as in the atlas. Who is crowded out is named, with everything that has a place or is ahead for one.
+- **Not known stays not known.** A step that is not known neither opens nor closes, and is listed with what keeps it so. Where a step that may be running, may be held, or may be ready and is ahead in the order could take the last place, whether there is a place is not known. `status` passes over a step that is not known, so it can offer a start where this holds back.
+- **Further on** supposes that what opened is then done, layer by layer, each layer assuming the ones before it. Room is not worked out there, and what was open already is not assumed done.
+- **The forecast** is the one of `dry`, on both sides, with the costs table. A difference is never one range taken from the other: it is the forecast of just the steps whose work is no longer counted. If one of those has no figure, or may be done already, or a side has no figure, the difference is not known. Two finishes are compared only when the longest chain is the same one. `atOnce`, the order, holds and the wait for a ruling are not in the forecast, so a change to those moves no figure, which does not say that nothing gets faster.
+
+A pull request from the step's branch into another base is not looked at, as in `status`. The atlas withholds a start for one.
+
 ## Guarantees
 
 - A fact that cannot be read is not known, never done and never not done, and a step that leans on it is not known. Proved in `conductor/test/state.test.ts`.
@@ -159,6 +260,8 @@ A step that is not known only through a need does not hold a slot. A step not kn
 - `gh` is the only process started, and by `facts.ts` alone; the conductor imports `records/` and never `engine/` or `server/`. Proved in `conductor/test/main.test.ts`.
 - `status` prints the engine command with only the flags the step names, a plan path resolved against the repo, and a continue command that matches what the engine accepts. Proved in `conductor/test/main.test.ts`.
 - Every forecast figure carries its source, and a costs table with a figure that has none is refused. Proved in `conductor/test/forecast.test.ts`.
+- What `whatif` says would open opens in every world its facts allow, and what it says is shut is shut in every one. Made-up programs with holes in their facts are held to every way of filling the holes. Proved in `conductor/test/whatif-worlds.test.ts`.
+- `whatif` prints no command, changes nothing it is given, and does its work in a process that may not write, start a process or read the records. Proved in `conductor/test/whatif.test.ts` and `conductor/test/whatif-command.test.ts`.
 - `done` and `rule` write through the records' own `put`, so who, when and where are kept; saying done twice writes once. Proved in `conductor/test/main.test.ts`.
 
 ## Execution boundary
@@ -177,3 +280,6 @@ The conductor records programs, completions and rulings through records. It read
 | `conductor/src/known.ts` | The `Known<T>` value: a fact, or why it is not known. |
 | `conductor/src/forecast.ts` | The forecast: calls, minutes, window points, sittings, earliest finish. Pure. |
 | `conductor/src/costs.ts` | The costs table, each figure with its source, and the check that refuses one without. |
+| `conductor/src/given.ts` | Reads and checks the facts file and the change file of `whatif`, as text. Pure. |
+| `conductor/src/whatif.ts` | The comparison: the facts as given and with a change supposed, places with holds counted, and the difference. Pure. |
+| `conductor/src/whatif-text.ts` | The comparison as text. Pure. |
