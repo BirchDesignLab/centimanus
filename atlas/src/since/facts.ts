@@ -35,7 +35,12 @@ export const sorted = texts
 
 export const when = (at: number): string => new Date(at).toISOString().replace(/\.\d+Z$/, 'Z')
 export const outcome = (o: Outcome): string => o.conclusion ?? `${o.status}, with no conclusion yet`
-export const runName = (r: RunFacts): string => `run ${r.run} attempt ${r.attempt} (${r.workflow.name})`
+export const runName = (r: RunFacts): string => `run ${r.run} attempt ${r.attempt}`
+/** A name from a source as text. Whoever opens a pull request can write one, so it is quoted, on one line, and comes after what this says itself. */
+export const quoted = (name: string): string => {
+  const one = name.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').replaceAll('"', "'").trim()
+  return `"${one.length > 120 ? `${one.slice(0, 120)}...` : one}"`
+}
 export const nameOf = (s: StepView): string => s.change.change
 
 // ---------- what an observation says of each thing ----------
@@ -44,7 +49,7 @@ export type Fact<T> = { read: number; recorded: boolean; value: T }
 export type RunFact = Fact<RunFacts> & {
   key: string
   jobs: Map<string, Fact<JobFacts>>
-  /** When a reading had every job of it, or null when none had. */
+  /** When a reading had every job there will be of it, or null when none had. */
   whole: number | null
   /** Why the jobs are not all here, or not here at all. */
   short: string | null
@@ -99,8 +104,10 @@ function readingsInto(evidence: Evidence[], out: Index): void {
       const before = out.runs.get(key)
       const jobs = new Map(before?.jobs)
       for (const j of r.jobs.known ? r.jobs.value.jobs : []) jobs.set(keyOf(j.ref), later(jobs.get(keyOf(j.ref)), { read, recorded, value: j }, (x) => x.value))
-      const whole = r.jobs.known && r.jobs.value.complete ? Math.max(read, before?.whole ?? read) : (before?.whole ?? null)
-      const short = whole !== null ? null : r.jobs.known ? r.jobs.value.why : r.jobs.why
+      // While a run goes on its list is open, whatever the reading says: a job that needs others is made only when those end.
+      const ended = r.status === 'completed'
+      const whole = ended && r.jobs.known && r.jobs.value.complete ? Math.max(read, before?.whole ?? read) : (before?.whole ?? null)
+      const short = whole !== null ? null : !r.jobs.known ? r.jobs.why : ended || !r.jobs.value.complete ? r.jobs.value.why : 'the run has not ended, and more jobs may come'
       const fact: RunFact = { read, recorded, value: r, key, jobs, whole, short }
       const last = later(before, fact, (x) => x.value)
       out.runs.set(key, { ...last, jobs, whole, short: whole === null ? last.short : null })

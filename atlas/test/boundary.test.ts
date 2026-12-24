@@ -38,7 +38,7 @@ test('atlas/src imports only what it may', () => {
 // The comparison of two observations gives an answer of what it was given and of nothing else. What it
 // loads is followed to the end: a type is gone when it runs, so `import type` loads nothing.
 const TYPES = /\b(?:import|export)\s+type\s[^'"`]*?\bfrom\s*(['"`])[^'"`\n]+\1/g
-const AMBIENT = /\bDate\.now\b|\bnew Date\(\s*\)|(?<!new )\bDate\(|(?<![.\w])(?:performance|process|globalThis|setTimeout|setInterval|setImmediate|fetch|crypto)\b|\bMath\.random\b|\btoLocale\w*/
+const AMBIENT = /\bDate\.now\b|\bnew Date\(\s*\)|(?<!new )\bDate\(|(?<![.\w])(?:performance|process|globalThis|setTimeout|setInterval|setImmediate|fetch|crypto)\b(?!\s*:)|\bMath\.random\b|\btoLocale\w*/
 function impure(source: string): string[] {
   const runs = code(source).replace(TYPES, '')
   return [...specs(runs).filter((s) => !s.startsWith('.')), ...(AMBIENT.exec(runs) ?? [])]

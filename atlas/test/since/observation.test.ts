@@ -1,0 +1,120 @@
+// An observation is one text, made of what the two commands print, and is read whole or refused.
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readObservation, writeObservation } from '../../src/since/observation.ts'
+import { LATER, NEXT, after, before, evidence, first, readingOf, second, work } from './example.ts'
+
+type Loose = Record<string, any>
+const raw = (o = after): Loose => JSON.parse(writeObservation(o)) as Loose
+const why = (o: unknown): string => {
+  const got = readObservation(typeof o === 'string' ? o : JSON.stringify(o))
+  return got.ok ? 'it was read' : got.why
+}
+
+test('an observation is made of the very text the two commands print, and is read back whole', () => {
+  // As `work --json` and `evidence --json` print them: with line ends, and nothing taken out.
+  const view = JSON.stringify(work({ at: LATER }), null, 2)
+  const reading = JSON.stringify(readingOf(NEXT, []), null, 2)
+  const got = readObservation(`{ "v": 1, "at": ${LATER + 5}, "work": ${view}, "evidence": [${reading}] }`)
+  assert.ok(got.ok, got.ok ? '' : got.why)
+  assert.deepEqual(got.value, { at: LATER + 5, work: { known: true, value: JSON.parse(view) }, evidence: [JSON.parse(reading)] })
+  for (const o of [before, after]) assert.deepEqual(readObservation(writeObservation(o)), { ok: true, value: JSON.parse(JSON.stringify(o)) })
+})
+
+test('work that could not be read is said with its reason, and evidence may be none', () => {
+  const got = readObservation('{ "v": 1, "at": 5, "work": { "known": false, "why": "no such program" }, "evidence": [] }')
+  assert.deepEqual(got, { ok: true, value: { at: 5, work: { known: false, why: 'no such program' }, evidence: [] } })
+})
+
+test('a field this version does not know is passed over', () => {
+  const o = raw()
+  o.note = 'x'
+  o.work.more = 1
+  o.evidence[0].more = { a: 1 }
+  assert.equal(why(o), 'it was read')
+})
+
+test('what is no observation is refused with the reason, and nothing throws', () => {
+  const cases: [string, unknown, RegExp][] = [
+    ['cut short', writeObservation(after).slice(0, -20), /not whole JSON/],
+    ['empty', '', /not whole JSON/],
+    ['a list', [], /not an object/],
+    ['null', 'null', /not an object/],
+    ['the view alone', work(), /no version/],
+    ['another version', { ...raw(), v: 2 }, /version 2/],
+    ['no time', { ...raw(), at: undefined }, /at is not a time/],
+    ['a time no date has', { ...raw(), at: 1e20 }, /at is not a time/],
+    ['no work', { ...raw(), work: undefined }, /work is not an object/],
+    ['work known with no view', { ...raw(), work: { known: true } }, /work\.known/],
+    ['work not known with no reason', { ...raw(), work: { known: false } }, /work\.why/],
+    ['evidence that is no list', { ...raw(), evidence: {} }, /evidence is not a list/],
+  ]
+  for (const [name, o, reason] of cases) assert.match(why(o), reason, name)
+})
+
+test('every part that is used is looked at: a field gone or of another kind is refused with the path to it', () => {
+  const broken = (change: (o: Loose) => void): string => {
+    const o = raw()
+    change(o)
+    return why(o)
+  }
+  assert.match(broken((o) => delete o.work.steps[1].ownership), /work\.steps\[1\]\.ownership is not an object/)
+  assert.match(broken((o) => (o.work.steps[1].ownership.value.holders[0].who = 7)), /holders\[0\]\.who is not a text/)
+  assert.match(broken((o) => (o.work.steps[0].eligibility.kind = 'fine')), /eligibility\.kind is not one of/)
+  assert.match(broken((o) => (o.work.steps[3].dispatch.reasons = [{ source: 'program', text: 'x' }])), /dispatch is clear with 1 reasons/)
+  assert.match(broken((o) => (o.work.steps[1].dispatch.reasons = [])), /dispatch is withheld with 0 reasons/)
+  assert.match(broken((o) => o.work.sources.pop()), /nothing says when the engine runs were read/)
+  assert.match(broken((o) => (o.evidence[0].recorded = undefined)), /evidence\[0\]\.recorded is not true or false/)
+  assert.match(broken((o) => (o.evidence[0].runs.value.runs[0].jobs.value.jobs[0].ran = 'yes')), /jobs\[0\]\.ran is not one of/)
+  assert.match(broken((o) => (o.evidence[0].runs.value.runs[0].createdAt = 'yesterday')), /createdAt is not a time/)
+  assert.match(broken((o) => (o.evidence[0].source = 'another source')), /source is not one of "github actions"/)
+})
+
+test('taking any one field out of an observation never throws', () => {
+  const o = raw()
+  let tried = 0
+  const walk = (v: unknown): void => {
+    if (typeof v !== 'object' || v === null) return
+    for (const k of Object.keys(v)) {
+      const held = (v as Loose)[k]
+      for (const other of [undefined, null, 7, '', [], {}]) {
+        ;(v as Loose)[k] = other
+        assert.doesNotThrow(() => readObservation(JSON.stringify(o)))
+        tried += 1
+      }
+      ;(v as Loose)[k] = held
+      walk(held)
+    }
+  }
+  walk(o)
+  assert.ok(tried > 1000)
+})
+
+test('a result under the name of another commit, run or job is refused', () => {
+  const broken = (change: (o: Loose) => void): string => {
+    const o = raw()
+    change(o)
+    return why(o)
+  }
+  const run = (o: Loose): Loose => o.evidence[0].runs.value.runs[0]
+  assert.match(broken((o) => (run(o).ref.revision = NEXT)), /run 700 attempt 2 is under the name of another/)
+  assert.match(broken((o) => (run(o).attempt = 1)), /run 700 attempt 1 is under the name of another/)
+  assert.match(broken((o) => (run(o).filedUnder = NEXT)), /filed under another commit/)
+  assert.match(broken((o) => (run(o).jobs.value.jobs[0].ref.run = 'actions-700-1')), /job 7011 is under the name of another/)
+  assert.match(broken((o) => (o.evidence[0].asked.change = 'first/readers')), /under the name of another/)
+  assert.match(broken((o) => (o.work.steps[1].change.change = 'second/writers')), /step writers is under the name of another change/)
+  assert.match(broken((o) => run(o).jobs.value.jobs.push(run(o).jobs.value.jobs[0])), /job "7011" is there twice/)
+  assert.match(broken((o) => o.evidence[0].runs.value.runs.push(run(o))), /run .* is there twice/)
+  assert.match(broken((o) => o.work.steps.push(o.work.steps[0])), /step "hold" is there twice/)
+})
+
+test('one observation is of one project, and holds nothing read after it was finished', () => {
+  assert.match(why(raw({ ...after, work: { known: true, value: work({ at: LATER, project: 'shop' }) } })), /more than one project: lab and shop/)
+  assert.match(why(raw({ ...after, at: LATER - 1 })), /the work was read after the observation says it was finished/)
+  assert.match(why(raw({ at: LATER - 1, work: { known: false, why: 'x' }, evidence: [readingOf(NEXT, [])] })), /evidence\[0\] was read after/)
+})
+
+test('two attempts of one run in one reading are two runs', () => {
+  assert.equal(why(raw({ ...before, evidence: [evidence([first, second])] })), 'it was read')
+})

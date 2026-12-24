@@ -7,7 +7,7 @@ import { keyOf } from '../ids.ts'
 import type { Ref, ResultRef, RunRef } from '../ids.ts'
 import { here, linkOf, placeOf, resume, standing } from '../nav/index.ts'
 import type { Listing, Nav, Standing, Viewport } from '../nav/index.ts'
-import { outcome, runName, sorted, when } from './facts.ts'
+import { outcome, quoted, runName, sorted, when } from './facts.ts'
 import type { Fact, Index, RunFact } from './facts.ts'
 
 type Read = Outcome & { read: number }
@@ -29,7 +29,7 @@ export type Newer = {
 }
 
 /** The thing left: the place itself, or what was selected in it. `then` and `now` are what each observation read of this very thing. */
-export type Subject = { of: 'place' | 'selection'; ref: string; is: Standing['is']; then: Read | null; now: Read | null; text: string; newer: Newer[]; why: string | null }
+export type Subject = { of: 'place' | 'selection'; ref: string; name: string | null; is: Standing['is']; then: Read | null; now: Read | null; text: string; newer: Newer[]; why: string | null }
 
 export type Back = {
   /** Opens the place exactly as it was left. */
@@ -58,19 +58,18 @@ type Match = { job: Newer['job']; text: string; doubt: string | null }
 // The job of a newer run that goes by the name of the one left, if that can be said at all.
 function matchOf(f: RunFact, left: RunFact, job: JobFacts): Match {
   const none = (text: string): Match => ({ job: null, text, doubt: null })
-  const what = `a job named ${job.name}`
-  if (f.jobs.size === 0) return none(`its jobs were not read, so ${what} cannot be looked for: ${f.short ?? 'it does not say why'}`)
+  if (f.jobs.size === 0) return none(`its jobs were not read, so none can be looked for by its name: ${f.short ?? 'it does not say why'}`)
   const there = named(f, job.name)
-  if (named(left, job.name).length > 1) return none(`the run left has more than one job named ${job.name}, so which one of this run goes with it cannot be told`)
-  if (there.length > 1) return none(`it has more than one job named ${job.name}, so which one goes with the job left cannot be told`)
+  if (named(left, job.name).length > 1) return none(`the run left has more than one job of that name, so which one of this run goes with it cannot be told`)
+  if (there.length > 1) return none(`it has more than one job of that name, so which one goes with the job left cannot be told`)
   const [j] = there
-  if (j === undefined) return none(f.whole === null ? `no job named ${job.name} is among the jobs read, and not every job was read` : `it has no job named ${job.name}`)
-  if (j.ran === 'not started') return none(`${job.name}, by its name the same job, did not start there (${outcome(j)}), so it has no result of it`)
+  if (j === undefined) return none(f.whole === null ? `no job of that name is among the jobs read, which are not all: ${f.short ?? 'it does not say why'}` : 'it has no job of that name')
+  if (j.ran === 'not started') return none(`the job of that name did not start in that attempt (${outcome(j)}), so there is no result of it there`)
   const how = { 'in this attempt': j.conclusion === null ? 'it was started there and has no result yet' : 'it ran there', 'in an earlier attempt': 'it was not run again there: this is what an earlier attempt came to, listed again', 'not known': 'whether it ran there, or only in an attempt before, is not known' }[j.ran]
   return {
     job: { ref: keyOf(j.ref), url: j.url, name: j.name, status: j.status, conclusion: j.conclusion, ran: j.ran, by: 'name' },
-    text: `${j.name}, by its name the same job, is ${outcome(j)}; ${how}`,
-    doubt: f.whole === null || left.whole === null ? `whether ${job.name} is the only job of that name, since not every job was read` : null,
+    text: `the job of that name is ${outcome(j)}; ${how}`,
+    doubt: f.whole === null || left.whole === null ? 'whether there is only one job of that name, since not every job was read' : null,
   }
 }
 
@@ -105,7 +104,7 @@ function newerOf({ f, stale }: { f: RunFact; stale: string | null }, left: RunFa
   return {
     run: f.key, url: r.url, revision, attempt: r.attempt, covers, head: is, outcome: { status: r.status, conclusion: r.conclusion },
     job: match?.job ?? null,
-    text: `${runName(r)} ${where}: ${outcome(r)}${match === null ? '' : `. ${match.text}`}${other}`,
+    text: `${runName(r)} ${where}: ${outcome(r)}${match === null ? '' : `. By its name alone, ${match.text}`}${other}`,
     cannotTell: sorted(cannotTell), read: f.read,
   }
 }
@@ -119,11 +118,12 @@ function subjectOf(of: Subject['of'], ref: ResultRef | RunRef, is: Standing['is'
   const fact = (i: Index): Fact<Outcome> | undefined => (ref.kind === 'run' ? i.runs.get(key) : i.runs.get(runKey)?.jobs.get(key))
   const [then, now] = [readOf(fact(bi)), readOf(fact(ai))]
   const seen = now !== null ? `it is ${outcome(now)}, read ${when(now.read)}` : then !== null ? `it was ${outcome(then)}, read ${when(then.read)}, and is not in the later observation, which does not say that it is gone` : 'neither observation read it'
-  const done = (newer: Newer[], why: string | null): Subject => ({ of, ref: key, is, then, now, text: seen, newer, why })
 
   // The run left, from whichever observation has more of it: what it is called and what its jobs are.
   const lefts = [ai.runs.get(runKey), bi.runs.get(runKey)].filter((x) => x !== undefined)
   const left = lefts.find((f) => ref.kind === 'run' || f.jobs.has(key)) ?? lefts[0]
+  const name = left === undefined ? null : ref.kind === 'run' ? left.value.workflow.name : (left.jobs.get(key)?.value.name ?? null)
+  const done = (newer: Newer[], why: string | null): Subject => ({ of, ref: key, name, is, then, now, text: `${seen}${name === null ? '' : `: ${ref.kind === 'run' ? 'the workflow is ' : ''}${quoted(name)}`}`, newer, why })
   if (left === undefined) return done([], 'neither observation read the run left, so what is newer than it cannot be told')
   const job = ref.kind === 'run' ? null : (left.jobs.get(key)?.value ?? null)
 

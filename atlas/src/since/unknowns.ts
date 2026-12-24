@@ -2,7 +2,7 @@
 
 import { keyOf } from '../ids.ts'
 import type { StepView } from '../work/view.ts'
-import { entry, nameOf, runName, sorted, when } from './facts.ts'
+import { entry, nameOf, quoted, runName, sorted, when } from './facts.ts'
 import type { Entry, Index, RunFact, Scope } from './facts.ts'
 import type { Observation } from './observation.ts'
 
@@ -33,7 +33,7 @@ function workUnknowns(b: Observation, a: Observation): Entry[] {
   if (!a.work.known) return [entry(lost(b.work.known), null, `the work was not read: ${a.work.why}. Who holds a step, what may start and what waits on a decision are not known`)]
   const view = a.work.value
   const out: Entry[] = []
-  if (!b.work.known) out.push(entry('known again', null, `the work is known now, and was not read before: ${b.work.why}. What of it is new cannot be told`))
+  if (!b.work.known) out.push(entry('known again', null, `the work is known now, and was not read before: ${b.work.why}. What of it is new, and whether both observations are of one program, cannot be told`))
   const before = b.work.known ? b.work.value : undefined
   if (before !== undefined && before.at === view.at) out.push(entry('not read again', null, `the work was not read again: both observations hold the reading of ${when(view.at)}`))
   const sources = new Map(view.sources.map((s) => [s.source as string, s]))
@@ -90,8 +90,8 @@ function runUnknowns(b: Index, a: Index): Entry[] {
       const id = JSON.stringify([r.ref.change, lost(was?.value.checkedOut.known), r.checkedOut.why])
       worked.set(id, [...(worked.get(id) ?? []), f])
     }
-    const jobs = sorted([...f.jobs.values()].filter((j) => j.value.ran === 'not known').map((j) => j.value.name))
-    if (jobs.length > 0) say('not known', `whether ${jobs.join(', ')} ran in ${runName(r)}, or in an attempt before it, is not known`)
+    const jobs = sorted([...f.jobs.values()].filter((j) => j.value.ran === 'not known').map((j) => quoted(j.value.name)))
+    if (jobs.length > 0) say('not known', `whether these jobs ran in ${runName(r)}, or in an attempt before it, is not known: ${jobs.join(', ')}`)
   }
   for (const [id, runs] of worked) {
     const [change, kind, why] = JSON.parse(id) as [string, string, string]

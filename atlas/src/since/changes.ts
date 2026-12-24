@@ -6,7 +6,7 @@ import type { RunFacts } from '../evidence/shape.ts'
 import { keyOf } from '../ids.ts'
 import type { Holder, Offer, Ownership } from '../work/assignments.ts'
 import type { StepView, View } from '../work/view.ts'
-import { canon, entry, nameOf, outcome, runName, same, sorted, when } from './facts.ts'
+import { canon, entry, nameOf, outcome, quoted, runName, same, sorted, when } from './facts.ts'
 import type { Entry, Fact, Index, Pull, RunFact, Scope } from './facts.ts'
 import type { Observation } from './observation.ts'
 
@@ -65,6 +65,13 @@ function stepChanges(b: StepView, a: StepView, spans: Record<'records' | 'pulls'
     say(spans.pulls, 'head moved', `its head is ${short(now.id)} (pull request #${now.pull}), and was ${short(was.id)}${was.pull === now.pull ? '' : ` (#${was.pull})`}`, { refs: [was.id, now.id].map((revision) => keyOf({ ...a.change, revision })), urls: [now.url] })
   }
 
+  if (b.evidence.pulls.known && a.evidence.pulls.known) {
+    for (const p of a.evidence.pulls.value) {
+      const was = b.evidence.pulls.value.find((x) => x.url === p.url)
+      if (was !== undefined && was.base !== p.base) say(spans.pulls, 'base moved', `pull request #${p.number} goes into ${p.base}, and went into ${was.base}`, { urls: [p.url] })
+    }
+  }
+
   if (b.evidence.runs.known && a.evidence.runs.known) {
     const id = (r: { run: string; folder: string }): string => canon([r.run, r.folder])
     for (const r of a.evidence.runs.value) {
@@ -80,12 +87,12 @@ function stepChanges(b: StepView, a: StepView, spans: Record<'records' | 'pulls'
 
   const [was, now] = [b.eligibility, a.eligibility]
   if (was.kind !== 'not known' && now.kind !== 'not known' && !same(was, now)) {
-    if (was.kind !== now.kind) say(spans.all, 'state', `it is ${now.kind} by the conductor's rules, and was ${was.kind}`)
+    if (was.kind !== now.kind) say(spans.all, 'state', `it is ${now.kind} by the conductor's rules, and was ${was.kind}: ${now.reason.replace(/^waits: /, '')}`)
     else if (was.reason !== now.reason || now.kind === 'stopped') say(spans.all, 'state', `it is ${now.kind} still, for another reason: ${now.reason}`)
   }
   // An answer that hangs on what was not read is no change: the unknowns say what was not read.
   const read = (s: StepView): boolean => s.eligibility.kind !== 'not known' && s.ownership.known
-  if (b.dispatch.answer !== a.dispatch.answer && read(b) && read(a)) say(spans.all, 'dispatch', a.dispatch.answer === 'clear' ? 'a start is clear now, and was withheld' : 'a start is withheld now, and was clear', { records: a.dispatch.reasons.flatMap((r) => r.records ?? []) })
+  if (b.dispatch.answer !== a.dispatch.answer && read(b) && read(a)) say(spans.all, 'dispatch', a.dispatch.answer === 'clear' ? 'a start is clear now, and was withheld' : `a start is withheld now, and was clear: ${sorted(a.dispatch.reasons.map((r) => `${r.source}: ${r.text}`)).join('; ')}`, { records: a.dispatch.reasons.flatMap((r) => r.records ?? []) })
 }
 
 function workChanges(b: View, a: View, out: Found): void {
@@ -166,14 +173,14 @@ const from = (x: { value: { ref: Parameters<typeof keyOf>[0]; url: string } }): 
 
 function newRunText(f: RunFact): string {
   const r = f.value
-  const of = (ran: string): string => sorted([...f.jobs.values()].filter((j) => j.value.ran === ran).map((j) => `${j.value.name} (${outcome(j.value)})`)).join(', ')
+  const of = (ran: string): string => sorted([...f.jobs.values()].filter((j) => j.value.ran === ran).map((j) => `${j.value.conclusion ?? j.value.status} ${quoted(j.value.name)}`)).join(', ')
   const parts = [
     ['ran in this attempt', of('in this attempt')],
     ['listed again and not run again', of('in an earlier attempt')],
     ['not started', of('not started')],
     ['not known whether they ran in it', of('not known')],
   ].filter(([, jobs]) => jobs !== '')
-  return `${runName(r)} at ${short(r.ref.revision)}: ${outcome(r)}${parts.map(([how, jobs]) => `; ${how}: ${jobs}`).join('')}${f.whole !== null ? '' : '; not every job of it was read'}`
+  return `${runName(r)} at ${short(r.ref.revision)}: ${outcome(r)}${parts.map(([how, jobs]) => `; ${how}: ${jobs}`).join('')}${f.whole !== null ? '' : `; these are not all its jobs: ${f.short ?? 'it does not say why'}`}; the workflow is ${quoted(r.workflow.name)}`
 }
 
 // Why a run that is only in the later observation is new, or null when that cannot be told.
@@ -213,19 +220,20 @@ function runChanges(b: Observation, a: Observation, bi: Index, ai: Index, out: F
     }
     for (const [jobKey, job] of now.jobs) {
       const j = job.value
-      const what = `job ${j.name} (${j.job}) of ${runName(r)}`
+      const what = `job ${j.job} of ${runName(r)}`
+      const named = `: ${quoted(j.name)}`
       const wasJob = was.jobs.get(jobKey)
       if (wasJob === undefined) {
         const isNew = (was.whole !== null && job.read > was.whole) || (j.startedAt !== null && Date.parse(j.startedAt) > b.at)
-        if (isNew) out.changes.push({ ...entry('new job', change, `${what} is new: ${outcome(j)}`, from(job)), between: { from: was.whole ?? was.read, to: job.read } })
-        else out.loose.push(entry('first seen', change, `${what} is ${outcome(j)}; the earlier observation did not have every job of the run, so whether it is new is not known`, from(job)))
+        if (isNew) out.changes.push({ ...entry('new job', change, `${what} is new, and is ${outcome(j)}${named}`, from(job)), between: { from: was.whole ?? was.read, to: job.read } })
+        else out.loose.push(entry('first seen', change, `${what} is ${outcome(j)}; the earlier observation did not have every job of the run, so whether it is new is not known${named}`, from(job)))
       } else if (!outOfOrder({ ...wasJob, value: { status: wasJob.value.status, conclusion: wasJob.value.conclusion } }, { ...job, value: { status: j.status, conclusion: j.conclusion } }, change, what, from(job), out)) {
         const changed = outcomeChange(wasJob.value, j)
-        if (changed !== null) out.changes.push({ ...entry(changed[0], change, `${what} ${changed[1]}`, from(job)), between: { from: wasJob.read, to: job.read } })
+        if (changed !== null) out.changes.push({ ...entry(changed[0], change, `${what} ${changed[1]}${named}`, from(job)), between: { from: wasJob.read, to: job.read } })
       }
     }
     // With no job read at all, that is said once, of the run.
-    if (now.jobs.size > 0) for (const [jobKey, j] of was.jobs) if (!now.jobs.has(jobKey)) out.loose.push(entry('not seen', change, `job ${j.value.name} (${j.value.job}) of ${runName(r)} was ${outcome(j.value)} and is not in the later reading${now.whole !== null ? '' : ', which has not every job'}. That does not say it is gone`, from(j)))
+    if (now.jobs.size > 0) for (const [jobKey, j] of was.jobs) if (!now.jobs.has(jobKey)) out.loose.push(entry('not seen', change, `job ${j.value.job} of ${runName(r)} was ${outcome(j.value)} and is not in the later reading${now.whole !== null ? '' : `, which has not every job (${now.short ?? 'it does not say why'})`}. That does not say it is gone: ${quoted(j.value.name)}`, from(j)))
   }
 
   for (const [key, was] of bi.runs) {
@@ -250,7 +258,7 @@ function runChanges(b: Observation, a: Observation, bi: Index, ai: Index, out: F
   for (const [id, { attempt, at }] of newestOf(ai)) {
     const was = before.get(id)
     if (was === undefined || attempt <= was.attempt || at.read <= was.at.read || [...ai.runs.values()].some((f) => mine(f.value) === id && f.value.attempt === attempt)) continue
-    out.changes.push({ ...entry('new attempt', at.value.ref.change, `run ${at.value.run} (${at.value.workflow.name}) at ${short(at.value.ref.revision)} has an attempt ${attempt} now, and nothing of it was read`, from(at)), between: { from: was.at.read, to: at.read } })
+    out.changes.push({ ...entry('new attempt', at.value.ref.change, `run ${at.value.run} at ${short(at.value.ref.revision)} has an attempt ${attempt} now, and nothing of it was read`, from(at)), between: { from: was.at.read, to: at.read } })
   }
 }
 
