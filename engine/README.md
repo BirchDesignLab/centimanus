@@ -85,7 +85,15 @@ The seat also ends its answer with `LEFT: <what it did not do, and why>`, or `LE
 npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
 ```
 
-Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. `--answer` goes to a kit task's or wave's stop, or to a brief whose seat stopped on `STOP:`. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch. `run` and `continue` exit 0 when the script returned, but 3 when a reader knew it (a kit task, wave or review, or a brief) and it came out stopped or parked.
+Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. `--answer` goes to a kit task's or wave's stop, or to a brief whose seat stopped on `STOP:`. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch. `run` and `continue` exit 0 when the script returned, but 3 when a reader knew it (a kit task, wave or review, or a brief) and it came out stopped or parked, or when a review's result cannot be read.
+
+A branch review that returned goes on by what it came to:
+
+- **It wants a fresh review**: it stopped at `minorsOnly`, its result cannot be read, or it says approve and its evidence is missing, malformed or against it (its artifact is configured and reported not written, a stray artifact, a field that is not there), or it approves another commit than the one checked out when the run ended. `continue` runs it again with the same args and without their answers. Nothing is answered from the journal, and the checkout must be clean and at the head the args name, as for a first launch. If the branch has moved, `--args` names the new head. A fresh review is paid for again and can end the same way: if it does, look at how the review is set up.
+- **It left findings** (next `adjudicate`): it is not approved. Rule on each finding from its `result.json`. `continue` alone is refused, unless a call failed and no fix was committed. `--args` with another head is a new review. `--args` with the same head replays what still matches, so it can carry decisions, and its approval is held to the commit checked out as any is.
+- **It is approved**: `continue` is refused, and `--args` starts a new review with nothing replayed.
+
+What is said of the artifact is what the result reports. The engine opens no file, so it cannot say that an artifact is there. The commit checked out is read by the engine itself.
 
 ### branch (paid with --go)
 
@@ -255,7 +263,7 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
       left.diff           what a failed or read-only call left changed in the tree
 ```
 
-Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. A run that is continued names the one it follows in `run_start`. A branch's `run_start` also has `branch`: `{ n, label, key, commit, how, was, now, prompt }`, `how` being `journal` or `named` and `prompt` whether the call's prompt was changed.
+Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. When a reader knew the script, `run_end` has its `outcome` and `next` (`nothing`, `answer`, `rule`, `new-wave`, `fresh-review` or `adjudicate`). A review's `outcome` may add `residual` (findings left), `residualBlocking` (how many are critical or important, when every severity could be read), `strayArtifact` (the path) and `checkedOut` (the commit checked out when the run ended, when the review approves another). A run that is continued names the one it follows in `run_start`. A branch's `run_start` also has `branch`: `{ n, label, key, commit, how, was, now, prompt }`, `how` being `journal` or `named` and `prompt` whether the call's prompt was changed.
 
 In a checked run, every `agent_reserved` carries `tree`: `{ head, changed }`, HEAD's sha and the count of changed or untracked paths in the run's working folder, read just before the reservation with `git --no-optional-locks`. It is `null` when git cannot say within three seconds, which is said once per run and stops nothing. A later attempt of the same call carries its own, since an attempt made after a hold may find another tree. A call answered from a journal (`agent_replayed`) carries none. `branch` reads a call's first attempt: `changed` 0 gives the commit the call found, more than 0 means no commit holds what it saw, and `null` is not known.
 
@@ -342,7 +350,7 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 | `wave.ts` | The `wave` command: installs the kit, builds the args, and says what to do next. |
 | `kit.ts` | What the kit's scripts are and which roles they dispatch, known from data, never by running them. |
 | `seatcommit.ts` | Commits made by the engine for a seat, and what a brief's calls left in the tree. |
-| `reader.ts` | Reads a kit script's result into an outcome. A script with no reader only "returned". |
+| `reader.ts` | Reads a kit script's result into an outcome. A script with no reader only "returned". A review's approval is complete only when every field it stands on is there and agrees. |
 | `post.ts` | Tells the inbox to look at a run now, with the run id and nothing else. |
 | `paths.ts` | The data folder (and why it is that one), its subfolders, and path and git helpers. |
 | `load.ts` | Loads a workflow script as a module without changing its text. |

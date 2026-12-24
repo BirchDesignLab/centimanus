@@ -11,7 +11,8 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { BRIEF_LEFT } from './reader.ts'
+import { BRIEF_LEFT, REVIEW } from './reader.ts'
+import { branchMoved } from './continue.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
@@ -186,11 +187,43 @@ export function whatNow(p: Prior): string[] {
     return [`it ended ${p.how}. To go on from where it was: ${go}`]
   }
   const out = p.outcome
+  const result = path.join(p.runDir, 'result.json')
+  // The way on from a review that wants a fresh one. The bare command is refused once the branch is past
+  // the head its args name.
+  const moved = p.unread || p.next === 'fresh-review' || p.next === 'adjudicate' ? branchMoved(p) : null
+  const fresh = [
+    moved ? `to run it fresh on ${moved.to?.slice(0, 12) ?? "the branch's head"}, write the args with that head: ${go} --args <file>` : `to run it again fresh, with nothing answered from this run: ${go}`,
+    'it is paid for again and can end the same way: if it does, look at how the review is set up, not at the branch',
+  ]
+  if (p.unread) return [`the review returned a result that cannot be read, so it is not an approval: ${result}`, ...fresh]
   // A script nobody can read the result of (a brief): what is known is whether its calls came back.
   if (!out) return failed
   const where = out.task === undefined ? '' : `task ${String(out.task)}`
-  if (out.what === 'complete') return [`complete${typeof out.head === 'string' ? `, at HEAD ${out.head.slice(0, 12)}` : ''}`]
-  const result = path.join(p.runDir, 'result.json')
+  const many = Number(out.residual ?? 0)
+  // An approval is of the commit it read, whatever the branch holds by now.
+  const approved = p.root === REVIEW && typeof out.head === 'string' ? `complete: the review approves ${out.head.slice(0, 12)}, and no commit after it` : null
+  if (out.what === 'complete') return [approved ?? `complete${typeof out.head === 'string' ? `, at HEAD ${out.head.slice(0, 12)}` : ''}`, ...(many > 0 ? [`  ${many} minor finding(s) left, which stop nothing: ${result}`] : [])]
+  // A review's file that stands for no approval, on whichever ending reports it.
+  const stray = typeof out.strayArtifact === 'string' ? [`  it reports a stray artifact, which stands for no approval and is to be deleted: ${out.strayArtifact}`] : []
+  if (p.next === 'fresh-review') {
+    return [
+      'not approved: a fresh review is needed',
+      ...(typeof out.problem === 'string' ? [`  why: ${out.problem}`] : []),
+      ...(out.stopPoint === 'minorsOnly' ? [`  ${many ? `${many} ` : ''}minor finding(s) to file, and no fix pass ran: ${result}`] : []),
+      ...stray,
+      ...fresh,
+    ]
+  }
+  if (p.next === 'adjudicate') {
+    return [
+      `not approved: ${many} finding(s) left after the ${moved?.fixed ? 'one fix pass' : 'review'}${typeof out.residualBlocking === 'number' ? `, ${out.residualBlocking} of them critical or important` : ''}`,
+      ...(typeof out.problem === 'string' ? [`  it says: ${out.problem}`] : []),
+      ...stray,
+      ...(moved ? [] : failed),
+      `rule on each: ${result}`,
+      `once the branch has a new head, review that one, named in the args: ${go} --args <file>`,
+    ]
+  }
   if (p.next === 'new-wave' || out.what === 'parked') {
     return [`${where || 'it'} is parked with ${String(out.parked ?? 0)} item(s) to rule on: ${result}`, `to run the tasks not done, leaving it parked: ${go}`]
   }
@@ -207,6 +240,7 @@ export function whatNow(p: Prior): string[] {
   const stop = Object.keys(obj(r.stop)).length ? obj(r.stop) : r
   const lines = [`stopped${where ? ` at ${where}` : ''}${typeof out.stopPoint === 'string' ? `, at ${out.stopPoint}` : ''}`]
   if (typeof out.problem === 'string') lines.push(`  it says: ${out.problem}`)
+  lines.push(...stray)
   for (const q of strings(stop.questions)) lines.push(`  it asks: ${q}`)
   if (Number(out.escalated ?? 0) > 0 || Number(out.parked ?? 0) > 0) lines.push(`  ${String(out.escalated ?? 0)} escalated and ${String(out.parked ?? 0)} parked item(s) are in ${result}`)
   if (failed.length) return [...lines, ...failed]
