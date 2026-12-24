@@ -223,6 +223,7 @@ Design conventions follow [the stylesheet](src/styles.css).
 | File | What it is |
 | --- | --- |
 | `Atlas.tsx` | The page: the masthead, the panel, the thread, the dialogs, undo, import, export and what is kept in the browser. |
+| `canvas/` | The design: its pieces, by hand and as they arrive, and an offline example of two answers. No page shows it yet. |
 | `Map.tsx` | The map and what is on it: pan, zoom, drag, draw and the arrow keys, by mouse, touch and keyboard. |
 | `Details.tsx`, `Gauge.tsx` | The historical example in words, and its dial. |
 | `Evidence.tsx` | What an imported report says of the thing in front. |
