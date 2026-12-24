@@ -29,7 +29,7 @@ export function move(view: Viewport, f: Frame, from: Point, to: Point, zoom: num
 export type Box = Point & { w: number; h: number }
 export function slip(width: number, zoom: number) {
   const far = zoom < .8, small = width < 606
-  return { w: far || small ? 122 : 184, h: far ? 58 : small ? 74 : 118 }
+  return { w: far || small ? 122 : 184, h: far ? 55 : small ? 72 : 115 }
 }
 
 // The view that shows all these places clear of the edges and of what covers the map, nearest to

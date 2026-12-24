@@ -1,0 +1,19 @@
+/* The map's own rules, beside atlas.css and panel.css. They load first, so each names .atlas to win. */
+
+/* Focus goes to pieces outside the map too. With `hidden` the browser would scroll the map to them. */
+.atlas .at-map { overflow: clip }
+.atlas .at-map:focus-visible { outline-offset: -4px }
+
+/* Room for a finger around a small piece or a pin. Nothing is drawn. */
+.atlas .at-slip::after, .atlas .at-pin::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100% + 4px, 46px);
+  height: max(100% + 4px, 46px);
+  transform: translate(-50%, -50%);
+}
+
+/* Where pieces lie over each other, the one in hand is on top. */
+.atlas .at-slip:is(:hover, :focus-visible, .is-held) { z-index: 2 }
