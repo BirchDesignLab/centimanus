@@ -175,7 +175,7 @@ test('the whole suite is the command of npm test and the reporters, read from it
   assert.equal(['node', ...flags, ...globs.map((g) => `"${g}"`)].join(' '), JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.test)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-ci-suite-'))
   try {
-    for (const bad of ['node --test', 'node "a/*.ts"', 'tsc && node --test "a/*.ts"', 'node --test "a/*.ts" --test-only', 'node --test $X "a/*.ts"', 'node --test --import ./x.mjs "a/*.ts"', 'npx x --test "a/*.ts"']) {
+    for (const bad of ['node --test', 'node "a/*.ts"', 'tsc && node --test "a/*.ts"', 'node --test "a/*.ts" --test-only', 'node --test $X "a/*.ts"', 'node --test --import ./x.mjs "a/*.ts"', 'npx x --test "a/*.ts"', 'tsx --test "a/*.ts"']) {
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: bad } }))
       assert.throws(() => suite(dir), /the test script is not/, bad)
     }
