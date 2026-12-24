@@ -139,6 +139,7 @@ test('times that do not settle in which attempt a job ran leave it not known', (
     ['it began before the attempt and has not ended', { ...EARLY, status: 'in_progress', conclusion: null, completed_at: null }],
     ['it began before the attempt and after it was created', { ...EARLY, created_at: '2026-12-10T10:00:05Z' }],
     ['it began in the attempt and before it was created', { created_at: '2026-12-10T11:00:11Z' }],
+    ['it ended before it began', { started_at: '2026-12-10T11:00:02Z', completed_at: '2026-12-10T10:01:00Z' }],
     ['it has no creation time', { created_at: undefined }],
     ['it has no start', { started_at: null, steps: [{ started_at: '2026-12-10T11:00:10Z' }] }],
     ['the attempt has no start', {}, { run_started_at: null }],
@@ -158,6 +159,9 @@ test('only a job that is skipped or waits, with no runner and no step, is said n
     assert.equal(ran({ steps: [{ started_at: null }] }, run), 'not known')
     assert.equal(ran({ steps: undefined }, run), 'not known')
     assert.equal(ran({ conclusion: 'skipped' }, run), 'not known')
+    assert.equal(ran({ conclusion: 'skipped', runner_id: null }, run), 'not known')
+    assert.equal(ran({ conclusion: 'skipped', steps: [] }, run), 'not known')
+    assert.equal(ran({ ...idle, status: 'queued', conclusion: 'cancelled' }, run), 'not known')
     assert.equal(ran({ status: 'queued', conclusion: null }, run), 'not known')
     assert.equal(ran({ status: 'on_a_break', conclusion: null }, run), 'not known')
   }

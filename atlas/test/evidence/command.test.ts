@@ -22,7 +22,7 @@ test('a command line that is not exact is refused with exit code 2, and GitHub i
     ...[HEAD.slice(0, 7), 'main', 'A'.repeat(40), `${HEAD}1`, ''].map((r): [string[], RegExp] => [swap('--revision', r), /not the full id of a commit/]),
     [swap('--project', '..'), /not a project id/],
     [swap('--change', ''), /not a change id/],
-    ...['0', '-1', '1.5', '1e3', '007', 'x', '7/attempts/1', '99999999999999999'].flatMap((n): [string[], RegExp][] => [[[...CHANGE, `--run=${n}`], /--run takes a number/], [[...CHANGE, '--run=700', `--attempt=${n}`], /--attempt takes a number/], [[...CHANGE, '--run=700', `--job=${n}`], /--job takes a number/]]),
+    ...['0', '-1', '1.5', '1e3', '007', 'x', '7/attempts/1', '9999999999999999', '99999999999999999'].flatMap((n): [string[], RegExp][] => [[[...CHANGE, `--run=${n}`], /--run takes a number/], [[...CHANGE, '--run=700', `--attempt=${n}`], /--attempt takes a number/], [[...CHANGE, '--run=700', `--job=${n}`], /--job takes a number/]]),
     [[...CHANGE, '--attempt', '1'], /give --run too/],
     [[...CHANGE, '--job', '1'], /give --run too/],
     [[...CHANGE, '--revision', HEAD], /--revision was given twice/],

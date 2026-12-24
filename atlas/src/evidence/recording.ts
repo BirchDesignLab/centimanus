@@ -39,7 +39,7 @@ export function recordingOf(text: string, now: number): Recording | string {
 export const recorded = (r: Recording): Runner => (args) => {
   const [api, flag, verb, path, ...more] = args
   if (api !== 'api' || flag !== '--method' || verb !== 'GET' || path === undefined || more.length > 0) return { ok: false, why: 'a recording answers a GET of one path only' }
-  const got = Object.hasOwn(r.answers, path) ? r.answers[path] : undefined
+  const got = r.answers[path]
   if (got === undefined) return { ok: false, why: `the recording holds no answer to ${path}` }
   return got.ok ? { ok: true, out: JSON.stringify(got.body) } : got
 }
