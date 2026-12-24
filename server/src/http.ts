@@ -17,6 +17,8 @@ import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
+import { talkInput } from './talk.ts'
+import type { Talk, TalkAnswer } from './talk.ts'
 import type { HookEvent, TrailKind, Wire, WireAnswer } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
@@ -44,6 +46,9 @@ export interface AppOptions {
   // The wire on the page: read and answered through its own command as a child process. Absent: none
   // is read and the page draws nothing of it.
   wire?: Wire
+  // The conversations of the canvas, had by a child process that starts when a page first asks. Absent:
+  // nobody answers.
+  talk?: Talk
 }
 
 export interface App {
@@ -57,6 +62,12 @@ const MAX_HOOK_BYTES = 8 * 1024 * 1024
 const MAX_API_BYTES = 64 * 1024
 // A post from the engine carries a run id and nothing else.
 const MAX_ENGINE_BYTES = 1024
+// A message, and the whole design that goes with it (`LONGEST_DESIGN` in talk/src/shared.ts, in characters).
+const MAX_TALK_BYTES = 1024 * 1024
+// A page that listens to a conversation and takes nothing of what waits for it for this long is let go.
+// It comes back by itself. A size would not do: a whole conversation is given at once, also to a page
+// that reads.
+export const TALK_IDLE_MS = 15_000
 // A session opens on its newest few events worth reading first. Everything else is a page away.
 const TRAIL_KINDS = ['you', 'turn', 'need', 'agent', 'tool'] as const
 const TRAIL_KEY: readonly TrailKind[] = ['you', 'turn', 'need']
@@ -71,6 +82,9 @@ const NO_WIRE: Wire = {
   tick: () => {},
   answer: async () => ({ ok: false, error: 'this server reads no wire', key: false }),
 }
+
+const TALK_STATUS: Record<string, number> = { 'bad request': 400, 'no conversation': 404, stopped: 503 }
+const talkStatus = (a: TalkAnswer): number => (a.ok ? 200 : (TALK_STATUS[a.code] ?? 422))
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -96,6 +110,9 @@ export function createApp(o: AppOptions): App {
   const now = o.now ?? (() => Date.now())
   const log = o.log ?? (() => {})
   const clients = new Set<http.ServerResponse>()
+  // Pages that listen to a conversation, each with how it is given something. They are told of it and of nothing else.
+  const listening = new Map<http.ServerResponse, (text: string) => void>()
+  const talk = o.talk
   const timers = new Set<NodeJS.Timeout>()
   const reads = o.reads ?? transcripts
   const runs = o.runs ?? createRuns({ store: o.store, reads, now, engine: o.engine })
@@ -171,6 +188,7 @@ export function createApp(o: AppOptions): App {
   watch.unref()
   const keepAlive = setInterval(() => {
     for (const res of clients) res.write(': keep\n\n')
+    for (const give of [...listening.values()]) give(': keep\n\n')
   }, 20_000)
   keepAlive.unref()
 
@@ -355,6 +373,7 @@ export function createApp(o: AppOptions): App {
       const done = await wire.answer(asked.input).catch(() => ({ ok: false as const, error: 'the wire could not answer', key: false }))
       return json(res, done.ok ? 200 : 422, done)
     }
+    if (p === '/api/talk' || p.startsWith('/api/talk/')) return talking(req, res, p)
     if (p === '/api/health' && req.method === 'GET') {
       return json(res, 200, { ok: true, revision, dropped, staleToken, watching: clients.size, desktopKnown: o.desktop.known, data: o.data ?? null, ...o.store.stats() })
     }
@@ -434,6 +453,85 @@ export function createApp(o: AppOptions): App {
     json(res, 200, { ok: true })
   }
 
+  // A conversation with whoever answers on the canvas. A post is held to the same as an answer on the
+  // wire: the browser has to say that the page itself sent it. The body is cut down to the fields a page
+  // may name, and nothing of it is logged. All else is the child's to decide.
+  async function talking(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
+    const q = new URL(req.url ?? '/', 'http://local').searchParams
+    const where = { project: q.get('project'), conversation: q.get('conversation') }
+    const nobody: TalkAnswer = { ok: false, code: 'nobody', error: 'Nobody answers here.' }
+    const reply = (a: TalkAnswer): void => json(res, talkStatus(a), a)
+    if (p === '/api/talk' && req.method === 'POST') {
+      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
+      if (req.headers['sec-fetch-site'] !== 'same-origin') return json(res, 403, { error: 'only the page itself talks' })
+      const raw = await readBody(req, MAX_TALK_BYTES)
+      if (raw === null) return json(res, 413, { error: 'too large' })
+      let body: unknown
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        return json(res, 400, { error: 'unreadable json' })
+      }
+      const input = talkInput(body)
+      if ('error' in input) return reply({ ok: false, code: 'bad request', error: input.error })
+      return reply(talk ? await talk.ask(input.asked) : nobody)
+    }
+    if (p !== '/api/talk' && p !== '/api/talk/state' && p !== '/api/talk/stream') return json(res, 404, { error: 'not found' })
+    if (req.method !== 'GET') return json(res, 405, { error: p === '/api/talk' ? 'get or post only' : 'get only' })
+    if (p === '/api/talk/state') return reply(talk ? await talk.ask({ do: 'state' }) : { ok: true, provider: 'none', ready: false, why: nobody.error })
+    if (!talk) return reply(nobody)
+    if (p === '/api/talk') return reply(await talk.ask({ do: 'kept', ...where }))
+
+    // Every line after one, then those to come. A browser that lost the connection asks again with the
+    // number of the last line it had, which goes before the one in the address.
+    const last = [req.headers['last-event-id'], q.get('after'), '0'].find((v) => typeof v === 'string' && /^\d{1,9}$/.test(v))
+    let stop = (): void => {}
+    let left = false
+    const begin = (): void => {
+      if (res.headersSent) return
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' })
+      res.write('retry: 2000\n\n')
+    }
+    // What was given to the page and not yet taken, and the wait for it to take some.
+    let waits = 0
+    let idle: NodeJS.Timeout | undefined
+    const look = (): void => {
+      clearTimeout(idle)
+      if (waits && !left) idle = setTimeout(() => res.destroy(), TALK_IDLE_MS)
+    }
+    const give = (text: string): void => {
+      if (left || res.writableEnded) return
+      if (!waits++) look()
+      res.write(text, () => {
+        waits--
+        look()
+      })
+    }
+    res.on('close', () => {
+      left = true
+      look()
+      listening.delete(res)
+      stop()
+    })
+    const followed = await talk.follow({ ...where, after: Number(last) }, {
+      line(text) {
+        if (left || res.writableEnded) return
+        begin()
+        give(`id: ${/^\{"line":(\d+)/.exec(text)?.[1] ?? ''}\ndata: ${text}\n\n`)
+      },
+      gone(why) {
+        if (left || res.writableEnded) return
+        begin()
+        res.end(`event: gone\ndata: ${JSON.stringify({ why })}\n\n`)
+      },
+    })
+    if (!followed.ok) return left || res.headersSent ? undefined : reply(followed)
+    stop = followed.stop
+    if (left) return stop()
+    begin()
+    listening.set(res, give)
+  }
+
   async function page(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
     let rel: string
     try {
@@ -479,7 +577,7 @@ export function createApp(o: AppOptions): App {
         stopHearing()
         if (notice) clearTimeout(notice)
         for (const t of timers) clearTimeout(t)
-        for (const res of clients) res.end()
+        for (const res of [...clients, ...listening.keys()]) res.end()
         server.close(() => resolve())
         server.closeAllConnections()
       }),

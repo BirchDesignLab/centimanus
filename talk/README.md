@@ -50,21 +50,22 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` l
 
 `failed` and `broken off` have a `problem` (one of `PROBLEMS` in `src/lines.ts`) and words for a person. A `cancelled` with `confirmed: false` means that we closed it and the provider never said it had stopped, or that Codex started something it was not given after the stop. The words say which. The contract's own `cancelled` event is only there when it did.
 
-## The protocol
+## The page's side
 
-`node talk/src/main.ts serve --data <dir>` speaks JSON lines on its standard input and output, for a server that starts it (`src/main.ts` has the form). It ends when its input closes.
+The server starts `talk serve` when a page first asks, and never imports it (`../server/src/talk.ts`).
 
-- `start`, `send`, `cancel`, `retry`, `new thread`: something to do. With the script, also `direct`.
-- `state`: who would answer, and why not if nobody. `kept`: every line of a conversation.
-- `follow`: every line after one, then those to come, until `unfollow`. `gone` says that there is no more, and why.
+- `POST /api/talk` with `{ "do": ... }`: `start`, `send`, `cancel`, `retry`, `new thread`. With the script, also `direct`.
+- `GET /api/talk/state`: who would answer, and why not if nobody.
+- `GET /api/talk?project=&conversation=`: every line.
+- `GET /api/talk/stream?project=&conversation=&after=<line>`: every line after that one, then those to come. The id of each is its number, so a browser that lost the connection goes on where it was. A page that takes nothing of what waits for it for 15 seconds is let go. An event named `gone` says that there is no more for now, and why.
 
-A request that is refused is answered `{ "ok": false, "code", "error" }`: a short code (`Code` in `src/talk.ts`) and words for a person.
+A request that is refused is answered `{ "ok": false, "code", "error" }`: a short code for the page (`Code` in `src/talk.ts`, and `stopped` when the process is not there) and words for a person.
 
 - One answer at a time in a conversation. A second message is refused, not queued.
 - `start` and `send` carry `provider`, the one the page showed as the person pressed. Where another answers they are refused as `other provider`, and nothing is written or asked.
 - `send` takes `design`, `{ "brief", "picked" }`: what the canvas's own `brief` says of it, and the id of the picked piece or `null`. It may be left out.
 - `message` is an id the page makes up. Sent again with the same words and the same design it is the same message, not a second one.
-- When a line cannot be written, the conversation takes nothing more until the inbox is started again: every request to add to it or follow it is `not written`, also one sent again. `kept` still has every line that was kept, and says `closed`, with the reason.
+- When a line cannot be written, the conversation takes nothing more until the inbox is started again: every request to add to it or follow it is `not written`, also one sent again. `GET /api/talk` still has every line that was kept, and says `closed`, with the reason.
 - A thread is called gone only when Codex names that thread as missing. Any other refusal is said in Codex's words. A new one is started only when you ask for it.
 - Every request names its project. A conversation of another project is answered as if it were not there.
 
@@ -79,4 +80,4 @@ A request that is refused is answered `{ "ok": false, "code", "error" }`: a shor
 - Codex is asked whether it has room before a message is sent. The limits you set in the inbox's Room are not looked at yet.
 - Nothing here removes a conversation. Delete its folder with the inbox closed.
 
-Tests: `talk/test/`.
+Tests: `talk/test/`, and `server/test/talk.test.ts` for the page's side.

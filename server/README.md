@@ -119,6 +119,10 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 | POST | `/api/room/set` | Changes one limit or reserve. JSON only (415 otherwise). Body `{ "vendor": "claude" or "codex", "key": "five-hour", "weekly", "reserve" or "weekly-reserve", "value": a whole number 0 to 100, or "default" }`, each checked against that list (400 otherwise, and no child is started); the server builds the spec `<vendor>.<key>=<value>` itself and runs `room --set <spec>`. Answers `{ ok: true, line }` with the engine's result line, or 422 `{ ok: false, error }` with its words (the engine decides the rest, such as a limit of 0). Drops the cached room. Changes go one at a time. |
 | GET | `/api/wire` | What is kept of [the wire](#the-wire), at once, never waiting for a child: `{ known: true, used, at, hands, claims, refusals, asks, answered, messages, more }`, or `{ known: false, reason }`. `used` is false when nothing has joined the wire. The shapes are in `types.ts`. |
 | POST | `/api/wire/answer` | Answers one open ask. JSON only (415), and `Sec-Fetch-Site: same-origin` has to be there, not only not wrong (403). Body `{ "key", "ask", "text" }`: the pairing key, the ask's number, your words (413 over 64 KB, 400 when a field is missing or of another kind; extra fields are dropped). No child is started for any of those. The three go to `wire answer --page` on its standard input, never in an argument or a log line, one answer at a time. At most 20 wait behind the one that is out: past that a post is refused at once (422, `key: false`) and nothing of it is queued. Answers `{ ok: true }`, or 422 `{ ok: false, error, key }` with the wire's words, `key: true` when it was the key that was refused. A good answer brings a read at once. |
+| POST | `/api/talk` | Something to do in [a conversation](../talk/README.md#the-pages-side) on the canvas: `{ "do": "start", "send", "cancel", "retry", "new thread" or "direct", ... }`. Held to the same as an answer on the wire (415, 403, 413, 400), and cut down to the fields a page may name. 422 when it is refused, 404 when there is no such conversation in that project, 503 when the process that has the conversations is not there. |
+| GET | `/api/talk` | Every line of a conversation. Query: `project`, `conversation`. |
+| GET | `/api/talk/stream` | The same as server-sent events, then the lines to come. Query: `project`, `conversation`, `after`; a `Last-Event-ID` header goes before `after`. |
+| GET | `/api/talk/state` | Who would answer, and why not if nobody. |
 | GET | `/api/stream` | Server-sent events. Sends the `revision` on connect and on each change, and a keep-alive every 20 seconds. |
 | GET | `/api/health` | `{ ok, revision, dropped, staleToken, watching, desktopKnown, data, events, sessions }`. |
 | POST | `/hook/:token` | The hook address. See above. |
@@ -137,7 +141,8 @@ Pages are served with a content security policy of `default-src 'self'`, `nosnif
 | `CENTIMANUS_CODEX_DIR` | `<CODEX_HOME>/sessions` | Where Codex's rollouts are read. Set and empty turns the reading off. |
 | `CODEX_HOME` | `~/.codex` | Used for the default above. |
 | `CENTIMANUS_DESKTOP_DIR` | the desktop app's `claude-code-sessions` folder for the platform | Where the desktop app's session records are read. Set and empty turns the reading off. |
-| `CENTIMANUS_DEMO_PORT` | `7718` | The demo's port. The demo uses its own data folder, `sandbox/demo-data`, and a fixed token, and reads nothing of the developer's settings. |
+| `CENTIMANUS_TALK` | not set | Who answers on the canvas: `offline` or `codex`. Not set, nobody does and no process is started. `codex` needs `CENTIMANUS_TALK_LIVE=yes` as well, since a message to it leaves this machine and uses your allowance ([Talk](../talk/README.md)). |
+| `CENTIMANUS_DEMO_PORT` | `7718` | The demo's port. Each port has a data folder of its own, `sandbox/demo-data/<port>`, which the demo empties once it has the port, so two can run side by side. It uses a fixed token and reads nothing of the developer's settings. |
 
 Every variable was named `ONETOOL_*` before the rename. The server, the engine and the records still read the old name when the new one is not set, with one line on stderr per variable naming the new one; when both are set the new one wins and nothing is said. The demo, the probes and the dev proxy (`web/vite.config.ts`) read only the new names.
 The server listens on `127.0.0.1` and nowhere else. It has no setting for another address.
@@ -156,7 +161,8 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 - **A hook post, the inbox and a session open no transcript.** `server/test/http.test.ts`.
 - **The wire is read by one child at a time, only when something is there to read and only while a page is open, and a hook post and `/api/wire` are answered while that child hangs.** `server/test/wire.test.ts` and `server/test/http.test.ts`.
 - **An answer is posted only by the page itself, as far as a browser can say so, and the key and your words reach the child on standard input alone.** `server/test/http.test.ts`, and the whole way through the real wire in `server/test/wire.test.ts`.
-- **`server/src` imports nothing from `wire/`, `engine/`, `records/` or `conductor/`.** `server/test/boundary.test.ts`.
+- **With `CENTIMANUS_TALK` not set no process is started for a conversation, and a hook post is answered while that process hangs.** `server/test/talk.test.ts`.
+- **`server/src` imports nothing from `wire/`, `engine/`, `records/`, `conductor/` or `talk/`.** `server/test/boundary.test.ts`.
 - **A burst of notices reaches an open page as one message.** `server/test/http.test.ts`, and `server/test/gather.test.ts` for the page's own batching.
 - **The engine's address answers an empty 200 to a wrong id, a path, a wrong token, a wrong method and an oversized body, and changes nothing.** `server/test/http-engine.test.ts`.
 - **A post from outside cannot journal an engine run's line.** `server/test/http-engine.test.ts`.
