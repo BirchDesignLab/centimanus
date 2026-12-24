@@ -200,7 +200,7 @@ function outcomeChange(was: { status: string; conclusion: string | null }, now: 
   return was.status === now.status ? null : ['status', `is ${word(now.status)}, and was ${word(was.status)}`]
 }
 
-function runChanges(b: Observation, a: Observation, bi: Index, ai: Index, out: Found): void {
+function runChanges(b: Observation, bi: Index, ai: Index, out: Found): void {
   const scopeBefore = (r: RunFacts): Scope | undefined => [...bi.scopes.values()].find((s) => s.key === keyOf({ kind: 'change', project: r.ref.project, change: r.ref.change, revision: r.ref.revision }))
   for (const [key, now] of ai.runs) {
     const r = now.value
@@ -266,6 +266,6 @@ export function found(b: Observation, a: Observation, bi: Index, ai: Index): Fou
   const out: Found = { changes: [], loose: [] }
   if (b.work.known && a.work.known) workChanges(b.work.value, a.work.value, out)
   pullChanges(b, a, bi, ai, out)
-  runChanges(b, a, bi, ai, out)
+  runChanges(b, bi, ai, out)
   return out
 }
