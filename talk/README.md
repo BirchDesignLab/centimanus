@@ -10,15 +10,25 @@ You say what a screen should be, in plain words, and somebody answers with piece
 | --- | --- |
 | not set | Nobody. The page is told so, and no process is started. |
 | `offline` | A script. It asks no model and opens no connection, and `offline` is on every line it makes. It knows two requests and says so to any other. |
-| `codex` | Nobody yet. The adapter comes after this part. |
+| `codex` | Codex, but only with `CENTIMANUS_TALK_LIVE=yes` as well. A message then leaves this machine, goes to OpenAI on your own sign-in, and uses your Codex allowance. |
 
 `CENTIMANUS_TALK_PACE` is the script's wait between two events, in milliseconds (400).
 
+**No conversation with the real Codex has been had yet.** The adapter was written from the schema of version 0.177.4 and tested against a stand-in for the program. It refuses any other version.
+
 ## What is shared, and what is kept
 
-For each message the provider is given one text: the label and the key of what you selected, the kept revision of the design, the design itself as you see it with what you did to it by hand, which piece you have picked, and your words. All but your words is data: one line each, before the line that says they are yours, so nothing written in a piece can pass for them (`src/shared.ts`). A design of another project or revision, or with a field that is not known, is refused, and nothing is sent. That exact text is kept as `shared` in the message's line, so you can read back what went out.
+For each message the provider is given one text: the label and the key of what you selected, the kept revision of the design, the design itself as you see it with what you did to it by hand, which piece you have picked, and your words. All but your words is data: one line each, before the line that says they are yours, so nothing written in a piece can pass for them (`src/shared.ts`). A design of another project or revision, or with a field that is not known, is refused, and nothing is sent. That exact text is kept as `shared` in the message's line, so you can read back what went out. Codex also gets our fixed instructions and the description of its one tool (`src/codex.ts`), and it remembers its own thread. If it loads instruction files of its own, the conversation says so.
 
-A conversation is one file, `<data>/talk/<conversation>/journal.jsonl`. It is only added to, and a line is written before the page is told of it. What you wait on (a message, a thread, an end) is also flushed to the disk itself before that. A piece of an answer (`event`), a `note`, `stopping` and `cut` are not, so after a power cut a page may have had a few that the file has not.
+A conversation is one file, `<data>/talk/<conversation>/journal.jsonl`. It is only added to, and a line is written before the page is told of it. What you wait on (a message, a thread, an end) is also flushed to the disk itself before that. A piece of an answer (`event`), a `note`, `stopping` and `cut` are not, so after a power cut a page may have had a few that the file has not. Codex keeps its thread in its own home as well.
+
+## What Codex can do
+
+It can call one tool, `design.propose`, with the operations of the canvas (`../atlas/src/canvas/events.ts`). It has no environment to run anything in, no approvals, a read-only sandbox, no network, an empty folder, and its other tools and your MCP servers are turned off. Anything else it asks for is refused and said. If it starts anything else, in whatever thread or turn, it is ended. One of your MCP servers that says it is starting or ready before your message goes out means that the message does not go out, and after that Codex is ended.
+
+The `notify` program in your Codex settings is turned off for these conversations (`notify=[]`), since it may be run after each turn with the text. That was not seen with the real Codex, and the schema has no key of that name to check it against.
+
+These limits hold the model, not the program: `codex` itself runs with your rights. That they hold in the real one has not been seen.
 
 ## The lines
 
@@ -38,7 +48,7 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` l
 | `new thread` | you asked for a new thread |
 | `cut` | the line before, `of`, was cut short by a crash, and is passed over. With `from`, so was every line from that one on |
 
-`failed` and `broken off` have a `problem` (one of `PROBLEMS` in `src/lines.ts`) and words for a person. A `cancelled` with `confirmed: false` means that we closed it and the provider never said it had stopped. The contract's own `cancelled` event is only there when it did.
+`failed` and `broken off` have a `problem` (one of `PROBLEMS` in `src/lines.ts`) and words for a person. A `cancelled` with `confirmed: false` means that we closed it and the provider never said it had stopped, or that Codex started something it was not given after the stop. The words say which. The contract's own `cancelled` event is only there when it did.
 
 ## The protocol
 
@@ -55,6 +65,7 @@ A request that is refused is answered `{ "ok": false, "code", "error" }`: a shor
 - `send` takes `design`, `{ "brief", "picked" }`: what the canvas's own `brief` says of it, and the id of the picked piece or `null`. It may be left out.
 - `message` is an id the page makes up. Sent again with the same words and the same design it is the same message, not a second one.
 - When a line cannot be written, the conversation takes nothing more until the inbox is started again: every request to add to it or follow it is `not written`, also one sent again. `kept` still has every line that was kept, and says `closed`, with the reason.
+- A thread is called gone only when Codex names that thread as missing. Any other refusal is said in Codex's words. A new one is started only when you ask for it.
 - Every request names its project. A conversation of another project is answered as if it were not there.
 
 **Directing the script.** `{ "do": "direct", "hold": 4 }` holds the next answer before its event 4, and `{ "do": "direct", "go": true }` lets it go on. `"fault"` is `fail`, `break off`, `repeat`, `late` or `deaf`, at event `"at"`, for one answer. `"pace"` changes the wait.
@@ -63,7 +74,9 @@ A request that is refused is answered `{ "ok": false, "code", "error" }`: a shor
 
 - One process has the conversations of a data folder. A second inbox on the same folder is told so.
 - A conversation takes no new message past 3 MB. A message is at most 8,000 characters.
-- A stop that is not confirmed within 8 seconds is closed by our side.
+- A stop that is not confirmed within 8 seconds is closed by our side, and Codex is ended.
+- If Codex never says that a turn has started, and the whole answer comes at once with its reply to the message, that answer is missed and is broken off after five minutes.
+- Codex is asked whether it has room before a message is sent. The limits you set in the inbox's Room are not looked at yet.
 - Nothing here removes a conversation. Delete its folder with the inbox closed.
 
 Tests: `talk/test/`.

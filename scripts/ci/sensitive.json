@@ -87,10 +87,10 @@
     },
     {
       "id": "S13",
-      "title": "The conversation: what is shared, and what is let in",
-      "why": "What is shared for a message leaves the machine once a vendor answers: one sent twice, to another project's conversation or with more in it than was shown cannot be taken back. An answer let in after a stop, or a line told and never written, is believed.",
-      "files": ["talk/src/settings.ts", "talk/src/words.ts", "talk/src/talk.ts", "talk/src/shared.ts", "talk/src/book.ts", "talk/src/lines.ts", "talk/src/main.ts"],
-      "proofs": ["talk/test/talk.test.ts", "talk/test/shared.test.ts", "talk/test/kept.test.ts", "talk/test/serve.test.ts", "talk/test/boundary.test.ts"]
+      "title": "The conversation: what is shared with a vendor",
+      "why": "A message to Codex leaves the machine and is paid for: one sent without the developer's second yes, twice, to the wrong project's thread or with more in it than was shown cannot be taken back. An adapter that lets the model run, read or approve anything gives it the machine, and a thread called resumed that is another one, or a stopped answer let in, is believed.",
+      "files": ["talk/src/settings.ts", "talk/src/codex.ts", "talk/src/rpc.ts", "talk/src/words.ts", "talk/src/talk.ts", "talk/src/shared.ts", "talk/src/book.ts", "talk/src/lines.ts", "talk/src/main.ts"],
+      "proofs": ["talk/test/talk.test.ts", "talk/test/shared.test.ts", "talk/test/kept.test.ts", "talk/test/codex.test.ts", "talk/test/serve.test.ts", "talk/test/boundary.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],

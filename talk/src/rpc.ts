@@ -1,0 +1,153 @@
+// A program spoken to in JSON lines over its standard input and output, as `codex app-server` is. Both
+// sides ask and both answer, so a line is an answer to us (`id`, no `method`), something asked of us
+// (`id` and `method`), or something told (`method`, no `id`).
+//
+// It is started with no shell. Closing its input is the orderly way to end it. One that does not go is
+// ended by its tree, through its own handle and only while it is known to be running.
+
+import { spawn } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
+import { splitter } from './rows.ts'
+
+export type Program = { file: string; args: string[] }
+
+/** The only things ever asked of the program. No page and no provider names a method. */
+export type Method = 'initialize' | 'account/read' | 'account/rateLimits/read' | 'config/read' | 'thread/start' | 'thread/resume' | 'thread/turns/list' | 'turn/start' | 'turn/interrupt'
+
+/** The program answered with an error. */
+export class Answered extends Error {}
+/** No answer: it was too slow, or it has gone. */
+export class Silent extends Error {}
+
+export type Ears = {
+  told(method: string, params: Record<string, unknown>): void
+  asked(id: string | number, method: string, params: Record<string, unknown>): void
+  /** It has gone, or never came. `started` is false when it could not be started at all, `flooded` true when we ended it for a line that is too long. */
+  gone(started: boolean, flooded: boolean): void
+}
+
+export type Line = {
+  ask(method: Method, params: unknown, ms: number): Promise<Record<string, unknown>>
+  tell(method: 'initialized'): void
+  answer(id: string | number, result: unknown): void
+  refuse(id: string | number, message: string): void
+  /** Closes its input, and ends it by force when it has not gone in time. */
+  end(): void
+  /** Ends it and what it started, now. */
+  kill(): void
+  /** Settles once it has gone. */
+  gone: Promise<void>
+}
+
+export const LEAVE_MS = 5_000
+const LONGEST_LINE = 8 * 1024 * 1024
+
+/** Ends a process we started and everything it started. Does nothing for one that has gone. */
+export function killTree(child: ChildProcess): void {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+  if (process.platform !== 'win32') return void child.kill('SIGKILL')
+  try {
+    const helper = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+    helper.on('error', () => void child.kill())
+    helper.on('close', (code) => {
+      if (code !== 0 && child.exitCode === null && child.signalCode === null) child.kill()
+    })
+  } catch {
+    child.kill()
+  }
+}
+
+const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+
+export function connect(program: Program, o: { cwd: string; env: NodeJS.ProcessEnv }, ears: Ears): Line {
+  const waiting = new Map<number, { yes: (v: Record<string, unknown>) => void; no: (e: Error) => void }>()
+  let ids = 0
+  let left = false
+  let flooded = false
+  let leaving: NodeJS.Timeout | null = null
+  const { promise: gone, resolve: isGone } = Promise.withResolvers<void>()
+
+  const leave = (started: boolean): void => {
+    if (left) return
+    left = true
+    if (leaving) clearTimeout(leaving)
+    for (const w of waiting.values()) w.no(new Silent('it has gone'))
+    waiting.clear()
+    isGone()
+    ears.gone(started, flooded)
+  }
+
+  let child: ChildProcess
+  try {
+    child = spawn(program.file, program.args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: false })
+  } catch {
+    queueMicrotask(() => leave(false))
+    return { ask: () => Promise.reject(new Silent('it has gone')), tell() {}, answer() {}, refuse() {}, end() {}, kill() {}, gone }
+  }
+  const kill = (): void => {
+    if (!left) killTree(child)
+  }
+  // `spawn` failing comes as an error with no process; an error later does not mean that it has gone.
+  child.on('error', () => {
+    if (child.pid === undefined) leave(false)
+  })
+  child.on('exit', () => leave(true))
+  child.stdin?.on('error', () => {})
+
+  const put = (v: unknown): void => {
+    if (!left && child.stdin?.writable) child.stdin.write(`${JSON.stringify(v)}\n`)
+  }
+  child.stdout?.on('data', splitter(LONGEST_LINE, (row) => {
+    if (left) return
+    let m: Record<string, unknown>
+    try {
+      m = record(JSON.parse(row))
+    } catch {
+      return // not of the protocol
+    }
+    const { id, method } = m
+    if (typeof method === 'string') {
+      if (typeof id === 'string' || typeof id === 'number') ears.asked(id, method, record(m.params))
+      else ears.told(method, record(m.params))
+      return
+    }
+    const w = typeof id === 'number' ? waiting.get(id) : undefined
+    if (!w) return
+    waiting.delete(id as number)
+    if (m.error !== undefined && m.error !== null) {
+      const e = record(m.error)
+      w.no(new Answered(typeof e.message === 'string' ? e.message : ''))
+    } else w.yes(record(m.result))
+  }, () => {
+    flooded = true
+    kill()
+  }))
+
+  return {
+    ask(method, params, ms) {
+      if (left) return Promise.reject(new Silent('it has gone'))
+      const id = ++ids
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiting.delete(id)
+          reject(new Silent('it did not answer in time'))
+        }, ms)
+        waiting.set(id, {
+          yes: (v) => { clearTimeout(timer); resolve(v) },
+          no: (e) => { clearTimeout(timer); reject(e) },
+        })
+        put({ id, method, params })
+      })
+    },
+    tell: (method) => put({ method }),
+    answer: (id, result) => put({ id, result }),
+    refuse: (id, message) => put({ id, error: { code: -32600, message } }),
+    end() {
+      if (left || leaving) return
+      child.stdin?.end()
+      leaving = setTimeout(kill, LEAVE_MS)
+    },
+    kill,
+    gone,
+  }
+}

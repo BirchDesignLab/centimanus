@@ -108,12 +108,12 @@ test('a second process on the same folder is refused, and has it once the first 
   assert.equal((await two.ask({ do: 'state' })).ok, true)
 })
 
-test('with Codex named, which has no adapter yet, it says why and keeps nothing', async (t) => {
+test('with Codex named and no second yes, it says why, keeps nothing and starts nothing', async (t) => {
   const data = folder(t)
   const s = start(t, data, { CENTIMANUS_TALK: 'codex' })
   const state = await s.ask({ do: 'state' })
-  assert.deepEqual([state.provider, state.ready], ['none', false])
-  assert.match(String(state.why), /Codex cannot be asked by this version yet/)
+  assert.deepEqual([state.provider, state.ready], ['codex', false])
+  assert.match(String(state.why), /not let through/)
   assert.equal((await s.ask({ do: 'start', project: 'demo', ...subject })).code, 'nobody')
   assert.deepEqual(fs.readdirSync(path.join(data, 'talk')).filter((n) => !n.startsWith('serve.hold')), [])
 })

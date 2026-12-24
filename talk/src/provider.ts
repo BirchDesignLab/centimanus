@@ -1,4 +1,4 @@
-// What somebody who answers has to be. The offline script is one; the Codex adapter comes after it.
+// What somebody who answers has to be. There are two: the offline script and the Codex adapter.
 //
 // A provider says things through `Tell` and never writes, numbers a turn, or decides that a late event
 // counts. All of that is in `talk.ts`, so the rules are the same whoever answers.
