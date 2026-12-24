@@ -33,9 +33,11 @@ function ownerChanges(name: string, b: Ownership, a: Ownership, say: (kind: stri
   const releasedNow = a.released.filter((r) => !b.released.includes(r))
   const asked = (request: string): string => `(request ${idText(request)})`
   const newIn = (xs: number[], ys: number[]): number[] => xs.filter((x) => !ys.includes(x))
+  // An offer that was accepted is no offer any more, but what it named is still there with its record.
+  const namedBy = (request: string): number[] => a.named.filter((n) => n.request === request).flatMap((n) => n.records)
   for (const h of a.holders) {
     const was = b.holders.find((x) => id(x) === id(h))
-    if (was === undefined) tell('accepted', `${name}: ${quoted(h.who)} says they hold it now ${asked(h.request)}`, h.records)
+    if (was === undefined) tell('accepted', `${name}: ${quoted(h.who)} says they hold it now ${asked(h.request)}`, [...h.records, ...namedBy(h.request)])
     else if (newIn(h.records, was.records).length > 0) {
       const at = h.revisions.filter((r) => !was.revisions.includes(r)).map(short)
       tell('accepted again', `${name}: ${quoted(h.who)} said again that they hold it ${asked(h.request)}${at.length === 0 ? '' : `, now at commit ${at.join(' and ')}`}`, newIn(h.records, was.records))
@@ -43,7 +45,7 @@ function ownerChanges(name: string, b: Ownership, a: Ownership, say: (kind: stri
   }
   for (const request of releasedNow) {
     const held = b.holders.filter((h) => h.request === request)
-    tell('released', held.length > 0 ? `${name}: ${people(held.map((h) => h.who))} gave it back ${asked(request)}` : `${name}: it was accepted and given back in between ${asked(request)}`, [...held.flatMap((h) => h.records), ...a.named.filter((n) => n.request === request).flatMap((n) => n.records)])
+    tell('released', held.length > 0 ? `${name}: ${people(held.map((h) => h.who))} gave it back ${asked(request)}` : `${name}: it was accepted and given back in between ${asked(request)}`, [...held.flatMap((h) => h.records), ...namedBy(request)])
   }
   for (const h of b.holders) {
     if (releasedNow.includes(h.request) || a.holders.some((x) => id(x) === id(h))) continue

@@ -110,6 +110,11 @@ test('a new acceptance is told whatever else was said at the time, and an offer 
   assert.deepEqual(twice.map((c) => [c.kind, c.records]), [['offered again', [2]]])
 })
 
+test('an offer and its acceptance that came together are one change, with the records of both', () => {
+  const s = sinceOf(at(AT, {}), at(LATER, { said: [['docs', 'lead', 'offer d-1; to: lane two; branch: docs-old'], ['docs', 'lane two', 'accept d-1']] }))
+  assert.deepEqual(s.changes.filter((c) => c.kind !== 'dispatch').map((c) => [c.kind, c.records]), [['accepted', [1, 2]]])
+})
+
 test('a record that no told change names is told by itself, though something else changed too', () => {
   const was: Facts['said'] = [['docs', 'lane two', 'accept d-1'], ['docs', 'lane two', 'release d-1']]
   const s = sinceOf(at(AT, { said: was }), at(LATER, { said: [...was, ['docs', 'lane two', 'release d-1; branch: docs-old'], ['docs', 'lead', 'offer d-2; to: lane three']] }))
