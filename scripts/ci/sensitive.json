@@ -77,6 +77,13 @@
       "why": "Late, repeated or out-of-order events could change the wrong turn or reopen one that the person stopped.",
       "files": ["atlas/src/canvas/events.ts", "atlas/src/canvas/turns.ts", "atlas/src/canvas/same.ts"],
       "proofs": ["atlas/test/canvas-events.test.ts", "atlas/test/canvas-turns.test.ts"]
+    },
+    {
+      "id": "S12",
+      "title": "What a person did by hand on the canvas",
+      "why": "An answer that writes over a hand edit, a choice settled unseen, or a saved design read back as another one loses work that nobody can make again.",
+      "files": ["atlas/src/canvas/design.ts", "atlas/src/canvas/saved.ts", "atlas/src/canvas/index.ts"],
+      "proofs": ["atlas/test/canvas-design.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**"],

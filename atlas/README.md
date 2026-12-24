@@ -215,6 +215,18 @@ What is still there:
 - `latest` picks which listing to hold: the later `at`. Of two with one `at`, a complete one wins over an incomplete one, and otherwise the one held stays: two different listings of one moment are not told apart.
 - A text among `keys` that is not a key is passed over: a key is written one way, so it cannot be the thing looked for. A head that is not a full commit id is not known. What is not shaped as a listing at all is not heard.
 
+## Canvas
+
+`src/canvas/` is a design that takes shape while an answer arrives, and that a person can change meanwhile. It is pure, for a page as well as a command: it calls no model, keeps no file and has no clock. Import it from `src/canvas/index.ts`.
+
+- **What may be said to it** is `events.ts`: one numbered stream for each turn, and proposals as plain data. A piece is a heading, a text, a result, its evidence or an action, with plain text in it and a place on a frame of 24 by 16 cells. An event with anything else in it is refused whole. `turns.ts` puts the events in order.
+- **A design has three layers:** the pieces that are kept, what the answers since then offer, and what the person changed by hand. What is seen is the offer, or under Before the kept pieces, with the hand on top.
+- **No answer writes over a hand edit.** Where one wants a field the person set to be something else, theirs stays in sight and the other is an open choice, mine or theirs, that can be undone.
+- **A follow-up builds on what is in sight,** kept or not. `keep` makes one revision of all of it, and `discard` goes back to the kept one. No event ever changes what is kept.
+- **Undo** goes through the person's own acts and never loses what arrived.
+- `save` and `load` do the whole design, with a version. A text that is not wholly valid, or is another project's, is refused with why. An answer that was still arriving comes back as one whose connection was lost. A saved text is at most 3,000,000 characters: what does not fit is left behind, the oldest undo steps first.
+- `brief` is what an adapter may tell a model of the design: the pieces as they are seen, what the person set or pinned, and the open choices.
+
 ## Since
 
 ```
