@@ -4,11 +4,14 @@
 // triggers must keep are asserted on what it read.
 
 import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { root } from './lib.mjs'
-import { CHECKS } from './check.mjs'
+import { CHECKS, shardOf } from './check.mjs'
+import { SHARDS, SPLIT, againCommand } from './shards.mjs'
 
 const KEY = /^("[^"]*"|'[^']*'|[^\s:#'"[{-][^:]*?):(?:\s+(.*))?$/
 
@@ -121,8 +124,8 @@ test('the reader refuses what YAML refuses', () => {
   assert.deepEqual(parseYaml('a:\n  - b: 1\n    c: [x, y]\n  - z\nd: |\n  one\n  two\n'), { a: [{ b: '1', c: ['x', 'y'] }, 'z'], d: 'one\ntwo\n' })
 })
 
-test('the workflow parses: the six checks and the gate', () => {
-  assert.deepEqual(Object.keys(doc.jobs), ['typecheck', 'test', 'test-short-temp', 'build', 'rules', 'mutants', 'gate'])
+test('the workflow parses: the six checks, the look at what the shards ran, and the gate', () => {
+  assert.deepEqual(Object.keys(doc.jobs), ['typecheck', 'test', 'test-short-temp', 'test-files', 'build', 'rules', 'mutants', 'gate'])
   for (const [name, job] of Object.entries(doc.jobs)) {
     assert.ok(job['runs-on'] && Array.isArray(job.steps) && job.steps.length, name)
     assert.ok(job['timeout-minutes'], name)
@@ -131,7 +134,7 @@ test('the workflow parses: the six checks and the gate', () => {
 
 test('the gate needs every job and takes only success; it holds no permissions', () => {
   const gate = doc.jobs.gate
-  assert.deepEqual([...gate.needs].sort(), ['build', 'mutants', 'rules', 'test', 'test-short-temp', 'typecheck'])
+  assert.deepEqual([...gate.needs].sort(), Object.keys(doc.jobs).filter((j) => j !== 'gate').sort())
   assert.equal(gate.if, 'always()')
   assert.deepEqual(gate.permissions, {})
   const script = gate.steps.map((s) => s.run ?? '').join('\n')
@@ -142,6 +145,106 @@ test('the gate needs every job and takes only success; it holds no permissions',
 
 test('no job is skipped by a condition: the gate can then ask for success from all', () => {
   for (const [name, job] of Object.entries(doc.jobs)) if (name !== 'gate') assert.equal(job.if, undefined, name)
+})
+
+// A step with a condition can be skipped, and its job still succeeds.
+test('no step is skipped by a condition, but the one that keeps the results of a failure; and none may fail and count as passed', () => {
+  for (const [name, job] of Object.entries(doc.jobs)) {
+    assert.ok(!('continue-on-error' in job), name)
+    for (const step of job.steps) {
+      assert.ok(!('continue-on-error' in step), name)
+      if (step.name === 'Keep the results of a failure') {
+        assert.equal(step.if, 'failure() || cancelled()', name)
+        assert.match(step.uses, /^actions\/upload-artifact@/, name)
+      } else assert.ok(!('if' in step), `${name}: ${step.name ?? step.run ?? step.uses}`)
+    }
+  }
+})
+
+// The bash that comes with git, which is what the runner's `shell: bash` is. The first bash on a
+// Windows path can be WSL's, which cannot see these files.
+function bash() {
+  if (process.platform !== 'win32') return 'bash'
+  const core = execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim()
+  return path.resolve(core, '..', '..', '..', 'bin', 'bash.exe')
+}
+
+test('the gate, run: it passes when every job succeeded, and fails when any one failed, was cancelled, was skipped or has no result', () => {
+  const gate = doc.jobs.gate
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-ci-gate-'))
+  const script = path.join(dir, 'gate.sh')
+  fs.writeFileSync(script, gate.steps.map((s) => s.run ?? '').join('\n'))
+  const shell = bash()
+  // The jobs' results reach the script as the workflow says: through the gate's env, from its needs.
+  const run = (results) => {
+    const env = Object.fromEntries(Object.entries(gate.env).map(([k, v]) => [k, results[/^\$\{\{ needs\.([\w-]+)\.result \}\}$/.exec(v)[1]] ?? '']))
+    const r = spawnSync(shell, ['--noprofile', '--norc', '-eo', 'pipefail', script], { env: { ...process.env, ...env, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') }, encoding: 'utf8', windowsHide: true, timeout: 30_000 })
+    assert.equal(r.error, undefined)
+    return r
+  }
+  try {
+    const good = Object.fromEntries(gate.needs.map((n) => [n, 'success']))
+    const passed = run(good)
+    assert.equal(passed.status, 0, passed.stdout + passed.stderr)
+    for (const job of gate.needs) {
+      for (const result of ['failure', 'cancelled', 'skipped', '']) {
+        const r = run({ ...good, [job]: result })
+        assert.equal(r.status, 1, `${job} ${result || 'with no result'}: ${r.stdout}${r.stderr}`)
+        assert.equal(r.stdout.match(/^::error /gm)?.length, 1, `${job} ${result}`)
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})
+
+const uploads = (job) => job.steps.filter((s) => /^actions\/upload-artifact@/.test(s.uses ?? ''))
+const forShard = (text, n) => text.replaceAll('${{ matrix.shard }}', String(n))
+
+test('each split run has one job a shard, by the number shards.mjs says, and a failed shard does not stop the other', () => {
+  const split = Object.entries(doc.jobs).filter(([, job]) => job.strategy).map(([name]) => name)
+  assert.deepEqual(split, SPLIT)
+  for (const name of split) {
+    const { strategy, steps } = doc.jobs[name]
+    assert.deepEqual(Object.keys(strategy.matrix), ['shard'], name)
+    assert.deepEqual(strategy.matrix.shard, Array.from({ length: SHARDS }, (_, i) => String(i + 1)), name)
+    assert.equal(strategy['fail-fast'], false, name)
+    const runs = steps.filter((s) => s.run).map((s) => forShard(s.run, 2))
+    assert.deepEqual(runs, [againCommand(name, 2)], 'the job runs the very command a failure prints')
+  }
+})
+
+test('a shard uploads its list when it passed, fails without one, and may upload it again when the run is started again', () => {
+  for (const name of SPLIT) {
+    const [list, kept, ...more] = uploads(doc.jobs[name])
+    assert.equal(more.length, 0)
+    assert.equal(list.if, undefined, 'only a shard that passed has a list to give')
+    assert.equal(forShard(list.with.path, 2), `ci-results/${shardOf(name, 2).list}`)
+    assert.equal(list.with['if-no-files-found'], 'error')
+    assert.equal(list.with.overwrite, true)
+    assert.equal(kept.if, 'failure() || cancelled()')
+    assert.equal(kept.with.path, 'ci-results/')
+    assert.equal(kept.with.overwrite, true)
+  }
+})
+
+test('no two jobs keep an artifact under one name', () => {
+  const names = Object.values(doc.jobs).flatMap((job) => uploads(job).flatMap((s) => (job.strategy?.matrix.shard ?? ['']).map((n) => forShard(s.with.name, n))))
+  assert.equal(new Set(names).size, names.length, names.join(', '))
+  assert.equal(names.filter((n) => n.startsWith('ran-')).length, SHARDS * SPLIT.length)
+})
+
+// It needs both split runs and has no condition, so GitHub starts it only when every shard passed
+// in this attempt: a list kept from an earlier one never stands for a shard that did not.
+test('the look at what ran waits for every shard, reads their lists and holds nothing but read access', () => {
+  const job = doc.jobs['test-files']
+  assert.deepEqual(job.needs, SPLIT)
+  assert.equal(job.permissions, undefined)
+  assert.deepEqual(doc.permissions, { contents: 'read' })
+  const download = job.steps.find((s) => /^actions\/download-artifact@/.test(s.uses ?? ''))
+  // Nothing else: another run's lists say nothing of this one, and merged, two of one name would be one.
+  assert.deepEqual(download.with, { pattern: 'ran-*', path: 'ci-results/ran' })
+  assert.equal(job.steps.at(-1).run, `node scripts/ci/shards.mjs ${download.with.path}`)
 })
 
 test('a pull request run is replaced by a newer one; every other run has a group of its own and finishes', () => {
@@ -184,10 +287,11 @@ test('each check ends by its own watchdog before its job times out', () => {
   }
 })
 
-// On the runner the suite took 7 min 6 s (the plain run) and ran past 8 min with TEMP on a short
-// name, every test so far passing, once compare built and checked real cells. The two runs are the
-// same suite, so they get the same time, and that time is well over what a healthy run takes.
-test('the two test runs have the same watchdog, with room over a seven-minute suite', () => {
+// On the runner the whole suite took about 11 min (the plain run) and 12 min with TEMP on a short
+// name, and a shard is about half of that. The two runs are the same suite, so they get the same
+// time, a shard gets what the whole suite gets, and that is well over what a healthy shard takes.
+test('the two test runs have the same watchdog, and so has a shard of either', () => {
   assert.equal(CHECKS['test-short-temp'].minutes, CHECKS.test.minutes)
   assert.ok(CHECKS.test.minutes >= 12, `the test watchdog is ${CHECKS.test.minutes} min`)
+  for (const name of SPLIT) assert.equal(shardOf(name, 1).minutes, CHECKS[name].minutes)
 })
