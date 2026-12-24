@@ -262,6 +262,8 @@ test('a run is new when the earlier reading had every run, or when the source sa
   const s = sinceOf(part, runsOf([alone, early, later], LATER))
   assert.deepEqual(kinds(s), ['new run'])
   has(s.changes, /^new run: run 702 .* by the source's own time it began at 2026-12-10T13:00:00Z/)
+  // With no time of its beginning, only when it was made is known, and is said as that.
+  has(sinceOf(part, runsOf([alone, { ...later, startedAt: null, createdAt: '2026-12-10T12:30:00Z' }], LATER)).changes, /^new run: run 702 .* by the source's own time it was made at 2026-12-10T12:30:00Z, after the earlier observation/)
   has(s.unknowns, /^first seen: run 690/)
 })
 

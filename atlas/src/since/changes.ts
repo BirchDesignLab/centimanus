@@ -266,7 +266,7 @@ function whyNew(f: RunFact, b: Observation, bi: Index, scope: Scope | undefined)
     if (r.attempt > Math.max(...newest)) return `the newest attempt was ${Math.max(...newest)}`
   } else if (earlier.length === 0 && scope?.runs.whole === true && f.read > scope.runs.read) return 'the earlier reading had every run of that commit, and not this one'
   const began = r.startedAt ?? r.createdAt
-  return Date.parse(began) > b.at ? `by the source's own time it began at ${when(Date.parse(began))}, after the earlier observation` : null
+  return Date.parse(began) > b.at ? `by the source's own time it ${r.startedAt === null ? 'was made' : 'began'} at ${when(Date.parse(began))}, after the earlier observation` : null
 }
 
 function outcomeChange(was: { status: string; conclusion: string | null }, now: { status: string; conclusion: string | null }): [string, string] | null {
