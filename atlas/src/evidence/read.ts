@@ -11,6 +11,7 @@ import { jobRow, pullOf, ranIn, runRow } from './github.ts'
 import type { JobRow, RunRow } from './github.ts'
 import { runIdOf } from './shape.ts'
 import type { Asked, Evidence, JobFacts, PullFacts, RunFacts } from './shape.ts'
+import { word } from './words.ts'
 
 // The runner takes 1 MB from one call. A run in a list is about 13 KB, since it carries its repository
 // twice, and a job 2 KB or more by its steps. A matrix makes at most 256 jobs.
@@ -56,7 +57,9 @@ function readJobs(ask: Ask, asked: Asked, run: RunRow): RunFacts['jobs'] {
   if (!got.known) return got
   const { rows, total, short } = got.value
   const strangers = rows.flatMap((j) => stranger(run, j) ?? [])
-  return known({ ...whole([...short, ...strangers]), total, jobs: rows.filter((j) => stranger(run, j) === null).map((j) => jobFacts(asked, run, j)) })
+  // GitHub counts the jobs it has made, not those to come, so its count says nothing while the run goes on.
+  const going = run.status === 'completed' ? [] : [`the run is ${word(run.status)}, not completed: GitHub makes a job that needs others only when they have ended, so more may come`]
+  return known({ ...whole([...short, ...strangers, ...going]), total, jobs: rows.filter((j) => stranger(run, j) === null).map((j) => jobFacts(asked, run, j)) })
 }
 
 function runFacts(ask: Ask, asked: Asked, run: RunRow, newest: number): RunFacts {
@@ -98,9 +101,10 @@ function oneRun(ask: Ask, asked: Asked, id: string): Runs {
   return { runs: known({ complete: false, why, runs: [runFacts(ask, asked, run, now.attempt)] }), elsewhere: [] }
 }
 
-function runsUnder(ask: Ask, asked: Asked, beforeJobs: () => void): Runs {
+function runsUnder(ask: Ask, asked: Asked, readPulls: () => Known<PullFacts[]>): Runs {
   const got = listed(ask, `repos/${asked.repo}/actions/runs?head_sha=${asked.revision}`, { key: 'workflow_runs', ...RUNS, read: runRow })
-  beforeJobs()
+  // The jobs of many runs can use up the calls, so the pull requests are read before them.
+  const pulls = readPulls()
   if (!got.known) return { runs: got, elsewhere: [] }
   const { rows, short } = got.value
   const ours = rows.filter((r) => sameRepo(r.repo, asked.repo))
@@ -108,6 +112,8 @@ function runsUnder(ask: Ask, asked: Asked, beforeJobs: () => void): Runs {
   const odd = [
     ...rows.filter((r) => !ours.includes(r)).map((r) => `GitHub answered for ${r.repo}, not for ${asked.repo}: ask by that name if it is the one meant`),
     ...others.map((r) => `GitHub listed run ${r.id}, which is filed under another commit`),
+    // For a commit that does not exist GitHub lists no runs either, and only the other call refuses.
+    ...(rows.length === 0 && !pulls.known ? [`no run came, and it is not confirmed that the commit is there: its pull requests are not known: ${pulls.why}`] : []),
   ]
   return {
     runs: known({ ...whole([...short, ...new Set(odd)]), runs: ours.filter((r) => r.sha === asked.revision).map((r) => runFacts(ask, asked, r, r.attempt)) }),
@@ -138,10 +144,7 @@ function pullsOf(ask: Ask, asked: Asked): Known<PullFacts[]> {
 export function readEvidence(asked: Asked, gh: Runner, o: { cwd: string; at: number; recorded: boolean }): Evidence {
   const ask = asker(gh, o.cwd)
   let pulls: Known<PullFacts[]> = notKnown('it was not asked for')
-  // The jobs of many runs can use up the calls, so the pull requests are read before them.
-  const readPulls = (): void => {
-    pulls = pullsOf(ask, asked)
-  }
+  const readPulls = (): Known<PullFacts[]> => (pulls = pullsOf(ask, asked))
   let runs: Runs
   if (asked.run === null) runs = runsUnder(ask, asked, readPulls)
   else {

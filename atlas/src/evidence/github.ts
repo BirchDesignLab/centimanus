@@ -5,6 +5,7 @@
 import { known, notKnown } from '../../../conductor/src/known.ts'
 import { isRevision } from '../ids.ts'
 import type { JobFacts, PullFacts } from './shape.ts'
+import { isRepo, momentOf } from './words.ts'
 
 export type RunRow = {
   id: string
@@ -43,9 +44,9 @@ type Row = Record<string, unknown>
 type Is = (v: unknown) => boolean
 const count: Is = (v) => Number.isSafeInteger(v) && (v as number) > 0
 const text: Is = (v) => typeof v === 'string' && v !== ''
-const time: Is = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
+const time: Is = (v) => momentOf(v) !== null
 const sha: Is = (v) => typeof v === 'string' && isRevision(v)
-const link: Is = (v) => typeof v === 'string' && v.startsWith('https://')
+const link: Is = (v) => typeof v === 'string' && /^https:\/\/[\x21-\x7e]+$/.test(v)
 const orNull = (is: Is): Is => (v) => v === null || is(v)
 const orNone = (is: Is): Is => (v) => v === undefined || v === null || is(v)
 
@@ -58,7 +59,7 @@ const RUN = { id: count, run_attempt: count, head_sha: sha, workflow_id: count, 
 export function runRow(v: unknown): RunRow | string {
   const o = rowOf(v)
   const repo = rowOf(o.repository).full_name
-  const bad = wrong(o, RUN) ?? (text(repo) ? undefined : 'repository')
+  const bad = wrong(o, RUN) ?? (isRepo(repo) ? undefined : 'repository')
   if (bad !== undefined) return `a run came without a ${bad} that can be read`
   const path = o.path as string
   return {
@@ -80,8 +81,15 @@ export function jobRow(v: unknown): JobRow | string {
     id: String(o.id), run: String(o.run_id), attempt: o.run_attempt as number, sha: o.head_sha as string, name: o.name as string,
     status: o.status as string, conclusion: string(o.conclusion), url: o.html_url as string,
     createdAt: string(o.created_at), startedAt: string(o.started_at), completedAt: string(o.completed_at),
-    runner: count(o.runner_id), began: Array.isArray(o.steps) && o.steps.some((s) => time(rowOf(s).started_at)),
+    runner: count(o.runner_id), began: Array.isArray(o.steps) && o.steps.some((s) => realOf(rowOf(s).started_at) !== null),
   }
+}
+
+// A time before there was a GitHub Actions stands for none: the year 1 is how an empty one is written.
+const ACTIONS = Date.parse('2018-01-01T00:00:00Z')
+function realOf(v: unknown): number | null {
+  const at = momentOf(v)
+  return at === null || at < ACTIONS ? null : at
 }
 
 const WAITING = ['queued', 'waiting', 'pending', 'requested']
@@ -90,20 +98,22 @@ const WAITING = ['queued', 'waiting', 'pending', 'requested']
  * Whether this attempt executed the job, from the answer alone. Seen on GitHub: a job that was not run
  * again is listed in the new attempt with the runner, steps and times it had, all before the attempt
  * began, and with a creation time after them. All of it must agree. What does not is not known: a job
- * that was cancelled while it waited, say, is completed and has no runner.
+ * that was cancelled while it waited, say, is completed and has no runner. `not started` is of this
+ * attempt only: the job may have run in another.
  */
 export function ranIn(job: JobRow, attemptStartedAt: string | null): JobFacts['ran'] {
   const idle = !job.runner && !job.began
   if (idle && (job.conclusion === 'skipped' || (job.conclusion === null && WAITING.includes(job.status)))) return 'not started'
   const executed = job.runner && job.began && job.conclusion !== 'skipped' && (job.status === 'in_progress' || job.status === 'completed')
-  if (!executed || job.startedAt === null) return 'not known'
+  const started = realOf(job.startedAt)
+  const completed = realOf(job.completedAt)
+  if (!executed || started === null || (completed === null && job.completedAt !== null)) return 'not known'
   if (job.attempt === 1) return 'in this attempt'
-  if (attemptStartedAt === null || job.createdAt === null) return 'not known'
-  const attempt = Date.parse(attemptStartedAt)
-  const created = Date.parse(job.createdAt)
-  const started = Date.parse(job.startedAt)
+  const attempt = realOf(attemptStartedAt)
+  const created = realOf(job.createdAt)
+  if (attempt === null || created === null) return 'not known'
   if (started >= attempt && started >= created) return 'in this attempt'
-  return started < attempt && started < created && job.completedAt !== null && Date.parse(job.completedAt) <= attempt ? 'in an earlier attempt' : 'not known'
+  return started < attempt && started < created && completed !== null && completed <= attempt ? 'in an earlier attempt' : 'not known'
 }
 
 const PULL = { number: count, state: text, html_url: link, merged_at: orNull(time), merge_commit_sha: orNull(text) }
@@ -112,7 +122,7 @@ export function pullOf(v: unknown): (PullFacts & { repo: string }) | string {
   const o = rowOf(v)
   const head = rowOf(o.head).sha
   const repo = rowOf(rowOf(o.base).repo).full_name
-  const bad = wrong(o, PULL) ?? (sha(head) ? undefined : 'head') ?? (text(repo) ? undefined : 'base repository')
+  const bad = wrong(o, PULL) ?? (sha(head) ? undefined : 'head') ?? (isRepo(repo) ? undefined : 'base repository')
   if (bad !== undefined) return `a pull request came without a ${bad} that can be read`
   // Until it is merged, merge_commit_sha is a merge GitHub made to try it, and never what a merge made.
   const mergedAs = o.merged_at === null ? null : sha(o.merge_commit_sha) ? known(o.merge_commit_sha as string) : notKnown('GitHub says it is merged and names no commit for it')

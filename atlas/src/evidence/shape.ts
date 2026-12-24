@@ -24,7 +24,7 @@ export type JobFacts = Outcome & {
   /**
    * Whether it was executed in this attempt. When some jobs of a run are run again, GitHub lists the
    * others in the new attempt too, under new ids, with the outcome and times they had before.
-   * `not started`: it was skipped, or it still waits, so no attempt has executed it.
+   * `not started`: in this attempt it was skipped, or still waits. In another it may have run.
    */
   ran: 'in this attempt' | 'in an earlier attempt' | 'not started' | 'not known'
 }
@@ -46,7 +46,11 @@ export type RunFacts = Outcome & {
   filedUnder: string
   /** The commit its jobs worked on. For a pull request that is mostly a merge made for the run, and is not `filedUnder`. */
   checkedOut: Known<string>
-  /** `complete`: every job the source counts of this attempt is here. If not, one that is missing may be there, and `why` says why. */
+  /**
+   * `complete`: the run has ended, and every job the source counts of this attempt is here. While it goes
+   * on it never is: a job that needs others is made only when they have ended, and `total` is of those
+   * made so far. If not complete, one that is missing may be there or may come, and `why` says why.
+   */
   jobs: Known<{ complete: boolean; why: string | null; total: number | null; jobs: JobFacts[] }>
 }
 

@@ -131,5 +131,13 @@ test('a run or a job with a field missing is not read by halves, and a field tha
   }
   const r = runOf(read(more({ [RUNS]: runs(runRow({ conclusion: null, head_branch: null, name: null, run_started_at: null })) })))
   assert.deepEqual([r.conclusion, r.branch, r.workflow.name, r.startedAt], [null, null, '.github/workflows/ci.yml', null])
-  assert.equal(runsOf(read(more({ [RUNS]: runs(runRow({ html_url: 'javascript:alert(1)' })) }))).runs.length, 0)
+})
+
+test('an address, a time or a repository name that holds anything else is not read', () => {
+  const odd: Row[] = [
+    { html_url: 'javascript:alert(1)' }, { html_url: 'https://example.test/  completed, success' }, { html_url: 'https://example.test/\u202e' },
+    { created_at: '2026-12-10T10:00:00Z (completed, success)' }, { created_at: '2026-02-31T10:00:00Z' }, { run_started_at: 'yesterday' },
+    { repository: { full_name: 'example/lab: completed, success' } },
+  ]
+  for (const over of odd) assert.match(runsOf(read(more({ [RUNS]: runs(runRow(over)) }))).why ?? '', /a run came without a \w+ that can be read/, JSON.stringify(over))
 })

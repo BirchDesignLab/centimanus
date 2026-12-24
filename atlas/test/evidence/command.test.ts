@@ -1,4 +1,4 @@
-// The command line of `atlas evidence`, its recordings and its text.
+// The command line of `atlas evidence`, and its recordings.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -6,8 +6,8 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { tmp } from '../../../records/test/helpers.ts'
 import type { Evidence } from '../../src/evidence/shape.ts'
-import { AT, HEAD, asked } from './example.ts'
-import { CHANGE, PULLS, RUNS, ask, example, jobRow, jobs, jobsPath, merged, read, runRow, runs } from './github.ts'
+import { AT, HEAD } from './example.ts'
+import { CHANGE, PULLS, ask, example, jobsPath, read } from './github.ts'
 import type { Answers } from './github.ts'
 
 const without = (flag: string): string[] => CHANGE.filter((_, i) => i !== CHANGE.indexOf(flag) && i !== CHANGE.indexOf(flag) + 1)
@@ -66,7 +66,7 @@ test('a recording is read as GitHub would be, says when it was begun, and gh is 
   const e = JSON.parse(got.out) as Evidence
   assert.deepEqual(e, { ...read(example), recorded: true, at: Date.parse(BEGUN) })
   const text = ask({}, [...CHANGE, '--recorded', file(recording())]).out
-  assert.match(text, /NOT LIVE: read from a recording begun 2026-12-09T08:00:00Z/)
+  assert.match(text, /NOT LIVE: read from a recording begun 2026-12-09T08:00:00Z\. No answer in it is older, and GitHub was not asked now/)
   assert.doesNotMatch(ask(example, CHANGE).out, /NOT LIVE/)
 })
 
@@ -85,6 +85,7 @@ test('a file that is no recording is refused with exit code 2', () => {
     [[], /not a recording/],
     [recording({}, { v: 2 }), /not a recording/],
     [recording({}, { begun: '2026-12-09' }), /when it was begun/],
+    [recording({}, { begun: '2026-02-31T08:00:00Z' }), /when it was begun/],
     [recording({}, { begun: undefined }), /when it was begun/],
     [recording({}, { begun: new Date(AT + 1).toISOString() }), /after now/],
     [recording({}, { answers: [] }), /holds no answers/],
@@ -98,33 +99,4 @@ test('a file that is no recording is refused with exit code 2', () => {
   }
   assert.equal(ask(example, [...CHANGE, '--recorded', path.join(tmp('atlas-evidence'), 'none.json')]).code, 2)
   assert.equal(ask({}, [...CHANGE, '--recorded', file(`\uFEFF${JSON.stringify(recording())}`)]).code, 0)
-})
-
-// ---------- text ----------
-
-test('the text says what is read, what is not all, what is not known and what is not covered', () => {
-  const all = ask(example, CHANGE).out
-  assert.match(all, /for change first\/writers of project lab, by the caller's word/)
-  assert.match(all, /runs filed under this commit: 1, all GitHub lists/)
-  assert.match(all, /run 700 attempt 2 \(the newest\) {2}"CI" {2}completed, success/)
-  assert.match(all, /checkout {2}not known: a pull request run works by default on a merge/)
-  assert.match(all, /jobs {6}all 3/)
-  assert.match(all, /7012 {2}"quick" {2}completed, success {2}\(not run again: this is what an earlier attempt came to\)/)
-  assert.match(all, /#2 open; its head now is this commit; not merged/)
-  assert.match(all, /not covered: logs, artifacts/)
-  const one = ask({ ...example, [PULLS]: [merged] }, [...CHANGE, '--run', '700', '--attempt', '1']).out
-  assert.match(one, /1 read, not all: only run 700 was asked for/)
-  assert.match(one, /NOT the newest: attempt 2 is there/)
-  assert.match(one, /#2 closed; its head now is this commit; merged as 9{40}/)
-  const away = ask({ ...example, [`repos/${asked.repo}/actions/runs/700`]: runRow({ head_sha: 'a'.repeat(40) }) }, [...CHANGE, '--run', '700']).out
-  assert.match(away, /run 700 attempt 2 is filed under another commit, a{40}: it is no evidence about this one/)
-  const short = ask({ ...example, [jobsPath(700, 2)]: { total_count: 9, jobs: [jobRow(1)] } }, CHANGE).out
-  assert.match(short, /1 read of the 9 GitHub counts, not all: GitHub counts 9 and 1 came/)
-})
-
-test('a name somebody chose cannot start a line or speak to the terminal', () => {
-  const name = 'a\nrun 1 attempt 1\u001b[2J\u009b1m\u202e\u2028z'
-  const out = ask({ ...example, [RUNS]: runs(runRow({ head_branch: name })), [jobsPath(700, 2)]: jobs(jobRow(1, { name })) }, CHANGE).out
-  assert.doesNotMatch(out, /[\u001b\u009b\u202e\u2028]|^run 1/m)
-  assert.match(out, /"a run 1 attempt 1\[2J1m z"/)
 })

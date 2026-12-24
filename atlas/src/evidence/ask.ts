@@ -5,6 +5,7 @@
 import type { Runner } from '../../../conductor/src/facts.ts'
 import { known, message, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
+import { quoted } from './words.ts'
 
 /** The most calls one command makes. What is left unread at the bound is said to be. */
 export const MAX_CALLS = 30
@@ -13,10 +14,11 @@ export type Ask = (path: string) => Known<unknown>
 
 // gh prints the status of a refusal. A 404 is also what somebody gets who may not see the thing.
 function reasonOf(why: string): string {
-  if (/\bHTTP 404\b/.test(why)) return `${why}. GitHub says the same of a thing that is not there and of one this account may not see, so it proves neither`
+  const said = quoted(why, 300)
+  if (/\bHTTP 404\b/.test(why)) return `${said}. GitHub says the same of a thing that is not there and of one this account may not see, so it proves neither`
   // Node ends a process that prints more than its limit, which is 1 MB where the runner sets none.
-  if (/\bENOBUFS\b|maxBuffer/.test(why)) return `the answer was larger than the reader takes from gh (${why})`
-  return why
+  if (/\bENOBUFS\b|maxBuffer/.test(why)) return `the answer was larger than the reader takes from gh (${said})`
+  return said
 }
 
 export function asker(gh: Runner, cwd: string): Ask {

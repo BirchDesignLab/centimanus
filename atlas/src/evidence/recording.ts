@@ -9,6 +9,7 @@
 // `begun` is from before the first answer, so nothing in it is older than it says.
 
 import type { Runner } from '../../../conductor/src/facts.ts'
+import { momentOf } from './words.ts'
 
 type Answer = { ok: true; body: unknown } | { ok: false; why: string }
 export type Recording = { begun: number; answers: Record<string, Answer> }
@@ -26,8 +27,8 @@ export function recordingOf(text: string, now: number): Recording | string {
     return 'it is not JSON'
   }
   if (!isObject(v) || v.v !== 1 || v.source !== 'github actions') return 'it is not a recording of version 1 of github actions'
-  const begun = typeof v.begun === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(v.begun) ? Date.parse(v.begun) : Number.NaN
-  if (Number.isNaN(begun)) return 'it does not say when it was begun (begun: a time in UTC, as 2026-12-10T12:00:00Z)'
+  const begun = momentOf(v.begun)
+  if (begun === null) return 'it does not say when it was begun (begun: a time in UTC, as 2026-12-10T12:00:00Z)'
   if (begun > now) return 'it says it was begun after now, by this clock'
   const { answers } = v
   if (!isObject(answers)) return 'it holds no answers'

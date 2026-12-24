@@ -73,6 +73,19 @@ test('what was checked out is not known, for a pull request, a push or any other
   }
 })
 
+test('the jobs of a run that has not ended are not complete, however many came', () => {
+  // `gate` needs the others, and GitHub makes it only when they have ended.
+  for (const [status, list] of [['in_progress', jobs(jobRow(1), jobRow(2))], ['queued', jobs()], ['brand_new', jobs(jobRow(1))]] as const) {
+    const got = jobsOf(runOf(read(more({ [RUNS]: runs(runRow({ status, conclusion: null })), [jobsPath(700, 2)]: list }))))
+    assert.deepEqual([got.complete, got.total, got.jobs.length], [false, list.total_count, list.total_count])
+    assert.match(got.why ?? '', new RegExp(`the run is ${status}, not completed: GitHub makes a job that needs others only when they have ended`))
+  }
+  const one = more({ [run700]: runRow({ status: 'in_progress', conclusion: null }), [`${API}/actions/jobs/1`]: jobRow(1) })
+  assert.equal(jobsOf(runOf(read(one, '--run', '700', '--job', '1'))).why, 'only job 1 was asked for')
+  // An attempt that ended is whole while a newer one goes on.
+  assert.equal(jobsOf(runOf(read(one, '--run', '700', '--attempt', '1'))).complete, true)
+})
+
 test('two jobs of one name are two results', () => {
   const r = runOf(read(more({ [jobsPath(700, 2)]: jobs(jobRow(1), jobRow(2, { conclusion: 'failure' })) })))
   const { complete, jobs: got } = jobsOf(r)
@@ -124,6 +137,7 @@ const ran = (over: Row, run: Row = {}): string => {
   return jobOf(read(more({ [RUNS]: runs(row), [jobsPath(700, row.run_attempt as number)]: jobs(jobRow(1, { run_attempt: row.run_attempt, ...over })) })), '1').ran
 }
 const EARLY = { started_at: '2026-12-10T10:00:10Z', completed_at: '2026-12-10T10:01:00Z' }
+const ZERO = '0001-01-01T00:00:00Z'
 const FIRST = { run_attempt: 1, run_started_at: '2026-12-10T10:00:00Z' }
 
 test('a job listed again and not run again is told from one that ran in this attempt', () => {
@@ -143,6 +157,12 @@ test('times that do not settle in which attempt a job ran leave it not known', (
     ['it has no creation time', { created_at: undefined }],
     ['it has no start', { started_at: null, steps: [{ started_at: '2026-12-10T11:00:10Z' }] }],
     ['the attempt has no start', {}, { run_started_at: null }],
+    ['its times are the year 1', { started_at: ZERO, completed_at: ZERO }],
+    ['it began in the year 1, in the first attempt', { started_at: ZERO, steps: [{ started_at: '2026-12-10T10:00:10Z' }] }, FIRST],
+    ['it ended in the year 1, in the first attempt', { completed_at: ZERO }, FIRST],
+    ['its step began in the year 1', { steps: [{ started_at: ZERO }] }, FIRST],
+    ['it was made in the year 1', { created_at: ZERO }],
+    ['the attempt began in the year 1', {}, { run_started_at: ZERO }],
   ]
   for (const [name, over, run] of cases) assert.equal(ran(over, run), 'not known', name)
 })
@@ -207,4 +227,13 @@ test('a list of pull requests that may be cut, repeats one or cannot be read is 
 
 test('no run under a commit is an empty list that is complete', () => {
   assert.deepEqual(read(more({ [RUNS]: runs() })).runs, { known: true, value: { complete: true, why: null, runs: [] } })
+})
+
+test('no run under a commit that could not be confirmed is not complete', () => {
+  // GitHub answers so for a commit that does not exist: no runs, and a refusal for its pull requests.
+  const refused = fail(`gh exited 1: gh: No commit found for SHA: ${HEAD} (HTTP 422)`)
+  const none = runsOf(read(more({ [RUNS]: runs(), [PULLS]: refused })))
+  assert.deepEqual([none.complete, none.runs], [false, []])
+  assert.match(none.why ?? '', /no run came, and it is not confirmed that the commit is there: .*HTTP 422/)
+  assert.equal(runsOf(read(more({ [PULLS]: refused }))).complete, true)
 })

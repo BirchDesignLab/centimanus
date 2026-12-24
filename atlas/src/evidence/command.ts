@@ -13,6 +13,7 @@ import { recorded, recordingOf } from './recording.ts'
 import type { Recording } from './recording.ts'
 import type { Asked } from './shape.ts'
 import { evidenceText } from './text.ts'
+import { isRepo } from './words.ts'
 
 export type Io = { cwd: string; now: () => number; out: (text: string) => void; err: (text: string) => void; env: { gh: Runner } }
 
@@ -25,15 +26,8 @@ a recording instead of GitHub. It only reads, and reads no logs. Exit codes: 0 i
 could not be is said; 2 refused or wrong usage.`
 
 // These go into the path that is asked for, so nothing but a name or a number gets there.
-const OWNER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/
-const REPO = /^[A-Za-z0-9._-]{1,100}$/
 const NUMBER = /^[1-9][0-9]{0,15}$/
 const isNumber = (s: string): boolean => NUMBER.test(s) && Number.isSafeInteger(Number(s))
-
-const isRepo = (s: string): boolean => {
-  const [owner, repo, ...more] = s.split('/')
-  return owner !== undefined && repo !== undefined && more.length === 0 && OWNER.test(owner) && REPO.test(repo) && repo !== '.' && repo !== '..'
-}
 
 type Line = { asked: Asked; recorded: string | null; json: boolean }
 
