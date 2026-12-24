@@ -2,14 +2,17 @@
 // its own folder: its journal, its kept args and seats, and its result. Reads only; main.ts
 // starts the run.
 //
-// Three ways on, by what the run before came to:
+// Four ways on, by what the run before came to:
 // - It stopped, was capped, was ended, or its script threw: the same args, with any answers
 //   added, and its calls answered from its journal until the first one that differs (runtime.ts).
 //   This is the kit's own way of answering a stop: every arg the same, the answer appended, and
 //   earlier calls replayed (sdd-task.js and sdd-wave.js, their header comments, read 12-14-26).
 // - A wave left a task parked, or a child threw: a new wave of the tasks not done, from the
 //   checkout's HEAD, with the carried lines the wave returned. Nothing is replayed.
-// - Other args, given whole with --args: calls made the same way before are still not made again.
+// - A branch review wants a fresh one: the same args without the answers, and nothing replayed. Its
+//   calls answered again from the journal would be the same approval with a new date on it.
+// - Other args, given whole with --args: calls made the same way before are still not made again,
+//   except after a review that is over, where they would be that same approval again.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,6 +20,7 @@ import { JOURNAL_FILE, readJournal } from './journal.ts'
 import { runFolderNow } from './keep.ts'
 import { runsDir } from './paths.ts'
 import { KEPT_ARGS, KEPT_SEATS } from './preflight.ts'
+import { REVIEW, readResult } from './reader.ts'
 import type { SeatMap } from './runtime.ts'
 import type { Finish } from './seatcommit.ts'
 
@@ -38,6 +42,8 @@ export type Prior = {
   results: Map<string, unknown> // what each call that came back well returned, by key
   failed: number // calls whose last attempt failed: a run with the same args makes those again
   finish?: Finish | undefined // what a brief's calls came to in the tree, when it said (seatcommit.ts)
+  root?: string // the script's own name, by which its reader is chosen
+  unread?: boolean // a review that returned what its reader cannot read: no approval, whatever it says
 }
 
 const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
@@ -67,6 +73,29 @@ export function resultsOf(lines: Record<string, unknown>[]): { results: Map<stri
   return { results, bad }
 }
 
+type Was = { next: string | null; outcome: Record<string, unknown> | null }
+const readingOf = (end: Record<string, unknown>): Was => ({ next: typeof end.next === 'string' ? end.next : null, outcome: obj(end.outcome) })
+
+// A review's end, read again from its kept result when its journal calls it complete or says nothing. An
+// engine before 12-23-26 called an approval complete with its artifact reported unwritten, and read
+// nothing in an ordinary `fixes`: its journal cannot tell, and the result can. Reading it again only ever
+// takes an approval away: a run its journal does not call complete is not made so here, and one whose
+// result is there and cannot be read is not left so. With no result kept, the journal's word stands.
+function againOf(end: Record<string, unknown>, result: unknown, kept: boolean): Was {
+  const was = readingOf(end)
+  if (!kept || (was.outcome && was.outcome.what !== 'complete')) return was
+  const again = readResult(REVIEW, result)
+  if (!again || (again.outcome.what === 'complete' && !was.outcome)) return { next: null, outcome: null }
+  // The two files are one run's, so an approval is of the commit both name. When they do not name the
+  // same one, one of them is not this run's, and which one cannot be told.
+  const [a, b] = [was.outcome?.head, again.outcome.head]
+  if (again.outcome.what === 'complete' && !(typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase())) {
+    const said = (sha: unknown): string => (typeof sha === 'string' ? sha.slice(0, 12) : 'no commit')
+    return { next: 'fresh-review', outcome: { ...was.outcome, what: 'stopped', problem: `the run's journal says the review approved ${said(a)}, and its kept result says ${said(b)}: neither is taken as approved` } }
+  }
+  return { next: again.next, outcome: again.outcome as unknown as Record<string, unknown> }
+}
+
 // The run as it left itself, or why it cannot be gone on from.
 export function readPrior(data: string, runId: string): Prior | { refused: string } {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(runId)) return { refused: `"${runId}" is not a run id` }
@@ -88,28 +117,65 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   if (end.how === 'precondition' || !lines.some((l) => l.type === 'preflight_ok')) return { refused: `run ${runId} stopped at precondition and never began: mend what it named and start it again with run` }
   const { results, bad } = resultsOf(lines)
   const seatMap = obj(json(path.join(runDir, KEPT_SEATS)))
+  const result = json(path.join(runDir, 'result.json'))
+  // The name in the script's own meta, as the run wrote it, or its file's name when it wrote none.
+  const trail = lines.find((l) => l.type === 'workflow_start')?.trail
+  const root = typeof trail === 'string' ? trail : path.basename(start.script.replaceAll('\\', '/')).replace(/\.js$/, '')
+  const review = root === REVIEW && end.how === 'returned'
+  const { next, outcome } = review ? againOf(end, result, fs.existsSync(path.join(runDir, 'result.json'))) : readingOf(end)
   return {
     runId, runDir, script: start.script, scriptHash: typeof start.scriptHash === 'string' ? start.scriptHash : null, cwd: start.cwd,
     cap: typeof start.cap === 'number' ? start.cap : 0,
     paid: lines.filter((l) => l.type === 'agent_reserved').length,
-    how: String(end.how), next: typeof end.next === 'string' ? end.next : null, outcome: obj(end.outcome),
+    how: String(end.how), next, outcome,
     args: json(path.join(runDir, KEPT_ARGS)), seatMap: seatMap as SeatMap | null, launch: obj(start.launch),
-    result: json(path.join(runDir, 'result.json')), results, failed: bad.size,
+    result, results, failed: bad.size, root, ...(review && !outcome ? { unread: true } : {}),
     finish: obj(end.finish) ? (end.finish as unknown as Finish) : undefined,
   }
 }
 
-export type Plan = { args: unknown; replay: boolean; says: string[] }
+// Is this commit the one the args name? Not when either is not said.
+const named = (args: unknown, sha: unknown): boolean => {
+  const head = obj(args)?.head
+  return typeof head === 'string' && head.trim() !== '' && typeof sha === 'string' && sha.toLowerCase().startsWith(head.trim().toLowerCase())
+}
+
+// Where a review's branch went past the head its args name: the commit its fix pass left, or the one
+// that was checked out as it ended. Null when nothing says it did. `fixed`: a fix pass left a commit.
+export function branchMoved(p: Pick<Prior, 'args' | 'outcome' | 'result'>): { to: string | null; fixed: boolean } | null {
+  const commits = obj(p.result)?.fixCommits
+  const of = p.outcome?.head
+  // Only a whole sha names a commit.
+  const past = typeof of === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(of) && !named(p.args, of)
+  const fixed = past || (Array.isArray(commits) && commits.length > 0)
+  const out = p.outcome?.checkedOut
+  if (typeof out === 'string') return { to: out, fixed }
+  return fixed ? { to: past ? of : null, fixed } : null
+}
+
+// `fresh`: the run is a new review, so it is checked as a first launch is: on the head its args name,
+// in a clean tree.
+export type Plan = { args: unknown; replay: boolean; says: string[]; fresh?: boolean }
 
 // The args the next run is given. `name`: which of the kit's scripts the script is, 'brief' for the
 // engine's own brief workflow, or null.
 // `head`: the checkout's HEAD now. Pure.
 export function planOf(name: string | null, p: Prior, o: { answers: string[]; args?: unknown; head: string | null }): Plan | { refused: string } {
+  const a = obj(p.args)
   if (o.args !== undefined) {
     if (o.answers.length) return { refused: '--answer adds to the kept args; with --args the answers go in that file' }
+    // A review that is over, approved or not, is never answered from its journal. One that left findings
+    // is over too once the args name another head: at the same one, a decision on a finding still counts.
+    const moved = p.next === 'adjudicate' && obj(o.args)?.head !== a?.head
+    if (p.how === 'returned' && (p.next === 'fresh-review' || p.unread || moved || ((name === REVIEW || p.root === REVIEW) && p.next === 'nothing'))) {
+      const answered = obj(o.args)?.answers
+      return {
+        args: o.args, replay: false, fresh: true,
+        says: ['the args are the ones given with --args', 'a fresh review: nothing is answered from the run before', ...(Array.isArray(answered) && answered.length ? ["the args carry answers: a decision in them goes to this review's own findings, by id"] : [])],
+      }
+    }
     return { args: o.args, replay: true, says: ['the args are the ones given with --args'] }
   }
-  const a = obj(p.args)
   if (p.how === 'returned' && p.next === 'nothing') return { refused: `run ${p.runId} is complete: nothing is left to go on with` }
 
   if (p.next === 'new-wave') {
@@ -137,11 +203,27 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
     }
   }
 
+  // One whose result cannot be read is no more to be answered from its journal than one that says so.
+  if (p.how === 'returned' && (p.next === 'fresh-review' || p.unread)) {
+    if (o.answers.length) return { refused: `run ${p.runId} wants a fresh review, which no answer stands in for: go on without --answer` }
+    if (!a) return { refused: `run ${p.runId}'s args cannot be read: write them for a fresh review and pass --args` }
+    // The review reads the head its args name, whatever is checked out.
+    if (o.head && typeof a.head === 'string' && a.head.trim() && !named(a, o.head)) return { refused: `HEAD is ${o.head.slice(0, 12)} and run ${p.runId}'s args name ${a.head.trim().slice(0, 12)}: a fresh review with them would review the old head. Write the args for the new one and pass --args` }
+    // A decision is by a finding's id, and a fresh review gives its own findings the same ids.
+    const { answers: _, ...args } = a
+    return { args, replay: false, fresh: true, says: ['a fresh review, with the same args and none of the answers: nothing is answered from the run before'] }
+  }
+  // As at a stop, only a call that failed can bring the same args further, and only while no fix is
+  // committed: after one, the calls answered from the journal speak of the commit before it.
+  if (p.how === 'returned' && p.next === 'adjudicate' && (o.answers.length || p.failed === 0 || branchMoved(p) || (o.head !== null && !named(a, o.head)))) {
+    return { refused: `run ${p.runId} is a review that was not approved: it left ${String(p.outcome?.residual ?? 'its')} finding(s), and the same args cannot settle them. Rule on each: ${path.join(p.runDir, 'result.json')}. To review a new head, pass the args that name it as --args` }
+  }
+
   const at = p.outcome?.what === 'stopped' && typeof p.outcome.stopPoint === 'string' ? p.outcome.stopPoint : null
   if (!o.answers.length) {
     // Every call would be answered from the run before, and the script would stop where it did.
     // Not so when a call failed there: that one is made again, and the script may get past it.
-    if (p.how === 'returned' && p.next === 'answer' && p.failed === 0) return { refused: `run ${p.runId} stopped${at ? ` at ${at}` : ''} and waits for an answer: with the same args it would stop there again. Pass --answer "<text>", or the args with the answer in them as --args` }
+    if (p.how === 'returned' && p.next === 'answer' && p.failed === 0) return { refused: `run ${p.runId} stopped${at ? ` at ${at}` : ''} and waits for an answer: with the same args it would stop there again. Pass ${p.root === REVIEW ? '' : '--answer "<text>", or '}the args with the answer in them as --args` }
     return { args: p.args, replay: true, says: ['the same args as the run before'] }
   }
   if (!a || !at) return { refused: `run ${p.runId} did not stop at a point an answer goes to` }

@@ -6,7 +6,9 @@ import type { CodexLane, EngineRun, HookEvent, Need, NeedKind, SessionState } fr
 // 7: a run the engine ended with a reason (a window, a taken checkout) is a failure, not the developer's end.
 // 8: a brief stopped at LEFT (#110) is headed as one that left part of its brief, with what it left as the detail.
 // 9: Codex threads opened by hand have rules of their own, and a lane says whether its turn is open.
-export const REDUCER_VERSION = 9
+// 10: a branch review's outcomes (12-23-26): findings left to adjudicate, an approval without its artifact,
+//     a stray artifact; and a next this inbox does not know asks for the developer.
+export const REDUCER_VERSION = 10
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -292,7 +294,8 @@ const NEXT: Record<string, string> = {
   answer: 'Answer it: run again with the same args and every answer so far, this one added.',
   rule: 'Rule on what is parked.',
   'new-wave': 'Start a new wave from the returned head and the carried lines.',
-  'fresh-review': 'Run a fresh review.',
+  'fresh-review': 'Run a fresh review. It is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up.',
+  adjudicate: 'Rule on each finding the review left. It is not approved.',
 }
 
 function engine(prev: SessionState, e: HookEvent, at: number): SessionState {
@@ -390,14 +393,21 @@ function ended(run: EngineRun, e: HookEvent, at: number, reasons: string): { nee
   const what = text(outcome.what)
   const next = text(e.next)
   run.what = what === 'complete' || what === 'parked' || what === 'stopped' ? what : null
-  run.next = next === 'nothing' || next === 'answer' || next === 'rule' || next === 'new-wave' || next === 'fresh-review' ? next : null
+  run.next = next === 'nothing' || next === 'answer' || next === 'rule' || next === 'new-wave' || next === 'fresh-review' || next === 'adjudicate' ? next : null
   run.stopPoint = text(outcome.stopPoint) || null
   run.stoppedTask = label(outcome.task)
   if (run.what === null) return { need: null, said: 'The script returned' }
-  if (run.next === null || run.next === 'nothing') return { need: null, said: run.what === 'complete' ? 'Complete' : `Ended ${run.what}` }
+  const n = (k: string): number => (typeof outcome[k] === 'number' ? (outcome[k] as number) : 0)
+  // A newer engine may ask for something this inbox has no words for. That is said, never dropped.
+  if (run.next === null && next) {
+    const unknown = `Ended with a next step this inbox does not know: ${firstLine(next, 80)}`
+    return { need: { kind: 'question', since: at, headline: unknown, detail: [text(outcome.problem), "The engine may be newer than the inbox. Read the run's result."].filter(Boolean).join('\n\n'), agent: null, tool: 'engine' }, said: unknown }
+  }
+  // The findings an approved review left are minor (engine/src/reader.ts): told, and nothing is asked.
+  const done = n('residual') ? `Complete, with ${count(n('residual'), 'minor finding', 'minor findings')} left` : 'Complete'
+  if (run.next === null || run.next === 'nothing') return { need: null, said: run.what === 'complete' ? done : `Ended ${run.what}` }
 
   const where = run.stoppedTask !== null ? `Task ${run.stoppedTask} ` : ''
-  const n = (k: string): number => (typeof outcome[k] === 'number' ? (outcome[k] as number) : 0)
   const parts = [n('questions') ? count(n('questions'), 'question', 'questions') : '', n('escalated') ? count(n('escalated'), 'escalation', 'escalations') : '', n('parked') ? `${n('parked')} parked` : ''].filter(Boolean)
   const tail = parts.length ? `: ${parts.join(', ')}` : ''
   // A brief whose seat said it left part of the brief (engine/src/reader.ts BRIEF_LEFT): not a question it asks.
@@ -405,9 +415,14 @@ function ended(run: EngineRun, e: HookEvent, at: number, reasons: string): { nee
     const left = 'Returned with part of the brief not done'
     return { need: { kind: 'question', since: at, headline: left, detail: [text(outcome.problem) && `Left: ${text(outcome.problem)}`, 'Go on with it (continue, with an answer), or take what is done: its work is committed.'].filter(Boolean).join('\n\n'), agent: null, tool: 'engine' }, said: left }
   }
-  const headline = run.what === 'parked' ? `${where}parked${tail}` : `${where}stopped${run.stopPoint ? ` at ${run.stopPoint}` : ''}${tail}`
+  // A review that was not approved, by its next: findings left after its one fix pass, or an approval that
+  // does not stand. One that stopped at a point is headed by it, as any stop.
+  const blocking = typeof outcome.residualBlocking === 'number' ? `, ${outcome.residualBlocking} blocking` : ''
+  const review = run.next === 'adjudicate' ? `Not approved: ${count(n('residual'), 'finding', 'findings')} left${blocking}` : run.next === 'fresh-review' && !run.stopPoint ? 'Not approved: a fresh review is needed' : ''
+  const stray = text(outcome.strayArtifact) && `The review reports a stray artifact, which stands for no approval. Delete it: ${text(outcome.strayArtifact)}`
+  const headline = review ? review : run.what === 'parked' ? `${where}parked${tail}` : `${where}stopped${run.stopPoint ? ` at ${run.stopPoint}` : ''}${tail}`
   const sentence = headline.charAt(0).toUpperCase() + headline.slice(1)
-  return { need: { kind: 'question', since: at, headline: sentence, detail: [text(outcome.problem), NEXT[run.next] ?? ''].filter(Boolean).join('\n\n'), agent: null, tool: 'engine' }, said: sentence }
+  return { need: { kind: 'question', since: at, headline: sentence, detail: [text(outcome.problem), stray, NEXT[run.next] ?? ''].filter(Boolean).join('\n\n'), agent: null, tool: 'engine' }, said: sentence }
 }
 
 // ---------- a Codex lane ----------

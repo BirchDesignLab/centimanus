@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "pullRequests": [
+    { "number": 41, "state": "OPEN", "headRefName": "lantern-signal", "baseRefName": "main", "mergedAt": null, "url": "https://example.com/lantern/pull/41", "headRefOid": "1111111111111111111111111111111111111111" }
+  ],
+  "rulings": [],
+  "done": [],
+  "runs": [],
+  "holds": [{ "step": "lens", "who": "lane two" }]
+}

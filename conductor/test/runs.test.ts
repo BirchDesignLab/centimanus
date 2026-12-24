@@ -343,3 +343,77 @@ test('a stopped brief asks what its outcome says: the question it stopped on, or
   assert.deepEqual(ok(rb.asks), ['the small towns'])
   assert.equal(ok(rb.stopPoint), 'LEFT')
 })
+
+// ---------- a branch review ----------
+//
+// The outcomes are what engine/src/reader.ts (review, reviewEnd) writes, from what the kit's
+// branch-review.js returns; args.json is the run's kept args (engine/src/preflight.ts KEPT_ARGS) and
+// fixCommits the result's own. Made up: no such run folder was captured.
+const [R1, R2] = ['1'.repeat(40), '2'.repeat(40)] as [string, string]
+const none = { questions: 0, escalated: 0, parked: 0 }
+const UNWRITTEN = 'the review reports that its artifact was not written: docs/reviews/lantern-signal.md'
+type Ended = { outcome?: Line; next?: string; args?: unknown; result?: unknown; script?: string; trail?: string }
+function reviewed(o: Ended): Run {
+  const w = world()
+  const id = w.id(1)
+  const f = w.register(id)
+  w.journal(f, [start(id, { script: o.script ?? 'branch-review.js' }), ...(o.trail ? [{ type: 'workflow_start', trail: o.trail }] : []), end('returned', { ...(o.outcome ? { outcome: o.outcome } : {}), ...(o.next ? { next: o.next } : {}) })])
+  if (o.args !== undefined) fs.writeFileSync(path.join(f, 'args.json'), JSON.stringify(o.args))
+  if (o.result !== undefined) w.result(f, o.result)
+  return first(runsFor(w.repo, { data: w.data, isAlive: NEVER }))
+}
+
+test('why a review is not approved is a reason and not a question it asks', () => {
+  const fresh = reviewed({ outcome: { what: 'stopped', problem: UNWRITTEN, ...none, head: R1, residual: 0, residualBlocking: 0 }, next: 'fresh-review', args: { head: R1 }, result: { fixCommits: [] } })
+  assert.deepEqual(fresh.asks, { known: true, value: [] })
+  assert.deepEqual(fresh.review, { why: UNWRITTEN, args: 'same', head: null })
+  const left = reviewed({ outcome: { what: 'stopped', ...none, head: R2, residual: 3, residualBlocking: 2, strayArtifact: 'docs/r.md' }, next: 'adjudicate', args: { head: R1 }, result: { questions: [] } })
+  assert.deepEqual(left.asks, { known: true, value: [] })
+  assert.equal(left.review?.why, '3 finding(s) left, 2 of them critical or important; it reports a stray artifact: docs/r.md')
+  assert.equal(reviewed({ outcome: { what: 'stopped', stopPoint: 'minorsOnly', ...none, head: R1, residual: 1 }, next: 'fresh-review' }).review?.why, 'only minor findings, and no fix pass ran')
+  // A stop that is answered asks as before, and has no such reason.
+  const ruler = reviewed({ outcome: { what: 'stopped', stopPoint: 'fixer', ...none, questions: 1 }, next: 'answer', result: { questions: ['which?'] } })
+  assert.deepEqual([ruler.asks, ruler.review], [{ known: true, value: ['which?'] }, undefined])
+})
+
+test('which args a review goes on with: the same at the head they name, new ones past it, either when it cannot be told', () => {
+  const way = (outcome: Line, o: Ended = {}): unknown[] => {
+    const r = reviewed({ outcome: { what: 'stopped', problem: 'p', ...none, ...outcome }, next: 'fresh-review', args: { head: R1 }, result: {}, ...o }).review
+    return [r?.args, r?.head]
+  }
+  assert.deepEqual(way({ head: R1 }), ['same', null])
+  assert.deepEqual(way({ head: R1 }, { args: { head: R1.slice(0, 9) } }), ['same', null])
+  assert.deepEqual(way({ head: R2 }), ['new', R2], 'its fix pass left a commit')
+  assert.deepEqual(way({ head: R1, checkedOut: R2 }), ['new', R2], 'another commit was checked out as it ended')
+  assert.deepEqual(way({}, { result: { fixCommits: [{ sha: R2 }] } }), ['new', R2])
+  assert.deepEqual(way({ head: R1 }, { args: undefined }), ['new', R1], 'with no args kept the engine takes only new ones')
+  assert.deepEqual(way({}), ['same', null], 'a result that shows no commit')
+  assert.deepEqual(way({}, { result: undefined }), ['either', null])
+  assert.deepEqual(way({}, { args: undefined }), ['new', null], 'no args kept, and nothing else to tell by')
+  assert.deepEqual(way({ head: 'ab'.repeat(20) }, { args: { head: 'AB'.repeat(20) } }), ['same', null], 'a head is the same in capitals')
+})
+
+test('a branch review is marked as one however it ended, or while it has not; no other run is', () => {
+  for (const o of [{ outcome: { what: 'complete', ...none, residual: 0 }, next: 'nothing' }, { outcome: { what: 'complete', ...none }, next: 'nothing' }, { outcome: { what: 'stopped', stopPoint: 'fixer', ...none, questions: 1 }, next: 'answer', result: { questions: ['which?'] } }, {}]) {
+    assert.equal(reviewed(o).isReview, true, JSON.stringify(o))
+    assert.ok(!('isReview' in reviewed({ ...o, script: 'sdd-wave.js' })))
+  }
+  assert.equal(reviewed({ script: 'mine.js', trail: 'branch-review' }).isReview, true, 'by the name the run wrote')
+  for (const last of [[end('capped')], []]) {
+    const w = world()
+    const id = w.id(1)
+    w.journal(w.register(id), [start(id, { script: 'branch-review.js' }), ...last])
+    assert.equal(first(runsFor(w.repo, { data: w.data, isAlive: () => false })).isReview, true)
+  }
+})
+
+// An engine before 12-23-26 called an approval complete with its artifact reported unwritten. One since
+// writes `residual` on every review it calls complete.
+test('a review an older engine called complete is not known to be; one with its residual counted is', () => {
+  const old = { what: 'complete', ...none, head: R1 }
+  assert.match(why(reviewed({ outcome: old, next: 'nothing' }).what), /engine that could not tell an approval whose artifact was not written/)
+  // By the script's own name, as the run wrote it.
+  assert.match(why(reviewed({ outcome: old, next: 'nothing', script: 'mine.js', trail: 'branch-review' }).what), /could not tell/)
+  assert.equal(ok(reviewed({ outcome: { ...old, residual: 0, residualBlocking: 0 }, next: 'nothing' }).what), 'complete')
+  assert.equal(ok(reviewed({ outcome: old, next: 'nothing', script: 'sdd-wave.js' }).what), 'complete', 'a wave has no residual and needs none')
+})

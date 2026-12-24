@@ -12,6 +12,7 @@ import { DISPATCH_FILE, declaredDispatch } from '../src/kit.ts'
 import { afterWave, buildWave, ensureKit, installedKit, parseWave, whatNow } from '../src/wave.ts'
 import { FIXTURES, KIT_INSTALLED, repo, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
+import { ART, R1, UNWRITTEN, approved, left, unwritten } from './review-shape.ts'
 
 const KIT = path.join(FIXTURES, 'kit')
 const PLAN = '# The plan\n\n### Task 1: Add the widget\n\nDo it.\n\n### Task 2: Wire the widget\n\nThen this.\n'
@@ -121,6 +122,47 @@ test('a parked task, a cap, an ending that was not a return, and a complete run 
   assert.deepEqual(whatNow({ ...prior, how: 'threw', next: null }), ['it ended threw. To go on from where it was: npm run engine -- continue en_p'])
   assert.deepEqual(whatNow({ ...prior, next: 'nothing', outcome: { what: 'complete', head: 'abcdef1234567890' } }), ['complete, at HEAD abcdef123456'])
   assert.deepEqual(whatNow({ ...prior, next: null }), [], 'a script with no reader: nothing is claimed of it')
+})
+
+test('what a review came to is said: the reason, the counts, the stray file, and the way on', () => {
+  const RESULT = path.join('runs', 'en_p', 'result.json')
+  const go = 'npm run engine -- continue en_p'
+  const R2 = '2'.repeat(40)
+  const AGAIN = 'it is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up'
+  assert.deepEqual(whatNow(unwritten), ['not approved: a fresh review is needed', `  why: ${UNWRITTEN}`, `to run it again fresh, with nothing answered from this run: ${go}`, AGAIN])
+  assert.deepEqual(whatNow(left), [
+    'not approved: 3 finding(s) left after the review, 2 of them critical or important',
+    `  it reports a stray artifact, which stands for no approval and is to be deleted: ${ART}`,
+    `rule on each: ${RESULT}`,
+    `once the branch has a new head, review that one, named in the args: ${go} --args <file>`,
+  ])
+  // How many block is said only when it is known.
+  assert.equal(whatNow({ ...left, outcome: { what: 'stopped', head: R1, residual: 1 } })[0], 'not approved: 1 finding(s) left after the review')
+  // A fix pass is named only when it left a commit, and then no bare continue is offered for a failed call.
+  const failed = whatNow({ ...left, failed: 1 })
+  assert.ok(failed.some((l) => /^1 call\(s\) failed in it/.test(l)), failed.join('\n'))
+  for (const p of [{ ...left, failed: 1, result: { fixCommits: [{ sha: R2 }] } }, { ...left, failed: 1, outcome: { ...left.outcome, head: R2 } }]) {
+    const said = whatNow(p)
+    assert.match(said[0] ?? '', /left after the one fix pass/)
+    assert.ok(!said.some((l) => l.endsWith(go)), said.join('\n'))
+  }
+  // The command printed is one that works: with the branch past the args' head, the bare one is refused.
+  for (const p of [{ ...unwritten, outcome: { ...unwritten.outcome, head: R2 } }, { ...unwritten, outcome: { ...unwritten.outcome, checkedOut: R2 } }]) {
+    const said = whatNow(p)
+    assert.ok(said.includes(`to run it fresh on 222222222222, write the args with that head: ${go} --args <file>`), said.join('\n'))
+    assert.ok(!said.some((l) => l.endsWith(go)), said.join('\n'))
+  }
+  // A sha that is not whole is one of the things wrong with the result. It does not say the branch moved.
+  assert.ok(whatNow({ ...unwritten, outcome: { ...unwritten.outcome, head: 'abc1234' } }).includes(`to run it again fresh, with nothing answered from this run: ${go}`))
+  const minors = whatNow({ ...unwritten, outcome: { what: 'stopped', stopPoint: 'minorsOnly', residual: 2, residualBlocking: 0 } })
+  assert.deepEqual(minors.slice(0, 2), ['not approved: a fresh review is needed', `  2 minor finding(s) to file, and no fix pass ran: ${RESULT}`])
+  assert.deepEqual(whatNow({ ...approved, outcome: { what: 'complete', head: R1, residual: 0 } }), ['complete: the review approves 111111111111, and no commit after it'])
+  assert.deepEqual(whatNow({ ...approved, outcome: { what: 'complete', head: R1, residual: 2 } }), ['complete: the review approves 111111111111, and no commit after it', `  2 minor finding(s) left, which stop nothing: ${RESULT}`])
+  // A stop says a stray file too.
+  assert.ok(whatNow({ ...approved, next: 'answer', outcome: { what: 'stopped', stopPoint: 'ruler', strayArtifact: ART } }).some((l) => l.includes(`stray artifact, which stands for no approval and is to be deleted: ${ART}`)))
+  // A review's answer goes in the args: --answer is refused for it.
+  assert.equal(whatNow({ ...approved, next: 'answer', outcome: { what: 'stopped', stopPoint: 'reviewer' } }).at(-1), `to go on, with your answer written into the args: ${go} --args <file>`)
+  assert.deepEqual(whatNow({ ...approved, next: null, unread: true }), [`the review returned a result that cannot be read, so it is not an approval: ${RESULT}`, `to run it again fresh, with nothing answered from this run: ${go}`, AGAIN])
 })
 
 // ---------- a wave that came out complete ----------

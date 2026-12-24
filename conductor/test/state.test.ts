@@ -217,7 +217,8 @@ test('not known: the runs are not known, or a run\'s end, owner or outcome is no
   for (const runs of bad) {
     const s = at(stateOf(small, facts({ runs: { A: runs } })), 'A')
     assert.equal(s.kind, 'not known', JSON.stringify(runs))
-    assert.equal(s.kind === 'not known' && s.holdsSlot, true)
+    // It may be running, so it holds a slot. e4 surely ended.
+    assert.equal(s.kind === 'not known' && s.holdsSlot, !(runs.known && runs.value[0]?.runId === 'e4'), JSON.stringify(runs))
   }
 })
 
@@ -519,4 +520,146 @@ test('a stopped state carries the run\'s next and stop point, and the queue item
   assert.deepEqual(s.kind === 'stopped' && [s.returned, s.how, s.next, s.stopPoint], [true, 'stopped', 'answer', 'reviewer'])
   const item = queue(states, small).find((i) => i.kind === 'answer')
   assert.deepEqual(item?.kind === 'answer' && [item.returned, item.how, item.next, item.stopPoint], [true, 'stopped', 'answer', 'reviewer'])
+})
+
+// ---------- a review that is not approved ----------
+
+test('a review that wants a fresh one, or left findings, is stopped with its reason as why, and waits on the developer', () => {
+  const why = 'the review reports that its artifact was not written: docs/reviews/lantern-signal.md'
+  for (const next of ['fresh-review', 'adjudicate']) {
+    const review = { why, args: 'same' as const, head: null }
+    const states = stateOf(small, facts({ runs: { A: [run('en_1', { what: known('stopped'), next: known(next), review })] } }))
+    const s = at(states, 'A')
+    assert.equal(s.kind, 'stopped')
+    assert.equal(s.reason, `run en_1 ended without finishing (stopped): not approved, ${why}`)
+    const item = queue(states, small).find((i) => i.kind === 'answer')
+    assert.ok(item?.kind === 'answer')
+    assert.deepEqual([item.step, item.asks, item.review], ['A', [], review])
+    assert.equal(item.text, `A: ${s.reason}`)
+    assert.equal(at(states, 'B').kind, 'waits', 'what needs it is not freed')
+  }
+})
+
+test('a review is not approved by its next, whatever else its run says', () => {
+  for (const over of [{ what: known('complete') }, { what: known(null) }, { what: notKnown('torn') }, { asks: notKnown('its result is gone') }]) {
+    const s = at(stateOf(small, facts({ runs: { A: [run('en_1', { next: known('fresh-review'), ...over })] } })), 'A')
+    assert.deepEqual([s.kind, s.kind === 'stopped' && s.asks], ['stopped', []], JSON.stringify(over))
+  }
+  // Words given as a question are kept, as the reason.
+  const s = at(stateOf(small, facts({ runs: { A: [run('en_1', { what: known('stopped'), next: known('fresh-review'), asks: known(['the artifact was not written']) })] } })), 'A')
+  assert.match(s.reason, /: not approved, the artifact was not written$/)
+})
+
+test('a review an older engine called complete does not hide its open pull request: it is in review, and in the queue to merge', () => {
+  // As runs.ts reads it: the run returned, and only what it came to is not known.
+  const old = run('en_1', { what: notKnown('it is a review called complete by an engine that could not tell'), next: known('nothing'), isReview: true })
+  const open = stateOf(small, facts({ prs: [pr(7, 'a')], runs: { A: [old] } }))
+  assert.equal(at(open, 'A').kind, 'in review')
+  assert.deepEqual(queue(open, small).filter((i) => i.kind === 'merge').map(who), ['A'])
+  const none = at(stateOf(small, facts({ runs: { A: [old] } })), 'A')
+  assert.equal(none.kind, 'not known')
+  assert.match(none.reason, /could not tell/)
+  // Every other run not known still comes before an open pull request: it may be running, or came to nothing said.
+  const others: Known<Run[]>[] = [
+    notKnown('locked'), known([run('en_1', { ended: notKnown('torn') })]), known([run('en_1', { ended: known(false), ownerAlive: notKnown('no pid') })]),
+    known([run('en_1', { how: notKnown('torn') })]), known([run('en_1', { next: notKnown('torn') })]), known([run('en_1', { what: known(null) })]), known([run('en_1', { what: known('new') })]),
+  ]
+  for (const runs of others) assert.equal(at(stateOf(small, facts({ prs: [pr(7, 'a')], runs: { A: runs } })), 'A').kind, 'not known')
+})
+
+test('an open pull request says when its newest review is not approved, or not known to be', () => {
+  const says = (over: Partial<Run>): string[] => {
+    const states = stateOf(small, facts({ prs: [pr(7, 'a')], runs: { A: [run('en_1', over)] } }))
+    const s = at(states, 'A')
+    assert.equal(s.kind, 'in review')
+    const plain = [`pull request #7 is open: ${pr(7, 'a').url}`, `merge pull request #7 for A: ${pr(7, 'a').url}`]
+    const text = queue(states, small).find((i) => i.kind === 'merge')?.text ?? ''
+    return [s.reason, text].map((t, i) => (t.startsWith(plain[i] as string) ? t.slice((plain[i] as string).length) : assert.fail(t)))
+  }
+  const review = { why: 'its artifact was not written', args: 'same' as const, head: null }
+  const not = '; its newest review is not approved: its artifact was not written'
+  for (const next of ['fresh-review', 'adjudicate']) assert.deepEqual(says({ what: known('stopped'), next: known(next), review }), [not, not])
+  const unsure = '; whether its newest review approved it is not known'
+  assert.deepEqual(says({ what: notKnown('old'), isReview: true }), [unsure, unsure])
+  // A review that approved, and a run that is no review and stopped at a question.
+  for (const over of [{ next: known('nothing'), isReview: true as const }, { what: known('stopped'), next: known('answer'), asks: known(['q']) }]) assert.deepEqual(says(over), ['', ''])
+  // Any other run that returned, of which it is not known what it came to.
+  const what = '; what its newest run came to is not known'
+  assert.deepEqual(says({ what: notKnown('torn') }), [what, what])
+})
+
+// What is said beside the merge that is asked for, or with none open beside the pull request that is.
+const asked = (runs: Run[], open: boolean): string => {
+  const states = stateOf(small, facts({ prs: open ? [pr(7, 'a')] : [], runs: { A: runs } }))
+  const s = at(states, 'A')
+  const item = queue(states, small).find((i) => i.kind === (open ? 'merge' : 'pull-request')) ?? assert.fail(s.reason)
+  const plain = open ? `merge pull request #7 for A: ${pr(7, 'a').url}` : 'A: run en_9 finished and branch a has no open or merged pull request into main: one is to be opened'
+  assert.ok(item.text.startsWith(plain), item.text)
+  const said = item.text.slice(plain.length)
+  assert.ok(s.reason.endsWith(said), 'the state says it too')
+  return said
+}
+const review = (over: Partial<Run>): Run => run('en_1', { isReview: true, ...over })
+const later = run('en_9')
+
+test('a review that is not approved is said beside the merge whatever runs came after it, and beside the pull request to be opened', () => {
+  const left = review({ what: known('stopped'), next: known('adjudicate'), review: { why: '2 finding(s) left', args: 'new', head: null } })
+  const unwritten = review({ what: known('stopped'), next: known('fresh-review'), review: { why: 'its artifact was not written', args: 'same', head: null } })
+  for (const open of [true, false]) {
+    assert.equal(asked([later, left], open), '; a run came after a review that is not approved: 2 finding(s) left')
+    assert.equal(asked([later, run('en_5'), unwritten], open), '; a run came after a review that is not approved: its artifact was not written')
+    assert.equal(asked([later, review({ what: notKnown('old') })], open), '; a run came after a review, and whether that approved it is not known')
+    assert.equal(asked([later, review({})], open), '; a run came after the review that approved it')
+    // The newest review counts, and a run that never began does not.
+    assert.equal(asked([run('en_9', { isReview: true }), left], open), '')
+    assert.equal(asked([run('en_z', { how: known('precondition'), what: known(null) }), run('en_9', { isReview: true })], open), '')
+    assert.equal(asked([later, review({ how: known('precondition'), what: known(null) }), run('en_5')], open), '')
+  }
+})
+
+test('a review that did not finish is said beside the merge: stopped at a question, capped, ended by hand or died', () => {
+  const ends: [Partial<Run>, string][] = [
+    ...['fixer', 'reviewer', 'precondition', 'ruler', 're-review'].map((p): [Partial<Run>, string] => [{ what: known('stopped'), next: known('answer'), stopPoint: known(p), asks: known(['which?', 'why?']) }, `(stopped at ${p}), and asks: which? | why?`]),
+    [{ what: known('parked'), next: known('answer') }, '(parked)'],
+    [{ how: known('capped'), what: known(null) }, '(capped)'],
+    [{ how: known('interrupted'), what: known(null) }, '(interrupted)'],
+    [{ ended: known(false), how: known(null), what: known(null) }, '(died)'],
+  ]
+  for (const [over, words] of ends) {
+    assert.equal(asked([review(over)], true), `; its newest review did not finish ${words}`)
+    for (const open of [true, false]) assert.equal(asked([later, review(over)], open), `; a run came after a review that did not finish ${words}`)
+  }
+  // Not sure of its end, its owner or its outcome: that is not known, and never an approval.
+  for (const over of [{ ended: notKnown('x') }, { ended: known(false), ownerAlive: notKnown('x') }, { how: notKnown('x') }, { next: notKnown('x') }, { what: known(null) }, { what: known('new') }]) {
+    assert.equal(asked([later, review(over)], true), '; a run came after a review, and whether that approved it is not known', JSON.stringify(over))
+  }
+})
+
+test('a newest run not known to have finished its work is said beside the merge, and the review before it too', () => {
+  const torn = run('en_9', { what: notKnown('torn') })
+  assert.equal(asked([torn], true), '; what its newest run came to is not known')
+  assert.equal(asked([torn, review({ next: known('adjudicate') })], true), '; what its newest run came to is not known; a run came after a review that is not approved: it left findings to rule on')
+})
+
+test('a run that surely ended and is not known in what it came to holds no slot, and with no open pull request is in the queue to be looked at', () => {
+  const one = program({ version: 1, name: 'one', repo: 'C:/git/r', base: 'main', atOnce: 1, steps: [{ id: 'A', kind: 'session', branch: 'a', needs: [] }, { id: 'free', kind: 'session', branch: 'free', needs: [] }, { id: 'after', kind: 'session', branch: 'after', needs: ['merged:A'] }] })
+  for (const prs of [[], [pr(7, 'a', { state: 'CLOSED' })]]) {
+    const states = stateOf(one, facts({ prs, runs: { A: [review({ what: notKnown('it cannot be told'), next: known('nothing') })] } }))
+    assert.deepEqual(kinds(states), { A: 'not known', free: 'ready', after: 'waits' }, 'it is not approved, and frees nothing')
+    assert.deepEqual(mayStart(states, one).map((s) => s.id), ['free'])
+    assert.deepEqual(queue(states, one), [{ kind: 'look', step: 'A', runId: 'en_1', text: 'A: not known: run en_1: what it came to is not known: it cannot be told' }])
+  }
+  // One that may be running takes a place as before, and there is nothing to look at.
+  const unsure = stateOf(one, facts({ runs: { A: [review({ ended: notKnown('torn') })] } }))
+  assert.deepEqual([mayStart(unsure, one), queue(unsure, one)], [[], []])
+})
+
+test('a stopped review is told from another stopped run, for the command it goes on with', () => {
+  const stopped = { what: known('stopped'), next: known('answer'), stopPoint: known('reviewer'), asks: known(['q']) }
+  const mark = (r: Run): unknown => {
+    const i = queue(stateOf(small, facts({ runs: { A: [r] } })), small).find((x) => x.kind === 'answer')
+    return i?.kind === 'answer' ? i.isReview : assert.fail('nothing to answer')
+  }
+  assert.equal(mark(review(stopped)), true)
+  assert.equal(mark(run('en_1', stopped)), undefined)
 })
