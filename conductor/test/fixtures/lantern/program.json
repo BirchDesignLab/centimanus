@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "lantern",
+  "repo": ".",
+  "base": "main",
+  "plan": "lantern-plan.md",
+  "atOnce": 2,
+  "steps": [
+    { "id": "signal", "kind": "wave", "tasks": "1,2", "branch": "lantern-signal", "cap": 20 },
+    { "id": "review-signal", "kind": "session", "branch": "lantern-review", "needs": ["merged:signal", "ruled:evidence-format"] },
+    { "id": "lens", "kind": "session", "branch": "lantern-lens" },
+    { "id": "docs", "kind": "wave", "tasks": "3", "branch": "lantern-docs", "cap": 10 },
+    { "id": "ship", "kind": "you", "what": "Ship it", "needs": ["merged:review-signal", "merged:docs"] }
+  ]
+}
