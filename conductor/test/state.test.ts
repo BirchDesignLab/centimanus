@@ -520,3 +520,31 @@ test('a stopped state carries the run\'s next and stop point, and the queue item
   const item = queue(states, small).find((i) => i.kind === 'answer')
   assert.deepEqual(item?.kind === 'answer' && [item.returned, item.how, item.next, item.stopPoint], [true, 'stopped', 'answer', 'reviewer'])
 })
+
+// ---------- a review that is not approved ----------
+
+test('a review that wants a fresh one, or left findings, is stopped with its reason as why, and waits on the developer', () => {
+  const why = 'the review reports that its artifact was not written: docs/reviews/lantern-signal.md'
+  for (const next of ['fresh-review', 'adjudicate']) {
+    const review = { why, args: 'same' as const, head: null }
+    const states = stateOf(small, facts({ runs: { A: [run('en_1', { what: known('stopped'), next: known(next), review })] } }))
+    const s = at(states, 'A')
+    assert.equal(s.kind, 'stopped')
+    assert.equal(s.reason, `run en_1 ended without finishing (stopped): not approved, ${why}`)
+    const item = queue(states, small).find((i) => i.kind === 'answer')
+    assert.ok(item?.kind === 'answer')
+    assert.deepEqual([item.step, item.asks, item.review], ['A', [], review])
+    assert.equal(item.text, `A: ${s.reason}`)
+    assert.equal(at(states, 'B').kind, 'waits', 'what needs it is not freed')
+  }
+})
+
+test('a review is not approved by its next, whatever else its run says', () => {
+  for (const over of [{ what: known('complete') }, { what: known(null) }, { what: notKnown('torn') }, { asks: notKnown('its result is gone') }]) {
+    const s = at(stateOf(small, facts({ runs: { A: [run('en_1', { next: known('fresh-review'), ...over })] } })), 'A')
+    assert.deepEqual([s.kind, s.kind === 'stopped' && s.asks], ['stopped', []], JSON.stringify(over))
+  }
+  // Words given as a question are kept, as the reason.
+  const s = at(stateOf(small, facts({ runs: { A: [run('en_1', { what: known('stopped'), next: known('fresh-review'), asks: known(['the artifact was not written']) })] } })), 'A')
+  assert.match(s.reason, /: not approved, the artifact was not written$/)
+})

@@ -29,7 +29,9 @@
 //      it, or to its needs. (A registered run whose folder and lock are both gone is left out by
 //      runs.ts.)
 //   7. the newest run ended without finishing            -> stopped. That is any `how` but "returned",
-//      and "returned" whose outcome is stopped or parked; asks are the run's questions. A run not ended
+//      and "returned" whose outcome is stopped or parked; asks are the run's questions. A review whose next
+//      is fresh-review or adjudicate is not approved and is stopped whatever its outcome says; it asks
+//      nothing, and `review` says why. A run not ended
 //      whose owner is dead died: stopped too, with died true and no questions.
 //      A run that returned complete with no merged or open PR is not stopped: it is waits on the
 //      developer (on: 'pull-request'), so it is never started again over finished work.
@@ -61,7 +63,8 @@ import { known, notKnown } from './known.ts'
 import type { Known } from './known.ts'
 import { order } from './program.ts'
 import type { Need, Program, Step } from './program.ts'
-import type { Run } from './runs.ts'
+import { notApproved } from './runs.ts'
+import type { Review, Run } from './runs.ts'
 
 export type Facts = {
   prs: Known<PullRequests>
@@ -92,7 +95,7 @@ export type StepState =
   // how is the way it ended, or what it came to when it returned stopped or parked; returned is
   // whether run_end's how was `returned`; next and stopPoint are the run's own (runs.ts): what a
   // `continue` accepts depends on them.
-  | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null })
+  | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; review?: Review })
   | (Base & { kind: 'in review'; pr: PrRef })
   | (Base & { kind: 'not known'; because: string[]; holdsSlot: boolean })
 
@@ -105,8 +108,8 @@ export type QueueItem =
   | { kind: 'you'; step: string; text: string }
   // A ruling that steps are ready but for. One item per ruling, steps in the program's order.
   | { kind: 'ruling'; ruling: string; steps: string[]; text: string }
-  // A stopped run: what it asks, and the run id for `continue <run id> --answer`.
-  | { kind: 'answer'; step: string; runId: string; asks: string[]; died: boolean; returned: boolean; how: string; next: string | null; stopPoint: string | null; text: string }
+  // A stopped run: what it asks, or for a review why it is not approved, and the run id to continue.
+  | { kind: 'answer'; step: string; runId: string; asks: string[]; died: boolean; returned: boolean; how: string; next: string | null; stopPoint: string | null; review?: Review; text: string }
   // A finished run with no pull request: open one.
   | { kind: 'pull-request'; step: string; runId: string; text: string }
 
@@ -165,7 +168,7 @@ function holdOf(n: Need, program: Program, facts: Facts, byId: Map<string, Step>
 type Verdict =
   | { is: 'none' }
   | { is: 'running'; runId: string }
-  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null }
+  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; review?: Review }
   | { is: 'finished'; runId: string }
   | { is: 'unknown'; why: string }
 
@@ -190,6 +193,12 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
   const next = run.next.value
   const stopPoint = run.stopPoint.value
   if (how !== 'returned') return { is: 'stopped', runId: id, how, asks: run.asks.known ? run.asks.value : [], died: false, returned: false, next, stopPoint }
+  if (notApproved(next)) {
+    // Words a facts file gave as a question are its reason.
+    const said = run.asks.known ? run.asks.value.join(' ') : ''
+    const review: Review = run.review ?? { why: said || (next === 'adjudicate' ? 'it left findings to rule on' : 'a fresh review is needed'), args: 'either', head: null }
+    return { is: 'stopped', runId: id, how: 'stopped', asks: [], died: false, returned: true, next, stopPoint, review }
+  }
   if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}` }
   const what = run.what.value
   if (what === 'complete') return { is: 'finished', runId: id }
@@ -223,8 +232,8 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
   const open = openPr(step, program, facts)
   if (open !== undefined) return { kind: 'in review', step: step.id, pr: ref(open), reason: `pull request #${open.number} is open: ${open.url}` }
   if (verdict.is === 'stopped') {
-    const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
-    return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, reason }
+    const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.review ? `: not approved, ${verdict.review.why}` : ''}${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
+    return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, ...(verdict.review ? { review: verdict.review } : {}), reason }
   }
   if (verdict.is === 'finished') {
     const text = `run ${verdict.runId} finished and branch ${step.branch ?? ''} has no open or merged pull request into ${program.base}: one is to be opened`
@@ -280,7 +289,7 @@ export function queue(states: StepState[], program: Program): QueueItem[] {
     else if (s.kind === 'ready' && s.owner === 'developer') items.push({ kind: 'you', step: s.step, text: `${label} is yours to do; then say it is done` })
     else if (s.kind === 'stopped') {
       const asks = s.asks.length > 0 ? `; it asks: ${s.asks.join(' | ')}` : ''
-      items.push({ kind: 'answer', step: s.step, runId: s.runId, asks: s.asks, died: s.died, returned: s.returned, how: s.how, next: s.next, stopPoint: s.stopPoint, text: `${s.step}: ${s.reason}${asks}` })
+      items.push({ kind: 'answer', step: s.step, runId: s.runId, asks: s.asks, died: s.died, returned: s.returned, how: s.how, next: s.next, stopPoint: s.stopPoint, ...(s.review ? { review: s.review } : {}), text: `${s.step}: ${s.reason}${asks}` })
     } else if (s.kind === 'waits') {
       const pr = s.blockers.find((b) => b.on === 'pull-request')
       if (pr !== undefined && s.blockers.length === 1) items.push({ kind: 'pull-request', step: s.step, runId: pr.runId ?? '', text: `${s.step}: ${pr.text}` })

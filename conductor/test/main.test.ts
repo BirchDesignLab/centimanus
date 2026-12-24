@@ -401,6 +401,24 @@ test('continueLines: stopped at a fixer round, or at no point, takes its answer 
   }
 })
 
+// next adjudicate and fresh-review: engine/src/reader.ts and planOf in engine/src/continue.ts, read 12-23-26.
+test('continueLines: a review goes on by a command the engine takes, with a word on the head to name', () => {
+  const way = (next: string, review?: { why: string; args: 'same' | 'new' | 'either'; head: string | null }): string[] => continueLines(answer({ returned: true, how: 'stopped', next, ...(review ? { review } : {}) }), WAVE)
+  const R2 = '2'.repeat(40)
+  assert.deepEqual(way('fresh-review', { why: 'w', args: 'same', head: null }), [C])
+  assert.deepEqual(way('fresh-review', { why: 'w', args: 'new', head: R2 }), [`${C} --args <file>   (the file names the branch's head: 222222222222, or a newer one)`])
+  assert.deepEqual(way('fresh-review', { why: 'w', args: 'new', head: null }), [`${C} --args <file>   (the file names the branch's head)`])
+  const both = [`${C}   (while the branch is at the head that run's args name)`, `${C} --args <file>   (once it is past it: the file names the branch's head)`]
+  assert.deepEqual(way('fresh-review', { why: 'w', args: 'either', head: null }), both)
+  assert.deepEqual(way('fresh-review'), both)
+  // One that left findings is ruled on first, and never continued bare.
+  for (const review of [undefined, { why: 'w', args: 'same' as const, head: null }]) {
+    const l = way('adjudicate', review)
+    assert.match(l[0] ?? '', /^npm run engine -- wait en_x .*rule on/)
+    assert.deepEqual(l.slice(1), [`${C} --args <file>   (once the branch has a new head, named in that file)`])
+  }
+})
+
 test('continueLines: next new-wave continues without --answer; next nothing is refused by continue, so the wave command again; rule and fresh-review continue bare', () => {
   assert.deepEqual(continueLines(answer({ returned: true, how: 'parked', next: 'new-wave' }), WAVE), [C])
   assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'new-wave', stopPoint: 'reviewer' }), WAVE), [C])

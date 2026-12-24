@@ -18,7 +18,7 @@ import type { PullRequest, PullRequests } from './facts.ts'
 import { known, message, notKnown } from './known.ts'
 import type { Known } from './known.ts'
 import type { Program, Step } from './program.ts'
-import { madeAt } from './runs.ts'
+import { madeAt, notApproved } from './runs.ts'
 import type { Run } from './runs.ts'
 import type { Facts } from './state.ts'
 
@@ -148,7 +148,7 @@ function twice(names: string[], where: string, add: Add): void {
 
 const FACT_KEYS = ['version', 'pullRequests', 'rulings', 'done', 'runs', 'holds'] as const
 const PR_KEYS = ['number', 'state', 'headRefName', 'baseRefName', 'mergedAt', 'url', 'headRefOid'] as const
-const RUN_KEYS = ['runId', 'ended', 'how', 'what', 'asks', 'ownerAlive', 'next', 'stopPoint'] as const
+const RUN_KEYS = ['runId', 'ended', 'how', 'what', 'asks', 'ownerAlive', 'next', 'stopPoint', 'why'] as const
 
 export function parseFacts(source: string, program: Program | null): Checked<Given> {
   const faults: Fault[] = []
@@ -286,6 +286,12 @@ function runOf(v: unknown, at: string, add: Add): Run | null {
     ownerAlive: field('ownerAlive', 'true or false', bool),
     next: field('next', 'a non-empty string or null', word),
     stopPoint: field('stopPoint', 'a non-empty string or null', word),
+  }
+  // Why a review is not approved. Where the branch stands is not in the file, so either command is said.
+  if (has(v, 'why')) {
+    if (!text(v.why)) add(`${at}.why`, 'why must be a non-empty string')
+    else if (!run.next.known || !notApproved(run.next.value)) add(`${at}.why`, 'why goes with next fresh-review or adjudicate')
+    else run.review = { why: v.why, args: 'either', head: null }
   }
   // Two things that cannot both be: taking either would hide the other.
   if (run.ended.known && run.ended.value === true && run.ownerAlive.known && run.ownerAlive.value === true) add(at, 'a run that ended has no owner alive')

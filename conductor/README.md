@@ -126,6 +126,8 @@ States:
 
 For a wave or session step the first rule that applies wins: pull request list not known, then a merge into `base` (done whatever the runs say), then a list cut at its limit when the branch was not asked for by name (whatever the list holds for it), then the newest run not known, then a live run (running), then an open pull request (in review), then a run that did not finish (stopped), then the needs. A run that ended at `precondition` never began and is ignored.
 
+A branch review that is not approved (the engine's next is `fresh-review` or `adjudicate`) is stopped, and its reason is shown as why, not as a question. One called complete by an engine from before 12-23-26 is not known: that engine could not tell an approval whose artifact was not written.
+
 Facts it reads, each of which may be not known:
 
 | fact | from |
@@ -222,7 +224,7 @@ Further on, each line assuming the ones before it
 | `pullRequests` | what `gh pr list --state all --json number,state,headRefName,baseRefName,mergedAt,url` gives (`headRefOid` may be there). For a list that was cut: `{ "list": [...], "truncated": true, "complete": [<branches asked for by name>] }`. A plain list of 300 or more is taken as cut. A shorter one is taken as whole, and `gh` gives 30 unless it is told a limit |
 | `rulings` | names of the rulings made |
 | `done` | ids of the `you` steps said done |
-| `runs` | per step id a list of runs, newest first: `runId`, `ended`, `how`, `what`, `asks`, `ownerAlive`, `next`, `stopPoint`, each but the id a value or `{ "notKnown": "<why>" }`. `{ "runId": "r1", "ended": false, "ownerAlive": true }` is a run at work. A step left out is not known; `[]` in place of the object says that no step has a run |
+| `runs` | per step id a list of runs, newest first: `runId`, `ended`, `how`, `what`, `asks`, `ownerAlive`, `next`, `stopPoint`, each but the id a value or `{ "notKnown": "<why>" }`. `{ "runId": "r1", "ended": false, "ownerAlive": true }` is a run at work. With `next` `fresh-review` or `adjudicate` (a review that is not approved) the run is stopped whatever `what` says, and `why`, a string that may be left out, is its reason. A step left out is not known; `[]` in place of the object says that no step has a run |
 | `holds` | who holds a step outside the engine: `step`, `who`, and `from` for where that was said |
 
 ### The change

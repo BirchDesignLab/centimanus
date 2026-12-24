@@ -147,3 +147,13 @@ test('with a program or facts that did not pass, what can be checked still is', 
   assert.equal(read({ done: ['zed'], holds: [{ step: 'zed', who: 'w' }], runs: { zed: [] } }, null).ok, true)
   assert.match(faults(parseChange('{"version":1}', null, null)).join(), /changes is missing/)
 })
+
+test('why a review is not approved can be given with its run, and with no other', () => {
+  const read1 = (over: Record<string, unknown>): Checked<Given> => read({ runs: { a: [{ runId: 'r', ended: true, how: 'returned', what: 'stopped', ownerAlive: false, stopPoint: null, ...over }] } })
+  const got = read1({ next: 'fresh-review', why: 'its artifact was not written' })
+  assert.ok(got.ok)
+  const runs = got.value.facts.runs.get('a')
+  assert.deepEqual(runs?.known && runs.value[0]?.review, { why: 'its artifact was not written', args: 'either', head: null })
+  assert.match(faults(read1({ next: 'answer', why: 'x' })).join(), /runs\.a\[0\]\.why: why goes with next fresh-review or adjudicate/)
+  assert.match(faults(read1({ next: 'adjudicate', why: '' })).join(), /runs\.a\[0\]\.why/)
+})

@@ -500,3 +500,25 @@ test('the changes are applied together: their order in the file makes no differe
   const list = [RULED, MERGED, { atOnce: 1 }, { released: 'lens' }, { held: 'docs', who: 'lane one' }]
   assert.equal(JSON.stringify(lantern([...list].reverse())), JSON.stringify(lantern(list)))
 })
+
+// ---------- an approval that is only reported ----------
+
+// The review of lantern-signal returned approve with its artifact not written, or left findings: the engine
+// says fresh-review or adjudicate (engine/src/reader.ts). Merging the rest does not make it count.
+test('a review reported approved without its evidence is stopped there, and nothing after it counts it as done', () => {
+  const why = 'the review reports that its artifact was not written: docs/reviews/lantern-signal.md'
+  for (const next of ['fresh-review', 'adjudicate']) {
+    for (const what of ['stopped', 'complete']) {
+      const run = { runId: 'r1', ended: true, how: 'returned', what, next, ownerAlive: false, stopPoint: null, why }
+      const w = lantern([RULED, MERGED, { merged: 'docs' }], { runs: { signal: [], 'review-signal': [run], lens: [], docs: [] } })
+      for (const side of [w.baseline, w.projected]) {
+        assert.equal(view(side, 'review-signal').state, 'stopped', `${next}, ${what}`)
+        assert.equal(view(side, 'ship').state, 'waits')
+      }
+      assert.equal(view(w.projected, 'ship').reason, 'waits: review-signal has no pull request merged into main', 'docs is merged, the review is not')
+      assert.ok(!became(w).includes('review-signal') && !became(w).includes('ship') && !nowFits(w).includes('review-signal'))
+      const duty = w.projected.queue.find((q) => q.kind === 'answer')
+      assert.equal(duty?.text, `a decision on review-signal: run r1 ended without finishing (stopped): not approved, ${why}`)
+    }
+  }
+})

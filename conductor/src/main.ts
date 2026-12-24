@@ -134,8 +134,12 @@ export const commandFor = (step: Step, program: Program): string => (step.kind =
  *   returned, next answer: bare continue is refused ("waits for an answer") unless a call failed,
  *     which is not known here; --answer is accepted when the outcome is stopped with a stop point
  *     that is not a fixer round (/^fixer-r/); otherwise the answer goes in the args: --args <file>.
- *   any other end (capped, broke, interrupted, unkept, threw, returned with next rule or
- *     fresh-review): accepted bare, replaying the calls it made; a capped run gets --cap <n>.
+ *   returned, next fresh-review (read 12-23-26): accepted bare, with nothing replayed, while the branch is at
+ *     the head the run's args name; past it, or with no args kept, only --args with the new head.
+ *   returned, next adjudicate: bare is refused; the findings are ruled on, and --args with a new head is a
+ *     new review. (A call that failed may let it on bare. That is not known here, and not said.)
+ *   any other end (capped, broke, interrupted, unkept, threw, returned with next rule): accepted
+ *     bare, replaying the calls it made; a capped run gets --cap <n>.
  * A run that ended at precondition never gets here (state.ts leaves it out).
  */
 export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave: string): string[] {
@@ -148,6 +152,14 @@ export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave
     const at = item.how === 'stopped' ? item.stopPoint : null
     if (at !== null && !/^fixer-r/.test(at)) return [`${cont} --answer <text>`]
     return [`${cont} --args <file>   (the answer goes in that file${at === null ? '' : `: stopped at ${at}`})`]
+  }
+  if (item.returned && item.next === 'adjudicate') return [`npm run engine -- wait ${id}   (says what it left, and the file to rule on it from)`, `${cont} --args <file>   (once the branch has a new head, named in that file)`]
+  // Minors alone never start a fix pass, so the branch is where the review began.
+  if (item.returned && item.next === 'fresh-review' && item.stopPoint !== 'minorsOnly') {
+    const way = item.review?.args ?? 'either'
+    const head = item.review?.head
+    if (way === 'new') return [`${cont} --args <file>   (the file names the branch's head${head ? `: ${head.slice(0, 12)}, or a newer one` : ''})`]
+    if (way === 'either') return [`${cont}   (while the branch is at the head that run's args name)`, `${cont} --args <file>   (once it is past it: the file names the branch's head)`]
   }
   if (item.how === 'capped') return [`${cont} --cap <n>`]
   return [cont]
