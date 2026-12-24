@@ -126,7 +126,9 @@ States:
 
 For a wave or session step the first rule that applies wins: pull request list not known, then a merge into `base` (done whatever the runs say), then a list cut at its limit when the branch was not asked for by name (whatever the list holds for it), then the newest run not known, then a live run (running), then an open pull request (in review), then a run that did not finish (stopped), then the needs. A run that ended at `precondition` never began and is ignored.
 
-A branch review that is not approved (the engine's next is `fresh-review` or `adjudicate`) is stopped, and its reason is shown as why, not as a question. One called complete by an engine from before 12-23-26 is not known: that engine could not tell an approval whose artifact was not written. Such a run has surely ended, so its step is still `in review` while it has an open pull request. The state and the queue say beside a pull request that its newest review is not approved, or that it is not known whether it is.
+A branch review that is not approved (the engine's next is `fresh-review` or `adjudicate`) is stopped, and its reason is shown as why, not as a question. One called complete by an engine from before 12-23-26 is not known: that engine could not tell an approval whose artifact was not written. Such a run has surely ended, so its step is still `in review` while it has an open pull request. With none open the run is in the queue to be looked at, and the step holds no slot.
+
+Where a pull request is to be merged or opened, the state and the queue say beside it what the step's newest review came to, whatever runs came after it: that it is not approved and why, that it did not finish (it stopped at a question, was capped, was ended by hand or died), or that it is not known whether it approved. They also say that a run came after it, even when it approved. When the newest run is no review and what it came to is not known, that is said too.
 
 Facts it reads, each of which may be not known:
 
@@ -152,7 +154,7 @@ flowchart TD
   M --> C["prints the engine command; starts nothing"]
 ```
 
-A step that is not known only through a need does not hold a slot. A step not known through its own pull requests or runs may be running, so it does.
+A step that is not known only through a need does not hold a slot. A step not known through its own pull requests or runs may be running, so it does, unless its newest run surely ended and only what it came to is not known.
 
 ## What if
 
@@ -224,7 +226,7 @@ Further on, each line assuming the ones before it
 | `pullRequests` | what `gh pr list --state all --json number,state,headRefName,baseRefName,mergedAt,url` gives (`headRefOid` may be there). For a list that was cut: `{ "list": [...], "truncated": true, "complete": [<branches asked for by name>] }`. A plain list of 300 or more is taken as cut. A shorter one is taken as whole, and `gh` gives 30 unless it is told a limit |
 | `rulings` | names of the rulings made |
 | `done` | ids of the `you` steps said done |
-| `runs` | per step id a list of runs, newest first: `runId`, `ended`, `how`, `what`, `asks`, `ownerAlive`, `next`, `stopPoint`, each but the id a value or `{ "notKnown": "<why>" }`. `{ "runId": "r1", "ended": false, "ownerAlive": true }` is a run at work. With `next` `fresh-review` or `adjudicate` (a review that is not approved) the run is stopped whatever `what` says, and `why`, a string that may be left out, is its reason. A step left out is not known; `[]` in place of the object says that no step has a run |
+| `runs` | per step id a list of runs, newest first: `runId`, `ended`, `how`, `what`, `asks`, `ownerAlive`, `next`, `stopPoint`, each but the id a value or `{ "notKnown": "<why>" }`. `{ "runId": "r1", "ended": false, "ownerAlive": true }` is a run at work. With `next` `fresh-review` or `adjudicate` (a review that is not approved) the run is stopped whatever `what` says, and `why`, a string that may be left out, is its reason. Only those two say that a run is a review. A step left out is not known; `[]` in place of the object says that no step has a run |
 | `holds` | who holds a step outside the engine: `step`, `who`, and `from` for where that was said |
 
 ### The change

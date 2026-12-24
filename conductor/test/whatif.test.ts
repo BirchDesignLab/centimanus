@@ -531,6 +531,18 @@ test('an ended run of which it is not known what it came to leaves its open pull
     return w.baseline.queue.find((q) => q.kind === 'merge' && q.step === 'signal')?.text ?? assert.fail('no merge to do')
   }
   const plain = 'the merge of pull request #41 for signal: https://example.com/lantern/pull/41'
-  assert.equal(merge({ what: { notKnown: 'torn' }, next: 'nothing' }), plain)
+  assert.equal(merge({ what: { notKnown: 'torn' }, next: 'nothing' }), `${plain}; what its newest run came to is not known`)
   assert.equal(merge({ what: 'stopped', next: 'fresh-review', why: 'its artifact was not written' }), `${plain}; its newest review is not approved: its artifact was not written`)
+})
+
+test('an ended run of which it is not known what it came to, with no pull request open, takes no place and is there to be looked at', () => {
+  const ended = { runId: 'r1', ended: true, how: 'returned', what: { notKnown: 'torn' }, next: 'nothing', ownerAlive: false, stopPoint: null }
+  const w = lantern([RULED], { pullRequests: [], runs: { signal: [ended], 'review-signal': [], lens: [], docs: [] } })
+  for (const side of [w.baseline, w.projected]) {
+    assert.equal(view(side, 'signal').state, 'not known')
+    assert.equal(view(side, 'signal').place.is, 'asks for none')
+    assert.deepEqual(side.mayBeTaken, [])
+    assert.deepEqual(view(side, 'signal').person, ['a look at signal: not known: run r1: what it came to is not known: torn'])
+  }
+  assert.equal(w.difference.queue.stays.filter((q) => q.item.kind === 'look').length, 1)
 })

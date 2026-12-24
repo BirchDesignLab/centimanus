@@ -389,6 +389,22 @@ test('which args a review goes on with: the same at the head they name, new ones
   assert.deepEqual(way({ head: R1 }, { args: undefined }), ['new', R1], 'with no args kept the engine takes only new ones')
   assert.deepEqual(way({}), ['same', null], 'a result that shows no commit')
   assert.deepEqual(way({}, { result: undefined }), ['either', null])
+  assert.deepEqual(way({}, { args: undefined }), ['new', null], 'no args kept, and nothing else to tell by')
+  assert.deepEqual(way({ head: 'ab'.repeat(20) }, { args: { head: 'AB'.repeat(20) } }), ['same', null], 'a head is the same in capitals')
+})
+
+test('a branch review is marked as one however it ended, or while it has not; no other run is', () => {
+  for (const o of [{ outcome: { what: 'complete', ...none, residual: 0 }, next: 'nothing' }, { outcome: { what: 'complete', ...none }, next: 'nothing' }, { outcome: { what: 'stopped', stopPoint: 'fixer', ...none, questions: 1 }, next: 'answer', result: { questions: ['which?'] } }, {}]) {
+    assert.equal(reviewed(o).isReview, true, JSON.stringify(o))
+    assert.ok(!('isReview' in reviewed({ ...o, script: 'sdd-wave.js' })))
+  }
+  assert.equal(reviewed({ script: 'mine.js', trail: 'branch-review' }).isReview, true, 'by the name the run wrote')
+  for (const last of [[end('capped')], []]) {
+    const w = world()
+    const id = w.id(1)
+    w.journal(w.register(id), [start(id, { script: 'branch-review.js' }), ...last])
+    assert.equal(first(runsFor(w.repo, { data: w.data, isAlive: () => false })).isReview, true)
+  }
 })
 
 // An engine before 12-23-26 called an approval complete with its artifact reported unwritten. One since
@@ -396,7 +412,6 @@ test('which args a review goes on with: the same at the head they name, new ones
 test('a review an older engine called complete is not known to be; one with its residual counted is', () => {
   const old = { what: 'complete', ...none, head: R1 }
   assert.match(why(reviewed({ outcome: old, next: 'nothing' }).what), /engine that could not tell an approval whose artifact was not written/)
-  assert.equal(reviewed({ outcome: old, next: 'nothing' }).reviewNotKnown, true)
   // By the script's own name, as the run wrote it.
   assert.match(why(reviewed({ outcome: old, next: 'nothing', script: 'mine.js', trail: 'branch-review' }).what), /could not tell/)
   assert.equal(ok(reviewed({ outcome: { ...old, residual: 0, residualBlocking: 0 }, next: 'nothing' }).what), 'complete')

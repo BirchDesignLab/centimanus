@@ -133,7 +133,8 @@ export const commandFor = (step: Step, program: Program): string => (step.kind =
  *     --answer it is refused ("that is ruled on, not answered").
  *   returned, next answer: bare continue is refused ("waits for an answer") unless a call failed,
  *     which is not known here; --answer is accepted when the outcome is stopped with a stop point
- *     that is not a fixer round (/^fixer-r/); otherwise the answer goes in the args: --args <file>.
+ *     that is not a fixer round (/^fixer-r/) and the run is no branch review, which planOf refuses an
+ *     answer for; otherwise the answer goes in the args: --args <file>.
  *   returned, next fresh-review (read 12-23-26): accepted bare, with nothing replayed, while the branch is at
  *     the head the run's args name; past it, or with no args kept, only --args with the new head.
  *   returned, next adjudicate: bare is refused; the findings are ruled on, and --args with a new head is a
@@ -150,13 +151,15 @@ export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave
   if (item.next === 'new-wave') return [cont]
   if (item.returned && item.next === 'answer') {
     const at = item.how === 'stopped' ? item.stopPoint : null
-    if (at !== null && !/^fixer-r/.test(at)) return [`${cont} --answer <text>`]
+    // An answer is added for the kit's task and wave scripts and a brief: a review takes it in its args.
+    if (at !== null && !/^fixer-r/.test(at) && !item.isReview) return [`${cont} --answer <text>`]
     return [`${cont} --args <file>   (the answer goes in that file${at === null ? '' : `: stopped at ${at}`})`]
   }
   if (item.returned && item.next === 'adjudicate') return [`npm run engine -- wait ${id}   (says what it left, and the file to rule on it from)`, `${cont} --args <file>   (once the branch has a new head, named in that file)`]
-  // Minors alone never start a fix pass, so the branch is where the review began.
-  if (item.returned && item.next === 'fresh-review' && item.stopPoint !== 'minorsOnly') {
-    const way = item.review?.args ?? 'either'
+  if (item.returned && item.next === 'fresh-review') {
+    const said = item.review?.args ?? 'either'
+    // Minors alone never start a fix pass, so the branch is where the review began unless it is seen not to be.
+    const way = said === 'either' && item.stopPoint === 'minorsOnly' ? 'same' : said
     const head = item.review?.head
     if (way === 'new') return [`${cont} --args <file>   (the file names the branch's head${head ? `: ${head.slice(0, 12)}, or a newer one` : ''})`]
     if (way === 'either') return [`${cont}   (while the branch is at the head that run's args name)`, `${cont} --args <file>   (once it is past it: the file names the branch's head)`]
@@ -337,6 +340,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
       const step = program.steps.find((x) => x.id === item.step)
       for (const l of continueLines(item, step === undefined ? '<the wave command>' : commandFor(step, program))) out.push(`      ${l}`)
     }
+    if (item.kind === 'look') out.push(`      npm run engine -- wait ${item.runId}   (reads its result again; if it approved, a pull request is to be opened)`)
     if (item.kind === 'you') out.push(`      npm run conduct -- done ${program.name} ${item.step}`)
     if (item.kind === 'ruling') out.push(`      npm run conduct -- rule ${program.name} ${quote(item.ruling)} --text <words>`)
   }

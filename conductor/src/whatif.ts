@@ -346,6 +346,8 @@ function dutyOf(q: QueueItem, program: Program): Duty {
       return { ...q, text: `the ruling "${q.ruling}", the last thing ${q.steps.join(', ')} would wait for` }
     case 'answer':
       return { ...q, text: `${q.review ? 'a decision on' : 'an answer for'} ${q.text}` }
+    case 'look':
+      return { ...q, text: `a look at ${q.text}` }
     case 'pull-request':
       return { ...q, text: `a pull request for ${q.text}` }
   }
