@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as Key, PointerEvent as Pointer } from 'react'
-import { flushSync } from 'react-dom'
 import { here } from '../../../atlas/src/nav/index.ts'
 import type { Viewport } from '../../../atlas/src/nav/index.ts'
 import { areas, relief, project, summit } from './relief.ts'
@@ -16,20 +15,19 @@ import { Compass, Icon } from './Icons.tsx'
 import './map.css'
 
 export type Tool = 'move' | 'ink' | 'link'
-type Grab = { start: Point; view: Viewport; id?: string; off?: Point; span?: number; ink?: Point[] }
+type Grab = { start: Point; view: Viewport; back: Viewport[]; id?: string; off?: Point; span?: number; ink?: Point[] }
 type Held = Point & { id: string }
-// A view turned aside from the saved one, and what it was turned for, to come back to.
-type Aside = { of: Viewport; view: Viewport } | null
-type Look = { space: string; mark: string; of: Viewport; aside: Aside }
 type Props = {
   file: Workspace; day: boolean; tool: Tool; selected: string | null; linking: string | null
   view: (v: Viewport) => void; edit: (b: Board) => void; visit: (id: string) => void
   write: (pt: Point) => void; add: (pt: Point, text: string, source?: string) => void
   drop: (file: File, pt: Point) => void; flatten: () => void; reset: () => void
   reading: Reading; inspect: () => void; showGauge: boolean
-  draft: Proposal | null; reposition: (item: Point & { id: string }) => void
+  // `again`: the arrow keys go on with the movement they were in, which is one step to undo.
+  draft: Proposal | null; reposition: (item: Held, again?: boolean) => void
   title: boolean; leave: () => void
-  eye?: { current: Viewport }
+  // What is to be in sight, the view shown for it, and how the map asks for that view.
+  aim?: Held[]; shown?: Viewport; turn?: (v: Viewport) => void
 }
 
 const pos = (pt: Point): CSSProperties => ({ left: pt.x, top: pt.y })
@@ -38,6 +36,7 @@ const mid = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const anchor = (id: string) => areas.includes(id as Area)
 const arrows: Record<string, Point> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } }
 export const defaultView = { x: 0, y: 0, zoom: 1 }
+const nothing: Held[] = []
 
 // What covers the map, in the map's own pixels.
 function covers(map: HTMLElement): Box[] {
@@ -75,7 +74,7 @@ function useCamera(target: Viewport, step: number) {
   return v
 }
 
-export function MapSurface({ file, reading, inspect, showGauge, draft, reposition, day, tool, selected, linking, view, edit, visit, write, add, drop, flatten, reset, title, leave, eye }: Props) {
+export function MapSurface({ file, reading, inspect, showGauge, draft, reposition, day, tool, selected, linking, view, edit, visit, write, add, drop, flatten, reset, title, leave, aim = nothing, shown = here(file.nav).viewport, turn }: Props) {
   const coast = useRef<HTMLCanvasElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null), host = useRef<HTMLDivElement>(null)
   const [size, resize] = useState({ w: 0, h: 0, tall: false })
@@ -84,17 +83,10 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
   const [over, highlight] = useState<Area | null>(null)
   const [dragging, setDragging] = useState(false)
   const grip = useRef<Grab | null>(null), pointers = useRef(new Map<number, Point>())
-  const held = useRef<Held | null>(null), timer = useRef(0)
+  const held = useRef<Held | null>(null), pressed = useRef(false)
   const hold = (to: Held | null) => { held.current = to; place(to) }
   const { board, nav, flat } = file, sample = here(nav).ref.project === example
   const { w, h, tall } = size, f = frame(w, h, flat, tall)
-  // The saved view is the person's own. When it does not show the draft, or else the selected note,
-  // the map is turned aside to show it, until they pan or zoom or its reason is gone.
-  const saved = here(nav).viewport
-  const [aside, turn] = useState<Aside>(null)
-  const shown = aside?.of === saved ? aside.view : saved
-  // Their own pan or zoom ends that, even when it comes out where the saved view already was.
-  const pan = (to: Viewport) => { turn(null); view(to) }
   const v = useCamera(shown, nav.at), k = v.zoom * f.unit
   const slips = draft ? [...board.notes, ...draft.notes] : board.notes
   const origin = screen({ x: 0, y: 0 }, v, f)
@@ -137,72 +129,52 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
       e.preventDefault()
       const p = point(e)
       const delta = Math.max(-250, Math.min(250, e.deltaY * (e.deltaMode ? 18 : 1)))
-      pan(move(v, f, p, p, v.zoom * Math.exp(-delta * .00185)))
+      view(move(v, f, p, p, v.zoom * Math.exp(-delta * .00185)))
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   })
-  const see = (points: Point[], from: Viewport) => {
-    const view = sight(points, from, f, covers(host.current!))
-    turn(view === saved ? null : { of: saved, view })
+  // The map shows the saved view, turned aside as little as it takes to have a draft, or else the note
+  // that was picked, in sight. That is worked out from the saved view when one of them or the space
+  // changes, and it ends when the person moves the view themselves, by hand or by key.
+  const saved = here(nav).viewport, last = useRef<{ draft: Proposal | null; notes: Board['notes'] } | null>(null)
+  const see = (points: Point[], from: Viewport) => sight(points, from, f, covers(host.current!))
+  useLayoutEffect(() => {
+    const kept = !draft && last.current?.draft?.notes[0]
+    // A draft just kept has not gone. It stays where it is seen.
+    if (w && h && !(kept && board.notes.includes(kept))) turn?.(see(aim, saved))
+  }, [w, h, tall, flat, aim.map(n => n.id).join()])
+  const follow = (p: Point) => {
+    const to = see([p], shown)
+    if (to !== shown) view(to)
   }
-  const trial = useRef(''), looks = useRef(new Map<string, Look>()), last = useRef('')
-  if (draft) trial.current = draft.notes.map(n => n.id).join()
-  // A draft just kept is still what the view was turned for. Before, discard and undo are not.
-  const key = draft || board.notes.some(n => trial.current.split(',').includes(n.id)) ? trial.current : ''
-  const picked = draft ? undefined : board.notes.find(n => n.id === selected)
-  const space = [w, h, tall, flat].join(), mark = picked?.id ?? ''
-  useLayoutEffect(() => {
-    if (!w || !h) return
-    const was = looks.current.get(key), stays = last.current === space + key
-    last.current = space + key
-    if (was?.space === space && was.mark === mark && was.of === saved) turn(was.aside)
-    else see(draft?.notes ?? (picked ? [picked] : []), stays ? shown : saved)
-  }, [space, key, mark])
-  useLayoutEffect(() => {
-    looks.current.set(key, { space, mark, of: saved, aside })
-    if (eye) eye.current = shown
-  })
 
-  // What had the focus can leave with a draft or a dialog. It goes on to the first new piece, or to
-  // the map, never to nothing.
-  const before = useRef<{ draft: Proposal | null; notes: Board['notes'] } | null>(null)
+  // What has the focus as this is drawn may be taken away or switched off by it. Then the focus goes
+  // on to the first new piece, or to the map. Anything else that lets go of the focus is left alone.
+  const focused = document.activeElement
   useLayoutEffect(() => {
-    const was = before.current, el = document.activeElement, { notes } = board
-    before.current = { draft, notes }
-    if (!was || (el && el !== document.body && !el.matches(':disabled'))) return
+    const was = last.current, now = document.activeElement, { notes } = board
+    last.current = { draft, notes }
+    const gone = focused && focused !== document.body && (!focused.isConnected || focused.matches(':disabled'))
+    if (!was || !gone || pressed.current || (now !== document.body && now !== focused)) return
     const added = draft && !was.draft ? draft.notes[0] : notes[was.notes.length]
     const piece = added && host.current!.querySelector<HTMLElement>('[data-item="' + CSS.escape(added.id) + '"]')
     const next = piece ?? host.current!
     next.focus({ preventScroll: true })
   }, [board.notes, draft])
 
-  // Arrow keys move a piece at once and are one edit, made when they rest or anything else is done.
-  const settle = () => {
-    clearTimeout(timer.current)
-    const to = held.current
-    if (to && !grip.current) { hold(null); reposition(to) }
-  }
-  const rest = useRef(settle)
-  useLayoutEffect(() => { rest.current = settle })
-  useEffect(() => {
-    // The page saves as it is left. What it gets here is newer, so it is told once more.
-    const go = () => {
-      if (!held.current || grip.current) return
-      flushSync(() => rest.current())
-      window.dispatchEvent(new Event('pagehide'))
-    }
-    window.addEventListener('pagehide', go)
-    return () => window.removeEventListener('pagehide', go)
-  }, [])
+  // Each arrow key moves the piece for good. Held down, or pressed again before half a second is over, it is one movement.
+  const stroke = useRef({ id: '', at: 0 })
   function nudge(e: Key, id: string) {
     const a = arrows[e.key]
-    if (!a) { if (held.current) flushSync(settle); return }
+    if (!a) return
     e.preventDefault()
     if (grip.current) return
-    clearTimeout(timer.current)
+    const again = stroke.current.id === id && (e.repeat || e.timeStamp - stroke.current.at < 500)
+    stroke.current = { id, at: e.timeStamp }
     const p = offsets.get(id)!, to = at({ x: p.x + a.x * 16, y: p.y + a.y * 16 })
-    hold({ id, ...to }); see([to], v)
+    reposition({ id, ...to }, again)
+    follow(to)
   }
 
   const offsets = new Map<string, Point>()
@@ -243,32 +215,42 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
       const g = grip.current
       if (e.key !== 'Escape' || !g) return
       e.stopPropagation()
-      if (!held.current && !g.ink && v !== g.view) pan(g.view)
+      // A pan goes back to what was shown, and leaves what was saved.
+      const [was, seen] = g.back
+      if (!held.current && !g.ink) { view(was!); if (seen !== was) turn?.(seen!) }
       cancel()
     }
+    const lift = () => { pressed.current = false }
     const press = (e: PointerEvent) => {
       const el = e.target as Element
+      pressed.current = true
       if (!host.current!.contains(el) || el.closest('.at-map-ui')) cancel()
     }
     window.addEventListener('keydown', key, true)
     window.addEventListener('pointerdown', press, true)
-    return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('pointerdown', press, true) }
+    window.addEventListener('pointerup', lift, true)
+    window.addEventListener('pointercancel', lift, true)
+    return () => {
+      window.removeEventListener('keydown', key, true)
+      window.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointerup', lift, true)
+      window.removeEventListener('pointercancel', lift, true)
+    }
   })
   function begin(e: Pointer<HTMLDivElement>) {
     if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest('.at-map-ui')) return
     const id = e.target.closest<HTMLElement>('[data-item]')?.dataset.item
-    const p = point(e), note = held.current?.id === id ? held.current : slips.find(n => n.id === id)
-    settle()
+    const p = point(e), note = slips.find(n => n.id === id), back = [saved, shown]
     pointers.current.set(e.pointerId, p)
     e.currentTarget.setPointerCapture(e.pointerId)
     const [one, two] = pointers.current.values()
     if (one && two) {
-      grip.current = { start: mid(one, two), view: v, span: Math.max(5, distance(one, two)) }
+      grip.current = { start: mid(one, two), view: v, back, span: Math.max(5, distance(one, two)) }
       hold(null); sketch([])
     } else if (id || tool !== 'ink') {
-      grip.current = { id, start: p, view: v, off: note ? { x: note.x - at(p).x, y: note.y - at(p).y } : undefined }
+      grip.current = { id, start: p, view: v, back, off: note ? { x: note.x - at(p).x, y: note.y - at(p).y } : undefined }
     }
-    else grip.current = { start: p, view: v, ink: [at(p)] }
+    else grip.current = { start: p, view: v, back, ink: [at(p)] }
   }
   function drag(e: Pointer<HTMLDivElement>) {
     const g = grip.current, p = point(e)
@@ -276,7 +258,7 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
     pointers.current.set(e.pointerId, p)
     const [one, two] = pointers.current.values()
     if (g.span && one && two) {
-      pan(move(g.view, f, g.start, mid(one, two), g.view.zoom * distance(one, two) / g.span))
+      view(move(g.view, f, g.start, mid(one, two), g.view.zoom * distance(one, two) / g.span))
       return
     }
     if (!dragging && distance(p, g.start) < 4) return
@@ -289,7 +271,7 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
       const size = slip(w, v.zoom), to = world({ x: at(p).x + g.off.x, y: at(p).y + g.off.y })
       const stop = (n: number, half: number, span: number) => Math.max(Math.min(half, span / 2), Math.min(Math.max(span - half, span / 2), n))
       hold({ id: g.id, ...at({ x: stop(to.x, size.w / 2, w), y: stop(to.y, size.h / 2, h) }) })
-    } else if (tool !== 'link' || !g.id) pan(move(g.view, f, g.start, p, g.view.zoom))
+    } else if (tool !== 'link' || !g.id) view(move(g.view, f, g.start, p, g.view.zoom))
   }
   function end(e: Pointer<HTMLDivElement>) {
     const g = grip.current
@@ -311,7 +293,7 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
     onKeyUp={e => {
       // A piece reached with Tab is shown, wherever it is.
       const p = e.key === 'Tab' && offsets.get((e.target as HTMLElement).dataset.item ?? '')
-      if (p) see([at(p)], v)
+      if (p) follow(at(p))
     }}
     onDoubleClick={e => {
       if (tool === 'move' && !(e.target as Element).closest('button, .at-map-ui')) write(at(point(e)))
@@ -357,17 +339,17 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
     {slips.map(n => <button type="button" data-item={n.id} key={n.id} style={slipPosition(n.id)}
       className={'at-slip' + (draft?.notes.includes(n) ? ' is-draft' : '') + (moving?.id === n.id ? ' is-held' : '') + (selected === n.id || linking === n.id ? ' is-picked' : '')}
       onClick={e => { if (e.detail === 0) visit(n.id) }}
-      onKeyDown={e => nudge(e, n.id)} onBlur={settle}
-      onKeyUp={e => { if (arrows[e.key]) { clearTimeout(timer.current); timer.current = window.setTimeout(() => rest.current(), 500) } }}
+      onKeyDown={e => nudge(e, n.id)} onBlur={() => { stroke.current.id = '' }}
+      onKeyUp={e => { if (arrows[e.key]) stroke.current.at = e.timeStamp }}
       ><span className="at-kicker">{draft?.notes.includes(n) ? 'Draft' : n.source ? 'From thread' : 'Idea'}</span><span>{n.text}</span></button>)}
     <button className="at-map-ui at-angle" type="button" onClick={flatten} aria-label={flat ? 'Show relief' : 'Show topographic plan'}>
       <Compass tall={tall}/><span><Icon name={flat ? 'relief' : 'map'} size={15}/>{flat ? 'Relief' : 'Top down'}</span>
     </button>
     <div className="at-map-ui at-scale">
-      <button type="button" aria-label="Zoom out" disabled={v.zoom <= .38} onClick={() => pan({ ...v, zoom: Math.max(.38, v.zoom / 1.32) })}><Icon name="minus"/></button>
+      <button type="button" aria-label="Zoom out" disabled={v.zoom <= .38} onClick={() => view({ ...v, zoom: Math.max(.38, v.zoom / 1.32) })}><Icon name="minus"/></button>
       <output>{Math.round(v.zoom * 100)}%</output>
-      <button type="button" aria-label="Zoom in" disabled={v.zoom >= 5} onClick={() => pan({ ...v, zoom: Math.min(5, v.zoom * 1.32) })}><Icon name="add"/></button>
-      <button type="button" aria-label={sample ? 'Reset view' : 'Fit my work'} title={sample ? 'Reset view' : 'Fit my work'} onClick={() => { turn(null); reset() }}><Icon name="fit"/></button>
+      <button type="button" aria-label="Zoom in" disabled={v.zoom >= 5} onClick={() => view({ ...v, zoom: Math.min(5, v.zoom * 1.32) })}><Icon name="add"/></button>
+      <button type="button" aria-label={sample ? 'Reset view' : 'Fit my work'} title={sample ? 'Reset view' : 'Fit my work'} onClick={reset}><Icon name="fit"/></button>
     </div>
   </div>
 }

@@ -41,8 +41,8 @@ export function slip(width: number, zoom: number) {
 export function sight(points: Point[], view: Viewport, f: Frame, covers: Box[]): Viewport {
   if (!points.length) return view
   const at = (zoom: number) => points.map(p => screen(project(p, f), { ...view, zoom }, f))
-  const go = (zoom: number, by: Point) =>
-    by.x || by.y || zoom !== view.zoom ? move({ ...view, zoom }, f, { x: 0, y: 0 }, by, zoom) : view
+  const go = (zoom: number, by: Point) => by.x || by.y || zoom !== view.zoom
+    ? { ...under({ x: f.w * .5 - by.x, y: f.h * .54 - by.y }, { ...view, zoom }, f), zoom } : view
   const start = hidden(at(view.zoom), slip(f.w, view.zoom))
   let last = view.zoom
   for (let zoom = view.zoom; ; zoom = Math.max(.38, zoom / 1.04)) {
@@ -65,30 +65,36 @@ function hidden(at: Point[], { w, h }: { w: number; h: number }) {
 }
 
 // The shortest pan that clears every piece. It ends at rest, or where a piece touches an edge or a
-// cover, so only those places are tried. `some`: the pan that clears the most, when none clears all.
+// cover, so only those places are tried: each way across, and there the stretches up and down that
+// are open to each piece. `some`: the pan that clears the most, when none clears all.
 function shift(at: Point[], size: { w: number; h: number }, f: Frame, covers: Box[], some: boolean): Point | null {
-  const gap = 8, dx = size.w / 2 + gap, dy = size.h / 2 + gap, e = .001
-  const clear = (x: number, y: number) => x >= dx - e && x <= f.w - dx + e && y >= dy - e && y <= f.h - dy + e
-    && !covers.some(c => x > c.x - dx + e && x < c.x + c.w + dx - e && y > c.y - dy + e && y < c.y + c.h + dy - e)
-  const stops = (from: number[], half: number, span: number, sides: number[]) => {
-    const lo = half - Math.min(...from), hi = span - half - Math.max(...from)
-    if (!some && lo > hi + e) return []
-    const all = [0, ...from.flatMap(p => [half - p, span - half - p, ...sides.map(s => s - p)])]
-    return [...new Set(some ? all : all.filter(d => d >= lo - e && d <= hi + e))]
+  const dx = size.w / 2 + 8, dy = size.h / 2 + 8, e = .001
+  const ends = at.flatMap(p => [dx - p.x, f.w - dx - p.x, ...covers.flatMap(c => [c.x - dx - p.x, c.x + c.w + dx - p.x])])
+  const open = (p: Point, x: number) => {
+    if (p.x + x < dx - e || p.x + x > f.w - dx + e) return []
+    let free = [[dy - p.y, f.h - dy - p.y]] as [number, number][]
+    for (const c of covers) {
+      if (p.x + x <= c.x - dx + e || p.x + x >= c.x + c.w + dx - e) continue
+      const from = c.y - dy - p.y, to = c.y + c.h + dy - p.y
+      free = free.flatMap(([a, b]) => [[a, Math.min(b, from)], [Math.max(a, to), b]] as [number, number][])
+    }
+    return free.filter(([a, b]) => a <= b + e)
   }
-  const xs = stops(at.map(p => p.x), dx, f.w, covers.flatMap(c => [c.x - dx, c.x + c.w + dx]))
-  const ys = stops(at.map(p => p.y), dy, f.h, covers.flatMap(c => [c.y - dy, c.y + c.h + dy]))
-  const tries = xs.flatMap(x => ys.map(y => ({ x, y }))).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
   // One more piece is worth more than any choice of which, and an earlier one more than all after it.
   const worth = at.map((_, i) => 2 ** at.length + 2 ** (at.length - 1 - i)), whole = worth.reduce((a, b) => a + b)
-  let best: Point | null = null, most = 0
-  for (const d of tries) {
-    const sum = at.reduce((n, p, i) => clear(p.x + d.x, p.y + d.y) ? n + worth[i]! : n, 0)
-    if (sum === whole) return d
-    if (sum > most) { best = d; most = sum }
+  let best: Point | null = null, most = some ? 0 : whole - 1, far = Infinity
+  for (const x of new Set([0, ...ends])) {
+    const free = at.map(p => open(p, x))
+    if (!some && free.some(l => !l.length)) continue
+    for (const y of [0, ...free.flat(2)]) {
+      const d = Math.hypot(x, y)
+      if (most === whole && d >= far) continue
+      const sum = free.reduce((n, l, i) => l.some(([a, b]) => y >= a - e && y <= b + e) ? n + worth[i]! : n, 0)
+      if (sum > most || (best && sum === most && d < far)) { best = { x, y }; most = sum; far = d }
+    }
   }
   // Not even one fits: the first of them in the middle.
-  return some ? best ?? { x: f.w / 2 - at[0]!.x, y: f.h / 2 - at[0]!.y } : null
+  return best ?? (some ? { x: f.w / 2 - at[0]!.x, y: f.h / 2 - at[0]!.y } : null)
 }
 
 export function focusOn(area: Area, f: Frame, detail = false): Viewport {
