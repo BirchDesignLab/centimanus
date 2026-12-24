@@ -71,7 +71,7 @@
     "server/src/reduce.ts",
     "engine/src/load.ts", "engine/src/seats/fake.ts", "engine/src/seats/types.ts", "engine/src/seats/heartbeat.ts", "engine/src/wait.ts",
     "records/src/where.ts", "records/src/env.ts", "server/src/env.ts", "records/src/import.ts", "records/src/scratch.ts", "records/src/main.ts",
-    "conductor/src/costs.ts", "conductor/src/facts.ts", "conductor/src/forecast.ts", "conductor/src/known.ts", "conductor/src/main.ts", "conductor/src/program.ts", "conductor/src/runs.ts", "conductor/src/state.ts",
+    "conductor/src/costs.ts", "conductor/src/facts.ts", "conductor/src/forecast.ts", "conductor/src/given.ts", "conductor/src/known.ts", "conductor/src/main.ts", "conductor/src/program.ts", "conductor/src/runs.ts", "conductor/src/state.ts", "conductor/src/whatif.ts", "conductor/src/whatif-text.ts",
     "wire/src/main.ts",
     "compare/src/main.ts", "compare/src/recipe.ts", "compare/src/where.ts",
     "atlas/src/ids.ts", "atlas/src/main.ts",
@@ -103,10 +103,13 @@
     "conductor/src/costs.ts": "The costs table: data with a source on every figure, and two checks. Wrong is a wrong rough figure on a screen; it spends nothing.",
     "conductor/src/forecast.ts": "Pure arithmetic on a program, its states and the costs table. Wrong is a wrong forecast on a screen; it spends nothing and starts nothing.",
     "conductor/src/facts.ts": "Reads pull requests (the one process, gh, run with no shell) and the records, and writes nothing. Wrong is a wrong fact, which is a wrong state on a screen; nothing here pays or starts a run.",
+    "conductor/src/given.ts": "Reads and checks two files given as text; opens nothing. Wrong is a wrong refusal, or a fact shown as known in a projection on a screen.",
     "conductor/src/known.ts": "Types and two constructors. Wrong is a fact shown as known when it is not, on a screen.",
     "conductor/src/main.ts": "Only parses arguments and prints; starts no process; every write goes through records.ts (the program, a done, a ruling). Wrong is a wrong line on a screen or one extra version in records.",
     "conductor/src/program.ts": "Reads and checks a program as text; no files, no process. Wrong is a wrong refusal or a wrong order on a screen.",
     "conductor/src/runs.ts": "Reads the engine's registrations and journals, and writes nothing. Wrong is a wrong state on a screen, and a run is never started from it.",
-    "conductor/src/state.ts": "The conductor's reducer: pure, derived each tick. Wrong is a wrong state or a wrong command printed on a screen; slice 1a starts nothing from it."
+    "conductor/src/state.ts": "The conductor's reducer: pure, derived each tick. Wrong is a wrong state or a wrong command printed on a screen; slice 1a starts nothing from it.",
+    "conductor/src/whatif.ts": "Pure: one program and its facts read again with a change supposed. It gives no command, and nothing is started from it. Wrong is a wrong projection on a screen.",
+    "conductor/src/whatif-text.ts": "Prints what whatif.ts found, as text, with no command in it. Wrong is a wrong line on a screen."
   }
 }
