@@ -73,6 +73,22 @@ export function resultsOf(lines: Record<string, unknown>[]): { results: Map<stri
   return { results, bad }
 }
 
+type Was = { next: string | null; outcome: Record<string, unknown> | null }
+const readingOf = (end: Record<string, unknown>): Was => ({ next: typeof end.next === 'string' ? end.next : null, outcome: obj(end.outcome) })
+
+// A review's end, read again from its kept result when its journal calls it complete or says nothing. An
+// engine before 12-23-26 called an approval complete with its artifact reported unwritten, and read
+// nothing in an ordinary `fixes`: its journal cannot tell, and the result can. Reading it again only ever
+// takes an approval away: a run its journal does not call complete is not made so here, and one whose
+// result is there and cannot be read is not left so. With no result kept, the journal's word stands.
+function againOf(end: Record<string, unknown>, result: unknown, kept: boolean): Was {
+  const was = readingOf(end)
+  if (!kept || (was.outcome && was.outcome.what !== 'complete')) return was
+  const again = readResult(REVIEW, result)
+  if (!again || (again.outcome.what === 'complete' && !was.outcome)) return { next: null, outcome: null }
+  return { next: again.next, outcome: again.outcome as unknown as Record<string, unknown> }
+}
+
 // The run as it left itself, or why it cannot be gone on from.
 export function readPrior(data: string, runId: string): Prior | { refused: string } {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(runId)) return { refused: `"${runId}" is not a run id` }
@@ -98,18 +114,15 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   // The name in the script's own meta, as the run wrote it, or its file's name when it wrote none.
   const trail = lines.find((l) => l.type === 'workflow_start')?.trail
   const root = typeof trail === 'string' ? trail : path.basename(start.script.replaceAll('\\', '/')).replace(/\.js$/, '')
-  // A review is read again from its kept result. An engine before 12-23-26 called an approval complete
-  // with its artifact reported unwritten, and read nothing in an ordinary `fixes`: its journal cannot
-  // tell, and the result can. With no result kept, the journal's word stands.
-  const again = root === REVIEW && end.how === 'returned' ? readResult(root, result) : null
-  const outcome = again ? (again.outcome as unknown as Record<string, unknown>) : obj(end.outcome)
+  const review = root === REVIEW && end.how === 'returned'
+  const { next, outcome } = review ? againOf(end, result, fs.existsSync(path.join(runDir, 'result.json'))) : readingOf(end)
   return {
     runId, runDir, script: start.script, scriptHash: typeof start.scriptHash === 'string' ? start.scriptHash : null, cwd: start.cwd,
     cap: typeof start.cap === 'number' ? start.cap : 0,
     paid: lines.filter((l) => l.type === 'agent_reserved').length,
-    how: String(end.how), next: again ? again.next : typeof end.next === 'string' ? end.next : null, outcome,
+    how: String(end.how), next, outcome,
     args: json(path.join(runDir, KEPT_ARGS)), seatMap: seatMap as SeatMap | null, launch: obj(start.launch),
-    result, results, failed: bad.size, root, ...(root === REVIEW && end.how === 'returned' && !outcome ? { unread: true } : {}),
+    result, results, failed: bad.size, root, ...(review && !outcome ? { unread: true } : {}),
     finish: obj(end.finish) ? (end.finish as unknown as Finish) : undefined,
   }
 }
@@ -128,7 +141,7 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
     // A review that is over, approved or not, is never answered from its journal. One that left findings
     // is over too once the args name another head: at the same one, a decision on a finding still counts.
     const moved = p.next === 'adjudicate' && obj(o.args)?.head !== a?.head
-    if (p.how === 'returned' && (p.next === 'fresh-review' || moved || ((name === REVIEW || p.root === REVIEW) && p.next === 'nothing'))) {
+    if (p.how === 'returned' && (p.next === 'fresh-review' || p.unread || moved || ((name === REVIEW || p.root === REVIEW) && p.next === 'nothing'))) {
       const answered = obj(o.args)?.answers
       return {
         args: o.args, replay: false, fresh: true,
@@ -164,7 +177,8 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
     }
   }
 
-  if (p.how === 'returned' && p.next === 'fresh-review') {
+  // One whose result cannot be read is no more to be answered from its journal than one that says so.
+  if (p.how === 'returned' && (p.next === 'fresh-review' || p.unread)) {
     if (o.answers.length) return { refused: `run ${p.runId} wants a fresh review, which no answer stands in for: go on without --answer` }
     if (!a) return { refused: `run ${p.runId}'s args cannot be read: write them for a fresh review and pass --args` }
     // The review reads the head its args name, whatever is checked out.

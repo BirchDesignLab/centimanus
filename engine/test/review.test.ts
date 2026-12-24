@@ -45,6 +45,8 @@ test('going on from a review that wants a fresh one starts it with nothing repla
   assert.match(got.says.join('\n'), /fresh review.*nothing.*answered from/)
   // Known by what its reader said and not by where the script is: a copy outside an installed kit too.
   assert.equal(planned(planOf(null, unwritten, { answers: [], head: R1 })).replay, false)
+  // The same when its result could not be read.
+  assert.equal(planned(planOf('branch-review', { ...base, next: null, unread: true }, { answers: [], head: R1 })).replay, false)
   // The same after minors only, which the kit says is run again fresh.
   assert.equal(planned(planOf('branch-review', { ...unwritten, outcome: { what: 'stopped', stopPoint: 'minorsOnly' } }, { answers: [], head: R1 })).replay, false)
 })
@@ -90,11 +92,11 @@ test('what a review came to is said: the reason, the counts, the stray file, and
   assert.equal(whatNow({ ...left, outcome: { what: 'stopped', residual: 1 } })[0], 'not approved: 1 finding(s) left after the one fix pass')
   const minors = whatNow({ ...unwritten, outcome: { what: 'stopped', stopPoint: 'minorsOnly', residual: 2, residualBlocking: 0 } })
   assert.deepEqual(minors.slice(0, 2), ['not approved: a fresh review is needed', `  2 minor finding(s) to file, and no fix pass ran: ${RESULT}`])
-  assert.deepEqual(whatNow({ ...base, outcome: { what: 'complete', head: R1, residual: 0 } }), ['complete, at HEAD 111111111111'])
-  assert.deepEqual(whatNow({ ...base, outcome: { what: 'complete', head: R1, residual: 2 } }), ['complete, at HEAD 111111111111', `  2 minor finding(s) left, which stop nothing: ${RESULT}`])
+  assert.deepEqual(whatNow({ ...base, outcome: { what: 'complete', head: R1, residual: 0 } }), ['complete: the review approves 111111111111, and no commit after it'])
+  assert.deepEqual(whatNow({ ...base, outcome: { what: 'complete', head: R1, residual: 2 } }), ['complete: the review approves 111111111111, and no commit after it', `  2 minor finding(s) left, which stop nothing: ${RESULT}`])
   // A stop says a stray file too.
   assert.ok(whatNow({ ...base, next: 'answer', outcome: { what: 'stopped', stopPoint: 'ruler', strayArtifact: ART } }).some((l) => l.includes(`stray artifact, which stands for no approval and is to be deleted: ${ART}`)))
-  assert.deepEqual(whatNow({ ...base, next: null, unread: true }), [`the review returned a result that cannot be read, so it is not an approval: ${RESULT}`])
+  assert.deepEqual(whatNow({ ...base, next: null, unread: true }), [`the review returned a result that cannot be read, so it is not an approval: ${RESULT}`, `to run it again fresh, with nothing answered from this run: ${go}`])
 })
 
 // ---------- a run that ended before this was read ----------
@@ -129,6 +131,23 @@ test('a review an older engine called complete whose result is gone stays as its
   const o = ended(OLD_COMPLETE)
   const p = readPrior(o.data, o.id) as Prior
   assert.deepEqual([p.next, p.outcome], ['nothing', OLD_COMPLETE.outcome])
+})
+
+test('reading a kept result again only ever takes an approval away', () => {
+  const whole = reviewOf({ verdict: 'approve' })
+  const at = (o: { data: string; id: string }) => {
+    const p = readPrior(o.data, o.id) as Prior
+    return [p.next, p.outcome?.what, p.unread]
+  }
+  // Stopped or not read in its journal: an approval in the file beside it does not make it one.
+  assert.deepEqual(at(ended({ outcome: unwritten.outcome, next: 'fresh-review' }, whole)), ['fresh-review', 'stopped', undefined])
+  assert.deepEqual(at(ended({}, whole)), [null, undefined, true])
+  // Complete in its journal, and the result there is no review's, or is not JSON.
+  assert.deepEqual(at(ended(OLD_COMPLETE, { error: 'x' })), [null, undefined, true])
+  const torn = ended(OLD_COMPLETE, whole)
+  fs.writeFileSync(path.join(torn.data, 'runs', torn.id, 'result.json'), '{"verdict":"appr')
+  assert.deepEqual(at(torn), [null, undefined, true])
+  assert.equal(endedSays(torn.data, torn.id).code, 3)
 })
 
 test('a review whose result cannot be read is not said to have ended well', () => {

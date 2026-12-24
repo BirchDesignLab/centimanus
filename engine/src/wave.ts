@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { BRIEF_LEFT } from './reader.ts'
+import { BRIEF_LEFT, REVIEW } from './reader.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
@@ -187,12 +187,14 @@ export function whatNow(p: Prior): string[] {
   }
   const out = p.outcome
   const result = path.join(p.runDir, 'result.json')
-  if (p.unread) return [`the review returned a result that cannot be read, so it is not an approval: ${result}`, ...failed]
+  if (p.unread) return [`the review returned a result that cannot be read, so it is not an approval: ${result}`, `to run it again fresh, with nothing answered from this run: ${go}`]
   // A script nobody can read the result of (a brief): what is known is whether its calls came back.
   if (!out) return failed
   const where = out.task === undefined ? '' : `task ${String(out.task)}`
   const many = Number(out.residual ?? 0)
-  if (out.what === 'complete') return [`complete${typeof out.head === 'string' ? `, at HEAD ${out.head.slice(0, 12)}` : ''}`, ...(many > 0 ? [`  ${many} minor finding(s) left, which stop nothing: ${result}`] : [])]
+  // An approval is of the commit it read, whatever the branch holds by now.
+  const approved = p.root === REVIEW && typeof out.head === 'string' ? `complete: the review approves ${out.head.slice(0, 12)}, and no commit after it` : null
+  if (out.what === 'complete') return [approved ?? `complete${typeof out.head === 'string' ? `, at HEAD ${out.head.slice(0, 12)}` : ''}`, ...(many > 0 ? [`  ${many} minor finding(s) left, which stop nothing: ${result}`] : [])]
   // A review's file that stands for no approval, on whichever ending reports it.
   const stray = typeof out.strayArtifact === 'string' ? [`  it reports a stray artifact, which stands for no approval and is to be deleted: ${out.strayArtifact}`] : []
   if (p.next === 'fresh-review') {
