@@ -124,6 +124,17 @@ test('a failed or partial read erases nothing: the place, its selection, and wha
   }
 })
 
+test('what is newer is told as the later reading has it, though the later observation holds an older one', () => {
+  const going = { ...second, status: 'in_progress', conclusion: null }
+  const s = only(backOf(of(AT, [evidence([first, second])]), { ...at([going], AT - 60_000, { recorded: true }), at: LATER }))
+  assert.deepEqual(s.newer.map((n) => [n.outcome.conclusion, n.read]), [['success', AT]])
+})
+
+test('an attempt on another commit is no later attempt of the run left', () => {
+  const odd = runAt(NEXT, '700', 2, '2026-12-10T13:00:00Z', [['slow', 'success']])
+  assert.deepEqual(only(backOf(before, of(LATER, [readingOf(NEXT, [odd])]))).newer, [])
+})
+
 test('the place itself and another job selected in it are each looked at', () => {
   const gate = jobIn(first, 'gate').ref
   const nav = look(start(slow), { selection: gate })

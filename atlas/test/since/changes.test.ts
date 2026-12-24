@@ -260,7 +260,30 @@ test('a recording is said to be one, and an older reading inside a later observa
   has(s.unknowns, /^older reading: run 700 attempt 2: the later observation holds a reading of 2026-12-10T11:59:00Z, from a recording/)
 })
 
+test('of two readings in one observation the later is heard, and of two from one moment always the same one', () => {
+  const going = runAt(HEAD, '702', 1, '2026-12-10T11:00:00Z', [['slow', null]], { status: 'in_progress', conclusion: null })
+  const ended = (how: string): RunFacts => runAt(HEAD, '702', 1, '2026-12-10T11:00:00Z', [['slow', how]])
+  const was = runsOf([going], AT)
+  const both = (x: Evidence, y: Evidence): Since[] => [[x, y], [y, x]].map((evidence) => sinceOf(was, { at: LATER, work: notKnown('not asked'), evidence }))
+  for (const s of both(evidence([going], { at: LATER - 5 }), evidence([ended('failure')], { at: LATER }))) has(s.changes, /^conclusion: run 702 attempt 1 came to failure/)
+  const [one, other] = both(evidence([ended('failure')], { at: LATER }), evidence([ended('success')], { at: LATER }))
+  assert.deepEqual(one, other)
+})
+
+test('a merge that only the runs\' source tells of is a merge', () => {
+  const pull = { number: 2, url: 'https://example.test/example/lab/pull/2', state: 'closed', head: HEAD, mergedAs: known(NEXT) }
+  has(sinceOf(runsOf([alone], AT), runsOf([alone], LATER, { pulls: known([pull]) })).changes, /^pull request merged: pull request #2 is merged, and was open/)
+  has(sinceOf(runsOf([alone], AT), runsOf([alone], LATER, { pulls: known([{ ...pull, mergedAs: null }]) })).changes, /^pull request closed: pull request #2 is closed, and was open/)
+})
+
 // ---------- engine runs and the program ----------
+
+test('engine runs that cannot be read are said of their step, once', () => {
+  const s = sinceOf(at(AT, {}), at(LATER, { runs: { docs: notKnown('the folder is gone') } }))
+  assert.equal(s.unknowns.filter((u) => /the folder is gone/.test(u.text)).length, 1)
+  has(s.unknowns, /^known before, not now: first\/docs: whether anything runs for it is not known/)
+  hasNot(s.changes, /./)
+})
 
 test('an engine run that is new and one that ended are seen, and one in a folder nobody looked in is not new', () => {
   const live = sinceOf(at(AT, {}), at(LATER, { runs: { docs: known([engineRun('20261210-a')]) } }))
