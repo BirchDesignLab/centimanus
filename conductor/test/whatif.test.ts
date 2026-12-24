@@ -293,6 +293,17 @@ test('further on: a step that was crowded out gets the place the one before it l
   assert.match(shared, /1\. if review-signal were merged: docs would have a place\n {2}2\. if all that, and docs were merged: ship would become ready \(yours to do\)\n {2}3\. if all that, and you had done ship: nothing more/)
 })
 
+test('further on: a layer that moves nothing says "nothing more" only when every place after it is known', () => {
+  // c and d may both be running, so whether b, which is ready, has a place is not known, before e and after it.
+  const p = program([wave('e', ['ruled:y']), wave('b'), wave('c'), wave('d')], { atOnce: 2 })
+  const cut = (runId: string): Doc => ({ runId, ended: { notKnown: 'its journal is cut' } })
+  const over = { runs: { e: [], b: [], c: [cut('rc')], d: [cut('rd')] } }
+  const w = compare(p, over, [{ ruled: 'y' }])
+  const last = w.difference.furtherOn.layers.at(-1) ?? assert.fail('no layer')
+  assert.deepEqual([last.moves, last.fitNotKnown.map((x) => x.step)], [false, ['b']])
+  assert.match(whatIfText(w), /if e were merged: nothing more that is known; whether b has a place is not known/)
+})
+
 test('further on: a step that opens with no place is not supposed done, and one that loses its place is named', () => {
   const none = lantern([RULED, MERGED, { atOnce: 1 }])
   assert.deepEqual(none.difference.furtherOn.layers, [])

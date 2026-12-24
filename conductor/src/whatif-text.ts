@@ -143,7 +143,11 @@ function layerText(l: Layer): string {
   for (const x of l.fitNotKnown) if (!ready.has(x.step) && x.placeBefore !== 'not known') parts.push(`whether ${x.step} would have a place is not known`)
   const without = l.wouldNotFit.filter((x) => !ready.has(x.step))
   for (const x of without) if (x.placeBefore !== 'would not fit') parts.push(`${x.step} would have no place${x.placeBefore === 'would fit' ? ' any more' : ''}`)
-  if (!l.moves) parts.push('nothing more')
+  if (!l.moves) {
+    // Whether one of these gets its place here is not known, so it may be more.
+    const open = l.fitNotKnown.filter((x) => !ready.has(x.step) && x.placeBefore === 'not known').map((x) => x.step)
+    parts.push(open.length > 0 ? `nothing more that is known; whether ${open.join(', ')} ${open.length === 1 ? 'has' : 'have'} a place is not known` : 'nothing more')
+  }
   const still = without.filter((x) => x.placeBefore === 'would not fit').map((x) => x.step)
   if (still.length > 0) parts.push(`still no place for ${still.join(', ')}`)
   return parts.join('; ')
