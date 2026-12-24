@@ -3,8 +3,10 @@ import type { Area, Point, Projection } from './relief.ts'
 import type { Viewport } from '../../../atlas/src/nav/index.ts'
 
 export type Frame = Projection & { w: number; h: number; unit: number }
-export function frame(w: number, h: number, flat: boolean): Frame {
-  const tall = w < h * .94
+// `tall` lays the map on its side. A panel must not do that: with one open the whole stage says it,
+// and what the panel leaves only says how large the map is.
+export const upright = (w: number, h: number) => w < h * .94
+export function frame(w: number, h: number, flat: boolean, tall = upright(w, h)): Frame {
   const unit = tall ? Math.min(w / 786, h / (flat ? 1310 : 1110)) : Math.min(w / 1160, h / (flat ? 940 : 737))
   return { w, h, flat, tall, unit }
 }
@@ -33,15 +35,33 @@ export function slip(width: number, zoom: number) {
 }
 
 // The view that shows all these places clear of the edges and of what covers the map, nearest to
-// the one given. It pans first and zooms out only when no pan is enough. At the smallest zoom it
-// shows as many as it can. Nothing here is saved: the view given is still the person's own.
+// the one given. It pans first and zooms out only when no pan is enough, never so far that pieces
+// come to lie on each other. When that is not enough either it shows as many as it can, the first
+// ones first. Nothing here is saved: the view given is still the person's own.
 export function sight(points: Point[], view: Viewport, f: Frame, covers: Box[]): Viewport {
   if (!points.length) return view
+  const at = (zoom: number) => points.map(p => screen(project(p, f), { ...view, zoom }, f))
+  const go = (zoom: number, by: Point) =>
+    by.x || by.y || zoom !== view.zoom ? move({ ...view, zoom }, f, { x: 0, y: 0 }, by, zoom) : view
+  const start = hidden(at(view.zoom), slip(f.w, view.zoom))
+  let last = view.zoom
   for (let zoom = view.zoom; ; zoom = Math.max(.38, zoom / 1.04)) {
-    const at = points.map(p => screen(project(p, f), { ...view, zoom }, f))
-    const by = shift(at, slip(f.w, zoom), f, covers, zoom <= .38)
-    if (by) return by.x || by.y || zoom !== view.zoom ? move({ ...view, zoom }, f, { x: 0, y: 0 }, by, zoom) : view
+    const now = at(zoom), size = slip(f.w, zoom)
+    // A pair that starts out on top of each other cannot be read anyway, so it stops nothing.
+    if (hidden(now, size).every((part, i) => part <= start[i]! + .001 || start[i]! >= .5)) {
+      const by = shift(now, size, f, covers, false)
+      if (by) return go(zoom, by)
+      last = zoom
+    }
+    if (zoom <= .38) break
   }
+  return go(last, shift(at(last), slip(f.w, last), f, covers, true)!)
+}
+
+// For each pair of pieces, how much of one the other hides, from 0 to 1.
+function hidden(at: Point[], { w, h }: { w: number; h: number }) {
+  return at.flatMap((a, i) => at.slice(i + 1).map(b =>
+    Math.max(0, 1 - Math.abs(a.x - b.x) / w) * Math.max(0, 1 - Math.abs(a.y - b.y) / h)))
 }
 
 // The shortest pan that clears every piece. It ends at rest, or where a piece touches an edge or a
@@ -59,11 +79,13 @@ function shift(at: Point[], size: { w: number; h: number }, f: Frame, covers: Bo
   const xs = stops(at.map(p => p.x), dx, f.w, covers.flatMap(c => [c.x - dx, c.x + c.w + dx]))
   const ys = stops(at.map(p => p.y), dy, f.h, covers.flatMap(c => [c.y - dy, c.y + c.h + dy]))
   const tries = xs.flatMap(x => ys.map(y => ({ x, y }))).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+  // One more piece is worth more than any choice of which, and an earlier one more than all after it.
+  const worth = at.map((_, i) => 2 ** at.length + 2 ** (at.length - 1 - i)), whole = worth.reduce((a, b) => a + b)
   let best: Point | null = null, most = 0
   for (const d of tries) {
-    const n = at.filter(p => clear(p.x + d.x, p.y + d.y)).length
-    if (n === at.length) return d
-    if (n > most) { best = d; most = n }
+    const sum = at.reduce((n, p, i) => clear(p.x + d.x, p.y + d.y) ? n + worth[i]! : n, 0)
+    if (sum === whole) return d
+    if (sum > most) { best = d; most = sum }
   }
   // Not even one fits: the first of them in the middle.
   return some ? best ?? { x: f.w / 2 - at[0]!.x, y: f.h / 2 - at[0]!.y } : null

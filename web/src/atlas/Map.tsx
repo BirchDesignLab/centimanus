@@ -5,7 +5,7 @@ import { here } from '../../../atlas/src/nav/index.ts'
 import type { Viewport } from '../../../atlas/src/nav/index.ts'
 import { areas, relief, project, summit } from './relief.ts'
 import type { Area, Point } from './relief.ts'
-import { frame, move, screen, sight, slip, under } from './geometry.ts'
+import { frame, move, screen, sight, slip, under, upright } from './geometry.ts'
 import type { Box } from './geometry.ts'
 import { directory, project as example } from './workspace.ts'
 import type { Board, Proposal, Workspace } from './workspace.ts'
@@ -78,7 +78,7 @@ function useCamera(target: Viewport, step: number) {
 export function MapSurface({ file, reading, inspect, showGauge, draft, reposition, day, tool, selected, linking, view, edit, visit, write, add, drop, flatten, reset, title, leave, eye }: Props) {
   const coast = useRef<HTMLCanvasElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null), host = useRef<HTMLDivElement>(null)
-  const [size, resize] = useState({ w: 0, h: 0 })
+  const [size, resize] = useState({ w: 0, h: 0, tall: false })
   const [ink, sketch] = useState<Point[]>([])
   const [moving, place] = useState<Held | null>(null)
   const [over, highlight] = useState<Area | null>(null)
@@ -87,7 +87,7 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
   const held = useRef<Held | null>(null), timer = useRef(0)
   const hold = (to: Held | null) => { held.current = to; place(to) }
   const { board, nav, flat } = file, sample = here(nav).ref.project === example
-  const { w, h } = size, f = frame(w, h, flat), { tall } = f
+  const { w, h, tall } = size, f = frame(w, h, flat, tall)
   // The saved view is the person's own. When it does not show the draft, or else the selected note,
   // the map is turned aside to show it, until they pan or zoom or its reason is gone.
   const saved = here(nav).viewport
@@ -107,8 +107,9 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
   const at = (p: Point) => under(p, v, f)
 
   const measure = () => {
-    const { clientWidth: w, clientHeight: h } = host.current!
-    resize(was => was.w === w && was.h === h ? was : { w, h })
+    const el = host.current!, { clientWidth: w, clientHeight: h } = el, stage = el.closest('.at-stage') ?? el
+    const tall = upright(stage.clientWidth, stage.clientHeight)
+    resize(was => was.w === w && was.h === h && was.tall === tall ? was : { w, h, tall })
   }
   // A panel that opens is measured with it. The observer hears of the rest, a frame later.
   useLayoutEffect(measure)
@@ -150,7 +151,7 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
   // A draft just kept is still what the view was turned for. Before, discard and undo are not.
   const key = draft || board.notes.some(n => trial.current.split(',').includes(n.id)) ? trial.current : ''
   const picked = draft ? undefined : board.notes.find(n => n.id === selected)
-  const space = [w, h, flat].join(), mark = picked?.id ?? ''
+  const space = [w, h, tall, flat].join(), mark = picked?.id ?? ''
   useLayoutEffect(() => {
     if (!w || !h) return
     const was = looks.current.get(key), stays = last.current === space + key
@@ -212,11 +213,14 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
   }, [sample, board.notes, moving, draft, v, w, h, flat, day])
   function slipPosition(id: string): CSSProperties {
     const p = offsets.get(id)!
-    const elementWidth = slip(w, v.zoom).w
-    const right = w - elementWidth / 2 - 8
-    // Keep a readable label at the edge without moving its anchor.
-    const x = p.x < 0 || p.x > w ? p.x : Math.max(elementWidth / 2 + 8, Math.min(right, p.x))
-    return { top: p.y, left: x, width: elementWidth }
+    const { w: width, h: height } = slip(w, v.zoom), right = w - width / 2 - 8
+    // Keep a readable label at the edge without moving its anchor, unless it would come over another.
+    const x = p.x < 0 || p.x > w ? p.x : Math.max(width / 2 + 8, Math.min(right, p.x))
+    const over = x !== p.x && slips.some(n => {
+      const o = offsets.get(n.id)!
+      return Math.abs(o.y - p.y) < height && Math.abs(o.x - x) < width && Math.abs(o.x - x) < Math.abs(o.x - p.x)
+    })
+    return { top: p.y, left: over ? p.x : x, width }
   }
   const depth = here(nav).ref.kind
   const instrument = showGauge && (depth === 'run' || depth === 'result')
