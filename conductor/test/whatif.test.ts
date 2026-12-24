@@ -321,7 +321,7 @@ test('further on: whose place is not known is said, not passed over', () => {
   const w = compare(p, { holds: { notKnown: 'nobody was asked' } }, [{ ruled: 'x' }])
   assert.match(whatIfText(w), /1\. if a were merged: b would become ready \(whether there is a place is not known\)/)
   assert.deepEqual(w.difference.furtherOn.layers[0]?.fitNotKnown.map((x) => x.step), ['b', 'c'])
-  const q = program([wave('a', ['ruled:x']), wave('b', ['merged:a', 'done:y']), wave('c'), you('y')])
+  const q = program([you('y'), wave('a', ['ruled:x']), wave('b', ['merged:a', 'done:y']), wave('c')])
   const rival = compare(q, { done: { notKnown: 'locked' } }, [{ ruled: 'x' }]).difference.furtherOn.layers[0]
   assert.deepEqual([rival?.wouldNowFit, rival?.fitNotKnown.map((x) => x.step)], [[], ['c']], 'with a merged b may be ready, and it is ahead of c')
 })
