@@ -175,6 +175,19 @@ test('the shards of a small repo, run: together every file once, a new file and 
   write('server/test/hollow.test.ts', "import { describe } from 'node:test'\ndescribe('nothing in it', () => {})\n")
   write('server/test/elsewhere.test.ts', "import './cases.ts'\n")
   write('server/test/cases.ts', PASSES)
+  // A test that runs a test script of its own hands it the reporters, and that process empties the
+  // files they write to. It must not take the names of the files before it along.
+  write('wire/test/fails.ts', "import { test } from 'node:test'\ntest('fails on purpose', () => { throw new Error('on purpose') })\n")
+  write('wire/test/starts.test.ts', [
+    "import assert from 'node:assert/strict'",
+    "import { spawnSync } from 'node:child_process'",
+    "import { test } from 'node:test'",
+    "test('starts a test script', async () => {",
+    "  await new Promise((resolve) => setTimeout(resolve, 700))",
+    "  const { NODE_TEST_CONTEXT, ...env } = process.env",
+    "  assert.equal(spawnSync(process.execPath, ['wire/test/fails.ts'], { env }).status, 1)",
+    "})",
+  ].join('\n'))
   for (const check of Object.keys(SPLIT)) {
     for (let i = 1; i <= SHARDS; i++) {
       // Off a disk with short names, the short-name run has nothing to show and says so: its lists
@@ -188,7 +201,7 @@ test('the shards of a small repo, run: together every file once, a new file and 
   }
   const held = runIn(['scripts/ci/shards.mjs'])
   assert.equal(held.code, 0, held.out)
-  assert.match(held.out, new RegExp(`runs ${TEST_DIRS.length + 4} files`))
+  assert.match(held.out, new RegExp(`runs ${TEST_DIRS.length + 5} files`))
   assert.match(held.out, /server\/test\/empty\.test\.ts ran with no case in it/)
   assert.match(held.out, /server\/test\/hollow\.test\.ts ran with no case in it/)
   const files = readLists(path.join(world, 'ci-results')).flatMap((l) => JSON.parse(l.text)).filter((l) => l.check === 'test').flatMap((l) => l.files)
