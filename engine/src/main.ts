@@ -53,7 +53,7 @@
 //   started and then the run. Both seat maps the run may settle on are printed first, with each
 //   seat's permissions and the cap.
 //   It exits 0 when the script returned, but 3 when a reader knew the script (the kit's task, wave
-//   and review, or a brief) and it came out stopped or parked.
+//   and review, or a brief) and it came out stopped or parked, or a review's result cannot be read.
 //
 //   --hold-max-min: when a vendor refuses a call for usage (Codex with no fallback named, or Claude),
 //     the longest the call waits for the window to reset before it is made again. 330 by default;
@@ -75,6 +75,9 @@
 //   A wave that left a task parked, or whose child threw, goes on as a new wave of the tasks not
 //   done, from the checkout's HEAD, with the carried lines it returned: the parked task is the
 //   controller's to rule on, and nothing is replayed.
+//   A branch review that wants a fresh one is run again with the same args and none of the answers:
+//   nothing is replayed, and the checkout must be clean and at the head the args name. One that left
+//   findings after its fix pass is ruled on, not gone on from: name the new head with --args.
 //   It exits as the run it starts would: 0 when it returned, but 3 when a reader knew the script and
 //   it came out stopped or parked (a kit task or wave, or a brief by the brief's own rules).
 //
@@ -282,7 +285,7 @@ async function seatsCommand(argv: string[]): Promise<number> {
 // What a run that goes on from another is given beyond a launch's own.
 // `retry`: the wave went on from the run before by itself, this many times so far (its --retries).
 // `branch`: the run is a branch of it (branchCommand), from one call, in another worktree.
-type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null; says: string[]; retry?: number; branch?: Branch }
+type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null; says: string[]; fresh?: boolean; retry?: number; branch?: Branch }
 
 // A run as it was launched and as it ended. `runId` is null when nothing was started.
 type Launched = { code: number; runId: string; end: RunEnd }
@@ -294,11 +297,12 @@ async function runCommand(argv: string[]): Promise<number> {
 // A run that returned exits 0, unless a reader knew its script and read it as not complete (a kit
 // task or wave that stopped or parked, a brief whose seat stopped to ask): then 3, as wave and brief
 // say. A script no reader knows only returned, and exits 0 as before. Seen 12-17 (#39): a continue
-// of a wave that ended with a task parked exited 0.
+// of a wave that ended with a task parked exited 0. A review whose result cannot be read exits 3 too:
+// 0 would be taken for its approval.
 function readerCode(got: Launched): number {
   if (got.code !== 0 || got.end.how !== 'returned') return got.code
   const p = readPrior(dataDir(), got.runId)
-  return !('refused' in p) && p.outcome && p.outcome.what !== 'complete' ? 3 : 0
+  return !('refused' in p) && (p.unread || (p.outcome && p.outcome.what !== 'complete')) ? 3 : 0
 }
 
 async function waveCommand(argv: string[]): Promise<number> {
@@ -429,7 +433,7 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
   if (!p.launch) says.push('that run kept no options (it was made before they were kept): --add-dir, --timeout-min and the like are as named here, or the defaults')
   if (!rest.includes('--cap')) says.push(`cap: ${left} paid attempt(s), what is left of that run's ${p.cap}`)
   if (edited) says.push('the script has changed since that run: a call it now words differently is made again, and every call after it')
-  return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says, ...(retry ? { retry } : {}) })
+  return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says, ...(plan.fresh ? { fresh: true } : {}), ...(retry ? { retry } : {}) })
 }
 
 // A run as the developer is told it ended.
@@ -713,7 +717,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { ru
       ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
       ...(o.wait ? { wait: true } : {}),
       launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}) },
-      ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}) } : {}),
+      ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
       guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, ...(pingNow() ? { ping: pingNow() as () => Promise<Ping> } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
@@ -939,7 +943,7 @@ async function waitCommand(argv: string[]): Promise<number> {
 }
 
 // Importing this file (a test does) starts nothing: the commands are run only when it is the program.
-export { branchCommand, briefCommand, continueCommand }
+export { branchCommand, briefCommand, continueCommand, runCommand }
 async function main(): Promise<void> {
   try {
     const [command, ...rest] = process.argv.slice(2)

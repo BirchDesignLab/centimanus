@@ -80,7 +80,7 @@ export function endedSays(data: string, runId: string): { code: number; lines: s
   lines.push(...whatNow(p))
   const complete = brief
     ? briefOutcome(p.how, p.failed, p.finish, p.outcome?.what === 'stopped').complete
-    : p.how === 'returned' && p.failed === 0 && (p.outcome === null || p.outcome.what === 'complete')
+    : p.how === 'returned' && p.failed === 0 && !p.unread && (p.outcome === null || p.outcome.what === 'complete')
   return { code: complete ? 0 : 3, lines }
 }
 

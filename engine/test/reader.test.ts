@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { briefLeft, briefStop, readResult } from '../src/reader.ts'
+import { ART, R1, finding, reviewOf } from './review-shape.ts'
 
 // The shapes are the kit's scripts' own returns.
 
@@ -44,11 +45,123 @@ test('a wave: which task it stopped at, and whether it is answered or begun agai
 })
 
 test('a review: approved, minors only, or stopped', () => {
-  assert.equal(readResult('branch-review', { verdict: 'approve', reviewedSha: 'h', findings: [] })?.next, 'nothing')
+  assert.equal(readResult('branch-review', reviewOf({ verdict: 'approve' }))?.next, 'nothing')
   const minors = readResult('branch-review', { verdict: 'fixes', stopped: 'minorsOnly', reviewedSha: 'h' })
   assert.deepEqual([minors?.outcome.what, minors?.next], ['stopped', 'fresh-review'])
   const ruler = readResult('branch-review', { verdict: 'fixes', stopped: 'ruler', escalated: [{}, {}], reviewedSha: 'h' })
   assert.deepEqual([ruler?.next, ruler?.outcome.escalated, ruler?.outcome.stopPoint], ['answer', 2, 'ruler'])
+})
+
+// An approve that is not believed: stopped, a fresh review, and the reason in words.
+function freshBecause(result: unknown, why: RegExp): void {
+  const got = readResult('branch-review', result)
+  assert.deepEqual([got?.outcome.what, got?.next, got?.outcome.stopPoint], ['stopped', 'fresh-review', undefined], JSON.stringify(result))
+  assert.match(String(got?.outcome.problem), why)
+}
+
+test('a review whose one fix pass left findings is not approved: they are counted, with how many block, and adjudicated', () => {
+  const left = [finding('F1', 'critical'), finding('F2', 'important'), finding('F3', 'minor')]
+  assert.deepEqual(readResult('branch-review', reviewOf({ findings: left, residual: left, fixCommits: [] })), {
+    outcome: { what: 'stopped', questions: 0, escalated: 0, parked: 0, head: R1, residual: 3, residualBlocking: 2 }, next: 'adjudicate',
+  })
+  // The re-reviewer may say fixes and name nothing that is left. It is no approval, and says so.
+  const none = readResult('branch-review', reviewOf({ residual: [] }))
+  assert.deepEqual([none?.outcome.what, none?.next, none?.outcome.residual], ['stopped', 'adjudicate', 0])
+  assert.match(String(none?.outcome.problem), /names no finding/)
+  // A severity that cannot be read is not counted as harmless: how many block is then not said.
+  const odd = readResult('branch-review', reviewOf({ residual: [finding('F1', 'critical'), { id: 'F2' }] }))
+  assert.deepEqual([odd?.next, odd?.outcome.residual, 'residualBlocking' in (odd?.outcome ?? {})], ['adjudicate', 2, false])
+  // Minors alone never started a fix pass: they are counted too, to be filed.
+  assert.equal(readResult('branch-review', reviewOf({ stopped: 'minorsOnly', residual: [finding('F1', 'minor')] }))?.outcome.residual, 1)
+})
+
+test('a fixes result without the fields every review returns is not read', () => {
+  assert.equal(readResult('branch-review', { verdict: 'fixes' }), null)
+  for (const k of ['reviewedSha', 'artifactPath', 'artifactWritten', 'findings', 'residual']) {
+    assert.equal(readResult('branch-review', reviewOf({ [k]: undefined })), null, `${k} missing`)
+    assert.equal(readResult('branch-review', reviewOf({ [k]: 7 })), null, `${k} of the wrong type`)
+  }
+  assert.equal(readResult('branch-review', reviewOf({ stopped: 7 })), null, 'a stop that does not say where')
+  assert.equal(readResult('branch-review', reviewOf({ stopped: '' })), null)
+})
+
+test('an approval whose configured artifact is reported not written wants a fresh review, and says who reports it', () => {
+  const result = reviewOf({ verdict: 'approve', artifactPath: ART, artifactWritten: false })
+  assert.deepEqual(readResult('branch-review', result), {
+    outcome: { what: 'stopped', problem: `the review reports that its artifact was not written: ${ART}`, questions: 0, escalated: 0, parked: 0, head: R1, residual: 0, residualBlocking: 0 }, next: 'fresh-review',
+  })
+})
+
+test('an approval with no artifact configured, or with its artifact written, is complete; minor findings left are told and stop nothing', () => {
+  const bare = readResult('branch-review', reviewOf({ verdict: 'approve' }))
+  assert.deepEqual(bare, { outcome: { what: 'complete', questions: 0, escalated: 0, parked: 0, head: R1, residual: 0, residualBlocking: 0 }, next: 'nothing' })
+  const minors = [finding('F1', 'minor'), finding('F2', 'minor')]
+  const written = readResult('branch-review', reviewOf({ verdict: 'approve', artifactPath: ART, artifactWritten: true, findings: minors, residual: minors }))
+  assert.deepEqual([written?.outcome.what, written?.next, written?.outcome.residual, written?.outcome.residualBlocking], ['complete', 'nothing', 2, 0])
+  // `findings` is what the first review found, those a fix pass settled included. It decides nothing.
+  assert.equal(readResult('branch-review', reviewOf({ verdict: 'approve', findings: [finding('F1', 'critical')] }))?.next, 'nothing')
+  // A kit older than 1.7.7 returned no `concerns`: the one field of the shape that came later.
+  assert.equal(readResult('branch-review', reviewOf({ verdict: 'approve', concerns: undefined }))?.next, 'nothing')
+})
+
+test('an approval is never complete on a field that is missing, of the wrong type, or against it', () => {
+  const approve = (over: Record<string, unknown>) => reviewOf({ verdict: 'approve', artifactPath: ART, artifactWritten: true, ...over })
+  assert.equal(readResult('branch-review', approve({}))?.next, 'nothing', 'whole, it is complete')
+  for (const k of ['reviewedSha', 'artifactPath', 'artifactWritten', 'findings', 'residual']) {
+    freshBecause(approve({ [k]: undefined }), new RegExp(`cannot be read.*${k}`))
+    freshBecause(approve({ [k]: 7 }), new RegExp(`cannot be read.*${k}`))
+  }
+  freshBecause(approve({ artifactPath: '' }), /artifactPath/)
+  freshBecause(approve({ artifactPath: '  ' }), /artifactPath/)
+  freshBecause(approve({ artifactWritten: 'true' }), /artifactWritten/)
+  freshBecause(approve({ artifactWritten: null }), /artifactWritten/)
+  freshBecause(approve({ residual: { 0: 'x' } }), /residual/)
+  freshBecause(approve({ reviewedSha: null }), /reviewedSha/)
+  freshBecause(approve({ reviewedSha: 'HEAD' }), /reviewedSha/)
+  freshBecause(approve({ stopped: null }), /stopped/)
+  freshBecause(approve({ stopped: true }), /stopped/)
+  freshBecause({ verdict: 'approve' }, /reviewedSha, artifactPath, artifactWritten, findings, residual/)
+  // No review the kit ever returned was this thin, so it is broken and not old.
+  freshBecause({ verdict: 'approve', reviewedSha: R1, findings: [] }, /artifactPath, artifactWritten, residual/)
+  // No artifact is configured, and one is said to be written: the two do not go together.
+  freshBecause(approve({ artifactPath: null }), /written.*names none/)
+  freshBecause(approve({ residual: [finding('F1', 'important')] }), /not known to be minor/)
+  freshBecause(approve({ residual: [{ id: 'F1' }] }), /not known to be minor/)
+})
+
+test('a stray artifact is told on every ending that reports one, and an approval that has one wants a fresh review', () => {
+  const stray = { artifactPath: ART, artifactWritten: false, strayArtifact: ART }
+  const read = (over: Record<string, unknown>) => readResult('branch-review', reviewOf({ ...stray, ...over }))
+  // The kit says it of an approval when the sha the reviewer reported was not git's, so the file vouches
+  // for another head, or when the file is left from before the fix pass. artifactWritten is false in both.
+  const approve = read({ verdict: 'approve' })
+  assert.deepEqual([approve?.outcome.what, approve?.next, approve?.outcome.strayArtifact], ['stopped', 'fresh-review', ART])
+  assert.match(String(approve?.outcome.problem), /stray/)
+  assert.deepEqual([read({})?.next, read({})?.outcome.strayArtifact], ['adjudicate', ART])
+  for (const stopped of ['minorsOnly', 'ruler', 'fixer', 're-review', 'precondition']) assert.equal(read({ stopped })?.outcome.strayArtifact, ART, stopped)
+  assert.equal('strayArtifact' in (readResult('branch-review', reviewOf({ stopped: 'ruler' }))?.outcome ?? {}), false)
+})
+
+test('an approval that reports its artifact both written and stray contradicts itself, and wants a fresh review', () => {
+  const both = reviewOf({ verdict: 'approve', artifactPath: ART, artifactWritten: true, strayArtifact: ART })
+  freshBecause(both, /stray/)
+  assert.equal(readResult('branch-review', both)?.outcome.strayArtifact, ART)
+  freshBecause({ ...both, strayArtifact: true }, /strayArtifact/)
+})
+
+test('every stop of a review is read as before', () => {
+  const at = (over: Record<string, unknown>) => {
+    const got = readResult('branch-review', reviewOf(over))
+    return [got?.outcome.what, got?.next, got?.outcome.stopPoint, got?.outcome.problem, got?.outcome.questions, got?.outcome.escalated]
+  }
+  const early = { reviewedSha: null, findings: [], residual: [] }
+  assert.deepEqual(at({ ...early, stopped: 'reviewer' }), ['stopped', 'answer', 'reviewer', undefined, 0, 0])
+  assert.deepEqual(at({ ...early, stopped: 'precondition', stopPoint: 'precondition:reviewer', problem: 'reviewer: tree dirty' }), ['stopped', 'answer', 'precondition:reviewer', 'reviewer: tree dirty', 0, 0])
+  assert.deepEqual(at({ stopped: 'ruler', escalated: [{}, {}] }), ['stopped', 'answer', 'ruler', undefined, 0, 2])
+  assert.deepEqual(at({ stopped: 'fixer', questions: ['which?'] }), ['stopped', 'answer', 'fixer', undefined, 1, 0])
+  assert.deepEqual(at({ stopped: 're-review' }), ['stopped', 'answer', 're-review', undefined, 0, 0])
+  const minors = [finding('F1', 'minor')]
+  assert.deepEqual(at({ stopped: 'minorsOnly', findings: minors, residual: minors }), ['stopped', 'fresh-review', 'minorsOnly', undefined, 0, 0])
 })
 
 test('a script with no reader, or a result its reader does not know, is not read', () => {

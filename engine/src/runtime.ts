@@ -99,6 +99,9 @@ export type RunSpec = {
   // paid for, until the first call that is not, as the vendor's own resume does. From then on
   // every call runs: what comes after a call that ran again cannot be taken from before it.
   replay?: Map<string, unknown>
+  // The run follows another and takes nothing from it (a fresh review): it is checked as a first launch
+  // is, the tree clean and HEAD the one its args name.
+  fresh?: boolean
   // The run is a branch of the one `follows` names, from one of its calls (`branch.key`). The first
   // call it must pay for has to be that one, and the seat map has to name its seat (`calls`): any
   // other ends the run before anything is reserved. A checked branch starts exactly at `branch.commit`.
@@ -359,7 +362,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       meter.look('codex', l)
       return l
     } }
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch, ...(o.branch ? { at: o.branch.commit } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
+    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh, ...(o.branch ? { at: o.branch.commit } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
     if (checked.reasons.length) {
       // A vendor's window that refused the launch is signalled before the refusal's own lines.
       const at = now()

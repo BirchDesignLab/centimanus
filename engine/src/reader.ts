@@ -3,7 +3,7 @@
 // reader only "returned", which is never worded or drawn as passed. Pure.
 //
 // The shapes are from the kit's scripts as installed here (sdd-task, sdd-wave, branch-review),
-// read 11-24-26.
+// read 11-24-26; branch-review's again 12-23-26, from kit 0.2.0 to tare 1.7.26.
 
 export type Next =
   | 'nothing'
@@ -11,6 +11,7 @@ export type Next =
   | 'rule' // rule on what is parked
   | 'new-wave' // start a new wave from the returned head and carried lines
   | 'fresh-review' // run a fresh review
+  | 'adjudicate' // rule on the findings a review's one fix pass left: it is not approved
 
 export type Outcome = {
   what: 'complete' | 'parked' | 'stopped'
@@ -21,6 +22,12 @@ export type Outcome = {
   parked: number
   problem?: string
   head?: string
+  // A review's, when it says them. Findings it left, and how many of them are critical or important
+  // (not said when a severity cannot be read). The file it reports as stray: written, and vouching for
+  // no approval.
+  residual?: number
+  residualBlocking?: number
+  strayArtifact?: string
 }
 
 export type Reading = { outcome: Outcome; next: Next }
@@ -58,19 +65,68 @@ function wave(r: Record<string, unknown>): Reading | null {
   return { outcome, next: 'answer' }
 }
 
-function review(r: Record<string, unknown>): Reading | null {
-  const head = text(r.reviewedSha)
-  const base = { questions: count(r.questions), escalated: count(r.escalated), parked: 0, head }
-  const stopped = text(r.stopped)
-  if (r.verdict === 'approve' && !stopped) return { outcome: { what: 'complete', ...base }, next: 'nothing' }
-  if (r.verdict !== 'fixes' && r.verdict !== 'approve') return null
-  // A review with only minors is not answered: it wants a fresh review.
-  if (stopped === 'minorsOnly') return { outcome: { what: 'stopped', stopPoint: stopped, ...base }, next: 'fresh-review' }
-  if (stopped) return { outcome: { what: 'stopped', stopPoint: text(r.stopPoint) ?? stopped, problem: text(r.problem), ...base }, next: 'answer' }
+// A review's findings by what they weigh. The kit's own rule: critical and important block.
+const severity = (f: unknown) => obj(f)?.severity
+const blocks = (f: unknown) => severity(f) === 'critical' || severity(f) === 'important'
+const minor = (f: unknown) => severity(f) === 'minor'
+
+// The fields a review's end is read from. The kit returns all of them on every ending, and has since
+// 0.2.0, so a result without one, or with one of another type, is broken and not old. (`concerns`,
+// which came with 1.7.7, is the one that an old result lacks; nothing here is read from it.) A review
+// that ended without a stop has a sha, which the kit takes from git and never from a reviewer.
+const REVIEW_FIELDS: Record<string, (v: unknown) => boolean> = {
+  reviewedSha: (v) => typeof v === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(v),
+  artifactPath: (v) => v === null || (typeof v === 'string' && v.trim() !== ''),
+  artifactWritten: (v) => typeof v === 'boolean',
+  findings: Array.isArray,
+  residual: Array.isArray,
+}
+
+// The kit's branch review, by the name in its script's meta.
+export const REVIEW = 'branch-review'
+
+// Why an approve is not one, or null when all of it holds. In words that say what the result
+// reports: nothing here opened a file.
+function doubt(r: Record<string, unknown>): string | null {
+  const bad = Object.entries(REVIEW_FIELDS).filter(([k, ok]) => !ok(r[k])).map(([k]) => k)
+  for (const k of ['stopped', 'strayArtifact']) if (r[k] !== undefined && !text(r[k])) bad.push(k)
+  if (bad.length) return `the review says approve, and its result is missing or cannot be read at: ${bad.join(', ')}`
+  const path = r.artifactPath as string | null
+  // Set when the reviewer's own sha was not git's, so the file names another head, or when the file is
+  // from before the fix pass. The kit never says written beside it.
+  if (r.strayArtifact !== undefined) return `the review reports that the artifact there is stray and stands for no approval: ${String(r.strayArtifact)}`
+  if (path === null && r.artifactWritten) return 'the review reports an artifact as written and names none'
+  if (path !== null && !r.artifactWritten) return `the review reports that its artifact was not written: ${path}`
+  if (!(r.residual as unknown[]).every(minor)) return 'the review says approve, and a finding it leaves is not known to be minor'
   return null
 }
 
-const READERS: Record<string, (r: Record<string, unknown>) => Reading | null> = { 'sdd-task': task, 'sdd-wave': wave, 'branch-review': review }
+function review(r: Record<string, unknown>): Reading | null {
+  if (r.verdict !== 'fixes' && r.verdict !== 'approve') return null
+  const left = Array.isArray(r.residual) ? r.residual : null
+  const known = left !== null && left.every((f) => blocks(f) || minor(f))
+  const residual = left === null ? {} : { residual: left.length, ...(known ? { residualBlocking: left.filter(blocks).length } : {}) }
+  const stray = text(r.strayArtifact)
+  const base = { questions: count(r.questions), escalated: count(r.escalated), parked: 0, head: text(r.reviewedSha), ...(stray ? { strayArtifact: stray } : {}) }
+  const stopped = text(r.stopped)
+  // A review with only minors is not answered: it wants a fresh review.
+  if (stopped === 'minorsOnly') return { outcome: { what: 'stopped', stopPoint: stopped, ...base, ...residual }, next: 'fresh-review' }
+  if (stopped) return { outcome: { what: 'stopped', stopPoint: text(r.stopPoint) ?? stopped, problem: text(r.problem), ...base }, next: 'answer' }
+  // An approve is complete only when everything it stands on is there. The minors it leaves are told
+  // and stop nothing.
+  if (r.verdict === 'approve') {
+    const problem = doubt(r)
+    if (problem !== null) return { outcome: { what: 'stopped', problem, ...base, ...residual }, next: 'fresh-review' }
+    return { outcome: { what: 'complete', ...base, ...residual }, next: 'nothing' }
+  }
+  // A `fixes` with no stop is the ordinary end of a review that was not approved: its one fix pass
+  // left findings. It is told from a malformed one by the same fields, all there and of their type.
+  if (r.stopped !== undefined || !Object.entries(REVIEW_FIELDS).every(([k, ok]) => ok(r[k]))) return null
+  const none = left?.length === 0 ? { problem: 'the review did not approve, and names no finding that is left' } : {}
+  return { outcome: { what: 'stopped', ...none, ...base, ...residual }, next: 'adjudicate' }
+}
+
+const READERS: Record<string, (r: Record<string, unknown>) => Reading | null> = { 'sdd-task': task, 'sdd-wave': wave, [REVIEW]: review }
 
 // The stop point a brief's seat stops at: the line it wrote, as it wrote it.
 export const BRIEF_STOP = 'STOP'
