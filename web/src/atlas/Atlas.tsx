@@ -10,7 +10,7 @@ import { areaRef, blank, decode, directory, encode, fromReport, initial, isExamp
 import type { Board, Collection, Entry, Note, Proposal, Workspace } from './workspace.ts'
 import { changeOf, isReport, isThere, markers, nameOf, placeLeft, returned, said, toReport, when } from './evidence.ts'
 import { Evidence } from './Evidence.tsx'
-import { arrange, fit, focusOn, frame, upright } from './geometry.ts'
+import { arrange, fit, focusOn, frame, glance, upright } from './geometry.ts'
 import { defaultView, MapSurface } from './Map.tsx'
 import type { Tool } from './Map.tsx'
 import { Icon, Seal } from './Icons.tsx'
@@ -163,9 +163,13 @@ export function Atlas() {
     if (thread && threadEnd.current) threadEnd.current.scrollTop = threadEnd.current.scrollHeight
   }, [thread, subject, entries.length])
 
-  // A step taken in the panel takes the button it was on away. The panel keeps the keyboard's place.
+  // A step taken in the panel takes the button it was on away. The panel keeps the keyboard's place,
+  // and the map has it when the panel closes.
   useEffect(() => {
-    if (seen.current !== shown && document.activeElement === document.body) panel.current?.focus({ preventScroll: true })
+    if (seen.current !== shown && document.activeElement === document.body) {
+      const to = shown ? panel.current : field.current!.querySelector<HTMLElement>('.at-map')
+      to?.focus({ preventScroll: true })
+    }
     seen.current = shown
   }, [shown])
 
@@ -177,7 +181,8 @@ export function Atlas() {
   }
   function view(viewport: Viewport) { turn(null); setFile({ nav: look(nav, { viewport }) }) }
   function reset() {
-    view(sample ? defaultView : fit([...board.notes, ...board.paths.flat(), ...(preview?.notes ?? [])], bounds()))
+    view(sample ? defaultView : report ? glance([...board.notes, ...(preview?.notes ?? [])], board.paths.flat(), bounds(), open ? 0 : 42)
+      : fit([...board.notes, ...board.paths.flat(), ...(preview?.notes ?? [])], bounds()))
   }
   function zoomTo(ref: Ref) {
     if (report) {
@@ -195,7 +200,7 @@ export function Atlas() {
   }
   function home() {
     summarize(true)
-    navigate(look(overview(nav), { viewport: report ? fit([...board.notes, ...board.paths.flat()], bounds()) : defaultView }))
+    navigate(look(overview(nav), { viewport: report ? glance(board.notes, board.paths.flat(), beside()) : defaultView }))
   }
   function closePanel() {
     if (thread) discuss(false)
@@ -313,8 +318,10 @@ export function Atlas() {
           const got = toReport(data)
           if (!got.ok) throw Error('This report was not opened. ' + got.why + '.')
           // An atlas of its own, so that it is never mixed with ideas or with another report.
-          const points = arrange([], false, markers(got.report).length, defaultView, { ...beside(), flat: false })
-          switchTo(fromReport(got.report, id(), points, () => id()))
+          const now = beside(), f = frame(now.w, now.h, false, now.tall)
+          const points = arrange([], false, markers(got.report).length, defaultView, f)
+          const opened = fromReport(got.report, id(), points, () => id())
+          switchTo({ ...opened, nav: look(opened.nav, { viewport: glance(points, [], f) }) })
           tell('Opened as an atlas of its own')
         } else {
           const saved = decode(raw)

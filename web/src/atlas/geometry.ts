@@ -58,6 +58,14 @@ export function sight(points: Point[], view: Viewport, f: Frame, covers: Box[]):
   return go(last, shift(at(last), slip(f.w, last), f, covers, true)!)
 }
 
+// A whole map at a glance: near enough that the pieces can be read, and then as many as there is room
+// for, the first ones first. The foot of the map is left to its buttons, and its head to the date
+// that stands there when no panel says it.
+export function glance(points: Point[], rest: Point[], f: Frame, head = 0): Viewport {
+  const v = fit([...points, ...rest], f), foot = 76
+  return sight(points, { ...v, zoom: Math.max(1, v.zoom) }, f, [{ x: 0, y: f.h - foot, w: f.w, h: foot }, { x: 0, y: 0, w: f.w, h: head }])
+}
+
 // For each pair of pieces, how much of one the other hides, from 0 to 1.
 function hidden(at: Point[], { w, h }: { w: number; h: number }) {
   return at.flatMap((a, i) => at.slice(i + 1).map(b =>

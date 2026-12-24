@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { go, here, overview, resume } from '../../atlas/src/nav/index.ts'
-import { arrange, fit, frame, move, screen, under } from '../../web/src/atlas/geometry.ts'
+import { arrange, fit, frame, glance, move, screen, slip, under } from '../../web/src/atlas/geometry.ts'
 import { project } from '../../web/src/atlas/relief.ts'
 import { areaRef, decode, encode, initial, keep, link, propose, removeNote, result, thoughts } from '../../web/src/atlas/workspace.ts'
 
@@ -79,5 +79,17 @@ test('the personal map can frame work placed beyond its first screen', () => {
   for (const p of points) {
     const shown = screen(project(p, f), v, f)
     assert.ok(shown.x >= 92 && shown.x <= f.w - 92 && shown.y >= 55 && shown.y <= f.h - 55)
+  }
+})
+
+test('at a glance the first markers of a report are in sight and none lies on another, however small the map', () => {
+  for (const [w, h, tall, least, head] of [[816, 738, false, 5, 0], [1211, 738, false, 5, 42], [375, 306, true, 2, 0], [320, 230, true, 1, 0], [375, 690, true, 3, 42]] as const) {
+    const f = frame(w, h, false, tall), points = arrange([], false, 5, { x: 0, y: 0, zoom: 1 }, f)
+    const v = glance(points, [], f, head), size = slip(w, v.zoom)
+    const at = points.map(p => screen(project(p, f), v, f))
+    const seen = at.map(p => p.x - size.w / 2 >= 0 && p.x + size.w / 2 <= w && p.y - size.h / 2 >= head && p.y + size.h / 2 <= h - 76)
+    assert.ok(seen[0], 'the place left at ' + w)
+    assert.ok(seen.filter(Boolean).length >= least, seen.join() + ' at ' + w)
+    for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) assert.ok(Math.abs(a.x - b.x) >= size.w - 1 || Math.abs(a.y - b.y) >= size.h - 1, 'they cover each other at ' + w)
   }
 })
