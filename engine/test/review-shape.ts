@@ -4,6 +4,9 @@
 // `escalated`, `questions`, `fixCommits` and `strayArtifact` are there only when they say something.
 // The names and shas are made up.
 
+import path from 'node:path'
+import type { Prior } from '../src/continue.ts'
+
 export const ART = 'docs/reviews/lantern-signal.md'
 export const R1 = '1'.repeat(40)
 
@@ -19,3 +22,15 @@ export function reviewOf(over: Record<string, unknown> = {}): Record<string, unk
   }
   return Object.fromEntries(Object.entries(whole).filter(([, v]) => v !== undefined))
 }
+
+// Runs of a branch review that returned, as continue.ts reads them: one complete, one whose approval
+// lacks its artifact, one that left findings and reports a stray file.
+export const UNWRITTEN = `the review reports that its artifact was not written: ${ART}`
+const none = { questions: 0, escalated: 0, parked: 0 }
+export const approved: Prior = {
+  runId: 'en_p', runDir: path.join('runs', 'en_p'), script: 'branch-review.js', scriptHash: null, cwd: 'repo', cap: 20, paid: 4, how: 'returned', next: 'nothing',
+  outcome: { what: 'complete', ...none, head: R1, residual: 0, residualBlocking: 0 },
+  args: { base: 'b'.repeat(40), head: R1, branch: 'lantern-signal' }, seatMap: null, launch: null, result: null, results: new Map(), failed: 0, root: 'branch-review',
+}
+export const unwritten: Prior = { ...approved, next: 'fresh-review', outcome: { what: 'stopped', problem: UNWRITTEN, ...none, head: R1, residual: 0, residualBlocking: 0 } }
+export const left: Prior = { ...approved, next: 'adjudicate', outcome: { what: 'stopped', ...none, head: R1, residual: 3, residualBlocking: 2, strayArtifact: ART } }
