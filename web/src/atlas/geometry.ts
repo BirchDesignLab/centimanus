@@ -65,32 +65,46 @@ function hidden(at: Point[], { w, h }: { w: number; h: number }) {
 }
 
 // The shortest pan that clears every piece. It ends at rest, or where a piece touches an edge or a
-// cover, so only those places are tried: each way across, and there the stretches up and down that
-// are open to each piece. `some`: the pan that clears the most, when none clears all.
+// cover, so only those places are tried: each way across, nearest first, and there the stretches up
+// and down that are open to each piece. `some`: the pan that clears the most, when none clears all.
 function shift(at: Point[], size: { w: number; h: number }, f: Frame, covers: Box[], some: boolean): Point | null {
   const dx = size.w / 2 + 8, dy = size.h / 2 + 8, e = .001
-  const ends = at.flatMap(p => [dx - p.x, f.w - dx - p.x, ...covers.flatMap(c => [c.x - dx - p.x, c.x + c.w + dx - p.x])])
+  const xs = at.map(p => p.x), ys = at.map(p => p.y)
+  const lo = dx - Math.min(...xs), hi = f.w - dx - Math.max(...xs)
+  if (!some && (lo > hi + e || Math.max(...ys) - Math.min(...ys) > f.h - 2 * dy + e)) return null
+  const ends = [0, ...xs.flatMap(x => [dx - x, f.w - dx - x, ...covers.flatMap(c => [c.x - dx - x, c.x + c.w + dx - x])])]
+    .filter(x => some || x >= lo - e && x <= hi + e).sort((a, b) => Math.abs(a) - Math.abs(b))
   const open = (p: Point, x: number) => {
     if (p.x + x < dx - e || p.x + x > f.w - dx + e) return []
-    let free = [[dy - p.y, f.h - dy - p.y]] as [number, number][]
+    let free = [{ a: dy - p.y, b: f.h - dy - p.y }]
     for (const c of covers) {
       if (p.x + x <= c.x - dx + e || p.x + x >= c.x + c.w + dx - e) continue
-      const from = c.y - dy - p.y, to = c.y + c.h + dy - p.y
-      free = free.flatMap(([a, b]) => [[a, Math.min(b, from)], [Math.max(a, to), b]] as [number, number][])
+      const a = c.y - dy - p.y, b = c.y + c.h + dy - p.y
+      free = free.flatMap(s => [{ a: s.a, b: Math.min(s.b, a) }, { a: Math.max(s.a, b), b: s.b }])
     }
-    return free.filter(([a, b]) => a <= b + e)
+    return free.filter(s => s.a <= s.b + e)
   }
   // One more piece is worth more than any choice of which, and an earlier one more than all after it.
   const worth = at.map((_, i) => 2 ** at.length + 2 ** (at.length - 1 - i)), whole = worth.reduce((a, b) => a + b)
-  let best: Point | null = null, most = some ? 0 : whole - 1, far = Infinity
-  for (const x of new Set([0, ...ends])) {
-    const free = at.map(p => open(p, x))
-    if (!some && free.some(l => !l.length)) continue
-    for (const y of [0, ...free.flat(2)]) {
+  let best: Point | null = null, most = some ? 1 : whole, far = Infinity
+  for (const x of ends) {
+    // What is left could at best come to this. Below what is found, or as much and further off, it is passed over.
+    let left = whole
+    const free: { a: number; b: number; worth: number }[] = []
+    for (let i = 0; i < at.length && left >= most; i++) {
+      const mine = open(at[i]!, x)
+      if (!mine.length) left -= worth[i]!
+      for (const s of mine) free.push({ ...s, worth: worth[i]! })
+    }
+    if (left < most || (left === most && Math.abs(x) >= far)) continue
+    const seen = new Set<number>()
+    for (const y of [0, ...free.flatMap(s => [s.a, s.b])]) {
       const d = Math.hypot(x, y)
-      if (most === whole && d >= far) continue
-      const sum = free.reduce((n, l, i) => l.some(([a, b]) => y >= a - e && y <= b + e) ? n + worth[i]! : n, 0)
-      if (sum > most || (best && sum === most && d < far)) { best = { x, y }; most = sum; far = d }
+      if (seen.has(y) || (left === most && d >= far)) continue
+      seen.add(y)
+      let sum = 0
+      for (const s of free) if (y >= s.a - e && y <= s.b + e) sum += s.worth
+      if (sum > most || (sum === most && d < far)) { best = { x, y }; most = sum; far = d }
     }
   }
   // Not even one fits: the first of them in the middle.

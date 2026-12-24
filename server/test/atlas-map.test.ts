@@ -125,6 +125,14 @@ test('a note moved by hand is where the hand put it through a preview, a move of
   for (const board of [kept, w.board]) held(decode(encode({ ...db, workspaces: [{ ...w, board }] }))!.workspaces[0]!.board)
 })
 
+test('a view saved from closer than the map goes itself is turned aside from rightly', () => {
+  const f = frame(1000, 700, false)
+  for (const set of [[{ x: 200, y: 90 }], [{ x: 200, y: 90 }, { x: 320, y: -60 }]]) {
+    const v = sight(set, { x: -40, y: 25, zoom: 7.5 }, f, [{ x: 800, y: 640, w: 180, h: 40 }])
+    assert.ok(set.every(p => clear(p, v, f, [])), JSON.stringify(v))
+  }
+})
+
 test('a map too small for one piece still puts it in the middle', () => {
   const f = frame(320, 50, false), p = { x: 900, y: 400 }
   const at = screen(project(p, f), sight([p], home, f, []), f)

@@ -141,8 +141,9 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
   const see = (points: Point[], from: Viewport) => sight(points, from, f, covers(host.current!))
   useLayoutEffect(() => {
     const kept = !draft && last.current?.draft?.notes[0]
-    // A draft just kept has not gone. It stays where it is seen.
-    if (w && h && !(kept && board.notes.includes(kept))) turn?.(see(aim, saved))
+    // A size that is not drawn yet comes round again. A draft just kept has not gone: it stays where it is seen.
+    if (!w || !h || w !== host.current!.clientWidth || h !== host.current!.clientHeight || kept && board.notes.includes(kept)) return
+    turn?.(see(aim, saved))
   }, [w, h, tall, flat, aim.map(n => n.id).join()])
   const follow = (p: Point) => {
     const to = see([p], shown)
@@ -181,7 +182,11 @@ export function MapSurface({ file, reading, inspect, showGauge, draft, repositio
   if (sample) for (const id of areas) offsets.set(id, px(summit(id, f)))
   for (const n of slips) offsets.set(n.id, world(moving?.id === n.id ? moving : n))
   useLayoutEffect(() => {
-    if (coast.current) islands(coast.current, [...offsets.values()], origin, w, h, v.zoom, flat, day)
+    // Once for a frame, however often the map is worked out before it.
+    const frame = requestAnimationFrame(() => {
+      if (coast.current) islands(coast.current, [...offsets.values()], origin, w, h, v.zoom, flat, day)
+    })
+    return () => cancelAnimationFrame(frame)
   }, [sample, board.notes, moving, draft, v, w, h, flat, day])
   function slipPosition(id: string): CSSProperties {
     const p = offsets.get(id)!
