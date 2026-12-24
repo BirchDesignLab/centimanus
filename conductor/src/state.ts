@@ -20,7 +20,9 @@
 //                                                        -> not known (a merged or an open one may be
 //                                                           cut away)
 //   4. the newest run's end, owner or outcome is not known, or the run list is not known
-//                                                        -> not known
+//                                                        -> not known. One case comes after 6 instead: a
+//      run that returned and of which only what it came to cannot be read (a review an older engine called
+//      complete, runs.ts). It is surely not running, so an open pull request is still there to merge.
 //   5. the newest run is live (not ended, owner alive)   -> running
 //   6. an open pull request into program.base            -> in review (the newest such one). A PR open
 //      into another branch is not this program's and is ignored.
@@ -96,14 +98,14 @@ export type StepState =
   // whether run_end's how was `returned`; next and stopPoint are the run's own (runs.ts): what a
   // `continue` accepts depends on them.
   | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; review?: Review })
-  | (Base & { kind: 'in review'; pr: PrRef })
+  | (Base & { kind: 'in review'; pr: PrRef; note?: string })
   | (Base & { kind: 'not known'; because: string[]; holdsSlot: boolean })
 
 export type StateKind = StepState['kind']
 
 export type QueueItem =
   // A pull request to merge.
-  | { kind: 'merge'; step: string; pr: PrRef; text: string }
+  | { kind: 'merge'; step: string; pr: PrRef; note?: string; text: string }
   // A you step whose needs hold.
   | { kind: 'you'; step: string; text: string }
   // A ruling that steps are ready but for. One item per ruling, steps in the program's order.
@@ -170,7 +172,9 @@ type Verdict =
   | { is: 'running'; runId: string }
   | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; review?: Review }
   | { is: 'finished'; runId: string }
-  | { is: 'unknown'; why: string }
+  // returned: the run surely ended, and only what it came to is not known. note: what an open pull request
+  // is to say of it, when the run is a review.
+  | { is: 'unknown'; why: string; returned?: true; note?: string }
 
 // What the newest run of the step says.
 function verdictOf(runs: Known<Run[]> | undefined): Verdict {
@@ -199,7 +203,7 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
     const review: Review = run.review ?? { why: said || (next === 'adjudicate' ? 'it left findings to rule on' : 'a fresh review is needed'), args: 'either', head: null }
     return { is: 'stopped', runId: id, how: 'stopped', asks: [], died: false, returned: true, next, stopPoint, review }
   }
-  if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}` }
+  if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}`, returned: true, ...(run.reviewNotKnown ? { note: '; whether its newest review approved it is not known' } : {}) }
   const what = run.what.value
   if (what === 'complete') return { is: 'finished', runId: id }
   if (what === 'stopped' || what === 'parked') {
@@ -227,10 +231,15 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
   if (!merged.known) return NK(step.id, [merged.why], true)
 
   const verdict = verdictOf(facts.runs.get(step.id))
-  if (verdict.is === 'unknown') return NK(step.id, [verdict.why], true)
+  if (verdict.is === 'unknown' && !verdict.returned) return NK(step.id, [verdict.why], true)
   if (verdict.is === 'running') return { kind: 'running', step: step.id, runId: verdict.runId, reason: `run ${verdict.runId} is running` }
   const open = openPr(step, program, facts)
-  if (open !== undefined) return { kind: 'in review', step: step.id, pr: ref(open), reason: `pull request #${open.number} is open: ${open.url}` }
+  if (open !== undefined) {
+    // A merge is the developer's, so what the newest review came to is said beside it.
+    const note = verdict.is === 'unknown' ? verdict.note : verdict.is === 'stopped' && verdict.review ? `; its newest review is not approved: ${verdict.review.why}` : undefined
+    return { kind: 'in review', step: step.id, pr: ref(open), ...(note ? { note } : {}), reason: `pull request #${open.number} is open: ${open.url}${note ?? ''}` }
+  }
+  if (verdict.is === 'unknown') return NK(step.id, [verdict.why], true)
   if (verdict.is === 'stopped') {
     const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.review ? `: not approved, ${verdict.review.why}` : ''}${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
     return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, ...(verdict.review ? { review: verdict.review } : {}), reason }
@@ -285,7 +294,7 @@ export function queue(states: StepState[], program: Program): QueueItem[] {
 
   for (const s of states) {
     const label = whatOf.get(s.step) === undefined ? s.step : `${s.step} (${whatOf.get(s.step)})`
-    if (s.kind === 'in review') items.push({ kind: 'merge', step: s.step, pr: s.pr, text: `merge pull request #${s.pr.number} for ${s.step}: ${s.pr.url}` })
+    if (s.kind === 'in review') items.push({ kind: 'merge', step: s.step, pr: s.pr, ...(s.note ? { note: s.note } : {}), text: `merge pull request #${s.pr.number} for ${s.step}: ${s.pr.url}${s.note ?? ''}` })
     else if (s.kind === 'ready' && s.owner === 'developer') items.push({ kind: 'you', step: s.step, text: `${label} is yours to do; then say it is done` })
     else if (s.kind === 'stopped') {
       const asks = s.asks.length > 0 ? `; it asks: ${s.asks.join(' | ')}` : ''

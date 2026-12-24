@@ -522,3 +522,15 @@ test('a review reported approved without its evidence is stopped there, and noth
     }
   }
 })
+
+test('an ended run of which it is not known what it came to leaves its open pull request in the queue; a review that is not approved is said there', () => {
+  const ended = { runId: 'r1', ended: true, how: 'returned', ownerAlive: false, stopPoint: null }
+  const merge = (run: Doc): string => {
+    const w = lantern([RULED], { runs: { signal: [{ ...ended, ...run }], 'review-signal': [], lens: [], docs: [] } })
+    assert.equal(view(w.baseline, 'signal').state, 'in review')
+    return w.baseline.queue.find((q) => q.kind === 'merge' && q.step === 'signal')?.text ?? assert.fail('no merge to do')
+  }
+  const plain = 'the merge of pull request #41 for signal: https://example.com/lantern/pull/41'
+  assert.equal(merge({ what: { notKnown: 'torn' }, next: 'nothing' }), plain)
+  assert.equal(merge({ what: 'stopped', next: 'fresh-review', why: 'its artifact was not written' }), `${plain}; its newest review is not approved: its artifact was not written`)
+})

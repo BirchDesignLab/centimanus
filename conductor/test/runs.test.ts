@@ -396,6 +396,7 @@ test('which args a review goes on with: the same at the head they name, new ones
 test('a review an older engine called complete is not known to be; one with its residual counted is', () => {
   const old = { what: 'complete', ...none, head: R1 }
   assert.match(why(reviewed({ outcome: old, next: 'nothing' }).what), /engine that could not tell an approval whose artifact was not written/)
+  assert.equal(reviewed({ outcome: old, next: 'nothing' }).reviewNotKnown, true)
   // By the script's own name, as the run wrote it.
   assert.match(why(reviewed({ outcome: old, next: 'nothing', script: 'mine.js', trail: 'branch-review' }).what), /could not tell/)
   assert.equal(ok(reviewed({ outcome: { ...old, residual: 0, residualBlocking: 0 }, next: 'nothing' }).what), 'complete')

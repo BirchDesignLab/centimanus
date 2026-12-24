@@ -126,7 +126,7 @@ States:
 
 For a wave or session step the first rule that applies wins: pull request list not known, then a merge into `base` (done whatever the runs say), then a list cut at its limit when the branch was not asked for by name (whatever the list holds for it), then the newest run not known, then a live run (running), then an open pull request (in review), then a run that did not finish (stopped), then the needs. A run that ended at `precondition` never began and is ignored.
 
-A branch review that is not approved (the engine's next is `fresh-review` or `adjudicate`) is stopped, and its reason is shown as why, not as a question. One called complete by an engine from before 12-23-26 is not known: that engine could not tell an approval whose artifact was not written.
+A branch review that is not approved (the engine's next is `fresh-review` or `adjudicate`) is stopped, and its reason is shown as why, not as a question. One called complete by an engine from before 12-23-26 is not known: that engine could not tell an approval whose artifact was not written. Such a run has surely ended, so its step is still `in review` while it has an open pull request. The state and the queue say beside a pull request that its newest review is not approved, or that it is not known whether it is.
 
 Facts it reads, each of which may be not known:
 

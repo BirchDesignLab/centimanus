@@ -70,6 +70,8 @@ export type Run = {
   stopPoint: Known<string | null>
   // There for a review that is not approved, and for no other run.
   review?: Review
+  // There for a review an older engine called complete: whether it approved is not known.
+  reviewNotKnown?: true
 }
 
 export type RunsFrom = {
@@ -255,7 +257,8 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   // An engine before 12-23-26 called an approval complete with its artifact reported unwritten. One since
   // counts what is left (`residual`) in every review it calls complete, so without the count the word is
   // the old engine's.
-  if (root === 'branch-review' && what.known && what.value === 'complete' && typeof outcome?.residual !== 'number') what = notKnown('it is a review called complete by an engine that could not tell an approval whose artifact was not written: the engine\'s wait command reads its result again')
+  const old = root === 'branch-review' && what.known && what.value === 'complete' && typeof outcome?.residual !== 'number'
+  if (old) what = notKnown('it is a review called complete by an engine that could not tell an approval whose artifact was not written: the engine\'s wait command reads its result again')
   const review = end.how === 'returned' && outcome && typeof end.next === 'string' && notApproved(end.next) ? reviewOf(runDir, end.next, outcome) : undefined
   let asks: Known<string[]> = known([])
   if (!review && what.known && (what.value === 'stopped' || what.value === 'parked')) {
@@ -272,7 +275,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   // stop point is outcome.stopPoint when a string.
   const next: Known<string | null> = known(typeof end.next === 'string' ? end.next : null)
   const stopPoint: Known<string | null> = known(typeof outcome?.stopPoint === 'string' ? outcome.stopPoint : null)
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(review ? { review } : {}) }
+  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(review ? { review } : {}), ...(old ? { reviewNotKnown: true } : {}) }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any

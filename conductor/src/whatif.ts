@@ -337,7 +337,7 @@ function leftOf(b: Blocker, states: StepState[]): Left {
 function dutyOf(q: QueueItem, program: Program): Duty {
   switch (q.kind) {
     case 'merge':
-      return { ...q, text: `the merge of pull request #${q.pr.number} for ${q.step}: ${q.pr.url}` }
+      return { ...q, text: `the merge of pull request #${q.pr.number} for ${q.step}: ${q.pr.url}${q.note ?? ''}` }
     case 'you': {
       const what = program.steps.find((s) => s.id === q.step)?.what
       return { ...q, text: `your own step ${q.step}${what === undefined ? '' : ` (${what})`}` }
