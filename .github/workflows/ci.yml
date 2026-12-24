@@ -3,6 +3,10 @@ name: CI
 # Six checks run side by side on Windows with Node 24; one gate job waits for them all. The
 # repository ruleset requires the gate by its name, "Gate (Windows, Node 24)": do not rename it.
 #
+# The two test checks are each split into shards, one job a shard, and a job after them holds the
+# lists of what the shards ran to the files `npm test` runs (scripts/ci/shards.mjs). To change the
+# number of shards, change SHARDS there and the two `shard:` lines here; a test holds them together.
+#
 # Each check is `node scripts/ci/check.mjs <name>`, the same command `npm run ci` runs on a laptop.
 # It logs to ci-results/, ends its own process tree when it outlasts its time (so nothing hangs),
 # annotates failures on their lines and writes the job summary. A job's timeout-minutes is the
@@ -49,40 +53,90 @@ jobs:
           if-no-files-found: ignore
 
   test:
-    name: Tests
+    name: Tests (shard ${{ matrix.shard }})
+    strategy:
+      # A shard that failed does not stop the other: both say what they found.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: windows-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: node scripts/ci/check.mjs test
+      - run: node scripts/ci/check.mjs test --shard ${{ matrix.shard }}
+      # The list is only there when the shard passed. overwrite: a run started again uploads the same
+      # name. 30 days: as long as GitHub lets the failed jobs of a run be started again.
+      - name: Say which files ran
+        uses: actions/upload-artifact@v7
+        with:
+          name: ran-test-shard-${{ matrix.shard }}
+          path: ci-results/ran-test-shard-${{ matrix.shard }}.json
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: true
       - name: Keep the results of a failure
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: ci-results-test
+          name: ci-results-test-shard-${{ matrix.shard }}
           path: ci-results/
           retention-days: 7
           if-no-files-found: ignore
+          overwrite: true
 
   # The suite again with TEMP on a Windows short (8.3) name, as the runner has it: git and the disk
   # name such folders in full, so code that compares paths by how they are spelled shows here.
   test-short-temp:
-    name: Tests (TEMP on a short name)
+    name: Tests (TEMP on a short name, shard ${{ matrix.shard }})
+    strategy:
+      # A shard that failed does not stop the other: both say what they found.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: windows-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: node scripts/ci/check.mjs test-short-temp
+      - run: node scripts/ci/check.mjs test-short-temp --shard ${{ matrix.shard }}
+      - name: Say which files ran
+        uses: actions/upload-artifact@v7
+        with:
+          name: ran-test-short-temp-shard-${{ matrix.shard }}
+          path: ci-results/ran-test-short-temp-shard-${{ matrix.shard }}.json
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: true
       - name: Keep the results of a failure
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: ci-results-test-short-temp
+          name: ci-results-test-short-temp-shard-${{ matrix.shard }}
           path: ci-results/
           retention-days: 7
           if-no-files-found: ignore
+          overwrite: true
+
+  # Did the shards together run every test file once? Asked on a fresh checkout and of the lists the
+  # shards left, not of the plan, so a shard that did not run is seen. It has no condition: when a
+  # shard failed, was cancelled or was skipped, this job is skipped, and the gate takes only success.
+  # So a list from an earlier attempt never stands for a shard that did not pass in this one.
+  test-files:
+    name: Every test file ran once
+    needs: [test, test-short-temp]
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          install: 'false'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ran-*
+          path: ci-results/ran
+      - run: node scripts/ci/shards.mjs ci-results/ran
 
   build:
     name: Build
@@ -173,12 +227,13 @@ jobs:
           if-no-files-found: ignore
 
   # The one check the ruleset requires. It runs even when a job failed or was cancelled, and it
-  # passes only if every job succeeded. None is ever skipped: the mutants job always runs and
-  # itself does nothing, and passes, when the reducer did not change.
+  # passes only if every job succeeded; a job split into shards succeeded when each shard did. None
+  # is ever skipped in a run that is well: the mutants job always runs and itself does nothing, and
+  # passes, when the reducer did not change.
   gate:
     name: Gate (Windows, Node 24)
     if: always()
-    needs: [typecheck, test, test-short-temp, build, rules, mutants]
+    needs: [typecheck, test, test-short-temp, test-files, build, rules, mutants]
     runs-on: windows-latest
     timeout-minutes: 5
     permissions: {}
@@ -186,6 +241,7 @@ jobs:
       TYPECHECK: ${{ needs.typecheck.result }}
       TESTS: ${{ needs.test.result }}
       TESTS_SHORT_TEMP: ${{ needs.test-short-temp.result }}
+      TEST_FILES: ${{ needs.test-files.result }}
       BUILD: ${{ needs.build.result }}
       RULES: ${{ needs.rules.result }}
       MUTANTS: ${{ needs.mutants.result }}
@@ -199,7 +255,7 @@ jobs:
             echo "| Job | Result |"
             echo "| --- | --- |"
           } >> "$GITHUB_STEP_SUMMARY"
-          for pair in "Typecheck=$TYPECHECK" "Tests=$TESTS" "Tests (TEMP on a short name)=$TESTS_SHORT_TEMP" "Build=$BUILD" "House rules=$RULES" "Mutants=$MUTANTS"; do
+          for pair in "Typecheck=$TYPECHECK" "Tests=$TESTS" "Tests (TEMP on a short name)=$TESTS_SHORT_TEMP" "Every test file ran once=$TEST_FILES" "Build=$BUILD" "House rules=$RULES" "Mutants=$MUTANTS"; do
             name="${pair%%=*}"
             result="${pair#*=}"
             echo "| $name | $result |" >> "$GITHUB_STEP_SUMMARY"
