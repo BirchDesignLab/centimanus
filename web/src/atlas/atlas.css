@@ -239,7 +239,7 @@
 .at-tools .at-tool { padding: 0 18px }
 .at-group .at-tool[aria-pressed=true] { color: var(--gold); background: var(--plate); outline: 1px solid var(--rule); outline-offset: -1px }
 .atlas .at-talk { justify-self: end; padding: 8px 16px; font-weight: 500 }
-.atlas .at-hot, .atlas .at-talk[aria-pressed=true], .atlas .at-hot:enabled:hover { background: var(--gold); color: var(--deep); border-color: var(--gold) }
+.atlas .at-hot, .atlas .at-talk[aria-pressed=true], .atlas .at-talk[aria-pressed=true]:enabled:hover, .atlas .at-hot:enabled:hover { background: var(--gold); color: var(--deep); border-color: var(--gold) }
 .at-talk small { font: 12px var(--mono); color: var(--gold) }
 .at-talk[aria-pressed=true] small, .at-hot svg { color: inherit }
 .atlas .at-hot:hover { filter: brightness(1.08) }

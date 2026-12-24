@@ -10,7 +10,7 @@ import { areaRef, blank, decode, directory, encode, fromReport, initial, isExamp
 import type { Board, Collection, Entry, Note, Proposal, Workspace } from './workspace.ts'
 import { changeOf, isReport, isThere, markers, nameOf, placeLeft, returned, said, toReport, when } from './evidence.ts'
 import { Evidence } from './Evidence.tsx'
-import { arrange, fit, focusOn, frame } from './geometry.ts'
+import { arrange, fit, focusOn, frame, upright } from './geometry.ts'
 import { defaultView, MapSurface } from './Map.tsx'
 import type { Tool } from './Map.tsx'
 import { Icon, Seal } from './Icons.tsx'
@@ -84,6 +84,10 @@ export function Atlas() {
   const field = useRef<HTMLDivElement>(null)
   const [preview, stage] = useState<Proposal | null>(null)
   const [before, compare] = useState(false)
+  // The hand moves of the draft that is up, and what the arrow keys last made of the draft or the map.
+  const [moves, trace] = useState<{ past: Proposal[]; next: Proposal[] }>({ past: [], next: [] })
+  const stroke = useRef<Board | Proposal | null>(null)
+  const offer = (p: Proposal | null) => { stage(p); compare(false); trace({ past: [], next: [] }) }
   const [control, showControl] = useState(false)
   const [writer, chooseWriter] = useState(2)
   const reading = { before: control, compare: showControl, writer, choose: chooseWriter }
@@ -93,6 +97,9 @@ export function Atlas() {
   const current = here(nav), focus = current.ref
   const called = (ref: Ref) => report ? nameOf(report, ref) : label(ref)
   const note = board.notes.find(n => n.id === selected)
+  // The map can be turned aside to have a draft or the picked note in sight. The saved view stays.
+  const [aside, turn] = useState<Viewport | null>(null)
+  const looking = aside ?? current.viewport, aim = preview && !before ? preview.notes : note ? [note] : []
   const subject = note?.id ?? keyOf(focus)
   const title = note?.text.slice(0, 64) ?? (focus.kind === 'project' ? file.name : called(focus))
   const inDetail = focus.kind !== 'project'
@@ -108,7 +115,11 @@ export function Atlas() {
   const entries = board.entries.filter(m => m.subject === subject)
   const subjectName = (key: string) => areas.includes(key as Area) ? directory[key as Area].title : board.notes.find(n => n.id === key)?.text ?? key
   const connected = board.links.flatMap(([a,b]) => a === selection ? [b] : b === selection ? [a] : [])
-  const bounds = () => frame(field.current!.clientWidth, field.current!.clientHeight, file.flat)
+  // As the map draws it: the stage says which way it lies, a panel only how much is left.
+  const bounds = () => {
+    const map = field.current!, stage = map.parentElement!
+    return frame(map.clientWidth, map.clientHeight, file.flat, upright(stage.clientWidth, stage.clientHeight))
+  }
   // The map as the panel will leave it. It is measured, since where the panel goes hangs on the window.
   const beside = () => {
     const stage = field.current!.parentElement!, shut = !stage.classList.contains('with-panel')
@@ -117,7 +128,7 @@ export function Atlas() {
     if (shut) stage.classList.remove('with-panel')
     return f
   }
-  const spots = (count = 1, at?: Point) => arrange(board.notes, sample, count, current.viewport, bounds(), at)
+  const spots = (count = 1, at?: Point) => arrange(board.notes, sample, count, looking, bounds(), at)
   const center = () => spots()[0]!
   const setFile = (patch: Partial<Workspace>) => store(c => ({
     ...c, workspaces: c.workspaces.map(w => w.id === file.id ? { ...w, ...patch } : w),
@@ -162,9 +173,9 @@ export function Atlas() {
   function mode(next: Tool) { choose(next); setLinked(null); tell('') }
   function navigate(n: Nav) {
     select(null); discuss(false); mode('move'); showControl(false); chooseWriter(2)
-    setFile({ nav: n })
+    turn(null); setFile({ nav: n })
   }
-  function view(viewport: Viewport) { setFile({ nav: look(nav, { viewport }) }) }
+  function view(viewport: Viewport) { turn(null); setFile({ nav: look(nav, { viewport }) }) }
   function reset() {
     view(sample ? defaultView : fit([...board.notes, ...board.paths.flat(), ...(preview?.notes ?? [])], bounds()))
   }
@@ -197,19 +208,29 @@ export function Atlas() {
     restore([]); setFile({ board: next })
   }
   function history(past: boolean) {
+    // A draft's own moves go first. A move clears the map's redo, so what is there was undone after them.
+    const step = past ? moves.past.at(-1) : redo.length ? undefined : moves.next.at(-1)
+    if (step && preview) {
+      trace(past ? { past: moves.past.slice(0, -1), next: [...moves.next, preview] }
+        : { past: [...moves.past, preview], next: moves.next.slice(0, -1) })
+      stage(step); compare(false)
+      return
+    }
     const queue = past ? undo : redo, next = queue.at(-1)
     if (!next) return
     const take = past ? remember : restore, put = past ? restore : remember
     take(queue.slice(0, -1)); put(arr => [...arr, board])
     if (!next.notes.some(n => n.id === selected)) select(null)
+    // The view stayed where a kept draft was seen. Without its pieces nothing holds it there.
+    if (!aim.length && next.notes.length < board.notes.length) turn(null)
     if (preview && !next.entries.some(m => m.id === preview.notes[0]?.source)) {
-      stage(null); compare(false)
+      offer(null)
     }
     setFile({ board: next }); mode('move')
   }
 
   function switchTo(w: Workspace) {
-    stage(null); compare(false); showControl(false); chooseWriter(2)
+    offer(null); turn(null); showControl(false); chooseWriter(2)
     store(c => ({ active: w.id, workspaces: c.workspaces.includes(w) ? c.workspaces : [...c.workspaces, w] }))
     select(null); discuss(false); mode('move'); remember([]); restore([]); dismiss(); summarize(true)
   }
@@ -245,17 +266,28 @@ export function Atlas() {
     const space = compact && !note && !inDetail ? field.current!.parentElement : null
     const f = space ? frame(space.clientWidth, space.clientHeight, file.flat) : bounds()
     const positions = arrange(board.notes, sample && !compact, count, current.viewport, f)
-    stage(propose(m, positions, id)); compare(false); mode('move')
+    offer(propose(m, positions, id)); mode('move')
     if (compact) discuss(false)
   }
   function finish(accept: boolean) {
     if (accept && preview) { edit(keep(board, preview)); tell('Kept on the map · Undo to restore') }
-    stage(null); compare(false)
+    offer(null)
   }
-  function reposition(moved: Point & { id: string }) {
+  // `again`: the arrow keys go on with one movement, which is one step to undo, unless anything else came between.
+  function reposition(moved: Point & { id: string }, again = false) {
     const move = (n: Note) => n.id === moved.id ? { ...n, ...moved } : n
-    if (preview?.notes.some(n => n.id === moved.id)) stage({ ...preview, notes: preview.notes.map(move) })
-    else edit({ ...board, notes: board.notes.map(move) })
+    const mine = preview?.notes.some(n => n.id === moved.id) ? preview : null
+    const more = again && stroke.current === (mine ?? board)
+    if (mine) {
+      const next = { ...mine, notes: mine.notes.map(move) }
+      if (!more) { trace({ past: [...moves.past.slice(-39), mine], next: [] }); restore([]) }
+      stage(next); stroke.current = next
+    } else {
+      const next = { ...board, notes: board.notes.map(move) }
+      if (more) setFile({ board: next })
+      else edit(next)
+      stroke.current = next
+    }
   }
   function message() {
     const text = entry[unsent]?.trim()
@@ -312,7 +344,7 @@ export function Atlas() {
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === '?') modal('guide')
         else if (e.key === '0') reset()
-        else if (e.key === '+' || e.key === '-' || e.key === '=') view({ ...current.viewport, zoom: Math.max(.38, Math.min(5, current.viewport.zoom * (e.key === '-' ? .76 : 1.32))) })
+        else if (e.key === '+' || e.key === '-' || e.key === '=') view({ ...looking, zoom: Math.max(.38, Math.min(5, looking.zoom * (e.key === '-' ? .76 : 1.32))) })
         else if (e.key.length === 1 && e.key.trim()) { e.preventDefault(); write(center(), e.key) }
       }
     }
@@ -335,8 +367,8 @@ export function Atlas() {
       <button type="button" className="at-name" aria-label="Your atlases" onClick={() => modal('workspaces')}><span>Atlas</span><Icon name="down" size={14}/></button>
       {file.id !== project && <span className="at-current">{file.name}</span>}
       <div className="at-actions">
-        <ToolButton icon="undo" name="Undo" onClick={() => history(true)} off={!undo.length}/>
-        <ToolButton icon="redo" name="Redo" onClick={() => history(false)} off={!redo.length}/>
+        <ToolButton icon="undo" name="Undo" onClick={() => history(true)} off={!undo.length && !moves.past.length}/>
+        <ToolButton icon="redo" name="Redo" onClick={() => history(false)} off={!redo.length && !moves.next.length}/>
         <i/>
         <ToolButton icon={day ? 'moon' : 'sun'} name={day ? 'Night face' : 'Day face'} onClick={() => theme(!day)}/>
         <button className="at-help" aria-label="Help" onClick={() => modal('guide')}>?</button>
@@ -348,6 +380,7 @@ export function Atlas() {
         <MapSurface key={file.id} file={file} day={day} tool={tool} linking={linked} selected={selection}
           reading={reading} inspect={() => zoomTo(result)} showGauge={dated && tool === 'move' && !preview}
           draft={before ? null : preview} reposition={reposition}
+          aim={aim} shown={looking} turn={v => turn(v === current.viewport ? null : v)}
           view={view} visit={visit} edit={edit} write={write} add={add} drop={importFile}
           flatten={() => setFile({flat:!file.flat})} reset={reset}
           title={!open && !preview && current.viewport.zoom <= 1.1 && !board.notes.length && !board.paths.length} leave={() => { if (thread) discuss(false); else select(null) }}/>
