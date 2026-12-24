@@ -104,7 +104,7 @@
     "compare/src/where.ts": "Finds the data folder and names a folder per worktree, for a store and for the one older code made, by reading files. A data folder inside the worktree is refused in compare.ts whatever this says, and a store with no layout of its own in git.ts.",
     "wire/src/main.ts": "Only parses arguments and prints; every claim and message goes through wire.ts. Wrong is a wrong line on a screen.",
     "atlas/src/ids.ts": "Pure: the names of things as text and back; it reads no file, writes nothing and starts nothing. Wrong is a link refused, or the wrong thing shown on a screen.",
-    "atlas/src/main.ts": "Only parses arguments and prints; it writes nothing, and starts nothing but gh pr list through the conductor's own runner.",
+    "atlas/src/main.ts": "Only parses arguments and prints; it writes nothing, and starts nothing but gh reads (gh pr list, and gh api GETs for evidence) through the conductor's own runner.",
     "atlas/src/work/*.ts": "Reads the records through a read-only connection, the engine's registrations and gh pr list; it writes nothing and starts no run. Wrong is a wrong clear on a screen, and the start it prints is somebody's to run.",
     "atlas/src/nav/*.ts": "Pure: where a person is looking, as a value; it reads no file, writes nothing and starts nothing, and imports only itself and ids.ts. Wrong is a wrong place on a screen, or a saved place refused.",
     "conductor/src/costs.ts": "The costs table: data with a source on every figure, and two checks. Wrong is a wrong rough figure on a screen; it spends nothing.",

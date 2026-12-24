@@ -35,6 +35,37 @@ test('atlas/src imports only what it may', () => {
   for (const file of files) for (const spec of specs(fs.readFileSync(file, 'utf8'))) assert.ok(allowed(file, spec), `${place(file)} imports ${spec}`)
 })
 
+// The comparison of two observations gives an answer of what it was given and of nothing else. What it
+// loads is followed to the end: a type is gone when it runs, so `import type` loads nothing.
+const TYPES = /\b(?:import|export)\s+type\s[^'"`]*?\bfrom\s*(['"`])[^'"`\n]+\1/g
+const AMBIENT = /\bDate\.now\b|\bnew Date\(\s*\)|(?<!new )\bDate\(|(?<![.\w])(?:performance|process|globalThis|setTimeout|setInterval|setImmediate|fetch|crypto)\b(?!\s*:)|\bMath\.random\b|\btoLocale\w*/
+function impure(source: string): string[] {
+  const runs = code(source).replace(TYPES, '')
+  return [...specs(runs).filter((s) => !s.startsWith('.')), ...(AMBIENT.exec(runs) ?? [])]
+}
+
+test('the comparison of two observations loads nothing of node\'s and has no clock, down to the last file it loads', () => {
+  const since = path.join(SRC, 'since')
+  const todo = fs.readdirSync(since).filter((f) => f !== 'command.ts').map((f) => path.join(since, f))
+  assert.ok(todo.length >= 1)
+  const seen = new Set<string>()
+  for (let file = todo.pop(); file !== undefined; file = todo.pop()) {
+    if (seen.has(file)) continue
+    seen.add(file)
+    const source = fs.readFileSync(file, 'utf8')
+    assert.deepEqual(impure(source), [], place(file))
+    assert.notEqual(path.basename(file), 'command.ts', 'the comparison loads the command')
+    for (const spec of specs(code(source).replace(TYPES, ''))) todo.push(path.resolve(path.dirname(file), spec))
+  }
+  assert.ok([...seen].some((f) => place(f) === 'atlas/src/ids.ts'), 'the files were followed')
+})
+
+test('and that check would catch a clock, a module of node\'s and a file that loads one', () => {
+  for (const source of ["import fs from 'node:fs'", "import { type A } from 'node:fs'", 'const t = Date.now()', 'const t = new Date()', 'const t = Date()', 'const t = process.env', 'const n = Math.random()']) assert.equal(impure(source).length, 1, source)
+  for (const source of ["import type { A } from 'node:fs'", 'const t = new Date(at)', 'const t = Date.parse(s)', '// Date.now()']) assert.deepEqual(impure(source), [], source)
+  assert.notDeepEqual(impure(fs.readFileSync(path.join(SRC, 'work', 'view.ts'), 'utf8')), [], 'the work view loads node:path')
+})
+
 test('and the check would catch one', () => {
   const caught = (file: string, source: string): boolean => {
     const [spec] = specs(source)
