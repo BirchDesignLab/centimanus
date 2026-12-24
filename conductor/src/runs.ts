@@ -229,7 +229,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
 // as hex. A .json file in engine-runs of any other name is not a registration.
 export const RUN_FILE = /^en_[0-9a-z]{8}[0-9a-f]{8}\.json$/
 
-const madeAt = (runId: string): number | null => {
+export const madeAt = (runId: string): number | null => {
   const m = /^en_([0-9a-z]{8})/.exec(runId)
   const t = m ? parseInt(m[1] as string, 36) : NaN
   return Number.isFinite(t) ? t : null
