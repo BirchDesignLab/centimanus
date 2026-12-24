@@ -40,6 +40,8 @@ export function world(t: TestContext) {
     lose: null as null | 'before' | 'answer',
     /** Answers to posts wait here while this is a list. */
     held: null as null | (() => void)[],
+    /** What a look comes to, when the test says so. Each is one that was asked for. */
+    looks: [] as { say: (r: Reply) => void; left: () => boolean }[],
     /** Nothing gets through. */
     down: false,
     ears: new Set<{ ears: Ears; stop: () => void }>(),
@@ -76,6 +78,7 @@ export function world(t: TestContext) {
       if (net.held) await new Promise<void>((go) => net.held!.push(go))
       return lose ? nothing : r
     },
+    look: (signal) => new Promise((say) => void net.looks.push({ say, left: () => signal.aborted })),
     async kept(where) {
       net.keeps++
       return net.down ? nothing : ask({ do: 'kept', ...where })

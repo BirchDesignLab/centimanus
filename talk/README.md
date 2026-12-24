@@ -35,7 +35,7 @@ Two looks at once are one, and no answer is kept. The program has 10 seconds and
 
 ## What is shared, and what is kept
 
-For each message the provider is given one text: the label and the key of what you selected, the kept revision of the design, the design itself as you see it with what you did to it by hand, which piece you have picked, and your words. All but your words is data: one line each, before the line that says they are yours, so nothing written in a piece can pass for them (`src/shared.ts`). A design of another project or revision, or with a field that is not known, is refused, and nothing is sent. That exact text is kept as `shared` in the message's line, so you can read back what went out. Codex also gets our fixed instructions and the description of its one tool (`src/codex.ts`), and it remembers its own thread. If it loads instruction files of its own, the conversation says so.
+For each message the provider is given one text: the label and the key of what you selected, the kept revision of the design, the design itself as you see it with what you did to it by hand, which piece you have picked, and your words. All but your words is data: one line each, before the line that says they are yours, so nothing written in a piece can pass for them (`src/shared.ts`). A design of another project or revision, or with a field that is not known, is refused, and nothing is sent. That exact text is kept as `shared` in the message's line, so you can read back what went out. It can be read before as well: `preview` takes what `send` takes and gives the text made by the same code, writes nothing and asks nobody. Codex also gets our fixed instructions and the description of its one tool (`src/codex.ts`), and it remembers its own thread. If it loads instruction files of its own, the conversation says so.
 
 A conversation is one file, `<data>/talk/<conversation>/journal.jsonl`. It is only added to, and a line is written before the page is told of it. What you wait on (a message, a thread, an end) is also flushed to the disk itself before that. A piece of an answer (`event`), a `note`, `stopping` and `cut` are not, so after a power cut a page may have had a few that the file has not. Codex keeps its thread in its own home as well.
 
@@ -83,7 +83,7 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` l
 
 The server starts `talk serve` when a page first asks, and never imports it (`../server/src/talk.ts`).
 
-- `POST /api/talk` with `{ "do": ... }`: `start`, `send`, `cancel`, `retry`, `new thread`. With the script, also `direct`.
+- `POST /api/talk` with `{ "do": ... }`: `start`, `preview`, `send`, `cancel`, `retry`, `new thread`. With the script, also `direct`.
 - `GET /api/talk/state`: who would answer, and why not if nobody. It starts no program.
 - `GET /api/talk/look`: [whether a conversation can start](#can-a-conversation-start). Only for the page itself, as a post is, since it starts programs. One that has not come after a minute is given up, and the conversations go on.
 - `GET /api/talk?project=&conversation=`: every line.
@@ -92,7 +92,8 @@ The server starts `talk serve` when a page first asks, and never imports it (`..
 A request that is refused is answered `{ "ok": false, "code", "error" }`: a short code for the page (`Code` in `src/talk.ts`, and `stopped` when the process is not there) and words for a person.
 
 - One answer at a time in a conversation. A second message is refused, not queued.
-- `start` and `send` carry `provider`, the one the page showed as the person pressed. Where another answers they are refused as `other provider`, and nothing is written or asked.
+- `start`, `preview` and `send` carry `provider`, the one the page showed as the person pressed. Where another answers they are refused as `other provider`, and nothing is written or asked.
+- `preview` answers `{ "provider", "shared" }`: the exact text that `send` would share with the same fields. It needs no conversation and no message id, and whoever is named need not be ready.
 - `send` takes `design`, `{ "brief", "picked" }`: what the canvas's own `brief` says of it, and the id of the picked piece or `null`. It may be left out.
 - `message` is an id the page makes up. Sent again with the same words and the same design it is the same message, not a second one.
 - When a line cannot be written, the conversation takes nothing more until the inbox is started again: every request to add to it or follow it is `not written`, also one sent again. `GET /api/talk` still has every line that was kept, and says `closed`, with the reason.

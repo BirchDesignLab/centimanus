@@ -15,6 +15,8 @@ export type Ears = {
 }
 export type Client = {
   state(): Promise<Reply>
+  /** What a first message needs, and whether it is there. It starts programs, so only for a press. */
+  look(leave: AbortSignal): Promise<Reply>
   post(body: object): Promise<Reply>
   /** Every line of a conversation, or why not: a stream cannot say that. */
   kept(where: Where): Promise<Reply>
@@ -34,13 +36,13 @@ type Fetch = (url: string, init?: { method?: string; headers?: Record<string, st
 
 /** Longer than the server waits for its own process, so its words come first. */
 const PATIENCE_MS = 20_000
+const LOOK_MS = 70_000
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
-export function createClient(o: { fetch: Fetch; open: (url: string) => Source; base?: string; patienceMs?: number }): Client {
+export function createClient(o: { fetch: Fetch; open: (url: string) => Source; base?: string; patienceMs?: number; lookMs?: number }): Client {
   const base = o.base ?? '/api/talk'
-  const ask = async (url: string, body?: object): Promise<Reply> => {
+  const ask = async (url: string, body?: object, signal = AbortSignal.timeout(o.patienceMs ?? PATIENCE_MS)): Promise<Reply> => {
     try {
-      const signal = AbortSignal.timeout(o.patienceMs ?? PATIENCE_MS)
       const r = await o.fetch(url, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal } : { signal })
       const got = await r.json() as Record<string, unknown> | null
       if (r.ok && got?.ok === true) return got as Reply
@@ -52,6 +54,7 @@ export function createClient(o: { fetch: Fetch; open: (url: string) => Source; b
   const query = (q: Record<string, string>) => new URLSearchParams(q).toString()
   return {
     state: () => ask(base + '/state'),
+    look: (leave) => ask(base + '/look', undefined, AbortSignal.any([leave, AbortSignal.timeout(o.lookMs ?? LOOK_MS)])),
     post: (body) => ask(base, body),
     kept: (where) => ask(`${base}?${query(where)}`),
     follow(where, after, ears) {

@@ -141,6 +141,7 @@ test('a post from anything but the page itself is refused, and only the fields o
   const script = "require('readline').createInterface({ input: process.stdin }).on('line', (l) => { const { id, ...got } = JSON.parse(l); console.log(JSON.stringify({ id, ok: true, got })) })"
   const echo = await bench(t, OFFLINE, { script })
   assert.deepEqual((await echo.post({ ...good, id: 7, of: 1, program: 'x', shared: 'y', env: {} })).json, { ok: true, got: good })
+  assert.deepEqual((await echo.post({ ...good, do: 'preview', id: 7 })).json, { ok: true, got: { ...good, do: 'preview' } })
 })
 
 test('the design goes through whole, however large the canvas makes it, and stands in what was shared', async (t) => {
