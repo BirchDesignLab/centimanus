@@ -28,7 +28,7 @@ import path from 'node:path'
 import { readJunit, summarize as summarizeTests, annotateFailures } from './report.mjs'
 import { defaultBase } from './rules.mjs'
 import { annotate, cell, fence, npmArgv, repoPath, root, seconds, writeSummary } from './lib.mjs'
-import { SHARDS, SPLIT, TEST_DIRS, againCommand, listOf } from './shards.mjs'
+import { SHARDS, SPLIT, TEST_DIRS, againCommand, filesCommand, filesOf, listOf, readRan, suiteArgv } from './shards.mjs'
 
 export { TEST_DIRS }
 
@@ -37,17 +37,28 @@ const REDUCER = 'server/src/reduce.ts'
 // How long the output pipes may stay open after the process ended or was killed, before they are cut.
 const PIPE_GRACE_MS = 15_000
 
-// The reporters go in NODE_OPTIONS: `npm test -- <flags>` puts them after the globs, where node reads them as files.
-// Node's own junit reporter writes the file; spec goes to stdout for the log.
-const reporters = (name) => ({ NODE_OPTIONS: [process.env.NODE_OPTIONS, '--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=junit', `--test-reporter-destination=ci-results/junit-${name}.xml`].filter(Boolean).join(' ') })
+// The reporters: node's own junit reporter writes the file, and spec goes to stdout for the log. They
+// are flags of the runner's own command, made from the script of `npm test` (suiteArgv): `npm test --
+// <flags>` puts them after the globs, where node reads them as files, and in NODE_OPTIONS they would
+// reach every node a test starts, which then opens and empties the same files.
+const reporters = (name) => ['--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=junit', `--test-reporter-destination=ci-results/junit-${name}.xml`]
+
+// How each test run is started, with some flags for node, and some files or the whole suite.
+const START = {
+  test: (flags, files) => suiteArgv({ flags, files }),
+  'test-short-temp': (flags, files) => {
+    suiteArgv({ flags, files }) // refuses here what it would refuse in the script
+    return [process.execPath, 'scripts/test-short-temp.mjs', ...flags, ...(files ?? [])]
+  },
+}
 
 // CENTIMANUS_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run about 12 min on the runner in one go and about half of that a shard, build 4 s,
 // mutants about 15 s on a 16-core laptop with 4 workers, 8.5 s a mutant on the runner before they ran in parallel and on only the files that reach the reducer) and under the job's own timeout-minutes, which also covers checkout and npm ci.
 // argv is [file, ...args]: node itself, or node running npm's own script (see npmArgv).
 export const CHECKS = {
   typecheck: { title: 'Typecheck', minutes: 4, argv: () => npmArgv(['run', 'typecheck']), tsc: true },
-  test: { title: 'Tests', minutes: 14, argv: () => npmArgv(['test']), env: reporters('test'), junit: 'junit-test.xml' },
-  'test-short-temp': { title: 'Tests, TEMP on a short name', minutes: 14, argv: () => [process.execPath, 'scripts/test-short-temp.mjs'], env: reporters('test-short-temp'), junit: 'junit-test-short-temp.xml' },
+  test: { title: 'Tests', minutes: 14, argv: () => START.test(reporters('test')), junit: 'junit-test.xml' },
+  'test-short-temp': { title: 'Tests, TEMP on a short name', minutes: 14, argv: () => START['test-short-temp'](reporters('test-short-temp')), junit: 'junit-test-short-temp.xml' },
   build: { title: 'Build', minutes: 4, argv: () => npmArgv(['run', 'build']) },
   rules: { title: 'House rules', minutes: 2, argv: (rest) => [process.execPath, 'scripts/ci/rules.mjs', ...rest], reportsItself: true },
   mutants: { title: 'Mutants', minutes: 8, argv: () => npmArgv(['run', 'mutants']), onlyIfChanged: REDUCER },
@@ -55,23 +66,21 @@ export const CHECKS = {
 const ORDER = ['typecheck', 'test', 'test-short-temp', 'build', 'rules', 'mutants']
 
 /**
- * One shard of a test check: the same command, under names of its own. The split goes in
- * NODE_OPTIONS as the reporters do, so `npm test` and its globs stay the one place that says what
- * the suite is. A third reporter names the files that ran (and makes node print one harmless
+ * One shard of a test check: the same command on the shard's own files, under names of its own. A
+ * third reporter names the files that ran (and makes node print one harmless
  * MaxListenersExceededWarning).
  */
-export function shardOf(name, shard) {
+export function shardOf(name, shard, files = () => filesOf(shard)) {
   const check = CHECKS[name]
   const key = `${name}-shard-${shard}`
   const ran = `ran-${key}.ndjson`
-  const env = reporters(key)
-  env.NODE_OPTIONS += ` --test-reporter=./scripts/ci/ran-reporter.mjs --test-reporter-destination=ci-results/${ran} --test-shard=${shard}/${SHARDS}`
-  return { ...check, title: `${check.title}, shard ${shard} of ${SHARDS}`, key, env, junit: `junit-${key}.xml`, ran, list: `ran-${key}.json`, shard, again: againCommand(name, shard) }
+  const flags = [...reporters(key), '--test-reporter=./scripts/ci/ran-reporter.mjs', `--test-reporter-destination=ci-results/${ran}`]
+  return { ...check, title: `${check.title}, shard ${shard} of ${SHARDS}`, key, argv: () => START[name](flags, files()), junit: `junit-${key}.xml`, ran, list: `ran-${key}.json` }
 }
 
 /** The shard a test check's options name: { shard }, {} for the whole suite, or { error }. */
 export function shardAsked(name, rest) {
-  if (!Object.hasOwn(SPLIT, name) || !rest.length) return {}
+  if (!SPLIT.includes(name) || !rest.length) return {}
   const shard = Number(rest[1])
   if (rest.length !== 2 || rest[0] !== '--shard' || !/^\d+$/.test(rest[1]) || shard < 1 || shard > SHARDS) return { error: `${name} takes --shard <1 to ${SHARDS}>, or nothing for the whole suite; it was given: ${rest.join(' ')}` }
   return { shard }
@@ -160,6 +169,41 @@ export function junitProblem(file, dirs = TEST_DIRS) {
   return missing.length ? `the junit report has no test cases from ${missing.join(', ')}` : ''
 }
 
+/**
+ * Why a test run that ended well does not pass, or ''. The whole suite must have reported cases from
+ * every test folder. A shard may rightly miss a folder: it must have reported cases, and only then
+ * leaves its list, without which it does not pass.
+ */
+export function testProblem({ name, shard, junitFile, ranFile, listFile }) {
+  const problem = junitProblem(junitFile, shard ? [] : TEST_DIRS)
+  if (problem || !shard) return problem
+  try {
+    fs.writeFileSync(listFile, JSON.stringify(listOf(name, shard, fs.readFileSync(ranFile, 'utf8')), null, 1) + '\n')
+    return ''
+  } catch (e) {
+    return `the list of the files that ran could not be made: ${e.message}`
+  }
+}
+
+/**
+ * How to run a failed shard again, as [{ say, command }]: the files that failed, when the run got as
+ * far as naming them, and the whole shard. A pull request is tested merged into its base, where the
+ * files can be dealt to the shards another way than on the branch, so that commit is named.
+ */
+export function howToRunAgain(name, shard, ran, env = process.env) {
+  let failed = []
+  try {
+    failed = readRan(ran).files.filter((f) => f.failed).map((f) => f.file)
+  } catch {}
+  const out = []
+  if (failed.length) out.push({ say: 'To run just the files that failed', command: filesCommand(name, failed) })
+  out.push({ say: 'To run this shard again', command: againCommand(name, shard) })
+  if (env.GITHUB_EVENT_NAME === 'pull_request' && env.GITHUB_SHA) {
+    out.push({ say: `This tested ${env.GITHUB_SHA}, the pull request merged into its base, and on the branch alone the shard can hold other files. To have that commit`, command: `git fetch origin ${env.GITHUB_SHA}` })
+  }
+  return out
+}
+
 /** TypeScript's `path(line,col): error TSnnnn: text` lines, with the path made the repo's own. */
 export function tscErrors(log) {
   const found = []
@@ -208,6 +252,12 @@ async function runCheck(name, rest) {
   const { shard } = shardAsked(name, rest)
   const check = shard ? shardOf(name, shard) : CHECKS[name]
   const decision = shouldRun(check, rest)
+  let argv = []
+  try {
+    argv = check.argv(rest)
+  } catch (e) {
+    decision.error ??= e.message
+  }
   if (decision.error) {
     console.error(`${check.title}: ${decision.error}`)
     annotate('error', { title: check.title }, decision.error)
@@ -228,11 +278,10 @@ async function runCheck(name, rest) {
   for (const f of [logFile, junitFile, ranFile, listFile]) if (f) fs.rmSync(f, { force: true })
   const log = fs.createWriteStream(logFile)
 
-  const argv = check.argv(rest)
   console.log(`> ${argv.join(' ')}   (watchdog ${check.minutes} min)`)
   const started = Date.now()
   const { code, timedOut, stuck } = await runProcess(argv, {
-    env: { ...process.env, ...check.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+    env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
     timeoutMs: check.minutes * 60_000 * (Number(process.env.CENTIMANUS_CI_WATCHDOG_SCALE) || 1),
     onData: (d, stream) => {
       const out = stream === 'err' ? process.stderr : process.stdout
@@ -242,25 +291,19 @@ async function runCheck(name, rest) {
   })
   await new Promise((resolve) => log.end(resolve))
   const ms = Date.now() - started
-  // A test run passes only with a readable report that holds cases from every test folder. A shard
-  // passes with a readable report that holds cases, and only then leaves its list.
-  let problem = check.junit && code === 0 && !timedOut && !stuck ? junitProblem(junitFile, shard ? [] : undefined) : ''
-  if (shard && code === 0 && !timedOut && !stuck && !problem) {
-    try {
-      fs.writeFileSync(listFile, JSON.stringify(listOf(name, shard, fs.readFileSync(ranFile, 'utf8')), null, 1) + '\n')
-    } catch (e) {
-      problem = `the list of the files that ran could not be made: ${e.message}`
-    }
-  }
+  const problem = check.junit && code === 0 && !timedOut && !stuck ? testProblem({ name, shard, junitFile, ranFile, listFile }) : ''
   const ok = code === 0 && !timedOut && !stuck && !problem
 
   // The summary
   const status = ok ? 'passed' : timedOut ? `TIMED OUT after ${check.minutes} min` : stuck ? 'FAILED (the output pipes stayed open after the process ended)' : problem ? `FAILED (${problem})` : `FAILED (exit ${code})`
   const parts = [`## ${check.title}: ${status} in ${seconds(ms)}`, '']
-  if (!ok && check.again) {
-    console.error(`To run this shard again: ${check.again}`)
-    annotate('notice', { title: check.title }, `To run this shard again: ${check.again}`)
-    parts.push(`To run this shard again: \`${check.again}\``, '')
+  if (!ok && shard) {
+    const again = howToRunAgain(name, shard, fs.existsSync(ranFile) ? fs.readFileSync(ranFile, 'utf8') : '')
+    for (const { say, command } of again) {
+      console.error(`${say}: ${command}`)
+      parts.push(`${say}:`, '', fence(command), '')
+    }
+    annotate('notice', { title: check.title }, again.map(({ say, command }) => `${say}: ${command}`).join('\n'))
   }
   let explained = false
   const text = fs.readFileSync(logFile, 'utf8')

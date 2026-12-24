@@ -11,7 +11,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { root } from './lib.mjs'
 import { CHECKS, shardOf } from './check.mjs'
-import { SHARDS, SPLIT } from './shards.mjs'
+import { SHARDS, SPLIT, againCommand } from './shards.mjs'
 
 const KEY = /^("[^"]*"|'[^']*'|[^\s:#'"[{-][^:]*?):(?:\s+(.*))?$/
 
@@ -147,8 +147,18 @@ test('no job is skipped by a condition: the gate can then ask for success from a
   for (const [name, job] of Object.entries(doc.jobs)) if (name !== 'gate') assert.equal(job.if, undefined, name)
 })
 
-test('no job and no step may fail and still count as passed', () => {
-  for (const [name, job] of Object.entries(doc.jobs)) for (const part of [job, ...job.steps]) assert.ok(!('continue-on-error' in part), name)
+// A step with a condition can be skipped, and its job still succeeds.
+test('no step is skipped by a condition, but the one that keeps the results of a failure; and none may fail and count as passed', () => {
+  for (const [name, job] of Object.entries(doc.jobs)) {
+    assert.ok(!('continue-on-error' in job), name)
+    for (const step of job.steps) {
+      assert.ok(!('continue-on-error' in step), name)
+      if (step.name === 'Keep the results of a failure') {
+        assert.equal(step.if, 'failure() || cancelled()', name)
+        assert.match(step.uses, /^actions\/upload-artifact@/, name)
+      } else assert.ok(!('if' in step), `${name}: ${step.name ?? step.run ?? step.uses}`)
+    }
+  }
 })
 
 // The bash that comes with git, which is what the runner's `shell: bash` is. The first bash on a
@@ -193,19 +203,19 @@ const forShard = (text, n) => text.replaceAll('${{ matrix.shard }}', String(n))
 
 test('each split run has one job a shard, by the number shards.mjs says, and a failed shard does not stop the other', () => {
   const split = Object.entries(doc.jobs).filter(([, job]) => job.strategy).map(([name]) => name)
-  assert.deepEqual(split, Object.keys(SPLIT))
+  assert.deepEqual(split, SPLIT)
   for (const name of split) {
     const { strategy, steps } = doc.jobs[name]
     assert.deepEqual(Object.keys(strategy.matrix), ['shard'], name)
     assert.deepEqual(strategy.matrix.shard, Array.from({ length: SHARDS }, (_, i) => String(i + 1)), name)
     assert.equal(strategy['fail-fast'], false, name)
     const runs = steps.filter((s) => s.run).map((s) => forShard(s.run, 2))
-    assert.deepEqual(runs, [shardOf(name, 2).again], 'the job runs the very command a failure prints')
+    assert.deepEqual(runs, [againCommand(name, 2)], 'the job runs the very command a failure prints')
   }
 })
 
 test('a shard uploads its list when it passed, fails without one, and may upload it again when the run is started again', () => {
-  for (const name of Object.keys(SPLIT)) {
+  for (const name of SPLIT) {
     const [list, kept, ...more] = uploads(doc.jobs[name])
     assert.equal(more.length, 0)
     assert.equal(list.if, undefined, 'only a shard that passed has a list to give')
@@ -221,19 +231,19 @@ test('a shard uploads its list when it passed, fails without one, and may upload
 test('no two jobs keep an artifact under one name', () => {
   const names = Object.values(doc.jobs).flatMap((job) => uploads(job).flatMap((s) => (job.strategy?.matrix.shard ?? ['']).map((n) => forShard(s.with.name, n))))
   assert.equal(new Set(names).size, names.length, names.join(', '))
-  assert.equal(names.filter((n) => n.startsWith('ran-')).length, SHARDS * Object.keys(SPLIT).length)
+  assert.equal(names.filter((n) => n.startsWith('ran-')).length, SHARDS * SPLIT.length)
 })
 
 // It needs both split runs and has no condition, so GitHub starts it only when every shard passed
 // in this attempt: a list kept from an earlier one never stands for a shard that did not.
 test('the look at what ran waits for every shard, reads their lists and holds nothing but read access', () => {
   const job = doc.jobs['test-files']
-  assert.deepEqual(job.needs, Object.keys(SPLIT))
+  assert.deepEqual(job.needs, SPLIT)
   assert.equal(job.permissions, undefined)
   assert.deepEqual(doc.permissions, { contents: 'read' })
   const download = job.steps.find((s) => /^actions\/download-artifact@/.test(s.uses ?? ''))
-  assert.equal(download.with.pattern, 'ran-*')
-  assert.equal(download.with['merge-multiple'], undefined, 'merged, two lists of one name would be one')
+  // Nothing else: another run's lists say nothing of this one, and merged, two of one name would be one.
+  assert.deepEqual(download.with, { pattern: 'ran-*', path: 'ci-results/ran' })
   assert.equal(job.steps.at(-1).run, `node scripts/ci/shards.mjs ${download.with.path}`)
 })
 
@@ -283,5 +293,5 @@ test('each check ends by its own watchdog before its job times out', () => {
 test('the two test runs have the same watchdog, and so has a shard of either', () => {
   assert.equal(CHECKS['test-short-temp'].minutes, CHECKS.test.minutes)
   assert.ok(CHECKS.test.minutes >= 12, `the test watchdog is ${CHECKS.test.minutes} min`)
-  for (const name of Object.keys(SPLIT)) assert.equal(shardOf(name, 1).minutes, CHECKS[name].minutes)
+  for (const name of SPLIT) assert.equal(shardOf(name, 1).minutes, CHECKS[name].minutes)
 })

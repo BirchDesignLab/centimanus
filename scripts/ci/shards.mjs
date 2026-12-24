@@ -6,16 +6,18 @@
 //   node scripts/ci/shards.mjs [folder]          holds the lists under a folder (ci-results/ by
 //                                                default) to the files of `npm test`
 //
-// Node does the split: --test-shard=1/2 sorts the files the globs of `npm test` match and takes
-// every second one. So there is no list to keep: a new test file falls in a shard by itself. The
-// price is balance: a new file moves the files after it to the other shard, and one shard can come
-// out slower than the other. It cannot lose a file.
+// The split: the files the globs of `npm test` match, sorted, dealt to the shards in turn. So there
+// is no list to keep: a new test file falls in a shard by itself. The price is balance: a new file
+// moves the files after it to the other shard, and one shard can come out slower than the other.
+// A shard names its files to node. Node's own --test-shard is not used, because node hands it on to
+// every test file it starts, and a `node --test` that a test starts could then run half of its files.
 //
 // A shard that passed leaves a list of the files node says it ran. This script, in a job of its own
 // on a fresh checkout, holds the lists to the files on disk. It takes the number of shards from here
 // and the files from the globs, never from the lists, so a shard that did not run cannot hide. It
 // fails when a list is missing, unreadable or there twice, when a file ran in no shard or in two,
-// when a test folder ran nothing, and when a test file is outside the globs of `npm test`.
+// when a file or a test folder ran no case, when a file ended itself before it was done, and when a
+// test file is outside the globs of `npm test`.
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -25,8 +27,8 @@ import { annotate, repoPath, root, seconds, writeSummary } from './lib.mjs'
 /** How many shards each test run is split into. The matrix in ci.yml names each one, and workflow.test.mjs holds it to this. */
 export const SHARDS = 2
 
-/** The test runs that are split, by their check's name, and where each has TEMP. */
-export const SPLIT = { test: 'as it is', 'test-short-temp': 'on a short name' }
+/** The test runs that are split, by their check's name. */
+export const SPLIT = ['test', 'test-short-temp']
 
 /** The test folders a passing run must have reported cases from (the globs of `npm test`). */
 export const TEST_DIRS = ['server/test', 'engine/test', 'scripts/ci', 'records/test', 'conductor/test', 'wire/test', 'compare/test', 'check/test', 'atlas/test']
@@ -34,44 +36,98 @@ export const TEST_DIRS = ['server/test', 'engine/test', 'scripts/ci', 'records/t
 /** Folders whose test files are run by hand and are no part of `npm test`. */
 const BY_HAND = ['scripts/probes/']
 
+/** What `npm test` runs, read from its script: { flags, globs }. That script is the one place that names the suite, so one that cannot be read here is refused. */
+export function suite(cwd = root) {
+  const script = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).scripts.test
+  const [node, ...rest] = [...script.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2])
+  const flags = rest.filter((a) => a.startsWith('-'))
+  const globs = rest.slice(flags.length)
+  // Every glob has a star, so the value of a flag written with a space is not taken for one.
+  if (node !== 'node' || !flags.includes('--test') || !globs.length || globs.some((g) => g.startsWith('-') || !g.includes('*')) || /[&|<>^%$;']/.test(script)) throw new Error(`the test script is not node, then its flags, then its globs: ${script}`)
+  return { flags, globs }
+}
+
+/** The files `npm test` runs: what its globs match on disk. Node looks in no node_modules, so neither does this. */
+export function inventory(cwd = root) {
+  const files = suite(cwd).globs.flatMap((g) => fs.globSync(g, { cwd })).map((f) => f.split(path.sep).join('/'))
+  return [...new Set(files)].filter((f) => !f.split('/').includes('node_modules')).sort()
+}
+
+/** The files of one shard: all of them sorted, by code unit as sort() does on every machine, and every SHARDS-th one taken. */
+export const deal = (files, shard) => [...files].sort().filter((_, i) => i % SHARDS === shard - 1)
+
+export const filesOf = (shard, cwd = root) => deal(inventory(cwd), shard)
+
+// Node reads a file it is given as a glob.
+const asGlob = (file) => file.replace(/[[\]{}()*?]/g, '[$&]')
+
+// Windows takes a command of 32,767 characters. An argument can cost a space and two quotes more.
+const LONGEST_COMMAND = 32_000
+
+/** The command of `npm test`, with more flags, and with some files in place of its globs. No file is refused: node would look for tests by itself. */
+export function suiteArgv({ flags = [], files } = {}, cwd = root) {
+  const all = suite(cwd)
+  if (files && !files.length) throw new Error('there is no test file to run')
+  const argv = [process.execPath, ...all.flags, ...flags, ...(files ? files.map(asGlob) : all.globs)]
+  const length = argv.reduce((n, a) => n + a.length + 3, 0)
+  if (length > LONGEST_COMMAND) throw new Error(`the command that names ${files?.length ?? 0} test files is ${length} characters, and Windows takes 32,767: split the suite into more shards (SHARDS)`)
+  return argv
+}
+
 /** The one command that runs a shard again on a laptop. */
 export const againCommand = (check, shard) => `node scripts/ci/check.mjs ${check} --shard ${shard}`
 
-/** A shard's list, from the lines ran-reporter.mjs wrote. Throws when they are not what it writes. */
-export function listOf(check, shard, lines, cwd = root) {
-  const files = lines
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => {
-      const { file, cases, skipped, ms } = JSON.parse(l)
-      return { file: repoPath(file, cwd), cases, skipped, ms }
-    })
-    .sort((a, b) => (a.file < b.file ? -1 : 1))
+/** The one command that runs just some files again, with TEMP where the check had it. */
+export function filesCommand(check, files) {
+  const args = check === 'test' ? suiteArgv({ files }).slice(1) : ['scripts/test-short-temp.mjs', ...files]
+  return ['node', ...args.map((a) => (/^[\w./=-]+$/.test(a) ? a : `"${a}"`))].join(' ')
+}
+
+/** What ran-reporter.mjs wrote: { temp, files }, the files by their names in the repo. Throws when it is not what it writes. */
+export function readRan(text, cwd = root) {
+  const [first, ...files] = text.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  if (!first?.temp) throw new Error('it does not say where TEMP was')
   if (!files.length) throw new Error('node named no test file that ran')
-  return { check, temp: SPLIT[check], shard, of: SHARDS, attempt: Number(process.env.GITHUB_RUN_ATTEMPT) || 1, files }
+  return { temp: first.temp, files: files.map((f) => ({ ...f, file: repoPath(f.file, cwd) })).sort((a, b) => (a.file < b.file ? -1 : 1)) }
 }
 
-/** The files `npm test` runs: what the globs of its script match on disk. */
-export function inventory(cwd = root) {
-  const script = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).scripts.test
-  const globs = [...script.matchAll(/"([^"]*\*[^"]*)"/g)].map((m) => m[1])
-  return [...new Set(globs.flatMap((g) => fs.globSync(g, { cwd })).map((f) => f.split(path.sep).join('/')))].sort()
-}
+/** The list that a shard that passed leaves. */
+export const listOf = (check, shard, text, cwd = root) => ({ check, shard, of: SHARDS, attempt: Number(process.env.GITHUB_RUN_ATTEMPT) || 1, ...readRan(text, cwd) })
 
-/** Files named as tests that `npm test` does not run and that are not run by hand: a new test folder its globs do not know. */
-export const outsideTheGlobs = (repoFiles, wanted) => repoFiles.filter((f) => /[._-]test\.[cm]?[jt]sx?$/.test(f) && !wanted.includes(f) && !BY_HAND.some((d) => f.startsWith(d)))
+/**
+ * Files named as tests that `npm test` does not run and that are not run by hand: a new test folder
+ * its globs do not know. The shards and the look at them both take the files from inventory(), so
+ * this is also what holds inventory() to something else: git's own list, and the names.
+ */
+export function outsideTheGlobs(repoFiles, wanted) {
+  const named = repoFiles.filter((f) => /[._-]test\.[cm]?[jt]sx?$/.test(f) && !BY_HAND.some((d) => f.startsWith(d)))
+  if (!named.length) throw new Error('git lists no test file, so there is nothing to hold the globs to')
+  return named.filter((f) => !wanted.includes(f))
+}
 
 const count = (n) => Number.isInteger(n) && n >= 0
 
 /** Why a list does not count, by its own shape, or ''. */
 function malformed(l) {
-  if (!l || typeof l !== 'object' || !Object.hasOwn(SPLIT, l.check ?? '')) return 'it names no test run that is split'
-  if (l.temp !== SPLIT[l.check]) return `it says TEMP is ${l.temp}, and ${l.check} runs with TEMP ${SPLIT[l.check]}`
+  if (!l || typeof l !== 'object' || !SPLIT.includes(l.check)) return 'it names no test run that is split'
   if (l.of !== SHARDS) return `it is of a split into ${l.of}, not ${SHARDS}`
   if (!Number.isInteger(l.shard) || l.shard < 1 || l.shard > SHARDS) return `there is no shard ${l.shard} of ${SHARDS}`
   if (!Array.isArray(l.files) || !l.files.length) return 'it names no file'
-  if (!l.files.every((f) => f && typeof f.file === 'string' && count(f.cases) && count(f.skipped))) return 'a file in it has no name or no count'
+  if (!l.files.every((f) => f && typeof f.file === 'string' && count(f.cases) && count(f.skipped) && typeof f.whole === 'boolean')) return 'a file in it has no name or no count'
+  // What the run itself saw, not what the check is called. TEMP can be on a short name in the plain
+  // run too (GitHub's runner has it so), but only the other run tells the tests to rely on it.
+  if (typeof l.temp?.short !== 'boolean' || typeof l.temp.required !== 'boolean') return 'it does not say where TEMP was'
+  if (l.check === 'test' && l.temp.required) return 'its tests were told to rely on a short TEMP, which is the other run'
+  if (l.check === 'test-short-temp' && !l.temp.short) return 'TEMP was not on a short name'
+  if (l.check === 'test-short-temp' && !l.temp.required) return 'its tests were not told to rely on a short TEMP'
   return ''
+}
+
+/** What is wrong with how a file ran, or ''. */
+function cutShort({ cases, whole }) {
+  if (whole) return cases ? '' : 'ran with no case in it'
+  if (cases) return `ended its own process after ${cases} case${cases === 1 ? '' : 's'}, so what came after did not run`
+  return 'ran and no case of it was seen: it holds no test, or it ended its own process before one was done'
 }
 
 /**
@@ -97,7 +153,7 @@ export function holdLists(texts, wanted, { outside = [], dirs = TEST_DIRS } = {}
     else lists.push(list)
   }
 
-  const runs = Object.keys(SPLIT).map((check) => {
+  const runs = SPLIT.map((check) => {
     const mine = lists.filter((l) => l.check === check).sort((a, b) => a.shard - b.shard)
     for (let i = 1; i <= SHARDS; i++) {
       const n = mine.filter((l) => l.shard === i).length
@@ -111,7 +167,9 @@ export function holdLists(texts, wanted, { outside = [], dirs = TEST_DIRS } = {}
     for (const [f, at] of ran) {
       if (at.length > 1) problems.push(`${check}: ${f} ran ${at.length} times, in shards ${at.map((a) => a.shard).join(' and ')}`)
       if (!wanted.includes(f)) problems.push(`${check}: ${f} ran and is no file of npm test`)
-      if (at[0].cases === at[0].skipped) notes.push(`${check}: ${f} ran with ${at[0].cases ? `all ${at[0].cases} of its cases skipped` : 'no case in it'}`)
+      const why = at.map(cutShort).find(Boolean)
+      if (why) problems.push(`${check}: ${f} ${why}`)
+      else if (at[0].cases === at[0].skipped) notes.push(`${check}: ${f} ran with all ${at[0].cases} of its cases skipped`)
     }
     if (mine.length) for (const d of dirs) if (![...ran].some(([f, at]) => f.startsWith(`${d}/`) && at.some((a) => a.cases > 0))) problems.push(`${check}: no test case ran from ${d}`)
     return { check, lists: mine, ran }
@@ -132,14 +190,14 @@ const sum = (files, key) => files.reduce((a, f) => a + f[key], 0)
 export function summarize({ problems, notes, runs }, wanted) {
   const out = [`## Every test file ran once: ${problems.length ? 'FAILED' : 'held'}`, '', `\`npm test\` runs ${wanted.length} files.`, '']
   if (problems.length) out.push(...problems.slice(0, 50).map((p) => `- ${p}`), ...(problems.length > 50 ? [`- and ${problems.length - 50} more, in the log`] : []), '')
-  out.push('| Run | Shard | Attempt | Files | Cases | Skipped | Longest file |', '| --- | --- | ---: | ---: | ---: | ---: | --- |')
+  out.push('| Run | Shard | Attempt | TEMP on a short name | Files | Cases | Skipped | Longest file |', '| --- | --- | ---: | --- | ---: | ---: | ---: | --- |')
   for (const { check, lists } of runs) {
     for (const l of lists) {
       const longest = l.files.reduce((a, f) => ((f.ms ?? 0) > (a.ms ?? 0) ? f : a))
-      out.push(`| ${check} | ${l.shard} of ${l.of} | ${l.attempt ?? ''} | ${l.files.length} | ${sum(l.files, 'cases')} | ${sum(l.files, 'skipped')} | \`${longest.file}\` ${seconds(longest.ms ?? 0)} |`)
+      out.push(`| ${check} | ${l.shard} of ${l.of} | ${l.attempt ?? ''} | ${l.temp.short ? 'yes' : 'no'} | ${l.files.length} | ${sum(l.files, 'cases')} | ${sum(l.files, 'skipped')} | \`${longest.file}\` ${seconds(longest.ms ?? 0)} |`)
     }
     const all = lists.flatMap((l) => l.files)
-    out.push(`| ${check} | all | | ${all.length} | ${sum(all, 'cases')} | ${sum(all, 'skipped')} | |`)
+    out.push(`| ${check} | all | | | ${all.length} | ${sum(all, 'cases')} | ${sum(all, 'skipped')} | |`)
   }
   if (notes.length) out.push('', 'Not a failure, worth a look:', '', ...notes.map((n) => `- ${n}`))
   return out.join('\n')
