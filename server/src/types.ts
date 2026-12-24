@@ -69,7 +69,7 @@ export interface EngineRun {
   // What a reader that knew the script made of its result, and what to do next. Null: no reader
   // knew it, and the script only "returned".
   what: 'complete' | 'parked' | 'stopped' | null
-  next: 'nothing' | 'answer' | 'rule' | 'new-wave' | 'fresh-review' | null
+  next: 'nothing' | 'answer' | 'rule' | 'new-wave' | 'fresh-review' | 'adjudicate' | null
   stopPoint: string | null
   stoppedTask: string | null
   // The task at work, when the script's args name one.

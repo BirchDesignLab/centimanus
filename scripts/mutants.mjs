@@ -176,7 +176,19 @@ const MUTANTS = [
   ["engine-stop-asks", "A stop that wants an answer needs the developer", "return { need: { kind: 'question', since: at, headline: sentence,", "return { need: null && { kind: 'question', since: at, headline: sentence,"],
   ["engine-stop-task", "A stop says which task", "const where = run.stoppedTask !== null ? `Task ${run.stoppedTask} ` : ''", "const where = ''"],
   ["engine-stop-point", "A stop says where", "${run.stopPoint ? ` at ${run.stopPoint}` : ''}${tail}", "${tail}"],
-  ["engine-stop-next", "A stop says what to do next", "detail: [text(outcome.problem), NEXT[run.next] ?? '']", "detail: [text(outcome.problem), '']"],
+  ["engine-stop-next", "A stop says what to do next", "detail: [text(outcome.problem), stray, NEXT[run.next] ?? '']", "detail: [text(outcome.problem), stray, '']"],
+  ["engine-stop-why", "A stop says its reason", "detail: [text(outcome.problem), stray, NEXT[run.next] ?? '']", "detail: [stray, NEXT[run.next] ?? '']"],
+  ["engine-review-known", "A review to adjudicate is a next the inbox knows", " || next === 'adjudicate' ? next : null", " ? next : null"],
+  ["engine-review-adjudicate-says", "It says to rule on each finding, and that nothing is approved", "adjudicate: 'Rule on each finding the review left. It is not approved, and its one fix pass is used.'", "adjudicate: ''"],
+  ["engine-review-left", "A review that was not approved is headed by the findings it left", "run.next === 'adjudicate' ? `Not approved: ${count(", "false ? `Not approved: ${count("],
+  ["engine-review-blocking", "How many of them block is said", "`, ${outcome.residualBlocking} blocking` : ''", "'' : ''"],
+  ["engine-review-blocking-unknown", "How many block is not said when it is not known", "typeof outcome.residualBlocking === 'number' ? `", "true ? `"],
+  ["engine-review-fresh", "An approval that does not stand is headed so", "run.next === 'fresh-review' && !run.stopPoint ? 'Not approved", "false ? 'Not approved"],
+  ["engine-review-fresh-stop", "A review that stopped at a point is headed by it", "run.next === 'fresh-review' && !run.stopPoint ?", "run.next === 'fresh-review' ?"],
+  ["engine-review-stray", "A stray artifact is shown with its path", "detail: [text(outcome.problem), stray, NEXT[run.next] ?? '']", "detail: [text(outcome.problem), NEXT[run.next] ?? '']"],
+  ["engine-review-minors", "A complete review says the minor findings it left", "const done = n('residual') ?", "const done = false ?"],
+  ["engine-unknown-next", "A next the inbox does not know needs the developer", "if (run.next === null && next) {", "if (false) {"],
+  ["engine-unknown-next-why", "It keeps the reason the engine gave", "detail: [text(outcome.problem), \"The engine may be newer", "detail: [\"The engine may be newer"],
   ["engine-left-heads", "A brief that left part of its brief is headed so, not as a question", "if (run.what === 'stopped' && run.stopPoint === 'LEFT') {", "if (false) {"],
   ["engine-left-says", "It says what was left", "text(outcome.problem) && `Left: ${text(outcome.problem)}`", "''"],
   // A Codex thread the developer opened by hand
@@ -274,14 +286,15 @@ for (const m of chosen) {
 }
 
 // One copy per worker of what the tests need: the server, the page's wording helpers (tested from
-// server/test, plain modules) and the engine (a test may import it).
+// server/test, plain modules), the engine (a test may import it), and the wire with the records it
+// uses (the server starts it as a process).
 const jobs = Math.max(1, Math.min(jobsArg, runnable.length))
 fs.mkdirSync(mutantsDir, { recursive: true })
 for (const d of fs.readdirSync(mutantsDir)) if (/^work(-\d+)?$/.test(d)) fs.rmSync(path.join(mutantsDir, d), { recursive: true, force: true })
 const copies = Array.from({ length: jobs }, (_, i) => path.join(mutantsDir, `work-${i}`))
 for (const dir of copies) {
   fs.mkdirSync(dir, { recursive: true })
-  for (const sub of ['server', 'web/src', 'engine']) fs.cpSync(path.join(root, sub), path.join(dir, sub), { recursive: true })
+  for (const sub of ['server', 'web/src', 'engine', 'wire', 'records']) fs.cpSync(path.join(root, sub), path.join(dir, sub), { recursive: true })
   // The copy has no package.json of its own; without this Node would not treat .ts as modules.
   fs.writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }\n')
   fs.writeFileSync(path.join(dir, TARGET), source)
