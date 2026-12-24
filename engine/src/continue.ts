@@ -86,6 +86,13 @@ function againOf(end: Record<string, unknown>, result: unknown, kept: boolean): 
   if (!kept || (was.outcome && was.outcome.what !== 'complete')) return was
   const again = readResult(REVIEW, result)
   if (!again || (again.outcome.what === 'complete' && !was.outcome)) return { next: null, outcome: null }
+  // The two files are one run's, so an approval is of the commit both name. When they do not name the
+  // same one, one of them is not this run's, and which one cannot be told.
+  const [a, b] = [was.outcome?.head, again.outcome.head]
+  if (again.outcome.what === 'complete' && !(typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase())) {
+    const said = (sha: unknown): string => (typeof sha === 'string' ? sha.slice(0, 12) : 'no commit')
+    return { next: 'fresh-review', outcome: { ...was.outcome, what: 'stopped', problem: `the run's journal says the review approved ${said(a)}, and its kept result says ${said(b)}: neither is taken as approved` } }
+  }
   return { next: again.next, outcome: again.outcome as unknown as Record<string, unknown> }
 }
 

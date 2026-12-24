@@ -73,6 +73,26 @@ test('reading a kept result again only ever takes an approval away', () => {
   assert.equal(endedSays(torn.data, torn.id).code, 3)
 })
 
+test('an approval kept beside the journal of another commit is no approval of either', () => {
+  const R2 = '2'.repeat(40)
+  const complete = (head?: string) => ({ outcome: { what: 'complete', ...none, ...(head === undefined ? {} : { head }), residual: 0, residualBlocking: 0 }, next: 'nothing' })
+  const cross = ended(complete(R1), reviewOf({ verdict: 'approve', reviewedSha: R2 }))
+  const p = readPrior(cross.data, cross.id) as Prior
+  assert.deepEqual([p.next, p.outcome?.what, p.outcome?.head], ['fresh-review', 'stopped', R1])
+  const said = endedSays(cross.data, cross.id)
+  assert.equal(said.code, 3, said.lines.join('\n'))
+  assert.ok(said.lines.includes("  why: the run's journal says the review approved 111111111111, and its kept result says 222222222222: neither is taken as approved"), said.lines.join('\n'))
+  // A journal that names no whole commit vouches for none.
+  for (const head of [undefined, R1.slice(0, 12)]) {
+    const o = ended(complete(head), reviewOf({ verdict: 'approve' }))
+    assert.equal(endedSays(o.data, o.id).code, 3, String(head))
+  }
+  // The same commit in capitals is the same commit.
+  const A = 'a'.repeat(40)
+  const same = ended(complete(A.toUpperCase()), reviewOf({ verdict: 'approve', reviewedSha: A }))
+  assert.equal(endedSays(same.data, same.id).code, 0)
+})
+
 test('a review whose result cannot be read is not said to have ended well', () => {
   const o = ended({}, { verdict: 'fixes' })
   const said = endedSays(o.data, o.id)
