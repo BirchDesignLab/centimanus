@@ -31,7 +31,7 @@ export const SHARDS = 2
 export const SPLIT = ['test', 'test-short-temp']
 
 /** The test folders a passing run must have reported cases from (the globs of `npm test`). */
-export const TEST_DIRS = ['server/test', 'engine/test', 'scripts/ci', 'records/test', 'conductor/test', 'wire/test', 'compare/test', 'check/test', 'atlas/test']
+export const TEST_DIRS = ['server/test', 'engine/test', 'scripts/ci', 'records/test', 'conductor/test', 'wire/test', 'compare/test', 'check/test', 'atlas/test', 'talk/test']
 
 /** Folders whose test files are run by hand and are no part of `npm test`. */
 const BY_HAND = ['scripts/probes/']

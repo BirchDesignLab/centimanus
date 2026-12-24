@@ -84,9 +84,16 @@
       "why": "An answer that writes over a hand edit, a choice settled unseen, or a saved design read back as another one loses work that nobody can make again.",
       "files": ["atlas/src/canvas/design.ts", "atlas/src/canvas/saved.ts", "atlas/src/canvas/index.ts"],
       "proofs": ["atlas/test/canvas-design.test.ts"]
+    },
+    {
+      "id": "S13",
+      "title": "The conversation: what is shared, and what is let in",
+      "why": "What is shared for a message leaves the machine once a vendor answers: one sent twice, to another project's conversation or with more in it than was shown cannot be taken back. An answer let in after a stop, or a line told and never written, is believed.",
+      "files": ["talk/src/settings.ts", "talk/src/words.ts", "talk/src/talk.ts", "talk/src/shared.ts", "talk/src/book.ts", "talk/src/lines.ts", "talk/src/main.ts"],
+      "proofs": ["talk/test/talk.test.ts", "talk/test/shared.test.ts", "talk/test/kept.test.ts", "talk/test/serve.test.ts", "talk/test/boundary.test.ts"]
     }
   ],
-  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**"],
+  "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],
   "notSensitive": [
     "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
     "server/src/reduce.ts",
@@ -97,7 +104,7 @@
     "compare/src/main.ts", "compare/src/recipe.ts", "compare/src/where.ts",
     "atlas/src/ids.ts", "atlas/src/main.ts",
     "atlas/src/work/assignments.ts", "atlas/src/work/command.ts", "atlas/src/work/readonly.ts", "atlas/src/work/text.ts", "atlas/src/work/view.ts",
-    "atlas/src/nav/history.ts", "atlas/src/nav/index.ts", "atlas/src/nav/listing.ts", "atlas/src/nav/place.ts", "atlas/src/nav/text.ts",
+    "atlas/src/nav/history.ts", "atlas/src/nav/index.ts", "atlas/src/nav/listing.ts", "atlas/src/nav/place.ts", "atlas/src/nav/text.ts", "talk/src/offline.ts", "talk/src/provider.ts", "talk/src/rows.ts",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
   ],
   "notes": {
