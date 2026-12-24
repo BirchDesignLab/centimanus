@@ -104,6 +104,52 @@ The only process started is `gh pr list`. Exit codes: 0 it was read, 2 refused, 
 
 Proved in `atlas/test/work/`.
 
+## Evidence
+
+```
+npm run atlas -- evidence <owner/repo> --project <p> --change <c> --revision <full sha> [--run <id> [--attempt <n>] [--job <id>]] [--recorded <file>] [--json]
+```
+
+What GitHub Actions has about one commit: its workflow runs, each at its newest attempt, and their jobs. You run it on purpose, since it asks GitHub; `work` never does. `--run` reads one run, `--attempt` an older attempt of it, `--job` one job of that attempt. `--json` prints an `Evidence` (`src/evidence/shape.ts`).
+
+The repository, the commit, the run, the attempt and the job are five things and stay five. In a ref the run is `actions-<run>-<attempt>` and the result is the job's id, so another attempt is another run, and two jobs of one name are two results.
+
+| it says | and not |
+| --- | --- |
+| which commit GitHub files a run under. One filed under another commit is set apart and gets no ref | which commit the jobs checked out: GitHub does not say, for a push either. A pull request run works by default on a merge made for it |
+| the change, by your word | that GitHub ties the run to that change |
+| a job's outcome and a run's, in GitHub's own words. A cancelled run can hold a failed job | that anything was approved, or may be merged |
+| whether a job ran in this attempt. When some jobs are run again, GitHub lists the others in the new attempt too, under new ids and with their old outcome | that it did, where the runner, the steps and the times do not agree: then it is not known |
+| a pull request's head now, and the commit its merge made | the trial merge GitHub names while it is open |
+| `complete`, only if every page was read, no id came twice and as many came as GitHub counts, and for jobs only once the run has ended: GitHub makes a job that needs others when those have ended. Otherwise `why` | that something missing from a list that is not complete is not there |
+
+For a commit that does not exist GitHub lists no runs, as for one that has none. So no run is `complete` only if the pull requests of the commit could be read, which GitHub refuses for a commit it does not know.
+
+In the text, whatever somebody else chose (names, branches, what `gh` said) stands in quotes after what the atlas says, with its blanks made one and cut when it is long. `--json` has it as it came.
+
+What could not be read is "not known", with the reason, and the exit code is still 0. A 404 is GitHub's answer for what is not there and for what this account may not see, so it proves neither.
+
+It starts nothing but `gh api --method GET`, at most 30 times: up to 3 pages of 30 runs, one page of pull requests, and up to 6 pages of 50 jobs for each run. It reads no logs and no artifacts. Exit codes: 0 it was read, 2 refused or wrong usage.
+
+`--recorded <file>` reads a recording instead of GitHub, through the same code. The output says it is not live and when the recording was begun, which no answer in it is older than. A path it does not hold is not known. Its form:
+
+```json
+{ "v": 1, "source": "github actions", "begun": "2026-12-10T12:00:00Z",
+  "answers": {
+    "repos/example/lab/actions/runs/700": { "ok": true, "body": {} },
+    "repos/example/lab/actions/runs/701": { "ok": false, "why": "gh exited 1: gh: Not Found (HTTP 404)" } } }
+```
+
+`body` is what `gh api --method GET <path>` printed, and `begun` is from before the first of them.
+
+Known limits:
+
+- A job that ran for less time than its clock was behind GitHub's (seconds) can read as carried over from an earlier attempt.
+- If a list loses an entry and gains one between two pages, so that the count stays the same and no id repeats, the lost one is not noticed and the list reads as complete.
+- `not started` for a skipped or waiting job rests on GitHub's documents. No real one was compared.
+
+Proved in `atlas/test/evidence/`.
+
 ## Navigation
 
 `src/nav/` is where a person is looking, with no view: a page or a command holds the state, calls a move, and draws what it gets. It is pure and plain JSON, and it has no clock and no storage. Import it from `src/nav/index.ts`.
@@ -168,3 +214,58 @@ What is still there:
 - `nearest` is the deepest thing above a missing one that is listed, by the same steps as `parent`, so never on another revision.
 - `latest` picks which listing to hold: the later `at`. Of two with one `at`, a complete one wins over an incomplete one, and otherwise the one held stays: two different listings of one moment are not told apart.
 - A text among `keys` that is not a key is passed over: a key is written one way, so it cannot be the thing looked for. A head that is not a full commit id is not known. What is not shaped as a listing at all is not heard.
+
+## Since
+
+```
+npm run atlas -- since --before <file> --after <file> [--nav <file>] [--json]
+```
+
+What changed while somebody was away, and the way back to the place they left. It sets two observations side by side. It reads the files it is given and nothing else: no source is asked, nothing is started, claimed or written, and nobody is moved because they looked.
+
+An **observation** is one JSON text, made of what the two readers print:
+
+```
+{ "v": 1, "at": <ms>, "work": <what `atlas work --json` prints>, "evidence": [<what `atlas evidence --json` prints>, ...] }
+```
+
+`at` is when it was finished, so nothing in it was read later. What is in it may have been read much earlier, each part at its own time. So each change has when its two readings were made, and the next moves, the decisions and what is clear have when the work was read. Most of the unknowns have no time beside them. Where the work could not be read, `work` is `{ "known": false, "why": "..." }`. `evidence` may be empty, and may hold several commits and several readings of one. Nothing keeps observations: whoever wants to come back to one keeps the file. With both outputs in files (`npm run --silent`, since npm writes a line of its own):
+
+```
+node -e "const r = (f) => JSON.parse(fs.readFileSync(f, 'utf8')); console.log(JSON.stringify({ v: 1, at: Date.now(), work: r('work.json'), evidence: [r('evidence.json')] }))" > before.json
+```
+
+`--nav` is the text `save` gives (Navigation, above).
+
+An observation is refused, with the path to what is wrong, when a field that is used is missing or of another kind, when it is of two projects, when a run or a job is under the name of another commit, run or job, when a time in it has no zone, or when its work calls a step clear against the view's own rules (one that is held, done or waiting, or that something is seen at), or says of what runs for a step what its engine runs do not say. Two are refused when they are of two projects or programs, in the wrong order, of one moment and different, or when the later one holds an older reading of the work. Exit codes: 0 they were compared, 2 refused or wrong usage.
+
+It keeps five things apart. Every entry says in words what it is about, and has the keys, record ids or links it comes from where there are any. A source that was not read has none, and neither has a change of how many steps the program runs at once:
+
+| field (`--json`) | what it holds |
+| --- | --- |
+| `changes` | what both sides could have shown and only one does: a statement, a head, a pull request, an engine run, a run, an attempt, a job, a conclusion. `between` is when the two readings were made |
+| `decisions` | what the work shows to wait on a person: a ruling not made, a step of the developer's own, a question a stopped run asks, a finished run with no pull request. `before` says whether it waited before |
+| `next` | for each step that is not done, whose move it is by the assignments (`move`, `who`), or that it cannot be told. `read` is when the work was read, by the oldest of its sources |
+| `independent` | the steps the work view says are `clear`, and how many it had room for when the work was `read`. One that an open or merged pull request read elsewhere stands against is not here but among the unknowns. Nothing is ever added to what the view has. It is an observation and no permission, so no command is given: read `atlas work` again before a start |
+| `unknowns` | what was not read, what was read in part, what was known before and is not now |
+
+What it does not say:
+
+- Nothing read says who reviews a pull request or whether anybody approved it. So an open one is no decision of the developer's, and whose move is next cannot be told, even when somebody holds the step. A green run is no approval. An acceptance that names another commit than the head is no word about this head.
+- The head of a change is that of the pull request the work view has for it, as it was last read, by the work or by the runs' source. The older reading is said. Where two that differ cannot be put in order, of one moment or one of them from a recording, the head is not known. Nor is it when the work's pull request was read later as closed without a merge, or when an open one of that change was read later that the work does not have.
+- Where the readings of the earlier observation could not be put in order, a later state or head that is none of theirs is a change, told with all of them. One of theirs is no change, and the unknowns say what they were.
+- A thing in the later observation that the earlier one could not have shown is `first seen`, and not new. A run is new when the earlier reading had every run of that commit in that repository, or when it began after the earlier observation by the source's own clock.
+- A thing that is not in the later observation is `not seen`, and never gone.
+- While a run goes on its list of jobs is open: one that needs others is made only when those end.
+- Two observations that differ only in their times are `quiet`. `extent` says what was read anew on both sides, which is as far as that goes: a source that failed on one side, or a reading that asked for less, is not in it, and what changed and changed back in between is not seen.
+- A reading from a recording is said to be one. No answer in it is older than when it was begun, and how much later they are is not said. An older reading inside a later observation is no news.
+- What somebody else wrote stands in quotes: names of people, jobs and workflows, reasons a source gave, and whatever is taken over from the work view.
+- An engine run whose two words for how it ended and what it came to change places is not told as a change of that run.
+
+**The way back** (`back`, with `--nav`) is the place left for the overview, or the one stood on: its link, with the same revision, run, attempt, job, selection, view and time. What is newer is offered beside it and never in its stead: a later attempt of that run, or a run of the same workflow on the same change that was made or that began later. Each says when it began, where the source does, and when it was read, whether it covers the same revision or another, whether that is the head as last read, and what cannot be told, such as which commit its jobs worked on. No source ties a job of one run to a job of another, so they are matched by name, and that is said. No job is offered when either observation has the name twice on either side, or when it did not start in that attempt. `ran` says whether it was run again there or only listed again. A job read before its run was read again says so.
+
+`atlas/src/since/` but for `command.ts` is pure: no file, no clock, none of Node's modules, down to the last file it loads (`atlas/test/boundary.test.ts`). `compare` takes two observations and does not know where they come from.
+
+`node atlas/test/since/demo.ts [--json]` shows a made-up afternoon from files, with no network.
+
+Proved in `atlas/test/since/`.

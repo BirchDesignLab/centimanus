@@ -1,6 +1,8 @@
 // The atlas's command line: `npm run atlas -- <command>`. It reads and prints; it writes nothing.
 //
-//   work <program>   where each step stands, who says they have it, and whether it may be started
+//   work <program>          where each step stands, who says they have it, and whether it may be started
+//   evidence <owner/repo>   what GitHub Actions has about one change at one commit; it alone asks for that
+//   since                   what changed between two readings that were kept, and the way back
 //
 // Exit codes, as the conductor's: 0 done, 2 refused or wrong usage (the reason on stderr).
 
@@ -8,15 +10,23 @@ import { ghRunner } from '../../conductor/src/facts.ts'
 import { processAlive } from '../../conductor/src/runs.ts'
 import { parseArgs } from '../../records/src/main.ts'
 import { dataDir, recordsFile } from '../../records/src/where.ts'
+import { evidence } from './evidence/command.ts'
+import { since } from './since/command.ts'
 import { work } from './work/command.ts'
 import type { Io } from './work/command.ts'
 
 const USAGE = `atlas: what is known of one piece of work. It starts nothing and writes nothing.
 
   work <program> [--project <p>] [--db <file>] [--json]
+  evidence <owner/repo> --project <p> --change <c> --revision <full sha>
+           [--run <id> [--attempt <n>] [--job <id>]] [--recorded <file>] [--json]
+  since --before <file> --after <file> [--nav <file>] [--json]
 
 work reads the program, the assignments, the pull requests and the engine's runs, and says of each
-step whether a start is clear or withheld, and why. The records file is the machine's, or --db <file>.`
+step whether a start is clear or withheld, and why. The records file is the machine's, or --db <file>.
+
+evidence asks GitHub, and only when it is run: which runs a commit has, and what their jobs came to.
+since sets two readings side by side. It asks nobody. <command> --help says more of these two.`
 
 const TAKES = new Set(['project', 'db', 'json', 'help'])
 
@@ -26,6 +36,9 @@ export function run(argv: string[], io: Io): number {
     io.err(`${text}\n`)
     return 2
   }
+  // These two read their own options: the records' reader does not know them.
+  if (argv[0] === 'evidence') return evidence(io, argv.slice(1))
+  if (argv[0] === 'since') return since(io, argv.slice(1))
   const parsed = parseArgs(argv)
   if (!parsed.ok) return refuse(parsed.error)
   const p = parsed.parsed
@@ -36,7 +49,7 @@ export function run(argv: string[], io: Io): number {
   if (p.command === null) return refuse(USAGE)
   const odd = [...Object.keys(p.value), ...p.flag].find((k) => !TAKES.has(k))
   if (odd !== undefined) return refuse(`atlas takes no --${odd}`)
-  return p.command === 'work' ? work(io, p) : refuse(`unknown command ${p.command}. Commands: work`)
+  return p.command === 'work' ? work(io, p) : refuse(`unknown command ${p.command}. Commands: work, evidence, since`)
 }
 
 if (import.meta.main) {
