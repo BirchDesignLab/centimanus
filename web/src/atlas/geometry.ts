@@ -25,6 +25,50 @@ export function move(view: Viewport, f: Frame, from: Point, to: Point, zoom: num
   return { x: view.x + a.x - b.x, y: view.y + a.y - b.y, zoom: scale }
 }
 
+// How wide a piece is drawn and the tallest it gets, by the width of the map and the zoom.
+export type Box = Point & { w: number; h: number }
+export function slip(width: number, zoom: number) {
+  const far = zoom < .8, small = width < 606
+  return { w: far || small ? 122 : 184, h: far ? 58 : small ? 74 : 118 }
+}
+
+// The view that shows all these places clear of the edges and of what covers the map, nearest to
+// the one given. It pans first and zooms out only when no pan is enough. At the smallest zoom it
+// shows as many as it can. Nothing here is saved: the view given is still the person's own.
+export function sight(points: Point[], view: Viewport, f: Frame, covers: Box[]): Viewport {
+  if (!points.length) return view
+  for (let zoom = view.zoom; ; zoom = Math.max(.38, zoom / 1.04)) {
+    const at = points.map(p => screen(project(p, f), { ...view, zoom }, f))
+    const by = shift(at, slip(f.w, zoom), f, covers, zoom <= .38)
+    if (by) return by.x || by.y || zoom !== view.zoom ? move({ ...view, zoom }, f, { x: 0, y: 0 }, by, zoom) : view
+  }
+}
+
+// The shortest pan that clears every piece. It ends at rest, or where a piece touches an edge or a
+// cover, so only those places are tried. `some`: the pan that clears the most, when none clears all.
+function shift(at: Point[], size: { w: number; h: number }, f: Frame, covers: Box[], some: boolean): Point | null {
+  const gap = 8, dx = size.w / 2 + gap, dy = size.h / 2 + gap, e = .001
+  const clear = (x: number, y: number) => x >= dx - e && x <= f.w - dx + e && y >= dy - e && y <= f.h - dy + e
+    && !covers.some(c => x > c.x - dx + e && x < c.x + c.w + dx - e && y > c.y - dy + e && y < c.y + c.h + dy - e)
+  const stops = (from: number[], half: number, span: number, sides: number[]) => {
+    const lo = half - Math.min(...from), hi = span - half - Math.max(...from)
+    if (!some && lo > hi + e) return []
+    const all = [0, ...from.flatMap(p => [half - p, span - half - p, ...sides.map(s => s - p)])]
+    return [...new Set(some ? all : all.filter(d => d >= lo - e && d <= hi + e))]
+  }
+  const xs = stops(at.map(p => p.x), dx, f.w, covers.flatMap(c => [c.x - dx, c.x + c.w + dx]))
+  const ys = stops(at.map(p => p.y), dy, f.h, covers.flatMap(c => [c.y - dy, c.y + c.h + dy]))
+  const tries = xs.flatMap(x => ys.map(y => ({ x, y }))).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+  let best: Point | null = null, most = 0
+  for (const d of tries) {
+    const n = at.filter(p => clear(p.x + d.x, p.y + d.y)).length
+    if (n === at.length) return d
+    if (n > most) { best = d; most = n }
+  }
+  // Not even one fits: the first of them in the middle.
+  return some ? best ?? { x: f.w / 2 - at[0]!.x, y: f.h / 2 - at[0]!.y } : null
+}
+
 export function focusOn(area: Area, f: Frame, detail = false): Viewport {
   const goal = ground(summit(area, f), f)
   // Leave context around a region. Centre the instrument on a single test.
