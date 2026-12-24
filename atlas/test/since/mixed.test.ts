@@ -92,6 +92,10 @@ test('the head is not known once an open pull request of the change was read tha
   // Read before the work, which does not have it: nothing against the work.
   assert.equal(read(LATER - HOUR).back?.head?.now, HEAD)
   assert.equal(read(LATER, { pulls: known([nine({ state: 'closed' })]) }).back?.head?.now, HEAD)
+  assert.equal(read(LATER, { pulls: known([nine({ state: 'closed', mergedAs: known(THIRD) })]) }).back?.head?.now, HEAD)
+  // Open and closed, both read at one moment: it may be open.
+  const both = [nine(), nine({ state: 'closed' })].map((p) => readingOf(NEXT, [pass], LATER, { pulls: known([p]) }))
+  noHead(sinceOf(before, at(LATER, { said: HELD }, both, LATER - 600_000), away()), /but pull request #9 is in a state that is not known, read 2026-12-10T15:00:00Z/)
 })
 
 test('the head is not known once the pull request the work has it from was read as closed without a merge', () => {
@@ -99,6 +103,8 @@ test('the head is not known once the pull request the work has it from was read 
   noHead(read({ state: 'closed' }), /its head is not known: the work, read 2026-12-10T14:50:00Z, has it from pull request #2, but pull request #2 is closed, read 2026-12-10T15:00:00Z/)
   assert.equal(read({ state: 'closed', mergedAs: known(THIRD) }).back?.head?.now, HEAD, 'a merged one stays where it was')
   assert.equal(read({ state: 'closed' }, [hold, pr(2, 'writers', HEAD, { state: 'CLOSED' })]).back?.head?.now, HEAD, 'the work knew that it is closed')
+  const reopened = readingOf(HEAD, [second], LATER - HOUR, { recorded: true, pulls: known([pull({ head: HEAD })]) })
+  assert.equal(sinceOf(before, at(LATER, { said: HELD, prs: [hold, pr(2, 'writers', HEAD, { state: 'CLOSED' })] }, [reopened]), away()).back?.head?.now, HEAD, 'open or closed, the work has the head from it')
 })
 
 // ---------- readings of the earlier observation that cannot be put in order ----------
@@ -148,6 +154,11 @@ test('after a head that was not known, since another pull request stood against 
   const moved = (s: Since): string[] => s.changes.filter((c) => c.kind === 'head moved').map((c) => c.text)
   for (const number of [2, 9]) assert.deepEqual(moved(later(THIRD, number)), ['first/writers: its head is 6666666666, and was 1111111111 (pull request #2, read 2026-12-10T11:00:00Z) or 2222222222 (pull request #9, read 2026-12-10T12:00:00Z)'])
   assert.deepEqual(moved(later(NEXT)), [])
+  // Its own pull request has two heads besides: one move, told once.
+  const twice = { ...b, evidence: [...b.evidence, readingOf(HEAD, [], AT - HOUR, { pulls: known([pull({ head: '7'.repeat(40) })]) })] }
+  const once = moved(sinceOf(twice, at(LATER, { said: HELD, prs: [hold, pr(2, 'writers', THIRD)] })))
+  assert.equal(once.length, 1)
+  assert.match(once[0] ?? '', /and was .*7777777777 .* or 2222222222/)
   assert.match(lines(later(NEXT).unknowns), /not known: first\/writers: its head: the earlier observation has it as 1111111111 .* and 2222222222 .*The later one has it as 2222222222, read 2026-12-10T15:00:00Z/)
   assert.match(lines(sinceOf(b, at(LATER, null)).unknowns), /first\/writers: its head: the earlier observation has it as 1111111111/)
   // The change came to stand at the other's commit, and what its own pull request did is still told.
@@ -319,7 +330,8 @@ test('a repository named in another case is the same one', () => {
   assert.match(lines(s(upper).changes), /new run: run 650 .*the earlier reading had every run of that commit/)
   assert.match(lines(s(upper).changes), /new attempt: run 700 attempt 2 .*It is new: the newest attempt was 1/)
   const one = (repo: string, when: number): Evidence => evidence([alone], { at: when, asked: { ...asked, repo, run: '700' }, runs: known({ complete: false, why: 'only run 700 was asked for', runs: [alone] }) })
-  for (const readings of [[one(upper.repo, LATER)], [one(upper.repo, LATER - 1000), one(asked.repo, LATER)], [one(asked.repo, LATER - 1000), one(upper.repo, LATER)]]) {
+  const other = evidence([], { at: LATER, asked: { ...asked, run: '701' }, runs: known({ complete: false, why: 'only run 701 was asked for', runs: [] }) })
+  for (const readings of [[one(upper.repo, LATER)], [one(upper.repo, LATER - 1000), other], [one(upper.repo, LATER - 1000), one(asked.repo, LATER)], [one(asked.repo, LATER - 1000), one(upper.repo, LATER)]]) {
     assert.match(sinceOf(at(AT, null, [one(asked.repo, AT)]), at(LATER, null, readings)).extent, /1 run of commits whose runs/)
   }
 })
