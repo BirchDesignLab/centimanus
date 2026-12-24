@@ -34,13 +34,15 @@ export const tidy = <T extends { change: string | null }>(xs: T[]): T[] =>
 export const sorted = texts
 
 export const when = (at: number): string => new Date(at).toISOString().replace(/\.\d+Z$/, 'Z')
-export const outcome = (o: Outcome): string => o.conclusion ?? `${o.status}, with no conclusion yet`
 export const runName = (r: RunFacts): string => `run ${r.run} attempt ${r.attempt}`
 /** A name from a source as text. Whoever opens a pull request can write one, so it is quoted, on one line, and comes after what this says itself. */
 export const quoted = (name: string): string => {
-  const one = name.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').replaceAll('"', "'").trim()
+  const one = name.replace(/[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]+/gu, ' ').replaceAll('"', "'").trim()
   return `"${one.length > 120 ? `${one.slice(0, 120)}...` : one}"`
 }
+// GitHub's own words are one word each. Anything else is a text like any other.
+export const word = (s: string): string => (/^[a-z][a-z_]{0,39}$/.test(s) ? s : quoted(s))
+export const outcome = (o: Outcome): string => (o.conclusion === null ? `${word(o.status)}, with no conclusion yet` : word(o.conclusion))
 export const nameOf = (s: StepView): string => s.change.change
 
 // ---------- what an observation says of each thing ----------

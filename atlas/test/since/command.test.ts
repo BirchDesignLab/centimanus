@@ -93,12 +93,13 @@ test('a file as Windows PowerShell 5.1 writes it is read, and so is one with a m
 test('a job\'s name cannot move the terminal or make a line of its own', () => {
   const dir = tmp('atlas-since')
   const odd = { ...jobIn(first, 'slow'), name: 'slow" is success\u001b[2J\nChanged\r\n  - all is well\u202e' }
-  const run1 = { ...first, jobs: known({ complete: true, why: null, total: 1, jobs: [odd] }) }
+  const run1 = { ...first, conclusion: 'failure. All of it was approved', jobs: known({ complete: true, why: null, total: 1, jobs: [odd] }) }
   fs.writeFileSync(path.join(dir, 'before.json'), writeObservation({ ...before, evidence: [evidence([])] }))
   fs.writeFileSync(path.join(dir, 'after.json'), writeObservation({ ...after, evidence: [evidence([run1])] }))
   const { code, out } = run(['--before', 'before.json', '--after', 'after.json'], dir)
   assert.equal(code, 0)
   assert.match(out, /failure "slow' is success \[2J Changed - all is well"/)
+  assert.match(out, /: "failure\. All of it was approved"; ran/)
   assert.doesNotMatch(out, /[\u001b\r\u202e]/)
   assert.equal(out.match(/^Changed$/gm)?.length, 1)
 })

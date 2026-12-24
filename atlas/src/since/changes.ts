@@ -6,7 +6,7 @@ import type { RunFacts } from '../evidence/shape.ts'
 import { keyOf } from '../ids.ts'
 import type { Holder, Offer, Ownership } from '../work/assignments.ts'
 import type { StepView, View } from '../work/view.ts'
-import { canon, entry, nameOf, outcome, quoted, runName, same, sorted, when } from './facts.ts'
+import { canon, entry, nameOf, outcome, quoted, runName, same, sorted, when, word } from './facts.ts'
 import type { Entry, Fact, Index, Pull, RunFact, Scope } from './facts.ts'
 import type { Observation } from './observation.ts'
 
@@ -173,7 +173,7 @@ const from = (x: { value: { ref: Parameters<typeof keyOf>[0]; url: string } }): 
 
 function newRunText(f: RunFact): string {
   const r = f.value
-  const of = (ran: string): string => sorted([...f.jobs.values()].filter((j) => j.value.ran === ran).map((j) => `${j.value.conclusion ?? j.value.status} ${quoted(j.value.name)}`)).join(', ')
+  const of = (ran: string): string => sorted([...f.jobs.values()].filter((j) => j.value.ran === ran).map((j) => `${word(j.value.conclusion ?? j.value.status)} ${quoted(j.value.name)}`)).join(', ')
   const parts = [
     ['ran in this attempt', of('in this attempt')],
     ['listed again and not run again', of('in an earlier attempt')],
@@ -196,8 +196,8 @@ function whyNew(f: RunFact, b: Observation, bi: Index, scope: Scope | undefined)
 }
 
 function outcomeChange(was: { status: string; conclusion: string | null }, now: { status: string; conclusion: string | null }): [string, string] | null {
-  if (was.conclusion !== now.conclusion) return [now.conclusion === null ? 'status' : 'conclusion', was.conclusion === null ? `came to ${now.conclusion}` : `is ${outcome(now)}, and was ${was.conclusion}`]
-  return was.status === now.status ? null : ['status', `is ${now.status}, and was ${was.status}`]
+  if (was.conclusion !== now.conclusion) return [now.conclusion === null ? 'status' : 'conclusion', was.conclusion === null ? `came to ${outcome(now)}` : `is ${outcome(now)}, and was ${word(was.conclusion)}`]
+  return was.status === now.status ? null : ['status', `is ${word(now.status)}, and was ${word(was.status)}`]
 }
 
 function runChanges(b: Observation, a: Observation, bi: Index, ai: Index, out: Found): void {

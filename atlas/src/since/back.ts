@@ -7,7 +7,7 @@ import { keyOf } from '../ids.ts'
 import type { Ref, ResultRef, RunRef } from '../ids.ts'
 import { here, linkOf, placeOf, resume, standing } from '../nav/index.ts'
 import type { Listing, Nav, Standing, Viewport } from '../nav/index.ts'
-import { outcome, quoted, runName, sorted, when } from './facts.ts'
+import { outcome, quoted, runName, sorted, when, word } from './facts.ts'
 import type { Fact, Index, RunFact } from './facts.ts'
 
 type Read = Outcome & { read: number }
@@ -98,7 +98,7 @@ function newerOf({ f, stale }: { f: RunFact; stale: string | null }, left: RunFa
     ...(match?.doubt ? [match.doubt] : []),
     ...(whys.length === 0 ? [] : [`which commits this run and the one left worked on: ${whys.join('; ')}`]),
     ...(is === 'not known' ? ['whether its revision is the head now'] : []),
-    ...(r.event === left.value.event ? [] : [`whether it did the same work: it was started by ${r.event}, and the run left by ${left.value.event}`]),
+    ...(r.event === left.value.event ? [] : [`whether it did the same work: it was started by ${word(r.event)}, and the run left by ${word(left.value.event)}`]),
   ]
   const where = covers === 'the same revision' ? 'on the same revision' : `on another revision, ${revision.slice(0, 10)}${is === 'yes' ? ', the head now' : is === 'no' ? ', which is not the head now' : ''}`
   return {
