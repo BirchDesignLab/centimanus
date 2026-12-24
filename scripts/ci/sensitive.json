@@ -63,6 +63,13 @@
       "why": "A pass on other bytes than the folder has, or a crash or a timeout called a failed check, is believed by whoever reads the receipt; a check started again over one that may still be running, or a folder removed under it, spoils both. It also runs the project's code.",
       "files": ["check/src/**"],
       "proofs": ["check/test/receipt.test.ts", "check/test/answers.test.ts", "check/test/recover.test.ts", "check/test/stop.test.ts", "check/test/damage.test.ts", "check/test/journal.test.ts", "check/test/bounds.test.ts", "check/test/time.test.ts", "check/test/held.test.ts", "check/test/register.test.ts", "check/test/boundary.test.ts"]
+    },
+    {
+      "id": "S10",
+      "title": "The atlas's evidence",
+      "why": "A result shown on a commit it was not made on, a run that could not be read taken for one that is not there, or an approval of an earlier head taken for one of this head tells the developer that something is safe when nobody looked.",
+      "files": ["atlas/src/evidence/**", "atlas/src/since/**"],
+      "proofs": ["atlas/test/evidence/**", "atlas/test/since/**"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**"],
@@ -97,7 +104,7 @@
     "compare/src/where.ts": "Finds the data folder and names a folder per worktree, for a store and for the one older code made, by reading files. A data folder inside the worktree is refused in compare.ts whatever this says, and a store with no layout of its own in git.ts.",
     "wire/src/main.ts": "Only parses arguments and prints; every claim and message goes through wire.ts. Wrong is a wrong line on a screen.",
     "atlas/src/ids.ts": "Pure: the names of things as text and back; it reads no file, writes nothing and starts nothing. Wrong is a link refused, or the wrong thing shown on a screen.",
-    "atlas/src/main.ts": "Only parses arguments and prints; it writes nothing, and starts nothing but gh pr list through the conductor's own runner.",
+    "atlas/src/main.ts": "Only parses arguments and prints; it writes nothing, and starts nothing but gh reads (gh pr list, and gh api GETs for evidence) through the conductor's own runner.",
     "atlas/src/work/*.ts": "Reads the records through a read-only connection, the engine's registrations and gh pr list; it writes nothing and starts no run. Wrong is a wrong clear on a screen, and the start it prints is somebody's to run.",
     "atlas/src/nav/*.ts": "Pure: where a person is looking, as a value; it reads no file, writes nothing and starts nothing, and imports only itself and ids.ts. Wrong is a wrong place on a screen, or a saved place refused.",
     "conductor/src/costs.ts": "The costs table: data with a source on every figure, and two checks. Wrong is a wrong rough figure on a screen; it spends nothing.",
