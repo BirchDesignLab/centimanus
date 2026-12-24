@@ -152,6 +152,13 @@ test('a job read before its run was read again says so, and is not called withou
   }
 })
 
+test('of two readings of a job the later one is offered, though the older is in the later observation', () => {
+  const going = runAt(NEXT, '701', 1, '2026-12-10T11:00:00Z', [['slow', null]], { status: 'in_progress', conclusion: null })
+  const ended = runAt(NEXT, '701', 1, '2026-12-10T11:00:00Z', [['slow', 'failure']])
+  const s = sinceOf(at(AT, null, [evidence([alone]), readingOf(NEXT, [ended], AT)]), at(LATER, null, [readingOf(NEXT, [going], AT - HOUR / 2, { recorded: true }), readingOf(NEXT, [{ ...ended, jobs: notKnown('no network') }])]), away())
+  assert.deepEqual([s.back?.subjects[0]?.newer[0]?.job?.conclusion, s.back?.subjects[0]?.newer[0]?.job?.read], ['failure', AT])
+})
+
 // ---------- what counts as newer ----------
 
 test('a later attempt of a run that was made first is newer, and says when it began', () => {
@@ -210,6 +217,18 @@ test('the readings of one commit give one answer in any order, and a whole one i
   for (const s of parts) assert.deepEqual(s, parts[0])
 })
 
+test('a run of one id in two repositories is two runs', () => {
+  const s = sinceOf(at(AT, null, [evidence([alone])]), at(LATER, null, [readingOf(HEAD, [second], LATER, { asked: fork })]))
+  assert.deepEqual(s.changes.filter((c) => /run|attempt/.test(c.kind)), [])
+  assert.match(lines(s.unknowns), /first seen: run 700 attempt 2/)
+})
+
+test('what a later reading of the same commit knows of a merge is not said to be unknown', () => {
+  const merge = (mergedAs: PullFacts['mergedAs'], when: number): Evidence => readingOf(HEAD, [], when, { pulls: known([pull({ state: 'closed', mergedAs })]) })
+  const s = sinceOf(before, at(LATER, null, [merge(notKnown('not said yet'), LATER - HOUR), merge(known(THIRD), LATER)]))
+  assert.doesNotMatch(lines(s.unknowns), /which commit the merge/)
+})
+
 test('a run is new against a whole list only when it was read after that list', () => {
   const s = sinceOf(at(AT, null, [evidence([alone])]), at(LATER, null, [readingOf(HEAD, [alone, early], AT - HOUR, { recorded: true })]))
   assert.deepEqual(s.changes.filter((c) => /run/.test(c.kind)), [])
@@ -232,6 +251,7 @@ test('the common ground is only what was read on both sides', () => {
   assert.match(extent(at(AT, null, [narrow(alone, AT)]), at(LATER, null, [narrow(alone, LATER)])), /What was read in both is 1 run of commits whose runs were not all read\./)
   assert.match(extent(at(AT, { prs: null, said: null }), at(LATER, { prs: null, said: null })), /What was read in both is the engine runs of 6 steps\./)
   assert.match(extent(at(AT, {}), at(LATER, { prs: null })), /What was read in both is the engine runs and records of 6 steps\./)
+  assert.match(extent(at(AT, { prs: null }), at(LATER, {})), /What was read in both is the engine runs and records of 6 steps\./)
   assert.match(extent(at(AT, {}), at(LATER, { cut: true })), /pull requests \(from a list that is cut\)/)
   assert.match(extent(before, { ...before, at: LATER }), /^Nothing was read anew in both/)
 })
