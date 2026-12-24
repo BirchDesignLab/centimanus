@@ -3,7 +3,7 @@
 import { quoted } from '../evidence/words.ts'
 import { keyOf } from '../ids.ts'
 import type { StepView } from '../work/view.ts'
-import { because, entry, idText, nameOf, projectOf, runName, short, sorted, standsText, told, unread, when } from './facts.ts'
+import { because, clashText, entry, idText, nameOf, projectOf, runName, short, sorted, standsText, told, unread, when } from './facts.ts'
 import type { Entry, Index, RunFact, Scope } from './facts.ts'
 import type { Observation } from './observation.ts'
 
@@ -32,7 +32,7 @@ function stepUnknowns(s: StepView, was: StepView | undefined, sources: Map<strin
   return out
 }
 
-function workUnknowns(b: Observation, a: Observation): Entry[] {
+function workUnknowns(b: Observation, a: Observation, bi: Index, ai: Index): Entry[] {
   if (!a.work.known) return [entry(lost(b.work.known), null, `the work was not read: ${told(a.work.why)}. Who holds a step, what may start and what waits on a decision are not known`)]
   const view = a.work.value
   const out: Entry[] = []
@@ -48,6 +48,11 @@ function workUnknowns(b: Observation, a: Observation): Entry[] {
     if (s.cut) out.push(entry('read in part', null, `the list of ${s.source} is cut at its limit`))
   }
   for (const s of view.steps) out.push(...stepUnknowns(s, before?.steps.find((x) => x.step === s.step), sources))
+  for (const s of view.steps) {
+    const head = ai.heads.get(nameOf(s))
+    // When the readings of its pull request differ, that is said of the pull request.
+    if (head?.known === false && head.clash !== null) out.push(entry(lost(bi.heads.get(nameOf(s))?.known), nameOf(s), `${idText(nameOf(s))}: its head is not known: ${head.why}`, { refs: [keyOf(s.change)], urls: s.evidence.pulls.known ? s.evidence.pulls.value.map((p) => p.url) : [] }))
+  }
   return out
 }
 
@@ -59,7 +64,7 @@ function pullUnknowns(a: Observation, ai: Index): Entry[] {
   const refs = (changes: string[]): string[] => changes.map((change) => keyOf({ kind: 'change', project, change }))
   for (const [url, { value: p }] of ai.pulls) {
     const from = { refs: refs(p.changes), urls: [url] }
-    for (const clash of p.clash) out.push(entry('not known', p.changes[0] ?? null, `pull request #${p.number}: ${clash}`, from))
+    for (const clash of p.clash) out.push(entry('not known', p.changes[0] ?? null, `pull request #${p.number}: ${clashText(clash)}`, from))
     if (p.head !== null) for (const o of p.older) out.push(entry('older reading', p.changes[0] ?? null, `pull request #${p.number}: a reading of ${when(o.read)} has its head as ${short(o.head)}, and the later one of ${when(p.headRead)} as ${short(p.head)}, which is taken for its head`, from))
   }
   const open = [...ai.pulls.values()].map((f) => f.value).filter((p) => p.state === 'open')
@@ -118,7 +123,7 @@ function runUnknowns(b: Index, a: Index): Entry[] {
 }
 
 export function unknownsOf(b: Observation, a: Observation, bi: Index, ai: Index): Entry[] {
-  const out = [...workUnknowns(b, a), ...pullUnknowns(a, ai), ...runUnknowns(bi, ai)]
+  const out = [...workUnknowns(b, a, bi, ai), ...pullUnknowns(a, ai), ...runUnknowns(bi, ai)]
   for (const [id, now] of ai.scopes) out.push(...scopeUnknowns(bi.scopes.get(id), now))
   for (const [id, was] of bi.scopes) if (!ai.scopes.has(id)) out.push(entry(was.runs.known ? 'known before, not now' : 'not known', was.change, `the runs of ${of(was)} are not in the later observation: nobody read them again`, { refs: [was.key] }))
   for (const [which, o] of [['earlier', b], ['later', a]] as const) {

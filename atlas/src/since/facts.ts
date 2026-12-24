@@ -2,7 +2,7 @@
 // readings of one observation tell of one thing, the later one is heard. Every fact keeps when it was
 // read, since an observation can hold a reading much older than itself. Pure.
 
-import { known, notKnown } from '../../../conductor/src/known.ts'
+import { known } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import type { Evidence, JobFacts, Outcome, PullFacts, RunFacts } from '../evidence/shape.ts'
 import { quoted, word } from '../evidence/words.ts'
@@ -75,7 +75,8 @@ export function unseen(s: StepView, index: Index): Pull[] {
   const has = new Map((s.evidence.pulls.known ? s.evidence.pulls.value : []).map((p) => [p.url, p.state.toLowerCase()]))
   return [...index.pulls.values()].map((f) => f.value).filter((p) => p.changes.includes(nameOf(s)) && p.state !== (has.get(p.url) ?? 'closed'))
 }
-export const pullText = (p: Pull, read: number): string => `pull request #${p.number} ${p.state === null ? 'is in a state that is not known' : `is ${word(p.state)}`}, read ${when(read)}`
+export const pullText = (f: Fact<Pull> | undefined): string => (f === undefined ? '' : `pull request #${f.value.number} ${f.value.state === null ? 'is in a state that is not known' : `is ${word(f.value.state)}`}, ${readText(f)}`)
+const readText = (r: { read: number; recorded: boolean }): string => `${r.recorded ? 'from a recording begun' : 'read'} ${when(r.read)}`
 
 // ---------- what an observation says of each thing ----------
 
@@ -90,15 +91,20 @@ export type RunFact = Fact<RunFacts> & {
   short: string | null
 }
 
+/** What one observation has as several values, and cannot say which of them held. `told` has each with its reading, `read` is the last of those. */
+export type Clash = { of: 'state' | 'head'; values: string[]; told: string[]; read: number }
+
 /**
  * A pull request, by its url, from every reading of it. `state` is open, closed or merged. A later reading
- * wins. Where two that differ cannot be put in order, the state or the head is null and `clash` says why.
+ * wins. Where two that differ cannot be put in order, the state or the head is null and `clash` has them.
  * `older`: the heads that earlier readings had.
  */
-export type Pull = { number: number; url: string; state: string | null; head: string | null; headRead: number; changes: string[]; clash: string[]; older: { head: string; read: number }[] }
+export type Pull = { number: number; url: string; state: string | null; head: string | null; headRead: number; changes: string[]; clash: Clash[]; older: { head: string; read: number }[] }
 
 /** The head of a change: of the pull request the work view has for it, as the latest reading of that one has it. */
 export type Head = { id: string; read: number; pull: number; url: string }
+/** Or why it is not known. `clash`: the heads it may be, when another pull request may be the change's by now. When the readings of one differ, that one has them. */
+export type HeadRead = { known: true; value: Head } | { known: false; why: string; clash: Clash | null }
 
 /** All that was asked about the runs of one change at one revision of one repository. */
 export type Scope = {
@@ -113,13 +119,15 @@ export type Scope = {
   pullsRead: number
 }
 
-export type Index = { runs: Map<string, RunFact>; pulls: Map<string, Fact<Pull>>; scopes: Map<string, Scope>; heads: Map<string, Known<Head>> }
+export type Index = { runs: Map<string, RunFact>; pulls: Map<string, Fact<Pull>>; scopes: Map<string, Scope>; heads: Map<string, HeadRead> }
 
 const changeKey = (c: ChangeRef): string => keyOf(c)
 
 type PullReading = { read: number; recorded: boolean; number: number; url: string; state: string; head: string | null; change: string }
 
-export const scopeId = (repo: string, key: string): string => JSON.stringify([repo, key])
+/** A repository to compare by. GitHub takes its name in any case. */
+export const repoId = (repo: string): string => repo.toLowerCase()
+export const scopeId = (repo: string, key: string): string => JSON.stringify([repoId(repo), key])
 
 // The readings, the later one after the earlier. Two of one moment go in the order of their texts, so that
 // the order they were given in decides nothing.
@@ -170,14 +178,42 @@ function pullOf(given: PullReading[]): Fact<Pull> {
   const head = settled(readings, (r) => r.head)
   // A merge is not undone, so one reading of it is enough.
   const merged = state.clash.some((r) => r.state === 'merged')
-  const each = (rs: PullReading[], of: (r: PullReading) => string): string => rs.map((r) => `${of(r)} (${r.recorded ? 'from a recording begun' : 'read'} ${when(r.read)})`).join(' and ')
-  const clash = [
-    ...(state.clash.length > 0 && !merged ? [`it is ${each(state.clash, (r) => word(r.state))}, and which came later cannot be told`] : []),
-    ...(head.clash.length > 0 ? [`its head is ${each(head.clash, (r) => short(r.head ?? ''))}, and which came later cannot be told`] : []),
-  ]
+  const clashOf = (kind: Clash['of'], rs: PullReading[], value: (r: PullReading) => string, show: (s: string) => string): Clash[] =>
+    rs.length === 0 ? [] : [{ of: kind, values: texts(rs.map(value)), told: rs.map((r) => `${show(value(r))} (${readText(r)})`), read: Math.max(...rs.map((r) => r.read)) }]
+  const clash = [...clashOf('state', merged ? [] : state.clash, (r) => r.state, word), ...clashOf('head', head.clash, (r) => r.head ?? '', short)]
   return {
     read: state.read, recorded: last.recorded,
     value: { number: last.number, url: last.url, state: merged ? 'merged' : state.value, head: head.value, headRead: head.read, changes: texts(readings.map((r) => r.change)), clash, older: head.older.map((r) => ({ head: r.head as string, read: r.read })) },
+  }
+}
+
+export const clashText = (c: Clash): string => `${c.of === 'state' ? 'it is' : 'its head is'} ${c.told.join(' and ')}, and which came later cannot be told`
+
+// The head of a change. The work view says which pull request is the change's, and the head is the one last
+// read of it, by whoever read it. But when that one was closed since, or another stands open that the work
+// does not have, the work's word on which one it is may be out of date.
+function headOf(s: StepView, read: number, index: Index): HeadRead | null {
+  if (!s.revision.known) return null
+  const { id, pull, url, state } = s.revision.value
+  const own = index.pulls.get(url)
+  if (own === undefined) return { known: true, value: { id, read, pull, url } }
+  const since = unseen(s, index).flatMap((p) => index.pulls.get(p.url) ?? []).filter((f) => {
+    if (f.value.url === url) return state === 'OPEN' && f.value.state !== 'merged'
+    // One read before the work did not have it is no news to it. A recording may have been read after.
+    return (f.value.state === 'open' || f.value.state === null) && (f.read >= read || f.recorded)
+  })
+  const { value: p } = own
+  if (since.length === 0) return p.head === null ? { known: false, why: p.clash.filter((c) => c.of === 'head').map(clashText).join('; '), clash: null } : { known: true, value: { id: p.head, read: p.headRead, pull, url } }
+  const may = [own, ...since.filter((f) => f !== own)].map(({ value: v }) => ({ v, clash: v.clash.find((c) => c.of === 'head') }))
+  return {
+    known: false,
+    why: `the work, read ${when(read)}, has it from pull request #${pull}, but ${sorted(since.map(pullText)).join(' and ')}`,
+    clash: {
+      of: 'head',
+      values: texts(may.flatMap(({ v, clash }) => clash?.values ?? [v.head])),
+      told: may.flatMap(({ v, clash }) => clash?.told ?? (v.head === null ? [] : [`${short(v.head)} (pull request #${v.number}, read ${when(v.headRead)})`])),
+      read: Math.max(...may.map(({ v }) => v.headRead)),
+    },
   }
 }
 
@@ -190,11 +226,8 @@ export function indexOf(o: Observation): Index {
   for (const s of view?.steps ?? []) for (const p of s.evidence.pulls.known ? s.evidence.pulls.value : []) readings.push({ read, recorded: false, number: p.number, url: p.url, state: p.state.toLowerCase(), head: p.head, change: nameOf(s) })
   for (const url of texts(readings.map((r) => r.url))) out.pulls.set(url, pullOf(readings.filter((r) => r.url === url)))
   for (const s of view?.steps ?? []) {
-    if (!s.revision.known) continue
-    // The work view says which pull request is the change's. Its head is the one last read, by whoever read it.
-    const { id, pull, url } = s.revision.value
-    const p = out.pulls.get(url)?.value
-    out.heads.set(nameOf(s), p === undefined ? known({ id, read, pull, url }) : p.head === null ? notKnown(p.clash.join('; ')) : known({ id: p.head, read: p.headRead, pull, url }))
+    const head = headOf(s, read, out)
+    if (head !== null) out.heads.set(nameOf(s), head)
   }
   return out
 }

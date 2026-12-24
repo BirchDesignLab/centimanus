@@ -6,8 +6,8 @@ import { quoted, word } from '../evidence/words.ts'
 import { keyOf } from '../ids.ts'
 import type { Holder, Offer, Ownership } from '../work/assignments.ts'
 import type { StepView, View } from '../work/view.ts'
-import { because, canon, entry, idText, nameOf, outcome, people, projectOf, runName, same, scopeId, short, sorted, standsText, told, unread, when } from './facts.ts'
-import type { Entry, Fact, Head, Index, Pull, RunFact, Scope } from './facts.ts'
+import { because, canon, entry, idText, nameOf, outcome, people, projectOf, repoId, runName, same, scopeId, short, sorted, standsText, told, unread, when } from './facts.ts'
+import type { Clash, Entry, Fact, Head, Index, Pull, RunFact, Scope } from './facts.ts'
 import type { Observation } from './observation.ts'
 
 /** `between`: when the two readings that differ were made. The change came at some time in it, or its source told of it only then. */
@@ -147,6 +147,26 @@ function workChanges(b: View, a: View, bi: Index, ai: Index, out: Found): void {
   for (const p of b.problems) if (!a.problems.some((x) => x.text === p.text)) say('problem gone', null, `this is not said any more: ${p.source}: ${told(p.text)}`, { records: p.records ?? [] })
 }
 
+// ---------- after readings that could not be put in order ----------
+
+// The earlier observation has several values of one thing. A later one that is none of them is a change all
+// the same. Else that cannot be told, and it is said, so that a move is never passed over in silence.
+function afterClash(c: Clash, now: { value: string; read: number } | null, change: string | null, kind: string, [what, is]: [string, string], from: Parameters<typeof entry>[3], out: Found): void {
+  const show = c.of === 'head' ? short : word
+  if (now !== null && now.read > c.read && !c.values.includes(now.value)) out.changes.push({ ...entry(kind, change, `${what} ${is} ${show(now.value)}, and was ${c.told.join(' or ')}`, from), between: { from: c.read, to: now.read } })
+  else out.loose.push(entry('not known', change, `${what}: the earlier observation has it as ${c.told.join(' and ')}, and which of them held cannot be told.${now === null ? '' : ` The later one has it as ${show(now.value)}, read ${when(now.read)}.`} So whether it changed cannot be told`, from))
+}
+
+function headsAfterClash(b: Observation, a: Observation, bi: Index, ai: Index, out: Found): void {
+  const project = projectOf(a) ?? projectOf(b) ?? ''
+  for (const [change, was] of bi.heads) {
+    const now = ai.heads.get(change)
+    if (was.known || was.clash === null || (now?.known === false && same(was.clash, now.clash))) continue
+    const value = now?.known === true ? { value: now.value.id, read: now.value.read } : null
+    afterClash(was.clash, value, change, 'head moved', [`${idText(change)}: its head`, 'is'], { refs: [keyOf({ kind: 'change', project, change })], urls: now?.known === true ? [now.value.url] : [] }, out)
+  }
+}
+
 // ---------- the pull requests ----------
 
 // Whether the earlier observation would have shown this pull request, had it been there, and when that
@@ -169,7 +189,7 @@ const stateOf = (p: Pull): string => (p.state === null ? 'in a state that is not
 
 function pullChanges(b: Observation, a: Observation, bi: Index, ai: Index, out: Found): void {
   // A head that was set side by side as a change's own is not told again as its pull request's.
-  const told = new Set([...ai.heads].flatMap(([change, h]) => (h.known && bi.heads.get(change)?.known ? [h.value.url] : [])))
+  const told = new Set([...ai.heads].flatMap(([change, h]) => (h.known && (bi.heads.get(change)?.known || out.changes.some((c) => c.kind === 'head moved' && c.change === change)) ? [h.value.url] : [])))
   const refs = (p: Pull, project: string): string[] => p.changes.map((change) => keyOf({ kind: 'change', project, change }))
   const project = projectOf(a) ?? projectOf(b) ?? ''
   for (const [url, now] of ai.pulls) {
@@ -184,11 +204,21 @@ function pullChanges(b: Observation, a: Observation, bi: Index, ai: Index, out: 
       else out.changes.push({ ...entry(`pull request ${p.state === 'open' ? 'opened' : (p.state ?? 'is new')}`, change, how.by === 'branch' ? `${what} is new, and is ${stateOf(p)}` : `${what} is tied to a commit it was not tied to, and is ${stateOf(p)}: it was opened since, or came to hold that commit since`, from), between: { from: how.read, to: now.read } })
       continue
     }
-    // Where the readings of one side cannot be put in order, the unknowns say so.
+    // Where the readings of the later side cannot be put in order, the unknowns say so.
     const state = (f: Fact<Pull>): Fact<string | null> => ({ ...f, value: f.value.state })
     if (p.state !== null && was.value.state !== null && !outOfOrder(state(was), state(now), change, what, from, out) && was.value.state !== p.state) out.changes.push({ ...entry(`pull request ${p.state === 'open' ? 'opened again' : p.state}`, change, `${what} is ${stateOf(p)}, and was ${stateOf(was.value)}`, from), between: { from: was.read, to: now.read } })
     const head = (f: Fact<Pull>): Fact<string | null> => ({ ...f, read: f.value.headRead, value: f.value.head })
     if (p.head !== null && was.value.head !== null && !told.has(url) && !outOfOrder(head(was), head(now), change, `the head of ${what}`, from, out) && was.value.head !== p.head) out.changes.push({ ...entry('head moved', change, `the head of ${what} is ${short(p.head)}, and was ${short(was.value.head)}`, from), between: { from: was.value.headRead, to: p.headRead } })
+  }
+  for (const [url, { value: was }] of bi.pulls) {
+    const now = ai.pulls.get(url)?.value
+    for (const c of was.clash) {
+      // What the later observation has just so is among its own unknowns, and a change's own move is told already.
+      if (now?.clash.some((x) => same(x, c)) || (c.of === 'head' && out.changes.some((x) => x.kind === 'head moved' && x.urls.includes(url)))) continue
+      const [value, read] = c.of === 'head' ? [now?.head, now?.headRead] : [now?.state, ai.pulls.get(url)?.read]
+      const what = `pull request #${was.number}`
+      afterClash(c, value == null || read === undefined ? null : { value, read }, was.changes[0] ?? null, c.of === 'head' ? 'head moved' : `pull request ${value}`, [c.of === 'head' ? `the head of ${what}` : what, 'is'], { refs: refs(was, project), urls: [url] }, out)
+    }
   }
   for (const [url, was] of bi.pulls) {
     if (ai.pulls.has(url)) continue
@@ -210,7 +240,7 @@ function outOfOrder<T>(was: Fact<T>, now: Fact<T>, change: string | null, what: 
 
 // ---------- the runs and their jobs ----------
 
-const mine = (f: RunFact): string => JSON.stringify([f.repo, f.value.ref.change, f.value.ref.revision, f.value.run])
+const mine = (f: RunFact): string => JSON.stringify([repoId(f.repo), f.value.ref.change, f.value.ref.revision, f.value.run])
 // What was asked about the commit of a run, in its own repository: another one's runs are others.
 const scopeOf = (f: RunFact, i: Index): Scope | undefined => i.scopes.get(scopeId(f.repo, keyOf({ kind: 'change', project: f.value.ref.project, change: f.value.ref.change, revision: f.value.ref.revision })))
 const from = (x: { value: { ref: Parameters<typeof keyOf>[0]; url: string } }): { refs: string[]; urls: string[] } => ({ refs: [keyOf(x.value.ref)], urls: [x.value.url] })
@@ -309,6 +339,7 @@ function runChanges(b: Observation, bi: Index, ai: Index, out: Found): void {
 export function found(b: Observation, a: Observation, bi: Index, ai: Index): Found {
   const out: Found = { changes: [], loose: [] }
   if (b.work.known && a.work.known) workChanges(b.work.value, a.work.value, bi, ai, out)
+  headsAfterClash(b, a, bi, ai, out)
   pullChanges(b, a, bi, ai, out)
   runChanges(b, bi, ai, out)
   return out

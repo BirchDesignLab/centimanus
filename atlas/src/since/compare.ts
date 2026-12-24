@@ -8,7 +8,7 @@ import { backTo } from './back.ts'
 import type { Back } from './back.ts'
 import { found } from './changes.ts'
 import type { Change } from './changes.ts'
-import { idText, indexOf, listingIn, projectOf, same, tidy, when, workRead } from './facts.ts'
+import { idText, indexOf, listingIn, projectOf, repoId, same, tidy, when, workRead } from './facts.ts'
 import type { Entry, Index } from './facts.ts'
 import { clearIn, decisionsOf, nextIn } from './moves.ts'
 import type { Decision, Next } from './moves.ts'
@@ -76,7 +76,7 @@ function common(b: Observation, a: Observation, bi: Index, ai: Index): string[] 
     if (was === undefined) continue
     if (was.pulls.known && now.pulls.known && now.pullsRead > was.pullsRead) pulls += 1
     if (was.runs.whole && now.runs.whole && now.runs.read > was.runs.read) runs += 1
-    else for (const [key, f] of ai.runs) if (f.repo === now.repo && key.startsWith(`${now.key}/r/`) && f.read > (bi.runs.get(key)?.read ?? Infinity)) single.add(key)
+    else for (const [key, f] of ai.runs) if (repoId(f.repo) === repoId(now.repo) && key.startsWith(`${now.key}/r/`) && f.read > (bi.runs.get(key)?.read ?? Infinity)) single.add(key)
   }
   if (runs > 0) both.push(`every run of ${count(runs, 'commit', 'commits')}`)
   if (single.size > 0) both.push(`${count(single.size, 'run', 'runs')} of commits whose runs were not all read`)

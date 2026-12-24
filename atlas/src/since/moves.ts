@@ -68,7 +68,7 @@ export function decisionsOf(b: View | null, a: View, index: Index): { decisions:
   return out
 }
 
-const pullsText = (pulls: Pull[], index: Index): string => sorted(pulls.map((p) => pullText(p, index.pulls.get(p.url)?.read ?? 0))).join(' and ')
+const pullsText = (pulls: Pull[], index: Index): string => sorted(pulls.map((p) => pullText(index.pulls.get(p.url)))).join(' and ')
 
 // Something the work view says, and what else was read that stands against it.
 const against = (s: StepView, pulls: Pull[], index: Index, read: number, has: string, unknown: string): Entry =>

@@ -8,7 +8,7 @@ import { keyOf } from '../ids.ts'
 import type { Ref, ResultRef, RunRef } from '../ids.ts'
 import { here, linkOf, resume, standing } from '../nav/index.ts'
 import type { Listing, Nav, Standing, Viewport } from '../nav/index.ts'
-import { because, outcome, runName, short, sorted, told, when } from './facts.ts'
+import { because, outcome, repoId, runName, short, sorted, told, when } from './facts.ts'
 import type { Fact, Head, Index, RunFact } from './facts.ts'
 
 type Read = Outcome & { read: number }
@@ -19,8 +19,8 @@ export type Newer = {
   revision: string
   attempt: number
   covers: 'the same revision' | 'another revision'
-  /** When it began, by the source's own time. */
-  began: number
+  /** When it began, by the source's own time, or null when the source does not say. */
+  began: number | null
   /** Whether its revision is the head of the change, as that was last read. */
   head: 'yes' | 'no' | 'not known'
   outcome: Outcome
@@ -47,11 +47,17 @@ export type Back = {
 
 const began = (r: RunFacts): number => Date.parse(r.startedAt ?? r.createdAt)
 
+function beganText(r: RunFacts, left: RunFacts): string {
+  if (r.startedAt === null) return `when it began is not said, only that the run was made ${when(Date.parse(r.createdAt))}`
+  const by = left.startedAt === null ? null : Date.parse(r.startedAt) - Date.parse(left.startedAt)
+  return `it began ${when(Date.parse(r.startedAt))}${by === null ? ', and when the run left began is not said' : by < 0 ? ', before the run left did' : by === 0 ? ', in the same second as the run left' : ''}`
+}
+
 // What is newer than the run left: a later attempt of it, or a run of the same workflow on the same change
 // that was made or that began later. Of another workflow nothing says that it looks at the same.
 function isNewer(f: RunFact, of: RunFact): boolean {
   const [r, left] = [f.value, of.value]
-  if (f.repo !== of.repo || r.ref.project !== left.ref.project || r.ref.change !== left.ref.change) return false
+  if (repoId(f.repo) !== repoId(of.repo) || r.ref.project !== left.ref.project || r.ref.change !== left.ref.change) return false
   if (r.run === left.run) return r.ref.revision === left.ref.revision && r.attempt > left.attempt
   return r.workflow.id === left.workflow.id && (Date.parse(r.createdAt) > Date.parse(left.createdAt) || began(r) > began(left))
 }
@@ -120,11 +126,10 @@ function newerOf({ f, stale }: { f: RunFact; stale: string | null }, left: RunFa
     ...(r.event === left.value.event ? [] : [`whether it did the same work: it was started by ${word(r.event)}, and the run left by ${word(left.value.event)}`]),
   ]
   const where = covers === 'the same revision' ? 'on the same revision' : `on another revision, ${short(revision)}${head === null ? '' : `, which ${is === 'yes' ? 'is' : 'is not'} the head as read ${when(head.read)}`}`
-  const before = began(r) <= began(left.value) ? ', before the run left did' : ''
   return {
-    run: f.key, url: r.url, revision, attempt: r.attempt, began: began(r), covers, head: is, outcome: { status: r.status, conclusion: r.conclusion },
+    run: f.key, url: r.url, revision, attempt: r.attempt, began: r.startedAt === null ? null : began(r), covers, head: is, outcome: { status: r.status, conclusion: r.conclusion },
     job: match?.job ?? null,
-    text: `${runName(r)} ${where}: ${outcome(r)}, read ${when(f.read)}; it began ${when(began(r))}${before}${match === null ? '' : `. Looked for by its name alone: ${match.text}`}${other}`,
+    text: `${runName(r)} ${where}: ${outcome(r)}, read ${when(f.read)}; ${beganText(r, left.value)}${match === null ? '' : `. Looked for by its name alone: ${match.text}`}${other}`,
     cannotTell: sorted(cannotTell), read: f.read,
   }
 }

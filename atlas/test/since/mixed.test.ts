@@ -61,7 +61,7 @@ test('two heads that cannot be put in order leave the head not known, and no mov
 })
 
 test('a pull request of another repository is another pull request', () => {
-  const other = pull({ url: 'https://example.test/someone/lab/pull/2', head: THIRD })
+  const other = pull({ url: 'https://example.test/someone/lab/pull/2', head: THIRD, state: 'closed' })
   const s = sinceOf(before, at(LATER, { prs: onNext }, [readingOf(NEXT, [], LATER, { asked: { ...asked, revision: NEXT, repo: 'someone/lab' }, pulls: known([other]) })], LATER - HOUR), away())
   assert.equal(s.back?.head?.now, NEXT)
 })
@@ -71,6 +71,87 @@ test('an older head inside a later observation is no move of the branch', () => 
   const s = sinceOf(b, at(LATER, { prs: [hold, pr(2, 'writers', HEAD)] }, [], AT - HOUR / 2))
   assert.deepEqual(s.changes, [])
   assert.match(lines(s.unknowns), /older reading: first\/writers: the later observation has its head as 1111111111, read 2026-12-10T11:30:00Z, and the earlier one as 2222222222, read 2026-12-10T12:00:00Z/)
+})
+
+const nine = (over: Partial<PullFacts> = {}): PullFacts => pull({ number: 9, url: 'https://example.test/example/lab/pull/9', ...over })
+const noHead = (s: Since, why: RegExp): void => {
+  assert.equal(s.back?.head, null)
+  assert.ok(s.back?.subjects[0]?.newer.every((n) => n.head === 'not known'))
+  assert.deepEqual(s.changes.filter((c) => c.kind === 'head moved'), [])
+  assert.match(lines(s.unknowns), why)
+  assert.doesNotMatch(sinceText(s), /which is (not )?the head|is the head of its change/)
+}
+
+test('the head is not known once an open pull request of the change was read that the work does not have', () => {
+  const read = (when: number, over: Partial<Evidence> = {}): Since => sinceOf(before, at(LATER, { said: HELD }, [readingOf(NEXT, [pass], when, { pulls: known([nine()]), ...over })], LATER - 600_000), away())
+  noHead(read(LATER), /known before, not now: first\/writers: its head is not known: the work, read 2026-12-10T14:50:00Z, has it from pull request #2, but pull request #9 is open, read 2026-12-10T15:00:00Z/)
+  assert.match(lines(read(LATER).next), /whether that is its head is not known/)
+  // Of the same moment, or from a recording, it may be the later one.
+  noHead(read(LATER - 600_000), /its head is not known: .* pull request #9 is open/)
+  noHead(read(LATER - HOUR, { recorded: true }), /its head is not known: .* pull request #9 is open, from a recording begun 2026-12-10T14:00:00Z/)
+  // Read before the work, which does not have it: nothing against the work.
+  assert.equal(read(LATER - HOUR).back?.head?.now, HEAD)
+  assert.equal(read(LATER, { pulls: known([nine({ state: 'closed' })]) }).back?.head?.now, HEAD)
+})
+
+test('the head is not known once the pull request the work has it from was read as closed without a merge', () => {
+  const read = (over: Partial<PullFacts>, prs = [hold, pr(2, 'writers', HEAD)]): Since => sinceOf(before, at(LATER, { said: HELD, prs }, [readingOf(HEAD, [second], LATER, { pulls: known([pull({ head: HEAD, ...over })]) })], LATER - 600_000), away())
+  noHead(read({ state: 'closed' }), /its head is not known: the work, read 2026-12-10T14:50:00Z, has it from pull request #2, but pull request #2 is closed, read 2026-12-10T15:00:00Z/)
+  assert.equal(read({ state: 'closed', mergedAs: known(THIRD) }).back?.head?.now, HEAD, 'a merged one stays where it was')
+  assert.equal(read({ state: 'closed' }, [hold, pr(2, 'writers', HEAD, { state: 'CLOSED' })]).back?.head?.now, HEAD, 'the work knew that it is closed')
+})
+
+// ---------- readings of the earlier observation that cannot be put in order ----------
+
+const recording = (over: Partial<PullFacts>): Evidence => evidence([], { at: AT - HOUR, recorded: true, pulls: known([pull({ head: HEAD, ...over })]) })
+const clashing = at(AT, { said: HELD }, [recording({ head: THIRD })])
+
+test('a head that is none of those the earlier observation has is a change, told with all of them', () => {
+  const s = sinceOf(clashing, at(LATER, { said: HELD, prs: onNext }))
+  assert.equal(s.quiet, false)
+  assert.match(lines(s.changes), /^head moved: the head of pull request #2 is 2222222222, and was 6666666666 \(from a recording begun 2026-12-10T11:00:00Z\) or 1111111111 \(read 2026-12-10T12:00:00Z\)$/m)
+  assert.deepEqual(s.changes.find((c) => c.kind === 'head moved')?.between, { from: AT, to: LATER })
+})
+
+test('a head that is one of those the earlier observation has is no change, and the earlier clash is said', () => {
+  const said = /not known: the head of pull request #2: the earlier observation has it as 6666666666 \(from a recording begun 2026-12-10T11:00:00Z\) and 1111111111 \(read 2026-12-10T12:00:00Z\), and which of them held cannot be told\./
+  for (const head of [HEAD, THIRD]) {
+    const s = sinceOf(clashing, at(LATER, { said: HELD, prs: [hold, pr(2, 'writers', head)] }))
+    assert.deepEqual(s.changes, [])
+    assert.match(lines(s.unknowns), said)
+    assert.match(lines(s.unknowns), new RegExp(`The later one has it as ${head.slice(0, 10)}, read 2026-12-10T15:00:00Z\\. So whether it changed cannot be told`))
+  }
+  // An older reading, another clash, or nothing read of it: the earlier clash is still said.
+  const older = sinceOf(clashing, at(LATER, null, [readingOf(NEXT, [], AT - HOUR / 2)]))
+  assert.deepEqual(older.changes, [])
+  assert.match(lines(older.unknowns), said)
+  assert.match(lines(sinceOf(clashing, at(LATER, { said: HELD, prs: onNext }, [readingOf(HEAD, [], LATER, { pulls: known([pull({ head: '7'.repeat(40) })]) })])).unknowns), said)
+  assert.match(lines(sinceOf(clashing, at(LATER, null)).unknowns), said)
+  // What the later one holds itself is said once.
+  assert.equal(sinceOf(clashing, clashing).unknowns.filter((u) => /6666666666/.test(u.text)).length, 1)
+})
+
+test('a state that is none of those the earlier observation has is a change, and one of them is not', () => {
+  const b = at(AT, { prs: [hold, pr(2, 'writers', HEAD, { state: 'CLOSED' })] }, [recording({})])
+  const later = (over: Parameters<typeof pr>[3]): Since => sinceOf(b, at(LATER, { prs: [hold, pr(2, 'writers', HEAD, over)] }))
+  assert.match(lines(later({ state: 'MERGED', mergedAt: '2026-12-10T14:00:00Z' }).changes), /^pull request merged: pull request #2 is merged, and was open \(from a recording begun 2026-12-10T11:00:00Z\) or closed \(read 2026-12-10T12:00:00Z\)$/m)
+  for (const state of ['CLOSED', 'OPEN'] as const) {
+    const s = later({ state })
+    assert.deepEqual(s.changes.filter((c) => c.kind.startsWith('pull request')), [])
+    assert.match(lines(s.unknowns), new RegExp(`not known: pull request #2: the earlier observation has it as open .* and closed .*, and which of them held cannot be told\\. The later one has it as ${state.toLowerCase()}`))
+  }
+})
+
+test('after a head that was not known, since another pull request stood against it, only another than all is a change', () => {
+  const b = at(AT, { said: HELD }, [readingOf(NEXT, [], AT, { pulls: known([nine()]) })], AT - HOUR)
+  const later = (head: string, number = 9): Since => sinceOf(b, at(LATER, { said: HELD, prs: [hold, pr(number, 'writers', head)] }))
+  const moved = (s: Since): string[] => s.changes.filter((c) => c.kind === 'head moved').map((c) => c.text)
+  for (const number of [2, 9]) assert.deepEqual(moved(later(THIRD, number)), ['first/writers: its head is 6666666666, and was 1111111111 (pull request #2, read 2026-12-10T11:00:00Z) or 2222222222 (pull request #9, read 2026-12-10T12:00:00Z)'])
+  assert.deepEqual(moved(later(NEXT)), [])
+  assert.match(lines(later(NEXT).unknowns), /not known: first\/writers: its head: the earlier observation has it as 1111111111 .* and 2222222222 .*The later one has it as 2222222222, read 2026-12-10T15:00:00Z/)
+  assert.match(lines(sinceOf(b, at(LATER, null)).unknowns), /first\/writers: its head: the earlier observation has it as 1111111111/)
+  // The change came to stand at the other's commit, and what its own pull request did is still told.
+  assert.deepEqual(moved(later(NEXT, 2)), ['the head of pull request #2 is 2222222222, and was 1111111111'])
 })
 
 // ---------- what may go on, and whose move is next ----------
@@ -174,6 +255,17 @@ test('a run made later that began before the one left says so', () => {
   assert.match(s.back?.subjects[0]?.newer[0]?.text ?? '', /it began 2026-12-10T12:00:00Z, before the run left did/)
 })
 
+test('a run is said to have begun before the one left only when both times are known and it did', () => {
+  const text = (newer: RunFacts, left = alone): string => sinceOf(at(AT, null, [evidence([left])]), at(LATER, null, [readingOf(HEAD, [newer])]), away(jobIn(left, 'slow').ref)).back?.subjects[0]?.newer[0]?.text ?? ''
+  const same = runAt(HEAD, '702', 1, alone.startedAt as string, [['slow', 'success']], { createdAt: '2026-12-10T10:30:00Z' })
+  const mute = { ...second, startedAt: null }
+  assert.match(text(same), /it began 2026-12-10T10:00:\d\dZ, in the same second as the run left/)
+  assert.match(text(mute), /when it began is not said, only that the run was made 2026-12-10T10:00:00Z/)
+  assert.match(text(same, { ...alone, startedAt: null }), /it began 2026-12-10T10:00:\d\dZ, and when the run left began is not said/)
+  for (const t of [text(same), text(mute), text(same, { ...alone, startedAt: null })]) assert.doesNotMatch(t, /before the run left/)
+  assert.equal(sinceOf(at(AT, null, [evidence([alone])]), at(LATER, null, [readingOf(HEAD, [mute])]), away()).back?.subjects[0]?.newer[0]?.began, null)
+})
+
 test('newer is of the same change and the same repository, and made or begun strictly later', () => {
   const same = runAt(HEAD, '702', 1, alone.createdAt, [['slow', 'success']])
   const later = runAt(HEAD, '703', 1, '2026-12-10T13:00:00Z', [['slow', 'success']])
@@ -215,6 +307,21 @@ test('the readings of one commit give one answer in any order, and a whole one i
   assert.equal(found?.between.from, AT - 1000)
   const parts = answers([narrow(AT - 2000, '700'), narrow(AT - 1000, '701'), evidence([], { runs: notKnown('no network') })])
   for (const s of parts) assert.deepEqual(s, parts[0])
+})
+
+test('a repository named in another case is the same one', () => {
+  const upper = { ...asked, repo: asked.repo.toUpperCase() }
+  assert.notEqual(upper.repo, asked.repo)
+  const later = runAt(HEAD, '650', 1, '2026-12-10T11:00:00Z', [['slow', 'success']])
+  const s = (name: Evidence['asked']): Since => sinceOf(at(AT, null, [evidence([alone])]), at(LATER, null, [readingOf(HEAD, [second, later], LATER, { asked: name })]), away())
+  assert.deepEqual(s(upper), s(asked))
+  assert.equal(s(upper).back?.subjects[0]?.newer.length, 2)
+  assert.match(lines(s(upper).changes), /new run: run 650 .*the earlier reading had every run of that commit/)
+  assert.match(lines(s(upper).changes), /new attempt: run 700 attempt 2 .*It is new: the newest attempt was 1/)
+  const one = (repo: string, when: number): Evidence => evidence([alone], { at: when, asked: { ...asked, repo, run: '700' }, runs: known({ complete: false, why: 'only run 700 was asked for', runs: [alone] }) })
+  for (const readings of [[one(upper.repo, LATER)], [one(upper.repo, LATER - 1000), one(asked.repo, LATER)], [one(asked.repo, LATER - 1000), one(upper.repo, LATER)]]) {
+    assert.match(sinceOf(at(AT, null, [one(asked.repo, AT)]), at(LATER, null, readings)).extent, /1 run of commits whose runs/)
+  }
 })
 
 test('a run of one id in two repositories is two runs', () => {
