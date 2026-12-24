@@ -122,6 +122,7 @@ It exits as the other commands do on the same script: 0 complete, 3 when a reade
 
 ```
 npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default>
+npm run engine -- room --hold codex
 ```
 
 Plain `room` makes **no model call**. It reports sign-in state, data folder, window usage and age, settings and sources, outstanding calls, and the reason another attempt may have to wait.
@@ -137,6 +138,13 @@ Plain `room` makes **no model call**. It reports sign-in state, data folder, win
 See [the worked example](../docs/runs.md#check-before-spending) for why a call can wait below its limit.
 
 `--json` prints the same facts as one JSON object, for the inbox page, and the text form is unchanged. Per vendor (`vendors.claude`, `vendors.codex`): `signIn` (`state`: `signed in`, `signed out`, `signed out with user token`, `failed` or `timed out`; and `step`, the plain step it needs, or null), `windows` (`fiveHour` and `weekly`, each `usedPercent` and `resetsAt` in ms, null when not known), `figuresAt` and `ageMinutes`, `limits` and `reserves` (each `fiveHour` and `weekly` as `{ value, source }`, the source being `default`, `limits.json` or `seat map`), `callsOut`, and `mayStart` (`ok`, and `refusal`, the one sentence that says why not, or null). Beside them: `at`, `problems` (what was said of `limits.json`), `dataFolder` (`dir`, `why`) and `limitsFile` (`path`, `exists`). It holds no token and no text a CLI printed. It cannot be given with `--set`.
+
+`--hold codex` lets one paid call through for a program that is not a run, and counts it. It makes no model call. The canvas's conversations start it before each message to Codex ([Talk](../talk/README.md#before-a-message-goes-out)). It reads Codex's windows as `room` does and holds them to the launch rule and then to the rule for one more call, with every call that is out. It prints one JSON line:
+
+- `{ "ok": true, "vendor", "fiveHour", "weekly", "out" }`, and it stays, with the call marked as out in `engine-room/codex/`, until its standard input closes. Killed, its mark counts for nobody.
+- `{ "ok": false, "why", "plain", "fix", "until" }`, and it ends with exit 1. `fix` names the setting that would change it, or is empty. `until` is when the window in the way resets, in ms, or null. Windows that are not known are a no.
+
+Two of these at the same moment take turns, so one reserve of room is given once. A run takes no such turn: it counts and then marks. So the hold marks first, waits a quarter of a second and counts again, which sees a run that was between the two. What is left is a run halted for longer than that exactly there.
 
 Before reserving a call, preflight checks each vendor in the settled seat map once. If the CLI reports signed out, run `claude auth login` or `codex login` as indicated. A failed or timed-out check also stops the launch and appears as “sign-in not known” in `room`. When the environment includes `CLAUDE_CODE_OAUTH_TOKEN`, Claude counts as signed in without a status check.
 
@@ -224,6 +232,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **A branch works only in its own worktree.** The place is checked before it is made, and args or a prompt that name the first checkout are refused. Proved by `branch.test.ts`.
 - **A branch's record says what it is.** Its first line names the run it follows and, in `branch`, the call, the commit and how it was known, and the seat before and after. Proved by `runtime.test.ts`, `continue.test.ts` and `branch.test.ts`.
 - **A known reading above its limit blocks a seat call.** The default is 90 percent of either window, and it is a setting. Proved by `budget.test.ts`, `room.test.ts` and `guarded.test.ts`.
+- **A call let through for a program that is not a run is counted like any other.** It is marked as out before the last count, for as long as `room --hold` lives, and of two at once only as many pass as there is room for. A mark that cannot be written, or figures that are not known, let nothing through. Proved by `hold.test.ts`.
 - **A refusal names the knob that changes it.** It says the window, the limit, where the limit came from (default, `limits.json` or the run's seat map) and the command that changes it. A refusal a per-call reserve causes does the same for the reserve, with the largest figure that lets the call past. Proved by `budget.test.ts` and `room.test.ts`.
 - **Launch checks precede the optional paid ping.** The tree must be clean, on the branch and HEAD the args name, with each seat's program found and Codex and Claude with room, or `--wait` and a reset within the longest hold. A continued run takes the tree as the run before left it. Proved by `preflight.test.ts` and `continue.test.ts`.
 - **Run folders and declared checkout outputs are checked for containment.** The run folder and every output must land inside the worked repo and be ignored by git, through links and junctions, and a refused launch writes nothing in the folder. Proved by `runfolder.test.ts`, `shortpath.test.ts`, `preflight.test.ts` and `guarded.test.ts`.
@@ -275,7 +284,7 @@ Under the data folder the engine keeps what the inbox and other runs share. The 
   engine-runs/<run id>/         the run folder's files, kept when the run ended (or at clear of one that died)
   engine-locks/<key>.json       one lock per checkout a run owns
   engine-refused/<run id>/      a launch refused for its run folder, with its journal
-  engine-room/                  Claude's last-known windows, and one file per paid call out
+  engine-room/                  Claude's last-known windows, one file per paid call out, and the lock of `room --hold`
   limits.json                   the window limits and reserves set with `room --set`
   feedback/<YYYY-MM>/centimanus-engine-<run id>.jsonl   the run's feedback signals (see below)
 ```
@@ -346,6 +355,7 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 | `keep.ts` | Keeps a finished run's folder in the data folder, and says where a run's records are read from now. |
 | `signals.ts` | A run's feedback signals: the mapper from journal lines, and the writer of its file under `feedback/`. |
 | `budget.ts` | Claude's windows as last heard, and the calls out on each vendor across all runs. |
+| `hold.ts` | `room --hold`: one paid call let through and marked as out for a program that is not a run. |
 | `brief.ts` | The `brief` command's options, seat map and args, and what a brief came to. |
 | `wave.ts` | The `wave` command: installs the kit, builds the args, and says what to do next. |
 | `kit.ts` | What the kit's scripts are and which roles they dispatch, known from data, never by running them. |

@@ -16,6 +16,7 @@
 //                         [--timeout-min <n>] [--at-once <n>] [--permission-mode <mode>] [--hold-max-min <n>] [--wait]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- room [--json] [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
+//   npm run engine -- room --hold codex
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //   npm run engine -- wait <run id> [--timeout-min <n>]
@@ -219,9 +220,10 @@ import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
-import { codexLimitsNow, readCodexLiveAsync } from './seats/codexlive.ts'
+import { LIVE_TIMEOUT_MS, codexLimitsNow, readCodexLiveAsync } from './seats/codexlive.ts'
 import { pingClaude, pingLine } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
+import { holdOne } from './hold.ts'
 import { figuresText, inForce, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
@@ -772,12 +774,52 @@ const codexAfterNow = (): (() => Promise<Limits | null>) | undefined =>
 // its own in place; a test's seats never make a paid call.
 const pingNow = (): (() => Promise<Ping>) | undefined => seams.ping ?? (seams.seats ? undefined : () => pingClaude(dataDir()))
 
+// `room --hold codex`: one paid call let through and counted, for a program that is not a run (hold.ts).
+// One JSON line says yes or no. After a yes it stays, with the call marked as out, until its input
+// closes. It pays for nothing. Input that closes before the answer ends it with no line and no mark.
+async function holdCommand(data: string): Promise<number> {
+  const stop = new AbortController()
+  const input = process.stdin
+  const closed = new Promise<null>((done) => stop.signal.addEventListener('abort', () => done(null)))
+  for (const e of ['end', 'close', 'error']) input.once(e, () => stop.abort())
+  // Typed by a person it ends the command. A program that started this closes the input instead, when
+  // its call is over: a stop typed in its terminal reaches this process too, and is not that.
+  process.on('SIGINT', () => { if (input.isTTY) stop.abort() })
+  input.resume()
+  let release = (): void => {}
+  process.on('exit', () => release())
+  for (const s of ['SIGTERM', 'SIGHUP'] as const) process.on(s, () => process.exit(1))
+
+  const bin = found('codex')
+  const read = seams.codexLive ? seams.codexLive() : bin ? readCodexLiveAsync(bin, LIVE_TIMEOUT_MS) : null
+  const live = await Promise.race([read, closed])
+  // Nobody listens any more, and the read may still be under way: it is not waited for.
+  if (stop.signal.aborted) process.exit(0)
+  // With no answer, the figures in Codex's own files, as every check takes them.
+  const limits = live ?? codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), () => null)
+  const held = await holdOne({ data, limits, signal: stop.signal })
+  if (!held) return 0
+  release = held.release
+  if (!stop.signal.aborted) say(JSON.stringify(held.answer))
+  if (!held.answer.ok) {
+    input.destroy()
+    return 1
+  }
+  await closed
+  release()
+  return 0
+}
+
 export async function roomCommand(argv: string[]): Promise<number> {
   const data = dataDir()
   const file = limitsFile(data)
   let set: string | null = null
   let asJson = false
   let refresh = false
+  if (argv.some((a) => a === '--hold' || a.startsWith('--hold='))) {
+    if (argv.length !== 2 || argv[0] !== '--hold' || argv[1] !== 'codex') throw new Error('--hold is given alone and for Codex only: npm run engine -- room --hold codex')
+    return holdCommand(data)
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     if (a === '--json') asJson = true
@@ -787,7 +829,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
       if (v === undefined) throw new Error('--set needs <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n>, or =default to take one away')
       set = v
     } else if (a.startsWith('--set=')) set = a.slice('--set='.length)
-    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default>`)
+    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default> | --hold codex`)
   }
   if (asJson && set !== null) throw new Error('--json and --set are not given together: --set changes a limit, --json reads the room')
   if (refresh && set !== null) throw new Error('--refresh and --set are not given together: --set changes a limit, --refresh reads the room')
