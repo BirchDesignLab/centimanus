@@ -1,6 +1,6 @@
 // The boundary, by reading the source: nothing under server/src imports anything but node's own
-// modules and server/src itself. Never engine/, records/, conductor/ or wire/: the server reads the
-// engine's and the wire's files, or starts their commands.
+// modules and server/src itself. Never engine/, records/, conductor/, wire/ or talk/: the server
+// reads the engine's and the wire's files, or starts their commands.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -40,7 +40,7 @@ test('server/src imports only node and itself', () => {
 
 test('and the check would catch one', () => {
   const file = path.join(SRC, 'x.ts')
-  for (const source of ["import { a } from '../../wire/src/wire.ts'", "import type { R } from '../../records/src/records.ts'", "export * from '../../engine/src/paths.ts'", "await import('../../conductor/src/state.ts')", "import 'left-pad'"]) {
+  for (const source of ["import { a } from '../../wire/src/wire.ts'", "import type { R } from '../../records/src/records.ts'", "export * from '../../engine/src/paths.ts'", "await import('../../conductor/src/state.ts')", "import type { Line } from '../../talk/src/lines.ts'", "import 'left-pad'"]) {
     const [spec] = specs(source)
     assert.ok(spec !== undefined && !allowed(file, spec), source)
   }

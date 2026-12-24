@@ -3,7 +3,8 @@
 //
 //   npm run demo        then open http://127.0.0.1:7718/
 //
-// It runs its own inbox on its own port with a throwaway journal under sandbox/, fills it with
+// It runs its own inbox on its own port with a throwaway journal under sandbox/demo-data/<port>/, emptied
+// at each start, so that two demos can run side by side (CENTIMANUS_DEMO_PORT). It fills that with
 // invented sessions in every state, and keeps one of them changing so the page can be seen to
 // update by itself. Two more show a workflow run, built from the run the tests are held against
 // (server/test/fixtures/run-w3): one replayed at speed, start to end in about ninety seconds and
@@ -13,10 +14,13 @@
 // memory (scripts/demo-wire.mjs): claims, messages and one question to answer. Nothing here reads
 // Claude Code's settings or the desktop app's records.
 
+import { once } from 'node:events'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DesktopIndex } from '../server/src/desktop.ts'
+import { createTalk } from '../server/src/talk.ts'
 import { createEngineRuns } from '../server/src/engine-runs.ts'
 import { createApp } from '../server/src/http.ts'
 import { buildRun, cutRun, readReplies } from '../server/src/run.ts'
@@ -26,8 +30,18 @@ import { createDemoWire } from './demo-wire.mjs'
 import { Store } from '../server/src/store.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const port = Number(process.env.CENTIMANUS_DEMO_PORT ?? 7718)
-const dataDir = path.join(root, 'sandbox', 'demo-data')
+const asked = process.env.CENTIMANUS_DEMO_PORT ?? '7718'
+// The port is had before anything is emptied, and is handed to the inbox below without being let go. Whoever has
+// the port has the folder of that name.
+const door = net.createServer()
+try {
+  await once(door.listen(Number(asked), '127.0.0.1'), 'listening')
+} catch (e) {
+  console.error(e.code === 'EADDRINUSE' ? `Port ${asked} is taken. A demo may already be running there. CENTIMANUS_DEMO_PORT names another.` : e.message)
+  process.exit(1)
+}
+const { port } = door.address()
+const dataDir = path.join(root, 'sandbox', 'demo-data', String(port))
 const token = 'demo-token-demo-token-demo-token'
 
 fs.rmSync(dataDir, { recursive: true, force: true })
@@ -236,19 +250,24 @@ const room = {
         codex: vendor('Codex (demo)', 62, 45, 20, 3),
       },
       problems: ['Demo figures only. Settings are read-only.'],
-      dataFolder: { dir: 'sandbox/demo-data', why: 'demo' },
-      limitsFile: { path: 'sandbox/demo-data/limits.json', exists: false },
+      dataFolder: { dir: `sandbox/demo-data/${port}`, why: 'demo' },
+      limitsFile: { path: `sandbox/demo-data/${port}/limits.json`, exists: false },
     },
   }),
   set: async () => ({ ok: false, error: 'Demo settings are read-only.' }),
 }
 const wire = createDemoWire({ start: now, onChange: () => notify() })
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire })
+// The canvas's conversations, in a folder of this run alone and gone with it. The script answers, at a pace one
+// can watch. Whatever this machine is set to, the second yes that lets Codex answer is taken out.
+const { CENTIMANUS_TALK_LIVE: _, ...env } = process.env
+const talkDir = fs.mkdtempSync(path.join(dataDir, 'talk-'))
+const talk = createTalk({ data: talkDir, env: { ...env, CENTIMANUS_TALK: 'offline', CENTIMANUS_TALK_PACE: '650' } })
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, talk })
 notify = () => app.notify()
 engine.start()
 // The two runs move by the clock alone, so open pages are told once a second.
 setInterval(() => app.notify(), 1000).unref()
-app.server.listen(port, '127.0.0.1', () => {
+app.server.listen(door, () => {
   console.log(`demo inbox  http://127.0.0.1:${port}/`)
   console.log('one session ("Live example") changes every few seconds; two show a workflow run; one is an engine run; the rest stand still')
   console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; to pair this browser paste ${'demo'.repeat(8)})`)
@@ -278,5 +297,13 @@ async function live() {
 }
 void live()
 
-process.on('SIGINT', () => process.exit(0))
-process.on('SIGTERM', () => process.exit(0))
+let ending = false
+async function end() {
+  if (ending) return
+  ending = true
+  await talk.close()
+  fs.rmSync(talkDir, { recursive: true, force: true, maxRetries: 10 })
+  process.exit(0)
+}
+process.on('SIGINT', end)
+process.on('SIGTERM', end)

@@ -5,6 +5,7 @@ import { DesktopIndex } from './desktop.ts'
 import { createEngineRuns } from './engine-runs.ts'
 import { createApp } from './http.ts'
 import { Store } from './store.ts'
+import { createTalk } from './talk.ts'
 import { createWire, recordsFile } from './wire.ts'
 
 const secret = token(true)
@@ -21,7 +22,9 @@ const codexDir = defaultCodexDir()
 const codex = createCodexLanes({ store, dir: codexDir, onChange: () => app.notify() })
 // The wire is read through its own command, only while a page is open.
 const wire = createWire({ data: dataDir(), db: recordsFile(dataDir()), onChange: () => app.notify() })
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire })
+// The conversations of the canvas: a process of their own, started when a page first asks and never here.
+const talk = createTalk({ data: dataDir() })
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, talk })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)
@@ -43,7 +46,7 @@ app.server.listen(port(), '127.0.0.1', () => {
 })
 
 const stop = (): void => {
-  void app.close().then(() => {
+  void Promise.all([app.close(), talk.close()]).then(() => {
     store.close()
     process.exit(0)
   })
