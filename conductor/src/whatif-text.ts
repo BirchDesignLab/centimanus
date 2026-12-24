@@ -3,7 +3,8 @@
 
 import { minutesText, rangeText } from './forecast.ts'
 import type { Forecast, Ranged } from './forecast.ts'
-import type { Difference, Left, Place, Side, StepView, Taker, WhatIf } from './whatif.ts'
+import { flat } from './given.ts'
+import type { Difference, Layer, Left, Place, Side, StepView, Taker, Then, WhatIf } from './whatif.ts'
 
 const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - s.length))
 const wide = (xs: string[]): number => Math.max(0, ...xs.map((x) => x.length))
@@ -33,14 +34,32 @@ function placeText(p: Place): string {
   }
 }
 
-// What a step that would fit had as given.
-function givenPlace(is: Place['is'] | undefined): string {
-  if (is === 'would not fit') return 'There was none for it as given'
-  if (is === 'takes one') return 'As given it was held, and was no opening'
-  return is === 'not known' ? 'As given that was not known' : 'As given it was not ready'
+// The place a step had before.
+function givenPlace(is: Place['is']): string {
+  switch (is) {
+    case 'would fit':
+      return 'There was a place for it before'
+    case 'would not fit':
+      return 'There was none for it as given'
+    case 'takes one':
+      return 'As given it was held, and was no opening'
+    case 'asks for none':
+      return 'As given it was not ready'
+    case 'may take one':
+    case 'not known':
+      return 'As given that was not known'
+  }
 }
 
-const stateText = (v: StepView): string => `${v.state}${placeText(v.place) === '' ? '' : `, ${placeText(v.place)}`}`
+const heldText = (x: Then): string => (x.heldBy.known && x.heldBy.value.length > 0 ? `held by ${x.heldBy.value.join(' and ')}` : '')
+// What there is for a step that would become ready.
+const openingText = (x: Then & { place: Place }): string => (x.person ? 'yours to do' : x.place.is === 'takes one' ? `${heldText(x) || 'it runs'}: no opening` : placeText(x.place))
+
+// A step that may be ready says no more than that it is not known.
+function stateText(v: StepView): string {
+  const place = v.state === 'not known' && v.place.is === 'not known' ? '' : placeText(v.place)
+  return `${v.state}${place === '' ? '' : `, ${place}`}`
+}
 const leftText = (l: Left): string => `${l.need}${l.person ? ' (a person)' : ''}: ${l.text}`
 const placesText = (x: Side): string => `${x.atOnce} at once; ${x.taken.length === 0 ? 'none taken' : `taken by ${x.taken.map(takerText).join(', ')}`}${x.mayBeTaken.length === 0 ? '' : `; not known of ${x.mayBeTaken.map(takerText).join(', ')}`}`
 
@@ -54,7 +73,8 @@ export function whatIfText(w: WhatIf): string {
   const out: string[] = []
   const d = w.difference
   const unsure = w.notKnown.length > 0 || d.fitNotKnown.length > 0
-  const nothing = unsure ? '  nothing that is known; see Not known' : '  nothing'
+  // Only a step that is not known can hide one. A place that is not known hides none of these.
+  const nothing = w.notKnown.length > 0 ? '  nothing that is known; see Not known' : '  nothing'
   const section = (title: string, lines: string[], empty: string | null = '  nothing'): void => {
     if (lines.length === 0 && empty === null) return
     out.push('', title, ...(lines.length === 0 ? [empty as string] : lines))
@@ -62,7 +82,8 @@ export function whatIfText(w: WhatIf): string {
 
   out.push(`${w.program}  what if`, w.projection)
   section('Supposed, together', w.supposed.map((x) => `  - ${x.text}`))
-  if (w.altersNothing) out.push('', `This alters nothing: every step, place and wait is as it was${unsure ? ', as far as is known' : ''}.`)
+  if (w.altersNothing === true) out.push('', `This alters nothing: every step, place and wait is as it was${unsure ? ', as far as is known' : ''}.`)
+  if (w.altersNothing === 'not known') out.push('', 'Whether this alters anything is not known.')
 
   const a = wide(w.baseline.steps.map((v) => v.step))
   const b = wide(w.baseline.steps.map(stateText))
@@ -72,44 +93,60 @@ export function whatIfText(w: WhatIf): string {
   }))
 
   section('Would become ready', d.wouldBecomeReady.map((x) => {
-    const room = x.person ? 'it is yours to do' : x.place.is === 'takes one' ? `it is no opening: ${takerText(x.place.by)} has it` : placeText(x.place)
+    const room = x.person ? 'it would be yours to do' : x.place.is === 'takes one' ? `it is no opening: ${takerText(x.place.by)} has it` : placeText(x.place)
     return `  ${x.step}  (${x.before} before); ${room}`
   }), nothing)
 
   const room = [`  as given: ${placesText(w.baseline)}`, `  supposed: ${placesText(w.projected)}`]
   if (w.baseline.order.join(' ') !== w.projected.order.join(' ')) room.push(`  order followed, as given: ${w.baseline.order.join(', ')}`, `  order followed, supposed: ${w.projected.order.join(', ')}`)
-  for (const id of d.wouldNowFit) room.push(`  ${id}: a place would be free. ${givenPlace(w.baseline.steps.find((v) => v.step === id)?.place.is)}`)
+  for (const x of d.wouldNowFit) room.push(`  ${x.step}: a place would be free. ${givenPlace(x.placeBefore)}`)
   for (const id of d.wouldStillFit) room.push(`  ${id}: a place would be free, as before`)
-  for (const x of d.wouldNotFit) room.push(`  ${x.step}: crowded out by ${x.by.map(takerText).join(', ')}${x.fitBefore ? '. There was a place for it before' : ''}`)
+  for (const x of d.wouldNotFit) room.push(`  ${x.step}: crowded out by ${x.by.map(takerText).join(', ')}${x.placeBefore === 'would fit' ? '. There was a place for it before' : unknownPlace(x.placeBefore) ? '. As given that was not known' : ''}`)
   for (const x of d.fitNotKnown) room.push(`  ${x.step}: whether there is a place is not known. ${x.because.join('; ')}`)
   section('Places', room)
 
   const further: string[] = []
   d.furtherOn.layers.forEach((l, i) => {
     const people = l.assumes.filter((x) => x.person).map((x) => x.step)
-    const work = l.assumes.filter((x) => !x.person).map((x) => x.step)
+    const work = l.assumes.filter((x) => !x.person).map((x) => (heldText(x) === '' ? x.step : `${x.step} (${heldText(x)})`))
     const parts = [work.length > 0 ? `${work.join(', ')} ${work.length === 1 ? 'were' : 'were all'} merged` : '', people.length > 0 ? `you had done ${people.join(', ')}` : ''].filter((x) => x !== '')
-    const then = l.wouldBecomeReady.map((x) => (x.person ? `${x.step} (yours)` : x.step))
-    further.push(`  ${i + 1}. if ${i === 0 ? '' : 'all that, and '}${parts.join(' and ')}: ${then.length === 0 ? 'nothing more' : then.join(', ')}`)
+    further.push(`  ${i + 1}. if ${i === 0 ? '' : 'all that, and '}${parts.join(' and ')}: ${layerText(l)}`)
   })
   for (const x of d.furtherOn.thenStillWaits) further.push(`  ${x.step} would still wait, though ${x.met.join(' and ')} would hold. Left: ${x.left.length > 0 ? x.left.map(leftText).join('; ') : `not known: ${x.notKnown.join('; ')}`}`)
-  section('Further on, each line assuming the ones before it', further, '  nothing: nothing opened')
+  section('Further on, each line assuming the ones before it', further, d.wouldBecomeReady.length === 0 ? '  nothing: nothing opened' : '  nothing: what became ready has no place')
 
   section('Still waits', d.stillWaits.flatMap((x) => {
     const lines = x.left.map((l) => `      ${leftText(l)}`)
     return [`  ${x.step}${x.met.length === 0 ? ' waits for' : `: ${x.met.join(' and ')} would hold, and that alone does not free it. Left`}`, ...lines]
   }))
 
-  section('Waiting on you', [
-    ...d.queue.appears.map((q) => `  new: ${q.text}`),
-    ...d.queue.goes.map((q) => `  gone: ${q.text}`),
-    ...d.queue.stays.map((q) => `  as before: ${q.item.text}${q.stepsBefore === undefined ? '' : ` (before: for ${q.stepsBefore.join(', ')})`}`),
+  section('Would wait on you', [
+    ...d.queue.appears.map((q) => (q.before === 'not known' ? `  would be there, and whether it is already is not known: ${q.item.text}` : `  would be new: ${q.item.text}`)),
+    ...d.queue.goes.map((q) => `  would be gone: ${q.text}`),
+    ...d.queue.stays.map((q) => `  as before: ${q.item.text}${q.stepsBefore === undefined ? '' : ` (as given for ${q.stepsBefore.join(', ')}${q.stepsNotKnownBefore === undefined ? '' : `; for ${q.stepsNotKnownBefore.join(', ')} that was not known`})`}`),
   ], nothing)
 
   section('Not known, so neither opened nor closed', w.notKnown.map((x) => `  ${x.step}${x.met.length === 0 ? '' : ` (${x.met.join(' and ')} would hold)`}: ${x.because.join('; ')}`), null)
 
   out.push('', ...figures(w), '', w.projection)
-  return `${out.join('\n')}\n`
+  // One line stays one line, whatever a question or a reason in the files has in it.
+  return `${out.map(flat).join('\n')}\n`
+}
+
+const unknownPlace = (is: Place['is']): boolean => is === 'not known' || is === 'may take one'
+
+// What one layer would move: who would become ready, and who would get a place, lose it, or still have none.
+function layerText(l: Layer): string {
+  const ready = new Set(l.wouldBecomeReady.map((x) => x.step))
+  const parts = l.wouldBecomeReady.map((x) => `${x.step} would become ready (${openingText(x)})`)
+  for (const id of l.wouldNowFit) if (!ready.has(id)) parts.push(`${id} would have a place`)
+  for (const x of l.fitNotKnown) if (!ready.has(x.step) && x.placeBefore !== 'not known') parts.push(`whether ${x.step} would have a place is not known`)
+  const without = l.wouldNotFit.filter((x) => !ready.has(x.step))
+  for (const x of without) if (x.placeBefore !== 'would not fit') parts.push(`${x.step} would have no place${x.placeBefore === 'would fit' ? ' any more' : ''}`)
+  if (!l.moves) parts.push('nothing more')
+  const still = without.filter((x) => x.placeBefore === 'would not fit').map((x) => x.step)
+  if (still.length > 0) parts.push(`still no place for ${still.join(', ')}`)
+  return parts.join('; ')
 }
 
 function figures(w: WhatIf): string[] {

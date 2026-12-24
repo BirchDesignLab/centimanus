@@ -44,6 +44,7 @@ const live = (runId: string): Doc => ({ runId, ended: false, ownerAlive: true })
 
 const view = (side: { steps: StepView[] }, id: string): StepView => side.steps.find((s) => s.step === id) ?? assert.fail(`no step ${id}`)
 const place = (side: { steps: StepView[] }, id: string): Place['is'] => view(side, id).place.is
+const nowFits = (w: WhatIf): string[] => w.difference.wouldNowFit.map((x) => x.step)
 const became = (w: WhatIf): string[] => w.difference.wouldBecomeReady.map((x) => x.step)
 
 const LANTERN = path.join(import.meta.dirname, 'fixtures', 'lantern')
@@ -66,31 +67,33 @@ test('each of two prerequisites alone unlocks nothing, and says what is left; bo
   const merged = lantern([MERGED])
   assert.deepEqual(became(merged), [])
   assert.deepEqual(merged.difference.stillWaits[0], { step: 'review-signal', met: ['merged:signal'], left: [{ need: 'ruled:evidence-format', text: 'the ruling "evidence-format" has not been made', person: true }] })
+  const ready = program([wave('h', ['ruled:x'])])
+  assert.match(whatIfText(compare(ready, { holds: [{ step: 'h', who: 'lane two' }] }, [{ ruled: 'x' }])), /h {2}\(waits before\); it is no opening: h \(held by lane two\) has it/)
   assert.match(whatIfText(merged), /review-signal: merged:signal would hold, and that alone does not free it\. Left\n {6}ruled:evidence-format \(a person\)/)
 
   const both = lantern([RULED, MERGED])
   assert.deepEqual(became(both), ['review-signal'])
-  assert.deepEqual(both.difference.wouldNowFit, ['review-signal'])
+  assert.deepEqual(nowFits(both), ['review-signal'])
 })
 
 test('two that share the one place left: the first in the order has it, and the other is crowded out by name', () => {
   const w = lantern([RULED, MERGED])
   assert.equal(place(w.baseline, 'docs'), 'would fit')
-  assert.deepEqual(w.difference.wouldNotFit, [{ step: 'docs', fitBefore: true, by: [{ step: 'lens', how: 'is held', who: ['lane two'] }, { step: 'review-signal', how: 'is ahead in the order' }] }])
+  assert.deepEqual(w.difference.wouldNotFit, [{ step: 'docs', placeBefore: 'would fit', by: [{ step: 'lens', how: 'is held', who: ['lane two'] }, { step: 'review-signal', how: 'is ahead in the order' }] }])
 })
 
 test('one at once with one lane held: both that are ready are crowded out by the held one, and the held one is no opening', () => {
   const w = lantern([RULED, MERGED, { atOnce: 1 }])
   const by = [{ step: 'lens', how: 'is held', who: ['lane two'] }]
-  assert.deepEqual(w.difference.wouldNotFit, [{ step: 'review-signal', by, fitBefore: false }, { step: 'docs', by, fitBefore: true }])
-  assert.deepEqual([w.difference.wouldNowFit, w.difference.wouldStillFit], [[], []])
+  assert.deepEqual(w.difference.wouldNotFit, [{ step: 'review-signal', by, placeBefore: 'asks for none' }, { step: 'docs', by, placeBefore: 'would fit' }])
+  assert.deepEqual([nowFits(w), w.difference.wouldStillFit], [[], []])
   assert.equal(view(w.projected, 'lens').state, 'ready')
   assert.equal(place(w.projected, 'lens'), 'takes one')
 })
 
 test('a step that needs nothing of the change goes on where there is room for it', () => {
   const w = lantern([RULED, MERGED, { atOnce: 3 }])
-  assert.deepEqual([w.difference.wouldNowFit, w.difference.wouldStillFit, w.difference.wouldNotFit], [['review-signal'], ['docs'], []])
+  assert.deepEqual([nowFits(w), w.difference.wouldStillFit, w.difference.wouldNotFit], [['review-signal'], ['docs'], []])
 })
 
 // ---------- places ----------
@@ -117,17 +120,17 @@ test('a step held and running has one place, and two who hold one step have one'
 test('a step that runs takes a place; one that may be running leaves it not known whether there is one', () => {
   const p = program([wave('a'), wave('b')])
   const runs = compare(p, { runs: { a: [live('r')], b: [] } }, [])
-  assert.deepEqual(runs.difference.wouldNotFit, [{ step: 'b', by: [{ step: 'a', how: 'runs' }], fitBefore: false }])
+  assert.deepEqual(runs.difference.wouldNotFit, [{ step: 'b', by: [{ step: 'a', how: 'runs' }], placeBefore: 'would not fit' }])
   const may = compare(p, { runs: { b: [] } }, [])
   assert.deepEqual(may.projected.mayBeTaken, [{ step: 'a', how: 'may be running' }])
-  assert.deepEqual(may.difference.fitNotKnown, [{ step: 'b', because: ['a may be running: its runs are not known: the facts file does not say'] }])
+  assert.deepEqual(may.difference.fitNotKnown, [{ step: 'b', because: ['a may be running: its runs are not known: the facts file does not say'], placeBefore: 'not known' }])
   assert.deepEqual([may.difference.wouldStillFit, may.difference.wouldNotFit], [[], []])
 })
 
 test('a place taken for certain crowds out whatever else is not known', () => {
   const p = program([wave('a'), wave('b'), wave('c')])
   const w = compare(p, { runs: { a: [live('r')], c: [] } }, [])
-  assert.deepEqual(w.difference.wouldNotFit, [{ step: 'c', by: [{ step: 'a', how: 'runs' }], fitBefore: false }])
+  assert.deepEqual(w.difference.wouldNotFit, [{ step: 'c', by: [{ step: 'a', how: 'runs' }], placeBefore: 'would not fit' }])
 })
 
 test('a held step that may be merged may be done, and then its hold takes no place', () => {
@@ -142,7 +145,7 @@ test('a held step that may be merged may be done, and then its hold takes no pla
 test('a step that may be ready, and is ahead in the order, leaves the place of the one behind it not known', () => {
   const p = program([wave('a', ['ruled:x']), wave('b')])
   const w = compare(p, { rulings: { notKnown: 'the file is locked' } }, [])
-  assert.deepEqual(w.difference.fitNotKnown, [{ step: 'b', because: ['a may be ready, and is ahead of it in the order: ruled:x: the rulings are not known: the file is locked'] }])
+  assert.deepEqual(w.difference.fitNotKnown, [{ step: 'b', because: ['a may be ready, and is ahead of it in the order: ruled:x: the rulings are not known: the file is locked'], placeBefore: 'not known' }])
   assert.equal(place(compare(p, { rulings: { notKnown: 'locked' } }, [{ order: ['b', 'a'] }]).projected, 'b'), 'would fit', 'behind it, it is no rival')
   const sure = program([wave('z'), wave('a', ['ruled:x', 'merged:z']), wave('b')], { atOnce: 2 })
   assert.equal(place(compare(sure, { rulings: { notKnown: 'locked' } }, []).projected, 'b'), 'would fit', 'a waits for z whatever the ruling is')
@@ -154,7 +157,7 @@ test('who holds what left out is not known, so no place is sure; an empty list s
   assert.ok(g.ok)
   const w = whatIf(p, g.value, [])
   assert.equal(view(w.projected, 'a').state, 'ready')
-  assert.deepEqual(w.difference.fitNotKnown, [{ step: 'a', because: ['who holds a step outside the engine is not known: the facts file does not say'] }])
+  assert.deepEqual(w.difference.fitNotKnown, [{ step: 'a', because: ['who holds a step outside the engine is not known: the facts file does not say'], placeBefore: 'not known' }])
   assert.equal(place(compare(p, {}, []).projected, 'a'), 'would fit')
 })
 
@@ -176,16 +179,19 @@ test("a merge makes a step done whatever its run says, as the reducer has it, an
   const p = program([wave('a'), wave('b')])
   const w = compare(p, { pullRequests: [pr(1, 'a')], runs: { a: [live('en_live')], b: [] } }, [{ merged: 'a' }])
   assert.deepEqual([view(w.baseline, 'a').state, view(w.projected, 'a').state], ['running', 'done'])
-  assert.deepEqual(w.difference.wouldNowFit, ['b'])
+  assert.deepEqual(nowFits(w), ['b'])
   assert.match(w.supposed[0]?.text ?? '', /Now it is running: run en_live is running/)
 })
 
 test('a hold added takes a place, and one released gives it back', () => {
   const p = program([wave('a'), wave('b')])
   const added = compare(p, {}, [{ held: 'a', who: 'lane two' }])
-  assert.deepEqual(added.difference.wouldNotFit, [{ step: 'b', by: [{ step: 'a', how: 'is held', who: ['lane two'] }], fitBefore: false }])
+  assert.deepEqual(added.difference.wouldNotFit, [{ step: 'b', by: [{ step: 'a', how: 'is held', who: ['lane two'] }], placeBefore: 'would not fit' }])
   const released = compare(p, { holds: [{ step: 'b', who: 'lane two' }] }, [{ released: 'b' }])
-  assert.deepEqual(released.difference.wouldNowFit, ['a'])
+  assert.deepEqual(nowFits(released), ['a'])
+  const two = compare(p, { holds: [{ step: 'a', who: 'lane two' }] }, [{ held: 'a', who: 'lane one' }, { atOnce: 2 }])
+  assert.deepEqual(two.projected.taken, [{ step: 'a', how: 'is held', who: ['lane one', 'lane two'] }], 'a second holder joins the first: both are named, and they have one place')
+  assert.equal(place(two.projected, 'b'), 'would fit')
   const unsure = compare(p, { holds: { notKnown: 'nobody was asked' } }, [{ released: 'a' }])
   assert.equal(place(unsure.projected, 'a'), 'not known', 'who holds b is still not known')
 })
@@ -194,8 +200,10 @@ test('a new order moves the order the conductor follows, where no step goes befo
   const p = program([wave('a'), wave('b'), wave('c', ['merged:b'])])
   const w = compare(p, {}, [{ order: ['c', 'b', 'a'] }])
   assert.deepEqual([w.baseline.order, w.projected.order], [['a', 'b', 'c'], ['b', 'c', 'a']])
-  assert.deepEqual([w.difference.wouldNowFit, w.difference.wouldNotFit], [['b'], [{ step: 'a', by: [{ step: 'b', how: 'is ahead in the order' }], fitBefore: true }]])
+  assert.deepEqual([nowFits(w), w.difference.wouldNotFit], [['b'], [{ step: 'a', by: [{ step: 'b', how: 'is ahead in the order' }], placeBefore: 'would fit' }]])
   assert.match(w.supposed[0]?.text ?? '', /The conductor follows b, c, a/)
+  const yours = program([you('y'), you('z')])
+  assert.deepEqual(compare(yours, {}, [{ order: ['z', 'y'] }]).projected.queue.map((q) => q.kind === 'you' && q.step), ['z', 'y'], 'the queue follows it too')
   assert.deepEqual(w.forecast.projected, w.forecast.baseline, 'an order is no work')
   const same = compare(p, {}, [{ order: ['a', 'c', 'b'] }])
   assert.deepEqual([same.supposed[0]?.altered, same.altersNothing], [false, true])
@@ -234,11 +242,13 @@ test('a you step in the middle becomes ready for a person, is on their queue and
   const p = program([wave('a'), you('look', ['merged:a']), wave('b', ['done:look'])])
   const w = compare(p, { pullRequests: [pr(1, 'a')] }, [{ merged: 'a' }])
   assert.deepEqual(w.difference.wouldBecomeReady, [{ step: 'look', before: 'waits', person: true, place: { is: 'asks for none' } }])
-  assert.deepEqual([w.difference.wouldNowFit, w.difference.wouldStillFit], [[], []])
-  assert.deepEqual(w.difference.queue.appears.map((q) => q.kind), ['you'])
+  assert.deepEqual([nowFits(w), w.difference.wouldStillFit], [[], []])
+  assert.deepEqual(w.difference.queue.appears.map((q) => [q.item.kind, q.before]), [['you', 'not there']])
   assert.deepEqual(w.difference.queue.goes.map((q) => q.kind), ['merge'])
-  assert.deepEqual(w.difference.furtherOn.layers[0], { assumes: [{ step: 'look', person: true }], wouldBecomeReady: [{ step: 'b', person: false }] })
-  assert.match(whatIfText(w), /look {2}\(waits before\); it is yours to do/)
+  const [first] = w.difference.furtherOn.layers
+  assert.deepEqual(first?.assumes, [{ step: 'look', person: true, heldBy: { known: true, value: [] } }])
+  assert.deepEqual(first?.wouldBecomeReady, [{ step: 'b', person: false, heldBy: { known: true, value: [] }, place: { is: 'would fit' } }])
+  assert.match(whatIfText(w), /look {2}\(waits before\); it would be yours to do/)
   assert.deepEqual(became(compare(p, { pullRequests: [pr(1, 'a', 'MERGED')] }, [{ done: 'look' }])), ['b'])
 })
 
@@ -247,7 +257,7 @@ test('a ruling that comes to be all that is missing goes on the queue, and one t
   const w = compare(p, { pullRequests: [pr(1, 'a')] }, [{ merged: 'a' }])
   assert.deepEqual(w.difference.queue.appears, [])
   assert.deepEqual(w.difference.queue.stays.map((q) => [q.item.kind === 'ruling' && q.item.steps, q.stepsBefore]), [[['b', 'c'], ['c']]])
-  assert.deepEqual(lantern([MERGED]).difference.queue.appears.map((q) => q.kind), ['ruling'])
+  assert.deepEqual(lantern([MERGED]).difference.queue.appears.map((q) => [q.item.kind, q.before]), [['ruling', 'not there']])
 })
 
 test('all done: nothing is left, nothing opens, and the forecast is empty on both sides', () => {
@@ -266,10 +276,115 @@ test('the pull request list not known: no wave opens or closes, and a step of yo
   const w = compare(p, { pullRequests: { notKnown: 'gh is not there' } }, [{ ruled: 'x' }])
   assert.deepEqual(became(w), ['y'])
   assert.deepEqual(w.notKnown.map((x) => x.step), ['a', 'b', 'z'])
-  assert.deepEqual([w.difference.wouldNowFit, w.difference.wouldNotFit, w.difference.stillWaits], [[], [], []])
+  assert.deepEqual([nowFits(w), w.difference.wouldNotFit, w.difference.stillWaits], [[], [], []])
   assert.match(whatIfText(w), /Not known, so neither opened nor closed\n {2}a: the pull request list is not known: gh is not there/)
   const nothing = compare(p, { pullRequests: { notKnown: 'gh is not there' } }, [])
   assert.match(whatIfText(nothing), /Would become ready\n {2}nothing that is known; see Not known/)
+})
+
+// ---------- further on ----------
+
+test('further on: a step that was crowded out gets the place the one before it leaves, and is then followed', () => {
+  const p = program([wave('a'), wave('b'), wave('c'), wave('d'), wave('e', ['merged:c'])])
+  const w = compare(p, {}, [{ atOnce: 2 }])
+  assert.deepEqual(w.difference.furtherOn.layers.map((l) => [l.assumes.map((x) => x.step).join(), l.wouldNowFit.join(), l.wouldNotFit.map((x) => x.step).join(), l.moves]), [['b', 'c', 'd', true], ['c', 'd', 'e', true], ['d', 'e', '', true], ['e', '', '', false]])
+  assert.match(whatIfText(w), /1\. if b were merged: c would have a place; still no place for d\n {2}2\. if all that, and c were merged: e would become ready \(no place\); d would have a place\n[\s\S]*4\. if all that, and e were merged: nothing more\n/)
+  const shared = whatIfText(lantern([RULED, MERGED]))
+  assert.match(shared, /1\. if review-signal were merged: docs would have a place\n {2}2\. if all that, and docs were merged: ship would become ready \(yours to do\)\n {2}3\. if all that, and you had done ship: nothing more/)
+})
+
+test('further on: a step that opens with no place is not supposed done, and one that loses its place is named', () => {
+  const none = lantern([RULED, MERGED, { atOnce: 1 }])
+  assert.deepEqual(none.difference.furtherOn.layers, [])
+  assert.match(whatIfText(none), /nothing: what became ready has no place/)
+  const p = program([wave('a', ['ruled:x']), wave('b', ['merged:a']), wave('c')], { atOnce: 2 })
+  const w = compare(p, { holds: [{ step: 'b', who: 'lane two' }] }, [{ ruled: 'x' }, { atOnce: 3 }])
+  assert.equal(place(w.projected, 'c'), 'would fit')
+  const q = program([wave('a', ['ruled:x']), wave('b', ['merged:a']), wave('b2', ['merged:a']), wave('c')], { atOnce: 2 })
+  const lost = compare(q, {}, [{ ruled: 'x' }])
+  assert.deepEqual(lost.difference.furtherOn.layers[0]?.wouldNotFit.map((x) => [x.step, x.placeBefore]), [['c', 'would fit']])
+  assert.match(whatIfText(lost), /c would have no place any more/)
+})
+
+test('further on: a held step says who holds it, and is no opening', () => {
+  const p = program([wave('a', ['ruled:x']), wave('b', ['merged:a'])], { atOnce: 2 })
+  const w = compare(p, { holds: [{ step: 'b', who: 'lane two' }] }, [{ ruled: 'x' }])
+  const [first, second] = w.difference.furtherOn.layers
+  assert.deepEqual(first?.wouldBecomeReady, [{ step: 'b', person: false, heldBy: { known: true, value: ['lane two'] }, place: { is: 'takes one', by: { step: 'b', how: 'is held', who: ['lane two'] } } }])
+  assert.deepEqual(first?.wouldNowFit, [])
+  assert.deepEqual(second?.assumes[0]?.heldBy, { known: true, value: ['lane two'] })
+  assert.match(whatIfText(w), /1\. if a were merged: b would become ready \(held by lane two: no opening\)\n {2}2\. if all that, and b \(held by lane two\) were merged/)
+})
+
+test('further on: whose place is not known is said, not passed over', () => {
+  const p = program([wave('a', ['ruled:x']), wave('b', ['merged:a']), wave('c')], { atOnce: 2 })
+  const w = compare(p, { holds: { notKnown: 'nobody was asked' } }, [{ ruled: 'x' }])
+  assert.match(whatIfText(w), /1\. if a were merged: b would become ready \(whether there is a place is not known\)/)
+  assert.deepEqual(w.difference.furtherOn.layers[0]?.fitNotKnown.map((x) => x.step), ['b', 'c'])
+  const q = program([wave('a', ['ruled:x']), wave('b', ['merged:a', 'done:y']), wave('c'), you('y')])
+  const rival = compare(q, { done: { notKnown: 'locked' } }, [{ ruled: 'x' }]).difference.furtherOn.layers[0]
+  assert.deepEqual([rival?.wouldNowFit, rival?.fitNotKnown.map((x) => x.step)], [[], ['c']], 'with a merged b may be ready, and it is ahead of c')
+})
+
+// ---------- as given, not known ----------
+
+test('what was not known as given is said so, in words and in fields, and never as no', () => {
+  const p = program([wave('a', ['ruled:x']), wave('b')])
+  const w = compare(p, { rulings: { notKnown: 'locked' } }, [{ ruled: 'x' }])
+  assert.deepEqual(w.difference.wouldNowFit, [{ step: 'a', placeBefore: 'not known' }])
+  assert.deepEqual([w.supposed[0]?.altered, w.altersNothing], ['not known', 'not known'])
+  assert.match(whatIfText(w), /a: a place would be free\. As given that was not known/)
+  assert.deepEqual(w.difference.wouldNotFit.map((x) => [x.step, x.placeBefore]), [['b', 'not known']])
+  assert.match(whatIfText(w), /b: crowded out by a \(ahead of it in the order\)\. As given that was not known/)
+  const sure = program([wave('z'), wave('a', ['ruled:x', 'merged:z'])])
+  const both = compare(sure, { rulings: { notKnown: 'locked' }, pullRequests: [pr(1, 'z')] }, [{ ruled: 'x' }, { merged: 'z' }])
+  assert.deepEqual(both.difference.wouldNowFit, [{ step: 'a', placeBefore: 'asks for none' }], 'z was not merged, so a was not ready whatever the ruling is')
+})
+
+test('an item is new on the queue only when it surely was not there', () => {
+  const p = program([wave('a'), you('deploy', ['merged:a'])])
+  const w = compare(p, { pullRequests: { notKnown: 'gh is not there' } }, [{ merged: 'a' }])
+  assert.deepEqual(w.difference.queue.appears.map((q) => [q.item.kind, q.before]), [['you', 'not known']])
+  assert.match(whatIfText(w), /would be there, and whether it is already is not known: your own step deploy/)
+  const q = program([wave('a'), you('deploy', ['merged:a', 'done:y']), you('y')])
+  const sure = compare(q, { pullRequests: { notKnown: 'gh is not there' } }, [{ merged: 'a' }, { done: 'y' }])
+  assert.deepEqual(sure.difference.queue.appears.map((x) => [x.item.kind, x.before]), [['you', 'not there']], 'y was not done')
+  const r = program([wave('a'), you('b', ['merged:a', 'ruled:x']), you('c', ['ruled:x'])])
+  const rule = compare(r, { pullRequests: { notKnown: 'gh is not there' } }, [{ merged: 'a' }]).difference.queue
+  assert.deepEqual(rule.stays.map((x) => [x.stepsBefore, x.stepsNotKnownBefore]), [[['c'], ['b']]])
+  assert.match(whatIfText(compare(r, { pullRequests: { notKnown: 'gh is not there' } }, [{ merged: 'a' }])), /\(as given for c; for b that was not known\)/)
+})
+
+test('the queue of a projection names what would wait, and gives no order', () => {
+  const p = program([wave('a'), you('deploy', ['merged:a']), wave('s'), wave('f'), wave('g', ['ruled:x'])])
+  const ended = { ended: true, asks: [], next: null, stopPoint: null }
+  const w = compare(p, { pullRequests: [pr(1, 'a')], runs: { a: [], g: [], s: [{ ...ended, runId: 'r', how: 'capped' }], f: [{ ...ended, runId: 'q', how: 'returned', what: 'complete' }] } }, [{ merged: 'a' }])
+  const text = whatIfText(w)
+  assert.match(text, /Would wait on you\n {2}would be new: your own step deploy\n {2}would be gone: the merge of pull request #1 for a: /)
+  assert.match(text, /as before: an answer for s: run r ended/)
+  for (const said of [text, JSON.stringify(w)]) assert.doesNotMatch(said, /then say it is done|merge pull request #|rule on "/)
+})
+
+test('no section is pointed to that is not there', () => {
+  const p = program([wave('a')])
+  const text = whatIfText(compare(p, { holds: { notKnown: 'nobody was asked' } }, []))
+  assert.doesNotMatch(text, /see Not known/)
+  assert.match(text, /Would become ready\n {2}nothing\n/)
+})
+
+test('a need whose finished run has no pull request yet is a person\'s, and says so', () => {
+  const p = program([wave('a'), wave('b', ['merged:a'])])
+  const w = compare(p, { runs: { b: [], a: [{ runId: 'r', ended: true, how: 'returned', what: 'complete', next: null, stopPoint: null }] } }, [])
+  const left = w.difference.stillWaits.find((x) => x.step === 'b')?.left[0]
+  assert.equal(left?.person, true)
+  assert.match(left?.text ?? '', /one is to be opened$/)
+})
+
+test('a free text with line breaks is printed on one line', () => {
+  const p = program([wave('a'), wave('b')])
+  const text = whatIfText(compare(p, { runs: { a: [{ runId: 'r', ended: true, how: 'returned', what: 'stopped', asks: ['which?\n  b: a place would be free'], next: null, stopPoint: null }], b: { notKnown: 'torn\r\nin two' } } }, []))
+  assert.match(text, /it asks: which\? {3}b: a place/)
+  assert.match(text, /torn in two/)
 })
 
 test('a list that is not known still takes what is supposed of it, and only that', () => {
@@ -317,6 +432,15 @@ test('a step with no figure beside one with figures: a difference it is part of 
   assert.deepEqual(compare(more, {}, [{ merged: 'a' }, { merged: 's' }]).forecast.difference.calls, { is: 'not known', why: 's has no figure' }, 'a sum short of s is not the difference')
   const only = program([{ id: 's', kind: 'session', branch: 'b-s' }])
   assert.match(whatIfText(compare(only, {}, [])), /calls\n {6}as given no figure; supposed no figure\n {6}difference not known: there is no figure on either side/)
+})
+
+test('a finish says no difference only through steps that are known, and is not subtracted where it is short', () => {
+  const p = program([wave('a', [], { tasks: '1,2,3' }), wave('c')])
+  const cut = { pullRequests: { list: [], truncated: true, complete: ['b-c'] } }
+  assert.deepEqual(compare(p, cut, [{ merged: 'c' }]).forecast.difference.finish, { is: 'not known', why: 'a, in the longest chain, is not known, and may be done' })
+  assert.deepEqual(compare(p, {}, [{ merged: 'c' }]).forecast.difference.finish, { is: 'the same chain' })
+  const q = program([wave('a', [], { tasks: '1,2' }), you('y', ['merged:a'])])
+  assert.deepEqual(compare(q, {}, [{ merged: 'a' }]).forecast.difference.finish, { is: 'not known', why: 'a step in the longest chain has no figure' })
 })
 
 test('work that may be done already is no known difference', () => {

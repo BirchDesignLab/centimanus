@@ -46,7 +46,7 @@ export type Place =
   | { is: 'would fit' }
   // Ready, and the places go to these.
   | { is: 'would not fit'; by: Taker[] }
-  // Ready, and whether there is a place hangs on something that is not known.
+  // Ready, or it may be, and whether there is a place hangs on something that is not known.
   | { is: 'not known'; because: string[] }
   // It is done, waits, is in review or stopped, or is the developer's own.
   | { is: 'asks for none' }
@@ -69,15 +69,33 @@ export type Side = {
   taken: Taker[]
   mayBeTaken: Taker[]
   steps: StepView[]
-  queue: QueueItem[]
+  queue: Duty[]
 }
 
+// What waits on a person, from queue. Its text is a name for it and not the order `status` gives, since in
+// a projection there is nothing to do yet.
+export type Duty = QueueItem
+
 // altered is false when it was so already.
-export type Supposed = { change: Change; altered: boolean; text: string; rests?: 'an open pull request' | 'no open pull request' | 'not known' }
+export type Supposed = { change: Change; altered: boolean | 'not known'; text: string; rests?: 'an open pull request' | 'no open pull request' | 'not known' }
 
 export type Left = { need: string; text: string; person: boolean }
 
-export type Layer = { assumes: { step: string; person: boolean }[]; wouldBecomeReady: { step: string; person: boolean }[] }
+// person: it is the developer's own. heldBy: who has it, in which case it is no opening.
+export type Then = { step: string; person: boolean; heldBy: Known<string[]> }
+export type NoFit = { step: string; by: Taker[]; placeBefore: Place['is'] }
+export type FitNotKnown = { step: string; because: string[]; placeBefore: Place['is'] }
+
+// One layer further on: what it supposes done on top of the ones before it, and what that would move, in
+// states and in places. placeBefore is the place in the layer before. moves is false when nothing would.
+export type Layer = {
+  assumes: Then[]
+  wouldBecomeReady: (Then & { place: Place })[]
+  wouldNowFit: string[]
+  wouldNotFit: NoFit[]
+  fitNotKnown: FitNotKnown[]
+  moves: boolean
+}
 
 // The difference of two ranges is only ever the forecast of the steps whose work is no longer counted,
 // never one end taken from the other.
@@ -104,18 +122,25 @@ export type WhatIf = {
   program: string
   base: string
   supposed: Supposed[]
-  altersNothing: boolean
+  altersNothing: boolean | 'not known'
   baseline: Side
   projected: Side
   difference: {
     wouldBecomeReady: { step: string; before: StateKind; person: boolean; place: Place }[]
-    wouldNowFit: string[]
+    // It would fit, and as given it did not, or that is not known: placeBefore says which.
+    wouldNowFit: { step: string; placeBefore: Place['is'] }[]
     wouldStillFit: string[]
-    wouldNotFit: { step: string; by: Taker[]; fitBefore: boolean }[]
-    fitNotKnown: { step: string; because: string[] }[]
+    wouldNotFit: NoFit[]
+    fitNotKnown: FitNotKnown[]
     furtherOn: { layers: Layer[]; thenStillWaits: { step: string; met: string[]; left: Left[]; notKnown: string[] }[] }
     stillWaits: { step: string; met: string[]; left: Left[] }[]
-    queue: { appears: QueueItem[]; goes: QueueItem[]; stays: { item: QueueItem; stepsBefore?: string[] }[] }
+    queue: {
+      // before: whether it was there as given.
+      appears: { item: Duty; before: 'not there' | 'not known' }[]
+      goes: Duty[]
+      // A ruling for other steps than as given: those it was for, and those of which that is not known.
+      stays: { item: Duty; stepsBefore?: string[]; stepsNotKnownBefore?: string[] }[]
+    }
   }
   notKnown: { step: string; met: string[]; because: string[] }[]
   forecast: Figures
@@ -229,10 +254,10 @@ const metOf = (step: Step, met: Set<string>): string[] => uniq(step.needs.map((n
 // Whether a merge of this step can be told from the list.
 const mergeKnown = (w: World, step: Step): boolean => w.facts.prs.known && (!w.facts.prs.value.truncated || w.facts.prs.value.complete.has(step.branch ?? ''))
 
-// Whether a step that is not known only through its needs would be ready if what is not known of them
-// held. If so it may be ready now, and stand ahead of another for a place.
-function mayBeReady(w: World, s: StepState): boolean {
-  if (s.kind !== 'not known' || s.holdsSlot) return false
+// A step that is not known only through its needs, as it would be if what is not known of them held: the
+// most it can be now. Any other step is what it is.
+function atBest(w: World, s: StepState): StepState {
+  if (s.kind !== 'not known' || s.holdsSlot) return s
   const i = w.program.steps.findIndex((x) => x.id === s.step)
   let best = w
   for (const n of w.program.steps[i]?.needs ?? []) {
@@ -241,8 +266,10 @@ function mayBeReady(w: World, s: StepState): boolean {
     else if (on?.kind === 'you') best = w.facts.done.known ? best : suppose(best, { kind: 'done', step: n.name })
     else if (on !== undefined && !mergeKnown(w, on)) best = suppose(best, { kind: 'merged', step: n.name })
   }
-  return statesOf(best)[i]?.kind === 'ready'
+  return statesOf(best)[i] ?? s
 }
+// If so it may stand ahead of another for a place.
+const mayBeReady = (w: World, s: StepState): boolean => s.kind === 'not known' && atBest(w, s).kind === 'ready'
 
 // ---------- places ----------
 
@@ -284,7 +311,10 @@ function placesOf(w: World, states: StepState[]): { places: Place[]; taken: Take
     const mine = has(taken, s.step)
     if (mine !== undefined) return { is: 'takes one', by: mine }
     const maybe = has(mayBeTaken, s.step)
-    if (s.kind !== 'ready' || isYou.has(s.step)) return maybe === undefined ? { is: 'asks for none' } : { is: 'may take one', because: [why(maybe)] }
+    if (s.kind !== 'ready' || isYou.has(s.step)) {
+      if (maybe !== undefined) return { is: 'may take one', because: [why(maybe)] }
+      return s.kind === 'not known' && rivals.includes(s.step) ? { is: 'not known', because: s.because } : { is: 'asks for none' }
+    }
     if (surely.includes(s.step)) return { is: 'would fit' }
     if (!atMost.includes(s.step)) return { is: 'would not fit', by: [...taken, ...atMost.map((step): Taker => ({ step, how: 'is ahead in the order' }))] }
     return { is: 'not known', because: uniq([...mayBeTaken.map(why), ...ahead(s.step)]) }
@@ -296,8 +326,30 @@ const whyHeld = (w: World): string => `who holds a step outside the engine is no
 
 // ---------- one side ----------
 
-// A merge that can be made now is a person's; one with nothing open is work first.
-const leftOf = (b: Blocker): Left => ({ need: b.need, text: b.text, person: b.on !== 'merge' || b.pr !== undefined })
+// A merge that can be made now is a person's, and so is a pull request to be opened for a finished run. A
+// merge with neither is work first.
+function leftOf(b: Blocker, states: StepState[]): Left {
+  const on = states.find((s) => s.step === b.step)
+  const unopened = b.on === 'merge' && on?.kind === 'waits' ? on.blockers.find((x) => x.on === 'pull-request') : undefined
+  return { need: b.need, text: unopened === undefined ? b.text : `${b.text}; ${unopened.text}`, person: b.on !== 'merge' || b.pr !== undefined || unopened !== undefined }
+}
+
+function dutyOf(q: QueueItem, program: Program): Duty {
+  switch (q.kind) {
+    case 'merge':
+      return { ...q, text: `the merge of pull request #${q.pr.number} for ${q.step}: ${q.pr.url}` }
+    case 'you': {
+      const what = program.steps.find((s) => s.id === q.step)?.what
+      return { ...q, text: `your own step ${q.step}${what === undefined ? '' : ` (${what})`}` }
+    }
+    case 'ruling':
+      return { ...q, text: `the ruling "${q.ruling}", the last thing ${q.steps.join(', ')} would wait for` }
+    case 'answer':
+      return { ...q, text: `an answer for ${q.text}` }
+    case 'pull-request':
+      return { ...q, text: `a pull request for ${q.text}` }
+  }
+}
 
 function reasonOf(w: World, s: StepState): string {
   if (s.kind !== 'done') return s.reason
@@ -308,10 +360,10 @@ function reasonOf(w: World, s: StepState): string {
 
 function sideOf(w: World, states: StepState[]): Side {
   const { places, taken, mayBeTaken } = placesOf(w, states)
-  const waiting = queue(states, w.arranged)
+  const waiting = queue(states, w.arranged).map((q) => dutyOf(q, w.program))
   const steps = states.map((s, i): StepView => {
     const holders = holdersOf(w, s.step)
-    const asked = s.kind === 'waits' ? s.blockers.map(leftOf).filter((l) => l.person).map((l) => l.text) : waiting.filter((q) => q.kind !== 'ruling' && q.step === s.step).map((q) => q.text)
+    const asked = s.kind === 'waits' ? s.blockers.map((b) => leftOf(b, states)).filter((l) => l.person).map((l) => l.text) : waiting.filter((q) => q.kind !== 'ruling' && q.step === s.step).map((q) => q.text)
     return { step: s.step, state: s.kind, reason: reasonOf(w, s), heldBy: holders.known ? known(holders.value.map(holderText)) : holders, place: places[i] as Place, notKnown: s.kind === 'not known' ? s.because : [], person: asked }
   })
   return { atOnce: w.arranged.atOnce, order: idsInOrder(w.arranged), taken, mayBeTaken, steps, queue: waiting }
@@ -331,21 +383,23 @@ function sorted(changes: Change[], program: Program): Change[] {
 
 function supposedOf(c: Change, w: World, side: Side): Supposed {
   const next = suppose(w, c)
-  const altered = next !== w
-  const already = altered ? '' : ', as it is already'
+  const list = c.kind === 'ruled' ? w.facts.rulings : c.kind === 'done' ? w.facts.done : c.kind === 'held' || c.kind === 'released' ? w.holds : null
+  const step = 'step' in c ? w.program.steps.find((s) => s.id === c.step) : undefined
+  const unsure = c.kind === 'merged' ? step !== undefined && openOf(w, step) === undefined && !mergeKnown(w, step) : list?.known === false
+  const altered = next === w ? false : unsure ? 'not known' : true
+  const already = altered === false ? ', as it is already' : unsure && c.kind !== 'released' ? '. Whether it is so already is not known' : ''
   const view = side.steps.find((s) => 'step' in c && s.step === c.step)
   // What it is now, when that makes it a bigger thing to suppose.
   const now = view === undefined || !altered || view.state === 'ready' || view.state === 'in review' || view.state === 'done' ? '' : `. Now it is ${view.state}: ${view.reason.replace(/^(waits|not known): /, '')}`
   const held = view?.place.is === 'takes one' && view.place.by.who !== undefined ? `. ${view.place.by.who.join(' and ')} has it now, and a step that is done takes no place` : ''
   switch (c.kind) {
     case 'ruled':
-      return { change: c, altered, text: `the ruling "${c.ruling}" is made${already}${altered && !w.facts.rulings.known ? '. Whether it is made already is not known' : ''}` }
+      return { change: c, altered, text: `the ruling "${c.ruling}" is made${already}` }
     case 'done':
       return { change: c, altered, text: `the developer says ${c.step} is done${already}${now}` }
     case 'merged': {
-      const step = w.program.steps.find((s) => s.id === c.step) as Step
-      const open = openOf(w, step)
-      const rests = open !== undefined ? 'an open pull request' : !mergeKnown(w, step) ? 'not known' : 'no open pull request'
+      const open = step === undefined ? undefined : openOf(w, step)
+      const rests = open !== undefined ? 'an open pull request' : unsure ? 'not known' : 'no open pull request'
       const how = open !== undefined ? `pull request #${open.number}, open now, is merged` : rests === 'not known' ? 'it is merged, and whether it has a pull request, open or merged, is not known' : 'it is merged, and it has no open pull request: this supposes its work, its review and its pull request as well'
       return { change: c, altered, rests, text: `${c.step} is merged into ${w.program.base}: ${how}${now}${held}` }
     }
@@ -357,10 +411,10 @@ function supposedOf(c: Change, w: World, side: Side): Supposed {
     }
     case 'order': {
       const follows = idsInOrder(next.arranged)
-      return { change: c, altered, text: altered ? `the steps are in the order ${c.steps.join(', ')}${same(follows, c.steps) ? '' : `. The conductor follows ${follows.join(', ')}: no step goes before one it needs`}` : `the steps are in the order ${c.steps.join(', ')}, and the conductor follows the same order as before: ${follows.join(', ')}` }
+      return { change: c, altered, text: altered !== false ? `the steps are in the order ${c.steps.join(', ')}${same(follows, c.steps) ? '' : `. The conductor follows ${follows.join(', ')}: no step goes before one it needs`}` : `the steps are in the order ${c.steps.join(', ')}, and the conductor follows the same order as before: ${follows.join(', ')}` }
     }
     case 'atOnce':
-      return { change: c, altered, text: `${c.atOnce} at once${altered ? `, not ${w.arranged.atOnce}` : already}` }
+      return { change: c, altered, text: `${c.atOnce} at once${altered !== false ? `, not ${w.arranged.atOnce}` : already}` }
   }
 }
 
@@ -368,42 +422,71 @@ function supposedOf(c: Change, w: World, side: Side): Supposed {
 
 const keyOf = (q: QueueItem): string => (q.kind === 'ruling' ? `ruling ${q.ruling}` : q.kind === 'merge' ? `merge ${q.step} ${q.pr.number}` : q.kind === 'you' ? `you ${q.step}` : `${q.kind} ${q.step} ${q.runId}`)
 
-function queueDifference(before: QueueItem[], after: QueueItem[]): WhatIf['difference']['queue'] {
+// Whether an item might have been there for this step, though the step is not known.
+function mayAsk(w: World, s: StepState, q: QueueItem): boolean {
+  if (s.kind !== 'not known') return false
+  const best = atBest(w, s)
+  if (best.kind === 'not known') return true
+  if (q.kind === 'ruling') return best.kind === 'waits' && best.blockers.every((b) => b.on === 'ruling') && best.blockers.some((b) => b.ruling === q.ruling)
+  return q.kind === 'you' && best.kind === 'ready'
+}
+
+function queueDifference(w: World, states: StepState[], before: Duty[], after: Duty[]): WhatIf['difference']['queue'] {
+  const maybe = (q: QueueItem): string[] => states.filter((s) => (q.kind === 'ruling' ? q.steps.includes(s.step) : q.step === s.step) && mayAsk(w, s, q)).map((s) => s.step)
   const was = new Map(before.map((q) => [keyOf(q), q]))
   const is = new Set(after.map(keyOf))
   return {
-    appears: after.filter((q) => !was.has(keyOf(q))),
+    appears: after.filter((q) => !was.has(keyOf(q))).map((item) => ({ item, before: maybe(item).length > 0 ? 'not known' : 'not there' })),
     goes: before.filter((q) => !is.has(keyOf(q))),
     stays: after.filter((q) => was.has(keyOf(q))).map((item) => {
       const b = was.get(keyOf(item))
-      return item.kind === 'ruling' && b?.kind === 'ruling' && !same([...b.steps].sort(), [...item.steps].sort()) ? { item, stepsBefore: b.steps } : { item }
+      return item.kind === 'ruling' && b?.kind === 'ruling' && !same([...b.steps].sort(), [...item.steps].sort()) ? { item, stepsBefore: b.steps, ...(maybe(item).length > 0 ? { stepsNotKnownBefore: maybe(item) } : {}) } : { item }
     }),
   }
 }
 
-// What would be ready if what opened were then done, layer by layer. Each layer assumes the ones before
-// it, and every step in it done; whether there is room is not worked out further on.
-function furtherOn(w: World, states: StepState[], opened: string[]): WhatIf['difference']['furtherOn'] {
+// What would move if what opened were then done, layer by layer. Opened: it became ready or got a place, by
+// the change or in a layer. Each layer supposes done, on top of the ones before it, every opened step that
+// has a place, that somebody holds or that is the developer's own. One with no place waits until it has
+// one: the places are placesOf's, asked of the facts the layer supposes.
+function furtherOn(w: World, states: StepState[], places: Place[], first: string[]): WhatIf['difference']['furtherOn'] {
   const { program } = w
   const isYou = (id: string): boolean => program.steps.find((s) => s.id === id)?.kind === 'you'
-  const mark = (id: string): { step: string; person: boolean } => ({ step: id, person: isYou(id) })
+  const then = (id: string, x: World): Then => {
+    const h = holdersOf(x, id)
+    return { step: id, person: isYou(id), heldBy: h.known ? known(h.value.map(holderText)) : h }
+  }
   const layers: Layer[] = []
+  const opened = new Set(first)
   let at = w
-  let before = states
-  for (let assumed = opened; assumed.length > 0; ) {
+  let was = { states, places }
+  for (;;) {
+    const assumed = was.states.filter((s, i) => opened.has(s.step) && s.kind === 'ready' && was.places[i]?.is !== 'would not fit').map((s) => s.step)
+    if (assumed.length === 0) break
+    const assumes = assumed.map((id) => then(id, at))
     for (const id of assumed) at = suppose(at, isYou(id) ? { kind: 'done', step: id } : { kind: 'merged', step: id })
     const after = statesOf(at)
-    const next = after.filter((s, i) => s.kind === 'ready' && before[i]?.kind !== 'ready').map((s) => s.step)
-    layers.push({ assumes: assumed.map(mark), wouldBecomeReady: next.map(mark) })
-    before = after
-    assumed = next
+    const now = { states: after, places: placesOf(at, after).places }
+    const steps = after.map((s, i) => ({ step: s.step, state: s.kind, place: now.places[i] as Place, stateBefore: was.states[i]?.kind, placeBefore: (was.places[i] as Place).is }))
+    const became = steps.filter((s) => s.state === 'ready' && s.stateBefore !== 'ready')
+    const fits = steps.filter((s) => s.place.is === 'would fit' && s.placeBefore !== 'would fit')
+    for (const s of [...became, ...fits]) opened.add(s.step)
+    layers.push({
+      assumes,
+      wouldBecomeReady: became.map((s) => ({ ...then(s.step, at), place: s.place })),
+      wouldNowFit: fits.map((s) => s.step),
+      wouldNotFit: steps.flatMap((s) => (s.place.is === 'would not fit' ? [{ step: s.step, by: s.place.by, placeBefore: s.placeBefore }] : [])),
+      fitNotKnown: steps.flatMap((s) => (s.state === 'ready' && s.place.is === 'not known' ? [{ step: s.step, because: s.place.because, placeBefore: s.placeBefore }] : [])),
+      moves: became.length > 0 || steps.some((s) => s.state !== 'done' && s.place.is !== s.placeBefore),
+    })
+    was = now
   }
   const already = metBy(w)
   const met = new Set([...metBy(at)].filter((n) => !already.has(n)))
-  const thenStillWaits = before.flatMap((s, i) => {
+  const thenStillWaits = was.states.flatMap((s, i) => {
     const mine = metOf(program.steps[i] as Step, met)
     if (mine.length === 0 || (s.kind !== 'waits' && s.kind !== 'not known')) return []
-    return [{ step: s.step, met: mine, left: s.kind === 'waits' ? s.blockers.map(leftOf) : [], notKnown: s.kind === 'not known' ? s.because : [] }]
+    return [{ step: s.step, met: mine, left: s.kind === 'waits' ? s.blockers.map((b) => leftOf(b, was.states)) : [], notKnown: s.kind === 'not known' ? s.because : [] }]
   })
   return { layers, thenStillWaits }
 }
@@ -457,12 +540,15 @@ function figuresOf(program: Program, before: StepState[], after: StepState[], co
   const total = (f: Forecast): number => (f.empty ? 0 : f.sittings.total)
   const a = baseline.empty ? null : baseline.finish
   const b = projected.empty ? null : projected.finish
+  const through = notKnown.filter((id) => a?.chain.includes(id) || b?.chain.includes(id))
   const finish: Figures['difference']['finish'] =
-    (a === null && b === null) || (a !== null && b !== null && same(a.chain, b.chain) && a.lo === b.lo && a.hi === b.hi)
-      ? { is: 'the same chain' }
-      : a?.atLeast || b?.atLeast
-        ? { is: 'not known', why: 'a step in the longest chain has no figure' }
-        : { is: 'not subtracted', why: 'the longest chain is not the same one, so the two ranges are of different work' }
+    through.length > 0
+      ? { is: 'not known', why: `${through.join(', ')}, in the longest chain, ${through.length === 1 ? 'is' : 'are'} not known, and may be done` }
+      : (a === null && b === null) || (a !== null && b !== null && same(a.chain, b.chain) && a.lo === b.lo && a.hi === b.hi)
+        ? { is: 'the same chain' }
+        : a?.atLeast || b?.atLeast
+          ? { is: 'not known', why: 'a step in the longest chain has no figure' }
+          : { is: 'not subtracted', why: 'the longest chain is not the same one, so the two ranges are of different work' }
 
   return {
     assumes: ASSUMES,
@@ -497,24 +583,29 @@ export function whatIf(program: Program, given: Given, changes: Change[], costs:
   const fits = pairs.filter((p) => p.is.place.is === 'would fit')
   const nowFits = fits.filter((p) => p.was.place.is !== 'would fit')
   const met = metBy(next)
+  const supposed = list.map((c) => supposedOf(c, base, baseline))
+  // Equal on both sides is nothing altered, unless what is not known might hide it. Not equal is altered,
+  // unless all that is supposed may be so already.
+  const equal = JSON.stringify(baseline) === JSON.stringify(projected)
+  const hidden = equal ? supposed.some((x) => x.altered !== false) && pairs.some((p) => p.is.state === 'not known' || p.is.place.is === 'not known') : supposed.every((x) => x.altered !== true)
 
   return {
     projection: PROJECTION,
     program: program.name,
     base: program.base,
-    supposed: list.map((c) => supposedOf(c, base, baseline)),
-    altersNothing: JSON.stringify(baseline) === JSON.stringify(projected),
+    supposed,
+    altersNothing: hidden ? 'not known' : equal,
     baseline,
     projected,
     difference: {
       wouldBecomeReady: became.map((p) => ({ step: p.step.id, before: p.was.state, person: p.step.kind === 'you', place: p.is.place })),
-      wouldNowFit: nowFits.map((p) => p.step.id),
+      wouldNowFit: nowFits.map((p) => ({ step: p.step.id, placeBefore: p.was.place.is })),
       wouldStillFit: fits.filter((p) => !nowFits.includes(p)).map((p) => p.step.id),
-      wouldNotFit: pairs.flatMap((p) => (p.is.place.is === 'would not fit' ? [{ step: p.step.id, by: p.is.place.by, fitBefore: p.was.place.is === 'would fit' }] : [])),
-      fitNotKnown: pairs.flatMap((p) => (p.is.place.is === 'not known' ? [{ step: p.step.id, because: p.is.place.because }] : [])),
-      furtherOn: furtherOn(next, after, pairs.filter((p) => became.includes(p) || nowFits.includes(p)).map((p) => p.step.id)),
-      stillWaits: pairs.flatMap((p) => (p.state.kind === 'waits' ? [{ step: p.step.id, met: metOf(p.step, met), left: p.state.blockers.map(leftOf) }] : [])),
-      queue: queueDifference(baseline.queue, projected.queue),
+      wouldNotFit: pairs.flatMap((p) => (p.is.place.is === 'would not fit' ? [{ step: p.step.id, by: p.is.place.by, placeBefore: p.was.place.is }] : [])),
+      fitNotKnown: pairs.flatMap((p) => (p.is.state === 'ready' && p.is.place.is === 'not known' ? [{ step: p.step.id, because: p.is.place.because, placeBefore: p.was.place.is }] : [])),
+      furtherOn: furtherOn(next, after, projected.steps.map((s) => s.place), pairs.filter((p) => became.includes(p) || nowFits.includes(p)).map((p) => p.step.id)),
+      stillWaits: pairs.flatMap((p) => (p.state.kind === 'waits' ? [{ step: p.step.id, met: metOf(p.step, met), left: p.state.blockers.map((b) => leftOf(b, after)) }] : [])),
+      queue: queueDifference(base, before, baseline.queue, projected.queue),
     },
     notKnown: pairs.flatMap((p) => (p.state.kind === 'not known' ? [{ step: p.step.id, met: metOf(p.step, met), because: p.state.because }] : [])),
     forecast: figuresOf(program, before, after, costs),

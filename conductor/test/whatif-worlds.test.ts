@@ -5,7 +5,8 @@
 //   what whatIf says would be ready is ready in every world;
 //   what it says would fit is ready, held by nobody and has a place in every world;
 //   what it says would not fit has a place in no world;
-//   what it says waits is ready in no world, for exactly the needs that are missing in every one.
+//   what it says waits is ready in no world, for exactly the needs that are missing in every one;
+//   and the same of each layer further on, with what the layer supposes done in that world as well.
 //
 // Pure: no files, no process, no clock. The seeds are fixed, so a failure comes back.
 
@@ -20,6 +21,7 @@ import type { Program } from '../src/program.ts'
 import type { Run } from '../src/runs.ts'
 import { stateOf } from '../src/state.ts'
 import { whatIf } from '../src/whatif.ts'
+import type { Layer } from '../src/whatif.ts'
 
 function random(seed: number): (n: number) => number {
   let a = seed >>> 0
@@ -103,7 +105,7 @@ function filled(w: World, h: Holes): World[] {
 }
 
 // The change made to a world by hand, then who is ready and who has a place, counted by hand.
-function truth(program: Program, w: World, changes: Change[]): { ready: string[]; fits: string[]; missing: Map<string, string[]> } {
+function truth(program: Program, w: World, changes: Change[]): { ready: string[]; line: string[]; fits: string[]; missing: Map<string, string[]> } {
   const at: World = { prs: new Map(w.prs), runs: w.runs, rulings: [...w.rulings], done: [...w.done], held: [...w.held] }
   let atOnce = program.atOnce
   let steps = program.steps
@@ -120,17 +122,32 @@ function truth(program: Program, w: World, changes: Change[]): { ready: string[]
   const ready = states.filter((s) => s.kind === 'ready').map((s) => s.step)
   const busy = states.filter((s) => s.kind === 'running' || (s.kind !== 'done' && at.held.includes(s.step))).length
   const line = order({ ...program, steps }).steps.filter((s) => s.kind !== 'you' && ready.includes(s.id) && !at.held.includes(s.id)).map((s) => s.id)
-  return { ready, fits: line.slice(0, Math.max(0, atOnce - busy)), missing: new Map(states.map((s) => [s.step, s.kind === 'waits' ? s.blockers.map((b) => b.need) : []])) }
+  return { ready, line, fits: line.slice(0, Math.max(0, atOnce - busy)), missing: new Map(states.map((s) => [s.step, s.kind === 'waits' ? s.blockers.map((b) => b.need) : []])) }
+}
+
+// The changes with what the first layers suppose done as well, layer by layer.
+function layered(program: Program, changes: Change[], layers: Layer[]): Change[][] {
+  let all = changes
+  return layers.map((l) => (all = [...all, ...l.assumes.map((x): Change => (program.steps.find((s) => s.id === x.step)?.kind === 'you' ? { kind: 'done', step: x.step } : { kind: 'merged', step: x.step }))]))
 }
 
 test('what is said to open opens in every world the facts allow, and what is said to be shut is shut in every one', () => {
-  const seen = { fit: 0, not: 0, open: 0, waits: 0, worlds: 0 }
-  for (let seed = 1; seed <= 3000; seed++) {
+  const seen = { further: 0, fit: 0, not: 0, open: 0, waits: 0, worlds: 0 }
+  for (let seed = 1; seed <= 8000; seed++) {
     const { program, world, holes, changes } = made(seed)
     const got = whatIf(program, givenOf(world, holes), changes)
     const after = got.projected.steps
+    const { layers } = got.difference.furtherOn
+    const further = layered(program, changes, layers)
+    seen.further += layers.filter((l) => l.moves).length
     for (const w of filled(world, holes)) {
       seen.worlds++
+      for (const [i, l] of layers.entries()) {
+        const then = truth(program, w, further[i] as Change[])
+        for (const s of l.wouldBecomeReady) assert.ok(then.ready.includes(s.step), `seed ${seed}, layer ${i + 1}, ${s.step}: not ready in one world`)
+        for (const id of l.wouldNowFit) assert.ok(then.fits.includes(id), `seed ${seed}, layer ${i + 1}, ${id}: no place in one world`)
+        for (const s of l.wouldNotFit) assert.ok(!then.fits.includes(s.step), `seed ${seed}, layer ${i + 1}, ${s.step}: a place in one world`)
+      }
       const real = truth(program, w, changes)
       for (const s of after) {
         const said = `seed ${seed}, step ${s.step}: ${s.state}, ${s.place.is}`
@@ -146,15 +163,32 @@ test('what is said to open opens in every world the facts allow, and what is sai
     seen.open += got.difference.wouldBecomeReady.length
   }
   // A comparison that never commits itself would pass the above.
-  for (const [what, n] of Object.entries(seen)) assert.ok(n > 100, `only ${n} of ${what}`)
+  for (const [what, n] of Object.entries(seen)) assert.ok(n > 50, `only ${n} of ${what}`)
 })
 
 test('with nothing missing from the facts nothing is left open, and it is what the count by hand says', () => {
-  for (let seed = 3001; seed <= 4000; seed++) {
+  let moved = 0
+  for (let seed = 8001; seed <= 14000; seed++) {
     const { program, world, changes } = made(seed)
     const got = whatIf(program, givenOf(world, NO_HOLES), changes)
     const real = truth(program, world, changes)
     assert.deepEqual([got.notKnown, got.difference.fitNotKnown], [[], []], `seed ${seed}`)
     assert.deepEqual(got.projected.steps.filter((s) => s.place.is === 'would fit').map((s) => s.step).sort(), [...real.fits].sort(), `seed ${seed}`)
+    // Each layer names exactly who gets a place in it, and exactly who is ready and has none.
+    const { layers } = got.difference.furtherOn
+    let before = real
+    for (const [i, all] of layered(program, changes, layers).entries()) {
+      const then = truth(program, world, all)
+      const l = layers[i] as Layer
+      const said = `seed ${seed}, layer ${i + 1}`
+      if (l.moves) moved++
+      assert.deepEqual([...l.wouldNowFit].sort(), then.fits.filter((id) => !before.fits.includes(id)).sort(), said)
+      assert.deepEqual(l.wouldNotFit.map((x) => x.step).sort(), then.line.filter((id) => !then.fits.includes(id)).sort(), said)
+      assert.deepEqual(l.wouldBecomeReady.map((x) => x.step).sort(), then.ready.filter((id) => !before.ready.includes(id)).sort(), said)
+      for (const x of l.assumes) assert.ok(x.person || (x.heldBy.known && x.heldBy.value.length > 0) || before.fits.includes(x.step), `${said}: ${x.step} is supposed done with no place`)
+      if (!l.moves) assert.deepEqual([then.fits.filter((id) => !before.fits.includes(id)), then.ready.filter((id) => !before.ready.includes(id))], [[], []], said)
+      before = then
+    }
   }
+  assert.ok(moved > 150, `only ${moved} layers that move`)
 })
