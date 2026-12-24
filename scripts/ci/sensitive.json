@@ -70,6 +70,13 @@
       "why": "A result shown on a commit it was not made on, a run that could not be read taken for one that is not there, or an approval of an earlier head taken for one of this head tells the developer that something is safe when nobody looked.",
       "files": ["atlas/src/evidence/**", "atlas/src/since/**"],
       "proofs": ["atlas/test/evidence/**", "atlas/test/since/**"]
+    },
+    {
+      "id": "S11",
+      "title": "The canvas conversation",
+      "why": "Late, repeated or out-of-order events could change the wrong turn or reopen one that the person stopped.",
+      "files": ["atlas/src/canvas/events.ts", "atlas/src/canvas/turns.ts", "atlas/src/canvas/same.ts"],
+      "proofs": ["atlas/test/canvas-events.test.ts", "atlas/test/canvas-turns.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**"],

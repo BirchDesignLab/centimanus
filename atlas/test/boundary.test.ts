@@ -1,6 +1,6 @@
 // The boundary, by reading the source. The atlas shows what others know, so it may import the readers
 // of conductor/ and records/, and never engine/, server/ or wire/. The names and the navigation are
-// for a page too, so they import nothing of node's and nothing outside themselves.
+// for a page too, and so is the canvas, so they import nothing of node's and nothing outside themselves.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -16,13 +16,15 @@ const SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"`])([^'"`\n]+
 const code = (source: string): string => source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '')
 const specs = (source: string): string[] => [...code(source).matchAll(SPEC)].map((m) => m[2] as string)
 const place = (file: string): string => path.relative(ROOT, file).split(path.sep).join('/')
-const forPage = (file: string): boolean => place(file) === 'atlas/src/ids.ts' || place(file).startsWith('atlas/src/nav/')
+const PAGE = ['atlas/src/ids.ts', 'atlas/src/nav/', 'atlas/src/canvas/']
+const onPage = (name: string): boolean => PAGE.some((p) => (p.endsWith('/') ? name.startsWith(p) : name === p))
+const forPage = (file: string): boolean => onPage(place(file))
 
 function allowed(file: string, spec: string): boolean {
   if (spec.startsWith('node:')) return isBuiltin(spec) && !forPage(file)
   if (!spec.startsWith('.')) return false
   const to = place(path.resolve(path.dirname(file), spec))
-  if (forPage(file)) return to === 'atlas/src/ids.ts' || to.startsWith('atlas/src/nav/')
+  if (forPage(file)) return onPage(to)
   return ['atlas/src/', 'conductor/src/', 'records/src/'].some((p) => to.startsWith(p))
 }
 

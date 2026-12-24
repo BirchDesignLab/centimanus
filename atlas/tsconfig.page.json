@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": [] },
-  "include": ["src/ids.ts", "src/nav"]
+  "include": ["src/ids.ts", "src/nav", "src/canvas"]
 }
