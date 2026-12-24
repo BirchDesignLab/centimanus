@@ -60,7 +60,6 @@ The default data folder is `data/` in the main Centimanus checkout. Linked workt
 | Surface | Local evidence | Outside the process |
 | --- | --- | --- |
 | Demo | Recreates `sandbox/demo-data/<port>/` at startup, once it has the port. Sample Room is read-only. | Loopback traffic. No vendor model call. |
-| Talk | Each conversation under `talk/` in the data folder: what you typed, the exact text that was shared (the design as you saw it is in that text), and the answer | Nothing, unless `CENTIMANUS_TALK=codex` and `CENTIMANUS_TALK_LIVE=yes` are both set. Then each message goes to OpenAI through your Codex sign-in, and Codex keeps the thread in its own home. |
 | Inbox | `journal.db` can include prompts, paths, commands, replies and user marks. Old events and sessions are pruned at startup on a 30-day policy. | Browser on `127.0.0.1`. Optional hooks add token-bearing URLs to Claude settings. |
 | Standalone Codex | Selected facts from recent exec and desktop thread rollouts, a thread's messages, questions and answers included. The reader omits reasoning, tool output and account IDs. | Reads local files. Room has a separate account check. |
 | Live Room | `limits.json`, last known windows and active calls | Engine subprocess checks sign-ins and can request live Codex usage. Claude freshness can involve a paid call. |
@@ -68,6 +67,7 @@ The default data folder is `data/` in the main Centimanus checkout. Linked workt
 | Records | `records.db` or `CENTIMANUS_RECORDS`. Versions and retired records persist. | Local SQLite. The inbox's retention policy does not apply. |
 | Conductor | Programs, human decisions and run evidence | `gh` reads pull requests. Status and forecast print information without starting the engine. |
 | Wire | Claims, messages and questions in the records file, and each session's folder and what it says it is doing, in hand files under the data folder. Pairing adds `page-key.json`, the key's hash, and the key itself in the paired browser's storage | Nothing. It opens no network connection. |
+| Talk | Each conversation under `talk/` in the data folder: what you typed, the exact text that was shared (the design as you saw it is in that text), and the answer. The browser keeps each design with your changes to it | Nothing, unless `CENTIMANUS_TALK=codex` and `CENTIMANUS_TALK_LIVE=yes` are both set. Then each message goes to OpenAI through your Codex sign-in, and Codex keeps the thread in its own home. |
 
 Treat the machine and other local processes as part of the trust boundary. Keep the live inbox on loopback. Review recordings and logs before sharing. Ignored files can still contain sensitive material. Never include `data/token` or a full hook URL in a report.
 

@@ -1,0 +1,98 @@
+/* The conversation, on the atlas's tokens. Each rule names .atlas to win over atlas.css and panel.css. */
+
+.atlas .tk { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.atlas .tk-head { display: flex; align-items: center; gap: 12px; padding: 5px 16px 5px clamp(20px, 2vw, 36px); border-bottom: 1px solid var(--hairline) }
+.atlas .tk-who { flex: 1; font: 13px/1.4 var(--sans); color: var(--sub) }
+.atlas .tk-count { font: 12px var(--mono) }
+.atlas .tk-list { margin: 0; padding: 0; list-style: none; flex: none; max-height: 40%; overflow-y: auto; border-bottom: 1px solid var(--hairline); background: var(--plate) }
+.atlas .tk-list li { display: flex; flex-wrap: wrap; align-items: center; padding-right: 16px }
+.atlas .tk-list li + li { border-top: 1px solid var(--hairline) }
+.atlas .tk-list .tk-row { flex: 1; min-width: 0; justify-content: space-between; gap: 16px; padding: 11px 16px 11px clamp(20px, 2vw, 36px); text-align: left; font: 14px/1.4 var(--sans) }
+.atlas .tk-list .at-inline { flex: none; font-size: 13px }
+/* The second press stands apart from the first, so that neither comes under a finger that meant the other. */
+.atlas .tk-remove { flex: 0 0 100%; padding: 2px 0 14px clamp(20px, 2vw, 36px) }
+.atlas .tk-remove p { margin: 0 0 10px; font: 13px/1.45 var(--sans); color: var(--sub) }
+.atlas .tk-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.atlas .tk-list small { flex: none; color: var(--dim); font: 12px var(--mono) }
+
+.atlas .tk .at-scroll { padding-top: 20px }
+.atlas .tk article { cursor: auto; padding: 12px 0 18px }
+.atlas .tk .tk-answer { border-top: 0; border-left: 1px solid var(--land); padding: 0 0 2px 16px; margin-bottom: 24px }
+.atlas .tk article p { margin: 6px 0 8px; font-size: 17px }
+.atlas .tk .tk-answer p { color: var(--sub) }
+.atlas .tk article .at-caption { font-size: 13px; color: var(--dim) }
+.atlas .tk-about { max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.4 var(--sans); color: var(--dim) }
+.atlas .tk-small { font-size: 13px }
+.atlas .tk-shared { margin: 6px 0 0; padding: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); color: var(--sub); background: var(--deep); border: 1px solid var(--rule); border-radius: 4px }
+.atlas .tk-state { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; font: 13px/1.45 var(--sans); color: var(--dim) }
+.atlas .tk-state svg { margin-top: 2px; color: var(--land) }
+.atlas .tk-state.is-trouble svg { color: var(--gold) }
+.atlas .tk-ways { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 12px }
+.atlas .tk-before { margin: 6px 0; font: 13px/1.45 var(--sans); color: var(--dim) }
+.atlas .tk summary { cursor: pointer; color: var(--gold); padding: 4px 0 }
+.atlas .tk-local { margin-bottom: 18px; font: 14px/1.4 var(--sans) }
+.atlas .tk-local article { cursor: grab }
+.atlas .tk-empty { padding: 6px 0 24px }
+.atlas .tk-empty h2 { margin: 0 0 14px }
+
+.atlas .tk .at-compose { position: relative; padding-top: 12px }
+.atlas .tk-below { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); padding: 6px 13px; min-height: 34px; font-size: 13px }
+.atlas .tk-news p { margin-bottom: 10px; font: 14px/1.45 var(--sans); color: var(--fg) }
+.atlas .tk-news .at-inline { padding: 0 }
+.atlas .tk-line { min-height: 20px; font: 13px/1.45 var(--sans); color: var(--dim) }
+/* One line: what it is about gives way, and how much goes along does not. */
+.atlas .tk-line:has(b) { display: flex; white-space: pre }
+.atlas .tk-line b { font-weight: 400; color: var(--sub); overflow: hidden; text-overflow: ellipsis }
+.atlas .tk-line span { flex: none }
+.atlas .tk .at-entry textarea { field-sizing: content; height: auto; min-height: 98px; max-height: 190px }
+.atlas .tk-stop .at-tool { bottom: 52px }
+.atlas .tk-aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+/* What is in sight, in the dock beside the thread. */
+.atlas .tk-side { justify-self: end; display: flex; align-items: center; gap: 12px }
+.atlas .tk-switch button { min-height: 34px; gap: 7px }
+.atlas .tk-new { padding: 1px 5px; border: 1px solid currentColor; border-radius: 3px; font: 10px/1.3 var(--mono); color: var(--gold) }
+
+@media (pointer: coarse) {
+  .atlas .tk-ways .at-action, .atlas .tk-switch button { min-height: 44px }
+}
+/* A tablet held upright has the thread under the canvas, so that the frame is not scrolled sideways. */
+@media (min-width: 761px) and (max-width: 900px) and (min-height: 900px) {
+  .atlas .at-stage.with-talk { grid-template: minmax(0, min(600px, 100% - 360px)) minmax(0, 1fr) / minmax(0, 1fr) }
+  .atlas .with-talk .at-panel { border-left: 0; border-top: 1px solid var(--rule) }
+  .atlas .with-talk .at-panel-head { padding-block: 2px }
+  .atlas .tk-head { padding-block: 0 }
+  .atlas .tk .at-scroll { padding-block: 12px }
+  .atlas .tk .at-compose { padding-block: 8px 12px }
+  .atlas .tk .at-entry { margin-top: 4px }
+  .atlas .tk .at-entry textarea { min-height: 58px; max-height: 120px; padding-right: 108px }
+  .atlas .tk-stop .at-tool { bottom: 8px; right: 56px }
+}
+/* On a phone, and in a window that is low as well as narrow, the conversation has the whole screen. The map or
+   the canvas behind it keeps its size and its place, out of reach. */
+@media (max-width: 760px), (max-height: 540px), (max-width: 900px) and (max-height: 899px) {
+  .atlas .at-stage.with-talk { grid-template: minmax(0, 1fr) / minmax(0, 1fr) }
+  .atlas .with-talk .at-panel { position: absolute; inset: 0; z-index: 4; border: 0 }
+  .atlas .with-talk .at-field { visibility: hidden }
+  .atlas .tk-side { gap: 6px }
+  .atlas .has-switch .at-tools .at-tool span { display: none }
+}
+/* The dock has no room for all of it. A new atlas and an import are under the atlas's name as well. */
+@media (max-width: 490px) {
+  .atlas .has-switch { grid-template-columns: auto 1fr }
+  .atlas .has-switch .at-group:first-child { display: none }
+  .atlas .tk-side { grid-column: -2 / -1 }
+  .atlas .tk-switch button { padding: 6px; gap: 4px; font-size: 12px }
+  /* The word stays for whoever has it read out. */
+  .atlas .tk-new { border: 0; padding: 0; font-size: 0 }
+  .atlas .tk-new::before { content: ''; display: block; width: 6px; height: 6px; border: 1px solid var(--gold); transform: rotate(45deg) }
+}
+@media (max-height: 540px) {
+  .atlas .with-talk .at-panel-head { padding: 0 12px }
+  .atlas .tk-head { padding-block: 0 }
+  .atlas .tk .at-scroll { padding-block: 10px }
+  .atlas .tk .at-compose { padding-top: 6px }
+  .atlas .tk .at-entry { margin-top: 4px }
+  .atlas .tk .at-entry textarea { min-height: 54px; max-height: 90px; padding-right: 104px }
+  .atlas .tk-stop .at-tool { bottom: 8px; right: 54px }
+}

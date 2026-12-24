@@ -1,0 +1,49 @@
+// What is in sight, and so what a key or a button means there. Pure: the page's own rules, where a test can
+// hold them. `Atlas.tsx`, `Thread.tsx` and `useTalk.ts` ask here.
+import { see } from '../../../../atlas/src/canvas/index.ts'
+import type { Now, Session } from './session.ts'
+import { strangers } from './words.ts'
+
+/** `designing`: the design stands in the place of the map. `covered`: the thread has the whole screen. */
+export type Sight = { designing: boolean; covered: boolean }
+/** Whose steps Undo and Redo take. Nobody's, when what they would change is out of sight. */
+export const stepsOf = (s: Sight): 'map' | 'design' | null => (s.covered ? null : s.designing ? 'design' : 'map')
+/** The map has keys of its own, and a letter begins an idea on it. Not while it is out of sight, and not from the thread. */
+export const mapHears = (s: Sight, fromThread: boolean): boolean => !s.covered && !s.designing && !fromThread
+
+/**
+ * What a key does in the line to type in. Enter sends, and does nothing more while it is held down. The rest is
+ * typing, also an Enter that an input method has taken (229, where the browser says so no other way).
+ */
+export const keyIn = (e: { key: string; shiftKey: boolean; repeat: boolean; keyCode: number; nativeEvent: { isComposing: boolean } }): 'sends' | 'nothing' | 'types' =>
+  (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229 ? 'types' : e.repeat ? 'nothing' : 'sends')
+
+/** Whether the thread is a conversation. Where nobody answers, nothing was said and nothing is typed, it is the local one. */
+export const talking = (now: Now): boolean =>
+  !now.who || now.who.ready || now.current !== null || now.heard.turns.length > 0 || now.shut !== null || now.sending !== null || now.draft.trim() !== ''
+
+/** A message is on its way that the design does not know of. Its line takes this away and tells the design at once. */
+export const held = (now: Pick<Now, 'sending'>): boolean => now.sending !== null
+/**
+ * Whether this conversation can have no more answers: it is shut, somebody else answers now, or nobody does. Not while
+ * a lost connection is asked for again, and not while whoever answers is only out of room.
+ */
+export const idle = (now: Pick<Now, 'current' | 'shut' | 'heard' | 'who' | 'link'>): boolean => now.current !== null
+  && (now.shut !== null || !!now.who && (strangers(now.heard.provider, now.who.provider) !== null || now.who.provider === null && now.link === 'none'))
+
+/** The picked piece, when it is there to be seen. One that was removed or put away is nobody's subject. */
+export const pickedIn = ({ design, picked }: Pick<Now, 'design' | 'picked'>): string | null =>
+  (design && picked !== null && see(design).some((p) => p.id === picked) ? picked : null)
+
+/** Whether a list that scrolls is at its end, so that what comes is followed. */
+export const atItsEnd = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }): boolean => el.scrollHeight - el.scrollTop - el.clientHeight < 28
+
+/** One session for each atlas, made once and kept for as long as the page. */
+export function sessions(make: (atlas: string, project: string) => Session): (atlas: string, project: string) => Session {
+  const all = new Map<string, Session>()
+  return (atlas, project) => {
+    const session = all.get(atlas) ?? make(atlas, project)
+    all.set(atlas, session)
+    return session
+  }
+}

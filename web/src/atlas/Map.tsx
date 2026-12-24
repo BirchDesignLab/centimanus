@@ -41,7 +41,7 @@ const nothing: Held[] = []
 // What covers the map, in the map's own pixels.
 function covers(map: HTMLElement): Box[] {
   const at = map.getBoundingClientRect()
-  return [...map.parentElement!.querySelectorAll('.at-review, .at-corner > *, .at-scale, .at-angle, .at-local, .at-warn')]
+  return [...map.parentElement!.querySelectorAll('.at-review, .at-corner > *, .at-scale, .at-angle, .at-local')]
     .filter(el => getComputedStyle(el).visibility !== 'hidden')
     .map(el => el.getBoundingClientRect()).filter(b => b.width > 0)
     .map(b => ({ x: b.x - at.x, y: b.y - at.y, w: b.width, h: b.height }))

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { DragEvent, ReactNode } from 'react'
 import { keyOf, parseKey } from '../../../atlas/src/ids.ts'
 import type { Ref } from '../../../atlas/src/ids.ts'
 import { back, forward, go, here, look, overview, resume } from '../../../atlas/src/nav/index.ts'
@@ -14,8 +14,12 @@ import { arrange, fit, focusOn, frame, glance, upright } from './geometry.ts'
 import { defaultView, MapSurface } from './Map.tsx'
 import type { Tool } from './Map.tsx'
 import { Icon, Seal } from './Icons.tsx'
-import type { IconName } from './Icons.tsx'
+import { ToolButton } from './ToolButton.tsx'
 import { Details } from './Details.tsx'
+import { Canvas } from './canvas/Canvas.tsx'
+import { Thread } from './talk/Thread.tsx'
+import { mapHears } from './talk/sight.ts'
+import { useTalk } from './talk/useTalk.ts'
 import './atlas.css'
 import './panel.css'
 
@@ -31,14 +35,6 @@ function read() {
     if (stored) return { stored, raw, warning: '' }
     return { stored: initial(), warning: 'Saved data could not be read. It will be left untouched.' }
   } catch { return { stored: initial(), warning: 'Storage is unavailable. Edits last for this visit.' } }
-}
-
-function ToolButton({ icon, name, onClick, off = false, active, children }: {
-  icon: IconName; name: string; onClick: () => void; off?: boolean; active?: boolean; children?: ReactNode
-}) {
-  return <button type="button" className="at-tool" title={name} aria-label={name} onClick={onClick} aria-pressed={active} disabled={off}>
-    <Icon name={icon}/>{children}
-  </button>
 }
 
 function Modal({ name, close, children }: { name: string; close: () => void; children: ReactNode }) {
@@ -69,7 +65,7 @@ export function Atlas() {
   const [pop, modal] = useState<Pop | null>(null)
   const [linked, setLinked] = useState<string | null>(null)
   const [selected, select] = useState<string | null>(null)
-  const [thread, discuss] = useState(false)
+  const [asked, discuss] = useState(false)
   const [summary, summarize] = useState(true)
   const [draft, compose] = useState('')
   const [entry, type] = useState<Record<string, string>>({})
@@ -103,7 +99,13 @@ export function Atlas() {
   const subject = note?.id ?? keyOf(focus)
   const title = note?.text.slice(0, 64) ?? (focus.kind === 'project' ? file.name : called(focus))
   const inDetail = focus.kind !== 'project'
-  const open = inDetail || !!note || thread || !!report && summary
+  // The conversation of this atlas, and its design, which stands in the place of the map while it is shown.
+  // The map is not taken from under a hand that is on it, or from the keyboard.
+  const held = useRef(false)
+  const talk = useTalk(file.id, focus.project, asked, () => held.current || !!field.current?.contains(document.activeElement)), designing = talk.showing
+  const thread = asked && !talk.aside
+  // Beside a design only the thread has the panel: what is picked on the map is out of sight with the map.
+  const open = thread || !designing && (inDetail || !!note || !!report && summary)
   // An evidence atlas: the change looked at, its marker on the map, and the place its report was left at.
   const change = changeOf(focus), mark = report && change ? board.notes.find(n => n.ref === keyOf(change)) : undefined
   const left = report ? placeLeft(report) : null, there = !!report && isThere(report, nav)
@@ -134,6 +136,12 @@ export function Atlas() {
     ...c, workspaces: c.workspaces.map(w => w.id === file.id ? { ...w, ...patch } : w),
   }))
 
+  useEffect(() => {
+    const letGo = () => { held.current = false }
+    window.addEventListener('pointerup', letGo, true)
+    window.addEventListener('pointercancel', letGo, true)
+    return () => { window.removeEventListener('pointerup', letGo, true); window.removeEventListener('pointercancel', letGo, true) }
+  }, [])
   useEffect(() => { document.title = file.name + ' · Atlas' }, [file.name])
   useEffect(() => {
     if (boot.warning || collection === boot.stored) return
@@ -167,7 +175,8 @@ export function Atlas() {
   // and the map has it when the panel closes.
   useEffect(() => {
     if (seen.current !== shown && document.activeElement === document.body) {
-      const to = shown ? panel.current : field.current!.querySelector<HTMLElement>('.at-map')
+      const inField = (what: string) => field.current!.querySelector<HTMLElement>(what)
+      const to = shown ? panel.current : inField('.at-map') ?? inField('.cv-piece.is-picked') ?? inField('.cv-sheet')
       to?.focus({ preventScroll: true })
     }
     seen.current = shown
@@ -234,6 +243,17 @@ export function Atlas() {
     setFile({ board: next }); mode('move')
   }
 
+  // Undo goes to what is in sight: the design has steps of its own.
+  function step(past: boolean) {
+    if (talk.steps === 'map') history(past)
+    else if (talk.steps && past) talk.undo()
+    else if (talk.steps) talk.redo()
+  }
+  function turnTo(view: 'map' | 'design') {
+    talk.session.show(view); mode('move')
+    if (talk.covered) discuss(false)
+  }
+
   function switchTo(w: Workspace) {
     offer(null); turn(null); showControl(false); chooseWriter(2)
     store(c => ({ active: w.id, workspaces: c.workspaces.includes(w) ? c.workspaces : [...c.workspaces, w] }))
@@ -267,12 +287,13 @@ export function Atlas() {
     const count = thoughts(m.text).flat().length
     if (!count) return
     const compact = window.matchMedia('(max-width: 760px) and (min-height: 541px)').matches
+    if (designing) talk.session.show('map')
     // On a phone, let the new ideas use the space the thread will give back.
     const space = compact && !note && !inDetail ? field.current!.parentElement : null
     const f = space ? frame(space.clientWidth, space.clientHeight, file.flat) : bounds()
     const positions = arrange(board.notes, sample && !compact, count, current.viewport, f)
     offer(propose(m, positions, id)); mode('move')
-    if (compact) discuss(false)
+    if (compact || talk.covered) discuss(false)
   }
   function finish(accept: boolean) {
     if (accept && preview) { edit(keep(board, preview)); tell('Kept on the map · Undo to restore') }
@@ -344,12 +365,14 @@ export function Atlas() {
     const key = (e: KeyboardEvent) => {
       if (pop || e.isComposing || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
       if (e.key === 'Escape') {
-        if (tool !== 'move') mode('move')
-        else closePanel()
+        if (tool !== 'move' && !designing) mode('move')
+        else if (thread || !designing) closePanel()
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault(); history(!e.shiftKey)
+        e.preventDefault(); step(!e.shiftKey)
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === '?') modal('guide')
+        // The other keys are the map's, and it is not in sight.
+        else if (!mapHears({ designing, covered: talk.covered }, e.target instanceof Element && !!e.target.closest('.tk'))) return
         else if (e.key === '0') reset()
         else if (e.key === '+' || e.key === '-' || e.key === '=') view({ ...looking, zoom: Math.max(.38, Math.min(5, looking.zoom * (e.key === '-' ? .76 : 1.32))) })
         else if (e.key.length === 1 && e.key.trim()) { e.preventDefault(); write(center(), e.key) }
@@ -362,28 +385,47 @@ export function Atlas() {
   const brief = [file.name, note?.text ?? called(focus), note ? '' : keyOf(focus), ...(report && !note ? said(report, focus) : []),
     ...connected.map(i => 'Linked · ' + subjectName(i)),
     ...entries.map(m => m.voice + '\n' + m.text)].filter(Boolean).join('\n\n')
-  const announce = tool === 'link' ? (linked ? 'Choose its other end · repeat a link to remove it' : 'Choose two things to connect')
+  const announce = designing ? '' : tool === 'link' ? (linked ? 'Choose its other end · repeat a link to remove it' : 'Choose two things to connect')
     : tool === 'ink' ? 'Draw on the map · Esc to finish' : ''
   const panels: Record<Pop, string> = { guide: 'Using Atlas', create: 'New atlas', workspaces: 'Your atlases', idea: editing ? 'Edit idea' : 'New idea', brief: 'Project brief', import: 'Bring work in' }
   const modes = (name: Tool, text: string) => <ToolButton key={name} name={text} active={tool === name} onClick={() => mode(tool === name ? 'move' : name)} icon={name}><span>{text}</span></ToolButton>
   const source = board.entries.find(m => m.id === note?.source)
 
-  return <main className={'atlas' + (day ? ' at-day' : '')}>
+  const written = entries.map(m => <article key={m.id} draggable onDragStart={e => {
+    const selection = window.getSelection()?.toString().trim()
+    e.dataTransfer.setData('text/plain', selection && m.text.includes(selection) ? selection : m.text)
+    e.dataTransfer.setData('application/x-atlas', m.id)
+  }}>
+    <div className="at-row"><span className="at-kicker">{m.voice}</span><button className="at-inline" disabled={!!preview} onClick={() => tryOnMap(m)}><Icon name="pin" size={15}/>Try on map</button></div>
+    <p>{m.text}</p>
+  </article>)
+
+  // The map takes a file that is dropped on it. Anywhere else a browser would open it in the place of the page.
+  const refuse = (e: DragEvent) => {
+    if (e.defaultPrevented || !e.dataTransfer.types.includes('Files')) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'none'
+  }
+  return <main className={'atlas' + (day ? ' at-day' : '')} onDragOver={refuse} onDrop={refuse}>
     <header className="at-mast">
       <div className="at-brand"><Seal/>Centimanus</div>
       <button type="button" className="at-name" aria-label="Your atlases" onClick={() => modal('workspaces')}><span>Atlas</span><Icon name="down" size={14}/></button>
       {file.id !== project && <span className="at-current">{file.name}</span>}
       <div className="at-actions">
-        <ToolButton icon="undo" name="Undo" onClick={() => history(true)} off={!undo.length && !moves.past.length}/>
-        <ToolButton icon="redo" name="Redo" onClick={() => history(false)} off={!redo.length && !moves.next.length}/>
+        <ToolButton icon="undo" name="Undo" onClick={() => step(true)} off={!talk.steps || (designing ? !talk.canUndo : !undo.length && !moves.past.length)}/>
+        <ToolButton icon="redo" name="Redo" onClick={() => step(false)} off={!talk.steps || (designing ? !talk.canRedo : !redo.length && !moves.next.length)}/>
         <i/>
         <ToolButton icon={day ? 'moon' : 'sun'} name={day ? 'Night face' : 'Day face'} onClick={() => theme(!day)}/>
         <button className="at-help" aria-label="Help" onClick={() => modal('guide')}>?</button>
         {location.protocol !== 'file:' && <a href="./" className="at-inbox"><Icon name="inbox"/><span>Inbox</span></a>}
       </div>
     </header>
-    <div className={'at-stage' + (open ? ' with-panel' : '')}>
-      <div className="at-field" ref={field}>
+    {/* It stands for as long as it is so, and has room of its own: what it lay over could not be pressed. */}
+    {(warning || talk.now.warning && !(thread && talk.talking)) && <div role="alert" className="at-warn">{warning || talk.now.warning}</div>}
+    <div className={'at-stage' + (open ? ' with-panel' : '') + (thread && talk.talking ? ' with-talk' : '')}>
+      <div className="at-field" ref={field} onPointerDownCapture={() => { held.current = true }}>
+        {designing ? <Canvas key={talk.now.current} design={talk.now.design!} change={talk.session.change} picked={talk.now.picked} pick={talk.session.pick} day={day} held={talk.held} idle={talk.idle}
+          onCancel={(turn, attempt) => void talk.session.stopped(turn, attempt)} onRetry={(turn, attempt) => void talk.session.retried(turn, attempt)}/> : <>
         <MapSurface key={file.id} file={file} day={day} tool={tool} linking={linked} selected={selection}
           reading={reading} inspect={() => zoomTo(result)} showGauge={dated && tool === 'move' && !preview}
           draft={before ? null : preview} reposition={reposition}
@@ -405,7 +447,7 @@ export function Atlas() {
           <button className="at-inline" onClick={() => finish(false)}>Discard</button>
           <button className="at-action at-hot" onClick={() => finish(true)}>Keep</button>
         </div>}
-        {warning && <div role="alert" className="at-warn">{warning}</div>}
+        </>}
         <div className="at-toast" role="status" hidden={!announce && !tip}>{announce || tip}</div>
       </div>
       {open && <aside className="at-panel" aria-label="Inspector">
@@ -415,18 +457,13 @@ export function Atlas() {
           <span>{thread ? 'Thread' : note ? 'Idea' : report && !inDetail ? 'What changed' : called(focus)}</span>
           <ToolButton icon="close" name="Close panel" onClick={closePanel}/>
         </div>
-        {thread ? <>
+        {thread && talk.talking ? <Thread key={file.id} session={talk.session} now={talk.now} subject={subject} label={title} day={when}
+          local={entries.length > 0 && <details className="tk-local"><summary>Written here · {entries.length}</summary>{written}</details>}/> : thread ? <>
           <div className="at-scroll at-thread" ref={threadEnd}>
             <div className="at-kicker">Local thread</div><h2>{title}</h2>
+            {talk.now.who?.why && <p className="at-caption">{talk.now.who.why}</p>}
             <p className="at-caption">Write a thought or paste a reply. Start a line for each idea. Connect them with → or -&gt; between spaces.</p>
-            {entries.map(m => <article key={m.id} draggable onDragStart={e => {
-              const selection = window.getSelection()?.toString().trim()
-              e.dataTransfer.setData('text/plain', selection && m.text.includes(selection) ? selection : m.text)
-              e.dataTransfer.setData('application/x-atlas', m.id)
-            }}>
-              <div className="at-row"><span className="at-kicker">{m.voice}</span><button className="at-inline" disabled={!!preview} onClick={() => tryOnMap(m)}><Icon name="pin" size={15}/>Try on map</button></div>
-              <p>{m.text}</p>
-            </article>)}
+            {written}
           </div>
           <div className="at-compose">
             <div className="at-row">
@@ -454,19 +491,26 @@ export function Atlas() {
         </div>}
       </aside>}
     </div>
-    <footer className="at-dock">
+    <footer className={'at-dock' + (talk.has ? ' has-switch' : '')}>
       <div className="at-group">
         <ToolButton icon="add" name="New atlas" onClick={() => { compose(''); modal('create') }}><span>New atlas</span></ToolButton>
         <ToolButton icon="file" name="Import" onClick={() => modal('import')}/>
       </div>
-      <div className="at-group at-tools">
+      <div className="at-group at-tools">{!designing && !talk.covered && <>
         {modes('move','Move')}
         <ToolButton name="Idea" icon="note" onClick={() => write(center())}><span>Idea</span></ToolButton>
         {modes('ink','Draw')}{modes('link','Link')}
+      </>}</div>
+      <div className="tk-side">
+        {talk.has && <div className="at-segment tk-switch" role="group" aria-label="What is in sight">
+          <button type="button" aria-pressed={!designing && !talk.covered} onClick={() => turnTo('map')}>Map</button>
+          <button type="button" aria-pressed={designing && !talk.covered} onClick={() => turnTo('design')}>Design{talk.now.unseen && <span className="tk-new">new</span>}</button>
+        </div>}
+        <button type="button" aria-pressed={thread} className="at-talk" aria-label={talk.arriving ? 'Thread, an answer is arriving' : 'Thread'} onClick={() => { if (talk.aside) talk.bring(); else discuss(!thread); mode('move') }}>
+          <Icon name="chat"/><span>Thread</span>{talk.arriving ? <small><Icon name="more" size={16}/></small> : !talk.now.heard.turns.length && entries.length > 0 && <small>{entries.length}</small>}
+        </button>
       </div>
-      <button type="button" aria-pressed={thread} className="at-talk" aria-label="Thread" onClick={() => { discuss(!thread); mode('move') }}>
-        <Icon name="chat"/><span>Thread</span>{entries.length > 0 && <small>{entries.length}</small>}
-      </button>
+      <div className="tk-aloud" role="status">{talk.now.spoken && <span key={talk.now.spoken.line}>{talk.now.spoken.text}</span>}</div>
     </footer>
     {pop && <Modal key={pop} name={panels[pop]} close={dismiss}>
       {pop === 'workspaces' && <>
@@ -474,6 +518,7 @@ export function Atlas() {
           <span><small>{w.report ? 'Evidence · ' + when(w.report.from) + ' to ' + when(w.report.to) : isExample(w) ? 'Example project' : 'Local project'}</small>{w.name}</span>{file.id === w.id && <Icon name="check"/>}
         </button>)}
         <div className="at-row at-related"><button className="at-action" onClick={exportFile}>Export current</button>
+          <button className="at-action" onClick={() => modal('import')}>Import</button>
           <button className="at-action at-hot" onClick={() => { compose(''); modal('create') }}>New atlas</button></div>
       </>}
       {(pop === 'idea' || pop === 'create') && <form onSubmit={e => {

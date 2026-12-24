@@ -1,0 +1,176 @@
+// The conversation beside the design. It draws what the session knows and keeps nothing but what is unfolded.
+// Everything that was said is text and is shown as text.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { see } from '../../../../atlas/src/canvas/index.ts'
+import { Icon } from '../Icons.tsx'
+import type { IconName } from '../Icons.tsx'
+import { ToolButton } from '../ToolButton.tsx'
+import { next, running, took } from './lines.ts'
+import type { Answer, AnswerState, Said } from './lines.ts'
+import type { Now, Session } from './session.ts'
+import { atItsEnd, idle, keyIn, pickedIn } from './sight.ts'
+import { goesAlong, LONGEST, nameOf, needsThread, stateWords, strangers, whoIs } from './words.ts'
+import type { Notice } from './words.ts'
+import './talk.css'
+
+const signs: Record<AnswerState, IconName> = { arriving: 'more', stopping: 'more', done: 'check', failed: 'close', cancelled: 'close', 'broken off': 'link' }
+const State = ({ icon, kind = '', children }: { icon: IconName; kind?: string; children: ReactNode }) =>
+  <div className={'tk-state' + (kind && ' is-' + kind)}><Icon name={icon} size={15}/><span>{children}</span></div>
+const troubled = (a: Answer) => (['failed', 'cancelled', 'broken off'].includes(a.state) ? 'trouble' : '')
+
+function One({ said, now, gone, children }: { said: Said; now: Now; gone: boolean; children?: ReactNode }) {
+  const [open, unfold] = useState(false), last = said.answers.at(-1)!, before = said.answers.slice(0, -1)
+  return <>
+    <article className="tk-said">
+      <div className="at-row"><span className="at-kicker">You</span><span className="tk-about">{said.label}</span></div>
+      <p>{said.text}</p>
+      <button type="button" className="at-inline tk-small" aria-expanded={open} onClick={() => unfold(!open)}>{open ? 'Hide what was shared' : 'What was shared'}</button>
+      {open && <pre className="tk-shared" tabIndex={0}>{said.shared}</pre>}
+    </article>
+    <article className="tk-answer" aria-busy={last.state === 'arriving' && !gone}>
+      <div className="at-kicker">{now.heard.provider && nameOf(now.heard.provider)}</div>
+      {before.length > 0 && <details className="tk-before"><summary>{before.length === 1 ? 'An earlier try' : `${before.length} earlier tries`}</summary>
+        {before.map((a) => <div key={a.attempt}>{a.text && <p>{a.text}</p>}<State icon={signs[a.state]} kind="trouble">{a.why}</State></div>)}
+      </details>}
+      {last.text && <p>{last.text}</p>}
+      <State icon={signs[last.state]} kind={troubled(last)}>{stateWords(last, took(now.design, said.turn, last), gone)}</State>
+      {last.notes.map((n, i) => <State key={i} icon="note">{n}</State>)}
+      {children}
+    </article>
+  </>
+}
+
+export function Thread({ session, now, subject, label, local, day }: {
+  session: Session; now: Now; subject: string; label: string
+  /** What was written here about the subject without anybody to answer, or nothing. */
+  local: ReactNode; day: (at: number) => string
+}) {
+  const root = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null)
+  const [listed, list] = useState(false), [removing, askAbout] = useState<string | null>(null), [below, setBelow] = useState(false)
+  const { who, heard, design, sending, post, draft } = now, turns = heard.turns, last = turns.at(-1)?.answers.at(-1)
+  const over = idle(now), going = over ? null : running(heard), stopping = last?.state === 'stopping' || now.asking === 'stop'
+  const others = now.talks.filter((t) => t.conversation !== now.current)
+  const shut = now.shut ?? strangers(heard.provider, who?.provider ?? null)
+  const blocked = !who?.ready || !!shut || !!going || !!sending, again = !blocked && !now.asking && next(heard)
+
+  // What comes is followed only while the thread is at its end. It is the reader's to go back there.
+  const atEnd = useRef(true), width = useRef(0)
+  function toEnd() {
+    width.current = scroll.current!.clientWidth
+    scroll.current!.scrollTop = scroll.current!.scrollHeight
+    atEnd.current = true
+    setBelow(false)
+  }
+  useLayoutEffect(() => { if (atEnd.current) toEnd(); else setBelow(true) }, [heard, sending])
+  useLayoutEffect(toEnd, [now.current])
+  // Words under it, or a taller line to type in, take room from the thread. Its end is still its end.
+  useEffect(() => {
+    const observer = new ResizeObserver(() => { if (atEnd.current) toEnd() })
+    observer.observe(scroll.current!)
+    return () => observer.disconnect()
+  }, [])
+
+  // A button that did its work is gone with it, or off. The keyboard's place is then the thread itself, and not
+  // the line to type in: a key pressed twice would send what stands there.
+  const inside = useRef(false)
+  useLayoutEffect(() => { if (inside.current && document.activeElement === document.body) scroll.current!.focus({ preventScroll: true }) })
+  useEffect(() => { inside.current = root.current!.contains(document.activeElement) })
+
+  // Try again comes a moment after the last line, and is in sight whole.
+  useLayoutEffect(() => { if (atEnd.current) toEnd() }, [!!again])
+  // What is unfolded at the end leaves the reader above it, though nothing was scrolled.
+  const measure = () => { atEnd.current = atItsEnd(scroll.current!) }
+  function stop() {
+    void session.stop()
+    // Where the hands are for what comes next. On a phone that would bring up its keyboard, and nobody asked for it.
+    ;(window.matchMedia('(pointer: coarse)').matches ? scroll : field).current?.focus({ preventScroll: true })
+  }
+  // The rows below a removed one move up, under a second press that was not meant for them.
+  const removedAt = useRef(-Infinity)
+  function remove(conversation: string) {
+    removedAt.current = performance.now()
+    askAbout(null)
+    session.forget(conversation)
+  }
+  function send() {
+    if (blocked || !draft.trim()) return
+    atEnd.current = true
+    void session.send(subject, label)
+  }
+  function another() {
+    list(false)
+    session.fresh()
+    // Not where Enter sends, while there is something to send.
+    ;(draft.trim() || sending ? scroll : field).current?.focus({ preventScroll: true })
+  }
+  const sentence = (n: Notice) => <p>{n.says} {n.way === 'another' && <button type="button" className="at-inline" onClick={another}>Start another conversation</button>}</p>
+  const name = heard.provider ? whoIs(heard.provider, heard.thread) : who?.provider ? whoIs(who.provider, null) : who ? 'Nobody answers' : 'Asking who answers'
+
+  return <div className="tk" ref={root}>
+    <div className="tk-head">
+      <span className="tk-who">{name}</span>
+      {others.length > 0 && <button type="button" className="at-inline" aria-expanded={listed} onClick={() => list(!listed)}>Earlier <span className="tk-count">{others.length}</span></button>}
+      <ToolButton icon="add" name="New conversation" off={now.current === null || post?.state === 'posting'} onClick={another}/>
+    </div>
+    {listed && others.length > 0 && <ul className="tk-list" aria-label="Earlier conversations" onClickCapture={(e) => { if (performance.now() - removedAt.current < 600) e.stopPropagation() }}>
+      {others.map((t) => <li key={t.conversation}>
+        <button type="button" className="tk-row" disabled={post?.state === 'posting'} onClick={() => { list(false); session.resume(t.conversation) }}><span>{t.about}</span><small>{day(t.at)}</small></button>
+        <button type="button" className="at-inline" aria-label={`Remove: ${t.about}`} aria-expanded={removing === t.conversation} onClick={() => askAbout(removing === t.conversation ? null : t.conversation)}>Remove</button>
+        {removing === t.conversation && <div className="tk-remove">
+          <p>Its design goes from this browser, with what you did to it by hand. The inbox still has what was said.</p>
+          <button type="button" className="at-action" onClick={() => remove(t.conversation)}>Remove from this browser</button>
+        </div>}
+      </li>)}</ul>}
+    <div className="at-scroll at-thread" ref={scroll} tabIndex={-1} onClick={() => requestAnimationFrame(measure)} onScroll={() => {
+      // At another width the words break anew, and the browser scrolls by itself. That is not the reader leaving the end.
+      if (atEnd.current && scroll.current!.clientWidth !== width.current) toEnd()
+      else measure()
+      if (atEnd.current) setBelow(false)
+    }}>
+      {local}
+      {!turns.length && !sending && !shut && <div className="tk-empty"><h2>What do you need to see?</h2>
+        <p className="at-caption">Say it in your own words. The answer comes here as text, and as a design that takes shape beside it. Nothing of it is kept until you keep it.</p></div>}
+      {turns.map((t, i) => <One key={t.turn} said={t} now={now} gone={over}>
+        {again && i === turns.length - 1 && <div className="tk-ways">
+          <button type="button" className="at-action" onClick={() => void session.retry()}><Icon name="redo" size={15}/>Try again</button>
+          {needsThread(last?.problem ?? null) && <button type="button" className="at-inline" onClick={() => void session.rethread()}>Begin a new thread of Codex</button>}
+        </div>}
+      </One>)}
+      {sending && <article className="tk-said">
+        <div className="at-row"><span className="at-kicker">You</span><span className="tk-about">{sending.label}</span></div>
+        <p>{sending.text}</p>
+        {post?.state === 'unknown' ? <>
+          <State icon="link" kind="trouble">{post.why}</State>
+          <div className="tk-ways"><button type="button" className="at-action" disabled={!who?.ready} onClick={() => void session.resend()}>Send again</button>
+            <button type="button" className="at-inline" onClick={session.withdraw}>Take it back to edit</button></div>
+          <p className="at-caption">Sent again it is the same message, and counts once.</p>
+        </> : <State icon="more">{post?.state === 'sent' ? 'Sent' : 'Sending'}</State>}
+      </article>}
+    </div>
+    <div className="at-compose">
+      {below && <button type="button" className="at-action tk-below" onClick={toEnd}><Icon name="down" size={14}/>Newest</button>}
+      <div className="tk-news" role="status">
+        {shut ? sentence(shut) : now.notice && sentence(now.notice)}
+        {post?.state === 'unknown' && <p>A message may not have arrived. It stands above, to be sent again or taken back.</p>}
+        {now.warning && <p>{now.warning}</p>}
+      </div>
+      {now.link === 'lost' && <p className="tk-line">The connection was lost. The page asks for it again by itself.</p>}
+      <p className="tk-line">{going ? stopping ? 'The answer is being stopped.' : 'The answer is being written.' : who && !who.ready ? <>{who.why} <button type="button" className="at-inline tk-small" onClick={() => void session.ask()}>Ask again</button></>
+        : <><span>Shares: </span><b>{label}</b><span> · {goesAlong(design && see(design).length, pickedIn(now) !== null)}</span></>}</p>
+      <div className="at-entry">
+        <textarea ref={field} rows={3} maxLength={LONGEST} value={draft} aria-label="What you need" placeholder={turns.length ? 'Go on…' : 'Say what you need…'}
+          onChange={(e) => session.type(e.target.value)}
+          onKeyDown={(e) => {
+            const does = keyIn(e)
+            if (does === 'types') return
+            e.preventDefault()
+            if (does === 'sends') send()
+          }}/>
+        {/* Both are always there, each in its place, so that neither can come under a finger that meant the other. */}
+        <span className="tk-stop"><ToolButton icon="stop" name="Stop" off={!going || stopping} onClick={stop}/></span>
+        <ToolButton icon="next" name="Send" off={blocked || !draft.trim()} onClick={send}/>
+      </div>
+    </div>
+  </div>
+}

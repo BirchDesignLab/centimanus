@@ -14,10 +14,26 @@ Open **Atlas** in the inbox or visit `/?atlas` in the web app. The page works wi
 
 - **Explore** through Records, change #147, the six writers and the saved result for w2. Each dial track shows one writer's longest write. **Whole system** remembers the original result, revision and viewport while you look elsewhere. Use **Return** to go back.
 - **New atlas** opens a personal map. Type, double-click, draw or drop a text file. Drag notes or use the arrow keys on a focused note. The contours follow your arrangement. Use **Link** and choose two items to connect them. Repeat to unlink. Press `0` to fit your work.
-- **Thread** stores text about the current subject. Paste a reply or write a thought. Try `Sketch → Rehearse → Decide` and choose **Try on map**. Move the drafts and compare with **Before**. **Undo** takes back a draft's moves first. Opening the thread or a panel turns the map to keep the draft in sight, and closing it brings your own view back. **Keep** adds the group as one undoable edit. **Discard** leaves existing work alone. Up to twelve pieces can be previewed at once. Longer lists stay together. A brief is for copying into another session. This page makes no model calls and starts no work.
+- **Thread**, where nobody answers, stores text about the current subject. Paste a reply or write a thought. Try `Sketch → Rehearse → Decide` and choose **Try on map**. Move the drafts and compare with **Before**. **Undo** takes back a draft's moves first. Opening the thread or a panel turns the map to keep the draft in sight, and closing it brings your own view back. **Keep** adds the group as one undoable edit. **Discard** leaves existing work alone. Up to twelve pieces can be previewed at once. Longer lists stay together. A brief is for copying into another session. The page starts nothing by itself.
+- **Thread**, where [somebody answers](../talk/README.md), is a conversation. See [below](#a-conversation-and-its-design).
 - **Import** accepts text, Markdown, a saved atlas or a report from [`atlas since --json`](../atlas/README.md). A report opens as an evidence atlas of its own.
 
 An **evidence atlas** has a marker for each change and a panel for what the report says of the thing in front. Five things stay apart, each by a word and a mark as well as a color: the result you saved, anything newer beside it (of the same commit or of another, and whether it ran again), what is not known, what waits on a person, and what was only read. **Return** opens the exact place you left, with its view and time, wherever you have been since. **What changed** has every entry of the report. A report whose newer results, heads or place left do not agree with the refs they name is refused with the reason, and so is one with more than 2,000 entries, 500 changes or 10,000 refs. Only `https` addresses become links, and each says the site it goes to. An outcome in words that are not GitHub's own is shown as a quotation. It is a snapshot: it asks no source, it can be stale, and nothing in it is a permission. Verify against the original source before acting.
+
+### A conversation and its design
+
+`npm run demo`, open Atlas, open **Thread** and say what you need. In the demo a script answers and no model is called. The head of the thread always says who it is.
+
+- The answer comes as text, and as a **design** that takes shape where the map is. The page turns to the design once, for the first piece, and not while you have a hand on the map. After that **Map** and **Design** say what is in sight, and only you change it. Something that arrives while you look elsewhere is marked on **Design**.
+- Take hold of any piece while the answer is still coming. What you moved or wrote stays, and where the answer wants something else you are asked. **Undo** in the head goes to what is in sight.
+- **Enter** sends, **Shift+Enter** is a new line. The line above says what goes along: what the message is about, and how much of the design. **What was shared** shows the exact text afterward.
+- **Keep** waits while a message is on its way, since its answer is written for the revision that is kept now. When nobody can answer a conversation any more, what had arrived can still be kept. When the design took less than the whole answer, the thread says why.
+- **Stop** ends an answer and **Try again** asks once more. A second press of a double one asks for nothing. Nothing is sent or asked again without your click. If it is not known whether a message arrived, the thread says so, and sent again it counts once.
+- **New conversation** starts over. The former ones stay under **Earlier**, each with its design. **Remove** takes one out of this browser. The inbox still has what was said in it.
+- A message goes to who the head of the thread names as you press. If somebody else answers by then, nothing is sent and the page says who it is now.
+- On a phone, and in a small window, the thread has the whole screen, and one touch on **Design** goes there. When a window gets that small while you are at work in the design or on the map, the thread steps aside, and **Thread** brings it back. On a tablet held upright it is under the design.
+
+The server keeps what was said. The browser keeps the design, with what you did to it by hand, in a record of its own for each conversation (`centimanus.atlas.talk.v2.talk.<atlas>.<conversation>`), and beside it the list and what you typed and did not send. Two tabs on one conversation do not write over what you did in the other: the page says so instead. When the browser has no room left the page says so and works on, and the map's own record always has room kept for it. A record that cannot be read is put aside under a name that the page tells you, and the design is made again from the conversation. An exported atlas has no conversations in it.
 
 The dial in the Centimanus example is marked **Historical example** wherever it shows. A report never gets one.
 
@@ -223,7 +239,11 @@ Design conventions follow [the stylesheet](src/styles.css).
 | File | What it is |
 | --- | --- |
 | `Atlas.tsx` | The page: the masthead, the panel, the thread, the dialogs, undo, import, export and what is kept in the browser. |
-| `canvas/` | The design: its pieces, by hand and as they arrive, and an offline example of two answers. No page shows it yet. |
+| `talk/session.ts` | The conversations of one atlas: what is asked, what comes back, what is kept. No React and no browser in it. |
+| `talk/lines.ts`, `talk/words.ts`, `talk/sight.ts`, `talk/kept.ts` | What the journal's lines come to for the thread and the design, the words for it, what a key or a button means by what is in sight, and the browser's records as text. Pure. |
+| `talk/keeper.ts` | When a record is written, what another tab may have written meanwhile, and room for the map. |
+| `talk/client.ts`, `talk/useTalk.ts`, `talk/Thread.tsx` | The server's addresses, the session for React, and the thread itself. |
+| `canvas/` | The design: its pieces, by hand and as they arrive, and an offline example of two answers for the tests. |
 | `Map.tsx` | The map and what is on it: pan, zoom, drag, draw and the arrow keys, by mouse, touch and keyboard. |
 | `Details.tsx`, `Gauge.tsx` | The historical example in words, and its dial. |
 | `Evidence.tsx` | What an imported report says of the thing in front. |
