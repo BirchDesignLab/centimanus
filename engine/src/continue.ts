@@ -138,7 +138,8 @@ const named = (args: unknown, sha: unknown): boolean => {
 export function branchMoved(p: Pick<Prior, 'args' | 'outcome' | 'result'>): { to: string | null; fixed: boolean } | null {
   const commits = obj(p.result)?.fixCommits
   const of = p.outcome?.head
-  const past = typeof of === 'string' && !named(p.args, of)
+  // Only a whole sha names a commit.
+  const past = typeof of === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(of) && !named(p.args, of)
   const fixed = past || (Array.isArray(commits) && commits.length > 0)
   const out = p.outcome?.checkedOut
   if (typeof out === 'string') return { to: out, fixed }
@@ -215,7 +216,7 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
   if (!o.answers.length) {
     // Every call would be answered from the run before, and the script would stop where it did.
     // Not so when a call failed there: that one is made again, and the script may get past it.
-    if (p.how === 'returned' && p.next === 'answer' && p.failed === 0) return { refused: `run ${p.runId} stopped${at ? ` at ${at}` : ''} and waits for an answer: with the same args it would stop there again. Pass --answer "<text>", or the args with the answer in them as --args` }
+    if (p.how === 'returned' && p.next === 'answer' && p.failed === 0) return { refused: `run ${p.runId} stopped${at ? ` at ${at}` : ''} and waits for an answer: with the same args it would stop there again. Pass ${p.root === REVIEW ? '' : '--answer "<text>", or '}the args with the answer in them as --args` }
     return { args: p.args, replay: true, says: ['the same args as the run before'] }
   }
   if (!a || !at) return { refused: `run ${p.runId} did not stop at a point an answer goes to` }

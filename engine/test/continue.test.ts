@@ -206,6 +206,10 @@ test('an answer is refused where the kit would not take it: a fixer round, no st
   assert.match(refusal(planOf('sdd-wave', { ...base, next: 'nothing', args: {} }, { answers: [], head: null })), /is complete/)
   // A stop with no answer given: the same args would only stop there again, for nothing.
   assert.match(refusal(planOf('sdd-wave', { ...base, outcome: stop, args: {} }, { answers: [], head: null })), /stopped at implementer and waits for an answer/)
+  // A review takes its answer in the args only, so --answer is not what it is told to pass.
+  const review = refusal(planOf('branch-review', { ...approved, next: 'answer', outcome: { what: 'stopped', stopPoint: 'reviewer' } }, { answers: [], head: null }))
+  assert.match(review, /stopped at reviewer and waits for an answer/)
+  assert.doesNotMatch(review, /--answer/)
   // Unless a call failed in it: that call is made again, so the same args may get past the stop.
   assert.deepEqual(planned(planOf('sdd-wave', { ...base, outcome: stop, args: { wave: 'w' }, failed: 1 }, { answers: [], head: null })), { args: { wave: 'w' }, replay: true, says: ['the same args as the run before'] })
 })
