@@ -4,6 +4,7 @@
 //   in    { "id": 1, "do": "send", ... }             something to do, or to answer
 //         { "id": 2, "do": "follow", ... }           every line of a conversation, and those to come
 //         { "id": 3, "do": "unfollow", "of": 2 }
+//         { "id": 4, "do": "look" }                  what a first message needs; its answer takes a while
 //   out   { "id": 1, "ok": true, ... } or { "id": 1, "ok": false, "code", "error" }
 //         { "of": 2, "line": "<a kept line, as it is>" }
 //         { "of": 2, "gone": "<why there is no more>" }
@@ -16,17 +17,19 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ARGS } from './codex.ts'
+import type { Looker } from './look.ts'
 import { splitter } from './rows.ts'
-import { providerOf } from './settings.ts'
+import { lookOf, providerOf } from './settings.ts'
 import { createTalk, Refusal } from './talk.ts'
 import type { Talk } from './talk.ts'
 
 const LONGEST_REQUEST = 1024 * 1024
+const HELD = 'serve.hold'
 
 /** The one hold on a folder of conversations, or null when another process has it. */
 export function hold(dir: string): DatabaseSync | null {
   fs.mkdirSync(dir, { recursive: true })
-  const db = new DatabaseSync(path.join(dir, 'serve.hold'), { timeout: 2_000 })
+  const db = new DatabaseSync(path.join(dir, HELD), { timeout: 2_000 })
   try {
     db.exec('begin immediate')
     return db
@@ -42,6 +45,7 @@ export function serve(data: string, env: Record<string, string | undefined>): vo
   const follows = new Map<unknown, () => void>()
   let held: DatabaseSync | null = null
   let made: Talk | null = null
+  let looker: Looker | null = null
 
   const talk = (): Talk => {
     if (made) return made
@@ -79,6 +83,13 @@ export function serve(data: string, env: Record<string, string | undefined>): vo
         first = null
         return
       }
+      if (asked.do === 'look') {
+        // Where another process has the conversations nobody answers here, whatever a look would say. A folder that
+        // nobody has had yet has no such file, and a look makes none.
+        if (fs.existsSync(path.join(dir, HELD))) talk()
+        void (looker ??= lookOf(env, data)).look().then((l) => say({ id, ok: true, ...l }))
+        return
+      }
       say({ id, ok: true, ...talk().ask(asked) })
     } catch (e) {
       const known = e instanceof Refusal
@@ -90,7 +101,7 @@ export function serve(data: string, env: Record<string, string | undefined>): vo
   const end = (): void => {
     if (ending) return
     ending = true
-    void (made?.close() ?? Promise.resolve()).finally(() => {
+    void Promise.all([made?.close(), looker?.close()]).finally(() => {
       held?.close()
       process.exit(0)
     })

@@ -7,6 +7,7 @@ import { isBuiltin } from 'node:module'
 import path from 'node:path'
 import { test } from 'node:test'
 import { HOLD } from '../src/hold.ts'
+import { ROOM, VERSION_ARGS } from '../src/look.ts'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 const SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"`])([^'"`\n]+)\1/g
@@ -45,20 +46,27 @@ test('no part behind the page imports the conversations, and they open no connec
   for (const file of sources('talk/src')) assert.doesNotMatch(code(fs.readFileSync(file, 'utf8')), /node:(?:https?|http2|net|tls|dgram|dns)\b|\bfetch\s*\(|\bWebSocket\b/, file)
 })
 
-test('two files start programs, each its own, and one names the real Codex and asks for the second yes', () => {
+test('three files start programs, each its own, and one names the real Codex and asks for the second yes', () => {
   const holding = (what: RegExp): string[] => sources('talk/src').filter((f) => what.test(code(fs.readFileSync(f, 'utf8')))).map((f) => path.basename(f))
-  assert.deepEqual(holding(/node:child_process/), ['hold.ts', 'rpc.ts'])
+  assert.deepEqual(holding(/node:child_process/), ['hold.ts', 'look.ts', 'rpc.ts'])
   // `rpc.ts` starts what the adapter hands it, which is what `settings.ts` found, and nothing else hands it one.
   assert.deepEqual(holding(/\bconnect\(/), ['codex.ts', 'rpc.ts'])
   assert.deepEqual(holding(/\baskHold\(/), ['codex.ts', 'hold.ts'])
   // `hold.ts` has one fixed command: Node, with the engine's entry, and nothing a page or a provider said.
-  assert.deepEqual(holding(/'engine'/), ['hold.ts'])
-  assert.deepEqual(HOLD, { file: process.execPath, args: ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'engine', 'src', 'main.ts'), 'room', '--hold', 'codex'] })
-  for (const file of ['hold.ts', 'rpc.ts']) {
+  assert.deepEqual(holding(/'engine'/), ['hold.ts', 'look.ts'])
+  const engine = ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'engine', 'src', 'main.ts')]
+  assert.deepEqual(HOLD, { file: process.execPath, args: [...engine, 'room', '--hold', 'codex'] })
+  // `look.ts` has two: the engine's free look at the room, and the program that `settings.ts` found, for its version.
+  assert.deepEqual(holding(/\bcreateLook\(/), ['look.ts', 'settings.ts'])
+  assert.deepEqual(ROOM, { file: process.execPath, args: [...engine, 'room', '--json'] })
+  assert.deepEqual(VERSION_ARGS, ['--version'])
+  for (const file of ['hold.ts', 'look.ts', 'rpc.ts']) {
     const text = code(fs.readFileSync(path.join(ROOT, 'talk', 'src', file), 'utf8'))
     assert.equal(text.match(/\bspawn\(program\.file, program\.args, \{[^}]*shell: false \}\)/g)?.length, 1, file)
     assert.deepEqual([...text.matchAll(/\bspawn\((?!program\.file)([^,]*)/g)].map((m) => m[1]), file === 'rpc.ts' ? ["'taskkill'"] : [], file)
   }
-  assert.deepEqual(holding(/CENTIMANUS_TALK_LIVE/), ['settings.ts'])
+  // `look.ts` names it for a person to read, and never reads it.
+  assert.deepEqual(holding(/CENTIMANUS_TALK_LIVE/), ['look.ts', 'settings.ts'])
+  assert.deepEqual(holding(/\.CENTIMANUS_TALK_LIVE/), ['settings.ts'])
   assert.deepEqual(holding(/\bwhich\(/), ['settings.ts'])
 })
