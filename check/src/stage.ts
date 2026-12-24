@@ -67,10 +67,20 @@ export function sweep(at: Place, places: Places, j: Journal): void {
 const MOVE_MS = 5000
 
 /**
+ * What a cell waits before it is asked to move. On Windows a process has its folder only a moment after
+ * its start, and until then the folder can be moved from under it. Measured with 45 busy processes: once
+ * in 12 it still could be 40 ms after the start, and never at 80 ms. What a check started was started
+ * before the check ended, so every try to move comes at least this long after it, the later ones too.
+ */
+export const SETTLE_MS = process.platform === 'win32' ? 250 : 0
+
+/**
  * Moves a cell to a free name beside it and gives that, or null: it cannot be moved. On Windows a process
  * that has it, or a folder or an open file in it, keeps it where it is. No other system says so.
+ * `settle`: the wait before the first try. A test gives its own.
  */
-export async function moved(cell: string, key: string): Promise<string | null> {
+export async function moved(cell: string, key: string, settle: () => Promise<unknown> = () => sleep(SETTLE_MS)): Promise<string | null> {
+  await settle()
   const to = newCell(path.dirname(cell), key)
   for (const until = Date.now() + MOVE_MS; ; await sleep(50)) {
     try {

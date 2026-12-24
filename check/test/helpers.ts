@@ -50,8 +50,11 @@ if (what === 'holds' || what === 'sits') {
   // One whose parent is gone: no end of the judge's tree finds it. It has what the judge prints to, or the
   // cell as its folder, and not the other.
   const how = what === 'holds' ? { stdio: ['ignore', 'ignore', 'inherit'], cwd: gate } : { stdio: 'ignore' }
-  const born = "console.log(require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 100000)'], { ..." + JSON.stringify(how) + ", windowsHide: true, detached: true }).pid); process.exit()"
+  // It says itself that it runs: from then on it has its folder. The judge does not end before that.
+  const runs = "require('node:fs').writeFileSync(require('node:path').join(process.env.CHECK_GATE, 'runs'), ''); setTimeout(() => {}, 100000)"
+  const born = "console.log(require('node:child_process').spawn(process.execPath, ['-e', " + JSON.stringify(runs) + "], { ..." + JSON.stringify(how) + ", windowsHide: true, detached: true }).pid); process.exit()"
   there('grandchild', String(spawnSync(process.execPath, ['-e', born], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout))
+  for (const until = Date.now() + 50000; !fs.existsSync(path.join(gate, 'runs')) && Date.now() < until;) pause(10)
   if (end === 'hangs') pause(100000)
 } else if (gate) {
   // Not in the cell: there Windows would keep the cell whole, whatever this code does.
