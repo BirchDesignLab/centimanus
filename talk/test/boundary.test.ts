@@ -32,7 +32,7 @@ test('talk/src imports only node, itself and the contract', () => {
       assert.ok(allowed(file, spec), `${path.relative(ROOT, file)} imports ${spec}`)
     }
   }
-  assert.ok(seen >= 20, 'the imports were found')
+  assert.ok(seen >= 25, 'the imports were found')
   const file = path.join(ROOT, 'talk', 'src', 'x.ts')
   for (const spec of ['../../engine/src/seats/proc.ts', '../../server/src/http.ts', '../../atlas/src/ids.ts', '../../atlas/src/canvas/other.ts', '../../records/src/db.ts', 'left-pad']) assert.ok(!allowed(file, spec), spec)
 })
@@ -44,6 +44,9 @@ test('no part behind the page imports the conversations, and they open no connec
   for (const file of sources('talk/src')) assert.doesNotMatch(code(fs.readFileSync(file, 'utf8')), /node:(?:https?|http2|net|tls|dgram|dns)\b|\bfetch\s*\(|\bWebSocket\b/, file)
 })
 
-test('nothing here starts a program', () => {
-  for (const file of sources('talk/src')) assert.doesNotMatch(code(fs.readFileSync(file, 'utf8')), /node:(?:child_process|cluster|worker_threads)\b/, file)
+test('one file starts programs, and one names the real one and asks for the second yes', () => {
+  const holding = (what: RegExp): string[] => sources('talk/src').filter((f) => what.test(code(fs.readFileSync(f, 'utf8')))).map((f) => path.basename(f))
+  assert.deepEqual(holding(/node:child_process/), ['rpc.ts'])
+  assert.deepEqual(holding(/CENTIMANUS_TALK_LIVE/), ['settings.ts'])
+  assert.deepEqual(holding(/\bwhich\(/), ['settings.ts'])
 })

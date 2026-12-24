@@ -15,6 +15,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { ARGS } from './codex.ts'
 import { splitter } from './rows.ts'
 import { providerOf } from './settings.ts'
 import { createTalk, Refusal } from './talk.ts'
@@ -46,7 +47,7 @@ export function serve(data: string, env: Record<string, string | undefined>): vo
     if (made) return made
     held = hold(dir)
     if (!held) throw new Refusal('nobody', 'Another inbox on this machine has the conversations of this data folder.')
-    const { provider, why } = providerOf(env)
+    const { provider, why } = providerOf(env, dir, ARGS)
     return made = createTalk({ dir, provider, ...(why ? { why } : {}) })
   }
 
