@@ -9,15 +9,21 @@
 // an empty one. What it can do is call one tool of ours, `design.propose`. Anything else it asks for is
 // refused and said. If it starts to do anything else, in any thread or turn, the process is ended.
 //
+// NO ROOM, NO MESSAGE. Once all that costs nothing is in order, the engine is asked to hold one call
+// (`hold.ts`). No thread is started or gone on with before its yes, and the hold is kept until the
+// answer is over and the program has gone, however that comes.
+//
 // What was not seen running is in `talk/README.md`.
 
 import fs from 'node:fs'
 import { COLUMNS, KINDS, LEADS, LONGEST, MOST_OPS, ROWS } from '../../atlas/src/canvas/events.ts'
+import { askHold, unasked } from './hold.ts'
+import type { Hold } from './hold.ts'
 import type { Problem } from './lines.ts'
 import type { Ask, Provider, Run, Tell } from './provider.ts'
 import { Answered, connect, LEAVE_MS } from './rpc.ts'
 import type { Line, Program } from './rpc.ts'
-import { saying, scrub, WORDS } from './words.ts'
+import { roomAgain, saying, scrub, WORDS } from './words.ts'
 
 /** The one version of Codex this was written for. Its protocol is partly experimental, so another one is refused. */
 export const CODEX_VERSION = '0.177.4'
@@ -29,6 +35,8 @@ export const TOOL = 1
 const TIMES = {
   /** For an answer to anything we ask but the message itself. */
   ask: 20_000,
+  /** For the engine's word that there is room. It reads the account first, which takes seconds. */
+  hold: 45_000,
   /** For any sign of life while an answer is being written. */
   quiet: 5 * 60_000,
   /** Pieces of text that come this close together are one event. */
@@ -109,7 +117,7 @@ export function noRoom(v: Fields, now: number): string | null {
   const full = windows.filter((w) => typeof w.usedPercent === 'number' && w.usedPercent >= 100)
   if (!full.length && !limits.rateLimitReachedType && v.ordinaryUsageAllowed !== false) return null
   const until = Math.max(0, ...full.map((w) => (typeof w.resetsAt === 'number' ? w.resetsAt * 1000 : 0)))
-  return until > now && until < 8e15 ? `${WORDS['no room']} There is room again ${new Date(until).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : WORDS['no room']
+  return WORDS['no room'] + roomAgain(until, now)
 }
 
 const FULL = ['usageLimitExceeded', 'rateLimitExceeded', 'apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded', 'sessionBudgetExceeded']
@@ -143,11 +151,18 @@ const within = (p: Promise<unknown>, ms: number): Promise<boolean> =>
 
 class Stop extends Error {}
 
+/** How long the engine has to go when it is not to answer any more. */
+const ASKED_MS = 1_000
+
 export type CodexOptions = {
   /** The program to start, or why there is none to start. Asked before every start. */
   program: () => { ok: true; program: Program } | { ok: false; problem: Problem }
   /** An empty folder for it to be in. Made when it is not there. */
   folder: string
+  /** The data folder. The engine counts the calls that are out in it. */
+  data: string
+  /** What is started to ask the engine for room, and to hold it. */
+  hold: Program
   env?: NodeJS.ProcessEnv
   now?: () => number
   times?: Partial<typeof TIMES>
@@ -158,10 +173,13 @@ export function createCodex(o: CodexOptions): Provider {
   const now = o.now ?? (() => Date.now())
   // Every program that has not gone yet, and the threads they may still be writing to.
   const open = new Set<Line>()
+  const holds = new Set<Hold>()
   const holding = new Map<string, Promise<void>>()
 
   function send(ask: Ask, tell: Tell): Run {
     let codex: Line | null = null
+    let hold: Hold | null = null
+    let held = false
     let over = false
     let cancelled = false
     let thread: string | null = null
@@ -201,6 +219,8 @@ export function createCodex(o: CodexOptions): Provider {
     const leave = (force = false): void => {
       over = true
       for (const t of [quiet, gather]) if (t) clearTimeout(t)
+      // Not granted yet: it is let go now. A granted one is let go when the program has gone.
+      if (!held) hold?.end(ASKED_MS)
       if (force) codex?.kill()
       else codex?.end()
     }
@@ -358,6 +378,21 @@ export function createCodex(o: CodexOptions): Provider {
         config: { model_reasoning_effort: EFFORT, ...(servers.length ? { mcp_servers: Object.fromEntries(servers.map((s) => [s, { enabled: false }])) } : {}) },
       }
 
+      const env = { ...envOf(o.env ?? process.env), CENTIMANUS_DATA: o.data }
+      const mine = hold = askHold(o.hold, { cwd: o.folder, env, ms: times.hold, now })
+      holds.add(mine)
+      void mine.gone.then(() => holds.delete(mine))
+      void line.gone.then(() => mine.end())
+      const may = await mine.may
+      if (over) throw new Stop()
+      if (!may.ok) return fail('no room', may.words)
+      held = true
+      void mine.gone.then(() => {
+        if (over) return
+        if (sent) tell.note('hold lost', 'The engine stopped counting this call before its answer was over. The answer goes on.')
+        else finish({ how: 'failed', problem: 'no room', words: unasked('it stopped holding the call') })
+      })
+
       let how: 'new' | 'resumed' = 'resumed'
       let got: Fields | null = null
       if (ask.thread) {
@@ -382,14 +417,16 @@ export function createCodex(o: CodexOptions): Provider {
         if (t.id !== kept.id || t.createdAt !== kept.createdAt) fail('thread moved on')
         const page = await call('thread/turns/list', { threadId: kept.id, limit: ask.unsure.length + 1, sortDirection: 'desc', itemsView: 'summary' })
         // Turns of ours that we never heard were taken are known by the name we gave the message.
-        const mine = (v: unknown): boolean => list(record(v).items).map(record).some((i) => i.type === 'userMessage' && ask.unsure.includes(i.clientId as string))
-        const newest = list(page.data).find((v) => record(v).id === kept.last || !mine(v))
+        const ours = (v: unknown): boolean => list(record(v).items).map(record).some((i) => i.type === 'userMessage' && ask.unsure.includes(i.clientId as string))
+        const newest = list(page.data).find((v) => record(v).id === kept.last || !ours(v))
         if ((newest === undefined ? null : record(newest).id) !== kept.last) fail('thread moved on')
       }
       thread = t.id
-      holding.set(t.id, line.gone)
-      void line.gone.then(() => {
-        if (holding.get(t.id as string) === line.gone) holding.delete(t.id as string)
+      // And its call is not counted beside the next one.
+      const both = Promise.all([line.gone, mine.gone]).then(() => {})
+      holding.set(t.id, both)
+      void both.then(() => {
+        if (holding.get(t.id as string) === both) holding.delete(t.id as string)
       })
       tell.thread(how, { id: t.id, createdAt: t.createdAt as number, tool: TOOL }, { model: MODEL, effort: EFFORT, version })
       const sources = list(got.instructionSources).length
@@ -430,11 +467,15 @@ export function createCodex(o: CodexOptions): Provider {
     },
     send,
     async close() {
-      const all = [...open]
-      for (const line of all) line.end()
-      if (await within(Promise.all(all.map((line) => line.gone)), 1_000)) return
-      for (const line of all) line.kill()
-      await within(Promise.all(all.map((line) => line.gone)), LEAVE_MS)
+      // The programs first: a call is counted until its program has gone.
+      for (const these of [open, holds]) {
+        const all = [...these]
+        const gone = Promise.all(all.map((one) => one.gone))
+        for (const one of all) one.end()
+        if (await within(gone, 1_000)) continue
+        for (const one of all) one.kill()
+        await within(gone, LEAVE_MS)
+      }
     },
   }
 }

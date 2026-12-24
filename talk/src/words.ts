@@ -27,6 +27,10 @@ export const WORDS: Record<Problem, string> = {
   script: 'The offline script was told to stop here.',
 }
 
+/** When a window resets, as a sentence after the words for why there is no room. Nothing for a time that has passed or is none. */
+export const roomAgain = (until: number, now: number): string =>
+  until > now && until < 8e15 ? ` There is room again ${new Date(until).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : ''
+
 /**
  * A provider's own text, fit to be shown and kept: one line, short, and with no address, no secret and
  * no place on this machine in it. It takes out too much rather than too little.

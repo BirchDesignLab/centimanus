@@ -30,6 +30,18 @@ The `notify` program in your Codex settings is turned off for these conversation
 
 These limits hold the model, not the program: `codex` itself runs with your rights. That they hold in the real one has not been seen.
 
+## Before a message goes out
+
+A message to Codex is held to the limits you set in the inbox's Room, as every call of an engine run is. Once Codex itself is in order (its version, your sign-in, its own word on the account, its settings) and before any thread is started or gone on with, the adapter starts one fixed command of the engine, `room --hold codex` (`src/hold.ts`). The engine reads Codex's windows, looks at the limits, the reserve for each call and the calls that are out in every run, and says yes or no.
+
+- **After a yes** the call is counted as one that is out, so a run beside it sees it. That lasts until the answer is over and its Codex has gone, however that comes.
+- **After a no** nothing is sent. You read the engine's own words, the setting that would change it, and when there is room again if a window is in the way. Nothing waits, and nothing is tried again by itself.
+- **With no clear yes** nothing is sent either: the engine cannot be started, says nothing for 45 seconds, says something else, or ends early. Figures it does not know are a no here.
+- **If the engine's side dies while an answer comes**, the answer goes on, since it is paid for, and a note says that it was no longer counted.
+- **A stop while it is asked** ends the asking, and nothing is sent.
+
+Both look at one data folder: the one the conversations are in. The script never asks the engine, and neither does Codex without `CENTIMANUS_TALK_LIVE=yes`.
+
 ## The lines
 
 Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` lines carry the canvas contract, whole. The rest is what only the transport knows.
@@ -42,7 +54,7 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` l
 | `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match |
 | `taken` | the provider has the message |
 | `event` | one event of the answer |
-| `note` | something to know that changes nothing: a refused proposal or request, a late event, another model |
+| `note` | something to know that changes nothing: a refused proposal or request, a late event, another model, a call the engine stopped counting |
 | `stopping` | you asked for a stop. Nothing more of the answer is let in |
 | `ended` | how the attempt ended: `done`, `failed`, `cancelled` or `broken off`. This is the end to go by |
 | `new thread` | you asked for a new thread |
@@ -77,7 +89,9 @@ A request that is refused is answered `{ "ok": false, "code", "error" }`: a shor
 - A conversation takes no new message past 3 MB. A message is at most 8,000 characters.
 - A stop that is not confirmed within 8 seconds is closed by our side, and Codex is ended.
 - If Codex never says that a turn has started, and the whole answer comes at once with its reply to the message, that answer is missed and is broken off after five minutes.
-- Codex is asked whether it has room before a message is sent. The limits you set in the inbox's Room are not looked at yet.
+- A message is one call to the limits, however long its answer. What an answer uses shows in the figures only afterwards; the reserve is there for that.
+- An engine run counts the calls that are out and then marks its own. One that is halted for longer than a quarter of a second just between the two can start beside a message where there was room for one.
+- If the inbox is killed outright, the call stops being counted at once, and Codex may take a moment longer to go.
 - Nothing here removes a conversation. Delete its folder with the inbox closed.
 
 Tests: `talk/test/`, and `server/test/talk.test.ts` for the page's side.
