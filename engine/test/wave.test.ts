@@ -128,7 +128,7 @@ test('what a review came to is said: the reason, the counts, the stray file, and
   const RESULT = path.join('runs', 'en_p', 'result.json')
   const go = 'npm run engine -- continue en_p'
   const R2 = '2'.repeat(40)
-  const AGAIN = 'it is paid for again and can end the same way: if it does, look at how the review is set up, not at the branch'
+  const AGAIN = 'it is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up'
   assert.deepEqual(whatNow(unwritten), ['not approved: a fresh review is needed', `  why: ${UNWRITTEN}`, `to run it again fresh, with nothing answered from this run: ${go}`, AGAIN])
   assert.deepEqual(whatNow(left), [
     'not approved: 3 finding(s) left after the review, 2 of them critical or important',
@@ -152,12 +152,16 @@ test('what a review came to is said: the reason, the counts, the stray file, and
     assert.ok(said.includes(`to run it fresh on 222222222222, write the args with that head: ${go} --args <file>`), said.join('\n'))
     assert.ok(!said.some((l) => l.endsWith(go)), said.join('\n'))
   }
+  // A sha that is not whole is one of the things wrong with the result. It does not say the branch moved.
+  assert.ok(whatNow({ ...unwritten, outcome: { ...unwritten.outcome, head: 'abc1234' } }).includes(`to run it again fresh, with nothing answered from this run: ${go}`))
   const minors = whatNow({ ...unwritten, outcome: { what: 'stopped', stopPoint: 'minorsOnly', residual: 2, residualBlocking: 0 } })
   assert.deepEqual(minors.slice(0, 2), ['not approved: a fresh review is needed', `  2 minor finding(s) to file, and no fix pass ran: ${RESULT}`])
   assert.deepEqual(whatNow({ ...approved, outcome: { what: 'complete', head: R1, residual: 0 } }), ['complete: the review approves 111111111111, and no commit after it'])
   assert.deepEqual(whatNow({ ...approved, outcome: { what: 'complete', head: R1, residual: 2 } }), ['complete: the review approves 111111111111, and no commit after it', `  2 minor finding(s) left, which stop nothing: ${RESULT}`])
   // A stop says a stray file too.
   assert.ok(whatNow({ ...approved, next: 'answer', outcome: { what: 'stopped', stopPoint: 'ruler', strayArtifact: ART } }).some((l) => l.includes(`stray artifact, which stands for no approval and is to be deleted: ${ART}`)))
+  // A review's answer goes in the args: --answer is refused for it.
+  assert.equal(whatNow({ ...approved, next: 'answer', outcome: { what: 'stopped', stopPoint: 'reviewer' } }).at(-1), `to go on, with your answer written into the args: ${go} --args <file>`)
   assert.deepEqual(whatNow({ ...approved, next: null, unread: true }), [`the review returned a result that cannot be read, so it is not an approval: ${RESULT}`, `to run it again fresh, with nothing answered from this run: ${go}`, AGAIN])
 })
 

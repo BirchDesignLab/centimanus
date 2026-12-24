@@ -126,7 +126,7 @@ const ART = 'docs/reviews/lantern-signal.md'
 const none = { questions: 0, escalated: 0, parked: 0 }
 const UNWRITTEN = `the review reports that its artifact was not written: ${ART}`
 
-const FRESH = 'Run a fresh review. It is paid for again and can end the same way: if it does, look at how the review is set up, not at the branch.'
+const FRESH = 'Run a fresh review. It is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up.'
 
 test('a review whose result could not be read asks for the developer and says so', () => {
   // The run's end as the engine writes it when the reader does not know the result (engine/src/reader.ts).

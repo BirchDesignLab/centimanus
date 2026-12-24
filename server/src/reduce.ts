@@ -294,7 +294,7 @@ const NEXT: Record<string, string> = {
   answer: 'Answer it: run again with the same args and every answer so far, this one added.',
   rule: 'Rule on what is parked.',
   'new-wave': 'Start a new wave from the returned head and the carried lines.',
-  'fresh-review': 'Run a fresh review. It is paid for again and can end the same way: if it does, look at how the review is set up, not at the branch.',
+  'fresh-review': 'Run a fresh review. It is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up.',
   adjudicate: 'Rule on each finding the review left. It is not approved.',
 }
 

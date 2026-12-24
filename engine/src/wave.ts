@@ -193,7 +193,7 @@ export function whatNow(p: Prior): string[] {
   const moved = p.unread || p.next === 'fresh-review' || p.next === 'adjudicate' ? branchMoved(p) : null
   const fresh = [
     moved ? `to run it fresh on ${moved.to?.slice(0, 12) ?? "the branch's head"}, write the args with that head: ${go} --args <file>` : `to run it again fresh, with nothing answered from this run: ${go}`,
-    'it is paid for again and can end the same way: if it does, look at how the review is set up, not at the branch',
+    'it is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up',
   ]
   if (p.unread) return [`the review returned a result that cannot be read, so it is not an approval: ${result}`, ...fresh]
   // A script nobody can read the result of (a brief): what is known is whether its calls came back.
@@ -245,7 +245,10 @@ export function whatNow(p: Prior): string[] {
   if (Number(out.escalated ?? 0) > 0 || Number(out.parked ?? 0) > 0) lines.push(`  ${String(out.escalated ?? 0)} escalated and ${String(out.parked ?? 0)} parked item(s) are in ${result}`)
   if (failed.length) return [...lines, ...failed]
   const fixer = typeof out.stopPoint === 'string' && /^fixer-r/.test(out.stopPoint)
-  lines.push(fixer ? `to go on, with a ruling on each item written into the args: ${go} --args <file>` : `to go on: ${go} --answer "<your answer>"`)
+  if (fixer) lines.push(`to go on, with a ruling on each item written into the args: ${go} --args <file>`)
+  // --answer is refused for a review.
+  else if (p.root === REVIEW) lines.push(`to go on, with your answer written into the args: ${go} --args <file>`)
+  else lines.push(`to go on: ${go} --answer "<your answer>"`)
   return lines
 }
 
