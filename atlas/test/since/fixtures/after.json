@@ -1,0 +1,796 @@
+{
+ "v": 1,
+ "at": 1796914800000,
+ "work": {
+  "project": "lab",
+  "program": "first",
+  "at": 1796914800000,
+  "oldAfter": 86400000,
+  "sources": [
+   {
+    "source": "records",
+    "at": 1796914800000,
+    "known": true,
+    "cut": false
+   },
+   {
+    "source": "pull requests",
+    "at": 1796914800000,
+    "known": true,
+    "cut": false
+   },
+   {
+    "source": "engine runs",
+    "at": 1796914800000,
+    "known": true,
+    "cut": false
+   }
+  ],
+  "problems": [],
+  "atOnce": 4,
+  "room": 1,
+  "steps": [
+   {
+    "step": "hold",
+    "kind": "session",
+    "change": {
+     "kind": "change",
+     "project": "lab",
+     "change": "first/hold"
+    },
+    "branch": "hold",
+    "revision": {
+     "known": true,
+     "value": {
+      "id": "3333333333333333333333333333333333333333",
+      "pull": 1,
+      "state": "MERGED",
+      "url": "https://example.test/example/lab/pull/1"
+     }
+    },
+    "eligibility": {
+     "kind": "done",
+     "step": "hold",
+     "by": "merge",
+     "pr": {
+      "number": 1,
+      "url": "https://example.test/example/lab/pull/1"
+     },
+     "reason": "pull request #1 is merged into main"
+    },
+    "ownership": {
+     "known": true,
+     "value": {
+      "holders": [],
+      "offers": [],
+      "trouble": [],
+      "named": [],
+      "requests": [],
+      "released": [],
+      "voided": [],
+      "notes": []
+     }
+    },
+    "evidence": {
+     "pulls": {
+      "known": true,
+      "value": [
+       {
+        "branch": "hold",
+        "number": 1,
+        "url": "https://example.test/example/lab/pull/1",
+        "state": "MERGED",
+        "base": "main",
+        "head": "3333333333333333333333333333333333333333",
+        "mergedAt": "2026-12-09T10:00:00Z"
+       }
+      ]
+     },
+     "runs": {
+      "known": true,
+      "value": []
+     }
+    },
+    "process": {
+     "seen": "none",
+     "runs": [],
+     "lookedIn": [
+      "C:/work/lab-hold"
+     ],
+     "text": "no process seen. Only engine runs of C:/work/lab-hold are looked at: work outside the engine does not show here"
+    },
+    "freshness": {
+     "records": 1796914800000,
+     "pulls": 1796914800000,
+     "runs": 1796914800000,
+     "statements": []
+    },
+    "dispatch": {
+     "answer": "withheld",
+     "reasons": [
+      {
+       "source": "conductor",
+       "text": "done: pull request #1 is merged into main"
+      }
+     ]
+    }
+   },
+   {
+    "step": "writers",
+    "kind": "session",
+    "change": {
+     "kind": "change",
+     "project": "lab",
+     "change": "first/writers"
+    },
+    "branch": "writers",
+    "revision": {
+     "known": true,
+     "value": {
+      "id": "2222222222222222222222222222222222222222",
+      "pull": 2,
+      "state": "OPEN",
+      "url": "https://example.test/example/lab/pull/2"
+     }
+    },
+    "eligibility": {
+     "kind": "in review",
+     "step": "writers",
+     "pr": {
+      "number": 2,
+      "url": "https://example.test/example/lab/pull/2"
+     },
+     "reason": "pull request #2 is open: https://example.test/example/lab/pull/2"
+    },
+    "ownership": {
+     "known": true,
+     "value": {
+      "holders": [
+       {
+        "who": "lane two",
+        "request": "w-1",
+        "branch": null,
+        "worktree": null,
+        "revisions": [
+         "1111111111111111111111111111111111111111"
+        ],
+        "records": [
+         2
+        ],
+        "at": 1796903940001,
+        "words": ""
+       }
+      ],
+      "offers": [],
+      "trouble": [],
+      "named": [],
+      "requests": [
+       "w-1"
+      ],
+      "released": [],
+      "voided": [],
+      "notes": []
+     }
+    },
+    "evidence": {
+     "pulls": {
+      "known": true,
+      "value": [
+       {
+        "branch": "writers",
+        "number": 2,
+        "url": "https://example.test/example/lab/pull/2",
+        "state": "OPEN",
+        "base": "main",
+        "head": "2222222222222222222222222222222222222222",
+        "mergedAt": null
+       }
+      ]
+     },
+     "runs": {
+      "known": true,
+      "value": []
+     }
+    },
+    "process": {
+     "seen": "none",
+     "runs": [],
+     "lookedIn": [
+      "C:/work/lab-writers"
+     ],
+     "text": "no process seen. Only engine runs of C:/work/lab-writers are looked at: work outside the engine does not show here"
+    },
+    "freshness": {
+     "records": 1796914800000,
+     "pulls": 1796914800000,
+     "runs": 1796914800000,
+     "statements": [
+      {
+       "who": "lane two",
+       "request": "w-1",
+       "says": "accept",
+       "records": [
+        2
+       ],
+       "recorded": 1796903940001,
+       "old": false,
+       "about": "another revision"
+      }
+     ]
+    },
+    "dispatch": {
+     "answer": "withheld",
+     "reasons": [
+      {
+       "source": "conductor",
+       "text": "in review: pull request #2 is open: https://example.test/example/lab/pull/2"
+      },
+      {
+       "source": "assignments",
+       "text": "lane two says they hold it (request w-1); it was said of another revision than the head known now",
+       "records": [
+        2
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "step": "receipt",
+    "kind": "session",
+    "change": {
+     "kind": "change",
+     "project": "lab",
+     "change": "first/receipt"
+    },
+    "branch": "receipt",
+    "revision": {
+     "known": false,
+     "why": "branch receipt has no pull request, so nothing says its head"
+    },
+    "eligibility": {
+     "kind": "ready",
+     "step": "receipt",
+     "owner": "conductor",
+     "reason": "its needs hold and it has not been started"
+    },
+    "ownership": {
+     "known": true,
+     "value": {
+      "holders": [
+       {
+        "who": "another session",
+        "request": "r-1",
+        "branch": null,
+        "worktree": "../lab-receipt",
+        "revisions": [],
+        "records": [
+         4
+        ],
+        "at": 1796903940003,
+        "words": ""
+       }
+      ],
+      "offers": [],
+      "trouble": [],
+      "named": [
+       {
+        "what": "worktree",
+        "name": "../lab-receipt",
+        "request": "r-1",
+        "open": true,
+        "records": [
+         4
+        ]
+       }
+      ],
+      "requests": [
+       "r-1"
+      ],
+      "released": [],
+      "voided": [],
+      "notes": []
+     }
+    },
+    "evidence": {
+     "pulls": {
+      "known": true,
+      "value": []
+     },
+     "runs": {
+      "known": true,
+      "value": []
+     }
+    },
+    "process": {
+     "seen": "none",
+     "runs": [],
+     "lookedIn": [
+      "C:/work/lab-receipt",
+      "C:/work/lab-receipt"
+     ],
+     "text": "no process seen. Only engine runs of C:/work/lab-receipt and C:/work/lab-receipt are looked at: work outside the engine does not show here"
+    },
+    "freshness": {
+     "records": 1796914800000,
+     "pulls": 1796914800000,
+     "runs": 1796914800000,
+     "statements": [
+      {
+       "who": "another session",
+       "request": "r-1",
+       "says": "accept",
+       "records": [
+        4
+       ],
+       "recorded": 1796903940003,
+       "old": false,
+       "about": "no revision said"
+      }
+     ]
+    },
+    "dispatch": {
+     "answer": "withheld",
+     "reasons": [
+      {
+       "source": "assignments",
+       "text": "another session says they hold it in worktree ../lab-receipt (request r-1)",
+       "records": [
+        4
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "step": "docs",
+    "kind": "session",
+    "change": {
+     "kind": "change",
+     "project": "lab",
+     "change": "first/docs"
+    },
+    "branch": "docs",
+    "revision": {
+     "known": false,
+     "why": "branch docs has no pull request, so nothing says its head"
+    },
+    "eligibility": {
+     "kind": "ready",
+     "step": "docs",
+     "owner": "conductor",
+     "reason": "it needs nothing and has not been started"
+    },
+    "ownership": {
+     "known": true,
+     "value": {
+      "holders": [],
+      "offers": [],
+      "trouble": [],
+      "named": [],
+      "requests": [],
+      "released": [],
+      "voided": [],
+      "notes": []
+     }
+    },
+    "evidence": {
+     "pulls": {
+      "known": true,
+      "value": []
+     },
+     "runs": {
+      "known": true,
+      "value": []
+     }
+    },
+    "process": {
+     "seen": "none",
+     "runs": [],
+     "lookedIn": [
+      "C:/work/lab-docs"
+     ],
+     "text": "no process seen. Only engine runs of C:/work/lab-docs are looked at: work outside the engine does not show here"
+    },
+    "freshness": {
+     "records": 1796914800000,
+     "pulls": 1796914800000,
+     "runs": 1796914800000,
+     "statements": []
+    },
+    "dispatch": {
+     "answer": "clear",
+     "reasons": [],
+     "command": "npm run engine -- brief <brief file> --on <claude|codex> --repo C:/work/lab-docs --cap <n>"
+    }
+   },
+   {
+    "step": "release",
+    "kind": "you",
+    "change": {
+     "kind": "change",
+     "project": "lab",
+     "change": "first/release"
+    },
+    "branch": null,
+    "revision": {
+     "known": false,
+     "why": "the step has no branch"
+    },
+    "eligibility": {
+     "kind": "ready",
+     "step": "release",
+     "owner": "developer",
+     "reason": "its needs hold; the developer is to do it"
+    },
+    "ownership": {
+     "known": true,
+     "value": {
+      "holders": [],
+      "offers": [],
+      "trouble": [],
+      "named": [],
+      "requests": [],
+      "released": [],
+      "voided": [],
+      "notes": []
+     }
+    },
+    "evidence": {
+     "pulls": {
+      "known": true,
+      "value": []
+     },
+     "runs": {
+      "known": true,
+      "value": []
+     }
+    },
+    "process": {
+     "seen": "none",
+     "runs": [],
+     "lookedIn": [],
+     "text": "no process is looked for: the step is the developer's own"
+    },
+    "freshness": {
+     "records": 1796914800000,
+     "pulls": 1796914800000,
+     "runs": 1796914800000,
+     "statements": []
+    },
+    "dispatch": {
+     "answer": "withheld",
+     "reasons": [
+      {
+       "source": "conductor",
+       "text": "it is the developer's own to do, and is never dispatched"
+      }
+     ]
+    }
+   },
+   {
+    "step": "format",
+    "kind": "session",
+    "change": {
+     "kind": "change",
+     "project": "lab",
+     "change": "first/format"
+    },
+    "branch": "format",
+    "revision": {
+     "known": false,
+     "why": "branch format has no pull request, so nothing says its head"
+    },
+    "eligibility": {
+     "kind": "waits",
+     "step": "format",
+     "blockers": [
+      {
+       "on": "ruling",
+       "need": "ruled:one-format",
+       "ruling": "one-format",
+       "text": "the ruling \"one-format\" has not been made"
+      }
+     ],
+     "reason": "waits: the ruling \"one-format\" has not been made"
+    },
+    "ownership": {
+     "known": true,
+     "value": {
+      "holders": [],
+      "offers": [],
+      "trouble": [],
+      "named": [],
+      "requests": [],
+      "released": [],
+      "voided": [],
+      "notes": []
+     }
+    },
+    "evidence": {
+     "pulls": {
+      "known": true,
+      "value": []
+     },
+     "runs": {
+      "known": true,
+      "value": []
+     }
+    },
+    "process": {
+     "seen": "none",
+     "runs": [],
+     "lookedIn": [
+      "C:/work/lab-format"
+     ],
+     "text": "no process seen. Only engine runs of C:/work/lab-format are looked at: work outside the engine does not show here"
+    },
+    "freshness": {
+     "records": 1796914800000,
+     "pulls": 1796914800000,
+     "runs": 1796914800000,
+     "statements": []
+    },
+    "dispatch": {
+     "answer": "withheld",
+     "reasons": [
+      {
+       "source": "conductor",
+       "text": "waits: the ruling \"one-format\" has not been made"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "evidence": [
+  {
+   "v": 1,
+   "source": "github actions",
+   "at": 1796914800000,
+   "recorded": false,
+   "asked": {
+    "repo": "example/lab",
+    "project": "lab",
+    "change": "first/writers",
+    "revision": "1111111111111111111111111111111111111111",
+    "run": null,
+    "attempt": null,
+    "job": null
+   },
+   "runs": {
+    "known": true,
+    "value": {
+     "complete": true,
+     "why": null,
+     "runs": [
+      {
+       "ref": {
+        "kind": "run",
+        "project": "lab",
+        "change": "first/writers",
+        "revision": "1111111111111111111111111111111111111111",
+        "run": "actions-700-2"
+       },
+       "run": "700",
+       "attempt": 2,
+       "newestAttempt": {
+        "known": true,
+        "value": 2
+       },
+       "workflow": {
+        "id": "5",
+        "path": ".github/workflows/ci.yml",
+        "name": "CI"
+       },
+       "event": "pull_request",
+       "branch": "writers",
+       "status": "completed",
+       "conclusion": "success",
+       "url": "https://example.test/example/lab/actions/runs/700/attempts/2",
+       "createdAt": "2026-12-10T10:00:00Z",
+       "startedAt": "2026-12-10T11:00:00Z",
+       "filedUnder": "1111111111111111111111111111111111111111",
+       "checkedOut": {
+        "known": false,
+        "why": "a pull request run works on a merge made for it, and the source does not say which commit that was"
+       },
+       "jobs": {
+        "known": true,
+        "value": {
+         "complete": true,
+         "why": null,
+         "total": 3,
+         "jobs": [
+          {
+           "ref": {
+            "kind": "result",
+            "project": "lab",
+            "change": "first/writers",
+            "revision": "1111111111111111111111111111111111111111",
+            "run": "actions-700-2",
+            "result": "7011"
+           },
+           "job": "7011",
+           "name": "slow",
+           "status": "completed",
+           "conclusion": "success",
+           "url": "https://example.test/example/lab/actions/runs/700/job/7011",
+           "startedAt": "2026-12-10T11:00:10Z",
+           "completedAt": "2026-12-10T11:07:00Z",
+           "ran": "in this attempt"
+          },
+          {
+           "ref": {
+            "kind": "result",
+            "project": "lab",
+            "change": "first/writers",
+            "revision": "1111111111111111111111111111111111111111",
+            "run": "actions-700-2",
+            "result": "7012"
+           },
+           "job": "7012",
+           "name": "quick",
+           "status": "completed",
+           "conclusion": "success",
+           "url": "https://example.test/example/lab/actions/runs/700/job/7012",
+           "startedAt": "2026-12-10T10:00:10Z",
+           "completedAt": "2026-12-10T10:01:00Z",
+           "ran": "in an earlier attempt"
+          },
+          {
+           "ref": {
+            "kind": "result",
+            "project": "lab",
+            "change": "first/writers",
+            "revision": "1111111111111111111111111111111111111111",
+            "run": "actions-700-2",
+            "result": "7013"
+           },
+           "job": "7013",
+           "name": "gate",
+           "status": "completed",
+           "conclusion": "success",
+           "url": "https://example.test/example/lab/actions/runs/700/job/7013",
+           "startedAt": "2026-12-10T11:07:05Z",
+           "completedAt": "2026-12-10T11:07:10Z",
+           "ran": "in this attempt"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   },
+   "elsewhere": [],
+   "pulls": {
+    "known": true,
+    "value": [
+     {
+      "number": 2,
+      "url": "https://example.test/example/lab/pull/2",
+      "state": "open",
+      "head": "2222222222222222222222222222222222222222",
+      "mergedAs": null
+     }
+    ]
+   }
+  },
+  {
+   "v": 1,
+   "source": "github actions",
+   "at": 1796914800000,
+   "recorded": false,
+   "asked": {
+    "repo": "example/lab",
+    "project": "lab",
+    "change": "first/writers",
+    "revision": "2222222222222222222222222222222222222222",
+    "run": null,
+    "attempt": null,
+    "job": null
+   },
+   "runs": {
+    "known": true,
+    "value": {
+     "complete": true,
+     "why": null,
+     "runs": [
+      {
+       "ref": {
+        "kind": "run",
+        "project": "lab",
+        "change": "first/writers",
+        "revision": "2222222222222222222222222222222222222222",
+        "run": "actions-701-1"
+       },
+       "run": "701",
+       "attempt": 1,
+       "newestAttempt": {
+        "known": true,
+        "value": 1
+       },
+       "workflow": {
+        "id": "5",
+        "path": ".github/workflows/ci.yml",
+        "name": "CI"
+       },
+       "event": "pull_request",
+       "branch": "writers",
+       "status": "in_progress",
+       "conclusion": null,
+       "url": "https://example.test/example/lab/actions/runs/701/attempts/1",
+       "createdAt": "2026-12-10T14:00:00Z",
+       "startedAt": "2026-12-10T14:00:00Z",
+       "filedUnder": "2222222222222222222222222222222222222222",
+       "checkedOut": {
+        "known": false,
+        "why": "a pull request run works on a merge made for it, and the source does not say which commit that was"
+       },
+       "jobs": {
+        "known": true,
+        "value": {
+         "complete": false,
+         "why": "the run goes on, and GitHub makes a job that needs others only when those end",
+         "total": 2,
+         "jobs": [
+          {
+           "ref": {
+            "kind": "result",
+            "project": "lab",
+            "change": "first/writers",
+            "revision": "2222222222222222222222222222222222222222",
+            "run": "actions-701-1",
+            "result": "70111"
+           },
+           "job": "70111",
+           "name": "slow",
+           "status": "in_progress",
+           "conclusion": null,
+           "url": "https://example.test/example/lab/actions/runs/701/job/70111",
+           "startedAt": "2026-12-10T14:00:00Z",
+           "completedAt": null,
+           "ran": "in this attempt"
+          },
+          {
+           "ref": {
+            "kind": "result",
+            "project": "lab",
+            "change": "first/writers",
+            "revision": "2222222222222222222222222222222222222222",
+            "run": "actions-701-1",
+            "result": "70112"
+           },
+           "job": "70112",
+           "name": "quick",
+           "status": "completed",
+           "conclusion": "success",
+           "url": "https://example.test/example/lab/actions/runs/701/job/70112",
+           "startedAt": "2026-12-10T14:00:00Z",
+           "completedAt": "2026-12-10T14:00:00Z",
+           "ran": "in this attempt"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   },
+   "elsewhere": [],
+   "pulls": {
+    "known": true,
+    "value": [
+     {
+      "number": 2,
+      "url": "https://example.test/example/lab/pull/2",
+      "state": "open",
+      "head": "2222222222222222222222222222222222222222",
+      "mergedAs": null
+     }
+    ]
+   }
+  }
+ ]
+}

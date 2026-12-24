@@ -11,6 +11,7 @@ import type { Program } from '../../../conductor/src/program.ts'
 import type { Run } from '../../../conductor/src/runs.ts'
 import path from 'node:path'
 import { keyOf, parseKey } from '../../src/ids.ts'
+import { readObservation, writeObservation } from '../../src/since/observation.ts'
 import { statementOf } from '../../src/work/assignments.ts'
 import type { Statement } from '../../src/work/assignments.ts'
 import { workText } from '../../src/work/text.ts'
@@ -59,7 +60,7 @@ const plain = (folder: string): string => path.resolve(folder).replace(/\\/g, '/
 function look(w: With = {}): View {
   const byBranch = new Map<string, PullRequest[]>()
   if (Array.isArray(w.prs)) for (const p of w.prs) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p])
-  return viewOf({
+  const view = viewOf({
     project: 'example',
     program: w.program ?? program(),
     problem: w.problem ?? null,
@@ -75,6 +76,10 @@ function look(w: With = {}): View {
     runsIn: (folder) => Object.entries(w.in ?? {}).find(([f]) => plain(f) === plain(folder))?.[1] ?? known([]),
     sameFolder: plain,
   })
+  // The comparison of two observations holds a view to its own rules, and refuses none that is made here.
+  const read = readObservation(writeObservation({ at: NOW, work: known(view), evidence: [] }))
+  assert.equal(read.ok ? '' : read.why, '')
+  return view
 }
 const step = (v: View, name = 'A'): StepView => v.steps.find((s) => s.step === name) ?? assert.fail(name)
 const why = (s: StepView): string => s.dispatch.reasons.map((r) => `${r.source}: ${r.text}`).join('\n')
