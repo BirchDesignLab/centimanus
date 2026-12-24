@@ -24,12 +24,8 @@ export const isRevision = (s: string): boolean => REVISION.test(s)
 // not one of the two names an address takes for a step.
 export const isId = (s: unknown): s is string => {
   if (typeof s !== 'string' || s === '' || s === '.' || s === '..') return false
-  try {
-    encodeURIComponent(s)
-    return true
-  } catch {
-    return false
-  }
+  // Not by a call to `encodeURIComponent` that may throw: the page's bundler takes one away whose value is not used.
+  return !/\p{Surrogate}/u.test(s)
 }
 
 /** An id as an address writes it. The apostrophe too: a browser writes it so in a query, and an id has one text. */
