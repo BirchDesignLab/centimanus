@@ -63,6 +63,13 @@
       "why": "A pass on other bytes than the folder has, or a crash or a timeout called a failed check, is believed by whoever reads the receipt; a check started again over one that may still be running, or a folder removed under it, spoils both. It also runs the project's code.",
       "files": ["check/src/**"],
       "proofs": ["check/test/receipt.test.ts", "check/test/answers.test.ts", "check/test/recover.test.ts", "check/test/stop.test.ts", "check/test/damage.test.ts", "check/test/journal.test.ts", "check/test/bounds.test.ts", "check/test/time.test.ts", "check/test/held.test.ts", "check/test/register.test.ts", "check/test/boundary.test.ts"]
+    },
+    {
+      "id": "S10",
+      "title": "The atlas's evidence",
+      "why": "A result shown on a commit it was not made on, a run that could not be read taken for one that is not there, or an approval of an earlier head taken for one of this head tells the developer that something is safe when nobody looked.",
+      "files": ["atlas/src/evidence/**", "atlas/src/since/**"],
+      "proofs": ["atlas/test/evidence/**", "atlas/test/since/**"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**"],
