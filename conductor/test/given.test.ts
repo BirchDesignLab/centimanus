@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PR_LIMIT } from '../src/facts.ts'
-import { parseChange, parseFacts } from '../src/given.ts'
+import { parseChange, parseFacts, textFaults } from '../src/given.ts'
 import type { Checked, Given } from '../src/given.ts'
 import { parseProgram } from '../src/program.ts'
 import type { Program } from '../src/program.ts'
@@ -64,6 +64,27 @@ test('every problem of a facts file is said at once', () => {
   ]
   for (const w of want) assert.ok(got.some((g) => g.includes(w)), `${w}\n${got.join('\n')}`)
   assert.equal(got.length, want.length, got.join('\n'))
+})
+
+test('a key given twice in one object is refused with its place, however it is written', () => {
+  const twice = (text: string): string[] => faults(parseFacts(text, program))
+  assert.deepEqual(twice('{"version":1,"holds":[{"step":"a","who":"w"}],"holds":[]}'), ['holds: the key "holds" is there twice in one object, and only the last would count'])
+  assert.match(twice('{"version":1,"runs":{"a":[{"runId":"r","ended":false,"ownerAlive":true,"\\u0065nded":{"notKnown":"x, \\"ended\\": {"}}]}}').join(), /^runs\.a\[0\]\.ended: the key "ended"/)
+  assert.match(faults(parseChange('{"version":1,"changes":[{"atOnce":2},{"ruled":"x","ruled":"x"}]}', program, null)).join(), /^changes\[1\]\.ruled: the key "ruled"/)
+  good({ holds: [{ step: 'a', who: 'w' }, { step: 'a', who: 'v' }] })
+  assert.deepEqual(textFaults('{"a":{"b":1},"c":{"b":1},"d":["b","b",{"b":"b"}]}', []), [], 'one key in two objects is no repeat')
+  assert.deepEqual(textFaults('{"a":1,"a":', []), [], 'what is not JSON is for its reader to say')
+})
+
+test('a control character in a name is refused, and free text may have line breaks', () => {
+  const bad = ['lane two\n  b: a place would be free', 'x\u001b[2K', 'x\u0085', 'x\u2028y', 'x\u202ey']
+  for (const who of bad) {
+    assert.match(faults(read({ holds: [{ step: 'a', who }] })).join(), /holds\[0\]\.who: it holds a control character/)
+    assert.match(faults(read({ rulings: [who] })).join(), /rulings\[0\]: it holds a control/)
+    assert.match(faults(change([{ held: 'a', who }])).join(), /changes\[0\]\.who: it holds a control/)
+    assert.match(faults(read({ [who]: 1 })).join('|'), /it holds a control character/)
+  }
+  good({ rulings: { notKnown: 'torn\nin two' }, runs: { a: [{ runId: 'r', asks: ['one\ntwo'] }] } })
 })
 
 test('runs of the engine listed oldest first are refused: only the newest counts, and a live one would be hidden', () => {

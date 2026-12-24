@@ -24,13 +24,13 @@ function cli(cwd: string, args: string[]): { code: number; out: string; err: str
   return { code: run(['whatif', ...args], io), out, err }
 }
 
-function folder(files: Record<string, string>): string {
+function folder(files: Record<string, string | Buffer>): string {
   const dir = tmp('whatif')
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text)
   return dir
 }
 const ARGS = ['p.json', '--facts', 'f.json', '--change', 'c.json']
-const three = (over: Record<string, string> = {}): string => folder({ 'p.json': lantern('program.json'), 'f.json': lantern('facts.json'), 'c.json': lantern('both.json'), ...over })
+const three = (over: Record<string, string | Buffer> = {}): string => folder({ 'p.json': lantern('program.json'), 'f.json': lantern('facts.json'), 'c.json': lantern('both.json'), ...over })
 
 test('three files in, text or one JSON object out; the records, gh, the clock and the folders are not looked at', () => {
   const dir = three()
@@ -73,6 +73,33 @@ test('the problems of all three files are said at once, exit 2, and nothing is o
     assert.deepEqual([one.code, one.out], [2, ''], file)
     assert.match(one.err, new RegExp(`${file.replace('.', '\\.')} does not pass its check, 1 problem`))
   }
+})
+
+test('bytes that are not UTF-8 are refused, and the mark Windows writes first is let through', () => {
+  const mark = Buffer.from([0xef, 0xbb, 0xbf])
+  const plain = cli(three(), ARGS)
+  assert.deepEqual(cli(three({ 'f.json': Buffer.concat([mark, Buffer.from(lantern('facts.json'))]) }), ARGS), plain)
+  for (const file of ['p.json', 'f.json', 'c.json']) {
+    for (const bytes of [Buffer.from('{ "caf\u00e9": 1 }', 'latin1'), Buffer.from('\ufeff{}', 'utf16le')]) {
+      const got = cli(three({ [file]: bytes }), ARGS)
+      assert.deepEqual([got.code, got.out], [2, ''])
+      assert.match(got.err, new RegExp(`${file.replace('.', '\\.')} is not UTF-8`))
+    }
+  }
+})
+
+test('a program with a key twice or a control character in a name is refused here, and check still takes it', () => {
+  const twice = lantern('program.json').replace('"atOnce": 2', '"atOnce": 1, "atOnce": 2')
+  const forged = lantern('program.json').replace('ruled:evidence-format', 'ruled:x\\u001b[2K')
+  for (const [text, said] of [[twice, /atOnce: the key "atOnce" is there twice/], [forged, /steps\[1\]\.needs\[1\]: it holds a control character/]] as const) {
+    const dir = three({ 'p.json': text })
+    const got = cli(dir, ARGS)
+    assert.deepEqual([got.code, got.out], [2, ''])
+    assert.match(got.err, said)
+    assert.equal(run(['check', 'p.json'], { cwd: dir, now: () => 0, out: () => {}, err: () => {}, env: {} as Env }), 0)
+  }
+  const broken = cli(three({ 'f.json': '{"version":1,"a\\nb":1}' }), ARGS)
+  assert.doesNotMatch(broken.err, /a\nb/, 'a refusal keeps to its lines as well')
 })
 
 test('a file that cannot be read, a missing or repeated option and one of another command are refused', () => {

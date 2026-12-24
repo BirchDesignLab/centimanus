@@ -37,8 +37,8 @@ import { forecast, minutesText, rangeText } from './forecast.ts'
 import type { Forecast } from './forecast.ts'
 import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
 import type { Runner } from './facts.ts'
-import { parseChange, parseFacts } from './given.ts'
-import type { Checked, Fault } from './given.ts'
+import { flat, parseChange, parseFacts, textFaults } from './given.ts'
+import type { Checked } from './given.ts'
 import { known } from './known.ts'
 import { optionArgs, order, parseProgram } from './program.ts'
 import type { Problem, Program, Step } from './program.ts'
@@ -217,7 +217,7 @@ export function findProgram(db: DatabaseSync, name: string, only: string | undef
 // names a folder's project; the folder's name when it is not a repository on this machine.
 export const projectFor = (program: Program): string => projectOf(program.repo)?.project ?? (path.basename(program.repo.replace(/[\\/]+$/, '')) || program.repo)
 
-const describe = (problems: (Problem | Fault)[]): string => problems.map((p) => `  ${p.where}: ${p.message}`).join('\n')
+const describe = (problems: Problem[]): string => problems.map((p) => `  ${p.where}: ${p.message}`).join('\n')
 
 // ---------- the commands ----------
 
@@ -461,21 +461,30 @@ export function whatif(argv: string[], io: Pick<Io, 'cwd' | 'out' | 'err'>): num
 
   const problems: string[] = []
   const read = <T>(file: string, parse: (text: string) => Checked<T>): T | null => {
-    let text: string
+    let bytes: Buffer
     try {
-      text = fs.readFileSync(path.resolve(io.cwd, file), 'utf8')
+      bytes = fs.readFileSync(path.resolve(io.cwd, file))
     } catch {
       problems.push(`cannot read ${file}`)
       return null
     }
+    let text: string
+    try {
+      // Bytes read as a stand-in character could make two names one. The mark Windows writes first is let through.
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    } catch {
+      problems.push(`${file} is not UTF-8. In Windows PowerShell 5.1 write it with: Set-Content -Encoding utf8`)
+      return null
+    }
     const r = parse(text)
     if (r.ok) return r.value
-    problems.push(`${file} does not pass its check, ${r.faults.length} problem${r.faults.length === 1 ? '' : 's'}:\n${describe(r.faults)}`)
+    problems.push(`${file} does not pass its check, ${r.faults.length} problem${r.faults.length === 1 ? '' : 's'}:\n${r.faults.map((f) => `  ${flat(`${f.where}: ${f.message}`)}`).join('\n')}`)
     return null
   }
   const program = read(files[0], (text) => {
     const p = parseProgram(text)
-    return p.ok ? { ok: true, value: p.program } : { ok: false, faults: p.problems }
+    const faults = [...textFaults(text, ['what']), ...(p.ok ? [] : p.problems)]
+    return p.ok && faults.length === 0 ? { ok: true, value: p.program } : { ok: false, faults }
   })
   const given = read(files[1], (text) => parseFacts(text, program))
   const changes = read(files[2], (text) => parseChange(text, program, given))

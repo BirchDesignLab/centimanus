@@ -46,11 +46,55 @@ const text = (v: unknown): v is string => typeof v === 'string' && v.trim() !== 
 const has = (o: Obj, k: string): boolean => Object.hasOwn(o, k)
 const LEFT_OUT = 'the facts file does not say'
 
+// Characters that break a line, move the cursor or turn the reading direction: in a name they could print
+// a line that nothing here says.
+const CONTROL = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u
+/** The text on one line. */
+export const flat = (s: string): string => s.replace(new RegExp(`${CONTROL.source}+`, 'gu'), ' ')
+
+/**
+ * What a JSON text says that its value does not show: a key given twice in one object, where the last would
+ * win unseen, and a control character in a name. `free` names the fields that hold free text and may have
+ * line breaks. A text that is not JSON has none of these: its reader says so.
+ */
+export function textFaults(source: string, free: readonly string[]): Fault[] {
+  try {
+    JSON.parse(source)
+  } catch {
+    return []
+  }
+  const faults: Fault[] = []
+  type Frame = { where: string; keys: Set<string> | null; key: string; n: number }
+  const stack: Frame[] = []
+  const at = (f: Frame | undefined): string => (f === undefined ? '' : f.keys === null ? `${f.where}[${f.n}]` : f.where === '' ? f.key : `${f.where}.${f.key}`)
+  for (const m of source.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?|[[\]{},]/g)) {
+    const top = stack.at(-1)
+    const token = m[0]
+    if (token === '{' || token === '[') stack.push({ where: at(top), keys: token === '{' ? new Set() : null, key: '', n: 0 })
+    else if (token === '}' || token === ']') stack.pop()
+    else if (token === ',') {
+      if (top !== undefined) top.n++
+    } else {
+      const isKey = m[1] !== undefined
+      const text = JSON.parse(isKey ? token.slice(0, -(m[1] as string).length) : token) as string
+      if (isKey && top !== undefined) {
+        top.key = text
+        if (top.keys?.has(text)) faults.push({ where: at(top), message: `the key "${text}" is there twice in one object, and only the last would count` })
+        top.keys?.add(text)
+      }
+      const within = stack.some((f) => f.keys !== null && free.includes(f.key))
+      if (CONTROL.test(text) && (isKey || !within)) faults.push({ where: at(top), message: 'it holds a control character, such as a line break' })
+    }
+  }
+  return faults
+}
+
 function unknownKeys(o: Obj, allowed: readonly string[], where: string, add: Add): void {
   for (const k of Object.keys(o).sort()) if (!allowed.includes(k)) add(where, `unknown key "${k}"; it takes ${allowed.join(', ')}`)
 }
 
-function readObject(source: string, what: string, keys: readonly string[], add: Add): Obj | null {
+function readObject(source: string, what: string, keys: readonly string[], free: readonly string[], add: Add): Obj | null {
+  for (const f of textFaults(source, free)) add(f.where, f.message)
   let raw: unknown
   try {
     raw = JSON.parse(source)
@@ -109,7 +153,7 @@ const RUN_KEYS = ['runId', 'ended', 'how', 'what', 'asks', 'ownerAlive', 'next',
 export function parseFacts(source: string, program: Program | null): Checked<Given> {
   const faults: Fault[] = []
   const add: Add = (where, message) => void faults.push({ where, message })
-  const raw = readObject(source, 'facts', FACT_KEYS, add)
+  const raw = readObject(source, 'facts', FACT_KEYS, ['asks', 'notKnown'], add)
   if (raw === null) return { ok: false, faults }
   const none = (where: string, message: string): null => (add(where, message), null)
 
@@ -270,7 +314,7 @@ function about(c: Change): string {
 export function parseChange(source: string, program: Program | null, given: Given | null): Checked<Change[]> {
   const faults: Fault[] = []
   const add: Add = (where, message) => void faults.push({ where, message })
-  const raw = readObject(source, 'change', ['version', 'changes'], add)
+  const raw = readObject(source, 'change', ['version', 'changes'], [], add)
   if (raw === null) return { ok: false, faults }
   const changes: Change[] = []
   if (!has(raw, 'changes')) add('changes', 'changes is missing; an empty list supposes nothing')
