@@ -20,6 +20,8 @@ export const movedSince = (who: string): string => `Where messages to ${who} go 
 export const accountUnknown = (who: string): string => `The inbox cannot tell whether the account that ${who} is signed in to now is the one this thread was made with. Go on with the thread all the same, or start a new one, which will not know what was said. Nothing was sent.`
 /** Said only where something that is known of both sign-ins is not the same. */
 export const otherAccount = (who: string): string => `The sign-in of ${who} is another one than this thread was made with, so it is not gone on with. Sign in as before, or start a new thread. Nothing was sent.`
+/** What is said where a message that is there already is asked for in the name of another. */
+export const wentTo = (who: string): string => `This message went to ${who}, and to nobody else. For another it is a new message.`
 /** What a page is told that is older than the scopes. */
 export const oldPage = (who: string): string => `This page does not say where a message to ${who} is to go. Load the page again. Nothing was sent.`
 

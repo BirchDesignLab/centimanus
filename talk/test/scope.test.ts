@@ -79,7 +79,7 @@ test('a page that knows of another place is refused before anything is written, 
   const base = { provider: 'codex', ...c.where, ...FIELDS }
   const asks = {
     start: { do: 'start', ...base }, preview: { do: 'preview', ...base, text: 'x' }, blank: { do: 'preview', ...base, text: '' }, send: { do: 'send', ...base, text: 'x', message: 'new' },
-    again: { do: 'send', ...base, text: 'one', message: 'mine' }, retry: { do: 'retry', ...base, turn: 't1', attempt: 1 }, 'new thread': { do: 'new thread', ...base },
+    retry: { do: 'retry', ...base, turn: 't1', attempt: 1 }, 'new thread': { do: 'new thread', ...base },
   }
   for (const [what, ask] of Object.entries(asks)) {
     const no = refusal(() => talk.ask({ ...ask, scope: old }))
@@ -88,10 +88,40 @@ test('a page that knows of another place is refused before anything is written, 
     for (const odd of ['', 'x', 7, null, [now], {}, `${String(now)} `, String(now).slice(1)]) assert.equal(refused(() => talk.ask({ ...ask, scope: odd })), 'bad request', `${what} ${JSON.stringify(odd)}`)
   }
   assert.deepEqual([size(), q.asks.length, fs.readdirSync(dir).length], [before, 0, 1], 'no line, no program and no conversation')
-  assert.equal(talk.ask({ ...asks.again, scope: now }).again, true, 'one that was sent already is answered as it was')
   assert.equal(talk.ask({ ...asks.preview, scope: now }).provider, 'codex')
   assert.deepEqual(talk.ask(knowing(talk, { ...asks.send, scope: now, include: [] })), { provider: 'codex', turn: 't2', attempt: 0 })
   assert.equal(typeof talk.ask({ ...asks.start, scope: now }).conversation, 'string')
+})
+
+test('what was sent is never called unsent: a message or a try that is there is answered, wherever messages go by now', (t) => {
+  const dir = folder(t), a = puppet('codex', { at: 'Here' }), other = puppet('other-one'), live = (p: Puppet) => createTalk({ dir, providers: [p.provider, other.provider], live: ['codex'] })
+  const one = live(a), scope = scopeOf(one, 'codex'), { conversation } = one.ask({ do: 'start', provider: 'codex', project: 'demo', ...FIELDS, scope }) as { conversation: string }, at = { project: 'demo', conversation, provider: 'codex' }
+  const send = { do: 'send', ...at, ...FIELDS, text: 'x', message: 'mine' }, retry = { do: 'retry', ...at, turn: 't1', attempt: 1 }
+  one.ask({ ...send, scope })
+  fails(a)
+  one.ask({ ...retry, scope })
+  whole(a, 'th')
+  const b = puppet('codex', { at: 'There' }), gone = createTalk({ dir, providers: [other.provider] }), file = journal(dir, conversation), size = fs.statSync(file).size
+  // With the scope it went to, with the one of now, with one of a page of before, and where that one has left the list.
+  for (const [talk, scopes] of [[live(b), [scope, scopeOf(live(b), 'codex'), undefined, 'f'.repeat(32)]], [gone, [scope, undefined]]] as const) for (const s of scopes) {
+    assert.deepEqual(talk.ask({ ...send, scope: s }), { provider: 'codex', turn: 't1', attempt: 0, again: true })
+    assert.deepEqual(talk.ask({ ...retry, scope: s }), { provider: 'codex', turn: 't1', attempt: 1, again: true })
+    assert.equal(refused(() => talk.ask({ ...send, scope: s, text: 'y' })), 'bad request', 'all else has to be the same')
+  }
+  for (const ask of [send, retry]) {
+    const no = refusal(() => live(b).ask({ ...ask, provider: 'other-one' }))
+    assert.equal(no?.code, 'other provider')
+    assert.match(no.message, /^This message went to Codex, and to nobody else\. For another it is a new message\.$/)
+    assert.equal(refused(() => live(b).ask({ ...ask, scope: 'x' })), 'bad request')
+  }
+  // What is not there yet is held as before.
+  assert.equal(refused(() => live(b).ask({ ...send, message: 'new', scope })), 'other provider')
+  assert.equal(refused(() => live(b).ask({ ...retry, attempt: 2, scope })), 'other provider')
+  assert.deepEqual([fs.statSync(file).size, b.asks.length, other.asks.length], [size, 0, 0], 'and nothing was sent')
+  // Also when it is not the last one any more.
+  one.ask({ ...send, scope, text: 'more', message: 'later' })
+  assert.equal(one.ask({ ...retry, scope }).again, true)
+  assert.equal(refused(() => one.ask({ ...retry, attempt: 2, scope })), 'over')
 })
 
 test('a message is tried again only where it was to go: elsewhere it is a new message', (t) => {
@@ -125,7 +155,6 @@ test('a page of before says no scope: for one whose messages leave this machine 
   assert.equal(p.asks.length, 0)
   talk.ask({ do: 'send', ...at, text: 'x', message: 'm', scope })
   fails(p)
-  old({ do: 'send', ...at, text: 'x', message: 'm' })
   old({ do: 'retry', ...at, turn: 't1', attempt: 1 })
   assert.equal(p.asks.length, 1)
   talk.ask({ do: 'preview', ...at, text: 'x' })

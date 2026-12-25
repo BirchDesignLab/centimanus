@@ -26,7 +26,7 @@ import type { Attempt, End, ProviderId, State, Turn } from './lines.ts'
 import type { Ask, Provider, Run, Taken, Tell } from './provider.ts'
 import { digestOf, goesTo, isScope, isWhole } from './scope.ts'
 import { earlierOf, LONGEST_SHARED, readDesign, retold, sharedOf } from './shared.ts'
-import { accountUnknown, called, gaveUp, hasMoved, interrupted, movedSince, oldPage, WORDS } from './words.ts'
+import { accountUnknown, called, gaveUp, hasMoved, interrupted, movedSince, oldPage, wentTo, WORDS } from './words.ts'
 
 /** How long a stop may take before our side closes the answer. */
 export const CANCEL_MS = 8_000
@@ -97,14 +97,15 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; liv
     const now = [...listed.values()].map((p) => called(p))
     return listed.get(id) ?? refuse('other provider', `The page showed "${id}", and now ${now.join(' and ')} ${now.length > 1 ? 'answer' : 'answers'}. Nothing was sent.`)
   }
+  const scopeIn = (a: Asked): string | null => (a.scope === undefined ? null : isScope(a.scope) ? a.scope : refuse('bad request', '"scope" is not one of those that the state names'))
   /**
    * Whether the page that asks knows where a message to this one goes now. One that does not say is of before
    * there was anything to say: that is taken for what sends nothing, and for one whose messages stay here.
    */
   const meant = (a: Asked, p: Provider, sends = false): Provider => {
-    if (a.scope === undefined) return sends && o.live?.includes(p.id) ? refuse('other provider', oldPage(called(p))) : p
-    if (!isScope(a.scope)) return refuse('bad request', '"scope" is not one of those that the state names')
-    return a.scope === goesTo(p) ? p : refuse('other provider', hasMoved(called(p)))
+    const scope = scopeIn(a)
+    if (scope === null) return sends && o.live?.includes(p.id) ? refuse('other provider', oldPage(called(p))) : p
+    return scope === goesTo(p) ? p : refuse('other provider', hasMoved(called(p)))
   }
   /** Where the threads of one are, or null for a script that says nothing of it: it has no account and no place but this one. */
   const placeOf = (p: Provider): string | null => (p.kind === 'script' && p.scope === undefined ? null : goesTo(p))
@@ -385,17 +386,20 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; liv
     send(a) {
       const b = bookOf(a), to = named(a), include = turnsIn(a.include, 'include'), told = turnsIn(a.unseen, 'unseen'), shown = shownIn(a.digest), yes = goesOn(a)
       writable(b)
-      const p = meant(a, inList(to), true), message = words(a.message, 'the message id', 200)
+      scopeIn(a)
+      const message = words(a.message, 'the message id', 200)
+      // One that is there is told of before anything else is held to the present: nothing is sent for it, wherever
+      // messages go by now, and to say that it was not sent would be false.
       // The design is kept in what was shared and nowhere else, so that text says whether this is the same message.
       const kept = b.state.turns.find((t) => t.message === message)
       if (kept) {
-        if (to !== kept.provider) refuse('other provider', `This message went to ${theirName(kept.provider)}. For another it is a new message. Nothing was sent.`)
+        if (to !== kept.provider) refuse('other provider', wentTo(theirName(kept.provider)))
         // What was unseen then, and what of it went along, is what its text says, whatever was seen since.
         const went = kept.included ?? [], { m, shared } = composed(a, b.state.project, b.state, kept.unseen ?? [], went)
         if (!same(include ?? went, went) || kept.shared !== shared || (Object.keys(m) as (keyof typeof m)[]).some((k) => kept[k] !== m[k])) refuse('bad request', 'Another message was sent under this id.')
         return { provider: kept.provider, turn: kept.turn, attempt: 0, again: true }
       }
-      const has = stands(b, p), { unseen } = has, asks = asksAccount(b, p, has.thread)
+      const p = meant(a, inList(to), true), has = stands(b, p), { unseen } = has, asks = asksAccount(b, p, has.thread)
       const wanted = among(include, b), included = unseen.filter((t) => wanted.includes(t))
       const { m, shared } = composed(a, b.state.project, b.state, unseen, included), now = { provider: to, shared: fit(shared, less(included.length)), digest: digestOf(p, shared), ...has, ...(asks ? NOT_KNOWN : {}), included }
       able(p)
@@ -415,14 +419,16 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; liv
     },
     retry(a) {
       const b = bookOf(a), to = named(a)
-      const attempt = whole(a.attempt, 'the attempt'), one = listed.get(to), yes = goesOn(a)
+      const attempt = whole(a.attempt, 'the attempt'), yes = goesOn(a)
       writable(b)
-      if (one) meant(a, one, true)
-      const turn = b.state.turns.at(-1)
-      if (!turn || turn.turn !== a.turn) return refuse('over', 'Only the last message can be tried again.')
+      scopeIn(a)
+      const turn = b.state.turns.find((t) => t.turn === a.turn)
+      if (!turn) return refuse('over', 'Only the last message can be tried again.')
+      if (to !== turn.provider) refuse('other provider', wentTo(theirName(turn.provider)))
+      // The same as with a message that is there.
       if (attempt > 0 && attempt < turn.attempts.length) return { provider: turn.provider, turn: turn.turn, attempt, again: true }
-      if (to !== turn.provider) refuse('other provider', `This message went to ${theirName(turn.provider)}. For another it is a new message. Nothing was sent.`)
-      const p = able(inList(to)), place = placeOf(p)
+      if (turn !== b.state.turns.at(-1)) refuse('over', 'Only the last message can be tried again.')
+      const p = able(meant(a, inList(to), true)), place = placeOf(p)
       idle(b)
       // It was typed for one place, and so was what the person let go along.
       if (place !== null && turn.scope !== place) refuse('other provider', movedSince(called(p)))

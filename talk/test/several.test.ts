@@ -440,7 +440,7 @@ test('a restart, a close and a cut while the second one answers: the end is of t
   }
 })
 
-test('a message that is sent again is for who had it. For another, or for who is not here, it is refused', (t) => {
+test('a message that is sent again is for who had it. For another it is refused, and where who had it is not here any more it is still told of', (t) => {
   const dir = folder(t), a = puppet('codex'), b = puppet('other-one'), talk = talkOn(dir, [a.provider, b.provider]), c = begun(talk), r = reading(talk, c.where)
   c.send('one', { message: 'mine' })
   const lines = r.lines.length
@@ -448,5 +448,8 @@ test('a message that is sent again is for who had it. For another, or for who is
   assert.deepEqual([r.lines.length, a.asks.length, b.asks.length], [lines, 1, 0])
   assert.equal(c.send('one', { message: 'mine' }).again, true)
   whole(a, 'new', 'th', '1')
-  assert.equal(refused(() => talkOn(dir, b.provider).ask({ do: 'send', ...c.where, provider: 'codex', message: 'mine', subject: SUBJECT, label: 'Tests on #12', base: 0, text: 'one' })), 'other provider', 'who had it is not here any more')
+  const next = talkOn(dir, b.provider), again = { do: 'send', ...c.where, provider: 'codex', message: 'mine', subject: SUBJECT, label: 'Tests on #12', base: 0, text: 'one' }
+  assert.equal(next.ask(again).again, true)
+  assert.equal(refused(() => next.ask({ ...again, message: 'another' })), 'other provider')
+  assert.equal(b.asks.length, 0)
 })
