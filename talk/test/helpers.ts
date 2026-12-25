@@ -1,6 +1,7 @@
 // What the tests of the conversations share: a folder of their own, a provider that says what the test
 // tells it to, and a reader to wait on. Nothing here waits by the clock.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -81,6 +82,14 @@ export function reading(talk: Talk, where: { project: string; conversation: stri
 
 export const eventsIn = (lines: Line[]): CanvasEvent[] => lines.flatMap((l) => (l.kind === 'event' ? [l.event] : []))
 export const kindsIn = (lines: Line[]): string[] => lines.map((l) => (l.kind === 'event' ? l.event.type : l.kind))
+
+/** Where a message to one goes, as a page is told it. */
+export const scopeOf = (talk: Talk, id: string): string => (talk.ask({ do: 'state' }).providers as { id: string; scope: string }[]).find((p) => p.id === id)!.scope
+/** The one form of what a yes is for, made by hand: who gets it, where that is, and the bytes of the text. */
+export function digestFor(talk: Talk, id: string, shared: string): string {
+  const p = (talk.ask({ do: 'state' }).providers as { id: string; at: string; scope: string }[]).find((x) => x.id === id)!
+  return crypto.createHash('sha256').update(`${JSON.stringify([p.id, p.at, p.scope])}\n${shared}`).digest('hex')
+}
 
 /** What a preview of these fields says to be told of: the turns that were not seen, and the text by its digest. */
 export function told(talk: Talk, asked: Record<string, unknown>): { unseen: unknown; digest: unknown } {

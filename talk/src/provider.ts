@@ -65,6 +65,11 @@ export type About = {
   /** Who gets the text and where it stays, in the adapter's own sentences. */
   goes: string
   can: Partial<Can>
+  /**
+   * What sets apart the places that its text can go to and its threads can be in, where `at` does not say it: a
+   * string with nothing secret in it. It is only compared, and never shown or given out as it is (`scope.ts`).
+   */
+  scope?: string
 }
 
 export type Provider = About & {

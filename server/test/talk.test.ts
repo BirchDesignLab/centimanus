@@ -144,6 +144,7 @@ test('a post from anything but the page itself is refused, and only the fields o
   assert.deepEqual((await echo.post({ ...good, id: 7, of: 1, program: 'x', shared: 'y', env: {} })).json, { ok: true, got: good })
   assert.deepEqual((await echo.post({ ...good, do: 'preview', id: 7 })).json, { ok: true, got: { ...good, do: 'preview' } })
   assert.deepEqual((await echo.post({ ...good, do: 'send', include: [], unseen: ['t1'], digest: 'd', seen: 1 })).json, { ok: true, got: { ...good, do: 'send', include: [], unseen: ['t1'], digest: 'd' } })
+  for (const what of ['start', 'preview', 'send', 'retry', 'new thread']) assert.deepEqual((await echo.post({ ...good, do: what, scope: 's', goOn: true })).json, { ok: true, got: { ...good, do: what, scope: 's', goOn: true } }, what)
 })
 
 test('the design goes through whole, however large the canvas makes it, and stands in what was shared', async (t) => {
@@ -459,8 +460,9 @@ test('Codex named and not let through: the page is told why, and nothing is begu
   const b = await bench(t, { CENTIMANUS_TALK: 'codex' })
   const state = (await b.get('/api/talk/state')).json
   assert.deepEqual([state.ok, state.provider, state.ready], [true, 'codex', false])
-  for (const [provider, code] of [['codex', 'nobody'], ['offline', 'other provider']]) {
-    const r = await b.post({ do: 'start', project: 'demo', ...SELECTED, provider })
+  const { scope } = (state.providers as { scope: string }[])[0]!
+  for (const [provider, code, over] of [['codex', 'nobody', { scope }], ['codex', 'other provider', {}], ['codex', 'other provider', { scope: 'f'.repeat(32) }], ['offline', 'other provider', {}]] as const) {
+    const r = await b.post({ do: 'start', project: 'demo', ...SELECTED, provider, ...over })
     assert.deepEqual([r.status, r.json.code], [422, code])
   }
 })

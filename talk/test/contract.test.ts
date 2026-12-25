@@ -134,7 +134,9 @@ for (const id of Object.keys(rigs)) {
     assert.ok(p.kind === 'script' ? p.model === null : p.model)
     const [said] = w.talk.ask({ do: 'state' }).providers as Record<string, unknown>[]
     const { name, kind, at, model, goes } = p
-    assert.deepEqual({ ...said, can: null }, { id, name, kind, at, model, goes, can: null, ready: true })
+    assert.match(String(said?.scope), /^[0-9a-f]{32}$/)
+    assert.ok(!p.scope || said?.scope !== p.scope, 'its own is not given out')
+    assert.deepEqual({ ...said, can: null, scope: null }, { id, name, kind, at, model, goes, can: null, scope: null, ready: true })
     assert.deepEqual(kindsIn(w.r.lines), ['conversation'])
   })
 

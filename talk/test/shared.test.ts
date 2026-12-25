@@ -2,7 +2,6 @@
 // The pieces are made by the canvas itself, so this is what a page sends.
 
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -11,7 +10,7 @@ import { add, ask, begin, brief, hear, keep, pin, remove, set } from '../../atla
 import type { CanvasEvent, Design, Op } from '../../atlas/src/canvas/index.ts'
 import type { Line } from '../src/lines.ts'
 import { designIn, LONGEST_DESIGN, MOST_SHARED, readDesign, sharedOf } from '../src/shared.ts'
-import { begun, folder, puppet, reading, refused, SUBJECT, talkOn } from './helpers.ts'
+import { begun, digestFor, folder, puppet, reading, refused, SUBJECT, talkOn } from './helpers.ts'
 
 const box = (x: number, y: number, w = 8, h = 2) => ({ x, y, w, h })
 const C = 'c-1'
@@ -153,7 +152,7 @@ test('what is shown before sending is what is then shared, letter for letter, an
     talk.ask({ do: 'send', ...c.where, message: 'm', ...said })
     const kept = (talk.ask({ do: 'kept', ...c.where }).lines as Line[]).find((l) => l.kind === 'message')
     assert.ok(kept?.kind === 'message')
-    assert.deepEqual(shown, { provider: 'codex', shared: kept.shared, digest: crypto.createHash('sha256').update(kept.shared).digest('hex'), thread: 'new', unseen: [], included: [] })
+    assert.deepEqual(shown, { provider: 'codex', shared: kept.shared, digest: digestFor(talk, 'codex', kept.shared), thread: 'new', unseen: [], included: [] })
     assert.equal(p.last().ask.shared, shown.shared)
   }
 })

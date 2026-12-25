@@ -116,7 +116,9 @@ test('with Codex named and no second yes, it says why, keeps nothing and starts 
   const state = await s.ask({ do: 'state' })
   assert.deepEqual([state.provider, state.ready], ['codex', false])
   assert.match(String(state.why), /not let through/)
-  assert.equal((await s.ask({ do: 'start', project: 'demo', ...subject, provider: 'codex' })).code, 'nobody')
+  const { scope } = (state.providers as { scope: string }[])[0]!, begin = { do: 'start', project: 'demo', ...subject, provider: 'codex' }
+  assert.equal((await s.ask({ ...begin, scope })).code, 'nobody')
+  assert.equal((await s.ask(begin)).code, 'other provider', 'who is live comes from the settings')
   assert.deepEqual(fs.readdirSync(path.join(data, 'talk')).filter((n) => !n.startsWith('serve.hold')), [])
 })
 

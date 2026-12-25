@@ -13,6 +13,12 @@ export const interrupted = (who: string): string => `${who} stopped this answer,
 /** What is said of one that is set and has no second yes. */
 export const notThrough = (who: string): string => `${who} is set but not let through: nothing is sent to it.`
 
+/** What is said where a message would go to another place than the person saw, or than it was written for. */
+export const hasMoved = (who: string): string => `Where messages to ${who} go has changed since this page showed it. Nothing was sent.`
+export const movedSince = (who: string): string => `Where messages to ${who} go has changed since this message was written, or was not kept with it. Send it as a new message. Nothing was sent.`
+/** What a page is told that is older than the scopes. */
+export const oldPage = (who: string): string => `This page does not say where a message to ${who} is to go. Load the page again. Nothing was sent.`
+
 /** What is said of each problem, by the name of who answers. */
 const wordsOf = (name: string): Record<Problem, string> => ({
   'not signed in': `${name} is not signed in. Sign in with ${name} itself, then try again.`,

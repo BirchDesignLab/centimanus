@@ -126,9 +126,9 @@ function named(env: Env, data: string, known: readonly Entry[]): { all: { entry:
  * whoever is live, so that an adapter that does not look at it starts nothing either.
  */
 function shut(p: Provider, odd: string | null): Provider {
-  const { id, name, kind, at, model, goes, can } = p, why = notThrough(called(p, true)) + (odd ? ` ${odd}` : '')
+  const { id, name, kind, at, model, goes, can, scope } = p, why = notThrough(called(p, true)) + (odd ? ` ${odd}` : '')
   return {
-    id, name, kind, at, model, goes, can,
+    id, name, kind, at, model, goes, can, ...(scope === undefined ? {} : { scope }),
     ready: () => ({ ready: false, why }),
     send(_, tell) {
       tell.ended({ how: 'failed', problem: 'closed', words: why })
@@ -138,11 +138,11 @@ function shut(p: Provider, odd: string | null): Provider {
   }
 }
 
-/** Those who answer by these settings, made and not started. */
-export function providersOf(env: Env, data: string, known: readonly Entry[] = KNOWN): { providers: Provider[]; why?: string } {
+/** Those who answer by these settings, made and not started. `live` has those of them whose messages leave this machine, by their entries. */
+export function providersOf(env: Env, data: string, known: readonly Entry[] = KNOWN): { providers: Provider[]; live: ProviderId[]; why?: string } {
   const { all, why } = named(env, data, known)
   const made = ({ entry, at }: (typeof all)[number]): Provider => (entry.live && !at.yes ? shut(entry.make(at), at.odd) : entry.make(at))
-  return { providers: all.map(made), ...(why ? { why } : {}) }
+  return { providers: all.map(made), live: all.filter((a) => a.entry.live).map((a) => a.entry.id), ...(why ? { why } : {}) }
 }
 
 export type Looks = {

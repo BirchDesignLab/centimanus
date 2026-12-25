@@ -8,7 +8,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { Damaged, readLines, standing } from '../src/lines.ts'
 import type { Line, State } from '../src/lines.ts'
-import { begun, eventsIn, folder, journal, kindsIn, knowing, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
+import { begun, eventsIn, folder, journal, kindsIn, knowing, puppet, put, reading, refusal, refused, say, scopeOf, SUBJECT, talkOn } from './helpers.ts'
 
 const by = (model: string) => ({ model, effort: 'low', version: '1' })
 const thread = (id: string) => ({ id, createdAt: 5, tool: 1 })
@@ -41,7 +41,7 @@ function before(s: State): object {
   }
 }
 
-test('a journal of before replays to the same state, and can be gone on with', (t) => {
+test('a journal of before replays to the same state, and can be gone on with: a model in a new thread, since where the old one is was not kept', (t) => {
   for (const name of ['offline', 'codex', 'codex-again']) {
     const id = name.split('-')[0]!, file = path.join(import.meta.dirname, 'fixtures', `${name}.jsonl`)
     const { state, lines } = readLines(fs.readFileSync(file))
@@ -54,9 +54,10 @@ test('a journal of before replays to the same state, and can be gone on with', (
     assert.deepEqual(kept.map((l) => JSON.stringify(l)), lines.filter((l) => l !== null))
     assert.ok(messages(kept).every((m) => m.model === undefined && m.unseen === undefined), 'none is made up for it')
     const asked = knowing(talk, { do: 'send', ...where, provider: id, message: 'next', subject: 's', label: 'l', base: 0, text: 'go on', include: [] })
-    assert.deepEqual(asked.unseen, standing(state, id, true).unseen)
+    assert.deepEqual(asked.unseen, id === 'offline' ? standing(state, id, true).unseen : state.turns.map((x) => x.turn))
     talk.ask(asked)
-    assert.equal(p.last().ask.thread?.last ?? null, { offline: null, codex: 'turn-three', 'codex-again': 'turn-two' }[name])
+    assert.equal(p.last().ask.thread, null)
+    assert.equal(state.threads.get('codex')?.last, { offline: undefined, codex: 'turn-three', 'codex-again': 'turn-two' }[name], 'it is read all the same')
   }
 })
 
@@ -347,8 +348,8 @@ test('the list says of each who it is and what it can, and a missing "can" is a 
   const { providers, ...rest } = talk.ask({ do: 'state' }) as { providers: object[] }
   assert.deepEqual(rest, { first: 'codex', provider: 'codex', ready: true })
   assert.deepEqual(providers, [
-    { id: 'codex', name: 'Codex', kind: 'model', at: 'Somewhere', model: 'codex-1', goes: 'It goes to codex.', can: { propose: true, stop: true, resume: true }, ready: true },
-    { id: 'plain', name: 'Plain', kind: 'model', at: 'Somewhere', model: null, goes: 'It goes to plain.', can: { propose: false, stop: false, resume: false }, ready: false, why: 'closed' },
+    { id: 'codex', name: 'Codex', kind: 'model', at: 'Somewhere', model: 'codex-1', goes: 'It goes to codex.', scope: scopeOf(talk, 'codex'), can: { propose: true, stop: true, resume: true }, ready: true },
+    { id: 'plain', name: 'Plain', kind: 'model', at: 'Somewhere', model: null, goes: 'It goes to plain.', scope: scopeOf(talk, 'plain'), can: { propose: false, stop: false, resume: false }, ready: false, why: 'closed' },
   ])
   assert.equal(refused(() => begun(talk, 'demo', 'plain')), 'nobody')
   for (const id of ['', 'Codex', '9x', 'a b', '../x', 'none', 'x'.repeat(41)]) assert.throws(() => talkOn('unused', puppet('x', { id }).provider), /id/, id)
