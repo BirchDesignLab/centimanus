@@ -211,6 +211,26 @@ test('where the server was the one to say that the place is another, it is not s
   assert.equal(w.asks.length, 1)
 })
 
+test('the place is another, and the thread there has seen all of it: that is said once, and the next press goes', async (t) => {
+  const w = world(t), there = moved(known('codex')), sees = { ...there, can: { ...there.can, account: true } }
+  w.net.restart(sees, third)
+  const first = await w.visit()
+  await w.say(first, FIRST)
+  answered(w, 'new', 'c'.repeat(32))
+  await settle()
+  first.leave()
+  // This page is opened while it is at another place, and it comes back to the first.
+  w.net.restart(known('codex'), third)
+  const s = await w.visit()
+  await after(w, sees, third)
+  await press(s, SECOND)
+  assert.deepEqual([messages(w, s).length, panel(s), s.now().draft], [1, null, SECOND])
+  assert.match(s.now().notice!.says, /Where messages to Codex go has changed.*It goes to Codex\..*seen all of this conversation.*Nothing was sent/)
+  await s.send(SUBJECT, NAME)
+  await settle()
+  assert.deepEqual([messages(w, s).length, s.now().draft, w.asks.at(-1)!.ask.thread?.id], [2, '', 'one'])
+})
+
 test('one that is chosen is shown with its place, so that takes no press more', async (t) => {
   const w = world(t)
   w.net.restart(known('codex'), third)

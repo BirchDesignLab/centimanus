@@ -186,6 +186,7 @@ export function createSession(o: Options) {
   const shownAt = new Map<ProviderId, string | undefined>()
   /** Whether one goes to another place now than the person last saw. The list alone does not tell them. */
   const isElsewhere = (id: ProviderId): boolean => shownAt.has(id) && shownAt.get(id) !== scopeOf(id)
+  const movedSays = (id: ProviderId): string => `Where messages to ${nameOf(now.list, id)} go has changed since this page last showed it. ${one(now.list, id)?.goes ?? ''}`.trim()
   /** All that the text is made of, which turns there are to be seen, and where it goes. */
   const along = (): readonly unknown[] => [now.draft.trim(), now.design, pickedIn(now), now.heard.turns.length, running(now.heard)?.turn, now.choice.to, about?.subject, about?.name, place(now.choice.to)]
   /** Shows the person what would go to who is shown. From here on nobody takes that one's place. */
@@ -216,7 +217,10 @@ export function createSession(o: Options) {
     const is = r.ok ? readShown(r, to) : null
     if (is && !is.unseen.length && !is.doubt) {
       about = null
-      return set({ choice: leave(choice), missed: null, notice: { says: `${nameOf(now.list, to)} has seen all of this conversation by now. Nothing was sent yet. Send once more.`, way: null } }, false)
+      // No text is shown for it, so where it goes is said here, once.
+      const says = isElsewhere(to) ? `${movedSays(to)} It has seen all of this conversation.` : `${nameOf(now.list, to)} has seen all of this conversation by now.`
+      shownAt.set(to, scopeOf(to))
+      return set({ choice: leave(choice), missed: null, notice: { says: `${says} Nothing was sent. Send once more to go on.`, way: null } }, false)
     }
     if (is) shownAt.set(to, scopeOf(to))
     set({ choice: answered(choice, asked, r.ok ? r : null, r.ok ? '' : no || refusal(r).says) }, false)
@@ -690,13 +694,12 @@ export function createSession(o: Options) {
       if (no) return set({ notice: { says: no, way: null } }, false)
       // Another place than they last saw: they see where it is, and what goes there, before anything does.
       if (isElsewhere(to)) {
-        const says = `Where messages to ${nameOf(now.list, to)} go has changed since this page last showed it.`
         if (now.heard.turns.length) {
-          set({ notice: { says, way: null } }, false)
+          set({ notice: { says: movedSays(to), way: null } }, false)
           return cross(subject, name)
         }
         shownAt.set(to, scopeOf(to))
-        return set({ notice: { says: `${says} Nothing was sent. ${one(now.list, to)?.goes ?? ''} Send once more to go on.`, way: null } }, false)
+        return set({ notice: { says: `${movedSays(to)} Nothing was sent. Send once more to go on.`, way: null } }, false)
       }
       if (now.missed?.by === to && now.missed.turns.length) {
         set({ notice: null }, false)
