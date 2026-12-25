@@ -44,10 +44,10 @@ const SIGN_IN = /^(?:[0-9a-f]{32}|[a-z]+=[A-Za-z0-9]{1,40}(?: [a-z]+=[A-Za-z0-9]
 const partsOf = (s: string): Map<string, string> => new Map(s.split(' ').map((p) => (p.includes('=') ? [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)] : ['', p])))
 export const isSignIn = (v: unknown): v is string => typeof v === 'string' && SIGN_IN.test(v) && partsOf(v).size === v.split(' ').length
 export const signInOf = (parts: Record<string, string | null>): string => Object.entries(parts).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${v}`).join(' ')
-/** Whether two are known to be two: something that is said of both is not the same. */
+/** Whether two are not taken for one: something that is said of both is not the same, or one is a single word and the other has parts. */
 export const isOther = (a: string, b: string): boolean => {
-  const one = partsOf(a)
-  return [...partsOf(b)].some(([k, v]) => one.has(k) && one.get(k) !== v)
+  const one = partsOf(a), two = partsOf(b)
+  return one.has('') !== two.has('') || [...two].some(([k, v]) => one.has(k) && one.get(k) !== v)
 }
 /** Whether it says enough to tell one account from every other: the user, and the account they work in. */
 export const isWhole = (s: string | undefined): boolean => {

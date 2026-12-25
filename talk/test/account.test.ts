@@ -318,7 +318,9 @@ test('Codex: what it says of its sign-in is kept part by part, and nothing of it
 })
 
 test('two sign-ins are two where something that is said of both differs, and one is whole with both ids', () => {
-  for (const [a, b, other] of [['kind=a', 'kind=a', false], ['kind=a', 'kind=b', true], ['kind=a user=1', 'user=2', true], ['kind=a user=1', 'kind=a account=1', false], ['kind=a user=1 account=2', 'account=2 user=1', false]] as const) assert.deepEqual([isOther(a, b), isOther(b, a)], [other, other], `${a} and ${b}`)
+  for (const [a, b, other] of [['kind=a', 'kind=a', false], ['kind=a', 'kind=b', true], ['kind=a user=1', 'user=2', true], ['kind=a user=1', 'kind=a account=1', false], ['kind=a user=1 account=2', 'account=2 user=1', false],
+    // One word for all of it is held to one word alone. Beside parts it says nothing that can be compared, and is not taken for the same.
+    ['c'.repeat(32), 'c'.repeat(32), false], ['c'.repeat(32), 'd'.repeat(32), true], ['c'.repeat(32), 'kind=a user=1 account=2', true]] as const) assert.deepEqual([isOther(a, b), isOther(b, a)], [other, other], `${a} and ${b}`)
   assert.deepEqual([undefined, 'kind=a', 'user=1', 'account=1', 'user=1 account=1', 'c'.repeat(32)].map(isWhole), [false, false, false, false, true, true])
   assert.deepEqual([withMore(undefined, 'kind=a'), withMore('kind=a user=1', 'kind=a'), withMore('kind=a', 'user=1')], ['kind=a', 'kind=a user=1', 'kind=a user=1'])
   assert.ok([ONE, 'kind=a', 'c'.repeat(32)].every(isSignIn))
