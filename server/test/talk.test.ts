@@ -316,12 +316,17 @@ test('the process the server starts by itself has the conversations of its data 
   assert.equal((await next.ask({ do: 'state' })).ok, true)
 })
 
+/** A file for what a child was asked, in a folder that no other test has. */
+function keptIn(t: TestContext): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-talk-kept-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
+  return path.join(dir, 'asked.jsonl')
+}
 // Children that say yes to whatever they are asked, or nothing, and keep what they were asked.
 const KEEPS = (answers: boolean): string => `require('readline').createInterface({ input: process.stdin }).on('line', (l) => { require('fs').appendFileSync(process.env.KEPT, l + '\\n'); ${answers ? 'console.log(JSON.stringify({ id: JSON.parse(l).id, ok: true }))' : ''} })`
 
 test('a page that goes is no longer told anything, and only so many may listen at once', async (t) => {
-  const kept = path.join(os.tmpdir(), `inbox-talk-${process.pid}-kept.jsonl`)
-  t.after(() => fs.rmSync(kept, { force: true }))
+  const kept = keptIn(t)
   const b = await bench(t, { ...OFFLINE, KEPT: kept }, { script: KEEPS(true) })
   const pages = await Promise.all(Array.from({ length: MOST_LISTENING }, () => b.listen({ project: 'demo', conversation: 'c' })))
   assert.ok(pages.every((p) => p.status === 200))
@@ -338,8 +343,7 @@ test('a page that goes is no longer told anything, and only so many may listen a
 })
 
 test('only so many requests wait at once: one more is refused at once, and the others are not touched', async (t) => {
-  const kept = path.join(os.tmpdir(), `inbox-talk-${process.pid}-waiting.jsonl`)
-  t.after(() => fs.rmSync(kept, { force: true }))
+  const kept = keptIn(t)
   const b = await bench(t, { ...OFFLINE, KEPT: kept }, { script: KEEPS(false) })
   let answered = 0
   const waiting = Array.from({ length: 50 }, () => b.talk.ask({ do: 'state' }).then((a) => { answered++; return a }))
@@ -501,17 +505,23 @@ test('a look can name who, those of one at once are one, and one that is not in 
   const all = await Promise.all(['', '?provider=offline', '?provider=codex', '?provider=codex'].map(look))
   assert.deepEqual(all.map((r) => [r.status, r.json.provider]), [[200, 'offline'], [200, 'offline'], [200, 'codex'], [200, 'codex']])
   assert.deepEqual([(await look('?provider=somebody')).json.code, (await look('?provider=')).json.code], ['other provider', 'bad request'])
-  const kept = path.join(os.tmpdir(), `inbox-talk-${process.pid}-who.jsonl`)
-  t.after(() => fs.rmSync(kept, { force: true }))
-  const c = await bench(t, { ...OFFLINE, KEPT: kept }, { script: KEEPS(false), lookMs: 1_000 })
-  await Promise.all(['?provider=a', '?provider=a', '?provider=b', ''].map((of) => c.request('GET', LOOK + of, undefined, OWN)))
-  const asked = fs.readFileSync(kept, 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { provider?: string }).provider)
-  assert.deepEqual(asked.sort(), ['a', 'b', undefined])
+  const kept = keptIn(t)
+  // This one holds every look until it is asked for something else, and then says with each how many it was asked for.
+  const script = "const looks = []; require('readline').createInterface({ input: process.stdin }).on('line', (l) => { require('fs').appendFileSync(process.env.KEPT, l + '\\n'); const m = JSON.parse(l); if (m.do === 'look') return looks.push(m); for (const { id, provider } of looks) console.log(JSON.stringify({ id, ok: true, of: provider ?? 'nobody named', looks: looks.length })); console.log(JSON.stringify({ id: m.id, ok: true })) })"
+  const c = await bench(t, { ...OFFLINE, KEPT: kept }, { script }), { ask } = c.talk
+  let came = 0
+  c.talk.ask = (a) => { const answer = ask(a); if (a.do === 'look') came++; return answer }
+  const four = Promise.all(['?provider=a', '?provider=a', '?provider=b', ''].map((of) => c.request('GET', LOOK + of, undefined, OWN)))
+  // All four are at the server's own side of it and none is answered. What the child is told comes to it in order,
+  // so by the time it lets go it has every look that it will ever have of them.
+  await comes(() => came === 4, () => came)
+  assert.equal((await ask({ do: 'state' })).ok, true)
+  assert.deepEqual((await within('the four answers', four, () => linesIn(kept))).map((r) => [r.status, r.json]), ['a', 'a', 'b', 'nobody named'].map((of) => [200, { ok: true, of, looks: 3 }]))
+  assert.deepEqual(linesIn<{ do: string; provider?: string }>(kept).map((l) => [l.do, l.provider]).sort(), [['look', undefined], ['look', 'a'], ['look', 'b'], ['state', undefined]])
 })
 
 test('neither the state, a stream nor any other page asks for a look', async (t) => {
-  const kept = path.join(os.tmpdir(), `inbox-talk-${process.pid}-state.jsonl`)
-  t.after(() => fs.rmSync(kept, { force: true }))
+  const kept = keptIn(t)
   const b = await bench(t, { ...OFFLINE, KEPT: kept }, { script: KEEPS(true) })
   await b.get('/api/talk/state')
   const page = await b.listen({ project: 'demo', conversation: 'c' })
@@ -521,28 +531,30 @@ test('neither the state, a stream nor any other page asks for a look', async (t)
 })
 
 test('a look that does not come has a time of its own: no hook waits, nobody else does, and the process stays', async (t) => {
-  const kept = path.join(os.tmpdir(), `inbox-talk-${process.pid}-look.jsonl`)
-  t.after(() => fs.rmSync(kept, { force: true }))
+  const kept = keptIn(t)
   // It answers everything but a look, and a look it is told of later.
   const script = "let late; require('readline').createInterface({ input: process.stdin }).on('line', (l) => { require('fs').appendFileSync(process.env.KEPT, l + '\\n'); const { id, do: what } = JSON.parse(l); if (what === 'look') late = id; else { console.log(JSON.stringify({ id, ok: true })); if (late) console.log(JSON.stringify({ id: late, ok: true, ready: true })) } })"
   const b = await bench(t, { ...OFFLINE, KEPT: kept }, { script, timeoutMs: 30_000, lookMs: 1_500 })
+  const told = () => linesIn<{ do: string }>(kept).filter((l) => l.do === 'look').length
+  // It runs already, so the time of a look is not spent on its start.
+  assert.equal((await b.get('/api/talk/state')).status, 200)
   let answered = 0
   const looks = [1, 2, 3].map(() => b.request('GET', LOOK, undefined, OWN).then((r) => { answered++; return r }))
-  await comes(() => fs.existsSync(kept))
+  await comes(() => told() > 0)
   const hook = await b.hook()
   assert.deepEqual([hook.status, hook.text, answered], [200, '', 0])
   for (const r of await Promise.all(looks)) {
     assert.equal(r.status, 503)
     assert.ok(!r.json.ok && r.json.code === 'stopped' && /took too long/.test(r.json.error), r.text)
   }
-  assert.equal(fs.readFileSync(kept, 'utf8').trim().split('\n').length, 1, 'those at once are one')
+  assert.equal(told(), 1, 'those at once are one')
   // Its answer comes late and counts for nothing. The process is the same one.
   assert.equal((await b.get('/api/talk/state')).status, 200)
   assert.equal((await b.get('/api/talk/state')).status, 200)
   assert.equal(b.children.length, 1)
   assert.equal(b.children[0]!.process.exitCode, null)
   const more = b.request('GET', LOOK, undefined, OWN)
-  await comes(() => fs.readFileSync(kept, 'utf8').split('look').length === 3)
+  await comes(() => told() === 2)
   await b.get('/api/talk/state')
   assert.deepEqual((await more).json, { ok: true, ready: true }, 'and another click is another look')
 })
