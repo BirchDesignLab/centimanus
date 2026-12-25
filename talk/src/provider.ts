@@ -16,7 +16,9 @@ export type Ask = {
   /** The whole of what is shared for this message. */
   shared: string
   /** The thread to go on with, or null to start one. `last` is the last turn of it that was kept, or null when none was. */
-  thread: (Thread & { last: string | null }) | null
+  thread: (Thread & { last: string | null; account?: string }) | null
+  /** The person said to go on with that thread though nobody can tell whose account it is on. Not where it is known to be another's. */
+  goOn: boolean
   /** The name of every earlier attempt that was given to the thread and never known to be taken. */
   unsure: string[]
   /** The typed messages before this one that this thread answered whole. */
@@ -29,7 +31,8 @@ export type Taken = { ok: true } | { ok: false; why: string }
 export type Tell = {
   /** One event of the answer, numbered from 1 with no gap. It may come twice or out of order. A refused one did not use its number. */
   event(seq: number, said: unknown): Taken
-  thread(how: 'new' | 'resumed', thread: Thread, by: { model: string; effort: string; version: string }): void
+  /** `account` is the account it is on, by a hash (`accountHash`), where the provider can tell. */
+  thread(how: 'new' | 'resumed', thread: Thread, by: { model: string; effort: string; version: string; account?: string }): void
   /** The provider has the message, as its own turn `id`. */
   taken(id: string): void
   note(what: Note, words: string): void
@@ -52,6 +55,11 @@ export type Can = {
   stop: boolean
   /** Go on with its thread, so that it knows the turns it answered. One that cannot has seen none of them. */
   resume: boolean
+  /**
+   * See by itself, before it goes on with a thread whose line has an account, that this one is signed in still. A
+   * model that cannot is gone on with after a start only when the person says so, and so is a thread with none.
+   */
+  account: boolean
 }
 export type About = {
   id: ProviderId

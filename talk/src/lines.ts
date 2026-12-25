@@ -21,7 +21,7 @@ export const isProvider = (v: unknown): v is ProviderId => typeof v === 'string'
 export const PROBLEMS = [
   'not signed in', 'no room', 'other version', 'not found', 'closed', 'child died', 'no answer', 'turn failed', 'interrupted',
   'thread gone', 'thread archived', 'thread busy', 'thread moved on', 'other tool', 'limits not taken', 'past its limits',
-  'part missing', 'too long', 'restarted', 'shut down', 'script',
+  'part missing', 'too long', 'account not known', 'restarted', 'shut down', 'script',
 ] as const
 export type Problem = (typeof PROBLEMS)[number]
 
@@ -57,8 +57,8 @@ export type Body =
   | { kind: 'message'; turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string; unseen?: string[]; included?: string[]; model?: string; scope?: string }
   /** The same turn again. It has a text of its own only where that is not what the try before it was given. */
   | ({ kind: 'retry'; turn: string; attempt: number } & Partial<Told>)
-  /** Which thread answers, and whether it was made now or gone on with. `scope` is where it is, as in a message. */
-  | { kind: 'thread'; turn: string; attempt: number; how: 'new' | 'resumed'; thread: Thread; model: string; effort: string; version: string; scope?: string }
+  /** Which thread answers, and whether it was made now or gone on with. `scope` is where it is, as in a message, and `account` a hash of the account it is on, where that could be told. */
+  | { kind: 'thread'; turn: string; attempt: number; how: 'new' | 'resumed'; thread: Thread; model: string; effort: string; version: string; scope?: string; account?: string }
   /** The provider has the message, as its own turn `id`. */
   | { kind: 'taken'; turn: string; attempt: number; id: string }
   | { kind: 'event'; event: CanvasEvent }
@@ -82,7 +82,7 @@ export type Line = { line: number; at: number; provider: ProviderId } & Body
 export type Attempt = { attempt: number; next: number; said: string; thread: string | null; closed: 'done' | 'failed' | 'cancelled' | null; stopping: boolean; taken: string | null; end: End | null; told?: Told }
 export type Turn = { turn: string; provider: ProviderId; unseen?: string[]; included?: string[]; model?: string; scope?: string; message: string; subject: string; label: string; base: number; text: string; shared: string; attempts: Attempt[] }
 /** A thread as the last line of it says, and the last turn of it that we kept. */
-export type Kept = Thread & { last: string | null; scope?: string }
+export type Kept = Thread & { last: string | null; scope?: string; account?: string }
 export type State = {
   lines: number
   conversation: string
@@ -246,11 +246,14 @@ export function take(s: State, v: unknown): void {
       const t = (l.thread ?? {}) as Record<string, unknown>
       const thread = { id: text(t.id, 'the thread'), createdAt: whole(t.createdAt, 'the time of the thread'), tool: whole(t.tool, 'the version of the tool') }
       for (const k of ['model', 'effort', 'version']) text(l[k], `the ${k}`)
-      const scope = hashIn(l.scope, 'where a thread is'), as = { ...thread, ...(scope === undefined ? {} : { scope }) }
+      const scope = hashIn(l.scope, 'where a thread is'), account = hashIn(l.account, 'the account of a thread')
+      const as = { ...thread, ...(scope === undefined ? {} : { scope }), ...(account === undefined ? {} : { account }) }
       if (l.how === 'resumed') {
         if (had?.id !== thread.id || had.createdAt !== thread.createdAt) return wrong('a thread is gone on with that was not kept')
         if (had.scope !== scope) return wrong('a thread is gone on with somewhere else than where it was made')
-        s.threads.set(provider, { ...as, last: had.last })
+        if (account !== undefined && had.account !== undefined && account !== had.account) return wrong('a thread is gone on with on another account')
+        // Where it could not be told this time, what was known of it still is.
+        s.threads.set(provider, { ...(had.account === undefined ? {} : { account: had.account }), ...as, last: had.last })
       } else if (l.how === 'new') s.threads.set(provider, { ...as, last: null })
       else wrong('a thread is neither new nor gone on with')
       attempt.thread = thread.id

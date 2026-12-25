@@ -227,7 +227,7 @@ test('without the second yes neither program is started', async (t) => {
         event: () => ({ ok: true }), thread: () => void said.push('thread'), taken: () => void said.push('taken'), note: () => void said.push('note'),
         ended(e) { said.push(e.how === 'failed' ? e.problem : e.how); resolve() },
       }
-      provider.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, unsure: [], before: [] }, tell)
+      provider.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, goOn: false, unsure: [], before: [] }, tell)
     })
     await provider.close()
     return said

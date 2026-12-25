@@ -104,14 +104,17 @@ test('no second yes, and no program: what is missing is said, and what hangs on 
 })
 
 test('the version is one of those that were tested, or it is missing, or it is not known', async (t) => {
-  const of = async (version: Does): Promise<Item> => item(await looking(t, { version }).look(), 'version')
+  const of = async (version: Does): Promise<Item> => {
+    const l = looking(t, { version }), said = await l.look()
+    assert.doesNotMatch(wordsOf(said, l), /somebody/)
+    return item(said, 'version')
+  }
   const other = await of({ says: '2.1.332 (Claude Code)\n' })
   assert.deepEqual([other.is, /2\.1\.332.*2\.1\.331/.test(other.words), /2\.1\.331/.test(other.fix ?? '')], ['missing', true, true])
   const odd: [string, Does][] = [['no name', { says: '2.1.331\n' }], ['more', { says: '2.1.331 (Claude Code)\nand more\n' }], ['a path', { says: 'C:\\Users\\somebody (Claude Code)' }], ['it fails', { ...VERSION, code: 1 }], ['nothing', {}]]
   for (const [what, does] of odd) {
     const said = await of(does)
     assert.equal(said.is, 'not known', what)
-    assert.doesNotMatch(JSON.stringify(said), /somebody/)
   }
 })
 

@@ -370,7 +370,7 @@ test('after a restart a thread is gone on with only when its id, its time and ou
     const r = reading(talk, b.where)
     const from = r.lines.length
     const go = async (): Promise<End> => {
-      talk.ask({ do: 'send', ...b.where, message: 'again', provider: 'codex', subject: 's', label: 'l', base: 0, text: 'two' })
+      talk.ask({ do: 'send', ...b.where, message: 'again', goOn: true, provider: 'codex', subject: 's', label: 'l', base: 0, text: 'two' })
       return r.ended(from)
     }
     const how = (): string | null => {
@@ -491,7 +491,7 @@ test('a thread made for another version of the tool is not gone on with', async 
   const talk = b.make()
   const r = reading(talk, b.where)
   const from = r.lines.length
-  talk.ask({ do: 'send', ...b.where, message: 'again', provider: 'codex', subject: 's', label: 'l', base: 0, text: 'two' })
+  talk.ask({ do: 'send', ...b.where, message: 'again', goOn: true, provider: 'codex', subject: 's', label: 'l', base: 0, text: 'two' })
   assert.equal(problemOf(await r.ended(from)), 'failed: other tool')
   assert.equal(b.heard().filter((h) => h.started).length, 1, 'and no program is started for it')
 })
@@ -527,7 +527,7 @@ test('an answer that is over says nothing more, whatever still comes', async (t)
   const provider = b.provider()
   closing(t, () => provider.close())
   const said: string[] = []
-  const run = provider.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, unsure: [], before: [] }, {
+  const run = provider.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, goOn: false, unsure: [], before: [] }, {
     event: () => { said.push('event'); return { ok: true } },
     thread: () => void said.push('thread'), taken: () => void said.push('taken'), note: () => void said.push('note'), ended: (e) => void said.push(e.how),
   })

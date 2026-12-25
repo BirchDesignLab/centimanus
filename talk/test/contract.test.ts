@@ -99,7 +99,7 @@ test('one more is an entry in the list: it is named, let through and looked at l
   closing(t, () => talk.close())
   const said = talk.ask({ do: 'state' }) as { first: string; providers: { id: string; ready: boolean; can: object }[] }
   assert.deepEqual([said.first, said.providers.map((p) => [p.id, p.ready])], ['third-one', [['third-one', true], ['offline', true]]])
-  assert.deepEqual(said.providers[0]!.can, { propose: false, stop: true, resume: true })
+  assert.deepEqual(said.providers[0]!.can, { propose: false, stop: true, resume: true, account: false })
   assert.equal((await lookOf(env, data, known).look()).provider, 'third-one')
   const c = begun(talk), r = reading(talk, c.where)
   c.send('hello')
@@ -116,7 +116,7 @@ test('the second yes is not left to the adapter: one that forgets it is closed a
     assert.deepEqual([it!.id, it!.goes, it!.can], ['forgets', p.provider.goes, p.provider.can], 'who it is can be read')
     // Whoever calls it, and whatever they asked before.
     const ended: unknown[] = [], tell = { event: () => ({ ok: true as const }), thread() {}, taken() {}, note() {}, ended: (e: unknown) => void ended.push(e) }
-    const run = it!.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, unsure: [], before: [] }, tell)
+    const run = it!.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, goOn: false, unsure: [], before: [] }, tell)
     run.cancel()
     run.abandon()
     assert.equal(p.asks.length - before, open ? 1 : 0, String(live))
@@ -197,13 +197,18 @@ for (const id of Object.keys(rigs)) {
     assert.deepEqual(w.stands(), ['resumed', ['t1']])
   })
 
-  test(`${id}: after a restart it goes on where it was, with every turn before`, async (t) => {
+  test(`${id}: after a restart it goes on where it was, with every turn before, once the person has said so where it is a model`, async (t) => {
     const w = world(t, id)
     await w.whole(FIRST)
     await w.talk.close()
     const { talk } = w.start(), r = reading(talk, w.where), from = r.lines.length
     assert.deepEqual(w.stands(talk), ['resumed', []])
-    talk.ask({ do: 'send', ...w.where, provider: id, message: 'next', subject: 's', label: 'l', base: 0, text: SECOND })
+    const next = { do: 'send', ...w.where, provider: id, message: 'next', subject: 's', label: 'l', base: 0, text: SECOND }
+    if (w.p.kind === 'model') {
+      assert.equal(refused(() => talk.ask(next)), 'account not known')
+      assert.equal(r.lines.length, from)
+    }
+    talk.ask({ ...next, goOn: true })
     assert.equal((await r.ended(from)).how, 'done')
     const [first, second] = threads(r.lines)
     if (first) assert.deepEqual(second, ['resumed', first[1]])

@@ -75,7 +75,7 @@ test('one conversation has turns with several: each line is of who it went to, a
   whole(a, 'resumed', 'th-a', 'a-2')
   // And the same after a restart.
   const [a2, b2] = [puppet('codex'), puppet('other-one')], next = talkOn(dir, [a2.provider, b2.provider])
-  next.ask(knowing(next, { do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'four', include: [] }))
+  next.ask(knowing(next, { do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'four', include: [], goOn: true }))
   assert.deepEqual(b2.last().ask.thread, { ...thread('th-b'), last: 'b-1' })
 
   assert.deepEqual(messages(r.lines).map((m) => [m.turn, m.provider, m.model]), [['t1', 'codex', 'codex-1'], ['t2', 'other-one', 'other-one-1'], ['t3', 'codex', 'codex-1']])
@@ -348,8 +348,8 @@ test('the list says of each who it is and what it can, and a missing "can" is a 
   const { providers, ...rest } = talk.ask({ do: 'state' }) as { providers: object[] }
   assert.deepEqual(rest, { first: 'codex', provider: 'codex', ready: true })
   assert.deepEqual(providers, [
-    { id: 'codex', name: 'Codex', kind: 'model', at: 'Somewhere', model: 'codex-1', goes: 'It goes to codex.', scope: scopeOf(talk, 'codex'), can: { propose: true, stop: true, resume: true }, ready: true },
-    { id: 'plain', name: 'Plain', kind: 'model', at: 'Somewhere', model: null, goes: 'It goes to plain.', scope: scopeOf(talk, 'plain'), can: { propose: false, stop: false, resume: false }, ready: false, why: 'closed' },
+    { id: 'codex', name: 'Codex', kind: 'model', at: 'Somewhere', model: 'codex-1', goes: 'It goes to codex.', scope: scopeOf(talk, 'codex'), can: { propose: true, stop: true, resume: true, account: false }, ready: true },
+    { id: 'plain', name: 'Plain', kind: 'model', at: 'Somewhere', model: null, goes: 'It goes to plain.', scope: scopeOf(talk, 'plain'), can: { propose: false, stop: false, resume: false, account: false }, ready: false, why: 'closed' },
   ])
   assert.equal(refused(() => begun(talk, 'demo', 'plain')), 'nobody')
   for (const id of ['', 'Codex', '9x', 'a b', '../x', 'none', 'x'.repeat(41)]) assert.throws(() => talkOn('unused', puppet('x', { id }).provider), /id/, id)
@@ -435,7 +435,7 @@ test('a restart, a close and a cut while the second one answers: the end is of t
     const end = lines.at(-1)!
     assert.ok(end.kind === 'ended' && end.provider === 'other-one' && end.how === 'broken off' && end.problem === (closed && !cut ? 'shut down' : 'restarted'), `${what}: ${JSON.stringify(end)}`)
     assert.deepEqual(lines.filter((l) => l.kind === 'cut').map((l) => l.provider), cut ? ['codex'] : [], what)
-    next.ask(knowing(next, { do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'three', include: [] }))
+    next.ask(knowing(next, { do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'three', include: [], goOn: true }))
     assert.deepEqual(b2.last().ask.thread, { ...thread('th-b'), last: 'b-1' }, what)
   }
 })

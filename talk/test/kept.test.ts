@@ -35,7 +35,7 @@ test('after a restart an answer under way is broken off, once, and can be tried 
   assert.ok(fs.readFileSync(h.file, 'utf8').startsWith(h.text), 'what was there is as it was')
   const p = puppet()
   const next = talkOn(h.dir, p.provider)
-  assert.deepEqual(next.ask({ do: 'retry', provider: 'codex', ...h.where, turn: 't2', attempt: 1 }), { provider: 'codex', turn: 't2', attempt: 1 })
+  assert.deepEqual(next.ask({ do: 'retry', provider: 'codex', ...h.where, turn: 't2', attempt: 1, goOn: true }), { provider: 'codex', turn: 't2', attempt: 1 })
 })
 
 test('a restart after a stop, or between the last event and its end, says what is known', (t) => {
@@ -67,7 +67,7 @@ test('a line cut short at any byte is passed over and said, and the conversation
     assert.ok(!kindsIn(lines).slice(-3).includes('say'), 'the half line is not told')
     assert.deepEqual(kept(h.dir, h.where), lines, 'and it reads the same the next time')
     const p = puppet()
-    assert.equal(refused(() => talkOn(h.dir, p.provider).ask({ do: 'retry', provider: 'codex', ...h.where, turn: 't2', attempt: 1 })), null)
+    assert.equal(refused(() => talkOn(h.dir, p.provider).ask({ do: 'retry', provider: 'codex', ...h.where, turn: 't2', attempt: 1, goOn: true })), null)
     assert.equal(damaged(h.dir, h.where), null)
   }
   // The whole line without its end was written, so it counts.
@@ -199,7 +199,7 @@ test('what was kept can be read though nothing can be written: the first look an
     assert.match(String(talk.ask({ do: 'kept', ...h.where }).closed), /could not be written to the disk/, 'and the page is told that no more is taken')
     for (const look of [1, 2]) assert.equal((talk.ask({ do: 'kept', ...h.where }) as { lines: Line[] }).lines.length, lines, String(look))
     let words = ''
-    try { talk.ask({ do: 'retry', provider: 'codex', ...h.where, turn: 't2', attempt: 1 }) } catch (e) { words = (e as Error).message }
+    try { talk.ask({ do: 'retry', provider: 'codex', ...h.where, turn: 't2', attempt: 1, goOn: true }) } catch (e) { words = (e as Error).message }
     assert.match(words, /could not be written to the disk \(EROFS\)/)
     assert.equal(refused(() => reading(talk, h.where)), 'not written')
     assert.equal(p.asks.length, 0)

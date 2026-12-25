@@ -732,7 +732,7 @@ test('a session is never looked for by a name that is no id of ours, nor gone on
     const file = journal(b.data, b.where.conversation), text = fs.readFileSync(file, 'utf8')
     fs.writeFileSync(file, text.replace(from, to))
     const talk = b.make(), r = reading(talk, b.where), at = r.lines.length
-    talk.ask({ do: 'send', ...b.where, message: 'again', provider: 'claude', subject: 's', label: 'l', base: 0, text: 'two' })
+    talk.ask({ do: 'send', ...b.where, message: 'again', goOn: true, provider: 'claude', subject: 's', label: 'l', base: 0, text: 'two' })
     assert.equal(problemOf(await r.ended(at)), `failed: ${problem}`, what)
     assert.equal(b.starts().length, 1)
   }
@@ -946,7 +946,7 @@ test('nobody can turn it on without both names, and "yes" is not one of them', a
     assert.ok(!is.ready && is.why.startsWith(open ? 'Claude Code was not found' : 'Claude is set but not let through'), `${what}: ${JSON.stringify(is)}`)
     assert.equal(letThrough(env).ids.includes('claude'), open, what)
     const ends: string[] = []
-    await new Promise<void>((resolve) => void it.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, unsure: [], before: [] }, {
+    await new Promise<void>((resolve) => void it.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, goOn: false, unsure: [], before: [] }, {
       event: () => ({ ok: true }), thread: () => void ends.push('thread'), taken: () => void ends.push('taken'), note: () => void ends.push('note'), ended(e) { ends.push(e.how === 'failed' ? e.problem : e.how); resolve() },
     }))
     assert.deepEqual(ends, [open ? 'not found' : 'closed'], what)
