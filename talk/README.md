@@ -41,11 +41,23 @@ A conversation is one file, `<data>/talk/<conversation>/journal.jsonl`. It is on
 
 ## What Codex can do
 
-It can call one tool, `design.propose`, with the operations of the canvas (`../atlas/src/canvas/events.ts`). It has no environment to run anything in, no approvals, a read-only sandbox, no network, an empty folder, and its other tools and your MCP servers are turned off. Anything else it asks for is refused and said. If it starts anything else, in whatever thread or turn, it is ended. One of your MCP servers that says it is starting or ready before your message goes out means that the message does not go out, and after that Codex is ended.
+It can call one tool, `design.propose`, with the operations of the canvas (`../atlas/src/canvas/events.ts`). It has no environment to run anything in, no approvals, a read-only sandbox, no network, an empty folder, and your MCP servers and every tool of its own that has a switch are turned off. One has none for this model: `exec`, which runs JavaScript with no files and no network. Nothing is told of what it runs. Anything else it asks for is refused and said. If it starts anything else, in whatever thread or turn, it is ended. One of your MCP servers that says it is starting or ready before your message goes out means that the message does not go out, and after that Codex is ended.
 
-The `notify` program in your Codex settings is turned off for these conversations (`notify=[]`), since it may be run after each turn with the text. That was not seen with the real Codex, and the schema has no key of that name to check it against.
+The `notify` program in your Codex settings is turned off for these conversations (`notify=[]`), since it may be run after each turn with the text.
 
-These limits hold the model, not the program: `codex` itself runs with your rights. That they hold in the real one has not been seen.
+These limits hold the model, not the program: `codex` itself runs with your rights.
+
+**What Codex adds to a message by itself:** its own instructions (about 18,000 characters), the descriptions of the tools above, and the `AGENTS.md` of its home, if there is one. A note in the conversation says when it loaded such a file. What it would say of its sandbox, the date and your time zone is turned off.
+
+**What was seen of the real one.** Version 0.177.4 on Windows was run with these settings against a made-up model on the same machine, with a home of its own (`scripts/probes/talk-real-codex.mjs`, which pays for nothing):
+
+- The model was offered `design.propose`, `exec` and the `wait` that goes with it, on the first message and on every one after.
+- Asked for a shell, a patch, a tool server or another agent, it did nothing, and no file was written.
+- The tool servers and the `notify` program in its settings were not started. Skills, and the instructions and settings of a project above its folder, were not given to the model.
+- Text and proposals came through, a stop was confirmed, and a conversation was gone on with after an end, after a stop and after Codex was ended in the middle of an answer.
+- It tried to reach nothing but the made-up model, as far as its proxy settings and one look at its connections show.
+
+**What was not:** a message to the real model, a signed-in account and its limits, the connection a signed-in Codex opens as a thread starts, and another system than Windows. Which tools there are hangs on what Codex knows of the model, which it may renew from its account.
 
 ## Before a message goes out
 

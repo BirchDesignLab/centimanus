@@ -1,6 +1,7 @@
 // The Codex adapter against a stand-in for the program (`fake-app-server.ts`), written from the schema
 // of version 0.177.4. No Codex is started here: the adapter is given the stand-in as its program, and
-// the way to the real one is only tried where it refuses. What the real one does was not seen.
+// the way to the real one is only tried where it refuses. The real one is run against a made-up model by
+// `scripts/probes/talk-real-codex.mjs`, on purpose and not here.
 
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
@@ -56,8 +57,8 @@ test('it is given no power: how it is started, and what every request says', asy
     assert.equal(s.home, path.join(b.dir, 'home'), 'its own home stays')
     assert.deepEqual(s.names.filter((n) => /^(CLAUDE|ANTHROPIC|OPENAI|CODEX|CENTIMANUS|ONETOOL)/i.test(n)).sort(), ['CODEX_EXEC_SERVER_URL', 'CODEX_HOME'])
     assert.equal(fs.realpathSync.native(s.cwd), fs.realpathSync.native(path.join(b.data, 'empty')))
-    for (const off of ['shell_tool', 'view_image', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'goals', 'hooks']) assert.equal(s.args[s.args.indexOf(off) - 1], '--disable', off)
-    for (const set of ['web_search="disabled"', 'agents.enabled=false', 'project_doc_max_bytes=0', 'skills.include_instructions=false', 'tools.experimental_request_user_input.enabled=false', 'notify=[]']) assert.equal(s.args[s.args.indexOf(set) - 1], '-c', set)
+    for (const off of ['shell_tool', 'view_image', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'goals', 'hooks', 'sleep_tool']) assert.equal(s.args[s.args.indexOf(off) - 1], '--disable', off)
+    for (const set of ['web_search="disabled"', 'agents.enabled=false', 'project_doc_max_bytes=0', 'skills.include_instructions=false', 'tools.experimental_request_user_input.enabled=false', 'notify=[]', 'include_permissions_instructions=false', 'include_environment_context=false']) assert.equal(s.args[s.args.indexOf(set) - 1], '-c', set)
   }
   const [started] = b.of('thread/start')
   const [resumed] = b.of('thread/resume')
@@ -381,8 +382,20 @@ test('after a restart a thread is gone on with only when its id, its time and ou
   assert.equal((await good.go()).how, 'done')
   assert.equal(good.how(), 'resumed')
 
+  // As the real one does (scripts/probes/talk-real-codex.mjs): it names the time of its answer as it
+  // starts a thread, and the time of its own record, made a moment before, ever after. So where a second
+  // turned in between, the two differ. The time that was kept stays.
+  for (const back of [1, 60]) {
+    const b = await start()
+    b.change((th) => { th.createdAt -= back })
+    assert.equal((await b.go()).how, 'done', `${back} s`)
+    assert.equal(b.how(), 'resumed')
+    assert.equal(new Set(b.r.lines.flatMap((l) => (l.kind === 'thread' ? [l.thread.createdAt] : []))).size, 1)
+  }
+
   const moved: [string, (th: { createdAt: number; turns: { id: string; client: string }[] }) => void][] = [
-    ['another time', (th) => { th.createdAt++ }],
+    ['a later time', (th) => { th.createdAt++ }],
+    ['a time too far back', (th) => { th.createdAt -= 61 }],
     ['a turn that is not ours', (th) => { th.turns.push({ id: 'turn-x', client: 'somebody' }) }],
     ['our last turn is gone', (th) => { th.turns.pop() }],
   ]
@@ -623,6 +636,9 @@ test('no address, secret or place on this machine is left in a text from outside
     ['"C:\\Users\\Jo Smith" and D:\\Work Files\\x are gone', '"(a path)" and (a path) are gone'],
     ['C:\\Users\\Jo Smith and D:\\x\\y are gone', '(a path) (a path) are gone'],
     ['at C:\\Users\\jo: denied', 'at (a path) denied'],
+    // As the real one said it (scripts/probes/talk-real-codex.mjs): an address of a page is no path.
+    ['Visit https://chatgpt.com/settings/usage to purchase more credits', 'Visit https://chatgpt.com/settings/usage to purchase more credits'],
+    ['see file:///C:/work/x', 'see file:///(a path)'],
   ] as const) assert.equal(scrub(text), out)
   assert.equal(scrub({}), '')
   assert.ok(scrub('x '.repeat(5000)).length <= 300)
