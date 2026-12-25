@@ -7,15 +7,18 @@ import path from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createClaude } from '../src/claude.ts'
-import { codexHome, createCodex, signInIn } from '../src/codex.ts'
+import { ARGS, codexHome, createCodex, signInIn } from '../src/codex.ts'
 import type { Line } from '../src/lines.ts'
 import type { About } from '../src/provider.ts'
 import { goesTo, idHash, isOther, isSignIn, isWhole, oneForm, signInOf, withMore } from '../src/scope.ts'
 import { providersOf } from '../src/settings.ts'
 import type { Talk } from '../src/talk.ts'
 import { bench, problemOf } from './bench.ts'
+import { claudeBench } from './claude-bench.ts'
 import type { Plan } from './fake-app-server.ts'
-import { begun, digestFor, folder, journal, knowing, puppet, reading, refusal, refused, SUBJECT, talkOn } from './helpers.ts'
+import { begun, digestFor, folder, journal, knowing, puppet, reading, refusal, refused, scopeOf, SUBJECT, talkOn } from './helpers.ts'
+import { wait } from './wait.ts'
+import { linesIn } from './whole.ts'
 
 const by = { model: 'm', effort: 'low', version: '1' }
 const FIELDS = { subject: SUBJECT, label: 'Tests on #12', base: 0 }
@@ -330,6 +333,38 @@ test('a folder that comes to be another one is seen without a restart', (t) => {
   fs.rmdirSync(link)
   fs.symlinkSync(path.join(dir, 'b'), link, 'junction')
   assert.notEqual(goesTo(p), was)
+})
+
+test('where the folder comes to be another one while a message is made ready, nothing goes out, and that is said', async (t) => {
+  for (const who of ['codex', 'claude'] as const) for (const swaps of [true, false]) {
+    let swap = (): void => {}, fake = ''
+    const args = (more: string[]) => { swap(); return { ok: true as const, program: { file: process.execPath, args: [path.join(import.meta.dirname, who === 'codex' ? 'fake-app-server.ts' : 'fake-claude.ts'), fake, ...more] } } }
+    const root = fs.realpathSync.native(folder(t)), link = path.join(root, 'link')
+    for (const d of ['a', 'b']) fs.mkdirSync(path.join(root, d))
+    fs.symlinkSync(path.join(root, 'a'), link, 'junction')
+    const b = who === 'codex' ? bench(t, {}, { program: () => args(ARGS), env: { ...process.env, CODEX_HOME: link } }) : claudeBench(t, {}, { program: args })
+    fake = b.fake
+    if (who === 'claude') fs.symlinkSync(link, path.join(b.data, 'claude'), 'junction')
+    // Once the message is there, which is after it was held to the place that was shown.
+    swap = () => {
+      if (!swaps || !b.r.lines.some((l) => l.kind === 'message')) return
+      swap = () => {}
+      fs.rmdirSync(link)
+      fs.symlinkSync(path.join(root, 'b'), link, 'junction')
+    }
+    b.send('some words', { scope: scopeOf(b.talk, who) })
+    const end = await b.r.ended()
+    if (!swaps) {
+      assert.equal(end.how, 'done', who)
+      continue
+    }
+    assert.equal(problemOf(end), 'failed: place changed', who)
+    assert.match((end as { words: string }).words, new RegExp(`the folder with the sign-in of ${who === 'codex' ? 'Codex' : 'Claude'} came to be another one, so nothing was sent\\. Send it as a new message`))
+    assert.ok(!b.r.lines.some((l) => l.kind === 'thread' || l.kind === 'taken'))
+    assert.ok(!linesIn<{ method?: string }>(path.join(b.fake, 'heard.jsonl')).some((h) => h.method === 'message' || h.method === 'initialize'), 'no program was started for it')
+    await wait('the engine counts no call for it', () => b.held().filter((h) => h.asked).length === b.held().filter((h) => h.letGo).length, { heard: b.held })
+    assert.equal(refused(() => b.retry('t1', 1)), 'other provider')
+  }
 })
 
 test('the settings hand on who is live and where each is, with the second yes and without it', (t) => {

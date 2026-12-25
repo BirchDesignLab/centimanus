@@ -48,6 +48,7 @@ const wordsOf = (name: string): Record<Problem, string> => ({
   restarted: 'The inbox stopped while this answer was under way.',
   'shut down': 'The inbox was closed while this answer was under way.',
   'account not known': `This time ${name} did not say enough of its sign-in to tell whether the account is still the same, so the thread was left as it is, and nothing was sent. If you try again, you are asked whether to go on with it.`,
+  'place changed': `While this message was made ready, the folder with the sign-in of ${name} came to be another one, so nothing was sent. Send it as a new message.`,
   script: 'The offline script was told to stop here.',
 })
 /** Codex's. Those that name nobody are everybody's. */

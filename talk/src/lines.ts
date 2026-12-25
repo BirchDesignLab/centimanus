@@ -21,7 +21,7 @@ export const isProvider = (v: unknown): v is ProviderId => typeof v === 'string'
 export const PROBLEMS = [
   'not signed in', 'no room', 'other version', 'not found', 'closed', 'child died', 'no answer', 'turn failed', 'interrupted',
   'thread gone', 'thread archived', 'thread busy', 'thread moved on', 'other tool', 'limits not taken', 'past its limits',
-  'part missing', 'too long', 'account not known', 'restarted', 'shut down', 'script',
+  'part missing', 'too long', 'account not known', 'place changed', 'restarted', 'shut down', 'script',
 ] as const
 export type Problem = (typeof PROBLEMS)[number]
 

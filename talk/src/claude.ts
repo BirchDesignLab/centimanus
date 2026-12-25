@@ -279,7 +279,11 @@ export function createClaude(o: ClaudeOptions): Provider {
   const holds = new Set<Hold>()
   const holding = new Map<string, Promise<void>>()
 
+  /** Where its sign-in and its sessions are now. */
+  const scope = (): string => homeScope('claude', 'Anthropic', home)
+
   function send(ask: Ask, tell: Tell): Run {
+    const place = scope()
     const message = uuidOf(ask.name)
     let claude: Pipe | null = null
     let hold: Hold | null = null
@@ -503,6 +507,10 @@ export function createClaude(o: ClaudeOptions): Provider {
       })
 
       // Asking may take a while, so it is looked at once more, right before it is gone on with.
+      if (scope() !== place) {
+        mine.end()
+        return fail('place changed')
+      }
       const since = kept && amiss(kept)
       if (since) {
         mine.end()
@@ -566,7 +574,7 @@ export function createClaude(o: ClaudeOptions): Provider {
 
   return {
     id: 'claude', name: 'Claude', kind: 'model', at: 'Anthropic', model: CLAUDE_MODEL, goes: GOES,
-    get scope() { return homeScope('claude', 'Anthropic', home) },
+    get scope() { return scope() },
     can: { propose: true, stop: true, resume: true },
     ready() {
       const found = o.program(VERSION_ARGS)

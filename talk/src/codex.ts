@@ -154,7 +154,11 @@ export function createCodex(o: CodexOptions): Provider {
   const holds = new Set<Hold>()
   const holding = new Map<string, Promise<void>>()
 
+  /** Where its sign-in and its threads are now. */
+  const scope = (): string => homeScope('codex', 'OpenAI', codexHome(o.env ?? process.env, o.folder))
+
   function send(ask: Ask, tell: Tell): Run {
+    const place = scope()
     let codex: Line | null = null
     let hold: Hold | null = null
     let held = false
@@ -269,6 +273,8 @@ export function createCodex(o: CodexOptions): Provider {
       const before = ask.thread && holding.get(ask.thread.id)
       if (before && !(await within(before, LEAVE_MS * 2))) fail('thread busy')
       if (over) return
+      // The yes was for that one, and the wait may have been long. Codex reads the folder as it starts.
+      if (scope() !== place) fail('place changed')
 
       const line = codex = connect(found.program, { cwd: o.folder, env: envOf(o.env ?? process.env) }, {
         told, asked,
@@ -404,7 +410,7 @@ export function createCodex(o: CodexOptions): Provider {
 
   return {
     id: 'codex', name: 'Codex', kind: 'model', at: 'OpenAI', model: MODEL, goes: GOES,
-    get scope() { return homeScope('codex', 'OpenAI', codexHome(o.env ?? process.env, o.folder)) },
+    get scope() { return scope() },
     can: { propose: true, stop: true, resume: true, account: true },
     ready() {
       const found = o.program()
