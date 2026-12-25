@@ -13,7 +13,7 @@ import { DOUBLE_MS, WAITS } from '../../web/src/atlas/talk/session.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
 import { atItsEnd, held, idle, keyIn, mapHears, pickedIn, sessions, stepsOf, talking } from '../../web/src/atlas/talk/sight.ts'
 import { LONGEST, stateWords, unfit } from '../../web/src/atlas/talk/words.ts'
-import { FIRST, SECOND, settle, SUBJECT, world } from './atlas-talk-help.ts'
+import { FIRST, SECOND, settle, SUBJECT, state as answersAs, world } from './atlas-talk-help.ts'
 
 type World = ReturnType<typeof world>
 const ids = (s: Session) => see(s.now().design!).map((p) => p.id)
@@ -64,14 +64,14 @@ test('who answers is asked again when the thread opens and when a stream opens',
   assert.equal(s.now().who?.provider, 'offline', 'by the thread that opened')
   // An answer that took longer than the next one does not count.
   const { state } = w.client, late: (() => void)[] = []
-  w.client.state = async () => { await new Promise<void>((go) => late.push(go)); return { ok: true, provider: 'codex', ready: true } }
+  w.client.state = async () => { await new Promise<void>((go) => late.push(go)); return answersAs('codex') }
   const slow = s.ask()
   w.client.state = state
   await s.ask()
   late[0]!()
   await slow
   assert.equal(s.now().who?.provider, 'offline')
-  // One that is sent again after a change is for who is shown then.
+  // One that is sent again after a change is for whom it was sent, and they are not here any more.
   s.fresh()
   w.net.lose = 'before'
   await w.say(s, SECOND)
@@ -304,7 +304,7 @@ test('where nobody can answer any more the canvas is idle, and what had arrived 
     'the lines cannot be written': (w) => { const { kept } = w.client; w.client.kept = async (at) => ({ ...await kept(at), closed: 'The disk is full.' }) },
     'the server does not have it': (w) => { w.client.kept = async () => ({ ok: false, code: 'no conversation', error: '' }) },
     'nobody answers': (w) => { w.client.kept = async () => ({ ok: false, code: 'nobody', error: 'Nobody answers.' }) },
-    'another one answers': (w) => { w.client.state = async () => ({ ok: true, provider: 'codex', ready: true }) },
+    'another one answers': (w) => { w.client.state = async () => answersAs('codex') },
   }
   for (const [name, happens] of Object.entries(ways)) {
     const w = world(t), s = await w.visit()
@@ -327,10 +327,10 @@ test('where nobody can answer any more the canvas is idle, and what had arrived 
   await w.say(s, FIRST)
   w.give(3)
   const answers = async (r: Awaited<ReturnType<typeof state>>) => { w.client.state = async () => r; await s.ask(); return [idle(s.now()), standing(s.now().design!).state] }
-  assert.deepEqual(await answers({ ok: true, provider: 'offline', ready: false, why: 'No room until 5.' }), [false, 'arriving'], 'the answer goes on, and can be stopped')
+  assert.deepEqual(await answers(answersAs('offline', { ready: false, why: 'No room until 5.' })), [false, 'arriving'], 'the answer goes on, and can be stopped')
   assert.deepEqual(await answers({ ok: false, code: 'unknown', error: '' }), [false, 'arriving'])
-  assert.deepEqual(await answers({ ok: true, provider: 'codex', ready: true }), [true, 'lost'])
-  assert.deepEqual(await answers({ ok: true, provider: 'offline', ready: true }), [false, 'arriving'], 'back, and still being written')
+  assert.deepEqual(await answers(answersAs('codex')), [true, 'lost'])
+  assert.deepEqual(await answers(answersAs('offline')), [false, 'arriving'], 'back, and still being written')
 })
 
 test('the first piece does not take the map from under a hand, and says that it is there', async (t) => {
@@ -605,7 +605,7 @@ test('what is typed is in sight when nobody answers, and an empty page has the l
   assert.equal(talking(s.now()), false)
   const now = s.now()
   assert.ok(talking({ ...now, who: null }) && talking({ ...now, who: { provider: 'offline', ready: true, why: '' } }) && talking({ ...now, current: 'c' }))
-  assert.ok(talking({ ...now, shut: { says: 'x', way: null } }) && talking({ ...now, sending: { message: 'm', text: 'x', subject: 's', label: 'l', base: 0, design: null, conversation: null } }))
+  assert.ok(talking({ ...now, shut: { says: 'x', way: null } }) && talking({ ...now, sending: { provider: null, message: 'm', text: 'x', subject: 's', label: 'l', base: 0, design: null, conversation: null } }))
 })
 
 test('undo, the keys of the map and Enter mean what is in sight', () => {
@@ -629,4 +629,9 @@ test('the client waits only so long, and a 200 that is not a yes is not one', as
   assert.deepEqual(await slow.state(), { ok: false, code: 'unknown', error: '' })
   const odd = createClient({ open, fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: false, code: 'under way', error: 'x' }) }) })
   assert.deepEqual(await odd.post({ do: 'send' }), { ok: false, code: 'unknown', error: '' })
+  // The turns that a refusal names go through, and only as a list of them.
+  for (const [unseen, is] of [[['t1', 't2'], ['t1', 't2']], ['t1', undefined], [[1], undefined]] as const) {
+    const no = createClient({ open, fetch: async () => ({ ok: false, status: 422, json: async () => ({ ok: false, code: 'unseen turns', error: 'x', unseen }) }) })
+    assert.deepEqual((await no.post({ do: 'send' }) as { unseen?: string[] }).unseen, is)
+  }
 })

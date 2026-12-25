@@ -4,8 +4,8 @@
 //   in    { "id": 1, "do": "send", ... }             something to do, or to answer
 //         { "id": 2, "do": "follow", ... }           every line of a conversation, and those to come
 //         { "id": 3, "do": "unfollow", "of": 2 }
-//         { "id": 4, "do": "look" }                  what a first message needs; its answer takes a while
-//   out   { "id": 1, "ok": true, ... } or { "id": 1, "ok": false, "code", "error" }
+//         { "id": 4, "do": "look", "provider": ... } what a first message needs; its answer takes a while
+//   out   { "id": 1, "ok": true, ... } or { "id": 1, "ok": false, "code", "error", ... }
 //         { "of": 2, "line": "<a kept line, as it is>" }
 //         { "of": 2, "gone": "<why there is no more>" }
 //
@@ -16,10 +16,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { ARGS } from './codex.ts'
-import type { Looker } from './look.ts'
 import { splitter } from './rows.ts'
-import { lookOf, providerOf } from './settings.ts'
+import { lookOf, providersOf } from './settings.ts'
+import type { Looks } from './settings.ts'
 import { createTalk, Refusal } from './talk.ts'
 import type { Talk } from './talk.ts'
 
@@ -45,14 +44,13 @@ export function serve(data: string, env: Record<string, string | undefined>): vo
   const follows = new Map<unknown, () => void>()
   let held: DatabaseSync | null = null
   let made: Talk | null = null
-  let looker: Looker | null = null
+  let looks: Looks | null = null
 
   const talk = (): Talk => {
     if (made) return made
     held = hold(dir)
     if (!held) throw new Refusal('nobody', 'Another inbox on this machine has the conversations of this data folder.')
-    const { provider, why } = providerOf(env, data, ARGS)
-    return made = createTalk({ dir, provider, ...(why ? { why } : {}) })
+    return made = createTalk({ dir, ...providersOf(env, data) })
   }
 
   const answer = (row: string): void => {
@@ -87,13 +85,13 @@ export function serve(data: string, env: Record<string, string | undefined>): vo
         // Where another process has the conversations nobody answers here, whatever a look would say. A folder that
         // nobody has had yet has no such file, and a look makes none.
         if (fs.existsSync(path.join(dir, HELD))) talk()
-        void (looker ??= lookOf(env, data)).look().then((l) => say({ id, ok: true, ...l }))
+        void (looks ??= lookOf(env, data)).look(asked.provider).then((l) => say({ id, ok: true, ...l }))
         return
       }
       say({ id, ok: true, ...talk().ask(asked) })
     } catch (e) {
       const known = e instanceof Refusal
-      say({ id, ok: false, code: known ? e.code : e instanceof SyntaxError ? 'bad request' : 'failed', error: known ? e.message : 'This could not be done.' })
+      say({ id, ok: false, code: known ? e.code : e instanceof SyntaxError ? 'bad request' : 'failed', error: known ? e.message : 'This could not be done.', ...(known ? e.now : {}) })
     }
   }
 
@@ -101,7 +99,7 @@ export function serve(data: string, env: Record<string, string | undefined>): vo
   const end = (): void => {
     if (ending) return
     ending = true
-    void Promise.all([made?.close(), looker?.close()]).finally(() => {
+    void Promise.all([made?.close(), looks?.close()]).finally(() => {
       held?.close()
       process.exit(0)
     })

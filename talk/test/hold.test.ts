@@ -6,10 +6,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { ARGS, createCodex } from '../src/codex.ts'
+import { createCodex } from '../src/codex.ts'
 import { HOLD } from '../src/hold.ts'
 import type { Provider, Tell } from '../src/provider.ts'
-import { providerOf } from '../src/settings.ts'
+import { providersOf } from '../src/settings.ts'
 import { bench, notes, problemOf } from './bench.ts'
 import type { HoldPlan } from './bench.ts'
 import type { Plan } from './fake-app-server.ts'
@@ -236,8 +236,8 @@ test('without the second yes neither program is started', async (t) => {
   const hold = { file: process.execPath, args: ['-e', "require('fs').writeFileSync(process.argv[1], '')", path.join(data, 'asked')] }
   assert.deepEqual(await send(createCodex({ program: () => ({ ok: false, problem: 'closed' }), folder: path.join(data, 'empty'), data, hold })), ['closed'])
   // As the settings make it, with the engine's own command in it.
-  const { provider } = providerOf({ CENTIMANUS_TALK: 'codex', PATH: '' }, data, ARGS)
-  assert.deepEqual(await send(provider!), ['closed'])
+  const { providers } = providersOf({ CENTIMANUS_TALK: 'codex', PATH: '' }, data)
+  assert.deepEqual(await send(providers[0]!), ['closed'])
   assert.deepEqual(fs.readdirSync(data), [])
 })
 

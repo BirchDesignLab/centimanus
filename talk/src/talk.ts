@@ -5,17 +5,21 @@
 // told twice counts once. One that comes too early waits for those before it. Once the person has
 // asked for a stop, or the attempt has ended, nothing more is let in. Every line is written before it
 // is told, and `take` in `lines.ts` has the last word on it.
+//
+// SEVERAL MAY ANSWER. A request names who it is for, and that is held to the list this was made with. Each
+// has a thread of its own and knows only the turns that thread has. A message to one that has not seen all
+// of the conversation goes only when the request says so, and its text says it too.
 
 import crypto from 'node:crypto'
 import { readEvent } from '../../atlas/src/canvas/events.ts'
 import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
 import { begin, open, write } from './book.ts'
 import type { Book, Reader } from './book.ts'
-import { Damaged, isConversation, runningOf } from './lines.ts'
-import type { Attempt, End, ProviderName, Turn } from './lines.ts'
+import { Damaged, isConversation, isProvider, runningOf, sinceFresh, standing } from './lines.ts'
+import type { Attempt, End, ProviderId, Turn } from './lines.ts'
 import type { Ask, Provider, Run, Taken, Tell } from './provider.ts'
 import { readDesign, sharedOf } from './shared.ts'
-import { WORDS } from './words.ts'
+import { called, gaveUp, interrupted, WORDS } from './words.ts'
 
 /** How long a stop may take before our side closes the answer. */
 export const CANCEL_MS = 8_000
@@ -27,15 +31,18 @@ export const MOST_BYTES = { begin: 3 * 1024 * 1024, stop: 4 * 1024 * 1024 }
 const MOST_WAITING = 200
 
 /** Why a request is refused: `code` for the page, the words for the person. */
-export type Code = 'bad request' | 'no conversation' | 'damaged' | 'nobody' | 'other provider' | 'under way' | 'over' | 'too long' | 'not written' | 'failed'
+export type Code = 'bad request' | 'no conversation' | 'damaged' | 'nobody' | 'other provider' | 'unseen turns' | 'under way' | 'over' | 'too long' | 'not written' | 'failed'
 export class Refusal extends Error {
   code: Code
-  constructor(code: Code, words: string) {
+  /** What a preview would say now, for a request that was made on something else. */
+  now: Record<string, unknown> | undefined
+  constructor(code: Code, words: string, now?: Record<string, unknown>) {
     super(words)
     this.code = code
+    this.now = now
   }
 }
-const refuse = (code: Code, words: string): never => { throw new Refusal(code, words) }
+const refuse = (code: Code, words: string, now?: Record<string, unknown>): never => { throw new Refusal(code, words, now) }
 
 type Asked = Record<string, unknown>
 
@@ -58,31 +65,61 @@ export type Talk = {
   close(): Promise<void>
 }
 
-export function createTalk(o: { dir: string; provider: Provider | null; why?: string; now?: () => number; cancelMs?: number }): Talk {
+/** `providers` are those who can be sent to, and the first is whom a new conversation starts with. `why`: the words for why there is none. */
+export function createTalk(o: { dir: string; providers: readonly Provider[]; why?: string; now?: () => number; cancelMs?: number }): Talk {
   const now = o.now ?? (() => Date.now())
   const books = new Map<string, Book>()
   const going = new Map<string, Going>()
-  const nobody = (why: string): never => refuse('nobody', why)
+  const listed = new Map<ProviderId, Provider>()
+  for (const p of o.providers) {
+    if (!isProvider(p.id) || listed.has(p.id)) throw new Error(`"${p.id}" is no id for one who answers, or is there twice`)
+    listed.set(p.id, p)
+  }
+  const NOBODY = o.why ?? 'Nobody answers here.'
 
-  const answerer = (): Provider => {
-    if (!o.provider) return nobody(o.why ?? 'Nobody answers here.')
-    const is = o.provider.ready()
-    return is.ready ? o.provider : nobody(is.why)
+  /** Whom a request names: the one the page showed as the person pressed. It is for them and for nobody else. */
+  const named = (a: Asked): ProviderId => {
+    if (!listed.size) return refuse('nobody', NOBODY)
+    return isProvider(a.provider) ? a.provider : refuse('bad request', 'who the page showed is missing')
+  }
+  const inList = (id: ProviderId): Provider => {
+    const now = [...listed.values()].map((p) => called(p))
+    return listed.get(id) ?? refuse('other provider', `The page showed "${id}", and now ${now.join(' and ')} ${now.length > 1 ? 'answer' : 'answers'}. Nothing was sent.`)
+  }
+  const able = (p: Provider): Provider => {
+    const is = p.ready()
+    return is.ready ? p : refuse('nobody', is.why)
+  }
+  /** One of a line, as a sentence begins with it. Of one who is not here any more there is the id. */
+  const theirName = (id: ProviderId): string => {
+    const p = listed.get(id)
+    return p ? called(p, true) : `"${id}"`
   }
 
   /**
    * What a person sends, read field by field, and the one text that is made of it. The same for a message and for
    * who wants to see that text before, so the two cannot differ.
    */
-  const composed = (a: Asked, project: string) => {
+  const composed = (a: Asked, project: string, unseen: number) => {
     const m = {
       subject: words(a.subject, 'the subject', 2000), label: words(a.label, "the subject's label", 600),
       base: whole(a.base, 'the revision'), text: words(a.text, 'the message', LONGEST_TEXT),
     }
     const read = a.design === undefined ? null : readDesign(a.design, project, m.base)
     if (read && !read.ok) return refuse('bad request', `The design was not taken: ${read.why}.`)
-    return { m, shared: sharedOf(m, read?.design) }
+    return { m, shared: sharedOf(m, read?.design, unseen) }
   }
+  /**
+   * Which earlier turns go along: for now that can be said, and nothing but "none". Gives the turns that the
+   * person knows stay out, which is what `unseen` beside it says. A yes is to those and to no others.
+   */
+  const included = ({ include, unseen }: Asked): unknown[] => {
+    if (include === undefined) return []
+    if (!Array.isArray(include) || include.length) return refuse('bad request', '"include" is an empty list: earlier turns cannot go along yet')
+    if (unseen === undefined) return []
+    return Array.isArray(unseen) && unseen.every((t) => typeof t === 'string') ? unseen : refuse('bad request', '"unseen" is the list of the turns that stay out')
+  }
+  const stands = (b: Book | null, p: Provider) => (b ? standing(b.state, p.id, p.can.resume === true) : { thread: 'new' as const, unseen: [] })
 
   /** The conversation a request names, in the project it names. One of another project is not told apart from none. */
   const bookOf = (a: Asked): Book => {
@@ -110,27 +147,15 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
     if (!left) return
     const at = { turn: left.turn.turn, attempt: left.attempt.attempt }
     const end: End = left.attempt.closed === 'done' ? { how: 'done' }
-      : left.attempt.closed === 'failed' ? { how: 'failed', problem: 'turn failed', words: WORDS['turn failed'] }
+      : left.attempt.closed === 'failed' ? { how: 'failed', problem: 'turn failed', words: gaveUp(theirName(left.turn.provider)) }
         : left.attempt.closed === 'cancelled' || left.attempt.stopping ? { how: 'cancelled', confirmed: left.attempt.closed === 'cancelled', words: left.attempt.closed ? 'Stopped.' : 'Stopped. The inbox was closed before it was known whether the answer had stopped too.' }
           : { how: 'broken off', problem: 'restarted', words: WORDS.restarted }
     // With no way to write it, what was kept is still there to read.
     try {
-      write(b, { kind: 'ended', ...at, ...end })
+      write(b, left.turn.provider, { kind: 'ended', ...at, ...end })
     } catch (e) {
       if (!b.closed) throw e
     }
-  }
-
-  // Whoever answers now is who this conversation is with.
-  const same = (b: Book): Provider => {
-    const p = answerer()
-    return p.name === b.state.provider ? p : refuse('other provider', `This conversation is with ${nameOf(b.state.provider)}, and now ${nameOf(p.name)} answers. Start another.`)
-  }
-
-  // The page says who it showed as the person pressed. A message is for them and for nobody else.
-  const shown = (a: Asked): ProviderName => (a.provider === 'offline' || a.provider === 'codex' ? a.provider : refuse('bad request', 'who the page showed is missing'))
-  const as = (p: Provider, page: ProviderName): void => {
-    if (p.name !== page) refuse('other provider', `The page showed ${nameOf(page)}, and now ${nameOf(p.name)} answers. Nothing was sent.`)
   }
 
   // Looked at before anything else of a book: once a write has failed, what is in hand is not what was kept.
@@ -149,17 +174,18 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
     const waiting = new Map<number, unknown>()
     let timer: NodeJS.Timeout | null = null
     let late = false
+    const failed = { problem: 'turn failed', words: gaveUp(called(provider, true)) } as const
     const me: Going = { run: null, over: false, cancel: () => {} }
     going.set(b.state.conversation, me)
 
     // What cannot be written is over: the book has closed and has told its readers. A line that does not
     // go with those before it is a provider that said something out of turn, and its answer is over too.
-    const put = (body: Parameters<typeof write>[1]): boolean => {
+    const put = (body: Parameters<typeof write>[2]): boolean => {
       try {
-        write(b, body)
+        write(b, provider.id, body)
         return true
       } catch {
-        if (!b.closed && body.kind !== 'ended') end(attempt.stopping ? { how: 'cancelled', confirmed: false, words: WORDS['turn failed'] } : { how: 'broken off', problem: 'turn failed', words: WORDS['turn failed'] })
+        if (!b.closed && body.kind !== 'ended') end(attempt.stopping ? { how: 'cancelled', confirmed: false, words: failed.words } : { how: 'broken off', ...failed })
         finish()
         me.run?.abandon()
         return false
@@ -196,7 +222,8 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
       event(seq, said) {
         if (me.over || attempt.stopping) return tooLate()
         const type = (said as { type?: unknown } | null)?.type
-        const heard = type === 'say' || type === 'propose' ? readEvent({ ...(said as object), ...head, seq }) : { ok: false as const, why: 'an answer only says and proposes' }
+        const heard = type === 'propose' && provider.can.propose !== true ? { ok: false as const, why: 'one that only gives text does not propose' }
+          : type === 'say' || type === 'propose' ? readEvent({ ...(said as object), ...head, seq }) : { ok: false as const, why: 'an answer only says and proposes' }
         if (!heard.ok) {
           put({ kind: 'note', ...at, what: 'refused a proposal', words: heard.why })
           full()
@@ -234,7 +261,7 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
         } else if (e.how === 'done') {
           const whole = waiting.size === 0 && e.last === attempt.next - 1
           end(whole ? { how: 'done' } : { how: 'broken off', problem: 'part missing', words: WORDS['part missing'] })
-        } else if (e.how === 'cancelled') end({ how: 'broken off', problem: 'interrupted', words: WORDS.interrupted })
+        } else if (e.how === 'cancelled') end({ how: 'broken off', problem: 'interrupted', words: interrupted(called(provider, true)) })
         else end(e)
       },
     }
@@ -242,7 +269,7 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
     me.cancel = () => {
       if (me.over || attempt.stopping || !put({ kind: 'stopping', ...at })) return
       timer = setTimeout(() => {
-        end({ how: 'cancelled', confirmed: false, words: `Stopped here. ${nameOf(provider.name, true)} never confirmed that it had stopped.` })
+        end({ how: 'cancelled', confirmed: false, words: `Stopped here. ${called(provider, true)} never confirmed that it had stopped.` })
         me.run?.abandon()
       }, o.cancelMs ?? CANCEL_MS)
       me.run?.cancel()
@@ -250,108 +277,125 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
 
     if (!put({ kind: 'event', event: event({ type: 'open', subject: turn.subject, base: turn.base }) })) return
     const names = (t: Turn, a: Attempt): string => `${b.state.conversation}:${t.turn}:${a.attempt}`
-    const since = b.state.turns.slice(b.state.fresh)
+    // What this one was asked before, and nothing of what another was.
+    const resumes = provider.can.resume === true, since = resumes ? sinceFresh(b.state, provider.id) : [], thread = resumes ? b.state.threads.get(provider.id) : undefined
     const ask: Ask = {
-      name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: turn.shared, thread: b.state.thread && { ...b.state.thread },
-      unsure: since.flatMap((t) => t.attempts.filter((a) => a !== attempt && a.taken === null).map((a) => names(t, a))),
-      before: since.filter((t) => t !== turn && t.attempts.some((a) => a.end?.how === 'done')).map((t) => t.text),
+      name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: turn.shared, thread: thread ? { ...thread } : null,
+      unsure: since.flatMap((t) => t.attempts.filter((a) => a !== attempt && a.taken === null).map((a) => names(t.turn, a))),
+      before: since.filter((t) => t.turn !== turn && t.attempts.some((a) => a.end?.how === 'done')).map((t) => t.turn.text),
     }
     try {
       me.run = provider.send(ask, tell)
     } catch {
-      end({ how: 'failed', problem: 'turn failed', words: WORDS['turn failed'] })
+      end({ how: 'failed', ...failed })
     }
   }
 
   const doing: Record<string, (a: Asked) => Record<string, unknown>> = {
     state() {
-      if (!o.provider) return { provider: 'none', ready: false, why: o.why ?? 'Nobody answers here.' }
-      return { provider: o.provider.name, ...o.provider.ready() }
+      const providers = [...listed.values()].map((p) => {
+        const { id, name, kind, at, model, goes, can } = p
+        return { id, name, kind, at, model, goes, can: { propose: can.propose === true, stop: can.stop === true, resume: can.resume === true }, ...p.ready() }
+      })
+      const [first] = providers
+      // `provider`, `ready` and `why` are those of the first, for a page that knows of one.
+      if (!first) return { providers, first: null, provider: 'none', ready: false, why: NOBODY }
+      return { providers, first: first.id, provider: first.id, ready: first.ready, ...(first.ready ? {} : { why: first.why }) }
     },
     start(a) {
-      const p = answerer()
-      as(p, shown(a))
+      const p = able(inList(named(a)))
       const conversation = `c-${crypto.randomBytes(16).toString('hex')}`
       const project = words(a.project, 'the project', 200)
       const subject = words(a.subject, 'the subject', 2000)
       const label = words(a.label, "the subject's label", 600)
       let book: Book
       try {
-        book = begin(o.dir, now, p.name, { kind: 'conversation', v: 1, conversation, project, subject, label })
+        book = begin(o.dir, now, p.id, { kind: 'conversation', v: 1, conversation, project, subject, label })
       } catch {
         return refuse('not written', 'The conversation could not be written to the disk.')
       }
       books.set(conversation, book)
-      return { conversation }
+      return { provider: p.id, conversation }
     },
-    // What would be shared, for who is shown. It needs no conversation and looks at none, writes nothing and asks
-    // nobody. Whoever is named need not be ready: a person may want to read it before they say yes.
+    // What would be shared, for who is shown, and what their thread does not have. It needs no conversation, adds
+    // nothing to one and asks nobody. Whoever is named need not be ready: a person may want to read it before they
+    // say yes. With nothing typed there is no text yet, and the rest is said all the same.
     preview(a) {
-      const page = shown(a)
-      as(o.provider ?? nobody(o.why ?? 'Nobody answers here.'), page)
-      return { shared: composed(a, words(a.project, 'the project', 200)).shared }
+      const p = inList(named(a)), project = words(a.project, 'the project', 200)
+      included(a)
+      const has = stands(a.conversation === undefined ? null : bookOf(a), p)
+      const shared = typeof a.text === 'string' && !a.text.trim() ? null : composed(a, project, has.unseen.length).shared
+      return { provider: p.id, shared, ...has }
     },
     send(a) {
-      const b = bookOf(a), page = shown(a)
+      const b = bookOf(a), to = named(a), known = included(a)
       writable(b)
-      const message = words(a.message, 'the message id', 200)
+      const p = inList(to), message = words(a.message, 'the message id', 200)
       // The design is kept in what was shared and nowhere else, so that text says whether this is the same message.
-      const { m: said, shared } = composed(a, b.state.project), m = { message, ...said }
-      const kept = b.state.turns.find((t) => t.message === m.message)
+      const kept = b.state.turns.find((t) => t.message === message)
       if (kept) {
+        if (to !== kept.provider) refuse('other provider', `This message went to ${theirName(kept.provider)}. For another it is a new message. Nothing was sent.`)
+        // What was unseen then is what its text says, whatever was seen since.
+        const { m, shared } = composed(a, b.state.project, kept.unseen?.length ?? 0)
         if (kept.shared !== shared || (Object.keys(m) as (keyof typeof m)[]).some((k) => kept[k] !== m[k])) refuse('bad request', 'Another message was sent under this id.')
-        return { turn: kept.turn, attempt: 0, again: true }
+        return { provider: kept.provider, turn: kept.turn, attempt: 0, again: true }
       }
-      const p = same(b)
-      as(p, page)
+      const has = stands(b, p), { unseen } = has
+      const { m, shared } = composed(a, b.state.project, unseen.length)
+      able(p)
       idle(b)
+      if (JSON.stringify(known) !== JSON.stringify(unseen)) {
+        const many = unseen.length === 1 ? '1 earlier message' : `${unseen.length} earlier messages`
+        const says = unseen.length ? `may not have seen ${many} of this conversation` : 'has seen all of this conversation by now'
+        refuse('unseen turns', `${called(p, true)} ${says}. Nothing was sent.`, { provider: to, shared, ...has })
+      }
       const turn = `t${b.state.turns.length + 1}`
-      written(b, () => write(b, { kind: 'message', turn, ...m, shared }))
+      written(b, () => write(b, to, { kind: 'message', turn, message, ...m, shared, ...(unseen.length ? { unseen } : {}), ...(p.model === null ? {} : { model: p.model }) }))
       const now = runningOf(b.state)!
       answer(b, p, now.turn, now.attempt)
-      return { turn, attempt: 0 }
+      return { provider: to, turn, attempt: 0 }
     },
     retry(a) {
-      const b = bookOf(a)
+      const b = bookOf(a), to = named(a)
       const attempt = whole(a.attempt, 'the attempt')
       writable(b)
       const turn = b.state.turns.at(-1)
       if (!turn || turn.turn !== a.turn) return refuse('over', 'Only the last message can be tried again.')
-      if (attempt > 0 && attempt < turn.attempts.length) return { turn: turn.turn, attempt, again: true }
-      const p = same(b)
+      if (attempt > 0 && attempt < turn.attempts.length) return { provider: turn.provider, turn: turn.turn, attempt, again: true }
+      if (to !== turn.provider) refuse('other provider', `This message went to ${theirName(turn.provider)}. For another it is a new message. Nothing was sent.`)
+      const p = able(inList(to))
       idle(b)
       if (turn.attempts.at(-1)?.end?.how === 'done') refuse('over', 'This message has its whole answer.')
       if (attempt !== turn.attempts.length) refuse('bad request', `The next attempt is number ${turn.attempts.length}.`)
-      written(b, () => write(b, { kind: 'retry', turn: turn.turn, attempt }))
+      written(b, () => write(b, to, { kind: 'retry', turn: turn.turn, attempt }))
       answer(b, p, turn, turn.attempts.at(-1)!)
-      return { turn: turn.turn, attempt }
+      return { provider: to, turn: turn.turn, attempt }
     },
     cancel(a) {
       const b = bookOf(a)
-      const attempt = b.state.turns.find((t) => t.turn === a.turn)?.attempts[whole(a.attempt, 'the attempt')]
-      if (!attempt) return refuse('bad request', 'There is no such answer.')
-      if (attempt.end) return { over: true }
-      going.get(b.state.conversation)?.cancel()
-      return { over: attempt.end !== null }
+      const turn = b.state.turns.find((t) => t.turn === a.turn), attempt = turn?.attempts[whole(a.attempt, 'the attempt')]
+      if (!turn || !attempt) return refuse('bad request', 'There is no such answer.')
+      if (!attempt.end) going.get(b.state.conversation)?.cancel()
+      return { provider: turn.provider, over: attempt.end !== null }
     },
     'new thread'(a) {
-      const b = bookOf(a)
-      same(b)
+      const b = bookOf(a), p = able(inList(named(a)))
       idle(b)
       // Asked twice with nothing in between, it is one wish.
-      if (b.state.thread || b.state.fresh !== b.state.turns.length) written(b, () => write(b, { kind: 'new thread' }))
-      return {}
+      if (b.state.threads.has(p.id) || sinceFresh(b.state, p.id).length) written(b, () => write(b, p.id, { kind: 'new thread' }))
+      return { provider: p.id }
     },
     kept(a) {
       const b = bookOf(a)
-      return { conversation: b.state.conversation, lines: b.lines.filter((l) => l !== null).map((l) => JSON.parse(l) as unknown), ...(b.closed ? { closed: b.closed } : {}) }
+      return { provider: b.state.provider, conversation: b.state.conversation, lines: b.lines.filter((l) => l !== null).map((l) => JSON.parse(l) as unknown), ...(b.closed ? { closed: b.closed } : {}) }
     },
     direct(a) {
-      const p = answerer()
-      if (!p.direct) return refuse('bad request', 'Only the offline script can be directed.')
-      const { do: _, ...asked } = a
+      if (!listed.size) return refuse('nobody', NOBODY)
+      const p = a.provider === undefined ? [...listed.values()].find((p) => p.direct) : inList(named(a))
+      if (!p?.direct) return refuse('bad request', 'Only a script can be directed.')
+      const { do: _, provider: __, ...asked } = a
       const taken = p.direct(asked)
-      return taken.ok ? {} : refuse('bad request', taken.why)
+      return taken.ok ? { provider: p.id } : refuse('bad request', taken.why)
     },
   }
 
@@ -367,8 +411,7 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
     ask(a) {
       const name = a.do
       if (typeof name !== 'string' || !Object.hasOwn(doing, name)) return refuse('bad request', 'There is nothing of that name to do.')
-      const said = doing[name]!(a)
-      return o.provider && name !== 'state' ? { provider: o.provider.name satisfies ProviderName, ...said } : said
+      return doing[name]!(a)
     },
     follow(a, reader) {
       const b = bookOf(a)
@@ -388,15 +431,13 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
         if (!left) continue
         const at = { turn: left.turn.turn, attempt: left.attempt.attempt }
         try {
-          write(b, { kind: 'ended', ...at, ...(left.attempt.stopping ? { how: 'cancelled', confirmed: false, words: `Stopped. ${WORDS['shut down']}` } : { how: 'broken off', problem: 'shut down', words: WORDS['shut down'] }) } as Parameters<typeof write>[1])
+          write(b, left.turn.provider, { kind: 'ended', ...at, ...(left.attempt.stopping ? { how: 'cancelled', confirmed: false, words: `Stopped. ${WORDS['shut down']}` } : { how: 'broken off', problem: 'shut down', words: WORDS['shut down'] }) } as Parameters<typeof write>[2])
         } catch {
           // It is said when the conversation is next read.
         }
       }
       going.clear()
-      await o.provider?.close()
+      await Promise.all(o.providers.map((p) => p.close()))
     },
   }
 }
-
-export const nameOf = (p: ProviderName, first = false): string => (p === 'codex' ? 'Codex' : first ? 'The offline script' : 'the offline script')

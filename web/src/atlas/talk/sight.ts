@@ -2,7 +2,8 @@
 // hold them. `Atlas.tsx`, `Thread.tsx` and `useTalk.ts` ask here.
 import { see } from '../../../../atlas/src/canvas/index.ts'
 import type { Now, Session } from './session.ts'
-import { label, strangers } from './words.ts'
+import { one, strangers, whoIs } from './who.ts'
+import { label } from './words.ts'
 
 /** `designing`: the design stands in the place of the map. `covered`: the thread has the whole screen. */
 export type Sight = { designing: boolean; covered: boolean }
@@ -20,19 +21,43 @@ export const keyIn = (e: { key: string; shiftKey: boolean; repeat: boolean; keyC
 
 /**
  * Whether the thread is a conversation. Where nobody answers, nothing was said and nothing is typed, it is the local
- * one. With Codex named it is a conversation also while Codex is not ready: Check says there what is missing.
+ * one. With a model named it is a conversation also while that is not ready: Check says there what is missing.
  */
 export const talking = (now: Now): boolean =>
-  !now.who || now.who.ready || now.who.provider === 'codex' || now.current !== null || now.heard.turns.length > 0 || now.shut !== null || now.sending !== null || now.draft.trim() !== ''
+  !now.who || now.who.ready || one(now.list, now.who.provider)?.kind === 'model' || now.current !== null || now.heard.turns.length > 0 || now.shut !== null || now.sending !== null || now.draft.trim() !== ''
 
 /** A message is on its way that the design does not know of. Its line takes this away and tells the design at once. */
 export const held = (now: Pick<Now, 'sending'>): boolean => now.sending !== null
 /**
- * Whether this conversation can have no more answers: it is shut, somebody else answers now, or nobody does. Not while
+ * Whether this conversation can have no more answers: it is shut, only others answer now, or nobody does. Not while
  * a lost connection is asked for again, and not while whoever answers is only out of room.
  */
-export const idle = (now: Pick<Now, 'current' | 'shut' | 'heard' | 'who' | 'link'>): boolean => now.current !== null
-  && (now.shut !== null || !!now.who && (strangers(now.heard.provider, now.who.provider) !== null || now.who.provider === null && now.link === 'none'))
+export const idle = (now: Pick<Now, 'current' | 'shut' | 'heard' | 'who' | 'list' | 'link'>): boolean => now.current !== null
+  && (now.shut !== null || !!now.who && (strangers(now.heard.provider, now.list) !== null || now.who.provider === null && now.link === 'none'))
+
+/** Whether a conversation is open that not one line was read of. Who it is with is not known then. */
+export const unread = (now: Pick<Now, 'current' | 'heard'>): boolean => now.current !== null && now.heard.provider === null
+/** Whether that is still to come. Until then nobody is shown for it and nothing goes. */
+export const reading = (now: Pick<Now, 'current' | 'heard' | 'who' | 'shut'>): boolean => unread(now) && !now.who && !now.shut
+/** Who it is with, for the head of the thread. */
+export function headOf(now: Pick<Now, 'current' | 'heard' | 'who' | 'shut' | 'list'>): string {
+  const { heard, who, list } = now
+  if (heard.provider) return whoIs(list, heard.provider, heard.thread)
+  if (who) return who.provider ? whoIs(list, who.provider, null) : 'Nobody answers'
+  return reading(now) ? 'Reading the conversation' : unread(now) ? 'Not read' : 'Asking who answers'
+}
+
+/** Why a message that may not have arrived cannot be sent again to whom it was for. Its words go back then. Null where it can, or may again soon. */
+export function handedBack({ sending, shut, heard, list }: Pick<Now, 'sending' | 'shut' | 'heard' | 'list'>): string | null {
+  if (!sending) return null
+  const over = shut ?? strangers(heard.provider, list), to = sending.provider
+  if (over) return over.says
+  if (to === null) return 'It is not known who this message was for.'
+  return list?.all.length && !one(list, to) ? `This message was for ${to}, and nobody of that name answers here now.` : null
+}
+/** Whether Send again does something. Not while the thread is shut: that is said already, and the way back is beside it. */
+export const resends = (now: Pick<Now, 'current' | 'sending' | 'post' | 'shut' | 'heard' | 'list'>): boolean => now.post?.state === 'unknown' && !!now.sending
+  && !unread(now) && !now.shut && !strangers(now.heard.provider, now.list) && (handedBack(now) !== null || one(now.list, now.sending.provider)?.ready === true)
 
 /** The picked piece, when it is there to be seen. One that was removed or put away is nobody's subject. */
 export const pickedIn = ({ design, picked }: Pick<Now, 'design' | 'picked'>): string | null =>

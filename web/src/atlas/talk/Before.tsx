@@ -4,10 +4,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../Icons.tsx'
 import type { IconName } from '../Icons.tsx'
-import { goesTo, lookSays, nameOfItem, STANDS } from './look.ts'
+import { lookSays, nameOfItem, STANDS } from './look.ts'
 import type { Item, Look } from './look.ts'
 import type { Now, Session } from './session.ts'
 import { asShown } from './sight.ts'
+import { one } from './who.ts'
+import { comesAs } from './words.ts'
 
 const signs: Record<Item['is'], IconName> = { ready: 'check', missing: 'close', 'not known': 'more' }
 
@@ -33,7 +35,7 @@ function endOf(now: Now, was: Pick<Now, 'look' | 'preview'>): string {
 }
 
 export function Before({ session, now, subject, label }: { session: Session; now: Now; subject: string; label: string }) {
-  const { look, preview, who, draft } = now, asking = look?.state === 'asking', row = useRef<HTMLDivElement>(null), end = useRef<HTMLDivElement>(null)
+  const { look, preview, list, who, draft } = now, asking = look?.state === 'asking', row = useRef<HTMLDivElement>(null), end = useRef<HTMLDivElement>(null)
   /** What was asked for last stands first, right under the buttons. */
   const [latest, asks] = useState<'look' | 'preview'>('look')
   const [aloud, tell] = useState({ n: 0, text: '' }), was = useRef<Pick<Now, 'look' | 'preview'>>({ look, preview })
@@ -60,7 +62,7 @@ export function Before({ session, now, subject, label }: { session: Session; now
   </section>
   const shared = preview && <section key="shared" className="tk-look" aria-label="What would be shared">
     {preview.state === 'said' ? <>
-      <p className="at-caption">{goesTo(preview.to)}</p>
+      <p className="at-caption">{one(list, preview.to)?.goes}</p>
       <pre className="tk-shared" tabIndex={0} aria-label="The exact text">{preview.shared}</pre>
       {!asShown(now, subject, label) && <p className="tk-old">This is from before your last change. <button type="button" className="at-inline" disabled={!draft.trim()} onClick={() => void session.preview(subject, label)}>Show it as it is now</button></p>}
     </> : <p className="at-caption">{preview.state === 'asking' ? 'Asking for the text.' : preview.why}</p>}
@@ -68,7 +70,7 @@ export function Before({ session, now, subject, label }: { session: Session; now
 
   return <div className="tk-empty">
     <h2>What do you need to see?</h2>
-    <p className="at-caption">Say it in your own words. The answer comes here as text, and as a design that takes shape beside it. Nothing of it is kept until you keep it.</p>
+    <p className="at-caption">Say it in your own words. {comesAs(one(list, who?.provider ?? null))}</p>
     <div className="tk-ways" ref={row}>
       {/* One button in one place, so that the hand and the focus stay on it. */}
       <button type="button" className="at-action" onClick={() => { asks('look'); void session.check() }}>{asking ? 'Leave the check' : look ? 'Check again' : 'Check'}</button>

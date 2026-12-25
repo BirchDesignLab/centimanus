@@ -1,0 +1,87 @@
+{
+ "lines": 40,
+ "conversation": "c-0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+ "project": "demo",
+ "provider": "offline",
+ "turns": [
+  {
+   "turn": "t1",
+   "message": "m-1",
+   "subject": "p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests",
+   "label": "Tests on #12",
+   "base": 0,
+   "text": "When I come back, show me the last result I inspected and give me a way back to the whole project.",
+   "shared": "Selected, as data: {\"label\":\"Tests on #12\",\"key\":\"p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests\"}\nThe revision of the design that is kept: 0\n\nThe person typed:\nWhen I come back, show me the last result I inspected and give me a way back to the whole project.",
+   "attempts": [
+    {
+     "attempt": 0,
+     "next": 3,
+     "closed": "failed",
+     "stopping": false,
+     "taken": null,
+     "end": {
+      "how": "failed",
+      "problem": "script",
+      "words": "The offline script was told to stop here."
+     }
+    },
+    {
+     "attempt": 1,
+     "next": 13,
+     "closed": "done",
+     "stopping": false,
+     "taken": null,
+     "end": {
+      "how": "done"
+     }
+    }
+   ]
+  },
+  {
+   "turn": "t2",
+   "message": "m-2",
+   "subject": "p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests",
+   "label": "Tests on #12",
+   "base": 0,
+   "text": "Keep that where I put it. Put the newer result beside the original and show me which revision each covers.",
+   "shared": "Selected, as data: {\"label\":\"Tests on #12\",\"key\":\"p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests\"}\nThe revision of the design that is kept: 0\n\nThe person typed:\nKeep that where I put it. Put the newer result beside the original and show me which revision each covers.",
+   "attempts": [
+    {
+     "attempt": 0,
+     "next": 10,
+     "closed": "done",
+     "stopping": false,
+     "taken": null,
+     "end": {
+      "how": "done"
+     }
+    }
+   ]
+  },
+  {
+   "turn": "t3",
+   "message": "m-3",
+   "subject": "p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests",
+   "label": "Tests on #12",
+   "base": 0,
+   "text": "Something else",
+   "shared": "Selected, as data: {\"label\":\"Tests on #12\",\"key\":\"p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests\"}\nThe revision of the design that is kept: 0\n\nThe person typed:\nSomething else",
+   "attempts": [
+    {
+     "attempt": 0,
+     "next": 3,
+     "closed": "cancelled",
+     "stopping": true,
+     "taken": null,
+     "end": {
+      "how": "cancelled",
+      "confirmed": true,
+      "words": "Stopped."
+     }
+    }
+   ]
+  }
+ ],
+ "thread": null,
+ "fresh": 2
+}

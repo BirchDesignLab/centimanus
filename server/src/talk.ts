@@ -11,7 +11,8 @@
 // started again for ten seconds. Nothing here throws, and nothing of a child's standard error is read.
 //
 // A LOOK TAKES LONGER. The child starts two programs for it, so it has a time of its own. One that does
-// not come in it is given up, and the child stays: it has the conversations. Clicks at once share one.
+// not come in it is given up, and the child stays: it has the conversations. Clicks at once on one who
+// answers share one.
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
@@ -33,9 +34,9 @@ export const MOST_LISTENING = 50
 const ENTRY = path.join(ROOT, 'talk', 'src', 'main.ts')
 const DOING = ['start', 'preview', 'send', 'cancel', 'retry', 'new thread', 'direct'] as const
 // What a page may say with each of them. Nothing else of a body goes further than this file.
-const FIELDS = ['project', 'conversation', 'provider', 'message', 'subject', 'label', 'base', 'text', 'design', 'turn', 'attempt', 'hold', 'pace', 'fault', 'at', 'go'] as const
+const FIELDS = ['project', 'conversation', 'provider', 'message', 'subject', 'label', 'base', 'text', 'design', 'include', 'unseen', 'turn', 'attempt', 'hold', 'pace', 'fault', 'at', 'go'] as const
 
-/** `code` is one short word or two for the page (`talk/README.md` has them); `error` is for the person. */
+/** `code` is one short word or two for the page (`talk/README.md` has them); `error` is for the person. What else a refusal carries goes through as it is. */
 export type TalkAnswer = { ok: true; [k: string]: unknown } | { ok: false; code: string; error: string }
 export type TalkListener = { line(text: string): void; gone(why: string): void }
 export type Talk = {
@@ -46,6 +47,8 @@ export type Talk = {
 }
 
 const NOBODY = 'Nobody answers here: CENTIMANUS_TALK is not set.'
+/** What the state is where nobody can be asked. */
+export const noState = (why: string): Extract<TalkAnswer, { ok: true }> => ({ ok: true, providers: [], first: null, provider: 'none', ready: false, why })
 const FIX = 'Start the inbox with CENTIMANUS_TALK=offline for the script, or CENTIMANUS_TALK=codex for Codex.'
 const DIED = 'The process that has the conversations stopped. What was said is kept. Ask again.'
 const SILENT = 'The process that has the conversations did not answer, so it was ended. What was said is kept. Ask again.'
@@ -78,7 +81,8 @@ export function createTalk(o: { data: string; env?: NodeJS.ProcessEnv; start?: T
   let closed = false
   // No new child before this time.
   let rest = 0
-  let looking: Promise<TalkAnswer> | null = null
+  /** The looks that are out, by whom they are at. */
+  const looking = new Map<unknown, Promise<TalkAnswer>>()
 
   // The child is over for us, whether it has gone yet or not.
   const drop = (g: Going, why: string): void => {
@@ -194,11 +198,14 @@ export function createTalk(o: { data: string; env?: NodeJS.ProcessEnv; start?: T
 
   return {
     async ask(asked) {
-      if (asked.do === 'state' && !env.CENTIMANUS_TALK && !closed) return { ok: true, provider: 'none', ready: false, why: NOBODY }
+      if (asked.do === 'state' && !env.CENTIMANUS_TALK && !closed) return noState(NOBODY)
       if (asked.do !== 'look') return (await pass(asked)).answer
       // As the child says it where it is asked (`talk/src/look.ts`).
       if (!env.CENTIMANUS_TALK && !closed) return { ok: true, provider: 'none', ready: false, items: [{ what: 'who answers', is: 'missing', words: NOBODY, fix: FIX }], unseen: [] }
-      return looking ??= pass(asked).then((r) => r.answer).finally(() => { looking = null })
+      const { provider } = asked
+      const out = looking.get(provider) ?? pass(asked).then((r) => r.answer).finally(() => void looking.delete(provider))
+      looking.set(provider, out)
+      return out
     },
     async follow(asked, listener) {
       if (going && going.listeners.size >= MOST_LISTENING) return no('stopped', 'Too many pages are listening.')

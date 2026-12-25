@@ -7,7 +7,7 @@ import path from 'node:path'
 import type { TestContext } from 'node:test'
 import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
 import type { Line } from '../src/lines.ts'
-import type { Ask, Provider, Tell } from '../src/provider.ts'
+import type { About, Ask, Provider, Tell } from '../src/provider.ts'
 import { createTalk, Refusal } from '../src/talk.ts'
 import type { Talk } from '../src/talk.ts'
 
@@ -31,11 +31,17 @@ export const SUBJECT = 'p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/7
 export const FIRST = 'When I come back, show me the last result I inspected and give me a way back to the whole project.'
 export const SECOND = 'Keep that where I put it. Put the newer result beside the original and show me which revision each covers.'
 
+const ALL = { propose: true, stop: true, resume: true }
+/** Made up, for the names the tests use. Any other id is a model of that name. */
+const about = (id: string): About => (id === 'offline'
+  ? { id, name: 'Offline script', kind: 'script', at: 'this machine', model: null, goes: 'It stays here.', can: ALL }
+  : { id, name: id[0]!.toUpperCase() + id.slice(1), kind: 'model', at: 'Somewhere', model: `${id}-1`, goes: `It goes to ${id}.`, can: ALL })
+
 /** Somebody who answers when the test says so. */
-export function puppet(name: 'offline' | 'codex' = 'codex') {
+export function puppet(id = 'codex', over: Partial<About> = {}) {
   const asks: { ask: Ask; tell: Tell; cancels: number; abandoned: number }[] = []
   const provider: Provider = {
-    name,
+    ...about(id), ...over,
     ready: () => ({ ready: true }),
     send(ask, tell) {
       const mine = { ask, tell, cancels: 0, abandoned: 0 }
@@ -77,30 +83,38 @@ export const eventsIn = (lines: Line[]): CanvasEvent[] => lines.flatMap((l) => (
 export const kindsIn = (lines: Line[]): string[] => lines.map((l) => (l.kind === 'event' ? l.event.type : l.kind))
 
 let ids = 0
-export function begun(talk: Talk, project = 'demo') {
-  const { provider } = talk.ask({ do: 'state' })
+export function begun(talk: Talk, project = 'demo', provider = talk.ask({ do: 'state' }).provider) {
   const { conversation } = talk.ask({ do: 'start', provider, project, subject: SUBJECT, label: 'Tests on #12' }) as { conversation: string }
   const where = { project, conversation }
   return {
     where,
-    send: (text: string, over: object = {}) => talk.ask({ do: 'send', ...where, message: `m${++ids}`, provider, subject: SUBJECT, label: 'Tests on #12', base: 0, text, ...over }),
+    /** With `include` and no `unseen` of its own, it says what a preview says now: the person was told of these very turns. */
+    send(text: string, over: { provider?: unknown; include?: unknown; unseen?: unknown; [k: string]: unknown } = {}) {
+      const told = 'include' in over && !('unseen' in over) ? { unseen: talk.ask({ do: 'preview', ...where, provider: over.provider ?? provider, text: '' }).unseen } : {}
+      return talk.ask({ do: 'send', ...where, message: `m${++ids}`, provider, subject: SUBJECT, label: 'Tests on #12', base: 0, text, ...told, ...over })
+    },
     cancel: (turn = 't1', attempt = 0) => talk.ask({ do: 'cancel', ...where, turn, attempt }),
-    retry: (turn: string, attempt: number) => talk.ask({ do: 'retry', ...where, turn, attempt }),
+    retry: (turn: string, attempt: number) => talk.ask({ do: 'retry', ...where, provider, turn, attempt }),
+    /** A new thread, of who began it or of somebody else. */
+    fresh: (who: unknown = provider) => talk.ask({ do: 'new thread', ...where, provider: who }),
   }
 }
 
-export const talkOn = (dir: string, provider: Provider | null, o: { cancelMs?: number; why?: string } = {}): Talk => createTalk({ dir, provider, ...o })
+export const talkOn = (dir: string, who: Provider | Provider[] | null, o: { cancelMs?: number; why?: string } = {}): Talk =>
+  createTalk({ dir, providers: Array.isArray(who) ? who : who ? [who] : [], ...o })
 
-/** The code a request is refused with, or null when it is not. */
-export function refused(make: () => unknown): string | null {
+/** How a request is refused, or null when it is not. */
+export function refusal(make: () => unknown): Refusal | null {
   try {
     make()
     return null
   } catch (e) {
-    if (e instanceof Refusal) return e.code
+    if (e instanceof Refusal) return e
     throw e
   }
 }
+/** The code of that alone. */
+export const refused = (make: () => unknown): string | null => refusal(make)?.code ?? null
 
 export const journal = (dir: string, conversation: string): string => path.join(dir, conversation, 'journal.jsonl')
 export const say = (text: string) => ({ type: 'say', text })

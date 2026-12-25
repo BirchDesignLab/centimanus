@@ -104,7 +104,7 @@ test('with no setting no process is started, whatever is asked, and the page is 
   const b = await bench(t, {})
   const state = await b.get('/api/talk/state')
   assert.equal(state.status, 200)
-  assert.deepEqual(state.json, { ok: true, provider: 'none', ready: false, why: 'Nobody answers here: CENTIMANUS_TALK is not set.' })
+  assert.deepEqual(state.json, { ok: true, providers: [], first: null, provider: 'none', ready: false, why: 'Nobody answers here: CENTIMANUS_TALK is not set.' })
   const where = { project: 'demo', conversation: `c-${'0'.repeat(32)}` }
   for (const r of [await b.post({ do: 'start', project: 'demo', ...SELECTED }), await b.send(where), await b.get(`/api/talk?${b.query(where)}`), await b.get(`/api/talk/stream?${b.query(where)}`)]) {
     assert.equal(r.status, 422)
@@ -119,7 +119,8 @@ test('nothing is started before a page asks', async (t) => {
   await b.hook()
   await b.get('/api/inbox')
   assert.equal(b.children.length, 0)
-  assert.deepEqual((await b.get('/api/talk/state')).json, { ok: true, provider: 'offline', ready: true })
+  const { providers, ...state } = (await b.get('/api/talk/state')).json as Reply['json'] & { providers: { id: string }[] }
+  assert.deepEqual([providers.map((p) => p.id), state], [['offline'], { ok: true, first: 'offline', provider: 'offline', ready: true }])
   assert.equal(b.children.length, 1)
 })
 
@@ -142,6 +143,7 @@ test('a post from anything but the page itself is refused, and only the fields o
   const echo = await bench(t, OFFLINE, { script })
   assert.deepEqual((await echo.post({ ...good, id: 7, of: 1, program: 'x', shared: 'y', env: {} })).json, { ok: true, got: good })
   assert.deepEqual((await echo.post({ ...good, do: 'preview', id: 7 })).json, { ok: true, got: { ...good, do: 'preview' } })
+  assert.deepEqual((await echo.post({ ...good, do: 'send', include: [], unseen: ['t1'], seen: 1 })).json, { ok: true, got: { ...good, do: 'send', include: [], unseen: ['t1'] } })
 })
 
 test('the design goes through whole, however large the canvas makes it, and stands in what was shared', async (t) => {
@@ -156,6 +158,22 @@ test('the design goes through whole, however large the canvas makes it, and stan
   const lines = (await b.get(`/api/talk?${b.query(where)}`)).json.lines as Line[]
   const m = lines.find((l) => l.kind === 'message')
   assert.ok(m?.kind === 'message' && m.shared.includes(words) && m.shared.includes('Picked, as data: "p3"') && m.text === FIRST)
+})
+
+test('a refusal comes with what a preview would say now, and a message goes once the request says so', async (t) => {
+  const b = await bench(t, OFFLINE)
+  const where = await b.begun()
+  const page = await b.listen(where)
+  await b.post({ do: 'direct', fault: 'fail', at: 1 })
+  await b.send(where)
+  await page.over()
+  const no = await b.send(where, { message: 'm2' })
+  assert.deepEqual([no.status, no.json.ok, no.json.code, no.json.thread, no.json.unseen], [422, false, 'unseen turns', 'new', ['t1']])
+  const { shared } = (await b.post({ do: 'preview', ...where, ...SELECTED, base: 0, text: FIRST })).json
+  assert.ok(typeof shared === 'string' && no.json.shared === shared)
+  assert.equal((await b.send(where, { message: 'm2', include: [] })).status, 422, 'a yes has to say to what')
+  assert.equal((await b.send(where, { message: 'm2', include: [], unseen: no.json.unseen })).status, 200)
+  page.close()
 })
 
 test('a message is sent, followed, cut off and gone on with, without a gap or a double', async (t) => {
@@ -213,7 +231,7 @@ test('the child is killed in the middle of an answer: the page is told, and the 
   const end = back.lines().at(-1)
   assert.ok(end?.kind === 'ended' && end.how === 'broken off' && end.problem === 'restarted')
   assert.equal(b.children.length, 2)
-  assert.equal((await b.post({ do: 'retry', ...where, turn: 't1', attempt: 1 })).status, 200)
+  assert.equal((await b.post({ do: 'retry', provider: 'offline', ...where, turn: 't1', attempt: 1 })).status, 200)
 })
 
 test('a child that hangs holds no hook and no other page, and is ended', async (t) => {
@@ -271,7 +289,7 @@ test('the process the server starts by itself has the conversations of its data 
     await Promise.all([talk.close(), next.close()])
     fs.rmSync(data, { recursive: true, force: true, maxRetries: 10 })
   })
-  assert.deepEqual(await talk.ask({ do: 'state' }), { ok: true, provider: 'offline', ready: true })
+  assert.equal((await talk.ask({ do: 'state' }) as { first?: string }).first, 'offline')
   const { conversation } = (await talk.ask({ do: 'start', project: 'demo', ...SELECTED })) as { conversation?: string }
   const where = { project: 'demo', conversation }
   const lines: Line[] = []
@@ -438,8 +456,10 @@ test('Codex named and not let through: the page is told why, and nothing is begu
   const b = await bench(t, { CENTIMANUS_TALK: 'codex' })
   const state = (await b.get('/api/talk/state')).json
   assert.deepEqual([state.ok, state.provider, state.ready], [true, 'codex', false])
-  const r = await b.post({ do: 'start', project: 'demo', ...SELECTED })
-  assert.deepEqual([r.status, r.json.code], [422, 'nobody'])
+  for (const [provider, code] of [['codex', 'nobody'], ['offline', 'other provider']]) {
+    const r = await b.post({ do: 'start', project: 'demo', ...SELECTED, provider })
+    assert.deepEqual([r.status, r.json.code], [422, code])
+  }
 })
 
 const LOOK = '/api/talk/look'
@@ -462,6 +482,20 @@ test('a look is for the page itself, and with no setting it is one line that sta
   const looked = await on.request('GET', LOOK, undefined, OWN)
   assert.deepEqual([looked.status, looked.json.provider, looked.json.ready], [200, 'offline', true])
   assert.deepEqual(fs.readdirSync(on.data), [])
+})
+
+test('a look can name who, those of one at once are one, and one that is not in the list is refused', async (t) => {
+  const b = await bench(t, { CENTIMANUS_TALK: 'offline,codex' })
+  const look = (of: string) => b.request('GET', LOOK + of, undefined, OWN)
+  const all = await Promise.all(['', '?provider=offline', '?provider=codex', '?provider=codex'].map(look))
+  assert.deepEqual(all.map((r) => [r.status, r.json.provider]), [[200, 'offline'], [200, 'offline'], [200, 'codex'], [200, 'codex']])
+  assert.deepEqual([(await look('?provider=somebody')).json.code, (await look('?provider=')).json.code], ['other provider', 'bad request'])
+  const kept = path.join(os.tmpdir(), `inbox-talk-${process.pid}-who.jsonl`)
+  t.after(() => fs.rmSync(kept, { force: true }))
+  const c = await bench(t, { ...OFFLINE, KEPT: kept }, { script: KEEPS(false), lookMs: 1_000 })
+  await Promise.all(['?provider=a', '?provider=a', '?provider=b', ''].map((of) => c.request('GET', LOOK + of, undefined, OWN)))
+  const asked = fs.readFileSync(kept, 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { provider?: string }).provider)
+  assert.deepEqual(asked.sort(), ['a', 'b', undefined])
 })
 
 test('neither the state, a stream nor any other page asks for a look', async (t) => {

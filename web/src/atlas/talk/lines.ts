@@ -4,9 +4,9 @@
 // The design takes the same lines, but only those after the last one that was saved with it (`session.ts`).
 import { ask, find, hear, readEvent, retry, told } from '../../../../atlas/src/canvas/index.ts'
 import type { Design, Turns } from '../../../../atlas/src/canvas/index.ts'
-import type { Line, ProviderName } from '../../../../talk/src/lines.ts'
+import type { Line, ProviderId } from '../../../../talk/src/lines.ts'
 
-export type { Line, ProviderName }
+export type { Line, ProviderId }
 
 /** `stopping`: a stop was asked for, and nothing more is let in. `broken off`: it stopped with nobody saying it was over. */
 export type AnswerState = 'arriving' | 'stopping' | 'done' | 'failed' | 'cancelled' | 'broken off'
@@ -19,13 +19,14 @@ export type Answer = {
   notes: string[]
 }
 /** One message, with its answers: the last is the one that counts, those before it were tried again. */
-export type Said = { turn: string; message: string; label: string; text: string; shared: string; answers: Answer[] }
+export type Said = { turn: string; provider: ProviderId; message: string; label: string; text: string; shared: string; answers: Answer[] }
 export type Heard = {
   /** The last line that was read. */
   line: number
-  provider: ProviderName | null
+  /** Who the conversation is with: who had its last message, or who it began with. */
+  provider: ProviderId | null
   turns: Said[]
-  /** What the provider's thread line said, and nothing worked out from anything else. */
+  /** What the last thread line of that one said, and nothing worked out from anything else. */
   thread: { how: 'new' | 'resumed'; model: string } | null
 }
 export const nothing: Heard = { line: 0, provider: null, turns: [], thread: null }
@@ -45,19 +46,20 @@ const answer = (attempt: number): Answer => ({ attempt, text: '', state: 'arrivi
 /** The conversation with one more line. A line that was read already changes nothing. */
 export function read(h: Heard, l: Line): Heard {
   if (l.line <= h.line) return h
-  const next: Heard = { ...h, line: l.line, provider: l.provider }
+  const next: Heard = { ...h, line: l.line }
   /** The answer a line is about, changed. */
   const on = (turn: string, attempt: number, to: (a: Answer) => Partial<Answer>): Heard => ({
     ...next, turns: next.turns.map((t) => (t.turn !== turn ? t : { ...t, answers: t.answers.map((a) => (a.attempt !== attempt ? a : { ...a, ...to(a) })) })),
   })
   switch (l.kind) {
+    case 'conversation': return { ...next, provider: l.provider }
     case 'message': {
-      const { turn, message, label, text, shared } = l
-      return { ...next, turns: [...h.turns, { turn, message, label, text, shared, answers: [answer(0)] }] }
+      const { turn, provider, message, label, text, shared } = l
+      return { ...next, provider, thread: provider === h.provider ? h.thread : null, turns: [...h.turns, { turn, provider, message, label, text, shared, answers: [answer(0)] }] }
     }
     case 'retry': return { ...next, turns: h.turns.map((t) => (t.turn === l.turn ? { ...t, answers: [...t.answers, answer(l.attempt)] } : t)) }
     case 'thread': return { ...next, thread: { how: l.how, model: l.model } }
-    case 'new thread': return { ...next, thread: null }
+    case 'new thread': return l.provider === h.provider ? { ...next, thread: null } : next
     case 'event': {
       const e = l.event
       // An answer that is over, or was asked for to stop, says no more. The journal holds to that too.

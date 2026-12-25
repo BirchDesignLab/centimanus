@@ -42,7 +42,7 @@ function looking(t: TestContext, plan: LookPlan = {}, over: Partial<LookOptions>
   const does = (p: LookPlan): void => fs.writeFileSync(path.join(dir, 'look.json'), JSON.stringify({ version: VERSION, room: room(), ...p }))
   does(plan)
   const looker = createLook({
-    who: 'codex', yes: true, data, program: () => ({ file: process.execPath, args: [FAKE, dir, '--version'] }), room: { file: process.execPath, args: [FAKE, dir, 'room', '--json'] },
+    yes: true, data, program: () => ({ file: process.execPath, args: [FAKE, dir, '--version'] }), room: { file: process.execPath, args: [FAKE, dir, 'room', '--json'] },
     env: { ...process.env, CODEX_HOME: 'h', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', CLAUDE_CODE: 'x', CENTIMANUS_X: 'x', CODEX_THREAD: 'x' }, ...over,
   })
   closing(t, () => looker.close())
@@ -72,7 +72,7 @@ test('with nobody named, somebody not known or the script it is one line, and no
   assert.match(none.items[0]!.fix ?? '', /CENTIMANUS_TALK=offline/)
   const odd = await one({ CENTIMANUS_TALK: 'somebody' })
   assert.deepEqual([odd.provider, odd.ready, states(odd)], ['none', false, ['missing']])
-  assert.match(odd.items[0]!.words, /neither "offline" nor "codex"/)
+  assert.match(odd.items[0]!.words, /says "somebody", and nobody of that name is known/)
   const script = await one({ CENTIMANUS_TALK: 'offline' })
   assert.deepEqual([script.provider, script.ready, states(script), script.items[0]!.fix, script.unseen], ['offline', true, ['ready'], null, []])
   assert.match(script.items[0]!.words, /no model.*nothing leaves this machine/)

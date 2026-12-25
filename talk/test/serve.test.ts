@@ -58,7 +58,9 @@ const subject = { provider: 'offline', subject: 's', label: 'l' }
 test('it answers in lines, tells a conversation as it is written, and ends when its input closes', async (t) => {
   const data = folder(t)
   const s = start(t, data)
-  assert.deepEqual(await s.ask({ do: 'state' }), { id: 1, ok: true, provider: 'offline', ready: true })
+  const { providers, ...state } = await s.ask({ do: 'state' })
+  assert.deepEqual(state, { id: 1, ok: true, first: 'offline', provider: 'offline', ready: true })
+  assert.deepEqual((providers as { id: string }[]).map((p) => p.id), ['offline'])
   const { conversation } = await s.ask({ do: 'start', project: 'demo', ...subject })
   const where = { project: 'demo', conversation }
   assert.equal((await s.ask({ do: 'follow', ...where, after: 0 })).ok, true)
@@ -93,7 +95,7 @@ test('killed in the middle of an answer: the next process says it was broken off
   const kept = (await next.ask({ do: 'kept', ...where })) as { lines?: Line[] }
   const end = kept.lines?.at(-1)
   assert.ok(end?.kind === 'ended' && end.how === 'broken off' && end.problem === 'restarted')
-  assert.equal((await next.ask({ do: 'retry', ...where, turn: 't1', attempt: 1 })).ok, true)
+  assert.equal((await next.ask({ do: 'retry', provider: 'offline', ...where, turn: 't1', attempt: 1 })).ok, true)
 })
 
 test('a second process on the same folder is refused, and has it once the first has gone', async (t) => {
@@ -114,7 +116,7 @@ test('with Codex named and no second yes, it says why, keeps nothing and starts 
   const state = await s.ask({ do: 'state' })
   assert.deepEqual([state.provider, state.ready], ['codex', false])
   assert.match(String(state.why), /not let through/)
-  assert.equal((await s.ask({ do: 'start', project: 'demo', ...subject })).code, 'nobody')
+  assert.equal((await s.ask({ do: 'start', project: 'demo', ...subject, provider: 'codex' })).code, 'nobody')
   assert.deepEqual(fs.readdirSync(path.join(data, 'talk')).filter((n) => !n.startsWith('serve.hold')), [])
 })
 

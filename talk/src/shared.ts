@@ -92,13 +92,14 @@ const data = (v: unknown): string => JSON.stringify(v).replace(/[\u0085\u2028\u2
 const DESIGN = 'The design as the person sees it, as data', TYPED = 'The person typed:'
 const ABOUT = '"set" is what they changed by hand, "pinned" is what no answer may change, "offered" is not kept yet, "removed" is what they took away, "choices" is what they have not settled'
 
-/** The exact text for a message. It is kept in the line of the message, so what was shared can be read back. */
-export function sharedOf(m: { subject: string; label: string; base: number; text: string }, design?: Shared): string {
+/** The exact text for a message. `unseen` is how many turns before it are not known to be in the thread: they are not in here either, and that is said. It is kept in the line of the message, so what was shared can be read back. */
+export function sharedOf(m: { subject: string; label: string; base: number; text: string }, design?: Shared, unseen = 0): string {
   const { picked, ...rest } = design ?? { picked: null }
   return [
     `Selected, as data: ${data({ label: m.label, key: m.subject })}`,
     `The revision of the design that is kept: ${m.base}`,
     ...(design ? [`${DESIGN} (${ABOUT}): ${data({ columns: COLUMNS, rows: ROWS, ...rest })}`, `Picked, as data: ${data(picked)}`] : []),
+    ...(unseen ? [`Earlier turns of this conversation that you may not have seen and that are not included here: ${unseen}`] : []),
     '', TYPED, m.text,
   ].join('\n')
 }

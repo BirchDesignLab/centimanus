@@ -15,8 +15,8 @@ export type Ears = {
 }
 export type Client = {
   state(): Promise<Reply>
-  /** What a first message needs, and whether it is there. It starts programs, so only for a press. */
-  look(leave: AbortSignal): Promise<Reply>
+  /** What a first message to one who answers needs, and whether it is there. It starts programs, so only for a press. */
+  look(leave: AbortSignal, provider?: string): Promise<Reply>
   post(body: object): Promise<Reply>
   /** Every line of a conversation, or why not: a stream cannot say that. */
   kept(where: Where): Promise<Reply>
@@ -48,13 +48,14 @@ export function createClient(o: { fetch: Fetch; open: (url: string) => Source; b
       if (r.ok && got?.ok === true) return got as Reply
       if (r.ok || !got) return { ok: false, code: 'unknown', error: '' }
       // Refused before the conversations were asked, by an address that has no codes.
-      return { ok: false, code: text(got.code) || (r.status >= 500 ? 'stopped' : 'bad request'), error: text(got.error) }
+      const { unseen } = got, turns = Array.isArray(unseen) && unseen.every((t) => typeof t === 'string') ? { unseen: unseen as string[] } : {}
+      return { ok: false, code: text(got.code) || (r.status >= 500 ? 'stopped' : 'bad request'), error: text(got.error), ...turns }
     } catch { return { ok: false, code: 'unknown', error: '' } }
   }
   const query = (q: Record<string, string>) => new URLSearchParams(q).toString()
   return {
     state: () => ask(base + '/state'),
-    look: (leave) => ask(base + '/look', undefined, AbortSignal.any([leave, AbortSignal.timeout(o.lookMs ?? LOOK_MS)])),
+    look: (leave, provider) => ask(base + '/look' + (provider === undefined ? '' : `?${query({ provider })}`), undefined, AbortSignal.any([leave, AbortSignal.timeout(o.lookMs ?? LOOK_MS)])),
     post: (body) => ask(base, body),
     kept: (where) => ask(`${base}?${query(where)}`),
     follow(where, after, ears) {

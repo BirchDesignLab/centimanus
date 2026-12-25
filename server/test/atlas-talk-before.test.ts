@@ -6,16 +6,18 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createLook, UNSEEN } from '../../talk/src/look.ts'
 import type { Look } from '../../talk/src/look.ts'
+import { lookOf } from '../../talk/src/settings.ts'
 import { createClient } from '../../web/src/atlas/talk/client.ts'
 import type { Source } from '../../web/src/atlas/talk/client.ts'
-import { goesTo, lookSays, nameOfItem, readLook, STANDS } from '../../web/src/atlas/talk/look.ts'
+import { lookSays, nameOfItem, readLook, STANDS } from '../../web/src/atlas/talk/look.ts'
 import { asShown, talking } from '../../web/src/atlas/talk/sight.ts'
-import { settle, SUBJECT, world } from './atlas-talk-help.ts'
+import { one } from '../../web/src/atlas/talk/who.ts'
+import { settle, state as says, SUBJECT, world } from './atlas-talk-help.ts'
 
 const NAME = 'Tests on #12'
 /** What the conversations' own look says: of Codex with nothing there, of the script, and of nobody. */
 const real = async (who: 'codex' | 'offline' | null, yes = false): Promise<Look> =>
-  createLook({ who, yes, why: 'Nobody answers here: CENTIMANUS_TALK is not set.', program: () => null, room: { file: 'x', args: [] }, data: 'x', env: {} }).look()
+  who === 'codex' ? createLook({ yes, program: () => null, room: { file: 'x', args: [] }, data: 'x', env: {} }).look() : lookOf(who ? { CENTIMANUS_TALK: who } : {}, 'x').look()
 const all = async (): Promise<Look> => { const l = await real('codex', true); return { ...l, ready: true, items: l.items.map((i) => ({ ...i, is: 'ready' as const, fix: null })) } }
 const codex = async (t: TestContext) => {
   const w = world(t)
@@ -29,6 +31,7 @@ test('the text that is shown is the text that is then sent, letter for letter', 
   await s.preview(SUBJECT, NAME)
   const { preview } = s.now()
   assert.ok(preview?.state === 'said' && preview.to === 'codex')
+  assert.equal(one(s.now().list, preview.to)?.goes, 'It goes to Codex.')
   assert.ok(asShown(s.now(), SUBJECT, NAME))
   assert.equal(s.now().current, null, 'no conversation is begun for it')
   assert.equal(w.asks.length, 0)
@@ -163,7 +166,7 @@ test('a look of somebody else than who answers now is not left standing', async 
 test('with Codex named and not ready the thread is a conversation, and what is typed is kept', async (t) => {
   const { w, s } = await codex(t)
   const { state } = w.client
-  w.client.state = async () => ({ ok: true, provider: 'codex', ready: false, why: 'closed' })
+  w.client.state = async () => says('codex', { ready: false, why: 'closed' })
   await s.ask()
   assert.ok(talking(s.now()), 'so that Check can be reached')
   await w.say(s, 'for later')
@@ -187,10 +190,6 @@ test('the words: what is missing is said first, what is not known is never calle
   assert.equal(lookSays(unknown), 'Whether a first message can go is not known. Not known: the figures of both windows.')
   assert.deepEqual(Object.keys(STANDS), ['ready', 'missing', 'not known'])
   for (const i of [...bare.items, ...none.items]) assert.ok(nameOfItem(i.what))
-  assert.match(goesTo('codex'), /Codex.*OpenAI.*its own history/)
-  // Seen with the real one: it adds text of its own, and the AGENTS.md of its home, to every conversation.
-  assert.match(goesTo('codex'), /its own instructions.*AGENTS\.md/)
-  assert.match(goesTo('offline'), /this machine/)
 })
 
 test('an answer is read as a look only when it is one, and ready is never more than its items', async () => {
@@ -198,7 +197,7 @@ test('an answer is read as a look only when it is one, and ready is never more t
   assert.deepEqual(readLook(good), await all())
   assert.deepEqual(readLook(good)?.unseen, UNSEEN)
   const item = good.items[0]!
-  for (const over of [{ items: [] }, { items: 'x' }, { items: [null] }, { items: [{ ...item, is: 'fine' }] }, { items: [{ ...item, words: 3 }] }, { items: [{ ...item, what: 'x' }] }, { items: [{ ...item, fix: 3 }] }, { unseen: [3] }, { unseen: null }, { provider: 'x' }]) {
+  for (const over of [{ items: [] }, { items: 'x' }, { items: [null] }, { items: [{ ...item, is: 'fine' }] }, { items: [{ ...item, words: 3 }] }, { items: [{ ...item, what: 'x' }] }, { items: [{ ...item, fix: 3 }] }, { unseen: [3] }, { unseen: null }, { provider: 'X y' }, { provider: null }]) {
     assert.equal(readLook({ ...good, ...over }), null, JSON.stringify(over))
   }
   assert.equal(readLook({ ...good, items: [{ ...item, is: 'not known' }] })?.ready, false)
@@ -217,6 +216,8 @@ test('the client: a look has an address and a patience of its own, longer than t
   leave.abort()
   assert.deepEqual(await look, { ok: false, code: 'unknown', error: '' })
   assert.deepEqual(urls, ['/api/talk/look', '/api/talk/state'])
+  void c.look(AbortSignal.abort(), 'a-b')
+  assert.equal(urls.at(-1), '/api/talk/look?provider=a-b')
   const short = createClient({ open, fetch: hangs, lookMs: 20 })
   assert.equal((await short.look(new AbortController().signal)).ok, false)
 })
