@@ -16,6 +16,7 @@ const refusals: Record<string, { says: (error: string, unseen?: string[]) => str
   'other provider': { says: (e) => e || 'Somebody else answers now. Nothing was sent.', way: 'another' },
   'unseen turns': { says: (e, unseen) => `${e || 'Not all of this conversation was seen by who answers. Nothing was sent.'} Send once more${unseen?.length === 0 ? '.' : ' to see what would go along.'}` },
   'other text': { says: (e) => `${e || 'What would go out now is not the text that was shown. Nothing was sent.'} Send once more to see it.` },
+  'account not known': { says: (e) => e || 'Whether the earlier thread is of the account signed in now cannot be checked. Nothing was sent.' },
   'under way': { says: () => 'An answer is still being written. Wait for it, or stop it.' },
   over: { says: (e) => e || 'This cannot be tried again.' },
   'too long': { says: () => 'This conversation is as long as it may be. Start another.', way: 'another' },

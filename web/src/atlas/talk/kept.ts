@@ -45,6 +45,8 @@ export type Sending = {
   message: string; text: string; subject: string; label: string; base: number
   design: { brief: Brief; picked: string | null } | null
   conversation: string | null
+  /** The place it was for, where the server said one: see `Answerer`. */
+  scope?: string
   /** The person's yes to what goes along, where whom it is for had not seen all of the conversation. */
   along?: Along
 }
@@ -81,10 +83,11 @@ export const encodeChosen = ({ conversation, to }: Chosen): string => JSON.strin
 export const decodeChosen = (raw: string): Chosen | null => decode<Chosen>(raw, (c) => maybe(c.conversation) && isId(c.to))
 
 const isAlong = (a: Along): boolean => [a.include, a.unseen].every((l) => Array.isArray(l) && l.every(text)) && text(a.digest)
-export const encodeSending = (s: Sending): string => JSON.stringify(s)
+/** A yes to go on in a thread that cannot be checked is for this page alone, and is not kept. */
+export const encodeSending = (s: Sending): string => JSON.stringify(s.along ? { ...s, along: { include: s.along.include, unseen: s.along.unseen, digest: s.along.digest } } : s)
 export function decodeSending(raw: string): Sending | null {
   const kept = decode<Omit<Sending, 'provider'> & { provider?: ProviderId | null }>(raw, (s) => (s.provider == null || isId(s.provider))
     && [s.message, s.text, s.subject, s.label].every(text) && whole(s.base) && maybe(s.conversation) && (s.design === null || (typeof s.design === 'object' && typeof s.design.brief === 'object' && maybe(s.design.picked)))
-    && (s.along === undefined || isAlong(s.along)))
+    && (s.scope === undefined || text(s.scope)) && (s.along === undefined || isAlong(s.along)))
   return kept && { ...kept, provider: kept.provider ?? null }
 }

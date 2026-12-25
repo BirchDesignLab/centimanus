@@ -7,6 +7,7 @@ import { Icon } from '../Icons.tsx'
 import type { IconName } from '../Icons.tsx'
 import { Chooser } from '../providers/Chooser.tsx'
 import { Crossing } from '../providers/Crossing.tsx'
+import { doubts } from '../providers/words.ts'
 import { ToolButton } from '../ToolButton.tsx'
 import { Before } from './Before.tsx'
 import { givenTo, next, running, took } from './lines.ts'
@@ -152,9 +153,10 @@ export function Thread({ session, now, subject, label, local, day }: {
       {local}
       {first && <Before session={session} now={now} subject={subject} label={label}/>}
       {turns.map((t, i) => <One key={t.turn} said={t} now={now} gone={over}>
+        {again && i === turns.length - 1 && now.doubt === t.turn && <p className="at-caption" role="status">{doubts(nameOf(list, t.provider))}</p>}
         {again && i === turns.length - 1 && <div className="tk-ways">
-          <button type="button" className="at-action" onClick={() => void session.retry()}><Icon name="redo" size={15}/>Try again</button>
-          {needsThread(last?.problem ?? null) && is?.can.resume && <button type="button" className="at-inline" onClick={() => void session.rethread()}>Begin a new thread of {is.name}</button>}
+          <button type="button" className="at-action" onClick={() => void session.retry(now.doubt === t.turn)}><Icon name="redo" size={15}/>{now.doubt === t.turn ? 'Go on and try again' : 'Try again'}</button>
+          {(needsThread(last?.problem ?? null) || now.doubt === t.turn) && is?.can.resume && <button type="button" className="at-inline" onClick={() => void session.rethread()}>Begin a new thread of {is.name}</button>}
         </div>}
       </One>)}
       {sending && <article className="tk-said">
@@ -167,7 +169,7 @@ export function Thread({ session, now, subject, label, local, day }: {
           <p className="at-caption">Sent again it is the same message{sending.provider && `, for ${nameOf(list, sending.provider)}`}, and counts once.</p>
         </> : <State icon="more">{post?.state === 'sent' ? 'Sent' : 'Sending'}</State>}
       </article>}
-      {crossing && list && <Crossing key={now.choice.to} all={list.all} choice={now.choice} turns={turns} off={blocked} onTick={session.along} onAgain={session.anew}
+      {crossing && list && <Crossing key={now.choice.to} all={list.all} choice={now.choice} turns={turns} off={blocked} onTick={session.along} onAgain={session.anew} onFresh={() => void session.afresh()}
         onSend={() => { atEnd.current = true; toHands(); void session.agree() }} onLeave={() => { toHands(); session.stay() }}/>}
     </div>
     <div className="at-compose">

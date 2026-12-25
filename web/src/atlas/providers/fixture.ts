@@ -5,9 +5,9 @@ import type { Provider, Shown } from './providers.ts'
 
 const goes = (who: string) => `Made up. With a real one, exactly this would go to ${who} when you press Send.`
 export const three: readonly Provider[] = [
-  { id: 'claude', name: 'Claude', at: 'Anthropic', goes: goes('Claude, at Anthropic,'), kind: 'model', model: null, can: { propose: true, stop: true, resume: true }, ready: true, why: '' },
-  { id: 'codex', name: 'Codex', at: 'OpenAI', goes: goes('Codex, at OpenAI,'), kind: 'model', model: null, can: { propose: true, stop: true, resume: true }, ready: true, why: '' },
-  { id: 'sample-three', name: 'Sample three', at: 'this machine', goes: goes('Sample three, on this machine,'), kind: 'model', model: 'small-words', can: { propose: false, stop: true, resume: false }, ready: true, why: '' },
+  { id: 'claude', name: 'Claude', at: 'Anthropic', goes: goes('Claude, at Anthropic,'), scope: '', kind: 'model', model: null, can: { propose: true, stop: true, resume: true }, ready: true, why: '' },
+  { id: 'codex', name: 'Codex', at: 'OpenAI', goes: goes('Codex, at OpenAI,'), scope: '', kind: 'model', model: null, can: { propose: true, stop: true, resume: true }, ready: true, why: '' },
+  { id: 'sample-three', name: 'Sample three', at: 'this machine', goes: goes('Sample three, on this machine,'), scope: '', kind: 'model', model: 'small-words', can: { propose: false, stop: true, resume: false }, ready: true, why: '' },
 ]
 
 export type Told = { turn: string; provider: string; text: string; answer: string }

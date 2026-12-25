@@ -13,7 +13,7 @@ import './providers.css'
 /** A turn of the conversation, as the person knows it. */
 export type Turn = { turn: string; text: string; provider: string }
 
-export function Crossing({ all, choice, turns, off = false, onTick, onSend, onLeave, onAgain }: {
+export function Crossing({ all, choice, turns, off = false, onTick, onSend, onLeave, onAgain, onFresh }: {
   all: readonly Provider[]; choice: Choice; turns: readonly Turn[]
   /** Nothing can go now, whatever is in sight. */
   off?: boolean
@@ -23,6 +23,8 @@ export function Crossing({ all, choice, turns, off = false, onTick, onSend, onLe
   onLeave: () => void
   /** Asks for the text once more. */
   onAgain: () => void
+  /** A new thread of that one's own, in the place of the one that cannot be checked. */
+  onFresh?: () => void
 }) {
   const root = useRef<HTMLElement>(null), head = useRef<HTMLHeadingElement>(null), x = choice.crossing, to = all.find((p) => p.id === choice.to)
   useLayoutEffect(() => { head.current?.focus({ preventScroll: true }) }, [])
@@ -33,7 +35,7 @@ export function Crossing({ all, choice, turns, off = false, onTick, onSend, onLe
   const says = crossingSays(to, x), ok = yes(choice), name = alone(to.name), shown = x.shown
   return <section ref={root} className="pv-cross" aria-label={`Before this goes to ${name}`} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onLeave() } }}>
     <h3 ref={head} tabIndex={-1}>{says.head}</h3>
-    {says.thread && <p>{says.thread}</p>}
+    {says.thread && <p>{says.thread}{shown?.doubt && onFresh && <> <button type="button" className="at-inline" disabled={x.asked !== null || off} onClick={onFresh}>Start a new thread</button></>}</p>}
     {shown && shown.unseen.length > 0 && <fieldset>
       <legend>{says.along}</legend>
       {shown.unseen.map((id) => {
