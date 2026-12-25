@@ -13,9 +13,9 @@ import { begun, closing, folder, reading, talkOn } from './helpers.ts'
 const FAKE = path.join(import.meta.dirname, 'fake-claude.ts')
 const HOLDER = path.join(import.meta.dirname, 'fake-hold.mjs')
 
-type How = { pid: number; args: string[]; cwd: string; env: Record<string, string> }
+type How = { beside?: number[]; pid: number; args: string[]; cwd: string; env: Record<string, string> }
 export type Heard = {
-  method?: string; uuid?: string; message?: { content: string }; client_composed?: boolean; closed?: true; started?: How; version?: How; tools?: { name: string }[]
+  method?: string; uuid?: string; message?: { content: string }; client_composed?: boolean; closed?: true; begun?: true; started?: How; version?: How; tools?: { name: string }[]
   request?: Record<string, unknown>; response?: { response?: { mcp_response?: { id: number; result?: { isError?: boolean; content?: { text: string }[] }; error?: unknown } } }
 }
 export type Kept = Record<string, unknown> & { type: string; uuid?: string; timestamp?: string }

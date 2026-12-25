@@ -128,15 +128,15 @@ test('what it begins with is held to what it was given: anything else ends it, a
   const cases: [Plan, RegExp][] = [
     ...([
       [{ tools: ['mcp__design__propose', 'Bash'] }, /other tools/], [{ tools: [] }, /other tools/],
-      [{ mcp_servers: [design, { name: 'private-name', status: 'connected' }] }, /another tool server/], [{ mcp_servers: [] }, /tool server/], [{ mcp_servers: [{ name: 'design', status: 'failed' }] }, /tool server/],
+      [{ mcp_servers: [design, { name: 'private-name', status: 'connected' }] }, /another tool server/], [{ mcp_servers: [] }, /tool server/], [{ mcp_servers: [{ name: 'private-name', status: 'connected' }] }, /tool server/], [{ mcp_servers: [{ name: 'design', status: 'failed' }] }, /tool server/],
       [{ skills: ['private-name'] }, /skills/], [{ skills: null }, /skills/], [{ plugins: [{ name: 'private-name', path: 'C:\\x' }] }, /plugins/],
       [{ permissionMode: 'default' }, /permission/], [{ claude_code_version: '2.1.332' }, /another version/], [{ model: 'claude-opus-5-5' }, /another model/], [{ session_id: 'x' }, /another session/],
     ] as [Record<string, unknown>, RegExp][]).map(([init, why]): [Plan, RegExp] => [{ init, stays: true }, why]),
     // It says something of an answer, or calls, and has not said what it has.
-    [{ before: [], stays: true }, /did not say what it has/],
-    [{ before: [], turn: [{ call: ops('a') }], stays: true }, /did not say what it has/],
-    [{ before: [], turn: [{ asks: { subtype: 'mcp_message', server_name: 'design', message: { id: 9, method: 'tools/call', params: { name: 'propose', arguments: ops('a') } } } }], stays: true }, /did not say what it has/],
-    [{ before: [], turn: [{ whole: 'x' }], stays: true }, /did not say what it has/],
+    [{ mute: true, stays: true }, /did not say what it has/],
+    [{ mute: true, turn: [{ call: ops('a') }], stays: true }, /did not say what it has/],
+    [{ mute: true, turn: [{ asks: { subtype: 'mcp_message', server_name: 'design', message: { id: 9, method: 'tools/call', params: { name: 'propose', arguments: ops('a') } } } }], stays: true }, /did not say what it has/],
+    [{ mute: true, turn: [{ whole: 'x' }], stays: true }, /did not say what it has/],
   ]
   await Promise.all(cases.map(async ([plan, why]) => {
     const b = claudeBench(t, plan)
@@ -252,10 +252,10 @@ test('a stop before it has begun is asked for as soon as it has, and one before 
   b.send('go')
   await b.hears('message')
   b.cancel()
-  assert.ok(!b.heard().some((h) => h.method === 'interrupt'))
   b.go()
   const end = await b.r.ended()
   assert.ok(end.how === 'cancelled' && end.confirmed, JSON.stringify(end))
+  assert.deepEqual(b.heard().flatMap((h) => (h.begun ? ['begun'] : h.method === 'interrupt' ? ['stop'] : [])), ['begun', 'stop'])
   const early = claudeBench(t, { initialize: 'silent' })
   early.send('go')
   await early.hears('initialize')
@@ -278,6 +278,21 @@ test('a stop that is not confirmed is closed by our side, the program is ended, 
   b.send('next')
   assert.equal((await b.r.ended(from)).how, 'done')
   assert.deepEqual(b.held().flatMap((h) => h.letGo ?? [])[0], { codexGone: true })
+})
+
+test('two are never at work on one session: the next one waits until the last has gone', async (t) => {
+  const b = claudeBench(t, { stays: 'until go' })
+  b.send('one')
+  assert.equal((await b.r.ended()).how, 'done')
+  b.plan({})
+  const from = b.r.lines.length
+  b.send('two')
+  // Long enough for a second one to be there, if nothing kept it.
+  await new Promise((resolve) => setTimeout(resolve, 1_500))
+  assert.equal(b.starts().length, 1)
+  b.go()
+  assert.equal((await b.r.ended(from)).how, 'done')
+  assert.deepEqual(b.starts().map((s) => s.beside), [[], []])
 })
 
 test('a proposal that comes after a stop is told that it was not taken', async (t) => {
@@ -441,7 +456,7 @@ test('a session that is gone is said, and a new one is started only when it is a
   said.plan({ gone: true })
   assert.equal(problemOf(await said.go()), 'failed: thread gone')
   assert.equal(said.messages().length, 1)
-  const late = claudeBench(t, { before: [], turn: [{ end: 'x', over: { subtype: 'error_during_execution', is_error: true, errors: ['No conversation found with session ID: 00000000-0000-4000-8000-000000000000'] } }] })
+  const late = claudeBench(t, { mute: true, turn: [{ end: 'x', over: { subtype: 'error_during_execution', is_error: true, errors: ['No conversation found with session ID: 00000000-0000-4000-8000-000000000000'] } }] })
   late.send('go')
   assert.equal(problemOf(await late.r.ended()), 'failed: turn failed')
 })
@@ -470,6 +485,12 @@ test('no message goes out before the engine has said that there is room, and the
   assert.deepEqual([asked?.before, asked?.data], [[], b.dir], 'nothing but its version was asked by then')
   assert.deepEqual(asked?.names.filter((n) => /^(CLAUDE|ANTHROPIC|OPENAI|CODEX|CENTIMANUS|ONETOOL)/i.test(n)), ['CENTIMANUS_DATA'])
   assert.deepEqual(b.held().flatMap((h) => h.letGo ?? []), [{ codexGone: true }])
+  const open = claudeBench(t, { turn: OPEN })
+  open.send('go')
+  await open.r.until((l) => l.kind === 'event' && l.event.type === 'say')
+  assert.deepEqual(open.held().flatMap((h) => h.letGo ?? []), [], 'it is held while the answer comes')
+  await open.talk.close()
+  assert.deepEqual(open.held().flatMap((h) => h.letGo ?? []), [{ codexGone: true }])
   await Promise.all(([
     ['a no', { says: '{"ok":false,"plain":"No.","fix":"","until":null}\n' }, /^No\./], ['it ends early', { die: true }, /nothing was sent/], ['silent', { silent: true }, /nothing was sent/],
   ] as [string, HoldPlan, RegExp][]).map(async ([what, holds, why]) => {
@@ -507,23 +528,30 @@ test('another model, and a finished text that is not what came, are said; a line
   b.send('go')
   await b.r.ended()
   assert.deepEqual(notes(b.r.lines), ['another model', 'text differs'])
+  assert.ok(b.r.lines.some((l) => l.kind === 'note' && l.words === 'claude-opus-5-5 answers, not claude-haiku-5-5.'), 'one with a date is no other')
   const flood = claudeBench(t, { turn: [{ delta: 'x' }, { flood: true }], stays: true })
   flood.send('go')
   const end = await flood.r.ended()
   assert.ok(problemOf(end) === 'broken off: child died' && /more .*than is taken.*ended here/.test(wordsOf(end)))
 })
 
-test('an end that is of another message is not the end of ours, and thinking is not the answer', async (t) => {
-  const b = claudeBench(t, { turn: [
+test('an end or an echo of another message is not that of ours, and thinking is not the answer', async (t) => {
+  const b = claudeBench(t, { before: [{ type: 'user', isReplay: true, uuid: 'another', message: { content: 'x' } }], turn: [
     { end: 'completed', over: { user_message_uuid: 'another' } },
     { line: { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } } } },
     { line: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'WRONG' } } } },
     { line: { type: 'assistant', message: { id: 'm', content: [{ type: 'thinking', thinking: 'WRONG' }] } } },
-    { delta: 'one', block: 0 }, { whole: 'one' }, { delta: 'two', block: 1 }, { whole: 'two' }, { end: 'completed' },
+    { delta: 'o', block: 0 }, { delta: 'ne', block: 0 }, { whole: 'one' }, { delta: 'two', block: 1 }, { whole: 'two' }, { end: 'completed' },
   ] })
   b.send('go')
   assert.equal((await b.r.ended()).how, 'done')
   assert.equal(words(b.r.lines), 'one\n\ntwo')
+  assert.deepEqual(b.r.lines.flatMap((l) => (l.kind === 'taken' ? [l.id] : [])), [b.messages()[0]?.uuid])
+  assert.deepEqual(notes(b.r.lines), [])
+  const echo = claudeBench(t, { before: [{ type: 'user', isReplay: true, uuid: 'another', message: { content: 'x' } }], mute: true, turn: [{ end: 'x' }] })
+  echo.send('go')
+  assert.equal((await echo.r.ended()).how, 'failed')
+  assert.ok(!kindsIn(echo.r.lines).includes('taken'))
 })
 
 test('nobody can turn it on: it is in no list, by whatever setting, and nothing starts it', async (t) => {

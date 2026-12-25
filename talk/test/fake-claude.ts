@@ -35,8 +35,10 @@ export type Plan = {
   initialize?: 'silent' | 'dies' | 'refuses'
   /** Fields of `init` that are other than ours asks for. */
   init?: Line
-  /** What it says before `init`, and in place of it. */
+  /** What it says before `init`. */
   before?: Line[]
+  /** It never says `init`, nor that it has the message. */
+  mute?: true
   /** The message is kept and nothing is said of it until the test lets it go. */
   wait?: true
   /** It dies with the message kept and nothing said of it. */
@@ -46,8 +48,8 @@ export type Plan = {
   interrupt?: 'ends' | 'deaf' | 'goes on'
   /** It knows of no session, whatever its folder has. */
   gone?: true
-  /** It does not go when its input closes. */
-  stays?: true
+  /** It does not go when its input closes, or only once the test lets it (`go`). */
+  stays?: true | 'until go'
 }
 
 function main(dir: string, args: string[]): void {
@@ -63,7 +65,16 @@ function main(dir: string, args: string[]): void {
     if (plan.version?.stays) setInterval(() => {}, 60_000)
     return
   }
-  note({ started: how })
+  // Whether another one is still at work: two on one session lose messages, and the real one lets them.
+  const lives = (pid: number): boolean => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  const before = fs.readFileSync(at('heard.jsonl'), 'utf8').trim().split('\n').flatMap((l) => (JSON.parse(l) as { started?: { pid: number } }).started?.pid ?? [])
+  note({ started: { ...how, beside: before.filter(lives) } })
 
   const flag = (name: string): string | undefined => args[args.indexOf(name) + 1 || args.length]
   const resumed = flag('--resume'), id = resumed ?? flag('--session-id')!
@@ -189,7 +200,8 @@ function main(dir: string, args: string[]): void {
     while (plan.wait && !fs.existsSync(at('go'))) await new Promise((resolve) => setTimeout(resolve, 5))
     put({ type: 'command_lifecycle', command_uuid: user, state: 'started', session_id: id })
     for (const line of plan.before ?? []) put(line)
-    if (!plan.before) {
+    if (!plan.mute) {
+      note({ begun: true })
       put({
         type: 'system', subtype: 'init', cwd: process.cwd(), session_id: id, tools: ['mcp__design__propose'], mcp_servers: [{ name: 'design', status: 'connected', source: 'sdk' }], model: 'claude-haiku-5-5', permissionMode: 'dontAsk',
         slash_commands: [], claude_code_version: '2.1.331', skills: [], plugins: [{ name: 'cc-plugin-privacy', path: 'builtin', source: 'cc-plugin-privacy@builtin' }], ...plan.init,
@@ -211,7 +223,7 @@ function main(dir: string, args: string[]): void {
     note({ closed: true })
     if (!plan.stays) process.exit()
   })
-  if (plan.stays) setInterval(() => {}, 60_000)
+  if (plan.stays) setInterval(() => { if (plan.stays === 'until go' && fs.existsSync(at('go'))) process.exit() }, 5)
 }
 
 if (import.meta.main) main(process.argv[2]!, process.argv.slice(3))
