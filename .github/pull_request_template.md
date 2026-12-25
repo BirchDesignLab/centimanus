@@ -17,6 +17,7 @@
 
 ## Checks
 
+- [ ] It goes against `main` and is the whole feature: nothing in it waits for another open pull request
 - [ ] A reducer rule change bumps `REDUCER_VERSION` and adds a test
 - [ ] No new dependencies in `server/` or `engine/`
 - [ ] No em dashes in anything a person reads

@@ -11,6 +11,8 @@ Centimanus: the one tool over every agent CLI. Its first piece is built: the inb
 
 Every change lands on `main` by pull request. CI (typecheck, tests, build on Windows) must pass. Issues and the project board track the work.
 
+**One feature is one pull request against `main`, never a stack.** Its tasks are commits in it, one session writes its branch, and the others hand their commits to that one. A fix goes into the pull request that is open, or into a new one against `main` once that is merged. The house rules refuse any other base. `CONTRIBUTING.md` has the rest, and what to leave behind when something went wrong.
+
 ## Commands
 
 - `npm test`: the server's, the engine's, the records', the conductor's, the wire's, compare's, the check's, the atlas's and the conversations' tests. Run after any change under `server/`, `engine/`, `records/`, `conductor/`, `wire/`, `compare/`, `check/`, `atlas/` or `talk/`.

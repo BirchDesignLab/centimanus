@@ -11,6 +11,30 @@ Use Node 24 and `npm ci` from the root. Read the [architecture](docs/architectur
 - **Paid work** · Get explicit approval for the vendor, model, effort, permissions and cap before any paid call. Include possible fallback and freshness pings. The regular suite uses test doubles.
 - **Pull request** · Follow the [template](.github/pull_request_template.md). Report what ran, what didn't and how to reproduce the change. Include the relevant issue and update it with verification results.
 
+## One feature, one pull request
+
+A feature goes in as one pull request against `main`, however many tasks it took. Its tasks are commits in it. No pull request goes against the branch of another one: every layer of a stack is one more thing to review, merge and bring up to date, and a fix to a lower one goes through all of those above it.
+
+- **One owner.** One person or session holds the branch and is the only one who writes to it. Others hand over commits, and the owner brings them in and runs the checks on the whole.
+- **One draft, early.** Once a pull request is allowed, open it as a draft against `main` and push to that one. It is ready when the feature is.
+- **A fix goes where the work is.** While the pull request is open, that is the same one, also for what a review found. Once it is merged, it is a new one against `main`.
+- **Side by side only what stands alone.** Two features may be open at once when each could be merged first, or alone. If one needs the other, they are one feature, or the second waits.
+
+An example, in the words of a [program](conductor/README.md): a feature of three tasks is one `wave` with `"tasks": "1,2,3"` and one `branch`, and so one pull request. Three waves with a branch each, where the second needs `merged:` of the first, are three features, and the second starts from the `main` that has the first.
+
+The house rules refuse a pull request with any other base than `main`. There is no line for the body that lets one through. Change the base on the page of the pull request, and the check starts again. Before you close one whose changes went into another, check that all of them are there.
+
+## When something went wrong
+
+Leave behind what would have caught it, in the place where it was made:
+
+1. Make it happen again in the smallest way: one input, one test, no network.
+2. Put that test where the mistake was made, not where it was noticed, and see it fail before the fix.
+3. If a person or an agent broke a habit, and not the code, and a program can see it, make it a house rule (`scripts/ci/rules.mjs`) with a test for what it refuses and one for what it lets through. Its message says what to do next.
+4. If no program can see it, write one sentence in the text that is read right before the mistake: `CLAUDE.md` and `AGENTS.md` for how to work, the template for a pull request, a package's README for its own rules. Say what happened, in a few words, so that the rule can be dropped when it no longer fits.
+
+The section above came about in this way: one feature stood as nine pull requests on top of each other, and somebody had to merge every one.
+
 ## The gate
 
 CI runs on Windows with Node 24, one job per check, side by side; each of the two test runs is split into four shards, one job a shard. The job named `Gate (Windows, Node 24)` waits for them all and is the check the ruleset requires; do not rename it.
@@ -20,7 +44,7 @@ CI runs on Windows with Node 24, one job per check, side by side; each of the tw
 - Tests on a short-named TEMP: `npm run test:short-temp`, the suite again with TEMP on an 8.3 name, as the runner has it, in shards too.
 - Every test file ran once: after every shard passed, a job holds the lists of what they ran to the files on disk (`scripts/ci/shards.mjs`). It fails when a file ran in no shard, ran twice or ran no case, and when no glob of `npm test` matches a test file.
 - Build: `npm run build`, the interface into `web/dist`.
-- House rules: `node scripts/ci/rules.mjs`. No em dash and no merge conflict marker in what a pull request adds, no dependencies in `server/` or `engine/`, relative imports there end in `.ts`.
+- House rules: `node scripts/ci/rules.mjs`. No em dash and no merge conflict marker in what a pull request adds, no dependencies in `server/` or `engine/`, relative imports there end in `.ts`, and a pull request goes against `main`.
 - House rules also read `scripts/ci/sensitive.json`: see "Sensitive paths" below.
 - Mutants: `npm run mutants`, run only when the pull request changes `server/src/reduce.ts`. It breaks the reducer one rule at a time, and every break must fail a test.
 
