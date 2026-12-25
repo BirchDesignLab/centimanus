@@ -22,7 +22,7 @@ export function chosenSays(all: readonly Provider[], to: string | null, now: { a
 }
 
 /** Of a thread that was kept: whose it is by now is not known, and the person says whether to go on in it. */
-export const doubts = (name: string): string => `${name} would go on in an earlier thread. Whether that is of the account signed in now cannot be checked. If you changed the account since, start a new thread.`
+export const doubts = (name: string): string => `${name} would go on in an earlier thread. Whether that is of the account signed in now cannot be checked. If you changed the account since, a new one is safer.`
 
 /** What is said before a message crosses to one that has not seen all of it. */
 export function crossingSays(p: Provider, { shown, ticks }: Crossing): { head: string; thread: string; along: string } {
