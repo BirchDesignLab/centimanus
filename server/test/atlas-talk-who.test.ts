@@ -10,6 +10,7 @@ import type { TestContext } from 'node:test'
 import { decodeSending } from '../../web/src/atlas/talk/kept.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
 import { handedBack, headOf, idle, reading, resends, talking } from '../../web/src/atlas/talk/sight.ts'
+import { sharedIn } from '../../web/src/atlas/talk/lines.ts'
 import { nameOf, one, readListed, strangers, whoFor, whoIs } from '../../web/src/atlas/talk/who.ts'
 import { comesAs, goesAlong, refusal } from '../../web/src/atlas/talk/words.ts'
 import { FIRST, known, SECOND, settle, state, SUBJECT, world } from './atlas-talk-help.ts'
@@ -161,6 +162,27 @@ test('a try again and a new thread name whose they are', async (t) => {
   await s.retry()
   assert.deepEqual(w.net.posts.slice(-2).map((p) => [p.do, p.provider]), [['new thread', 'third-one'], ['retry', 'third-one']])
   assert.equal(w.journal(s).findLast((l) => l.kind === 'new thread')?.provider, 'third-one')
+})
+
+test('what was shared is shown as the last try had it', async (t) => {
+  const { w, s } = await several(t, 'codex'), last = () => s.now().heard.turns.at(-1)!, fails = async () => {
+    w.asks.at(-1)!.tell.ended({ how: 'failed', problem: 'no room', words: 'No room.' })
+    await settle()
+    w.rest()
+  }
+  await w.say(s, FIRST)
+  w.give()
+  await w.say(s, SECOND)
+  await fails()
+  await s.retry()
+  assert.equal(sharedIn(last()), last().shared, 'the same text once more')
+  await fails()
+  await s.rethread()
+  await s.retry()
+  await settle()
+  assert.deepEqual([sharedIn(last()), last().answers.length], [w.asks.at(-1)!.ask.shared, 3])
+  assert.match(sharedIn(last()), /not included here: 1/)
+  assert.doesNotMatch(last().shared, /not included/)
 })
 
 test('who is not in the list is read by its id, and nothing is sent in that conversation', async (t) => {
