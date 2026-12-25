@@ -5,8 +5,8 @@
       "id": "S1",
       "title": "Money",
       "why": "A wrong ask spends without consent; a preflight that passes what the kit then refuses throws paid calls away; the cap and reserve-before-start bound the spend.",
-      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/codexlive.ts", "engine/src/seats/claudeping.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts", "engine/src/wave.ts", "engine/src/budget.ts", "engine/src/brief.ts", "engine/src/branch.ts"],
-      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/codexlive.test.ts", "engine/test/claudeping.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts", "engine/test/budget.test.ts", "engine/test/brief.test.ts", "engine/test/branch.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/codexlive.ts", "engine/src/seats/claudeping.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts", "engine/src/wave.ts", "engine/src/budget.ts", "engine/src/hold.ts", "engine/src/brief.ts", "engine/src/branch.ts"],
+      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/codexlive.test.ts", "engine/test/claudeping.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts", "engine/test/budget.test.ts", "engine/test/hold.test.ts", "engine/test/brief.test.ts", "engine/test/branch.test.ts"]
     },
     {
       "id": "S2",
@@ -88,9 +88,9 @@
     {
       "id": "S13",
       "title": "The conversation: what is shared with a vendor",
-      "why": "A message to Codex leaves the machine and is paid for: one sent without the developer's second yes, twice, to the wrong project's thread or with more in it than was shown cannot be taken back. An adapter that lets the model run, read or approve anything gives it the machine, and a thread called resumed that is another one, or a stopped answer let in, is believed.",
-      "files": ["talk/src/settings.ts", "talk/src/codex.ts", "talk/src/rpc.ts", "talk/src/words.ts", "talk/src/talk.ts", "talk/src/shared.ts", "talk/src/book.ts", "talk/src/lines.ts", "talk/src/main.ts"],
-      "proofs": ["talk/test/talk.test.ts", "talk/test/shared.test.ts", "talk/test/kept.test.ts", "talk/test/codex.test.ts", "talk/test/serve.test.ts", "talk/test/boundary.test.ts"]
+      "why": "A message to Codex leaves the machine and is paid for: one sent without the developer's second yes, twice, to the wrong project's thread or with more in it than was shown cannot be taken back. One sent past the developer's limits, or not counted while it is out, spends what was kept back. An adapter that lets the model run, read or approve anything gives it the machine, and a thread called resumed that is another one, or a stopped answer let in, is believed.",
+      "files": ["talk/src/settings.ts", "talk/src/codex.ts", "talk/src/hold.ts", "talk/src/rpc.ts", "talk/src/words.ts", "talk/src/talk.ts", "talk/src/shared.ts", "talk/src/book.ts", "talk/src/lines.ts", "talk/src/main.ts"],
+      "proofs": ["talk/test/talk.test.ts", "talk/test/shared.test.ts", "talk/test/kept.test.ts", "talk/test/codex.test.ts", "talk/test/hold.test.ts", "talk/test/serve.test.ts", "talk/test/boundary.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],

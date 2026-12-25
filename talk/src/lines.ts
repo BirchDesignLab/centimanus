@@ -23,7 +23,7 @@ export type Problem = (typeof PROBLEMS)[number]
 /** A thread of the provider's own, as it was when we last had it. `tool` is the version of the tool it was born with. */
 export type Thread = { id: string; createdAt: number; tool: number }
 
-export const NOTES = ['refused a proposal', 'refused a request', 'late', 'another model', 'loaded instructions', 'text differs'] as const
+export const NOTES = ['refused a proposal', 'refused a request', 'late', 'another model', 'loaded instructions', 'text differs', 'hold lost'] as const
 export type Note = (typeof NOTES)[number]
 
 /**

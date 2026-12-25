@@ -4,7 +4,8 @@
 // Kept as small files under the inbox's data folder, so runs started from different checkouts
 // share them:
 //   engine-room/claude-limits.json   Claude's windows as the last Claude seat's stream gave them
-//   engine-room/<vendor>/<run>.<n>   one file per paid call that is out, removed when it is back
+//   engine-room/<vendor>/<run>.<n>   one file per paid call that is out, removed when it is back; one
+//                                    let through for somebody who is not a run is there too (hold.ts)
 // Codex writes its own windows to its own files (seats/room.ts). Everything here is read as
 // "nothing known" when it cannot be read, and nothing known lets a call start.
 
@@ -45,22 +46,46 @@ export function readClaudeLimits(data: string): Limits | null {
   }
 }
 
-// Marks one paid call as out on a vendor. Returns what takes the mark away, which never throws.
-export function markOut(data: string, vendor: Vendor, runId: string, n: number, now: number): () => void {
-  const file = path.join(roomDir(data), vendor, `${runId}.${n}`)
+// One paid call marked as out on a vendor. `name` is its file's. `renew` says that it is still out, for
+// a call that may be out for longer than a mark is counted. Neither of the two ever throws.
+export type Mark = { name: string; renew: (now: number) => void; release: () => void }
+
+// The mark, or null when it could not be written.
+export function tryMark(data: string, vendor: Vendor, runId: string, n: number, now: number): Mark | null {
+  const name = `${runId}.${n}`
+  const file = path.join(roomDir(data), vendor, name)
+  const says = (at: number): string => JSON.stringify({ pid: process.pid, at })
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: now }))
+    fs.writeFileSync(file, says(now))
   } catch {
-    return () => {}
+    return null
   }
-  return () => {
-    try {
-      fs.unlinkSync(file)
-    } catch {
-      // Gone already.
-    }
+  return {
+    name,
+    renew(at) {
+      // Made beside the vendor's folder and moved in whole: it is counted once at every moment.
+      const next = path.join(roomDir(data), `${name}.tmp`)
+      try {
+        fs.writeFileSync(next, says(at))
+        fs.renameSync(next, file)
+      } catch {
+        // Not renewed this time.
+      }
+    },
+    release() {
+      try {
+        fs.unlinkSync(file)
+      } catch {
+        // Gone already.
+      }
+    },
   }
+}
+
+// Marks one paid call as out on a vendor. Returns what takes the mark away, which never throws.
+export function markOut(data: string, vendor: Vendor, runId: string, n: number, now: number): () => void {
+  return tryMark(data, vendor, runId, n, now)?.release ?? (() => {})
 }
 
 const alive = (pid: number): boolean => {
@@ -74,8 +99,8 @@ const alive = (pid: number): boolean => {
 }
 
 // How many paid calls are out on a vendor, across every run. A mark whose process is gone, or
-// that is older than a call can be, is not counted; nothing is removed here.
-export function callsOut(data: string, vendor: Vendor, now: number, isAlive: (pid: number) => boolean = alive): number {
+// that is older than a call can be, is not counted; nothing is removed here. `but`: a mark to leave out.
+export function callsOut(data: string, vendor: Vendor, now: number, isAlive: (pid: number) => boolean = alive, but?: string): number {
   let names: string[]
   try {
     names = fs.readdirSync(path.join(roomDir(data), vendor))
@@ -84,6 +109,7 @@ export function callsOut(data: string, vendor: Vendor, now: number, isAlive: (pi
   }
   let n = 0
   for (const name of names) {
+    if (name === but) continue
     try {
       const v = JSON.parse(fs.readFileSync(path.join(roomDir(data), vendor, name), 'utf8')) as { pid?: unknown; at?: unknown }
       if (typeof v.pid === 'number' && typeof v.at === 'number' && now - v.at < OUT_MAX_MS && isAlive(v.pid)) n += 1

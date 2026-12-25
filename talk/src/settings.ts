@@ -1,11 +1,13 @@
 // Who answers, by two settings. `CENTIMANUS_TALK` names somebody: `offline` or `codex`. Unset, nobody
 // answers. Codex takes a second one, `CENTIMANUS_TALK_LIVE=yes`, since a message to it leaves this
-// machine and is paid for. Without that yes there is no program to start, so nothing can start it.
+// machine and is paid for. Without that yes there is no program to start, so nothing can start it, and
+// the engine is not asked for room either.
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { createCodex } from './codex.ts'
 import type { CodexOptions } from './codex.ts'
+import { HOLD } from './hold.ts'
 import { createOffline } from './offline.ts'
 import type { Provider } from './provider.ts'
 
@@ -29,12 +31,13 @@ export function codexProgram(env: Env, args: string[]): ReturnType<CodexOptions[
   return file ? { ok: true, program: { file, args } } : { ok: false, problem: 'not found' }
 }
 
-export function providerOf(env: Env, dir: string, args: string[]): { provider: Provider | null; why?: string } {
+/** `data` is the data folder: the conversations are in it, and so is what the engine keeps of the calls that are out. */
+export function providerOf(env: Env, data: string, args: string[]): { provider: Provider | null; why?: string } {
   const who = env.CENTIMANUS_TALK ?? ''
   if (who === 'offline') {
     const pace = Number(env.CENTIMANUS_TALK_PACE || NaN)
     return { provider: createOffline(Number.isSafeInteger(pace) && pace >= 0 && pace <= 60_000 ? { pace } : {}) }
   }
-  if (who === 'codex') return { provider: createCodex({ program: () => codexProgram(env, args), folder: path.join(dir, 'empty'), env }) }
+  if (who === 'codex') return { provider: createCodex({ program: () => codexProgram(env, args), folder: path.join(data, 'talk', 'empty'), data, hold: HOLD, env }) }
   return { provider: null, why: who ? 'Nobody answers here: CENTIMANUS_TALK is neither "offline" nor "codex".' : 'Nobody answers here: CENTIMANUS_TALK is not set.' }
 }
