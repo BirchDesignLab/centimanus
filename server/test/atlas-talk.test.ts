@@ -534,7 +534,7 @@ test('text that looks like markup, a command or our own words is only text, in a
 })
 
 test('each refusal is a sentence, and what was typed is there to be typed on', async (t) => {
-  assert.deepEqual([...codes].sort(), ['bad request', 'damaged', 'failed', 'no conversation', 'nobody', 'not written', 'other provider', 'other text', 'over', 'stopped', 'too long', 'under way', 'unknown', 'unseen turns'])
+  assert.deepEqual([...codes].sort(), ['bad request', 'damaged', 'failed', 'no conversation', 'nobody', 'not written', 'other provider', 'other text', 'over', 'stopped', 'too long', 'too much', 'under way', 'unknown', 'unseen turns'])
   for (const code of [...codes, 'one from later']) {
     const { says } = refusal({ ok: false, code, error: '' })
     assert.ok(/^[A-Z].{8,}/.test(says) && !says.includes('\u2014'), code)

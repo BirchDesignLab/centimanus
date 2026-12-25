@@ -17,6 +17,14 @@ import type { State } from './lines.ts'
 export const MOST_SHARED = { pieces: 80, removed: 200, choices: 400 }
 /** The longest design that goes with a message, in characters as JSON. */
 export const LONGEST_DESIGN = 240_000
+/**
+ * The longest text for one message, in characters, with the design and all earlier turns in it. More than the
+ * longest design and the longest message come to, so it is earlier turns that
+ * can be too much, and hardly ever a design (one full of line ends that JSON leaves alone). And little enough that
+ * a conversation just short of taking no more still has room for one such text, at three bytes a character, and
+ * for an answer to it (`MOST_BYTES` in `talk.ts`).
+ */
+export const LONGEST_SHARED = 300_000
 
 const FIELDS = ['box', 'text', 'label', 'covers', 'leads']
 type Value = Box | string | null

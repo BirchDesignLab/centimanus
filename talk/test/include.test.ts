@@ -7,7 +7,8 @@ import crypto from 'node:crypto'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { Line } from '../src/lines.ts'
-import { designIn } from '../src/shared.ts'
+import { designIn, LONGEST_DESIGN, LONGEST_SHARED } from '../src/shared.ts'
+import { LONGEST_TEXT, MOST_BYTES } from '../src/talk.ts'
 import { begun, folder, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
 
 const ENDS = /\r\n|[\n\r\u2028\u2029\u0085]/
@@ -193,6 +194,35 @@ test('a digest that is given is held also where every turn was seen, and none ha
   assert.equal(refused(() => c.send('one', { digest: sha('one') })), 'other text')
   assert.equal(p.asks.length, 0)
   assert.equal(refused(() => c.send('one', { include: [] })), null)
+})
+
+test('the whole of what is shared has a limit, with words of its own, and it is held before anything is written', (t) => {
+  const w = world(t), most = 'x'.repeat(20_000)
+  w.send('Say much', { include: [], provider: 'codex' })
+  w.whole(w.a, 'A', ...Array.from({ length: 14 }, () => say(most)))
+  const include = ['t4'], room = LONGEST_SHARED - w.preview({ include, text: 'x' }).shared.length + 1
+  assert.ok(room > LONGEST_TEXT, 'one long answer has room')
+  // A second one, as long as it takes to be over by one character.
+  w.send('More', { include: ['t2'], provider: 'codex' })
+  w.whole(w.a, 'A', say(most.slice(0, 12_000)))
+  const both = ['t4', 't5'], left = LONGEST_SHARED - w.preview({ include: both, text: 'x' }).shared.length + 1
+  assert.ok(left > 0 && left < LONGEST_TEXT, String(left))
+  const fits = w.preview({ include: both, text: 'x'.repeat(left) }), text = 'x'.repeat(left + 1), lines = w.r.lines.length
+  assert.equal(fits.shared.length, LONGEST_SHARED)
+  const told = { ...w.fields, include: both, unseen: fits.unseen, digest: fits.digest }
+  for (const no of [refusal(() => w.preview({ include: both, text })), refusal(() => w.send(text, told))]) {
+    assert.equal(no?.code, 'too much')
+    assert.match(no.message, new RegExp(`${LONGEST_SHARED + 1} characters.*${LONGEST_SHARED} .*fewer earlier turns.*Nothing was sent`))
+  }
+  assert.deepEqual([w.r.lines.length, w.b.asks.length], [lines, 0])
+  assert.equal(refused(() => w.send(text, { ...w.fields, include })), null, 'with one turn less it goes')
+})
+
+test('the limit is above every message that carries no earlier turn, and a conversation has room for one such text and an answer', () => {
+  // The longest design, the longest words, and a subject and a label that are all quotes.
+  assert.ok(LONGEST_SHARED > LONGEST_DESIGN + LONGEST_TEXT + 2 * (2000 + 600) + 2000)
+  // Three bytes for each character is the most that a text comes to in a line. What is typed stands there twice.
+  assert.ok(MOST_BYTES.begin + 3 * (LONGEST_SHARED + LONGEST_TEXT + 2000 + 600) + 50_000 < MOST_BYTES.stop)
 })
 
 test('one id is one message with the same turns: sent again with others it is another', (t) => {

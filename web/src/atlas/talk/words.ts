@@ -20,6 +20,7 @@ const refusals: Record<string, { says: (error: string, unseen?: string[]) => str
   'under way': { says: () => 'An answer is still being written. Wait for it, or stop it.' },
   over: { says: (e) => e || 'This cannot be tried again.' },
   'too long': { says: () => 'This conversation is as long as it may be. Start another.', way: 'another' },
+  'too much': { says: (e) => e || 'This is more than one message takes. Nothing was sent.' },
   'not written': { says: (e) => `${e || 'This conversation can no longer be written down, so nothing more is taken in it.'} Your words are still here. To go on, start another.`, way: 'another' },
   stopped: { says: (e) => e || 'The process that has the conversations stopped.' },
   failed: { says: () => 'The server could not do this.' },
