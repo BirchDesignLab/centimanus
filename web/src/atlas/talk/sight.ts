@@ -35,6 +35,18 @@ export const held = (now: Pick<Now, 'sending'>): boolean => now.sending !== null
 export const idle = (now: Pick<Now, 'current' | 'shut' | 'heard' | 'who' | 'list' | 'link'>): boolean => now.current !== null
   && (now.shut !== null || !!now.who && (strangers(now.heard.provider, now.list) !== null || now.who.provider === null && now.link === 'none'))
 
+/** Why a message that may not have arrived cannot be sent again to whom it was for. Its words go back then. Null where it can, or may again soon. */
+export function handedBack({ sending, shut, heard, list }: Pick<Now, 'sending' | 'shut' | 'heard' | 'list'>): string | null {
+  if (!sending) return null
+  const over = shut ?? strangers(heard.provider, list), to = sending.provider
+  if (over) return over.says
+  if (to === null) return 'It is not known who this message was for.'
+  return list?.all.length && !one(list, to) ? `This message was for ${to}, and nobody of that name answers here now.` : null
+}
+/** Whether Send again does something. Not while the thread is shut: that is said already, and the way back is beside it. */
+export const resends = (now: Pick<Now, 'sending' | 'post' | 'shut' | 'heard' | 'list'>): boolean => now.post?.state === 'unknown' && !!now.sending
+  && !now.shut && !strangers(now.heard.provider, now.list) && (handedBack(now) !== null || one(now.list, now.sending.provider)?.ready === true)
+
 /** The picked piece, when it is there to be seen. One that was removed or put away is nobody's subject. */
 export const pickedIn = ({ design, picked }: Pick<Now, 'design' | 'picked'>): string | null =>
   (design && picked !== null && see(design).some((p) => p.id === picked) ? picked : null)

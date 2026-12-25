@@ -2,7 +2,8 @@
 import type { Answer, Heard, Took } from './lines.ts'
 import type { Answerer } from './who.ts'
 
-export type Refused = { ok: false; code: string; error: string }
+/** `unseen`: with `unseen turns`, the turns that who answers may not have seen. */
+export type Refused = { ok: false; code: string; error: string; unseen?: string[] }
 /** A sentence about something that did not go as asked, and the way on: `another` conversation, or a new `thread` of the provider's. */
 export type Notice = { says: string; way: 'another' | 'thread' | null }
 

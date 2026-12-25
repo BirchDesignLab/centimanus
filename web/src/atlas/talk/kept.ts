@@ -7,6 +7,8 @@
 // A design, the number of the last line it has heard and the picked piece are written together, always.
 // So the journal's lines after that number, and no others, are what a page that comes back still has to hear.
 import type { Brief } from '../../../../atlas/src/canvas/index.ts'
+import type { ProviderId } from './lines.ts'
+import { isId } from './who.ts'
 
 const PLACE = 'centimanus.atlas.talk.v2.'
 export const keysOf = (atlas: string) => ({
@@ -37,6 +39,8 @@ export type Talked = Named & {
 }
 /** A message as it was sent, whole, so that the same one can be sent again. */
 export type Sending = {
+  /** Whom it is for, and nobody else ever gets it. Null in one that a page of before kept: that did not say. */
+  provider: ProviderId | null
   message: string; text: string; subject: string; label: string; base: number
   design: { brief: Brief; picked: string | null } | null
   conversation: string | null
@@ -69,5 +73,8 @@ export function markOf(raw: string | null): { hand: string; line: number } | nul
 }
 
 export const encodeSending = (s: Sending): string => JSON.stringify(s)
-export const decodeSending = (raw: string): Sending | null => decode<Sending>(raw, (s) =>
-  [s.message, s.text, s.subject, s.label].every(text) && whole(s.base) && maybe(s.conversation) && (s.design === null || (typeof s.design === 'object' && typeof s.design.brief === 'object' && maybe(s.design.picked))))
+export function decodeSending(raw: string): Sending | null {
+  const kept = decode<Omit<Sending, 'provider'> & { provider?: ProviderId | null }>(raw, (s) => (s.provider == null || isId(s.provider))
+    && [s.message, s.text, s.subject, s.label].every(text) && whole(s.base) && maybe(s.conversation) && (s.design === null || (typeof s.design === 'object' && typeof s.design.brief === 'object' && maybe(s.design.picked))))
+  return kept && { ...kept, provider: kept.provider ?? null }
+}

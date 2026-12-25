@@ -71,7 +71,7 @@ test('who answers is asked again when the thread opens and when a stream opens',
   late[0]!()
   await slow
   assert.equal(s.now().who?.provider, 'offline')
-  // One that is sent again after a change is for who is shown then.
+  // One that is sent again after a change is for whom it was sent, and they are not here any more.
   s.fresh()
   w.net.lose = 'before'
   await w.say(s, SECOND)
@@ -605,7 +605,7 @@ test('what is typed is in sight when nobody answers, and an empty page has the l
   assert.equal(talking(s.now()), false)
   const now = s.now()
   assert.ok(talking({ ...now, who: null }) && talking({ ...now, who: { provider: 'offline', ready: true, why: '' } }) && talking({ ...now, current: 'c' }))
-  assert.ok(talking({ ...now, shut: { says: 'x', way: null } }) && talking({ ...now, sending: { message: 'm', text: 'x', subject: 's', label: 'l', base: 0, design: null, conversation: null } }))
+  assert.ok(talking({ ...now, shut: { says: 'x', way: null } }) && talking({ ...now, sending: { provider: null, message: 'm', text: 'x', subject: 's', label: 'l', base: 0, design: null, conversation: null } }))
 })
 
 test('undo, the keys of the map and Enter mean what is in sight', () => {
@@ -629,4 +629,9 @@ test('the client waits only so long, and a 200 that is not a yes is not one', as
   assert.deepEqual(await slow.state(), { ok: false, code: 'unknown', error: '' })
   const odd = createClient({ open, fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: false, code: 'under way', error: 'x' }) }) })
   assert.deepEqual(await odd.post({ do: 'send' }), { ok: false, code: 'unknown', error: '' })
+  // The turns that a refusal names go through, and only as a list of them.
+  for (const [unseen, is] of [[['t1', 't2'], ['t1', 't2']], ['t1', undefined], [[1], undefined]] as const) {
+    const no = createClient({ open, fetch: async () => ({ ok: false, status: 422, json: async () => ({ ok: false, code: 'unseen turns', error: 'x', unseen }) }) })
+    assert.deepEqual((await no.post({ do: 'send' }) as { unseen?: string[] }).unseen, is)
+  }
 })

@@ -10,7 +10,7 @@ import { Before } from './Before.tsx'
 import { next, running, took } from './lines.ts'
 import type { Answer, AnswerState, Said } from './lines.ts'
 import type { Now, Session } from './session.ts'
-import { atItsEnd, idle, keyIn, pickedIn } from './sight.ts'
+import { atItsEnd, idle, keyIn, pickedIn, resends } from './sight.ts'
 import { nameOf, one as oneOf, strangers, whoIs } from './who.ts'
 import { goesAlong, LONGEST, needsThread, stateWords } from './words.ts'
 import type { Notice } from './words.ts'
@@ -149,9 +149,9 @@ export function Thread({ session, now, subject, label, local, day }: {
         <p>{sending.text}</p>
         {post?.state === 'unknown' ? <>
           <State icon="link" kind="trouble">{post.why}</State>
-          <div className="tk-ways"><button type="button" className="at-action" disabled={!who?.ready} onClick={() => void session.resend()}>Send again</button>
+          <div className="tk-ways"><button type="button" className="at-action" disabled={!resends(now)} onClick={() => void session.resend()}>Send again</button>
             <button type="button" className="at-inline" onClick={session.withdraw}>Take it back to edit</button></div>
-          <p className="at-caption">Sent again it is the same message, and counts once.</p>
+          <p className="at-caption">Sent again it is the same message{sending.provider && `, for ${nameOf(list, sending.provider)}`}, and counts once.</p>
         </> : <State icon="more">{post?.state === 'sent' ? 'Sent' : 'Sending'}</State>}
       </article>}
     </div>
