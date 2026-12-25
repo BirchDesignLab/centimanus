@@ -51,7 +51,7 @@ const HINT = 'Arrow keys move it, with Shift they resize it. Enter rewrites, P p
 const calls = (e: { ctrlKey: boolean; metaKey: boolean }) => e.ctrlKey || e.metaKey
 
 export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle = false, held = false, day = false }: Props) {
-  const hint = useId(), root = useRef<HTMLElement>(null), scroll = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null)
+  const hint = useId(), whyOff = useId(), root = useRef<HTMLElement>(null), scroll = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState({ cell: 0, fits: true, w: 0, h: 0 }), { cell, fits } = room, [ghost, setGhost] = useState<Ghost | null>(null)
   const [wantsBefore, compare] = useState(false), [peek, look] = useState<{ id: string; field: Choice['field'] } | null>(null)
   const [editing, edit] = useState<{ id: string; field: TextField } | null>(null)
@@ -465,6 +465,7 @@ export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle =
     <Act className="cv-tool" each={more.each} means={more.each ? name : name + ' ' + (piece?.id ?? '')} aria-label={name} title={more.why ?? name} disabled={more.off} aria-pressed={more.on} act={act}>
       <Icon name={icon} size={17}/>{more.word && <span>{more.word}{more.wide && <i aria-hidden="true">{more.wide}</i>}</span>}</Act>
 
+  const off = offered || keeps ? keepOff(rest, idle, held) : null
   return <section ref={root} className={'cv' + (before ? ' is-before' : '')} aria-label="Canvas" onKeyDown={any} onPointerDownCapture={pressed}
     onMouseDownCapture={(e) => { if (dead.current) e.preventDefault() }} onDragEnter={dropped} onDragOver={dropped} onDrop={dropped}>
     {/* Every act has a place of its own, and one that is not there leaves it empty. */}
@@ -477,7 +478,7 @@ export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle =
           <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4"><path d={listed ? 'M1 8 6 3l5 5' : 'M1 4l5 5 5-5'}/></svg>
           <Act className="cv-notes" means="line" aria-label="The whole line, and all that is noted" aria-expanded={listed} act={() => list(!listed)}/>
         </div>
-        {listed && <ul className="cv-list" tabIndex={0} aria-label="What is said of the answer">{[line, ...said].map((n, i) => <li key={i}>{n}</li>)}</ul>}
+        {listed && <ul className="cv-list" tabIndex={0} aria-label="What is said of the answer">{[line, ...(off ? [`Keep is off. ${off.why}`] : []), ...said].map((n, i) => <li key={i}>{n}</li>)}</ul>}
       </div>
       <div className="cv-turn">
         {stand.canCancel && !idle && <Act className="cv-button is-cancel" means={'cancel ' + turn?.turn} act={cancel}>Cancel</Act>}
@@ -486,7 +487,8 @@ export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle =
       <div className="cv-offer" role="group" aria-label="What is offered">
         {offered && <Act className="cv-button cv-flip" means="flip" aria-pressed={before} act={() => { if (may()) compare(!before) }}><span aria-hidden={!before}>Preview</span><span aria-hidden={before}>Before</span></Act>}
         {offered && <Act className="cv-button is-plain" means={discards} act={() => finish(false)}>{discards}</Act>}
-        {(offered || keeps) && <Act className="cv-button is-hot" means={'keep ' + keeps} disabled={!keeps || held} title={keepOff(rest, idle, held) ?? undefined} act={() => finish(true)}>{keeps ?? 'Keep'}</Act>}
+        {(offered || keeps) && <Act className="cv-button is-hot" means={'keep ' + keeps} off={!!off} title={off?.why} aria-describedby={off ? whyOff : undefined} act={() => finish(true)}>
+          {off ? <>Keep<small aria-hidden="true">{off.short}</small></> : keeps}</Act>}
       </div>
     </header>
     <div className="cv-room">
@@ -537,6 +539,7 @@ export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle =
       </div>
     </footer>
     <div id={hint} hidden>{HINT}</div>
+    {off && <div id={whyOff} hidden>{off.why}</div>}
     <div className="cv-said" role="status">{spokenNow}</div>
   </section>
 }

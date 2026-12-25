@@ -98,13 +98,16 @@ export const keepLabel = (d: Design): string | null => {
   const can = canKeep(d)
   return can && keepWords[can]
 }
-/** Why there is no keep now, or null where there is one. */
-export function keepOff(d: Design, idle = false, held = false): string | null {
-  if (held) return 'A message is on its way.'
+/**
+ * Why there is no keep now, or null where there is one. `short` stands in the button under its word, and goes on from
+ * it; `why` is the whole of it.
+ */
+export function keepOff(d: Design, idle = false, held = false): { short: string; why: string } | null {
+  if (held) return { short: 'once it is sent', why: 'A message is on its way.' }
   if (canKeep(d)) return null
-  if (onItsWay(d)) return idle ? 'The answer has not come to its end.' : 'The answer is still to come.'
-  if (see(d).length > MOST_PIECES) return `There are more than ${MOST_PIECES} pieces.`
-  return choices(d).length ? 'There is nothing to keep but a choice to make.' : 'There is nothing to keep.'
+  if (onItsWay(d)) return idle ? { short: 'no whole answer', why: 'The answer has not come to its end.' } : { short: 'after the answer', why: 'The answer is still to come.' }
+  if (see(d).length > MOST_PIECES) return { short: 'too many pieces', why: `There are more than ${MOST_PIECES} pieces.` }
+  return choices(d).length ? { short: 'choose first', why: 'There is nothing to keep but a choice to make.' } : { short: 'nothing new', why: 'There is nothing to keep.' }
 }
 /**
  * It puts away every answer since the last keep, and says so when that is more than the one that was just read. It
