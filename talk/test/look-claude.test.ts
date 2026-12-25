@@ -46,6 +46,9 @@ function looking(t: TestContext, plan: { version?: Does; room?: Does } = {}, ove
   return { dir, data, started, look: () => looker.look() }
 }
 const item = (l: Look, what: Item['what']): Item => l.items.find((i) => i.what === what) ?? assert.fail(`${what} is not there`)
+/** All that a look says, less the test's own folder, which the command to sign in names: anything can be in its path. */
+const wordsOf = (said: unknown, l: { dir: string; data: string }): string =>
+  [signInWith(path.join(l.data, 'talk', 'claude')), l.dir].reduce((all, own) => all.replaceAll(JSON.stringify(own).slice(1, -1), ''), JSON.stringify(said))
 const states = (l: Look): string[] => l.items.map((i) => i.is)
 
 test('all of it there: every item in order is ready but the sign-in, which nobody can be asked for free', async (t) => {
@@ -57,7 +60,7 @@ test('all of it there: every item in order is ready but the sign-in, which nobod
   // Its age, and whose they are.
   assert.match(item(said, 'windows').words, /^The figures are 7 minutes old, from the last call of these conversations: the five-hour window is at 12 percent, the weekly one at 12 percent\. What your engine runs saw is kept apart.*may be of another account.*held to both/)
   assert.doesNotMatch(item(said, 'windows').words, /66/)
-  assert.doesNotMatch(JSON.stringify(said), /codex|openai/i)
+  assert.doesNotMatch(wordsOf(said, l), /codex|openai/i)
 })
 
 test('the sign-in is not looked at: the words say how to sign in, with the folder these conversations have', async (t) => {
