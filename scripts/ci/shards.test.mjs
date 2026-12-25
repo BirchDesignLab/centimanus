@@ -12,12 +12,13 @@ import { root } from './lib.mjs'
 import { tempNow } from './ran-reporter.mjs'
 import { SHARDS, SPLIT, TEST_DIRS, deal, filesCommand, filesOf, holdLists, inventory, listOf, outsideTheGlobs, readLists, repoFiles, suite, suiteArgv, summarize } from './shards.mjs'
 
-const FILES = ['a/test/one.test.ts', 'a/test/two.test.ts', 'b/test/one.test.ts', 'b/test/two.test.ts']
+// One file of each folder for every shard, in the order of their names.
+const FILES = ['a', 'b'].flatMap((d) => Array.from({ length: SHARDS }, (_, i) => `${d}/test/${['one', 'two'][i] ?? `with-${i}`}.test.ts`))
 const DIRS = ['a/test', 'b/test']
 const TEMP = { test: { short: false, required: false }, 'test-short-temp': { short: true, required: true } }
 const ran = (file, more) => ({ file, cases: 3, skipped: 0, failed: 0, whole: true, ms: 5, ...more })
 
-/** A whole set of lists over FILES, every second file to each shard. */
+/** A whole set of lists over FILES, dealt to the shards in turn. */
 const lists = () =>
   SPLIT.flatMap((check) =>
     Array.from({ length: SHARDS }, (_, s) => ({ check, temp: TEMP[check], shard: s + 1, of: SHARDS, attempt: 1, files: FILES.filter((_, i) => i % SHARDS === s).map((file) => ran(file)) })),
@@ -49,9 +50,9 @@ test('two lists that say they are the same shard fail, and so do their files', (
 
 test('a list of another split, another shard or no test run does not count, so its shard is missing', () => {
   for (const [change, says] of [
-    [{ of: SHARDS + 1 }, /split into 3, not 2/],
-    [{ shard: SHARDS + 1 }, /no shard 3 of 2/],
-    [{ shard: 0 }, /no shard 0 of 2/],
+    [{ of: SHARDS + 1 }, new RegExp(`split into ${SHARDS + 1}, not ${SHARDS}`)],
+    [{ shard: SHARDS + 1 }, new RegExp(`no shard ${SHARDS + 1} of ${SHARDS}`)],
+    [{ shard: 0 }, new RegExp(`no shard 0 of ${SHARDS}`)],
     [{ check: 'build' }, /no test run that is split/],
     [{ check: 'toString' }, /no test run that is split/],
   ]) {
@@ -105,18 +106,18 @@ test('a file in no shard fails, a file in two shards fails, and so does one that
   assert.deepEqual(hold(two).problems, ['test: a/test/one.test.ts ran 2 times, in shards 1 and 2'])
 
   const other = lists()
-  other[2].files.push(ran('c/test/new.test.ts'))
+  other[SHARDS].files.push(ran('c/test/new.test.ts'))
   assert.deepEqual(hold(other).problems, ['test-short-temp: c/test/new.test.ts ran and is no file of npm test'])
 })
 
 test('one shard may lack a test folder, but a folder with no case in any shard fails', () => {
   const all = lists()
-  const every = all.slice(0, 2).flatMap((l) => l.files)
-  all[0].files = every.filter((f) => f.file.startsWith('a/'))
-  all[1].files = every.filter((f) => f.file.startsWith('b/'))
+  const plain = all.slice(0, SHARDS)
+  const [a, b] = ['a/', 'b/'].map((d) => plain.flatMap((l) => l.files).filter((f) => f.file.startsWith(d)))
+  plain[0].files = a
+  for (const [i, l] of plain.slice(1).entries()) l.files = b.filter((_, k) => k % (SHARDS - 1) === i)
   assert.deepEqual(hold(all).problems, [])
-  all[1].files = [ran('a/test/two.test.ts')]
-  all[0].files = [ran('a/test/one.test.ts')]
+  for (const [i, l] of plain.entries()) l.files = [a[i]]
   assert.ok(hold(all).problems.includes('test: no test case ran from b/test'))
 })
 
@@ -338,10 +339,11 @@ const listFile = (check, i) => path.join(world, 'ci-results', shardOf(check, i).
 
 before(() => {
   world = fs.mkdtempSync(path.join(os.tmpdir(), 'onetool-ci-shards-'))
-  for (const f of ['lib.mjs', 'report.mjs', 'rules.mjs', 'check.mjs', 'shards.mjs', 'ran-reporter.mjs']) write(`scripts/ci/${f}`, fs.readFileSync(path.join(root, 'scripts', 'ci', f)))
+  for (const f of ['lib.mjs', 'report.mjs', 'rules.mjs', 'check.mjs', 'shards.mjs', 'weigh.mjs', 'ran-reporter.mjs']) write(`scripts/ci/${f}`, fs.readFileSync(path.join(root, 'scripts', 'ci', f)))
   write('scripts/test-short-temp.mjs', fs.readFileSync(path.join(root, 'scripts', 'test-short-temp.mjs')))
   write('package.json', JSON.stringify({ name: 'small', private: true, type: 'module', scripts: { test: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.test } }))
   write('.gitignore', 'ci-results/\n')
+  write('scripts/ci/weights.json', JSON.stringify({ default: 2, seconds: { 'wire/test/a.test.ts': 40 } }))
   for (const d of TEST_DIRS) write(`${d}/a.test.${d === 'scripts/ci' ? 'mjs' : 'ts'}`, PASSES)
   execFileSync('git', ['init', '-q'], { cwd: world, stdio: 'pipe', windowsHide: true })
 })
@@ -474,6 +476,38 @@ test('a flag added to the test script reaches the shards of both runs, and a glo
     }
   } finally {
     fs.writeFileSync(path.join(world, 'package.json'), kept)
+  }
+})
+
+test('with weights that cannot be used, a shard of the small repo fails by their name and starts nothing, and so does the look', () => {
+  const kept = fs.readFileSync(path.join(world, 'scripts/ci/weights.json'), 'utf8')
+  try {
+    write('scripts/ci/weights.json', '{"default": 2, "seconds": {"wire/test/a.test.ts": -1}}')
+    for (const args of [['scripts/ci/check.mjs', 'test', '--shard', '1'], ['scripts/ci/shards.mjs']]) {
+      const r = runIn(args)
+      assert.equal(r.code, 1)
+      assert.match(r.out, /weights\.json: the weight of wire\/test\/a\.test\.ts is -1, not a positive number/)
+      assert.ok(!/watchdog|^    at /m.test(r.out), r.out)
+    }
+  } finally {
+    write('scripts/ci/weights.json', kept)
+  }
+})
+
+test('the weights of the small repo are made anew from the lists its shards left, and nothing is written when there is none', () => {
+  const now = () => fs.readFileSync(path.join(world, 'scripts/ci/weights.json'), 'utf8')
+  const kept = now()
+  const none = runIn(['scripts/ci/weigh.mjs', 'no-such-folder'])
+  assert.equal(none.code, 1)
+  assert.match(none.out, /no list/)
+  assert.equal(now(), kept)
+  try {
+    for (let i = 1; i <= SHARDS; i++) assert.equal(shard('test', i).code, 0)
+    const r = runIn(['scripts/ci/weigh.mjs', 'ci-results'])
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(JSON.parse(now()).seconds, {})
+  } finally {
+    write('scripts/ci/weights.json', kept)
   }
 })
 

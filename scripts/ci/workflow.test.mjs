@@ -201,7 +201,7 @@ test('the gate, run: it passes when every job succeeded, and fails when any one 
 const uploads = (job) => job.steps.filter((s) => /^actions\/upload-artifact@/.test(s.uses ?? ''))
 const forShard = (text, n) => text.replaceAll('${{ matrix.shard }}', String(n))
 
-test('each split run has one job a shard, by the number shards.mjs says, and a failed shard does not stop the other', () => {
+test('each split run has one job a shard, by the number shards.mjs says, and a failed shard does not stop the others', () => {
   const split = Object.entries(doc.jobs).filter(([, job]) => job.strategy).map(([name]) => name)
   assert.deepEqual(split, SPLIT)
   for (const name of split) {
@@ -283,15 +283,18 @@ test('each check ends by its own watchdog before its job times out', () => {
   for (const [name, check] of Object.entries(CHECKS)) {
     const job = doc.jobs[name]
     assert.ok(job, name)
-    assert.ok(check.minutes + 3 <= Number(job['timeout-minutes']), `${name}: watchdog ${check.minutes} min, job ${job['timeout-minutes']} min`)
+    const { minutes } = SPLIT.includes(name) ? shardOf(name, 1) : check
+    assert.ok(minutes + 3 <= Number(job['timeout-minutes']), `${name}: watchdog ${minutes} min, job ${job['timeout-minutes']} min`)
   }
 })
 
 // On the runner the whole suite took about 11 min (the plain run) and 12 min with TEMP on a short
-// name, and a shard is about half of that. The two runs are the same suite, so they get the same
-// time, a shard gets what the whole suite gets, and that is well over what a healthy shard takes.
-test('the two test runs have the same watchdog, and so has a shard of either', () => {
+// name. The two runs are the same suite, so they get the same time, and so do their shards: less
+// than the whole suite, and well over the 4 and a half min that the slowest shard of four is reckoned at.
+test('the two test runs have the same watchdog, and so have their shards, which get less', () => {
   assert.equal(CHECKS['test-short-temp'].minutes, CHECKS.test.minutes)
   assert.ok(CHECKS.test.minutes >= 12, `the test watchdog is ${CHECKS.test.minutes} min`)
-  for (const name of SPLIT) assert.equal(shardOf(name, 1).minutes, CHECKS[name].minutes)
+  const shards = SPLIT.flatMap((name) => Array.from({ length: SHARDS }, (_, i) => shardOf(name, i + 1).minutes))
+  assert.equal(new Set(shards).size, 1)
+  assert.ok(shards[0] >= 8 && shards[0] < CHECKS.test.minutes, `the watchdog of a shard is ${shards[0]} min`)
 })

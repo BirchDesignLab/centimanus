@@ -52,7 +52,7 @@ const START = {
   },
 }
 
-// CENTIMANUS_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run about 12 min on the runner in one go and about half of that a shard, build 4 s,
+// CENTIMANUS_CI_WATCHDOG_SCALE=0.01 shrinks every watchdog (to see one fire). minutes is the watchdog: well over a healthy run here (typecheck 2 s, each test run about 12 min on the runner in one go, build 4 s,
 // mutants about 15 s on a 16-core laptop with 4 workers, 8.5 s a mutant on the runner before they ran in parallel and on only the files that reach the reducer) and under the job's own timeout-minutes, which also covers checkout and npm ci.
 // argv is [file, ...args]: node itself, or node running npm's own script (see npmArgv).
 export const CHECKS = {
@@ -63,6 +63,8 @@ export const CHECKS = {
   rules: { title: 'House rules', minutes: 2, argv: (rest) => [process.execPath, 'scripts/ci/rules.mjs', ...rest], reportsItself: true },
   mutants: { title: 'Mutants', minutes: 8, argv: () => npmArgv(['run', 'mutants']), onlyIfChanged: REDUCER },
 }
+// A shard's own watchdog: the slowest one is reckoned at about 4 and a half min, over 13 runs dealt to four.
+const SHARD_MINUTES = 10
 const ORDER = ['typecheck', 'test', 'test-short-temp', 'build', 'rules', 'mutants']
 
 /**
@@ -75,7 +77,7 @@ export function shardOf(name, shard, files = () => filesOf(shard)) {
   const key = `${name}-shard-${shard}`
   const ran = `ran-${key}.ndjson`
   const flags = [...reporters(key), '--test-reporter=./scripts/ci/ran-reporter.mjs', `--test-reporter-destination=ci-results/${ran}`]
-  return { ...check, title: `${check.title}, shard ${shard} of ${SHARDS}`, key, argv: () => START[name](flags, files()), junit: `junit-${key}.xml`, ran, list: `ran-${key}.json` }
+  return { ...check, title: `${check.title}, shard ${shard} of ${SHARDS}`, minutes: SHARD_MINUTES, key, argv: () => START[name](flags, files()), junit: `junit-${key}.xml`, ran, list: `ran-${key}.json` }
 }
 
 /** The shard a test check's options name: { shard }, {} for the whole suite, or { error }. */

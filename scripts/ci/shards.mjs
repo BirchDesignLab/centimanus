@@ -6,9 +6,11 @@
 //   node scripts/ci/shards.mjs [folder]          holds the lists under a folder (ci-results/ by
 //                                                default) to the files of `npm test`
 //
-// The split: the files the globs of `npm test` match, sorted, dealt to the shards in turn. So there
-// is no list to keep: a new test file falls in a shard by itself. The price is balance: a new file
-// moves the files after it to the other shard, and one shard can come out slower than the other.
+// The split: the files the globs of `npm test` match, the heaviest first, each to the lightest shard
+// so far. weights.json holds the seconds of the slow files alone, and every other file, a new one
+// too, has its one default. So there is no list of the files to keep: a new test file falls in a
+// shard by itself. A weight is only for balance: one that is wrong, missing or of a file that is gone
+// makes a shard slower than the others and nothing else. weigh.mjs makes the weights anew.
 // A shard names its files to node. Node's own --test-shard is not used, because node hands it on to
 // every test file it starts, and a `node --test` that a test starts could then run half of its files.
 //
@@ -17,7 +19,8 @@
 // and the files from the globs, never from the lists, so a shard that did not run cannot hide. It
 // fails when a list is missing, unreadable or there twice, when a file ran in no shard or in two,
 // when a file or a test folder ran no case, when a file ended itself before it was done, and when a
-// test file is outside the globs of `npm test`.
+// test file is outside the globs of `npm test`. A file that ran far over its weight, or a weight for a
+// file that is gone, is only noted.
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -25,7 +28,7 @@ import path from 'node:path'
 import { annotate, repoPath, root, seconds, writeSummary } from './lib.mjs'
 
 /** How many shards each test run is split into. The matrix in ci.yml names each one, and workflow.test.mjs holds it to this. */
-export const SHARDS = 2
+export const SHARDS = 4
 
 /** The test runs that are split, by their check's name. */
 export const SPLIT = ['test', 'test-short-temp']
@@ -60,10 +63,48 @@ export function inventory(cwd = root) {
   return found
 }
 
-/** The files of one shard: all of them sorted, by code unit as sort() does on every machine, and every SHARDS-th one taken. */
-export const deal = (files, shard) => [...files].sort().filter((_, i) => i % SHARDS === shard - 1)
+/** Reads the text of weights.json: { light, of(file), files }, in seconds. What is no positive number is refused by name: a deal by it could leave a shard empty. */
+export function weightsOf(text) {
+  let read
+  try {
+    read = JSON.parse(text)
+  } catch (e) {
+    throw new Error(`scripts/ci/weights.json could not be read: ${e.message}`)
+  }
+  const seconds = read?.seconds
+  if (!seconds || typeof seconds !== 'object' || Array.isArray(seconds)) throw new Error('scripts/ci/weights.json is not { "default": seconds, "seconds": { file: seconds } }')
+  // A map, so that no file's name is taken for something every object has.
+  const known = new Map(Object.entries(seconds))
+  for (const [name, w] of [['default', read.default], ...known]) if (!Number.isFinite(w) || w <= 0) throw new Error(`scripts/ci/weights.json: the weight of ${name} is ${JSON.stringify(w)}, not a positive number`)
+  return { light: read.default, of: (file) => known.get(file) ?? read.default, files: [...known.keys()] }
+}
 
-export const filesOf = (shard, cwd = root) => deal(inventory(cwd), shard)
+export function readWeights(cwd = root) {
+  let text
+  try {
+    text = fs.readFileSync(path.join(cwd, 'scripts', 'ci', 'weights.json'), 'utf8')
+  } catch (e) {
+    throw new Error(`scripts/ci/weights.json could not be read: ${e.message}`)
+  }
+  return weightsOf(text)
+}
+
+/**
+ * The files of one shard, sorted. All of them are dealt, the heaviest first, each to the lightest
+ * shard so far; ties go by name, by code unit as sort() does on every machine, and to the first shard.
+ * Their order says nothing to node, which sorts the files it is given and starts them so.
+ */
+export function deal(files, shard, weights = readWeights()) {
+  const shards = Array.from({ length: SHARDS }, () => ({ load: 0, files: [] }))
+  for (const file of [...files].sort().sort((a, b) => weights.of(b) - weights.of(a))) {
+    const lightest = shards.reduce((a, s) => (s.load < a.load ? s : a))
+    lightest.files.push(file)
+    lightest.load += weights.of(file)
+  }
+  return shards[shard - 1].files.sort()
+}
+
+export const filesOf = (shard, cwd = root) => deal(inventory(cwd), shard, readWeights(cwd))
 
 // Node reads a file it is given as a glob.
 const asGlob = (file) => file.replace(/[[\]{}()*?]/g, '[$&]')
@@ -137,12 +178,29 @@ function cutShort({ cases, whole }) {
   return 'ran and no case of it was seen: it holds no test, or it ended its own process before one was done'
 }
 
+// How far over its weight a file runs before it is named: more than three times it, and more than 30
+// seconds. Over 13 runs a file with a weight took at most twice it, and one without at most 22 s.
+const FAR_TIMES = 3
+const FAR_SECONDS = 30
+
+/** What is worth a look in the weights: one of a file that is gone, and a file that ran far over its own. */
+function weightNotes(weights, wanted, runs) {
+  const notes = weights.files.filter((f) => !wanted.includes(f)).map((f) => `weights.json has a weight for ${f}, which is no file of npm test`)
+  for (const f of wanted) {
+    const ms = Math.max(0, ...runs.flatMap((r) => (r.ran.get(f) ?? []).map((a) => a.ms ?? 0)))
+    const weight = weights.of(f)
+    if (ms > weight * FAR_TIMES * 1000 && ms > (weight + FAR_SECONDS) * 1000) notes.push(`${f} ran ${seconds(ms)} and its weight is ${weight} s${weights.files.includes(f) ? '' : ', the default'}: weigh.mjs makes the weights anew`)
+  }
+  return notes
+}
+
 /**
  * Holds the shards' lists to the files `npm test` runs. `texts` is [{ name, text }], one for each
- * list found; `wanted` is the inventory; `outside` the test files its globs miss. Returns
+ * list found; `wanted` is the inventory; `outside` the test files its globs miss; `weights`, when
+ * given, what the files were dealt by. Returns
  * { problems, notes, runs }: a problem fails the check, a note is only shown.
  */
-export function holdLists(texts, wanted, { outside = [], dirs = TEST_DIRS } = {}) {
+export function holdLists(texts, wanted, { outside = [], dirs = TEST_DIRS, weights } = {}) {
   const problems = outside.map((f) => `${f} is named as a test and no glob of npm test matches it, so nothing runs it`)
   const notes = []
   if (!wanted.length) problems.push('the globs of npm test match no file')
@@ -189,6 +247,7 @@ export function holdLists(texts, wanted, { outside = [], dirs = TEST_DIRS } = {}
     const b = two.ran.get(f)?.[0]
     if (b && b.cases !== a.cases) notes.push(`${f}: ${a.cases} cases in ${one.check}, ${b.cases} in ${two.check}`)
   }
+  if (weights) notes.push(...weightNotes(weights, wanted, runs))
   return { problems, notes, runs }
 }
 
@@ -230,7 +289,15 @@ export function repoFiles() {
 function main() {
   const dir = path.resolve(process.argv[2] ?? path.join(root, 'ci-results'))
   const wanted = inventory()
-  const result = holdLists(readLists(dir), wanted, { outside: outsideTheGlobs(repoFiles(), wanted) })
+  let weights
+  let unweighed = []
+  try {
+    weights = readWeights()
+  } catch (e) {
+    unweighed = [e.message]
+  }
+  const result = holdLists(readLists(dir), wanted, { outside: outsideTheGlobs(repoFiles(), wanted), weights })
+  result.problems.unshift(...unweighed)
   for (const p of result.problems) console.error(p)
   // GitHub shows ten annotations a step at most.
   for (const p of result.problems.slice(0, 10)) annotate('error', { title: 'Every test file ran once' }, p)
