@@ -18,7 +18,7 @@ You say what a screen should be, in plain words, and somebody answers with piece
 
 **No conversation with the real Codex has been had yet.** The adapter was written from the schema of version 0.177.4, tested against a stand-in for the program, and run with the program itself against a made-up model ("What Codex can do", below). It refuses any other version.
 
-**An adapter for Claude is there, and nobody can turn it on.** It is held to the same tests, and was run with the installed Claude Code against a made-up model ([below](#what-claude-could-do)). It is not in the list of who answers, so `claude` in either setting is a name that nobody has: the engine cannot hold a call to Claude yet, and no message goes out without that.
+**An adapter for Claude is there, and nobody can turn it on.** It is held to the same tests, and was run with the installed Claude Code against a made-up model ([below](#what-claude-could-do)). It is not in the list of who answers, so `claude` in either setting is a name that nobody has.
 
 ## Can a conversation start?
 
@@ -136,6 +136,13 @@ A message to Codex is held to the limits you set in the inbox's Room, as every c
 - **If the engine's side dies while an answer comes**, the answer goes on, since it is paid for, and a note says that it was no longer counted.
 - **A stop while it is asked** ends the asking, and nothing is sent.
 
+**For Claude** it is `room --hold claude`, after its version and its session are in order, and all of the above holds with two differences, since there is no free way to read Claude's windows:
+
+- **The figures are those that the last call left**, of an engine run or of a conversation here. Where a window was full and has not reset, that is a no, however old it is. Where they are older than `claude.ping-after` (60 minutes, in the Room's settings), or nothing is known, the message goes all the same, and a note beside the answer says how old they are. No small paid call is made to learn more: it would cost about what the message does.
+- **What the call itself shows of the windows is handed back** (`rate_limit_event`, as Claude Code writes it) and the engine keeps it, for the next message and for the next run. The adapter reads one word of it: a call that Claude refused for its limits, and that came to nothing, ends as `no room`.
+
+The figures are of the account that Claude Code last used, in a run or here. The one signed in for these conversations may be another. Then neither the message nor a run beside it is held to its own account's figures.
+
 Both look at one data folder: the one the conversations are in. The script never asks the engine, and neither does Codex without `CENTIMANUS_TALK_LIVE=yes`.
 
 ## The lines
@@ -150,7 +157,7 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `provider
 | `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays. For Claude, whose sessions we read ourselves, it is a minute either way, and [more is looked at](#what-claude-could-do) |
 | `taken` | the provider has the message |
 | `event` | one event of the answer |
-| `note` | something to know that changes nothing: a refused proposal or request, a late event, a line of a kind that is not known, another model, a call the engine stopped counting |
+| `note` | something to know that changes nothing: a refused proposal or request, a late event, a line of a kind that is not known, another model, a call the engine stopped counting, figures of the windows that are old or not there |
 | `stopping` | you asked for a stop. Nothing more of the answer is let in |
 | `ended` | how the attempt ended: `done`, `failed`, `cancelled` or `broken off`. This is the end to go by |
 | `new thread` | you asked for a new thread of that provider. The others keep theirs |

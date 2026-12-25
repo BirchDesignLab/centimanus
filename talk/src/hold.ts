@@ -1,9 +1,10 @@
 // The engine's word that one more paid call may go out, and its mark for as long as that call is out.
 //
 // The limits, the reserves and what counts as a call that is out are the engine's, and nothing of them
-// is here. One fixed command is started, with no shell: it reads Codex's windows, says yes or no in one
-// line of JSON, and after a yes stays, with the call counted, until its input closes. Whatever is not
-// a plain yes from a process that is still there is a no.
+// is here. One fixed command is started for each vendor, with no shell: it reads that vendor's windows, says
+// yes or no in one line of JSON, and after a yes stays, with the call counted, until its input closes.
+// Whatever is not a plain yes from a process that is still there is a no. What it says of figures that are
+// old goes to the person as it is, and what a call shows of the windows goes back to it unread (`put`).
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
@@ -13,18 +14,24 @@ import { killTree, LEAVE_MS } from './rpc.ts'
 import type { Program } from './rpc.ts'
 import { roomAgain } from './words.ts'
 
-/** The one command this starts. A test gives the adapter a stand-in for it. */
-export const HOLD: Program = {
+const command = (vendor: 'codex' | 'claude'): Program => ({
   file: process.execPath,
-  args: ['--disable-warning=ExperimentalWarning', path.resolve(import.meta.dirname, '..', '..', 'engine', 'src', 'main.ts'), 'room', '--hold', 'codex'],
-}
+  args: ['--disable-warning=ExperimentalWarning', path.resolve(import.meta.dirname, '..', '..', 'engine', 'src', 'main.ts'), 'room', '--hold', vendor],
+})
+/** All that this starts, one for each. A test gives the adapter a stand-in for it. */
+export const HOLD = command('codex')
+export const CLAUDE_HOLD = command('claude')
 
 const LONGEST_LINE = 64 * 1024
 const MOST_WORDS = 500
 
+/** `old`: what is said to a person of figures that the yes was given on, or null when there is nothing to say. */
+type May = { ok: true; old: string | null } | { ok: false; words: string }
 export type Hold = {
   /** Whether the message may go out, or the words for why not. It never rejects. */
-  may: Promise<{ ok: true } | { ok: false; words: string }>
+  may: Promise<May>
+  /** Hands over one line of what the call says, for the engine to keep what it knows in it. */
+  put(line: unknown): void
   /** Lets it go by closing its input, and ends it by force when it has not gone in time. */
   end(ms?: number): void
   kill(): void
@@ -35,16 +42,18 @@ export type Hold = {
 /** A hold that went before the message did, or was never there. */
 export const unasked = (why: string): string => `Whether there is room for one more call could not be learned from the engine, so nothing was sent: ${why}.`
 
+/** The engine's words on one line, and not too many. */
+const plainly = (said: string): string => said.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, MOST_WORDS).toWellFormed()
+
 /** The words of a refusal: the engine's own, and when there is room again. Null when the line is not one. */
 function refusal(v: Record<string, unknown>, now: number): string | null {
   if (v.ok !== false || typeof v.plain !== 'string' || !v.plain.trim() || typeof v.fix !== 'string') return null
-  const said = `${v.plain} ${v.fix}`.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, MOST_WORDS).toWellFormed()
-  return `${said}.${roomAgain(typeof v.until === 'number' ? v.until : 0, now)}`
+  return `${plainly(`${v.plain} ${v.fix}`)}.${roomAgain(typeof v.until === 'number' ? v.until : 0, now)}`
 }
 
 export function askHold(program: Program, o: { cwd: string; env: NodeJS.ProcessEnv; ms: number; now: () => number }): Hold {
   const { promise: gone, resolve: isGone } = Promise.withResolvers<void>()
-  const { promise: may, resolve } = Promise.withResolvers<{ ok: true } | { ok: false; words: string }>()
+  const { promise: may, resolve } = Promise.withResolvers<May>()
   let left = false
   let said = false
   let leaving: NodeJS.Timeout | null = null
@@ -54,7 +63,7 @@ export function askHold(program: Program, o: { cwd: string; env: NodeJS.ProcessE
     child = spawn(program.file, program.args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: false })
   } catch {
     isGone()
-    return { may: Promise.resolve({ ok: false, words: unasked('it could not be started') }), end() {}, kill() {}, gone }
+    return { may: Promise.resolve({ ok: false, words: unasked('it could not be started') }), put() {}, end() {}, kill() {}, gone }
   }
   const kill = (): void => {
     if (!left) killTree(child)
@@ -64,7 +73,7 @@ export function askHold(program: Program, o: { cwd: string; env: NodeJS.ProcessE
     child.stdin?.end()
     leaving = setTimeout(kill, ms)
   }
-  const tell = (v: { ok: true } | { ok: false; words: string }): void => {
+  const tell = (v: May): void => {
     if (said) return
     said = true
     clearTimeout(slow)
@@ -102,7 +111,7 @@ export function askHold(program: Program, o: { cwd: string; env: NodeJS.ProcessE
       // not its line
     }
     // A yes counts only while the mark is there, and the mark is there only while the process is.
-    if (v.ok === true) return left ? no('it ended as it answered') : tell({ ok: true })
+    if (v.ok === true) return left ? no('it ended as it answered') : tell({ ok: true, old: (typeof v.old === 'string' && plainly(v.old)) || null })
     const words = refusal(v, o.now())
     if (words) tell({ ok: false, words })
     else no('what it said is not an answer')
@@ -111,5 +120,10 @@ export function askHold(program: Program, o: { cwd: string; env: NodeJS.ProcessE
     kill()
   }))
 
-  return { may, end, kill, gone }
+  return {
+    may, end, kill, gone,
+    put(line) {
+      if (!left && child.stdin?.writable) child.stdin.write(`${JSON.stringify(line)}\n`)
+    },
+  }
 }

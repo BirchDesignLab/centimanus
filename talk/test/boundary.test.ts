@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import { isBuiltin } from 'node:module'
 import path from 'node:path'
 import { test } from 'node:test'
-import { HOLD } from '../src/hold.ts'
+import { CLAUDE_HOLD, HOLD } from '../src/hold.ts'
 import { ROOM, VERSION_ARGS } from '../src/look.ts'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
@@ -60,12 +60,15 @@ test('three files start programs, each its own, and one names the real Codex and
   // The Claude adapter starts what it is handed as well, by `open`, and `look.ts` runs it for its version. Nothing hands it one.
   assert.deepEqual(holding(/\bopen\(found\.program/), ['claude.ts'])
   assert.deepEqual(holding(/\brunner\(/), ['claude.ts', 'look.ts'])
-  assert.deepEqual(holding(/\bcreateClaude\b|'claude(?:\.exe)?'/), ['claude.ts'])
+  assert.deepEqual(holding(/\bcreateClaude\b/), ['claude.ts'])
+  // The adapter's own id, and whom the engine is asked for room for. Neither is a program.
+  assert.deepEqual(holding(/'claude(?:\.exe)?'/), ['claude.ts', 'hold.ts'])
   assert.deepEqual(holding(/\baskHold\(/), ['claude.ts', 'codex.ts', 'hold.ts'])
-  // `hold.ts` has one fixed command: Node, with the engine's entry, and nothing a page or a provider said.
+  // `hold.ts` has one fixed command for each: Node, with the engine's entry, and nothing a page or a provider said.
   assert.deepEqual(holding(/'engine'/), ['hold.ts', 'look.ts'])
   const engine = ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'engine', 'src', 'main.ts')]
   assert.deepEqual(HOLD, { file: process.execPath, args: [...engine, 'room', '--hold', 'codex'] })
+  assert.deepEqual(CLAUDE_HOLD, { file: process.execPath, args: [...engine, 'room', '--hold', 'claude'] })
   // `look.ts` has two: the engine's free look at the room, and the program that `settings.ts` found, for its version.
   assert.deepEqual(holding(/\bcreateLook\(/), ['look.ts', 'settings.ts'])
   assert.deepEqual(ROOM, { file: process.execPath, args: [...engine, 'room', '--json'] })

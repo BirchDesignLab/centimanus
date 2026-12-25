@@ -1,8 +1,7 @@
 // Claude, spoken to through the installed Claude Code (`claude -p`, with JSON lines both ways). Written from
 // what one version of it did against a made-up model, and held to a list of versions that were seen so.
 //
-// NOBODY CAN TURN IT ON. It is not in the list of who answers (`settings.ts`): the engine cannot hold a call
-// to Claude yet, and no message goes out without that.
+// NOBODY CAN TURN IT ON. It is not in the list of who answers (`settings.ts`).
 //
 // ONE ANSWER, ONE PROCESS. Each attempt starts the program, goes on with the conversation's session or
 // starts one, asks once and closes the program. Two are never at work on one session: Claude Code itself
@@ -44,7 +43,7 @@ export const CLAUDE_MODEL = 'claude-haiku-5-5'
 export const CLAUDE_EFFORT = 'low'
 
 /** Who gets the text and where it stays. What Claude Code adds was seen of the real one (`talk/README.md`). */
-const GOES = 'Exactly this goes to Claude, at Anthropic, on your own sign-in, when you press Send. With it go our fixed instructions and the description of our one tool. Claude Code adds a line that says it is a Claude agent, and a few about where it runs: the path of an empty folder on this machine and whether it is in a git repository, the system and its version, the shell, the name of the model and the date. Around it goes a number that stands for this installation of it. Settings that an organization put on this machine for everybody still hold. It keeps the session in a folder of its own on this machine, and the inbox keeps this text. How long Anthropic keeps it follows your own settings there.'
+const GOES = 'Exactly this goes to Claude, at Anthropic, on your own sign-in, when you press Send. With it go our fixed instructions and the description of our one tool. Claude Code adds a line that says it is a Claude agent, and a few about where it runs: the path of an empty folder on this machine and whether it is in a git repository, the system and its version, the shell, the name of the model and the date. Around it goes a number that stands for this installation of it. Settings that an organization put on this machine for everybody still hold. It keeps the session in a folder of its own on this machine, and the inbox keeps this text. Whether there is room is judged by the figures of the account that Claude Code last used in an engine run or here, which may be another than the one signed in for this. How long Anthropic keeps it follows your own settings there.'
 
 const TIMES = {
   /** For the version, and for the answer to what is asked before the message. */
@@ -293,6 +292,8 @@ export function createClaude(o: ClaudeOptions): Provider {
     let quiet: NodeJS.Timeout | null = null
     let ready: ((ok: boolean) => void) | null = null
     let trouble: { error: unknown; text: unknown } | null = null
+    /** The last it said of the account's limits is that this call is refused for them. */
+    let refused = false
     let another = false
     // The message of the model that is coming, the text of it that is, and those whose finished form has not come.
     let speaking = ''
@@ -324,9 +325,12 @@ export function createClaude(o: ClaudeOptions): Provider {
       finish({ how: 'failed', problem, words }, force)
       throw new Stop()
     }
+    /** An answer that stops coming. A call that was refused for the limits is no room, however it ends. */
+    const lost = (problem: Problem, words = CLAUDE_WORDS[problem], force = false): void =>
+      finish(refused ? { how: 'failed', problem: 'no room', words: CLAUDE_WORDS['no room'] } : { how: 'broken off', problem, words }, force)
     const alive = (): void => {
       if (quiet) clearTimeout(quiet)
-      if (!over && sent) quiet = setTimeout(() => finish({ how: 'broken off', problem: 'no answer', words: CLAUDE_WORDS['no answer'] }, true), times.quiet)
+      if (!over && sent) quiet = setTimeout(() => lost('no answer', undefined, true), times.quiet)
     }
     const interrupt = (): void => claude?.put({ type: 'control_request', request_id: 'stop', request: { subtype: 'interrupt' } })
 
@@ -391,7 +395,7 @@ export function createClaude(o: ClaudeOptions): Provider {
       }
       if (typeof error === 'string' && error.includes(`No conversation found with session ID: ${session}`)) return finish({ how: 'failed', problem: 'thread gone', words: CLAUDE_WORDS['thread gone'] })
       if (goesOn && FULL_UP.includes(reason)) return finish({ how: 'failed', problem: 'thread moved on', words: CLAUDE_FULL })
-      const problem = problemOf(trouble?.error)
+      const said = problemOf(trouble?.error), problem = refused && said === 'turn failed' ? 'no room' : said
       finish({ how: 'failed', problem, words: saying(problem, trouble?.text ?? error ?? (m.subtype === 'success' ? reason : m.subtype), CLAUDE_WORDS) })
     }
 
@@ -409,6 +413,11 @@ export function createClaude(o: ClaudeOptions): Provider {
       // Nothing of an answer is let in before that.
       const request = record(record(m.request).message)
       if (!begun && (m.type === 'stream_event' || m.type === 'assistant' || request.method === 'tools/call')) return unfit('it did not say what it has')
+      // For the engine, whole: nothing here goes by a figure in it. Also when the answer is over, since it is of this call.
+      if (m.type === 'rate_limit_event') {
+        hold?.put(m)
+        refused = record(m.rate_limit_info).status === 'rejected'
+      }
       alive()
       if (m.type === 'control_request') return served(m.request_id, request)
       if (over) return
@@ -467,6 +476,7 @@ export function createClaude(o: ClaudeOptions): Provider {
       if (over) return
       if (!may.ok) return fail('no room', may.words)
       held = true
+      if (may.old) tell.note('old figures', may.old)
       void mine.gone.then(() => {
         if (over) return
         if (sent) tell.note('hold lost', 'The engine stopped counting this call before its answer was over. The answer goes on.')
@@ -493,7 +503,7 @@ export function createClaude(o: ClaudeOptions): Provider {
         gone(started, flooded) {
           programs.delete(mind)
           if (!started) finish({ how: 'failed', problem: 'not found', words: CLAUDE_WORDS['not found'] })
-          else finish({ how: 'broken off', problem: 'child died', words: flooded ? 'Claude sent more in one piece than is taken, so it was ended here.' : CLAUDE_WORDS['child died'] })
+          else lost('child died', flooded ? 'Claude sent more in one piece than is taken, so it was ended here.' : undefined)
           resolve(false)
         },
       })

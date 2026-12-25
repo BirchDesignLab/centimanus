@@ -15,7 +15,7 @@ const HOLDER = path.join(import.meta.dirname, 'fake-hold.mjs')
 
 /** What the stand-in for the engine's hold does. `says`: the very text in place of its yes. `stays`: it does not go when its input closes. */
 export type HoldPlan = { says?: string; silent?: true; die?: true; stays?: true }
-export type HoldNote = { asked?: { pid: number; args: string[]; cwd: string; data?: string; names: string[]; before: string[] }; letGo?: { codexGone: boolean } }
+export type HoldNote = { asked?: { pid: number; args: string[]; cwd: string; data?: string; names: string[]; before: string[] }; letGo?: { codexGone: boolean }; told?: string }
 
 export type Heard = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: { success?: boolean; contentItems?: { text: string }[] }; error?: unknown; started?: { args: string[]; cwd: string; names: string[]; server?: string; home?: string; pid: number }; closed?: true }
 
