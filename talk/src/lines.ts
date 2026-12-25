@@ -9,7 +9,7 @@
 
 import { readEvent } from '../../atlas/src/canvas/events.ts'
 import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
-import { isScope } from './scope.ts'
+import { isOther, isScope, isSignIn, withMore } from './scope.ts'
 
 /** The name of one who answers, to compare and nothing else: never a command, a path or a right. */
 export type ProviderId = string
@@ -57,7 +57,7 @@ export type Body =
   | { kind: 'message'; turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string; unseen?: string[]; included?: string[]; model?: string; scope?: string }
   /** The same turn again. It has a text of its own only where that is not what the try before it was given. */
   | ({ kind: 'retry'; turn: string; attempt: number } & Partial<Told>)
-  /** Which thread answers, and whether it was made now or gone on with. `scope` is where it is, as in a message, and `account` a hash of the account it is on, where that could be told. */
+  /** Which thread answers, and whether it was made now or gone on with. `scope` is where it is, as in a message, and `account` what was said of the sign-in it is on (`scope.ts`). */
   | { kind: 'thread'; turn: string; attempt: number; how: 'new' | 'resumed'; thread: Thread; model: string; effort: string; version: string; scope?: string; account?: string }
   /** The provider has the message, as its own turn `id`. */
   | { kind: 'taken'; turn: string; attempt: number; id: string }
@@ -246,14 +246,14 @@ export function take(s: State, v: unknown): void {
       const t = (l.thread ?? {}) as Record<string, unknown>
       const thread = { id: text(t.id, 'the thread'), createdAt: whole(t.createdAt, 'the time of the thread'), tool: whole(t.tool, 'the version of the tool') }
       for (const k of ['model', 'effort', 'version']) text(l[k], `the ${k}`)
-      const scope = hashIn(l.scope, 'where a thread is'), account = hashIn(l.account, 'the account of a thread')
+      const scope = hashIn(l.scope, 'where a thread is'), account = l.account === undefined || isSignIn(l.account) ? l.account : wrong('the account of a thread is of no form that is known')
       const as = { ...thread, ...(scope === undefined ? {} : { scope }), ...(account === undefined ? {} : { account }) }
       if (l.how === 'resumed') {
         if (had?.id !== thread.id || had.createdAt !== thread.createdAt) return wrong('a thread is gone on with that was not kept')
         if (had.scope !== scope) return wrong('a thread is gone on with somewhere else than where it was made')
-        if (account !== undefined && had.account !== undefined && account !== had.account) return wrong('a thread is gone on with on another account')
-        // Where it could not be told this time, what was known of it still is.
-        s.threads.set(provider, { ...(had.account === undefined ? {} : { account: had.account }), ...as, last: had.last })
+        if (account !== undefined && had.account !== undefined && isOther(had.account, account)) return wrong('a thread is gone on with on another account')
+        // Less may be said this time, and what was known of it still is. Where nothing is said, it is not known from here on.
+        s.threads.set(provider, { ...as, ...(account === undefined ? {} : { account: withMore(had.account, account) }), last: had.last })
       } else if (l.how === 'new') s.threads.set(provider, { ...as, last: null })
       else wrong('a thread is neither new nor gone on with')
       attempt.thread = thread.id

@@ -24,7 +24,7 @@ import type { Book, Reader } from './book.ts'
 import { Damaged, isConversation, isPart, isProvider, runningOf, sinceFresh, sinceIn, standing, threadIn, toldIn } from './lines.ts'
 import type { Attempt, End, ProviderId, State, Turn } from './lines.ts'
 import type { Ask, Provider, Run, Taken, Tell } from './provider.ts'
-import { digestOf, goesTo, isScope } from './scope.ts'
+import { digestOf, goesTo, isScope, isWhole } from './scope.ts'
 import { earlierOf, LONGEST_SHARED, readDesign, retold, sharedOf } from './shared.ts'
 import { accountUnknown, called, gaveUp, hasMoved, interrupted, movedSince, oldPage, WORDS } from './words.ts'
 
@@ -161,7 +161,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; liv
     if (thread === 'new' || p.kind === 'script' || goneOn.has(placed(b, p))) return false
     const end = b.state.turns.findLast((t) => t.provider === p.id)?.attempts.at(-1)?.end
     if (end && 'problem' in end && end.problem === 'account not known') return true
-    return !begunHere.has(placed(b, p)) && !(p.can.account === true && threadIn(b.state, p.id, placeOf(p))?.account !== undefined)
+    return !begunHere.has(placed(b, p)) && !(p.can.account === true && isWhole(threadIn(b.state, p.id, placeOf(p))?.account))
   }
   const NOT_KNOWN = { account: 'not known' } as const
   /** The person's word to go on all the same. */
@@ -254,6 +254,8 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; liv
       if (me.over) return
       const last = e.how === 'done' ? { type: 'done' } : e.how === 'failed' ? { type: 'failed', why: e.words } : e.how === 'cancelled' && e.confirmed ? { type: 'cancelled' } : null
       if (last && !put({ kind: 'event', event: event(last) })) return
+      // It was for a sign-in that could not be told, and not for whatever comes after this.
+      if ('problem' in e && (e.problem === 'thread moved on' || e.problem === 'account not known')) goneOn.delete(placed(b, provider))
       if (put({ kind: 'ended', ...at, ...e })) finish()
     }
     // Said once for an attempt that is still open: a flood of them must not fill the book.
@@ -288,6 +290,8 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; liv
         return { ok: true }
       },
       thread(how, thread, by) {
+        // From here on it can be checked again, so the person's word is not gone by any more.
+        if (isWhole(by.account)) goneOn.delete(placed(b, provider))
         if (!me.over) put({ kind: 'thread', ...at, how, thread, ...by, ...(place === null ? {} : { scope: place }) })
       },
       taken(id) {

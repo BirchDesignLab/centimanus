@@ -35,5 +35,24 @@ export function oneForm(folder: string): string {
 /** The scope of one whose sign-in and threads are in a folder on this machine. */
 export const homeScope = (vendor: string, at: string, folder: string): string => hashOf(['centimanus talk home', vendor, at, oneForm(folder)])
 
-/** An account by what a vendor calls it, to compare and nothing else. What it is called cannot be read from it. */
-export const accountHash = (vendor: string, ...ids: string[]): string => hashOf(['centimanus talk account', vendor, ...ids])
+/** An id of a sign-in by what a vendor calls it, to compare and nothing else. What it is called cannot be read from it. */
+export const idHash = (vendor: string, what: string, id: string): string => hashOf(['centimanus talk account', vendor, what, id])
+
+// WHAT IS SAID OF A SIGN-IN stands in one text: `kind=chatgpt user=<hash> account=<hash>`, with only what the vendor
+// said. One that has a single word for all of it gives a hash with no name.
+const SIGN_IN = /^(?:[0-9a-f]{32}|[a-z]+=[A-Za-z0-9]{1,40}(?: [a-z]+=[A-Za-z0-9]{1,40}){0,5})$/
+const partsOf = (s: string): Map<string, string> => new Map(s.split(' ').map((p) => (p.includes('=') ? [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)] : ['', p])))
+export const isSignIn = (v: unknown): v is string => typeof v === 'string' && SIGN_IN.test(v) && partsOf(v).size === v.split(' ').length
+export const signInOf = (parts: Record<string, string | null>): string => Object.entries(parts).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${v}`).join(' ')
+/** Whether two are known to be two: something that is said of both is not the same. */
+export const isOther = (a: string, b: string): boolean => {
+  const one = partsOf(a)
+  return [...partsOf(b)].some(([k, v]) => one.has(k) && one.get(k) !== v)
+}
+/** Whether it says enough to tell one account from every other: the user, and the account they work in. */
+export const isWhole = (s: string | undefined): boolean => {
+  const parts = partsOf(s ?? '')
+  return s !== undefined && (parts.has('') || (parts.has('user') && parts.has('account')))
+}
+/** What is known of one after more of it was said. */
+export const withMore = (known: string | undefined, said: string): string => (known === undefined || partsOf(known).has('') || partsOf(said).has('') ? said : signInOf(Object.fromEntries([...partsOf(known), ...partsOf(said)])))

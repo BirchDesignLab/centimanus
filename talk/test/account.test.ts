@@ -7,10 +7,10 @@ import path from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createClaude } from '../src/claude.ts'
-import { accountIn, codexHome, createCodex } from '../src/codex.ts'
+import { codexHome, createCodex, signInIn } from '../src/codex.ts'
 import type { Line } from '../src/lines.ts'
 import type { About } from '../src/provider.ts'
-import { accountHash, goesTo, oneForm } from '../src/scope.ts'
+import { goesTo, idHash, isOther, isSignIn, isWhole, oneForm, signInOf, withMore } from '../src/scope.ts'
 import { providersOf } from '../src/settings.ts'
 import type { Talk } from '../src/talk.ts'
 import { bench, problemOf } from './bench.ts'
@@ -19,7 +19,7 @@ import { begun, digestFor, folder, journal, knowing, puppet, reading, refusal, r
 
 const by = { model: 'm', effort: 'low', version: '1' }
 const FIELDS = { subject: SUBJECT, label: 'Tests on #12', base: 0 }
-const ONE = accountHash('x', 'one'), TWO = accountHash('x', 'two')
+const ONE = signInOf({ kind: 'some', user: idHash('x', 'user', 'one'), account: idHash('x', 'account', 'a') }), TWO = signInOf({ kind: 'some', user: idHash('x', 'user', 'two'), account: idHash('x', 'account', 'a') })
 type Puppet = ReturnType<typeof puppet>
 function whole(p: Puppet, account?: string): void {
   const { ask, tell } = p.last()
@@ -117,6 +117,7 @@ test('a script has no account, and nobody is asked of it', (t) => {
 test('one that checks the account itself is asked of only where the thread has none to check', (t) => {
   for (const [what, o, asks] of [
     ['it checks, and there is one', { over: { can: CHECKS }, account: ONE }, false], ['it checks, and there is none', { over: { can: CHECKS } }, true],
+    ['it checks, and too little was said', { over: { can: CHECKS }, account: 'kind=apiKey' }, true], ['one word for all of it', { over: { can: CHECKS }, account: 'c'.repeat(32) }, false],
     ['it does not say that it checks', { account: ONE }, true], ['nor that it does not', { over: { can: { ...CHECKS, account: false } }, account: ONE }, true],
   ] as const) {
     const w = restarted(t, o)
@@ -153,8 +154,17 @@ test('an answer that ended since the account could not be told: the next try ask
   assert.equal(p.last().ask.goOn, true)
   whole(p)
   assert.equal(talk.ask(say).account, undefined)
+  assert.equal(talkOn(dir, puppet('codex', { can: CHECKS }).provider).ask(say).account, 'not known', 'its line says nothing of the sign-in, so from there on it is not known')
   c.send('three')
-  assert.equal(p.last().ask.thread?.account, ONE, 'what was known of it still is')
+  p.last().tell.thread('resumed', { id: 'th', createdAt: 5, tool: 1 }, { ...by, account: ONE })
+  p.last().tell.taken('3')
+  p.last().tell.ended({ how: 'done', last: 0 })
+  c.send('four')
+  p.last().tell.thread('resumed', { id: 'th', createdAt: 5, tool: 1 }, { ...by, account: 'kind=some' })
+  p.last().tell.taken('4')
+  p.last().tell.ended({ how: 'done', last: 0 })
+  c.send('five')
+  assert.deepEqual([p.last().ask.thread?.account, p.last().ask.goOn], [ONE, false], 'where less is said, what was known of it still is')
 })
 
 test('a thread that is gone on with on another account is not believed', (t) => {
@@ -171,6 +181,13 @@ const signedIn = (user: string | null, account: string | null, email = 'somebody
   on: { 'account/read': { over: { account: { type: 'chatgpt', email, planType: 'pro', workspaceName: 'Somewhere' }, userId: user, workspaceRouting: account === null ? null : { chatgptAccountId: account, backendOrigin: 'https://example.com', accountRoutingOverride: 'NO_CONSTRAINT' } } } },
 })
 const MINE = signedIn('user-1', 'acc-1')
+const other = (over: object): Plan => ({ on: { 'account/read': { over: { userId: null, workspaceRouting: null, ...over } } } })
+const KEY = other({ account: { type: 'apiKey' } })
+/** Sign-ins that say less than both ids, and enough to be another one. */
+const OTHERS: [string, Plan][] = [
+  ['an API key', KEY], ['another vendor', other({ account: { type: 'amazonBedrock' } })], ['no sign-in at all', other({ account: null, requiresOpenaiAuth: false })],
+  ['another user, and nothing of the account', signedIn('user-2', null)], ['another account, and nothing of the user', signedIn(null, 'acc-2')], ['a kind that is not known', other({ account: { type: 7 } })],
+]
 /** A Codex thread with one answer, made while that was signed in, and the conversations started anew if it says so. */
 async function codex(t: TestContext, was: Plan, anew = true) {
   const b = bench(t, was)
@@ -194,16 +211,16 @@ test('Codex: the same account is checked with what is asked anyway, and gone on 
   const b = await codex(t, MINE), now = await b.send(signedIn('user-1', 'acc-1', 'renamed@example.com'))
   assert.deepEqual([now.end.how, now.thread?.how], ['done', 'resumed'])
   const accounts = b.r.lines.flatMap((l) => (l.kind === 'thread' ? [l.account] : []))
-  assert.deepEqual(accounts, Array(2).fill(accountHash('codex', 'user-1', 'acc-1')))
+  assert.deepEqual(accounts, Array(2).fill(signInOf({ kind: 'chatgpt', user: idHash('codex', 'user', 'user-1'), account: idHash('codex', 'account', 'acc-1') })))
   assert.doesNotMatch(JSON.stringify(b.r.lines), /user-1|acc-1|@example/)
   assert.equal(b.of('account/read').length, 2, 'asked as often as before')
 })
 
 test('Codex: with another account the thread is never touched, whatever the person said', async (t) => {
-  for (const [what, is] of [['another person', signedIn('user-2', 'acc-1')], ['another account of the same person', signedIn('user-1', 'acc-2')]] as const) for (const anew of [true, false]) {
+  for (const [what, is] of [['another person', signedIn('user-2', 'acc-1')], ['another account of the same person', signedIn('user-1', 'acc-2')], ...OTHERS] as const) for (const anew of [true, false]) {
     const b = await codex(t, MINE, anew), no = await b.send(is, { goOn: true })
     assert.equal(problemOf(no.end), 'failed: thread moved on', what)
-    assert.match((no.end as { words: string }).words, /^Another account is signed in to Codex.*Nothing was sent\.$/)
+    assert.match((no.end as { words: string }).words, /^The sign-in of Codex is another one.*Nothing was sent\.$/)
     assert.deepEqual([no.heard.filter((m) => /^(thread|turn)\//.test(m)), no.holds], [[], 0], what)
   }
   // Also where they said yes to one that could not be told.
@@ -219,11 +236,11 @@ test('Codex: where the account cannot be told this time it ends before the threa
     assert.equal(b.shown(), undefined)
     const no = await b.send(is)
     assert.equal(problemOf(no.end), 'failed: account not known')
-    assert.match((no.end as { words: string }).words, /did not say which account.*nothing was sent/)
+    assert.match((no.end as { words: string }).words, /did not say enough of its sign-in.*nothing was sent/)
     assert.deepEqual([no.heard.filter((m) => /^(thread|turn)\//.test(m)), no.holds], [[], 0])
     assert.equal(b.shown(), 'not known')
     const yes = await b.send(is, { goOn: true })
-    assert.deepEqual([yes.end.how, yes.thread?.how, yes.thread?.account], ['done', 'resumed', undefined])
+    assert.deepEqual([yes.end.how, yes.thread?.how, isWhole(yes.thread?.account)], ['done', 'resumed', false])
   }
 })
 
@@ -232,17 +249,48 @@ test('Codex: a thread with no account is asked about, and has one from the yes o
   assert.equal(b.shown(), 'not known', 'the user alone is no account')
   await assert.rejects(b.send(MINE), /cannot tell whether/)
   const yes = await b.send(MINE, { goOn: true })
-  assert.deepEqual([yes.end.how, yes.thread?.account], ['done', accountHash('codex', 'user-1', 'acc-1')])
+  assert.deepEqual([yes.end.how, yes.thread?.account], ['done', signInIn({ account: { type: 'chatgpt' }, userId: 'user-1', workspaceRouting: { chatgptAccountId: 'acc-1' } })])
   assert.equal(problemOf((await b.send(signedIn('user-2', 'acc-2'))).end), 'failed: thread moved on')
 })
 
-test('Codex: an account is a user and the account they are in, and nothing of it can be read from the hash', () => {
-  const of = (userId: unknown, chatgptAccountId: unknown, more: object = {}) => accountIn({ userId, workspaceRouting: { chatgptAccountId }, ...more })
-  assert.match(String(of('u', 'a')), /^[0-9a-f]{32}$/)
-  assert.equal(of('u', 'a'), of('u', 'a', { account: { email: 'x@example.com' } }))
-  assert.equal(new Set([of('u', 'a'), of('u', 'b'), of('v', 'a'), of('ua', ''), of('a', 'u')]).size, 5)
+test('Codex: a check that went well ends the yes of before, and so does a refusal', async (t) => {
+  const none = signedIn(null, null), b = await codex(t, MINE)
+  assert.equal(problemOf((await b.send(none)).end), 'failed: account not known')
+  assert.equal((await b.send(none, { goOn: true })).end.how, 'done')
+  assert.equal((await b.send(none)).end.how, 'done', 'it is asked once')
+  assert.equal((await b.send(MINE)).end.how, 'done')
+  assert.equal(problemOf((await b.send(none)).end), 'failed: account not known', 'it was checked since')
+  assert.equal((await b.send(none, { goOn: true })).end.how, 'done')
+  assert.equal(problemOf((await b.send(KEY)).end), 'failed: thread moved on')
+  assert.equal(problemOf((await b.send(none)).end), 'failed: account not known', 'and here it was another in between')
+})
+
+test('Codex: a thread of a sign-in with no ids goes on in the run it was made in, and only on a sign-in of that kind', async (t) => {
+  const b = await codex(t, KEY, false)
+  assert.equal(b.shown(), undefined)
+  assert.equal((await b.send(KEY)).end.how, 'done')
+  assert.equal(problemOf((await b.send(MINE)).end), 'failed: thread moved on')
+  const later = await codex(t, KEY)
+  assert.equal(later.shown(), 'not known')
+  assert.equal(problemOf((await later.send(MINE, { goOn: true })).end), 'failed: thread moved on')
+  assert.equal((await later.send(KEY, { goOn: true })).end.how, 'done')
+})
+
+test('Codex: what it says of its sign-in is kept part by part, and nothing of it can be read there', () => {
+  const of = (type: unknown, userId: unknown, chatgptAccountId: unknown) => signInIn({ account: { type, email: 'x@example.com' }, userId, workspaceRouting: { chatgptAccountId } })
+  assert.match(of('chatgpt', 'u', 'a'), /^kind=chatgpt user=[0-9a-f]{32} account=[0-9a-f]{32}$/)
+  assert.deepEqual([of('chatgpt', 'u', null), of('chatgpt', 'u', 'u')].map((s) => s.split(' ')[1]), Array(2).fill(of('chatgpt', 'u', 'a').split(' ')[1]))
+  assert.notEqual(of('x', 'u', 'u').split(' ')[1]!.slice(5), of('x', 'u', 'u').split(' ')[2]!.slice(8), 'one id in two places is two')
   // The first is what the real one said with nobody signed in (scripts/probes/talk-real-codex.mjs).
-  for (const none of [{ account: null, userId: null, requiresOpenaiAuth: false, workspaceRouting: null }, {}, { userId: 'u' }, { userId: 7, workspaceRouting: { chatgptAccountId: 'a' } }, { userId: 'u', workspaceRouting: [] }]) assert.equal(accountIn(none), null)
+  for (const [v, is] of [[{ account: null, userId: null, requiresOpenaiAuth: false, workspaceRouting: null }, 'kind=none'], [{}, 'kind=none'], [{ account: { type: 'apiKey' }, userId: 7, workspaceRouting: [] }, 'kind=apiKey'], [{ account: { type: 'somebody@example.com' } }, 'kind=unknown'], [{ account: { type: 'gcp' }, userId: '' }, 'kind=gcp']] as const) assert.equal(signInIn(v), is)
+})
+
+test('two sign-ins are two where something that is said of both differs, and one is whole with both ids', () => {
+  for (const [a, b, other] of [['kind=a', 'kind=a', false], ['kind=a', 'kind=b', true], ['kind=a user=1', 'user=2', true], ['kind=a user=1', 'kind=a account=1', false], ['kind=a user=1 account=2', 'account=2 user=1', false]] as const) assert.deepEqual([isOther(a, b), isOther(b, a)], [other, other], `${a} and ${b}`)
+  assert.deepEqual([undefined, 'kind=a', 'user=1', 'account=1', 'user=1 account=1', 'c'.repeat(32)].map(isWhole), [false, false, false, false, true, true])
+  assert.deepEqual([withMore(undefined, 'kind=a'), withMore('kind=a user=1', 'kind=a'), withMore('kind=a', 'user=1')], ['kind=a', 'kind=a user=1', 'kind=a user=1'])
+  assert.ok([ONE, 'kind=a', 'c'.repeat(32)].every(isSignIn))
+  assert.ok(!['', 'a@b', 'kind', 'kind=a kind=a', 'kind=a ', 'user=somebody@example.com', `user=${'x'.repeat(41)}`, 7, null, { kind: 'a' }].some(isSignIn))
 })
 
 // Where the live two are: the folder with their sign-in and their threads.

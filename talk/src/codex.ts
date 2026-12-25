@@ -30,7 +30,7 @@ import type { Problem } from './lines.ts'
 import type { Ask, Provider, Run, Tell } from './provider.ts'
 import { Answered, connect, endAll, LEAVE_MS, lessAgents, within } from './rpc.ts'
 import type { Line, Program } from './rpc.ts'
-import { accountHash, homeScope } from './scope.ts'
+import { homeScope, idHash, isOther, isWhole, signInOf } from './scope.ts'
 import { list, record, speak } from './voice.ts'
 import type { Fields } from './voice.ts'
 import { otherAccount, roomAgain, saying, scrub, WORDS } from './words.ts'
@@ -77,13 +77,16 @@ export function codexHome(env: NodeJS.ProcessEnv, from: string): string {
 }
 
 /**
- * The account that is signed in, by a hash, or null where that cannot be told. By the schema `account/read` may
- * have the id of the user and that of the account they work in, and one user can have several accounts. So it
- * takes both. An address or a name in it is not looked at: either can come to be another for the same account.
+ * What Codex says of its sign-in: its kind, and a hash for each id that is there. By the schema `account/read` may
+ * have the id of the user and that of the account they work in, and one user can have several accounts. An address
+ * or a name in it is not looked at: either can come to be another for the same account.
  */
-export function accountIn(v: Fields): string | null {
-  const user = v.userId, account = record(v.workspaceRouting).chatgptAccountId
-  return typeof user === 'string' && user && typeof account === 'string' && account ? accountHash('codex', user, account) : null
+export function signInIn(v: Fields): string {
+  const { type } = record(v.account), id = (what: string, is: unknown): string | null => (typeof is === 'string' && is ? idHash('codex', what, is) : null)
+  return signInOf({
+    kind: v.account === null || v.account === undefined ? 'none' : typeof type === 'string' && /^[A-Za-z]{1,40}$/.test(type) ? type : 'unknown',
+    user: id('user', v.userId), account: id('account', record(v.workspaceRouting).chatgptAccountId),
+  })
 }
 
 const versionIn = (agent: unknown): string => (typeof agent === 'string' ? /^[^/]*\/(\d[\w.+-]*)/.exec(agent)?.[1]?.slice(0, 40) : undefined) ?? 'not named'
@@ -293,11 +296,12 @@ export function createCodex(o: CodexOptions): Provider {
 
       const account = await call('account/read', { refreshToken: false })
       if (!account.account && account.requiresOpenaiAuth !== false) fail('not signed in')
-      // A thread that is known to be of another account is never gone on with. The person may have said to go on
-      // where it cannot be told, and that is no yes to another.
-      const who = accountIn(account), its = ask.thread?.account
-      if (its !== undefined && who === null && !ask.goOn) fail('account not known')
-      if (its !== undefined && who !== null && who !== its) fail('thread moved on', otherAccount('Codex'))
+      // A thread that is known to be of another sign-in is never gone on with. The person may have said to go on
+      // where it cannot be told, and that is no yes to another. Of a thread that never said enough they were asked
+      // before this began, unless it was made since the start.
+      const who = signInIn(account), its = ask.thread?.account
+      if (its !== undefined && isOther(its, who)) fail('thread moved on', otherAccount('Codex'))
+      if (isWhole(its) && !isWhole(who) && !ask.goOn) fail('account not known')
       // Not every account has windows to read. One that says nothing is not held back here.
       const limits = await call('account/rateLimits/read', null).catch((e: unknown) => {
         if (e instanceof Answered) return {}
@@ -367,7 +371,7 @@ export function createCodex(o: CodexOptions): Provider {
       void both.then(() => {
         if (holding.get(t.id as string) === both) holding.delete(t.id as string)
       })
-      tell.thread(how, { id: t.id, createdAt: how === 'resumed' ? ask.thread!.createdAt : t.createdAt as number, tool: TOOL }, { model: MODEL, effort: EFFORT, version, ...(who === null ? {} : { account: who }) })
+      tell.thread(how, { id: t.id, createdAt: how === 'resumed' ? ask.thread!.createdAt : t.createdAt as number, tool: TOOL }, { model: MODEL, effort: EFFORT, version, account: who })
       const sources = list(got.instructionSources).length
       if (sources) tell.note('loaded instructions', `Codex also loaded ${sources} instruction ${sources === 1 ? 'file' : 'files'} of its own, and they are shared with the message.`)
       if (typeof got.model === 'string' && got.model !== MODEL) tell.note('another model', `${scrub(got.model)} answers, not ${MODEL}.`)

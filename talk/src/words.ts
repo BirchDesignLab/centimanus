@@ -18,8 +18,8 @@ export const hasMoved = (who: string): string => `Where messages to ${who} go ha
 export const movedSince = (who: string): string => `Where messages to ${who} go has changed since this message was written, or was not kept with it. Send it as a new message. Nothing was sent.`
 /** The question that a person is asked of a thread of before. It claims nothing of any account. */
 export const accountUnknown = (who: string): string => `The inbox cannot tell whether the account that ${who} is signed in to now is the one this thread was made with. Go on with the thread all the same, or start a new one, which will not know what was said. Nothing was sent.`
-/** Said only where both accounts are known and are two. */
-export const otherAccount = (who: string): string => `Another account is signed in to ${who} than the one this thread was made with, so it is not gone on with. Sign in to that one again, or start a new thread. Nothing was sent.`
+/** Said only where something that is known of both sign-ins is not the same. */
+export const otherAccount = (who: string): string => `The sign-in of ${who} is another one than this thread was made with, so it is not gone on with. Sign in as before, or start a new thread. Nothing was sent.`
 /** What a page is told that is older than the scopes. */
 export const oldPage = (who: string): string => `This page does not say where a message to ${who} is to go. Load the page again. Nothing was sent.`
 
@@ -45,7 +45,7 @@ const wordsOf = (name: string): Record<Problem, string> => ({
   'too long': 'This conversation is as long as it may be. Start another.',
   restarted: 'The inbox stopped while this answer was under way.',
   'shut down': 'The inbox was closed while this answer was under way.',
-  'account not known': `This time ${name} did not say which account is signed in, so the thread was left as it is, and nothing was sent. If you try again, you are asked whether to go on with it.`,
+  'account not known': `This time ${name} did not say enough of its sign-in to tell whether the account is still the same, so the thread was left as it is, and nothing was sent. If you try again, you are asked whether to go on with it.`,
   script: 'The offline script was told to stop here.',
 })
 /** Codex's. Those that name nobody are everybody's. */

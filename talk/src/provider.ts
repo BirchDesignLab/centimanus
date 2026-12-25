@@ -31,7 +31,7 @@ export type Taken = { ok: true } | { ok: false; why: string }
 export type Tell = {
   /** One event of the answer, numbered from 1 with no gap. It may come twice or out of order. A refused one did not use its number. */
   event(seq: number, said: unknown): Taken
-  /** `account` is the account it is on, by a hash (`accountHash`), where the provider can tell. */
+  /** `account` is what the provider says of the sign-in it is on, with a hash for each id (`signInOf` in `scope.ts`), where it says anything. */
   thread(how: 'new' | 'resumed', thread: Thread, by: { model: string; effort: string; version: string; account?: string }): void
   /** The provider has the message, as its own turn `id`. */
   taken(id: string): void
@@ -56,8 +56,9 @@ export type Can = {
   /** Go on with its thread, so that it knows the turns it answered. One that cannot has seen none of them. */
   resume: boolean
   /**
-   * See by itself, before it goes on with a thread whose line has an account, that this one is signed in still. A
-   * model that cannot is gone on with after a start only when the person says so, and so is a thread with none.
+   * See by itself, before it goes on with a thread whose line says enough of the sign-in, that this one is there
+   * still. A model that cannot is gone on with after a start only when the person says so, and so is a thread of
+   * which too little is known.
    */
   account: boolean
 }
