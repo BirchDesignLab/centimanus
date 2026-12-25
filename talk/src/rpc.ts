@@ -36,6 +36,8 @@ export type Line = {
 } & Omit<Pipe, 'put'>
 
 export const LEAVE_MS = 5_000
+/** How long after a program's end what it said last is waited for. */
+const LAST_WORDS_MS = 500
 const LONGEST_LINE = 8 * 1024 * 1024
 
 /** Ends a process we started and everything it started. Does nothing for one that has gone. */
@@ -92,12 +94,14 @@ export function open(program: Program, o: { cwd: string; env: NodeJS.ProcessEnv 
   let left = false
   let flooded = false
   let leaving: NodeJS.Timeout | null = null
+  let late: NodeJS.Timeout | null = null
   const { promise: gone, resolve: isGone } = Promise.withResolvers<void>()
 
   const leave = (started: boolean): void => {
     if (left) return
     left = true
     if (leaving) clearTimeout(leaving)
+    if (late) clearTimeout(late)
     isGone()
     ears.gone(started, flooded)
   }
@@ -116,7 +120,11 @@ export function open(program: Program, o: { cwd: string; env: NodeJS.ProcessEnv 
   child.on('error', () => {
     if (child.pid === undefined) leave(false)
   })
-  child.on('exit', () => leave(true))
+  // What it said last may come after its end, as why it ended. Something it started may keep its output open.
+  child.on('exit', () => {
+    late = setTimeout(() => leave(true), LAST_WORDS_MS)
+  })
+  child.on('close', () => leave(true))
   child.stdin?.on('error', () => {})
   child.stdout?.on('data', splitter(LONGEST_LINE, (row) => {
     if (left) return
