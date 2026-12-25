@@ -62,7 +62,7 @@ export function Thread({ session, now, subject, label, local, day }: {
   /** Turns that who gets the next message has not seen: Send shows what goes along, and sends nothing. */
   const missed = now.missed && now.missed.by === who?.provider ? now.missed.turns.length : 0
   /** One who is alone needs no choosing, and stands in the head. */
-  const several = !!list && (list.all.length > 1 || !!who?.provider && !oneOf(list, who.provider))
+  const several = !!list && (list.all.length > 1 || !!who?.provider && (!oneOf(list, who.provider) || !!heard.provider && heard.provider !== who.provider))
   /** Who had the last message, or gets the first. */
   const is = oneOf(list, heard.provider ?? who?.provider ?? null)
   /** Nothing was said here yet, so this is where one looks before the first message. */
@@ -81,7 +81,7 @@ export function Thread({ session, now, subject, label, local, day }: {
   const reads = useRef(false)
   reads.current = !!crossing
   useLayoutEffect(() => { if (reads.current) return; if (atEnd.current) toEnd(); else setBelow(true) }, [heard, sending])
-  useLayoutEffect(toEnd, [now.current])
+  useLayoutEffect(() => { if (!reads.current) toEnd() }, [now.current])
   // Words under it, or a taller line to type in, take room from the thread. Its end is still its end.
   useEffect(() => {
     const observer = new ResizeObserver(() => { if (atEnd.current && !reads.current) toEnd() })
@@ -167,7 +167,7 @@ export function Thread({ session, now, subject, label, local, day }: {
           <p className="at-caption">Sent again it is the same message{sending.provider && `, for ${nameOf(list, sending.provider)}`}, and counts once.</p>
         </> : <State icon="more">{post?.state === 'sent' ? 'Sent' : 'Sending'}</State>}
       </article>}
-      {crossing && list && <Crossing key={now.choice.to} all={list.all} choice={now.choice} turns={turns} onTick={session.along} onAgain={session.anew}
+      {crossing && list && <Crossing key={now.choice.to} all={list.all} choice={now.choice} turns={turns} off={blocked} onTick={session.along} onAgain={session.anew}
         onSend={() => { atEnd.current = true; toHands(); void session.agree() }} onLeave={() => { toHands(); session.stay() }}/>}
     </div>
     <div className="at-compose">

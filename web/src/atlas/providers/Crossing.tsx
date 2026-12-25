@@ -13,8 +13,10 @@ import './providers.css'
 /** A turn of the conversation, as the person knows it. */
 export type Turn = { turn: string; text: string; provider: string }
 
-export function Crossing({ all, choice, turns, onTick, onSend, onLeave, onAgain }: {
+export function Crossing({ all, choice, turns, off = false, onTick, onSend, onLeave, onAgain }: {
   all: readonly Provider[]; choice: Choice; turns: readonly Turn[]
+  /** Nothing can go now, whatever is in sight. */
+  off?: boolean
   onTick: (turn: string, on: boolean) => void
   /** The person said yes to the text in sight. */
   onSend: () => void
@@ -48,7 +50,7 @@ export function Crossing({ all, choice, turns, onTick, onSend, onLeave, onAgain 
     <p className="pv-stand" role="status">{x.why ? <>{x.why} <button type="button" className="at-inline" onClick={onAgain}>Ask again</button></>
       : x.asked !== null ? 'Asking for the exact text.' : ok ? 'This is the whole text. Nothing was sent yet.' : 'There is no message yet. Say what you need below.'}</p>
     <div className="pv-ways">
-      <Act className="pv-yes" means={'send ' + ok?.along.digest} disabled={!ok || !to.ready} act={onSend}><Icon name="next" size={15}/>Send to {name}</Act>
+      <Act className="pv-yes" means={'send ' + ok?.along.digest} disabled={!ok || !to.ready || off} act={onSend}><Icon name="next" size={15}/>Send to {name}</Act>
       <Act className="at-action" means="leave" act={onLeave}>Not now</Act>
     </div>
   </section>

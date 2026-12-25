@@ -311,6 +311,116 @@ test('a stop in the design is the turn\'s own, whoever is chosen', async (t) => 
   assert.deepEqual([answers.at(-1)!.state, find(s.now().design!.turns, turn)?.end], ['cancelled', 'cancelled'])
 })
 
+test('one that left the list as the person said yes: another is chosen, and the same conversation goes on', async (t) => {
+  const { w, s } = await begun(t)
+  await pick(s, 'third-one')
+  await press(s, SECOND)
+  w.net.restart('codex', plain)
+  await agree(s)
+  await w.pass()
+  await s.ask()
+  await pick(s, 'codex')
+  assert.deepEqual([s.now().shut, s.now().draft], [null, SECOND])
+  await press(s, SECOND)
+  assert.deepEqual(messages(w, s).map((l) => l.provider), ['codex', 'codex'])
+})
+
+test('a try again of one that left the list shuts nothing', async (t) => {
+  const { w, s } = await begun(t)
+  await press(s, SECOND)
+  w.asks.at(-1)!.tell.ended({ how: 'failed', problem: 'no room', words: 'No room.' })
+  await settle()
+  await pick(s, 'third-one')
+  w.net.restart(third, plain)
+  await w.pass()
+  w.rest()
+  await s.retry()
+  await settle()
+  assert.deepEqual([s.now().shut, s.now().who?.provider, s.now().who?.ready], [null, 'third-one', true])
+})
+
+test('a yes that was refused counts for nothing after it', async (t) => {
+  const { w, s } = await begun(t)
+  await press(s, 'Two.')
+  w.give()
+  await settle()
+  await pick(s, 'third-one')
+  await press(s, SECOND)
+  // Another tab lets the second one go along, and its lines come late.
+  const at = { project: 'demo', conversation: s.now().current, provider: 'third-one', subject: SUBJECT, label: NAME, base: 0, text: 'From the other tab.', include: ['t2'] }
+  const ears = [...w.net.ears].map((e) => [e, e.ears.line] as const), late: string[] = []
+  for (const [e] of ears) e.ears.line = (x) => void late.push(x)
+  const { digest } = w.net.talk.ask({ do: 'preview', ...at })
+  w.net.talk.ask({ do: 'send', ...at, message: 'e1', unseen: ['t1', 't2'], digest })
+  w.give()
+  await agree(s)
+  for (const [e, line] of ears) { e.ears.line = line; for (const x of late) line(x) }
+  await w.pass(200)
+  assert.deepEqual([panel(s)?.shown?.unseen, messages(w, s).length], [['t1'], 3])
+  await along(s, 't1')
+  s.stay()
+  await s.send(SUBJECT, NAME)
+  await settle()
+  assert.deepEqual([messages(w, s).length, panel(s)?.shown?.unseen], [3, ['t1']])
+})
+
+test('an answer that is being written is not lost because the one chosen for the next message has gone', async (t) => {
+  const { w, s } = await begun(t), { state } = w.client
+  await press(s, SECOND)
+  w.give(1)
+  await settle()
+  await pick(s, 'third-one')
+  w.client.state = async () => { const r = await state(); return r.ok ? { ...r, providers: (r.providers as { id: string }[]).filter((p) => p.id !== 'third-one') } : r }
+  await s.ask()
+  await settle()
+  assert.deepEqual([idle(s.now()), find(s.now().design!.turns, 't2')?.why], [false, null])
+  w.give()
+  await settle()
+  assert.equal(idle(s.now()), true, 'after it, somebody has to be chosen')
+})
+
+test('a refusal is of the one that was asked, and not of the one that is chosen', async (t) => {
+  for (const what of ['retry', 'new thread']) {
+    const { w, s } = await begun(t), { post } = w.client
+    await press(s, SECOND)
+    w.asks.at(-1)!.tell.ended({ how: 'failed', problem: 'no room', words: 'No room.' })
+    await settle()
+    await pick(s, 'third-one')
+    w.rest()
+    w.client.post = async (b) => ((b as { do: string }).do === what ? { ok: false, code: 'nobody', error: 'Sign in to Codex.' } : post(b))
+    await (what === 'retry' ? s.retry() : s.rethread())
+    await settle()
+    assert.deepEqual(s.now().list!.all.map((p) => [p.id, p.ready]), [['codex', false], ['third-one', true], ['plain-one', true]], what)
+  }
+})
+
+test('a page where nobody chose leaves the choice of another page alone', async (t) => {
+  const { w, s } = await begun(t), two = await w.visit()
+  await pick(s, 'third-one')
+  await w.pass()
+  two.type('x')
+  await w.pass()
+  assert.equal((await w.visit()).now().choice.to, 'third-one')
+  s.fresh()
+  s.resume(two.now().current!)
+  assert.equal((await w.visit()).now().choice.to, null, 'and takes away its own')
+})
+
+test('what is looked at is about what is selected by then', async (t) => {
+  const { w, s } = await begun(t)
+  w.net.held = []
+  s.choose('third-one')
+  s.type(SECOND)
+  void s.send(SUBJECT, NAME)
+  await settle()
+  s.regards('p/demo', 'The whole project')
+  const go = w.net.held
+  w.net.held = null
+  for (const g of go) g()
+  await settle()
+  assert.ok(panel(s)!.shown!.shared!.includes('The whole project'))
+})
+
 test('what is kept of a choice and of a yes is read back whole, or not at all', () => {
   const chosen = { conversation: 'c', to: 'third-one' }
   assert.deepEqual(decodeChosen(encodeChosen(chosen)), chosen)

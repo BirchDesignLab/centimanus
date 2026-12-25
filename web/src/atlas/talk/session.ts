@@ -173,13 +173,18 @@ export function createSession(o: Options) {
 
   // What crosses to one that has not seen all of the conversation. The rules are `providers/providers.ts`.
   /** What the message is about, while the person looks at what would cross. */
-  let about: { subject: string; name: string } | null = null, went: readonly unknown[] = [], renews: (() => void) | null = null
+  let about: { subject: string; name: string } | null = null
+  /** What the next message would be about, as last said. */
+  let looksAt: { subject: string; name: string } | null = null
+  let went: readonly unknown[] = [], renews: (() => void) | null = null
   /** All that the text is made of, and which turns there are to be seen. */
   const along = (): readonly unknown[] => [now.draft.trim(), now.design, pickedIn(now), now.heard.turns.length, running(now.heard)?.turn, now.choice.to, about?.subject, about?.name]
   /** Shows the person what would go to who is shown. From here on nobody takes that one's place. */
   function cross(subject: string, name: string): void {
     if (!now.who?.provider || now.current === null) return
     about = { subject, name }
+    // It is asked anew, so what they left out before counts no more.
+    agreed = null
     const choice = open({ ...now.choice, to: now.who.provider })
     now = { ...now, choice }
     went = along()
@@ -383,7 +388,8 @@ export function createSession(o: Options) {
     // Who it is now is said in the head, and the next press is for them.
     if (r.code === 'other provider') void ask()
     const no = refusal(r)
-    if (no.way === 'another' && now.current !== null) {
+    // Where only who it was for has gone, another can be chosen and the conversation goes on.
+    if (no.way === 'another' && r.code !== 'other provider' && now.current !== null) {
       cut()
       set({ shut: no, link: 'none', notice: null }, false)
     } else set({ notice: { ...no, way: no.way === 'another' ? null : no.way }, ...(r.code === 'nobody' ? { list: without(now.list, whom, no.says) } : {}) }, false)
@@ -473,7 +479,7 @@ export function createSession(o: Options) {
     // It is shown to the person at once, unless it is somebody else who gets the next message by now.
     if ((r.code === 'unseen turns' || r.code === 'other text') && r.unseen?.length && now.current === s.conversation && now.who?.provider === provider) {
       set({ notice: null }, false)
-      cross(s.subject, s.label)
+      cross(looksAt?.subject ?? s.subject, looksAt?.name ?? s.label)
     }
   }
 
@@ -501,7 +507,7 @@ export function createSession(o: Options) {
       met = at
       return meet()
     }
-    if (!unsure(r.code)) return refused(r)
+    if (!unsure(r.code)) return refused(r, now.heard.turns.find((t) => t.turn === at.turn)?.provider)
     set({ notice: { says: (what === 'stop' ? 'It is not known whether the stop got through. ' : 'It is not known whether this was asked again. ') + refusal(r).says, way: null } }, false)
   }
   /** A stop is told at once, or after the retry that is out. A second one is the same one. */
@@ -603,6 +609,7 @@ export function createSession(o: Options) {
     },
     /** What the next message is about has changed while the person looks at what would cross. */
     regards(subject: string, name: string): void {
+      looksAt = { subject, name }
       if (!about || about.subject === subject && about.name === name) return
       about = { subject, name }
       set({}, false)
@@ -637,6 +644,7 @@ export function createSession(o: Options) {
     /** Sends what is typed, about a subject, with the design as it is now, to who is shown. What crosses is shown first. */
     async send(subject: string, name: string): Promise<void> {
       const text = now.draft.trim()
+      looksAt = { subject, name }
       if (!text || now.sending || now.shut || now.choice.crossing || running(now.heard) || justNow(stoppedAt)) return
       const gone = strangers(withIn(now), now.list)
       if (gone) return set({ notice: { ...gone, says: `${gone.says} Nothing was sent.` } }, false)
@@ -741,7 +749,7 @@ export function createSession(o: Options) {
       const r = await o.client.post({ do: 'new thread', provider, project, conversation })
       if (r.ok) left = { conversation, provider, turns }
       if (r.ok) set({ notice: { says: 'The next message begins a new thread. What was said before is not known there.', way: null } }, false)
-      else refused(r)
+      else refused(r, provider)
     },
 
     /** Another conversation. The one that was open stays in the list. */

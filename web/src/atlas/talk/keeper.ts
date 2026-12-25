@@ -60,6 +60,8 @@ export function createKeeper(o: { atlas: string; project: string; storage: Store
     }
   }
 
+  /** The choice as this page read or wrote it last, or null. Another tab's is left alone. */
+  let chose: string | null = null
   function first(): Pick<Held, 'talks' | 'current' | 'draft' | 'sending' | 'choice'> {
     let to: ProviderId | null = null, talks: Named[] = [], current: string | null = null, draft = '', sending: Sending | null = null
     try {
@@ -95,8 +97,8 @@ export function createKeeper(o: { atlas: string; project: string; storage: Store
       }
       if (!talks.some((t) => t.conversation === current)) current = null
       // What was typed for one goes to no other because the page was loaded again.
-      const chosen = decodeChosen(storage.getItem(keys.to) ?? '')
-      if (chosen?.conversation === current) to = chosen!.to
+      const raw = storage.getItem(keys.to), chosen = decodeChosen(raw ?? '')
+      if (chosen?.conversation === current) [to, chose] = [chosen!.to, raw]
     } catch { dead = true }
     return { talks: newest(talks), current, draft, sending, choice: { to } }
   }
@@ -165,7 +167,12 @@ export function createKeeper(o: { atlas: string; project: string; storage: Store
   }
   /** The last one who chose counts, in whichever tab. It is one word, and every tab shows its own. */
   function keepChosen({ choice: { to }, current }: Held): string {
-    return said(put(keys.to, to === null ? null : encodeChosen({ conversation: current, to }), () => true, true))
+    const text = to === null ? null : encodeChosen({ conversation: current, to })
+    if (text === chose) return ''
+    // A page takes away only its own.
+    const how = put(keys.to, text, (s) => text !== null || s === chose, true)
+    if (text === null || how === 'kept') chose = text
+    return text === null ? '' : said(how)
   }
   function keepSending(now: Held): string {
     if (now.sending === (wrote.sending ?? null)) return ''

@@ -1,6 +1,7 @@
 // What is in sight, and so what a key or a button means there. Pure: the page's own rules, where a test can
 // hold them. `Atlas.tsx`, `Thread.tsx` and `useTalk.ts` ask here.
 import { see } from '../../../../atlas/src/canvas/index.ts'
+import { running } from './lines.ts'
 import type { ProviderId } from './lines.ts'
 import type { Now, Session } from './session.ts'
 import { one, strangers, whoIs } from './who.ts'
@@ -32,11 +33,12 @@ export const held = (now: Pick<Now, 'sending'>): boolean => now.sending !== null
 /** Whom this conversation is with now: whom the person chose, or else who had its last message. Nobody, before it is begun. */
 export const withIn = (now: Pick<Now, 'current' | 'choice' | 'heard'>): ProviderId | null => (now.current === null ? null : now.choice.to ?? now.heard.provider)
 /**
- * Whether this conversation can have no more answers: it is shut, only others answer now, or nobody does. Not while
+ * Whether this conversation can have no more answers: it is shut, only others answer now, or nobody does. Of an answer
+ * that is being written only its own one counts, and not whom the person chose for the next message. Not while
  * a lost connection is asked for again, and not while whoever answers is only out of room.
  */
 export const idle = (now: Pick<Now, 'current' | 'choice' | 'shut' | 'heard' | 'who' | 'list' | 'link'>): boolean => now.current !== null
-  && (now.shut !== null || !!now.who && (strangers(withIn(now), now.list) !== null || now.who.provider === null && now.link === 'none'))
+  && (now.shut !== null || !!now.who && (strangers(running(now.heard) ? now.heard.provider : withIn(now), now.list) !== null || now.who.provider === null && now.link === 'none'))
 
 /** Whether a conversation is open that not one line was read of. Who it is with is not known then. */
 export const unread = (now: Pick<Now, 'current' | 'heard'>): boolean => now.current !== null && now.heard.provider === null
