@@ -14,7 +14,7 @@ You say what a screen should be, in plain words, and somebody answers with piece
 
 `CENTIMANUS_TALK_PACE` is the script's wait between two events, in milliseconds (400).
 
-**No conversation with the real Codex has been had yet.** The adapter was written from the schema of version 0.177.4 and tested against a stand-in for the program. It refuses any other version.
+**No conversation with the real Codex has been had yet.** The adapter was written from the schema of version 0.177.4, tested against a stand-in for the program, and run with the program itself against a made-up model ("What Codex can do", below). It refuses any other version.
 
 ## Can a conversation start?
 
@@ -29,7 +29,7 @@ You say what a screen should be, in plain words, and somebody answers with piece
 
 Each is `{ "what", "is", "words", "fix" }`, and `is` is `ready`, `missing` or `not known`. All of it is looked at, so you see everything that is missing at once; what hangs on a missing thing says `Not looked at`. Something that could not be learned is `not known`, never ready and never called missing: a program that is silent, says something else or says too much, or figures of Codex's that are not from just now. `ready` beside the items is true only when all of them are.
 
-It is no promise. A message asks for its own room all the same, and what a look cannot learn for free stands in `unseen`: whether the real Codex takes the limits it is given, and whether a second message goes on in the same thread.
+It is no promise. A message asks for its own room all the same, and what a look cannot learn for free stands in `unseen`: how it goes with the real model on your own sign-in.
 
 Two looks at once are one, and no answer is kept. The program has 10 seconds and the engine 40, and what does not answer is ended.
 
@@ -41,21 +41,21 @@ A conversation is one file, `<data>/talk/<conversation>/journal.jsonl`. It is on
 
 ## What Codex can do
 
-It can call one tool, `design.propose`, with the operations of the canvas (`../atlas/src/canvas/events.ts`). It has no environment to run anything in, no approvals, a read-only sandbox, no network, an empty folder, and your MCP servers and every tool of its own that has a switch are turned off. One has none for this model: `exec`, which runs JavaScript with no files and no network. Nothing is told of what it runs. Anything else it asks for is refused and said. If it starts anything else, in whatever thread or turn, it is ended. One of your MCP servers that says it is starting or ready before your message goes out means that the message does not go out, and after that Codex is ended.
+It can call one tool, `design.propose`, with the operations of the canvas (`../atlas/src/canvas/events.ts`). It has no environment to run anything in, no approvals, a read-only sandbox, no network, an empty folder, and your MCP servers and every tool of its own that we found a switch for are turned off. One has none for this model: `exec`, which runs JavaScript with no files and no network, and can read the time. What it runs is not told here. Anything else Codex asks of us is refused and said. What it refuses the model by itself it does not tell us, so no note says so. If it starts anything else, in whatever thread or turn, it is ended. One of your MCP servers that says it is starting or ready before your message goes out means that the message does not go out, and after that Codex is ended.
 
 The `notify` program in your Codex settings is turned off for these conversations (`notify=[]`), since it may be run after each turn with the text.
 
 These limits hold the model, not the program: `codex` itself runs with your rights.
 
-**What Codex adds to a message by itself:** its own instructions (about 18,000 characters), the descriptions of the tools above, and the `AGENTS.md` of its home, if there is one. A note in the conversation says when it loaded such a file. What it would say of its sandbox, the date and your time zone is turned off.
+**What Codex adds to a message by itself:** its own instructions (about 18,000 characters), the descriptions of the tools above, and the `AGENTS.md` of its home, if there is one. A note in the conversation says when it loaded such a file. What it would tell the model of its sandbox, the date and your time zone is turned off. The request around it still has a number that stands for this installation of Codex, the version of Windows, the kind of sandbox and the time.
 
 **What was seen of the real one.** Version 0.177.4 on Windows was run with these settings against a made-up model on the same machine, with a home of its own (`scripts/probes/talk-real-codex.mjs`, which pays for nothing):
 
 - The model was offered `design.propose`, `exec` and the `wait` that goes with it, on the first message and on every one after.
-- Asked for a shell, a patch, a tool server or another agent, it did nothing, and no file was written.
-- The tool servers and the `notify` program in its settings were not started. Skills, and the instructions and settings of a project above its folder, were not given to the model.
+- Asked for a shell, a patch, a tool server or another agent, it did nothing, and no file was written. A patch through `exec` did nothing either. As it asked through `exec` what the tool servers have, it was told of none, and our side ended the answer.
+- The tool servers and the `notify` program in its settings, and the tool server of a project above its folder, were not started, and that project's instructions were not given to the model. The same home without our settings did all of it, and tried to reach GitHub and OpenAI as well. Skills were not given either, but then they were not without our settings.
 - Text and proposals came through, a stop was confirmed, and a conversation was gone on with after an end, after a stop and after Codex was ended in the middle of an answer.
-- It tried to reach nothing but the made-up model, as far as its proxy settings and one look at its connections show.
+- It tried to reach nothing but the made-up model, as far as its proxy settings and one look at its connections, during one answer, show.
 
 **What was not:** a message to the real model, a signed-in account and its limits, the connection a signed-in Codex opens as a thread starts, and another system than Windows. Which tools there are hangs on what Codex knows of the model, which it may renew from its account.
 
@@ -80,7 +80,7 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` l
 | `conversation` | the project, and what was selected when it began |
 | `message` | what you typed, and `shared`. It begins attempt 0 of a turn |
 | `retry` | the same turn again, with a higher `attempt` |
-| `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match |
+| `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays |
 | `taken` | the provider has the message |
 | `event` | one event of the answer |
 | `note` | something to know that changes nothing: a refused proposal or request, a late event, another model, a call the engine stopped counting |

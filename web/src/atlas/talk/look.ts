@@ -38,5 +38,5 @@ export function lookSays(l: Look): string {
 
 /** Who gets the text, and where it stays. */
 export const goesTo = (to: ProviderName): string => (to === 'codex'
-  ? 'Exactly this goes to Codex, at OpenAI, when you press Send. With it go our fixed instructions and the description of our one tool. Codex adds its own instructions, the descriptions of its own tools, and your AGENTS.md if there is one in its home folder. Codex keeps the thread in its own history as well, and the inbox keeps this text.'
+  ? 'Exactly this goes to Codex, at OpenAI, when you press Send. With it go our fixed instructions and the description of our one tool. Codex adds its own instructions, the descriptions of its own tools, your AGENTS.md if there is one in its home folder, and a number that stands for this installation of it. Codex keeps the thread in its own history as well, and the inbox keeps this text.'
   : 'Exactly this goes to the offline script on this machine when you press Send. The inbox keeps it, and nobody else gets it.')

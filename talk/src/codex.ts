@@ -5,11 +5,13 @@
 // nothing else, and a thread is looked at again before every message.
 //
 // NO POWER. It is given no environment to run anything in, twice: by the process's own setting and on
-// every turn. Every tool with a switch is off, its sandbox is read-only, nothing can be approved, and its
+// every turn. Every tool we found a switch for is off, its sandbox is read-only, nothing can be approved, and its
 // folder is an empty one. What it can do is call one tool of ours, `design.propose`. Anything else it asks
-// for is refused and said. If it starts to do anything else, in any thread or turn, the process is ended.
+// of us is refused and said. If it starts to do anything else, in any thread or turn, the process is ended.
 // One tool has no switch for this model: `exec`, which runs JavaScript with no files and no network. What
-// is under it (`apply_patch`, reading from tool servers) finds nothing to work on, and none of it is told.
+// is under it can read the time and nothing else: `apply_patch` has no folder, and there is no tool server
+// to read from. Codex refuses a patch by itself and does not tell us of it. It does tell
+// of the asking for tool servers, and that ends the answer.
 //
 // NO ROOM, NO MESSAGE. Once all that costs nothing is in order, the engine is asked to hold one call
 // (`hold.ts`). No thread is started or gone on with before its yes, and the hold is kept until the
@@ -90,7 +92,7 @@ export const TOOLS = [{
   }],
 }]
 
-/** How the program is started: every tool it has a switch for is off, and so are the program a person may have it run after each turn (`notify`) and the text it would add about its sandbox, the date and the time zone. */
+/** How the program is started: every tool we found a switch for is off, and so are the program a person may have it run after each turn (`notify`) and the text it would add about its sandbox, the date and the time zone. */
 export const ARGS = [
   'app-server',
   ...['shell_tool', 'view_image', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'goals', 'hooks', 'sleep_tool'].flatMap((f) => ['--disable', f]),

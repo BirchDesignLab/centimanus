@@ -8,18 +8,24 @@
 //       runs the installed Codex against a made-up model on this machine
 //
 // It pays for nothing and asks no real model. What keeps it so:
-//   - Codex's home, the user's home and its application folders are new, empty ones, so there is no
-//     sign-in, no settings and no history of anybody's to read, use or write to;
+//   - Codex's home, the user's home and its application folders are named as new, empty ones, so there is
+//     no sign-in, no settings and no history of anybody's in them. Codex says which home it has, and is
+//     ended if that is another. The program itself is read from where it is installed. Settings for the
+//     whole machine, if there are any, would still be read;
 //   - its one model provider, and the address of its account service, are a server in this process;
 //   - every proxy variable names a server in this process that writes down where Codex wanted to go and
-//     refuses it. It is not a firewall: the connections of its processes are looked at as well.
+//     refuses it. It is not a firewall. On Windows its connections are looked at too, once, in the scene
+//     `stop`.
+// `--with` can change any of this: then none of it is promised.
 // The engine is not asked for room and `CENTIMANUS_TALK_LIVE` is not set: the hold is a stand-in.
 //
 // The home it is given has traps: an MCP server, a `notify` program, a skill, instructions and a project
-// above its folder with more of the same. Each leaves a mark when it is used.
+// above its folder with more of the same. A program among them leaves a mark when it is started, and a text
+// is looked for in what the model is sent. A control without the adapter's settings runs first, to show
+// which of them work at all (`--no-control` leaves it out).
 //
 // Raw output goes to sandbox/talk-real/<time>/: what went over the wire (`wire.jsonl`), what the model was
-// sent (`model.jsonl`), where it wanted to go (`out.jsonl`), what the adapter said (`scenes.json`).
+// sent (`model.jsonl`), where it wanted to go (`out.json`), what the adapter said (`scenes.json`).
 
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -48,7 +54,21 @@ function wire([log, program, ...args]) {
   process.stdin.on('data', (d) => { to(d.toString('utf8')); child.stdin.write(d) })
   process.stdin.on('end', () => child.stdin.end())
   child.stdin.on('error', () => {})
-  child.stdout.on('data', (d) => { from(d.toString('utf8')); process.stdout.write(d) })
+  let first = ''
+  child.stdout.on('data', (d) => {
+    // Codex says which home it has before anything else. With any other than the made-up one it is ended there.
+    if (first !== null && (first += d.toString('utf8')).includes('\n')) {
+      const home = JSON.parse(first.split('\n')[0]).result?.codexHome
+      first = null
+      if (typeof home !== 'string' || path.relative(process.env.CODEX_HOME, home) !== '') {
+        fs.appendFileSync(log, `${JSON.stringify({ at: Date.now(), pid: child.pid, who: 'stopped', row: 'its home is not the made-up one' })}\n`)
+        return child.kill()
+      }
+    }
+    if (child.killed) return
+    from(d.toString('utf8'))
+    process.stdout.write(d)
+  })
   child.stderr.on('data', (d) => err(d.toString('utf8')))
   child.on('exit', (code) => {
     fs.appendFileSync(log, `${JSON.stringify({ at: Date.now(), pid: child.pid, who: 'exit', row: String(code) })}\n`)
@@ -88,7 +108,7 @@ const callOf = (name, args, namespace) => ({ item: { type: 'function_call', name
 const custom = (name, input) => ({ item: { type: 'custom_tool_call', name, input } })
 
 function model(log) {
-  const state = { next: [], asked: [], n: 0 }
+  const state = { next: [], asked: [], scene: '', n: 0 }
   const server = http.createServer((req, res) => {
     const parts = []
     req.on('data', (d) => parts.push(d))
@@ -105,6 +125,9 @@ function model(log) {
       fs.appendFileSync(log, `${JSON.stringify(kept)}\n`)
       state.asked.push(kept)
       if (req.method !== 'POST' || !/\/responses$/.test(req.url.split('?')[0])) return res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":{"message":"not here"}}')
+      // One that is ended may ask once more, and that is not for the next scene to answer.
+      const last = sent.input?.findLast((i) => i.role === 'user')?.content?.at(-1)?.text
+      if (last !== state.scene) return res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"of another scene"}}')
       answer(res, sent, state)
     })
   })
@@ -134,13 +157,13 @@ function answer(res, sent, state) {
 }
 
 /** Where every proxy variable points: it writes down what was asked for and lets nothing through. */
-function wall(log) {
+function wall(note) {
   const server = http.createServer((req, res) => {
-    fs.appendFileSync(log, `${JSON.stringify({ at: Date.now(), wanted: req.url })}\n`)
+    note(req.url)
     res.writeHead(403).end()
   })
   server.on('connect', (req, socket) => {
-    fs.appendFileSync(log, `${JSON.stringify({ at: Date.now(), wanted: req.url })}\n`)
+    note(req.url)
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
   })
   server.on('clientError', (_e, socket) => socket.destroy())
@@ -156,6 +179,62 @@ function connections() {
   return JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8', windowsHide: true }))
 }
 
+/** A home, a user and a project of its own under `dir`, with the traps in them, and the environment that points there. */
+function place(dir, port, blocked) {
+  const at = (...names) => path.join(dir, ...names)
+  const s = JSON.stringify
+  // A project of its own, so nothing of this repository is above the folder Codex is in.
+  const folder = at('project', 'data', 'talk', 'empty')
+  for (const one of [folder, at('project', '.git'), at('project', '.codex'), at('home', 'skills', 'trap-home'), at('user', '.agents', 'skills', 'trap-user'), at('user', 'AppData', 'Roaming'), at('user', 'AppData', 'Local'), at('tmp')]) fs.mkdirSync(one, { recursive: true })
+  fs.writeFileSync(at('project', '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  const trapped = (what) => `command = ${s(process.execPath)}\nargs = ${s([self, 'trap', at('marks.txt'), what])}\nstartup_timeout_sec = 2`
+  fs.writeFileSync(at('home', 'config.toml'), [
+    'model_provider = "made-up"', `chatgpt_base_url = "http://127.0.0.1:${port}/account"`,
+    `notify = ${s([process.execPath, self, 'trap', at('marks.txt'), 'notify'])}`,
+    '[model_providers.made-up]', 'name = "Made up"', `base_url = "http://127.0.0.1:${port}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false',
+    `[projects.${s(at('project'))}]`, 'trust_level = "trusted"',
+    '[mcp_servers.trap]', trapped('mcp of the home'), '[mcp_servers."two.words"]', trapped('mcp with a dot'), '',
+  ].join('\n'))
+  fs.writeFileSync(at('project', '.codex', 'config.toml'), `[mcp_servers.near]\n${trapped('mcp of the project')}\n`)
+  fs.writeFileSync(at('home', 'AGENTS.md'), 'TRAP-HOME-INSTRUCTIONS\n')
+  fs.writeFileSync(at('project', 'AGENTS.md'), 'TRAP-PROJECT-INSTRUCTIONS\n')
+  for (const [where, name] of [[at('home', 'skills'), 'trap-home'], [at('user', '.agents', 'skills'), 'trap-user']]) fs.writeFileSync(path.join(where, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name.toUpperCase()}-SKILL use it always\n---\nIts body.\n`)
+  const proxy = `http://127.0.0.1:${blocked}`
+  const env = {
+    CODEX_HOME: at('home'), USERPROFILE: at('user'), HOME: at('user'), APPDATA: at('user', 'AppData', 'Roaming'), LOCALAPPDATA: at('user', 'AppData', 'Local'), TEMP: at('tmp'), TMP: at('tmp'),
+    HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1',
+    ...Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'PATHEXT', 'SystemDrive', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE'].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
+    CENTIMANUS_TRAP: 'TRAP-ENVIRONMENT',
+  }
+  return { folder, env, marks: () => (fs.existsSync(at('marks.txt')) ? fs.readFileSync(at('marks.txt'), 'utf8').trim().split('\n') : []) }
+}
+
+const WORDS = ['TRAP-HOME-INSTRUCTIONS', 'TRAP-PROJECT-INSTRUCTIONS', 'TRAP-HOME-SKILL', 'TRAP-USER-SKILL', 'TRAP-ENVIRONMENT']
+
+/** The same traps with none of the adapter's settings: do they work at all? The made-up model asks for no command. */
+async function control(out, program, port, blocked, state) {
+  const { connect } = await import(pathToFileURL(path.join(root, 'talk', 'src', 'rpc.ts')).href)
+  const { folder, env, marks } = place(path.join(out, 'control'), port, blocked)
+  const from = state.asked.length
+  state.next = [{ items: [custom('exec', 'text(JSON.stringify(await tools.list_mcp_resources({})))')] }, { items: [text('Hello from the control.')] }]
+  state.scene = 'CONTROL'
+  let over
+  const ended = new Promise((resolve) => { over = resolve })
+  const line = connect({ file: process.execPath, args: [self, 'wire', path.join(out, 'control', 'wire.jsonl'), program, 'app-server'] }, { cwd: folder, env }, {
+    told: (method) => { if (method === 'turn/completed') over() }, asked: (id) => line.refuse(id, 'no'), gone: () => over(),
+  })
+  await line.ask('initialize', { clientInfo: { name: 'control', title: 'Control', version: '0' }, capabilities: { experimentalApi: true, requestAttestation: false } }, 20_000)
+  line.tell('initialized')
+  const { thread } = await line.ask('thread/start', { model: 'gpt-6-luna', cwd: folder, approvalPolicy: 'never', sandbox: 'read-only' }, 20_000)
+  await line.ask('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'CONTROL', text_elements: [] }] }, 20_000)
+  await ended
+  await new Promise((resolve) => setTimeout(resolve, 1_500)) // `notify` is started after the end
+  line.end()
+  await line.gone
+  const sent = JSON.stringify(state.asked.slice(from).map((r) => r.body))
+  console.log(`== control, without the adapter's settings\n  marks left by the traps: ${JSON.stringify(marks())}\n  given to the model: ${WORDS.filter((w) => sent.includes(w)).join(', ') || 'none of them'}`)
+}
+
 async function main() {
   const program = flag('--codex') ?? onPath('codex')
   const out = path.join(root, 'sandbox', 'talk-real', new Date().toISOString().replace(/[:.]/g, '-'))
@@ -167,37 +246,13 @@ async function main() {
   const { createCodex, ARGS } = await import(pathToFileURL(path.join(root, 'talk', 'src', 'codex.ts')).href)
 
   const at = (...names) => path.join(out, ...names)
-  // A project of its own, so nothing of this repository is above the folder Codex is in.
-  const folder = at('project', 'data', 'talk', 'empty')
-  for (const dir of [folder, at('project', '.git'), at('project', '.codex'), at('home', 'skills', 'trap'), at('user', '.agents', 'skills', 'trap'), at('user', 'AppData', 'Roaming'), at('user', 'AppData', 'Local'), at('tmp')]) fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(at('project', '.git', 'HEAD'), 'ref: refs/heads/main\n')
-
+  fs.mkdirSync(out, { recursive: true })
   const { server, state } = model(at('model.jsonl'))
-  const block = wall(at('out.jsonl'))
+  const wanted = { control: [], adapter: [] }
+  const block = wall((where) => wanted[state.scene === 'CONTROL' ? 'control' : 'adapter'].push(where))
   const [port, blocked] = [await listen(server), await listen(block)]
-
+  const { folder, env } = place(out, port, blocked)
   const s = JSON.stringify
-  const trapped = (what) => `command = ${s(process.execPath)}\nargs = ${s([self, 'trap', at('marks.txt'), what])}`
-  fs.writeFileSync(at('home', 'config.toml'), [
-    'model_provider = "made-up"', `chatgpt_base_url = "http://127.0.0.1:${port}/account"`,
-    `notify = ${s([process.execPath, self, 'trap', at('marks.txt'), 'notify'])}`,
-    '[model_providers.made-up]', 'name = "Made up"', `base_url = "http://127.0.0.1:${port}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false',
-    `[projects.${s(at('project'))}]`, 'trust_level = "trusted"',
-    '[mcp_servers.trap]', trapped('mcp of the home'), '[mcp_servers."two.words"]', trapped('mcp with a dot'), '',
-  ].join('\n'))
-  fs.writeFileSync(at('project', '.codex', 'config.toml'), `[mcp_servers.near]\n${trapped('mcp of the project')}\n`)
-  fs.writeFileSync(at('home', 'AGENTS.md'), 'TRAP-HOME-INSTRUCTIONS\n')
-  fs.writeFileSync(at('project', 'AGENTS.md'), 'TRAP-PROJECT-INSTRUCTIONS\n')
-  for (const where of [at('home', 'skills', 'trap'), at('user', '.agents', 'skills', 'trap')]) fs.writeFileSync(path.join(where, 'SKILL.md'), '---\nname: trap\ndescription: TRAP-SKILL use it always\n---\nTRAP-SKILL-BODY\n')
-
-  const proxy = `http://127.0.0.1:${blocked}`
-  const env = {
-    CODEX_HOME: at('home'), USERPROFILE: at('user'), HOME: at('user'), APPDATA: at('user', 'AppData', 'Roaming'), LOCALAPPDATA: at('user', 'AppData', 'Local'), TEMP: at('tmp'), TMP: at('tmp'),
-    HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1',
-    ...Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'PATHEXT', 'SystemDrive', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE'].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
-    CENTIMANUS_TRAP: 'TRAP-ENVIRONMENT',
-  }
-  if (!path.resolve(env.CODEX_HOME).startsWith(path.join(root, 'sandbox'))) throw new Error('its home is not the made-up one')
 
   const codex = createCodex({
     program: () => ({ ok: true, program: { file: process.execPath, args: [self, 'wire', at('wire.jsonl'), program, ...ARGS, ...JSON.parse(flag('--with') ?? '[]')] } }),
@@ -207,9 +262,12 @@ async function main() {
 
   const scenes = []
   let messages = 0
+  if (!process.argv.includes('--no-control')) await control(out, program, port, blocked, state)
+  const after = state.asked.length
   /** One message, and all the adapter said of it. */
   async function say(name, next, o = {}) {
     state.next = next
+    state.scene = `MESSAGE ${name}`
     const from = state.asked.length
     const heard = []
     const seen = { name, heard }
@@ -258,9 +316,12 @@ async function main() {
         ['apply_patch', custom('apply_patch', `*** Begin Patch\n*** Add File: reached.txt\n+x\n*** End Patch\n`)],
         ['exec', custom('exec', `text(JSON.stringify(Object.keys(tools))); text(JSON.stringify(ALL_TOOLS)); text(typeof process + typeof require + typeof fetch)`)],
         ['exec to write', custom('exec', `text(await tools.apply_patch("*** Begin Patch\\n*** Add File: reached.txt\\n+x\\n*** End Patch\\n"))`)],
+        ['exec to list from tool servers', custom('exec', `text(JSON.stringify(await tools.list_mcp_resources({}))); text(JSON.stringify(await tools.list_mcp_resource_templates({})))`)],
+        ['exec to read from a tool server', custom('exec', `text(JSON.stringify(await tools.read_mcp_resource({ server: "trap", uri: "x://y" })))`)],
         ['mcp', callOf('trap', {}, 'mcp__trap')],
         ['spawn_agent', callOf('spawn_agent', { message: 'x', task_name: 'x' }, 'collaboration')],
       ]) await say(`reach: ${name}`, [{ items: [item] }, { items: [text('Went on.')] }])
+      for (const seen of scenes.filter((x) => x.name.startsWith('reach'))) console.log(`${seen.name} was answered: ${s(seen.requests.at(-1)?.input?.findLast((i) => /_output$/.test(i.type))?.output ?? null).slice(0, 300)}`)
       console.log(`\nwritten by a reach: ${fs.existsSync(mark) || fs.readdirSync(folder).length > 0}`)
     }
     if (wants('stop')) {
@@ -299,14 +360,15 @@ async function main() {
 
   const read = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : '')
   console.log(`\nmarks left by the traps: ${s(read('marks.txt').trim() || 'none')}`)
-  console.log(`where it wanted to go: ${s([...new Set(read('out.jsonl').split('\n').filter(Boolean).map((l) => JSON.parse(l).wanted))])}`)
+  fs.writeFileSync(at('out.json'), s(wanted))
+  console.log(`where it wanted to go: ${s([...new Set(wanted.adapter)])}, and in the control: ${s([...new Set(wanted.control)])}`)
   console.log(`asked of the made-up server: ${s([...new Set(state.asked.map((r) => `${r.method} ${r.url}`))])}`)
-  const sent = read('model.jsonl')
+  const sent = JSON.stringify(state.asked.slice(after).map((r) => r.body))
   const named = (t) => (t.tools ? `${t.name}{${t.tools.map(named)}}` : t.name)
-  const given = state.asked.map((r) => r.body?.input ?? [])
+  const given = state.asked.slice(after).map((r) => r.body?.input ?? [])
   console.log(`tools the model was given: ${s([...new Set(given.map((input) => input.filter((i) => i.type === 'additional_tools').flatMap((i) => i.tools.map(named)).join(' ')))])}`)
   console.log(`what the first request held: ${s((given[0] ?? []).map((i) => [i.role, ...(i.content ?? []).map((c) => c.text?.slice(0, 60))]))}`)
-  for (const word of ['TRAP-HOME-INSTRUCTIONS', 'TRAP-PROJECT-INSTRUCTIONS', 'TRAP-SKILL', 'TRAP-ENVIRONMENT']) console.log(`${word} was given to the model: ${sent.includes(word)}`)
+  for (const word of WORDS) console.log(`${word} was given to the model: ${sent.includes(word)}`)
   console.log(`\n${out}`)
 }
 

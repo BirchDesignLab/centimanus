@@ -638,7 +638,15 @@ test('no address, secret or place on this machine is left in a text from outside
     ['at C:\\Users\\jo: denied', 'at (a path) denied'],
     // As the real one said it (scripts/probes/talk-real-codex.mjs): an address of a page is no path.
     ['Visit https://chatgpt.com/settings/usage to purchase more credits', 'Visit https://chatgpt.com/settings/usage to purchase more credits'],
-    ['see file:///C:/work/x', 'see file:///(a path)'],
+    ['Visit https://chatgpt.com/settings/usage?for=jo and', 'Visit https://chatgpt.com/settings/usage and'],
+    // Only an address of theirs, whole: any other may name a person or a place.
+    ['https://files.example.net/home/jo/x.txt?sig=ab12', 'http(a path)'],
+    ['https://notopenai.com/home/jo/x', 'http(a path)'],
+    ['https://openai.com.example.net/home/jo/x', 'http(a path)'],
+    ['file:///home/jo/work/plan.txt', 'fil(a path)'],
+    ['file://server/share/Jo Smith/plan.txt', 'fil(a path)'],
+    ['not found:\\nC:/Users/jo/x.txt', 'not foun(a path)'],
+    ['\u001b[31mC:\\Users\\jo\\x.txt', '[31m(a path)'],
   ] as const) assert.equal(scrub(text), out)
   assert.equal(scrub({}), '')
   assert.ok(scrub('x '.repeat(5000)).length <= 300)
