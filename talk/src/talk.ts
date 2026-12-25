@@ -8,17 +8,18 @@
 //
 // SEVERAL MAY ANSWER. A request names who it is for, and that is held to the list this was made with. Each
 // has a thread of its own and knows only the turns that thread has. A message to one that has not seen all
-// of the conversation goes only when the request says so, and its text says it too.
+// of the conversation goes only when the request says so, and its text says it too. Which of the turns it has
+// not seen go along is the person's to say, by name, and what they say yes to is one exact text.
 
 import crypto from 'node:crypto'
 import { readEvent } from '../../atlas/src/canvas/events.ts'
 import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
 import { begin, open, write } from './book.ts'
 import type { Book, Reader } from './book.ts'
-import { Damaged, isConversation, isProvider, runningOf, sinceFresh, standing } from './lines.ts'
-import type { Attempt, End, ProviderId, Turn } from './lines.ts'
+import { Damaged, isConversation, isPart, isProvider, runningOf, sinceFresh, standing, toldIn } from './lines.ts'
+import type { Attempt, End, ProviderId, State, Turn } from './lines.ts'
 import type { Ask, Provider, Run, Taken, Tell } from './provider.ts'
-import { readDesign, sharedOf } from './shared.ts'
+import { digestOf, earlierOf, LONGEST_SHARED, readDesign, retold, sharedOf } from './shared.ts'
 import { called, gaveUp, interrupted, WORDS } from './words.ts'
 
 /** How long a stop may take before our side closes the answer. */
@@ -31,7 +32,7 @@ export const MOST_BYTES = { begin: 3 * 1024 * 1024, stop: 4 * 1024 * 1024 }
 const MOST_WAITING = 200
 
 /** Why a request is refused: `code` for the page, the words for the person. */
-export type Code = 'bad request' | 'no conversation' | 'damaged' | 'nobody' | 'other provider' | 'unseen turns' | 'under way' | 'over' | 'too long' | 'not written' | 'failed'
+export type Code = 'bad request' | 'no conversation' | 'damaged' | 'nobody' | 'other provider' | 'unseen turns' | 'other text' | 'under way' | 'over' | 'too long' | 'too much' | 'not written' | 'failed'
 export class Refusal extends Error {
   code: Code
   /** What a preview would say now, for a request that was made on something else. */
@@ -100,25 +101,34 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
    * What a person sends, read field by field, and the one text that is made of it. The same for a message and for
    * who wants to see that text before, so the two cannot differ.
    */
-  const composed = (a: Asked, project: string, unseen: number) => {
+  const composed = (a: Asked, project: string, s: State | null, unseen: readonly string[], included: readonly string[]) => {
     const m = {
       subject: words(a.subject, 'the subject', 2000), label: words(a.label, "the subject's label", 600),
       base: whole(a.base, 'the revision'), text: words(a.text, 'the message', LONGEST_TEXT),
     }
     const read = a.design === undefined ? null : readDesign(a.design, project, m.base)
     if (read && !read.ok) return refuse('bad request', `The design was not taken: ${read.why}.`)
-    return { m, shared: sharedOf(m, read?.design, unseen) }
+    return { m, shared: sharedOf(m, read?.design, earlierOf(s, unseen, included)) }
   }
-  /**
-   * Which earlier turns go along: for now that can be said, and nothing but "none". Gives the turns that the
-   * person knows stay out, which is what `unseen` beside it says. A yes is to those and to no others.
-   */
-  const included = ({ include, unseen }: Asked): unknown[] => {
-    if (include === undefined) return []
-    if (!Array.isArray(include) || include.length) return refuse('bad request', '"include" is an empty list: earlier turns cannot go along yet')
-    if (unseen === undefined) return []
-    return Array.isArray(unseen) && unseen.every((t) => typeof t === 'string') ? unseen : refuse('bad request', '"unseen" is the list of the turns that stay out')
+  /** A list of turns that a request names, or null where it names none. */
+  const turnsIn = (v: unknown, what: string): string[] | null =>
+    (v === undefined ? null : Array.isArray(v) && v.every((t) => typeof t === 'string') ? v : refuse('bad request', `"${what}" is a list of turns`))
+  /** What is to go along: only turns of the conversation, each once and in their order. Whether each is still unseen is another matter. */
+  const among = (include: string[] | null, b: Book | null): string[] =>
+    (isPart(include ?? [], b?.state.turns.map((t) => t.turn) ?? []) ? include ?? [] : refuse('bad request', '"include" names something else than turns of this conversation, each once and in their order'))
+  /** The list is another one than the request was made on. `now` is what a preview would say, with what can still go along. */
+  const otherTurns = (p: Provider, unseen: readonly string[], fewer: boolean, now: Record<string, unknown>): never => {
+    const many = unseen.length === 1 ? '1 earlier message' : `${unseen.length} earlier messages`
+    const says = !unseen.length ? 'has seen all of this conversation by now' : fewer ? 'has seen some of what was to go along by now' : `may not have seen ${many} of this conversation`
+    return refuse('unseen turns', `${called(p, true)} ${says}. Nothing was sent.`, now)
   }
+  /** The text that the person was shown, by its digest, or null where the request does not say. */
+  const shownIn = (v: unknown): string | null => (v === undefined ? null : typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : refuse('bad request', '"digest" is not the sha-256 of a text'))
+  /** A text that is not too long to go out. What to leave out is the person's to choose, so nothing is cut. */
+  const fit = (shared: string, instead: string): string => (shared.length <= LONGEST_SHARED ? shared
+    : refuse('too much', `With all that goes along this is ${shared.length} characters, and ${LONGEST_SHARED} is the most. ${instead} Nothing was sent.`))
+  const less = (along: number): string => (along ? 'Let fewer earlier turns go along.' : 'The design has too much text in it.')
+  const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i])
   const stands = (b: Book | null, p: Provider) => (b ? standing(b.state, p.id, p.can.resume === true) : { thread: 'new' as const, unseen: [] })
 
   /** The conversation a request names, in the project it names. One of another project is not told apart from none. */
@@ -280,7 +290,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     // What this one was asked before, and nothing of what another was.
     const resumes = provider.can.resume === true, since = resumes ? sinceFresh(b.state, provider.id) : [], thread = resumes ? b.state.threads.get(provider.id) : undefined
     const ask: Ask = {
-      name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: turn.shared, thread: thread ? { ...thread } : null,
+      name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: toldIn(turn, attempt).shared, thread: thread ? { ...thread } : null,
       unsure: since.flatMap((t) => t.attempts.filter((a) => a !== attempt && a.taken === null).map((a) => names(t.turn, a))),
       before: since.filter((t) => t.turn !== turn && t.attempts.some((a) => a.end?.how === 'done')).map((t) => t.turn.text),
     }
@@ -321,38 +331,39 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     // nothing to one and asks nobody. Whoever is named need not be ready: a person may want to read it before they
     // say yes. With nothing typed there is no text yet, and the rest is said all the same.
     preview(a) {
-      const p = inList(named(a)), project = words(a.project, 'the project', 200)
-      included(a)
-      const has = stands(a.conversation === undefined ? null : bookOf(a), p)
-      const shared = typeof a.text === 'string' && !a.text.trim() ? null : composed(a, project, has.unseen.length).shared
-      return { provider: p.id, shared, ...has }
+      const p = inList(named(a)), project = words(a.project, 'the project', 200), include = turnsIn(a.include, 'include')
+      const b = a.conversation === undefined ? null : bookOf(a), has = stands(b, p)
+      const wanted = among(include, b), included = has.unseen.filter((t) => wanted.includes(t))
+      const shared = typeof a.text === 'string' && !a.text.trim() ? null : fit(composed(a, project, b?.state ?? null, has.unseen, included).shared, less(included.length))
+      const now = { provider: p.id, shared, digest: shared === null ? null : digestOf(shared), ...has, included: shared === null ? [] : included }
+      return included.length < wanted.length ? otherTurns(p, has.unseen, true, now) : now
     },
     send(a) {
-      const b = bookOf(a), to = named(a), known = included(a)
+      const b = bookOf(a), to = named(a), include = turnsIn(a.include, 'include'), told = turnsIn(a.unseen, 'unseen'), shown = shownIn(a.digest)
       writable(b)
       const p = inList(to), message = words(a.message, 'the message id', 200)
       // The design is kept in what was shared and nowhere else, so that text says whether this is the same message.
       const kept = b.state.turns.find((t) => t.message === message)
       if (kept) {
         if (to !== kept.provider) refuse('other provider', `This message went to ${theirName(kept.provider)}. For another it is a new message. Nothing was sent.`)
-        // What was unseen then is what its text says, whatever was seen since.
-        const { m, shared } = composed(a, b.state.project, kept.unseen?.length ?? 0)
-        if (kept.shared !== shared || (Object.keys(m) as (keyof typeof m)[]).some((k) => kept[k] !== m[k])) refuse('bad request', 'Another message was sent under this id.')
+        // What was unseen then, and what of it went along, is what its text says, whatever was seen since.
+        const went = kept.included ?? [], { m, shared } = composed(a, b.state.project, b.state, kept.unseen ?? [], went)
+        if (!same(include ?? went, went) || kept.shared !== shared || (Object.keys(m) as (keyof typeof m)[]).some((k) => kept[k] !== m[k])) refuse('bad request', 'Another message was sent under this id.')
         return { provider: kept.provider, turn: kept.turn, attempt: 0, again: true }
       }
       const has = stands(b, p), { unseen } = has
-      const { m, shared } = composed(a, b.state.project, unseen.length)
+      const wanted = among(include, b), included = unseen.filter((t) => wanted.includes(t))
+      const { m, shared } = composed(a, b.state.project, b.state, unseen, included), now = { provider: to, shared: fit(shared, less(included.length)), digest: digestOf(shared), ...has, included }
       able(p)
       idle(b)
-      if (JSON.stringify(known) !== JSON.stringify(unseen)) {
-        const many = unseen.length === 1 ? '1 earlier message' : `${unseen.length} earlier messages`
-        const says = unseen.length ? `may not have seen ${many} of this conversation` : 'has seen all of this conversation by now'
-        refuse('unseen turns', `${called(p, true)} ${says}. Nothing was sent.`, { provider: to, shared, ...has })
-      }
+      // A yes is to the very turns it names and to the very text that was shown, and to no others.
+      const fewer = included.length < wanted.length
+      if (fewer || !same(include && told ? told : [], unseen) || unseen.length && shown === null) otherTurns(p, unseen, fewer, now)
+      if (shown !== null && shown !== now.digest) refuse('other text', 'What would go out now is not the text that was shown. Nothing was sent.', now)
       const turn = `t${b.state.turns.length + 1}`
-      written(b, () => write(b, to, { kind: 'message', turn, message, ...m, shared, ...(unseen.length ? { unseen } : {}), ...(p.model === null ? {} : { model: p.model }) }))
-      const now = runningOf(b.state)!
-      answer(b, p, now.turn, now.attempt)
+      written(b, () => write(b, to, { kind: 'message', turn, message, ...m, shared, ...(unseen.length ? { unseen, included } : {}), ...(p.model === null ? {} : { model: p.model }) }))
+      const begun = runningOf(b.state)!
+      answer(b, p, begun.turn, begun.attempt)
       return { provider: to, turn, attempt: 0 }
     },
     retry(a) {
@@ -367,7 +378,14 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       idle(b)
       if (turn.attempts.at(-1)?.end?.how === 'done') refuse('over', 'This message has its whole answer.')
       if (attempt !== turn.attempts.length) refuse('bad request', `The next attempt is number ${turn.attempts.length}.`)
-      written(b, () => write(b, to, { kind: 'retry', turn: turn.turn, attempt }))
+      // Its thread may be another one by now, or have what went along. What the person let go along goes along
+      // again where it is not there, and nothing else does: the rest is only said to be missing.
+      const unseen = stands(b, p).unseen.filter((t) => t !== turn.turn), included = unseen.filter((t) => turn.included?.includes(t))
+      // Said only where the try before was given something else, so that many of them do not fill the conversation.
+      const last = toldIn(turn, turn.attempts.at(-1)!), instead = `Send it as a new message${included.length ? ' and let fewer earlier turns go along' : ', with less in its design'}.`
+      const as = same(unseen, last.unseen) ? {}
+        : { unseen, included, shared: fit(retold(turn.shared, earlierOf(b.state, unseen, included)), instead) }
+      written(b, () => write(b, to, { kind: 'retry', turn: turn.turn, attempt, ...as }))
       answer(b, p, turn, turn.attempts.at(-1)!)
       return { provider: to, turn: turn.turn, attempt }
     },

@@ -48,8 +48,8 @@ export function createClient(o: { fetch: Fetch; open: (url: string) => Source; b
       if (r.ok && got?.ok === true) return got as Reply
       if (r.ok || !got) return { ok: false, code: 'unknown', error: '' }
       // Refused before the conversations were asked, by an address that has no codes.
-      const { unseen } = got, turns = Array.isArray(unseen) && unseen.every((t) => typeof t === 'string') ? { unseen: unseen as string[] } : {}
-      return { ok: false, code: text(got.code) || (r.status >= 500 ? 'stopped' : 'bad request'), error: text(got.error), ...turns }
+      const { unseen, digest } = got, turns = Array.isArray(unseen) && unseen.every((t) => typeof t === 'string') ? { unseen: unseen as string[] } : {}
+      return { ok: false, code: text(got.code) || (r.status >= 500 ? 'stopped' : 'bad request'), error: text(got.error), ...turns, ...(typeof digest === 'string' ? { digest } : {}) }
     } catch { return { ok: false, code: 'unknown', error: '' } }
   }
   const query = (q: Record<string, string>) => new URLSearchParams(q).toString()

@@ -82,16 +82,24 @@ export function reading(talk: Talk, where: { project: string; conversation: stri
 export const eventsIn = (lines: Line[]): CanvasEvent[] => lines.flatMap((l) => (l.kind === 'event' ? [l.event] : []))
 export const kindsIn = (lines: Line[]): string[] => lines.map((l) => (l.kind === 'event' ? l.event.type : l.kind))
 
+/** What a preview of these fields says to be told of: the turns that were not seen, and the text by its digest. */
+export function told(talk: Talk, asked: Record<string, unknown>): { unseen: unknown; digest: unknown } {
+  const { unseen, digest } = talk.ask({ ...asked, do: 'preview' })
+  return { unseen, digest }
+}
+/** A message by its fields, from somebody who was told all of that. */
+export const knowing = <T extends Record<string, unknown>>(talk: Talk, asked: T) => ({ ...asked, ...told(talk, asked) })
+
 let ids = 0
 export function begun(talk: Talk, project = 'demo', provider = talk.ask({ do: 'state' }).provider) {
   const { conversation } = talk.ask({ do: 'start', provider, project, subject: SUBJECT, label: 'Tests on #12' }) as { conversation: string }
   const where = { project, conversation }
   return {
     where,
-    /** With `include` and no `unseen` of its own, it says what a preview says now: the person was told of these very turns. */
-    send(text: string, over: { provider?: unknown; include?: unknown; unseen?: unknown; [k: string]: unknown } = {}) {
-      const told = 'include' in over && !('unseen' in over) ? { unseen: talk.ask({ do: 'preview', ...where, provider: over.provider ?? provider, text: '' }).unseen } : {}
-      return talk.ask({ do: 'send', ...where, message: `m${++ids}`, provider, subject: SUBJECT, label: 'Tests on #12', base: 0, text, ...told, ...over })
+    /** With `include`, it says what a preview of the same says now, unless it is told otherwise: the person saw that very text. */
+    send(text: string, over: { provider?: unknown; include?: unknown; unseen?: unknown; digest?: unknown; [k: string]: unknown } = {}) {
+      const asked = { ...where, message: `m${++ids}`, provider, subject: SUBJECT, label: 'Tests on #12', base: 0, text, ...over }
+      return talk.ask({ do: 'send', ...('include' in over && !('unseen' in over && 'digest' in over) ? told(talk, asked) : {}), ...asked })
     },
     cancel: (turn = 't1', attempt = 0) => talk.ask({ do: 'cancel', ...where, turn, attempt }),
     retry: (turn: string, attempt: number) => talk.ask({ do: 'retry', ...where, provider, turn, attempt }),

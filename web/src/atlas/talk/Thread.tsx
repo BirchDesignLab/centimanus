@@ -7,12 +7,12 @@ import { Icon } from '../Icons.tsx'
 import type { IconName } from '../Icons.tsx'
 import { ToolButton } from '../ToolButton.tsx'
 import { Before } from './Before.tsx'
-import { next, running, took } from './lines.ts'
+import { givenTo, next, running, took } from './lines.ts'
 import type { Answer, AnswerState, Said } from './lines.ts'
 import type { Now, Session } from './session.ts'
 import { atItsEnd, idle, headOf, keyIn, pickedIn, reading, resends } from './sight.ts'
 import { nameOf, one as oneOf, strangers } from './who.ts'
-import { goesAlong, LONGEST, needsThread, stateWords } from './words.ts'
+import { forTries, goesAlong, LONGEST, needsThread, stateWords } from './words.ts'
 import type { Notice } from './words.ts'
 import './talk.css'
 
@@ -28,7 +28,10 @@ function One({ said, now, gone, children }: { said: Said; now: Now; gone: boolea
       <div className="at-row"><span className="at-kicker">You</span><span className="tk-about">{said.label}</span></div>
       <p>{said.text}</p>
       <button type="button" className="at-inline tk-small" aria-expanded={open} onClick={() => unfold(!open)}>{open ? 'Hide what was shared' : 'What was shared'}</button>
-      {open && <pre className="tk-shared" tabIndex={0}>{said.shared}</pre>}
+      {open && givenTo(said).map((g, _, all) => <div key={g.from}>
+        {all.length > 1 && <p className="at-caption">{forTries(g.from, g.to)}</p>}
+        <pre className="tk-shared" tabIndex={0}>{g.shared}</pre>
+      </div>)}
     </article>
     <article className="tk-answer" aria-busy={last.state === 'arriving' && !gone}>
       <div className="at-kicker">{nameOf(now.list, said.provider)}</div>

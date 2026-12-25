@@ -386,9 +386,10 @@ export function createSession(o: Options) {
     const { message, text, subject, label, base, design, conversation } = s
     const post = (more: object): Promise<Reply> => client.post({ do: 'send', provider, project, conversation, message, subject, label, base, text, ...(design ? { design } : {}), ...more })
     // What was not seen is the server's to say. Where the person knows of all of it, the message goes on at once,
-    // for that very list, and while who it is for is still who is shown.
+    // for that very list and that very text, and while who it is for is still who is shown. The refusal has both,
+    // so nothing more is asked for in between.
     let r = await post({})
-    if (!r.ok && r.code === 'unseen turns' && r.unseen && conversation !== null && now.who?.provider === provider && goesWithout(conversation, provider, r.unseen)) r = await post({ include: [], unseen: r.unseen })
+    if (!r.ok && r.code === 'unseen turns' && r.unseen && r.digest && conversation !== null && now.who?.provider === provider && goesWithout(conversation, provider, r.unseen)) r = await post({ include: [], unseen: r.unseen, digest: r.digest })
     if (!r.ok) return undelivered(s, provider, r)
     // Its line may have come before this did. Then there is nothing left to say.
     if (now.sending?.message === message) set({ post: { state: 'sent' } }, false)

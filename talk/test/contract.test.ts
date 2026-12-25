@@ -164,6 +164,23 @@ for (const id of Object.keys(rigs)) {
     assert.equal(w.other.asks.length, 0)
   })
 
+  test(`${id}: tried again after a new thread, it is told of what is not there`, async (t) => {
+    const w = world(t, id)
+    await w.whole('one')
+    w.rig.next(w.p, 'fails')
+    w.send(FIRST)
+    assert.equal((await w.r.ended(w.r.lines.length)).how, 'failed')
+    w.fresh()
+    const from = w.r.lines.length
+    w.retry('t2', 1)
+    assert.equal((await w.r.ended(from)).how, 'done')
+    const line = w.r.lines[from], said = w.r.lines.find((l) => l.kind === 'message' && l.turn === 't2')
+    assert.ok(line?.kind === 'retry' && said?.kind === 'message')
+    assert.deepEqual([line.unseen, line.included], [['t1'], []])
+    assert.ok(/not included here: 1/.test(line.shared!) && !/not included/.test(said.shared))
+    assert.deepEqual(w.stands(), ['resumed', ['t1']])
+  })
+
   test(`${id}: after a restart it goes on where it was, with every turn before`, async (t) => {
     const w = world(t, id)
     await w.whole(FIRST)
@@ -201,6 +218,25 @@ for (const id of Object.keys(rigs)) {
     await w.whole('three', { include: [] })
     const mine = threads(w.r.lines.filter((l) => l.provider === id))
     if (mine.length) assert.deepEqual(mine[1], ['resumed', mine[0]![1]])
+  })
+
+  test(`${id}: what another one answered goes along as it is asked for, and is then in its thread`, async (t) => {
+    const w = world(t, id)
+    for (const text of ['for the other', 'and this too']) {
+      w.send(text, { provider: 'another', include: [] })
+      w.other.last().tell.event(1, { type: 'say', text: `an answer to: ${text}` })
+      w.other.last().tell.ended({ how: 'done', last: 1 })
+    }
+    const shown = w.talk.ask({ do: 'preview', ...w.where, provider: id, subject: 's', label: 'l', base: 0, text: FIRST, include: ['t2'] })
+    const lines = w.r.lines.length
+    assert.equal(refused(() => w.send(FIRST, { subject: 's', label: 'l', include: ['t1'], digest: shown.digest })), 'other text')
+    assert.equal(w.r.lines.length, lines)
+    const [m] = await w.whole(FIRST, { subject: 's', label: 'l', include: ['t2'], digest: shown.digest })
+    assert.ok(m?.kind === 'message' && m.shared === shown.shared)
+    assert.deepEqual([m.unseen, m.included], [['t1', 't2'], ['t2']])
+    assert.match(m.shared, /"typed":"and this too","by":"another","answer":"an answer to: and this too"/)
+    assert.doesNotMatch(m.shared, /for the other/)
+    assert.deepEqual(w.stands(), ['resumed', ['t1']])
   })
 
   test(`${id}: closed in the middle of an answer, it ends, and that is written down`, async (t) => {

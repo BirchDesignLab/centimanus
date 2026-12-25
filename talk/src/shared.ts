@@ -8,13 +8,23 @@
 // that is data stands on one line each, as JSON with no line end of any sort in it, before the one line
 // that says "The person typed:". Whatever comes after that line is theirs.
 
+import crypto from 'node:crypto'
 import { COLUMNS, isPieceId, KINDS, readBox, readEvent, readTexts, ROWS } from '../../atlas/src/canvas/events.ts'
 import type { Box, Kind, Texts } from '../../atlas/src/canvas/events.ts'
+import type { State } from './lines.ts'
 
 /** More than the canvas has of each: it has room for 40 pieces, and remembers 100 that were taken away. */
 export const MOST_SHARED = { pieces: 80, removed: 200, choices: 400 }
 /** The longest design that goes with a message, in characters as JSON. */
 export const LONGEST_DESIGN = 240_000
+/**
+ * The longest text for one message, in characters, with the design and all earlier turns in it. More than the
+ * longest design and the longest message come to, so it is earlier turns that can be too much, and hardly ever a
+ * design (one full of line ends that JSON leaves alone). And little enough that a conversation just short of
+ * taking no more still has room for one such text, at three bytes a character, and for an answer to it
+ * (`MOST_BYTES` in `talk.ts`).
+ */
+export const LONGEST_SHARED = 300_000
 
 const FIELDS = ['box', 'text', 'label', 'covers', 'leads']
 type Value = Box | string | null
@@ -89,20 +99,55 @@ export function readDesign(v: unknown, project: string, base: number): { ok: tru
 
 // JSON leaves these three as they are, and a reader may take them for the end of a line.
 const data = (v: unknown): string => JSON.stringify(v).replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+// Nor does it write out what nobody sees or what turns a text around: other controls, what only formats, what is made to be ignored.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+/** The same as `data`, with nothing in it that a person who reads it could miss. It is for words that came from elsewhere. */
+const open = (v: unknown): string => data(v).replace(HIDDEN, (c) => c.split('').map((half) => `\\u${half.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
 const DESIGN = 'The design as the person sees it, as data', TYPED = 'The person typed:'
 const ABOUT = '"set" is what they changed by hand, "pinned" is what no answer may change, "offered" is not kept yet, "removed" is what they took away, "choices" is what they have not settled'
 
-/** The exact text for a message. `unseen` is how many turns before it are not known to be in the thread: they are not in here either, and that is said. It is kept in the line of the message, so what was shared can be read back. */
-export function sharedOf(m: { subject: string; label: string; base: number; text: string }, design?: Shared, unseen = 0): string {
+/** Turns before a message that its thread is not known to have: those that go along with it, as they are kept, and the names of those that do not. */
+export type Earlier = { along: { turn: string; typed: string; by: string; answer: string; ended: string | null }[]; left: string[] }
+const EARLIER = 'Earlier turns of this conversation that you may not have seen'
+const TURN = '"typed" is what the person typed then, "answer" is what "by" said to it as far as it came, "ended" is how that ended, and what was proposed for the design is not repeated'
+const ALONG = 'Earlier turn, as data: '
+const earlierRows = ({ along, left }: Earlier): string[] => [
+  ...(along.length ? [`${EARLIER}, a line each as data, oldest first (${TURN}): ${along.length}`, ...along.map((t) => ALONG + open(t))] : []),
+  ...(left.length ? [`${EARLIER} and that are not included here: ${left.length}, as data: ${data(left)}`] : []),
+]
+/** Those turns out of a conversation. Of one that was tried again it is the last answer, which is the one that counts. */
+export function earlierOf(s: State | null, unseen: readonly string[], included: readonly string[]): Earlier {
+  const along = (s?.turns ?? []).filter((t) => included.includes(t.turn)).map(({ turn, text, provider, attempts }) => {
+    const last = attempts.at(-1)!
+    return { turn, typed: text, by: provider, answer: last.said, ended: last.end?.how ?? null }
+  })
+  return { along, left: unseen.filter((t) => !included.includes(t)) }
+}
+
+/** The exact text for a message. It is kept in the line of the message, so what was shared can be read back. */
+export function sharedOf(m: { subject: string; label: string; base: number; text: string }, design?: Shared, earlier: Earlier = { along: [], left: [] }): string {
   const { picked, ...rest } = design ?? { picked: null }
   return [
     `Selected, as data: ${data({ label: m.label, key: m.subject })}`,
     `The revision of the design that is kept: ${m.base}`,
     ...(design ? [`${DESIGN} (${ABOUT}): ${data({ columns: COLUMNS, rows: ROWS, ...rest })}`, `Picked, as data: ${data(picked)}`] : []),
-    ...(unseen ? [`Earlier turns of this conversation that you may not have seen and that are not included here: ${unseen}`] : []),
+    ...earlierRows(earlier),
     '', TYPED, m.text,
   ].join('\n')
 }
+
+/**
+ * A text that `sharedOf` made, with other earlier turns in it: what it would have made of these. All that is
+ * ours stands before the first line that says the rest is typed, and each thing of it on a line of its own.
+ */
+export function retold(shared: string, earlier: Earlier): string {
+  const at = Math.max(shared.indexOf(`\n\n${TYPED}\n`), 0)
+  const rows = shared.slice(0, at).split('\n').filter((l) => !l.startsWith(EARLIER) && !l.startsWith(ALONG))
+  return [...rows, ...earlierRows(earlier)].join('\n') + shared.slice(at)
+}
+
+/** What a text is known by: the sha-256 of its bytes. One byte more is another text. Nothing in one is half a character, so no two have the same bytes. */
+export const digestOf = (shared: string): string => crypto.createHash('sha256').update(shared, 'utf8').digest('hex')
 
 /** The design in a text that `sharedOf` made, as a provider can read it there, or null when none went along. */
 export function designIn(shared: string): Omit<Shared, 'picked'> | null {

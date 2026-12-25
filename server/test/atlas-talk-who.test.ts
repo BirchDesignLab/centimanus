@@ -2,6 +2,7 @@
 // here; whom a message goes to when there are several; and what is said to a person before a message goes
 // to one that has not seen all of the conversation.
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -9,8 +10,9 @@ import type { TestContext } from 'node:test'
 import { decodeSending } from '../../web/src/atlas/talk/kept.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
 import { handedBack, headOf, idle, reading, resends, talking } from '../../web/src/atlas/talk/sight.ts'
+import { givenTo, read } from '../../web/src/atlas/talk/lines.ts'
 import { nameOf, one, readListed, strangers, whoFor, whoIs } from '../../web/src/atlas/talk/who.ts'
-import { comesAs, goesAlong, refusal } from '../../web/src/atlas/talk/words.ts'
+import { comesAs, forTries, goesAlong, refusal } from '../../web/src/atlas/talk/words.ts'
 import { FIRST, known, SECOND, settle, state, SUBJECT, world } from './atlas-talk-help.ts'
 
 const NAME = 'Tests on #12'
@@ -24,8 +26,9 @@ const several = async (t: TestContext, ...all: Parameters<World['net']['restart'
 }
 /** A message in the open conversation that this page did not send. */
 const another = (w: World, s: Session, provider: string, message: string) => {
-  const where = { project: 'demo', conversation: s.now().current, provider }, { unseen } = w.net.talk.ask({ do: 'preview', ...where, text: '' })
-  w.net.talk.ask({ do: 'send', ...where, message, subject: SUBJECT, label: NAME, base: 0, text: FIRST, include: [], unseen })
+  const asked = { project: 'demo', conversation: s.now().current, provider, subject: SUBJECT, label: NAME, base: 0, text: FIRST, include: [] }
+  const { unseen, digest } = w.net.talk.ask({ do: 'preview', ...asked })
+  w.net.talk.ask({ do: 'send', ...asked, message, unseen, digest })
 }
 const elsewhere = async (w: World, s: Session, provider: string, message: string) => {
   another(w, s, provider, message)
@@ -95,7 +98,10 @@ test('a message to one that has not seen all of it goes on the second press, onc
   await s.send(SUBJECT, NAME)
   await settle()
   assert.deepEqual([w.asks.length, sends(w).at(-1)!.include, sends(w).at(-1)!.unseen], [asks + 1, [], ['t1']])
-  assert.match(s.now().heard.turns.at(-1)!.shared, /not included/)
+  const { shared } = s.now().heard.turns.at(-1)!
+  assert.match(shared, /not included/)
+  assert.equal(sends(w).at(-1)!.digest, crypto.createHash('sha256').update(shared).digest('hex'), 'the yes is to the text that went out')
+  assert.equal(w.net.posts.filter((p) => p.do === 'preview').length, 0, 'which the refusal had said')
   // They know of that turn now. The next message says so in its text, and nobody has to press twice for it.
   w.give()
   await settle()
@@ -156,6 +162,39 @@ test('a try again and a new thread name whose they are', async (t) => {
   await s.retry()
   assert.deepEqual(w.net.posts.slice(-2).map((p) => [p.do, p.provider]), [['new thread', 'third-one'], ['retry', 'third-one']])
   assert.equal(w.journal(s).findLast((l) => l.kind === 'new thread')?.provider, 'third-one')
+})
+
+test('what was shared is there for every try that was given another text', async (t) => {
+  const { w, s } = await several(t, 'codex'), last = () => s.now().heard.turns.at(-1)!, fails = async () => {
+    w.asks.at(-1)!.tell.ended({ how: 'failed', problem: 'no room', words: 'No room.' })
+    await settle()
+    w.rest()
+  }
+  await w.say(s, FIRST)
+  w.give()
+  await w.say(s, SECOND)
+  await fails()
+  await s.retry()
+  assert.deepEqual(givenTo(last()), [{ from: 1, to: 2, shared: last().shared }], 'the same text once more')
+  await fails()
+  await s.rethread()
+  await s.retry()
+  await settle()
+  const first = last().shared, second = w.asks.at(-1)!.ask.shared
+  assert.match(second, /not included here: 1/)
+  assert.doesNotMatch(first, /not included/)
+  assert.deepEqual(givenTo(last()), [{ from: 1, to: 2, shared: first }, { from: 3, to: 3, shared: second }])
+  // A line that says nothing of it had what the try before it had, as the server reads it.
+  await fails()
+  await s.retry()
+  await settle()
+  assert.equal(w.asks.at(-1)!.ask.shared, second)
+  assert.deepEqual(givenTo(last()), [{ from: 1, to: 2, shared: first }, { from: 3, to: 4, shared: second }])
+  // And one that has the first text again is told apart from those between.
+  const { turn, answers } = last(), line = s.now().heard.line + 1
+  const next = read(s.now().heard, { line, at: 1, provider: 'codex', kind: 'retry', turn, attempt: answers.length, unseen: [], included: [], shared: first })
+  assert.deepEqual(givenTo(next.turns.at(-1)!).map((g) => [g.from, g.to, g.shared === first]), [[1, 2, true], [3, 4, false], [5, 5, true]])
+  assert.deepEqual([forTries(1, 1), forTries(1, 2), forTries(2, 5)], ['For try 1', 'For tries 1 and 2', 'For tries 2 to 5'])
 })
 
 test('who is not in the list is read by its id, and nothing is sent in that conversation', async (t) => {
@@ -490,6 +529,26 @@ test('where the lines cannot be read that is said, and where nobody answers that
   await settle()
   assert.deepEqual([alone.now().who?.provider, reading(alone.now()), headOf(alone.now())], [null, false, 'Nobody answers'])
   assert.equal(alone.now().who?.why, 'Nobody answers here.')
+})
+
+test('a text that is another by then is not sent, and the words are back', async (t) => {
+  const { w, s } = await several(t, 'codex'), { post } = w.client
+  await w.say(s, FIRST)
+  w.asks[0]!.tell.ended({ how: 'failed', problem: 'no room', words: 'No room.' })
+  await settle()
+  // One that names no text has nothing to say yes to.
+  w.client.post = async (b) => { const { digest, ...r } = await post(b) as { digest?: string; ok: false; code: string; error: string }; return r }
+  await w.say(s, SECOND)
+  assert.deepEqual([sends(w).length, w.asks.length, s.now().draft], [2, 1, SECOND])
+  w.client.post = async (b) => post('digest' in b ? { ...b, digest: '0'.repeat(64) } : b)
+  await s.send(SUBJECT, NAME)
+  await settle()
+  assert.deepEqual([sends(w).length, w.asks.length, s.now().draft, s.now().sending, s.now().shut], [4, 1, SECOND, null, null])
+  assert.match(s.now().notice!.says, /not the text that was shown.*Nothing was sent.*Send once more/)
+  w.client.post = post
+  await s.send(SUBJECT, NAME)
+  await settle()
+  assert.equal(w.asks.length, 2)
 })
 
 test('the second request of one press goes only while who it is for is still shown, and only for the list the page showed', async (t) => {
