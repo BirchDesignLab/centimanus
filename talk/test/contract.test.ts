@@ -164,6 +164,23 @@ for (const id of Object.keys(rigs)) {
     assert.equal(w.other.asks.length, 0)
   })
 
+  test(`${id}: tried again after a new thread, it is told of what is not there`, async (t) => {
+    const w = world(t, id)
+    await w.whole('one')
+    w.rig.next(w.p, 'fails')
+    w.send(FIRST)
+    assert.equal((await w.r.ended(w.r.lines.length)).how, 'failed')
+    w.fresh()
+    const from = w.r.lines.length
+    w.retry('t2', 1)
+    assert.equal((await w.r.ended(from)).how, 'done')
+    const line = w.r.lines[from], said = w.r.lines.find((l) => l.kind === 'message' && l.turn === 't2')
+    assert.ok(line?.kind === 'retry' && said?.kind === 'message')
+    assert.deepEqual([line.unseen, line.included], [['t1'], []])
+    assert.ok(/not included here: 1/.test(line.shared!) && !/not included/.test(said.shared))
+    assert.deepEqual(w.stands(), ['resumed', ['t1']])
+  })
+
   test(`${id}: after a restart it goes on where it was, with every turn before`, async (t) => {
     const w = world(t, id)
     await w.whole(FIRST)

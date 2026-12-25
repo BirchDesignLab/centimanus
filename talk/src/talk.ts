@@ -16,10 +16,10 @@ import { readEvent } from '../../atlas/src/canvas/events.ts'
 import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
 import { begin, open, write } from './book.ts'
 import type { Book, Reader } from './book.ts'
-import { Damaged, isConversation, isPart, isProvider, runningOf, sinceFresh, standing } from './lines.ts'
+import { Damaged, isConversation, isPart, isProvider, runningOf, sinceFresh, standing, toldIn } from './lines.ts'
 import type { Attempt, End, ProviderId, State, Turn } from './lines.ts'
 import type { Ask, Provider, Run, Taken, Tell } from './provider.ts'
-import { digestOf, earlierOf, LONGEST_SHARED, readDesign, sharedOf } from './shared.ts'
+import { digestOf, earlierOf, LONGEST_SHARED, readDesign, retold, sharedOf } from './shared.ts'
 import { called, gaveUp, interrupted, WORDS } from './words.ts'
 
 /** How long a stop may take before our side closes the answer. */
@@ -283,7 +283,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     // What this one was asked before, and nothing of what another was.
     const resumes = provider.can.resume === true, since = resumes ? sinceFresh(b.state, provider.id) : [], thread = resumes ? b.state.threads.get(provider.id) : undefined
     const ask: Ask = {
-      name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: turn.shared, thread: thread ? { ...thread } : null,
+      name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: toldIn(turn, attempt).shared, thread: thread ? { ...thread } : null,
       unsure: since.flatMap((t) => t.attempts.filter((a) => a !== attempt && a.taken === null).map((a) => names(t.turn, a))),
       before: since.filter((t) => t.turn !== turn && t.attempts.some((a) => a.end?.how === 'done')).map((t) => t.turn.text),
     }
@@ -374,7 +374,12 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       idle(b)
       if (turn.attempts.at(-1)?.end?.how === 'done') refuse('over', 'This message has its whole answer.')
       if (attempt !== turn.attempts.length) refuse('bad request', `The next attempt is number ${turn.attempts.length}.`)
-      written(b, () => write(b, to, { kind: 'retry', turn: turn.turn, attempt }))
+      // Its thread may be another one by now, or have what went along. What the person let go along goes along
+      // again where it is not there, and nothing else does: the rest is only said to be missing.
+      const unseen = stands(b, p).unseen.filter((t) => t !== turn.turn), included = unseen.filter((t) => turn.included?.includes(t))
+      const as = same(unseen, turn.unseen ?? []) && same(included, turn.included ?? []) ? {}
+        : { unseen, included, shared: fit(retold(turn.shared, earlierOf(b.state, unseen, included)), included.length) }
+      written(b, () => write(b, to, { kind: 'retry', turn: turn.turn, attempt, ...as }))
       answer(b, p, turn, turn.attempts.at(-1)!)
       return { provider: to, turn: turn.turn, attempt }
     },

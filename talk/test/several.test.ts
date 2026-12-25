@@ -367,6 +367,11 @@ test('a line of somebody else than the turn is with is damage, and so is a list 
   assert.throws(() => read(as(11, { model: 7 })), Damaged)
   const both = ['t1', 't2']
   for (const over of [{ included: [] }, { included: ['t1'] }, { unseen: both, included: 't1' }, { unseen: ['t1'], included: ['t2'] }, { unseen: both, included: ['t2', 't1'] }, { unseen: both, included: ['t1', 't1'] }]) assert.throws(() => read(as(25, over)), Damaged, JSON.stringify(over))
+  // Line 15 tries the second turn again. What it says of the turns before is whole, or it says nothing.
+  const own = { unseen: ['t1'], included: ['t1'], shared: 'x' }
+  assert.deepEqual(read(as(15, own)).state.turns[1]?.attempts[1]?.told, own)
+  assert.deepEqual(read(as(15, { ...own, unseen: [], included: [] })).state.turns[1]?.attempts[1]?.told?.unseen, [])
+  for (const over of [{ unseen: undefined }, { included: undefined }, { shared: undefined }, { shared: 7 }, { unseen: ['t2'], included: [] }, { unseen: ['t9'], included: [] }, { unseen: [] }]) assert.throws(() => read(as(15, { ...own, ...over })), Damaged, JSON.stringify(over))
   assert.deepEqual(read(as(25, { unseen: both, included: ['t2'] })).state.turns[2]?.included, ['t2'])
   assert.deepEqual(read(as(25, { unseen: ['t1', 't2'], model: 'm' })).state.turns[2]?.unseen, ['t1', 't2'])
   // A new thread of somebody else leaves this one's as it is.

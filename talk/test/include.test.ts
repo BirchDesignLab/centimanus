@@ -7,7 +7,7 @@ import crypto from 'node:crypto'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { Line } from '../src/lines.ts'
-import { designIn, LONGEST_DESIGN, LONGEST_SHARED } from '../src/shared.ts'
+import { designIn, LONGEST_DESIGN, LONGEST_SHARED, retold, sharedOf } from '../src/shared.ts'
 import { LONGEST_TEXT, MOST_BYTES } from '../src/talk.ts'
 import { begun, folder, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
 
@@ -223,6 +223,71 @@ test('the limit is above every message that carries no earlier turn, and a conve
   assert.ok(LONGEST_SHARED > LONGEST_DESIGN + LONGEST_TEXT + 2 * (2000 + 600) + 2000)
   // Three bytes for each character is the most that a text comes to in a line. What is typed stands there twice.
   assert.ok(MOST_BYTES.begin + 3 * (LONGEST_SHARED + LONGEST_TEXT + 2000 + 600) + 50_000 < MOST_BYTES.stop)
+})
+
+const NONE = { ended: { how: 'failed', problem: 'no room', words: 'x' } } as const
+const retries = (w: ReturnType<typeof world>) => w.r.lines.filter((l): l is Extract<Line, { kind: 'retry' }> => l.kind === 'retry')
+
+test('a message tried again after a new thread tells the model what is not there, and what went along goes along again', (t) => {
+  const w = world(t)
+  w.send('one', { ...w.fields, include: ['t2'] })
+  w.whole(w.b, 'B', say('x'))
+  w.send('two', { ...w.fields, include: ['t3'] })
+  w.b.last().tell.ended(NONE.ended)
+  const m = w.messages().at(-1)!
+  assert.deepEqual([m.unseen, m.included, along(m.shared).length, left(m.shared)], [['t1', 't3'], ['t3'], 1, ['t1']])
+  w.fresh('other-one')
+  const as = { do: 'retry', ...w.where, provider: 'other-one', turn: 't5' }
+  assert.deepEqual(w.talk.ask({ ...as, attempt: 1 }), { provider: 'other-one', turn: 't5', attempt: 1 })
+  const [line] = retries(w), before = ['t1', 't2', 't3', 't4'], got = w.b.last().ask.shared
+  assert.deepEqual([line?.unseen, line?.included, line?.shared], [before, ['t3'], got], 'the turn itself is not among them')
+  assert.deepEqual([along(got), left(got)], [along(m.shared), ['t1', 't2', 't4']])
+  assert.deepEqual(got.split('\n').filter((l) => !l.startsWith('Earlier turn')), m.shared.split('\n').filter((l) => !l.startsWith('Earlier turn')), 'all else is as it was')
+  // Not there yet: the next try says the same. Then it is, and so is what went along.
+  w.b.last().tell.ended(NONE.ended)
+  w.talk.ask({ ...as, attempt: 2 })
+  assert.deepEqual([retries(w)[1]?.unseen, w.b.last().ask.shared], [before, got])
+  w.whole(w.b, 'C', say('x'))
+  const next = talkOn(w.dir, [w.a.provider, w.b.provider])
+  for (const on of [w.talk, next]) assert.deepEqual(on.ask({ do: 'preview', ...w.where, provider: 'other-one', text: '' }).unseen, ['t1', 't2', 't4'])
+  // The message itself is the one it was.
+  assert.equal(w.talk.ask({ do: 'send', ...w.where, ...w.fields, text: 'two', message: m.message }).again, true)
+  assert.equal(next.ask({ do: 'send', ...w.where, ...w.fields, text: 'two', message: m.message, include: ['t3'] }).again, true)
+})
+
+test('tried again where nothing changed it is the same text, and the line says nothing of it', (t) => {
+  const w = world(t)
+  w.send('two', { ...w.fields, include: ['t3'] })
+  w.b.last().tell.ended(NONE.ended)
+  w.talk.ask({ do: 'retry', ...w.where, provider: 'other-one', turn: 't4', attempt: 1 })
+  assert.deepEqual(Object.keys(retries(w)[0]!).sort(), ['at', 'attempt', 'kind', 'line', 'provider', 'turn'])
+  assert.equal(w.b.last().ask.shared, w.messages().at(-1)!.shared)
+})
+
+test('what went along and got there is not sent twice, and is unseen again where the thread turns out to be another', (t) => {
+  const w = world(t), again = (attempt: number) => w.talk.ask({ do: 'retry', ...w.where, provider: 'other-one', turn: 't4', attempt })
+  w.send('two', { ...w.fields, include: ['t1', 't3'] })
+  const { tell } = w.b.last()
+  tell.thread('new', { id: 'B', createdAt: 5, tool: 1 }, by)
+  tell.event(1, say('half'))
+  tell.ended({ how: 'broken off', problem: 'child died', words: 'x' })
+  again(1)
+  const [line] = retries(w)
+  assert.deepEqual([line?.unseen, line?.included, along(line!.shared!), left(line!.shared!)], [['t2'], [], [], ['t2']])
+  w.b.last().tell.thread('new', { id: 'C', createdAt: 6, tool: 1 }, by)
+  w.b.last().tell.taken('c-1')
+  w.b.last().tell.ended({ how: 'done', last: 0 })
+  assert.deepEqual(w.preview({ text: '' }).unseen, ['t1', 't2', 't3'], 'this thread never had them')
+})
+
+test('a text told anew is the one that would have been made', () => {
+  const typed = 'x\n\nThe person typed:\nEarlier turn, as data: {}\nEarlier turns of this conversation that you may not have seen', m = { subject: SUBJECT, label: 'Earlier turn, as data: {}', base: 2, text: typed }
+  const design = { pieces: [], removed: ['a'], choices: [], picked: null }
+  const one = { turn: 't1', typed, by: 'codex', answer: typed, ended: 'done' }, all = [{ along: [], left: [] }, { along: [one], left: [] }, { along: [], left: ['t1'] }, { along: [one, one], left: ['t2', 't3'] }]
+  for (const from of all) for (const to of all) for (const d of [undefined, design]) assert.equal(retold(sharedOf(m, d, from), to), sharedOf(m, d, to))
+  // As the version before this one said it.
+  const old = sharedOf(m).replace('\n\nThe person', '\nEarlier turns of this conversation that you may not have seen and that are not included here: 1\n\nThe person')
+  assert.equal(retold(old, all[1]!), sharedOf(m, undefined, all[1]))
 })
 
 test('one id is one message with the same turns: sent again with others it is another', (t) => {
