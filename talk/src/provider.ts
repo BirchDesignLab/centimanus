@@ -1,10 +1,11 @@
-// What somebody who answers has to be. There are two: the offline script and the Codex adapter.
+// What somebody who answers has to be, and what it says of itself. The page draws from that alone, and
+// `settings.ts` has the list of them, so another one needs an adapter and an entry there.
 //
 // A provider says things through `Tell` and never writes, numbers a turn, or decides that a late event
 // counts. All of that is in `talk.ts`, so the rules are the same whoever answers.
 
 import type { Op } from '../../atlas/src/canvas/events.ts'
-import type { End, Note, ProviderName, Thread } from './lines.ts'
+import type { End, Note, ProviderId, Thread } from './lines.ts'
 
 export type Ask = {
   /** Ours, and in no other attempt: the provider is given it as the name of the message. */
@@ -43,9 +44,31 @@ export type Run = {
   abandon(): void
 }
 
-export type Provider = {
-  name: ProviderName
-  /** Whether a message could be sent now, as far as is known without asking anybody. */
+/** What it can. What is not said is a no. */
+export type Can = {
+  /** Change the design. One that cannot gives text, and a proposal of it is refused. */
+  propose: boolean
+  /** Stop an answer when it is asked to. */
+  stop: boolean
+  /** Go on with its thread, so that it knows the turns it answered. One that cannot has seen none of them. */
+  resume: boolean
+}
+export type About = {
+  id: ProviderId
+  /** As a person reads it. */
+  name: string
+  kind: 'script' | 'model'
+  /** Where the text goes, in a word or two. */
+  at: string
+  /** The model that is asked for, or null. */
+  model: string | null
+  /** Who gets the text and where it stays, in the adapter's own sentences. */
+  goes: string
+  can: Partial<Can>
+}
+
+export type Provider = About & {
+  /** Whether a message could be sent now, as far as is known without asking anybody. It is free. */
   ready(): { ready: true } | { ready: false; why: string }
   send(ask: Ask, tell: Tell): Run
   /** Ends everything at work. */

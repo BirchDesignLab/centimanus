@@ -1,0 +1,94 @@
+{
+ "lines": 32,
+ "conversation": "c-0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+ "project": "demo",
+ "provider": "codex",
+ "turns": [
+  {
+   "turn": "t1",
+   "message": "m-1",
+   "subject": "p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests",
+   "label": "Tests on #12",
+   "base": 0,
+   "text": "A heading, please",
+   "shared": "Selected, as data: {\"label\":\"Tests on #12\",\"key\":\"p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests\"}\nThe revision of the design that is kept: 0\n\nThe person typed:\nA heading, please",
+   "attempts": [
+    {
+     "attempt": 0,
+     "next": 4,
+     "closed": "done",
+     "stopping": false,
+     "taken": "turn-one",
+     "end": {
+      "how": "done"
+     }
+    }
+   ]
+  },
+  {
+   "turn": "t2",
+   "message": "m-2",
+   "subject": "p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests",
+   "label": "Tests on #12",
+   "base": 0,
+   "text": "And a result",
+   "shared": "Selected, as data: {\"label\":\"Tests on #12\",\"key\":\"p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests\"}\nThe revision of the design that is kept: 0\n\nThe person typed:\nAnd a result",
+   "attempts": [
+    {
+     "attempt": 0,
+     "next": 2,
+     "closed": "failed",
+     "stopping": false,
+     "taken": null,
+     "end": {
+      "how": "failed",
+      "problem": "no room",
+      "words": "Codex has no room left for now."
+     }
+    },
+    {
+     "attempt": 1,
+     "next": 3,
+     "closed": "cancelled",
+     "stopping": true,
+     "taken": "turn-two",
+     "end": {
+      "how": "cancelled",
+      "confirmed": true,
+      "words": "Stopped."
+     }
+    }
+   ]
+  },
+  {
+   "turn": "t3",
+   "message": "m-3",
+   "subject": "p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests",
+   "label": "Tests on #12",
+   "base": 0,
+   "text": "Begin again",
+   "shared": "Selected, as data: {\"label\":\"Tests on #12\",\"key\":\"p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests\"}\nThe revision of the design that is kept: 0\n\nThe person typed:\nBegin again",
+   "attempts": [
+    {
+     "attempt": 0,
+     "next": 2,
+     "closed": null,
+     "stopping": false,
+     "taken": "turn-three",
+     "end": {
+      "how": "broken off",
+      "problem": "restarted",
+      "words": "The inbox stopped while this answer was under way."
+     }
+    }
+   ]
+  }
+ ],
+ "thread": {
+  "id": "thread-two",
+  "createdAt": 1700000050,
+  "tool": 1,
+  "last": "turn-three"
+ },
+ "fresh": 2
+}

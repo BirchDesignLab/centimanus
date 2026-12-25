@@ -37,6 +37,9 @@ export const EFFORT = 'low'
 /** A thread keeps the tool it was born with. A change to the tool or the instructions raises this, and old threads are not gone on with. */
 export const TOOL = 1
 
+/** Who gets the text and where it stays. What Codex adds was seen of the real one (`talk/README.md`). */
+const GOES = 'Exactly this goes to Codex, at OpenAI, when you press Send. With it go our fixed instructions and the description of our one tool. Codex adds its own instructions, the descriptions of its own tools, your AGENTS.md if there is one in its home folder, and a number that stands for this installation of it. Codex keeps the thread in its own history as well, and the inbox keeps this text.'
+
 const TIMES = {
   /** For an answer to anything we ask but the message itself. */
   ask: 20_000,
@@ -167,8 +170,8 @@ const MADE_IN = 60
 const ASKED_MS = 1_000
 
 export type CodexOptions = {
-  /** The program to start, or why there is none to start. Asked before every start. */
-  program: () => { ok: true; program: Program } | { ok: false; problem: Problem }
+  /** The program to start, or why there is none to start, with words where there is more to say. Asked before every start. */
+  program: () => { ok: true; program: Program } | { ok: false; problem: Problem; words?: string }
   /** An empty folder for it to be in. Made when it is not there. */
   folder: string
   /** The data folder. The engine counts the calls that are out in it. */
@@ -338,7 +341,7 @@ export function createCodex(o: CodexOptions): Provider {
     async function go(): Promise<void> {
       if (ask.thread && ask.thread.tool !== TOOL) fail('other tool')
       const found = o.program()
-      if (!found.ok) return fail(found.problem)
+      if (!found.ok) return fail(found.problem, found.words)
       fs.mkdirSync(o.folder, { recursive: true })
       if (fs.readdirSync(o.folder).length) fail('limits not taken', `${WORDS['limits not taken']} The folder it works in is not empty.`)
       // The program of the last answer may still be going, and it holds the thread.
@@ -473,10 +476,11 @@ export function createCodex(o: CodexOptions): Provider {
   }
 
   return {
-    name: 'codex',
+    id: 'codex', name: 'Codex', kind: 'model', at: 'OpenAI', model: MODEL, goes: GOES,
+    can: { propose: true, stop: true, resume: true },
     ready() {
       const found = o.program()
-      return found.ok ? { ready: true } : { ready: false, why: WORDS[found.problem] }
+      return found.ok ? { ready: true } : { ready: false, why: found.words ?? WORDS[found.problem] }
     },
     send,
     async close() {

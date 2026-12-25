@@ -164,7 +164,9 @@ export function createOffline(o: { pace?: number } = {}): Provider {
   }
 
   return {
-    name: 'offline',
+    id: 'offline', name: 'Offline script', kind: 'script', at: 'this machine', model: null,
+    goes: 'Exactly this goes to the offline script on this machine when you press Send. The inbox keeps it, and nobody else gets it.',
+    can: { propose: true, stop: true, resume: true },
     ready: () => ({ ready: true }),
     send,
     direct,

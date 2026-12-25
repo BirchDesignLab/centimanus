@@ -3,6 +3,14 @@
 
 import type { Problem } from './lines.ts'
 
+/** How one who answers is called in a sentence. A script is a thing, and has a "the". */
+export function called(who: { name: string; kind: 'script' | 'model' }, first = false): string {
+  return who.kind === 'script' ? `${first ? 'The' : 'the'} ${who.name[0]!.toLowerCase()}${who.name.slice(1)}` : who.name
+}
+/** What our own side says of an answer, whoever gave it. `who` begins a sentence. */
+export const gaveUp = (who: string): string => `${who} gave up on this answer.`
+export const interrupted = (who: string): string => `${who} stopped this answer, and nobody here asked it to.`
+
 export const WORDS: Record<Problem, string> = {
   'not signed in': 'Codex is not signed in. Sign in with Codex itself, then try again.',
   'no room': 'Codex has no room left for now.',
@@ -11,8 +19,8 @@ export const WORDS: Record<Problem, string> = {
   closed: 'Codex is set but not let through: nothing is sent to it.',
   'child died': 'Codex stopped running before the answer was over.',
   'no answer': 'Codex did not answer in time.',
-  'turn failed': 'Codex gave up on this answer.',
-  interrupted: 'Codex stopped this answer, and nobody here asked it to.',
+  'turn failed': gaveUp('Codex'),
+  interrupted: interrupted('Codex'),
   'thread gone': 'The Codex thread of this conversation is gone. What was said is still here. A new thread will not know it.',
   'thread archived': 'The Codex thread of this conversation is archived. Take it out of the archive in Codex, or start a new thread.',
   'thread busy': 'The Codex thread of this conversation is open in another program.',

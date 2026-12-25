@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Damaged, readLines, nothing, take } from './lines.ts'
-import type { Body, Line, ProviderName, State } from './lines.ts'
+import type { Body, Line, ProviderId, State } from './lines.ts'
 
 export type Reader = { line(text: string): void; gone(why: string): void }
 
@@ -30,10 +30,10 @@ const FLUSHED: readonly Body['kind'][] = ['conversation', 'message', 'retry', 't
 const close = (b: Book, e: unknown): string =>
   b.closed = `This conversation could not be written to the disk (${(e as NodeJS.ErrnoException).code ?? 'no reason given'}). Nothing more is taken until the inbox is started again.`
 
-/** Adds one line. Throws when it does not go with those before it, and then nothing is written. */
-export function write(b: Book, body: Body): Line {
+/** Adds one line of `provider`. Throws when it does not go with those before it, and then nothing is written. */
+export function write(b: Book, provider: ProviderId, body: Body): Line {
   if (b.closed) throw new Error(b.closed)
-  const line = { line: b.state.lines + 1, at: b.now(), provider: b.state.provider, ...body } as Line
+  const line = { line: b.state.lines + 1, at: b.now(), provider, ...body } as Line
   const text = JSON.stringify(line)
   take(b.state, JSON.parse(text))
   try {
@@ -50,12 +50,12 @@ export function write(b: Book, body: Body): Line {
 }
 
 /** A new conversation. The folder is its own: an id that is there already is refused by the file system. */
-export function begin(dir: string, now: () => number, provider: ProviderName, head: Extract<Body, { kind: 'conversation' }>): Book {
+export function begin(dir: string, now: () => number, provider: ProviderId, head: Extract<Body, { kind: 'conversation' }>): Book {
   const file = fileOf(dir, head.conversation)
   fs.mkdirSync(dir, { recursive: true })
   fs.mkdirSync(path.dirname(file))
-  const b: Book = { state: { ...nothing(), provider }, lines: [], size: 0, closed: null, readers: new Set(), file, now }
-  write(b, head)
+  const b: Book = { state: nothing(), lines: [], size: 0, closed: null, readers: new Set(), file, now }
+  write(b, provider, head)
   return b
 }
 
@@ -77,7 +77,7 @@ export function open(dir: string, now: () => number, conversation: string): Book
       fs.appendFileSync(file, '\n')
       b.size++
     }
-    if (read.cut) write(b, { kind: 'cut', of: b.state.lines, ...(read.cut < b.state.lines ? { from: read.cut } : {}) })
+    if (read.cut) write(b, b.state.provider, { kind: 'cut', of: b.state.lines, ...(read.cut < b.state.lines ? { from: read.cut } : {}) })
   } catch (e) {
     if (!b.closed) close(b, e)
   }

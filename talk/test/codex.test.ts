@@ -11,7 +11,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { ARGS, EFFORT, MODEL, noRoom, TOOL } from '../src/codex.ts'
 import type { Line } from '../src/lines.ts'
-import { codexProgram, providerOf } from '../src/settings.ts'
+import { codexProgram, letThrough, providersOf } from '../src/settings.ts'
 import { scrub } from '../src/words.ts'
 import { bench, notes, ops, problemOf, words } from './bench.ts'
 import type { End } from './bench.ts'
@@ -411,9 +411,9 @@ test('after a restart a thread is gone on with only when its id, its time and ou
   lost.lose()
   assert.equal(problemOf(await lost.go()), 'failed: thread gone')
   assert.equal(lost.of('thread/start').length, 1, 'no new one is started by itself')
-  lost.talk.ask({ do: 'new thread', ...lost.where })
+  lost.talk.ask({ do: 'new thread', provider: 'codex', ...lost.where })
   const from = lost.r.lines.length
-  lost.talk.ask({ do: 'retry', ...lost.where, turn: 't2', attempt: 1 })
+  lost.talk.ask({ do: 'retry', provider: 'codex', ...lost.where, turn: 't2', attempt: 1 })
   assert.equal((await lost.r.ended(from)).how, 'done')
   const l = lost.r.lines.slice(from).find((x) => x.kind === 'thread')
   assert.ok(l?.kind === 'thread' && l.how === 'new')
@@ -614,12 +614,12 @@ test('without the second yes there is no Codex to start, whatever else is set', 
   // PATH is empty, so that not even a broken rule could find the real one.
   for (const live of [undefined, '', 'no', '1', 'true', 'YES', 'yes ', ' yes']) {
     const env = { CENTIMANUS_TALK: 'codex', PATH: '', ...(live === undefined ? {} : { CENTIMANUS_TALK_LIVE: live }) }
-    assert.deepEqual(codexProgram(env, ARGS), { ok: false, problem: 'closed' }, String(live))
-    const { provider } = providerOf(env, 'unused', ARGS)
-    const ready = provider!.ready()
+    const { ids, odd } = letThrough(env), found = codexProgram({ env, yes: ids.includes('codex'), odd }, ARGS)
+    assert.ok(!found.ok && found.problem === 'closed', String(live))
+    const ready = providersOf(env, 'unused').providers[0]!.ready()
     assert.ok(!ready.ready && /not let through/.test(ready.why))
   }
-  for (const who of [undefined, '', 'Codex', 'claude']) assert.equal(providerOf({ CENTIMANUS_TALK: who }, 'unused', ARGS).provider, null)
+  for (const who of [undefined, '', 'Codex', 'claude']) assert.deepEqual(providersOf({ CENTIMANUS_TALK: who }, 'unused').providers, [])
 })
 
 test('no address, secret or place on this machine is left in a text from outside', () => {

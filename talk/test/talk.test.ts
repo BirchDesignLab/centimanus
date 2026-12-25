@@ -161,7 +161,7 @@ test('a stop that nobody confirms is closed by our side, and says so', async (t)
   p.last().tell.ended({ how: 'done', last: 1 })
   assert.equal(r.lines.at(-1), end, 'nothing came after the end')
   assert.ok(!kindsIn(r.lines).includes('cancelled'))
-  assert.equal(refused(() => c.send('again')), null, 'the next message may go')
+  assert.equal(refused(() => c.send('again', { include: [] })), null, 'the next message may go')
 })
 
 test('one answer at a time: a second message is refused and never reaches the provider', (t) => {
@@ -170,7 +170,7 @@ test('one answer at a time: a second message is refused and never reaches the pr
   const c = begun(talk)
   c.send('one')
   assert.equal(refused(() => c.send('two')), 'under way')
-  assert.equal(refused(() => talk.ask({ do: 'new thread', ...c.where })), 'under way')
+  assert.equal(refused(() => talk.ask({ do: 'new thread', provider: 'codex', ...c.where })), 'under way')
   c.cancel()
   assert.equal(refused(() => c.send('two')), 'under way', 'not before the stop is known')
   assert.equal(p.asks.length, 1)
@@ -305,7 +305,7 @@ test('an id that is not ours never becomes a path, even when a journal lies ther
 test('with nobody to answer, everything is refused in words and nothing is written', (t) => {
   const dir = folder(t)
   const talk = talkOn(dir, null, { why: 'Nobody answers here.' })
-  assert.deepEqual(talk.ask({ do: 'state' }), { provider: 'none', ready: false, why: 'Nobody answers here.' })
+  assert.deepEqual(talk.ask({ do: 'state' }), { providers: [], first: null, provider: 'none', ready: false, why: 'Nobody answers here.' })
   assert.equal(refused(() => begun(talk)), 'nobody')
   assert.deepEqual(fs.readdirSync(dir), [])
   const p = puppet()
@@ -313,23 +313,11 @@ test('with nobody to answer, everything is refused in words and nothing is writt
   assert.equal(refused(() => begun(talkOn(dir, p.provider))), 'nobody')
 })
 
-test('a conversation is with one provider: another does not go on with it', (t) => {
-  const dir = folder(t)
-  const script = puppet('offline')
-  const c = begun(talkOn(dir, script.provider))
-  const codex = puppet('codex')
-  const talk = talkOn(dir, codex.provider)
-  const asked = { do: 'send', ...c.where, message: 'm', provider: 'codex', subject: 's', label: 'l', base: 0, text: 't' }
-  assert.equal(refused(() => talk.ask(asked)), 'other provider')
-  assert.equal(codex.asks.length, 0)
-  assert.ok((talk.ask({ do: 'kept', ...c.where }) as { lines: Line[] }).lines.every((l) => l.provider === 'offline'), 'it can still be read')
-})
-
 test('a page that showed another than who answers sends nothing: neither a conversation nor a message is written or asked', (t) => {
   const dir = folder(t), codex = puppet('codex'), talk = talkOn(dir, codex.provider)
   const start = { do: 'start', provider: 'offline', project: 'demo', subject: 's', label: 'l' }
   assert.equal(refused(() => talk.ask(start)), 'other provider')
-  try { talk.ask(start) } catch (e) { assert.match((e as Error).message, /showed the offline script, and now Codex answers. Nothing was sent/) }
+  try { talk.ask(start) } catch (e) { assert.match((e as Error).message, /showed "offline", and now Codex answers. Nothing was sent/) }
   assert.deepEqual(fs.readdirSync(dir), [])
   const c = begun(talk), r = reading(talk, c.where)
   assert.equal(refused(() => c.send('go', { provider: 'offline' })), 'other provider')
@@ -358,12 +346,12 @@ test('the thread is gone on with, by the last turn that was kept, until the pers
   assert.deepEqual(p.last().ask.thread, { ...THREAD, last: 'turn-1' }, 'a retry alone starts no new thread')
   assert.deepEqual(p.last().ask.unsure, [`${c.where.conversation}:t2:0`])
   p.last().tell.ended({ how: 'failed', problem: 'thread gone', words: 'gone' })
-  talk.ask({ do: 'new thread', ...c.where })
-  talk.ask({ do: 'new thread', ...c.where })
+  talk.ask({ do: 'new thread', provider: 'codex', ...c.where })
+  talk.ask({ do: 'new thread', provider: 'codex', ...c.where })
   // And the same after a restart.
   const later = puppet()
   const next = talkOn(dir, later.provider)
-  next.ask({ do: 'retry', ...c.where, turn: 't2', attempt: 2 })
+  next.ask({ do: 'retry', provider: 'codex', ...c.where, turn: 't2', attempt: 2 })
   assert.equal(later.last().ask.thread, null)
   assert.deepEqual(later.last().ask.before, [])
   const r = reading(next, c.where)
@@ -381,7 +369,7 @@ test('a provider that speaks out of turn ends its answer, and the conversation i
   assert.equal(end.how, 'broken off')
   assert.equal(p.last().abandoned, 1)
   p.provider.send = () => { throw new Error('C:\\private') }
-  c.send('two')
+  c.send('two', { include: [] })
   assert.ok(!JSON.stringify(r.lines).includes('private'))
   assert.equal(r.lines.at(-1)?.kind, 'ended')
   assert.equal(refused(() => c.retry('t2', 1)), null)

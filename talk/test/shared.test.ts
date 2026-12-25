@@ -152,7 +152,7 @@ test('what is shown before sending is what is then shared, letter for letter, an
     talk.ask({ do: 'send', ...c.where, message: 'm', ...said })
     const kept = (talk.ask({ do: 'kept', ...c.where }).lines as Line[]).find((l) => l.kind === 'message')
     assert.ok(kept?.kind === 'message')
-    assert.deepEqual(shown, { provider: 'codex', shared: kept.shared })
+    assert.deepEqual(shown, { provider: 'codex', shared: kept.shared, thread: 'new', unseen: [] })
     assert.equal(p.last().ask.shared, shown.shared)
   }
 })
@@ -167,8 +167,10 @@ test('it is refused where the message would be, by the same rules', (t) => {
   ]
   for (const [what, over] of cases) {
     const shown = refused(() => talk.ask({ do: 'preview', ...good, ...over }))
-    assert.equal(shown, what === 'somebody else shown' ? 'other provider' : 'bad request', what)
-    if (what !== 'another project') assert.equal(refused(() => talk.ask({ do: 'send', ...c.where, message: 'm', ...good, ...over })), shown, what)
+    const no = what === 'somebody else shown' ? 'other provider' : 'bad request'
+    // With nothing typed there is no text to show, and that is no error (`several.test.ts`).
+    assert.equal(shown, what === 'no words' ? null : no, what)
+    if (what !== 'another project') assert.equal(refused(() => talk.ask({ do: 'send', ...c.where, message: 'm', ...good, ...over })), no, what)
   }
   assert.equal(p.asks.length, 0)
   assert.equal(refused(() => talkOn(folder(t), null).ask({ do: 'preview', ...good })), 'nobody')

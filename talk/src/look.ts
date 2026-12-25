@@ -14,7 +14,7 @@ import type { ChildProcess } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { CODEX_VERSION, envOf } from './codex.ts'
-import type { ProviderName } from './lines.ts'
+import type { ProviderId } from './lines.ts'
 import { killTree, LEAVE_MS } from './rpc.ts'
 import type { Program } from './rpc.ts'
 import { scrub, WORDS } from './words.ts'
@@ -41,7 +41,7 @@ export type Item = {
   /** What would put it right, or null when nothing here can say. */
   fix: string | null
 }
-export type Look = { provider: ProviderName | 'none'; ready: boolean; items: Item[]; unseen: string[] }
+export type Look = { provider: ProviderId | 'none'; ready: boolean; items: Item[]; unseen: string[] }
 export type Looker = {
   /** Two at once share one. It never rejects, and its answer is not kept. */
   look(): Promise<Look>
@@ -50,11 +50,9 @@ export type Looker = {
 }
 
 export type LookOptions = {
-  /** Who is named, or null with the words for why nobody answers. */
-  who: ProviderName | null
-  why?: string
-  /** Whether the second yes is given. */
+  /** Whether the second yes is given, and what is wrong with the setting for it, if anything is. */
   yes: boolean
+  odd?: string | null
   /** The program with `VERSION_ARGS`, or null when it is not there. Looked for at each look. */
   program: () => Program | null
   room: Program
@@ -134,6 +132,12 @@ function roomItems(ran: Ran): Item[] {
   return [item('sign-in', 'ready', 'Codex is signed in.'), figures, call]
 }
 
+/** A look where there is one thing to say and nothing to start. */
+export const oneLine = (provider: ProviderId | 'none', only: Item): Looker => ({
+  look: async () => ({ provider, ready: only.is === 'ready', items: [only], unseen: [] }), close: async () => {},
+})
+
+/** The look at Codex. */
 export function createLook(o: LookOptions): Looker {
   const times = { ...TIMES, ...o.times }
   const running = new Map<ChildProcess, Promise<void>>()
@@ -190,7 +194,7 @@ export function createLook(o: LookOptions): Looker {
 
   async function codex(): Promise<Item[]> {
     const yes = o.yes ? item('second yes', 'ready', `The second yes is given. ${LEAVES}`)
-      : item('second yes', 'missing', `The second yes is not given. It is yours to give and nobody else's. ${LEAVES}`, 'Start the inbox with CENTIMANUS_TALK_LIVE=yes set as well.')
+      : item('second yes', 'missing', `The second yes is not given. ${o.odd ? `${o.odd} ` : ''}It is yours to give and nobody else's. ${LEAVES}`, 'Start the inbox with CENTIMANUS_TALK_LIVE=yes set as well.')
     const found = o.program()
     if (!found) {
       const why = 'Codex was not found'
@@ -205,10 +209,8 @@ export function createLook(o: LookOptions): Looker {
   }
 
   async function look(): Promise<Look> {
-    const items = o.who === 'codex' ? await codex()
-      : o.who === 'offline' ? [item('who answers', 'ready', 'The offline script answers. It asks no model, and nothing leaves this machine.')]
-        : [item('who answers', 'missing', o.why ?? 'Nobody answers here.', 'Start the inbox with CENTIMANUS_TALK=offline for the script, or CENTIMANUS_TALK=codex for Codex.')]
-    return { provider: o.who ?? 'none', ready: items.every((i) => i.is === 'ready'), items, unseen: o.who === 'codex' ? UNSEEN : [] }
+    const items = await codex()
+    return { provider: 'codex', ready: items.every((i) => i.is === 'ready'), items, unseen: UNSEEN }
   }
 
   return {

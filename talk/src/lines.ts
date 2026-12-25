@@ -10,7 +10,11 @@
 import { readEvent } from '../../atlas/src/canvas/events.ts'
 import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
 
-export type ProviderName = 'offline' | 'codex'
+/** The name of one who answers, to compare and nothing else: never a command, a path or a right. */
+export type ProviderId = string
+const PROVIDER = /^[a-z][a-z0-9-]{0,39}$/
+/** Whether this can be the id of one who answers. `none` is what is said where nobody does. */
+export const isProvider = (v: unknown): v is ProviderId => typeof v === 'string' && v !== 'none' && PROVIDER.test(v)
 
 /** Why an answer did not come, or stopped. Each has words of its own in `words.ts`. */
 export const PROBLEMS = [
@@ -40,8 +44,12 @@ export type End =
 export type Body =
   /** Always line 1. */
   | { kind: 'conversation'; v: 1; conversation: string; project: string; subject: string; label: string }
-  /** What the person typed, and `shared`, the exact text the provider is given for it. It begins attempt 0. */
-  | { kind: 'message'; turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string }
+  /**
+   * What the person typed, and `shared`, the exact text the provider is given for it. It begins attempt 0.
+   * `unseen` is there when its thread did not have every turn before: those, oldest first. `model` is the
+   * one that was asked for, where there is one. Lines from before say neither.
+   */
+  | { kind: 'message'; turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string; unseen?: string[]; model?: string }
   /** The same turn again. */
   | { kind: 'retry'; turn: string; attempt: number }
   /** Which thread answers, and whether it was made now or gone on with. */
@@ -54,27 +62,31 @@ export type Body =
   /** The person asked for a stop. Nothing more of the answer is let in. */
   | { kind: 'stopping'; turn: string; attempt: number }
   | ({ kind: 'ended'; turn: string; attempt: number } & End)
-  /** The person asked for a new thread: the next message starts one. */
+  /** The person asked for a new thread of this provider: its next message starts one. */
   | { kind: 'new thread' }
   /** Line `of` was cut short by a crash and says nothing. With `from`, so was every line from that one on. */
   | { kind: 'cut'; of: number; from?: number }
 
-/** `line` is its place in the file, from 1. `provider` is on every line, so nothing scripted is ever taken for an answer. */
-export type Line = { line: number; at: number; provider: ProviderName } & Body
+/**
+ * `line` is its place in the file, from 1. `provider` is whose line it is: who the message of the turn went
+ * to, whose thread is let go, and on `conversation` and `cut` who the conversation began with.
+ */
+export type Line = { line: number; at: number; provider: ProviderId } & Body
 
-/** `next` is the number the next event has. `closed` is the contract's own last event, once it is there. */
-export type Attempt = { attempt: number; next: number; closed: 'done' | 'failed' | 'cancelled' | null; stopping: boolean; taken: string | null; end: End | null }
-export type Turn = { turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string; attempts: Attempt[] }
+/** `next` is the number the next event has. `closed` is the contract's own last event, once it is there. `thread` is the id of the one it was given to, once that is known. */
+export type Attempt = { attempt: number; next: number; thread: string | null; closed: 'done' | 'failed' | 'cancelled' | null; stopping: boolean; taken: string | null; end: End | null }
+export type Turn = { turn: string; provider: ProviderId; unseen?: string[]; model?: string; message: string; subject: string; label: string; base: number; text: string; shared: string; attempts: Attempt[] }
 export type State = {
   lines: number
   conversation: string
   project: string
-  provider: ProviderName
+  /** Who it began with. */
+  provider: ProviderId
   turns: Turn[]
-  /** The thread the next message goes on with, or null for a new one. `last` is the last turn of it that we kept. */
-  thread: (Thread & { last: string | null }) | null
-  /** How many turns came before the person last asked for a new thread. */
-  fresh: number
+  /** For each who answered, the thread its next message goes on with. None is there for a new one. `last` is the last turn of it that we kept. */
+  threads: Map<ProviderId, Thread & { last: string | null }>
+  /** For each, how many turns came before the person last asked for a new thread of it. None is there where they never did. */
+  fresh: Map<ProviderId, number>
 }
 
 export class Damaged extends Error {}
@@ -94,7 +106,24 @@ export const runningOf = (s: State): { turn: Turn; attempt: Attempt } | null => 
   return turn && attempt && !attempt.end ? { turn, attempt } : null
 }
 
-const attemptOf = (attempt: number): Attempt => ({ attempt, next: 0, closed: null, stopping: false, taken: null, end: null })
+/** The turns that went to this one since the person last asked for a new thread of it. */
+export const sinceFresh = (s: State, provider: ProviderId): Turn[] => s.turns.slice(s.fresh.get(provider) ?? 0).filter((t) => t.provider === provider)
+
+// Whether the provider is known to have had it: it said so, or something of an answer came.
+const had = (a: Attempt): boolean => a.taken !== null || a.closed === 'done' || a.next - (a.closed ? 1 : 0) > 1
+
+/**
+ * How the thread of one stands: whether its next message goes on with one, and the turns of this
+ * conversation that thread is not known to have, oldest first. `resumes` is false for one that cannot go on
+ * with a thread, and so knows of none.
+ */
+export function standing(s: State, provider: ProviderId, resumes: boolean): { thread: 'new' | 'resumed'; unseen: string[] } {
+  const thread = resumes ? s.threads.get(provider)?.id ?? null : null
+  const seen = new Set(resumes ? sinceFresh(s, provider).filter((t) => t.attempts.some((a) => had(a) && a.thread === thread)) : [])
+  return { thread: thread !== null || seen.size ? 'resumed' : 'new', unseen: s.turns.filter((t) => !seen.has(t)).map((t) => t.turn) }
+}
+
+const attemptOf = (attempt: number): Attempt => ({ attempt, next: 0, thread: null, closed: null, stopping: false, taken: null, end: null })
 
 function readEnd(l: Record<string, unknown>): End {
   if (l.how === 'done') return { how: 'done' }
@@ -105,7 +134,14 @@ function readEnd(l: Record<string, unknown>): End {
 }
 
 /** The state before any line. Only `take` fills it. */
-export const nothing = (): State => ({ lines: 0, conversation: '', project: '', provider: 'offline', turns: [], thread: null, fresh: 0 })
+export const nothing = (): State => ({ lines: 0, conversation: '', project: '', provider: '', turns: [], threads: new Map(), fresh: new Map() })
+
+/** The turns a message says were not seen: of those before it, in their order. */
+function readUnseen(s: State, v: unknown): string[] {
+  const list = Array.isArray(v) ? (v as unknown[]) : []
+  const there = s.turns.filter((t) => list.includes(t.turn)).map((t) => t.turn)
+  return list.length && there.length === list.length && there.every((t, i) => t === list[i]) ? there : wrong('a message says that turns were not seen, and they are not there')
+}
 
 /** One more line. Throws `Damaged`, with the state as it was, when the line does not go with those before it. */
 export function take(s: State, v: unknown): void {
@@ -113,27 +149,33 @@ export function take(s: State, v: unknown): void {
   const l = v as Record<string, unknown>
   if (l.line !== s.lines + 1) wrong('a line has the number of another')
   whole(l.at, 'the time of a line')
+  const provider = isProvider(l.provider) ? l.provider : wrong('a line is from nobody')
   if (s.lines === 0) {
     if (l.kind !== 'conversation' || l.v !== 1) wrong('the first line is not the start of a conversation of this version')
     if (!isConversation(l.conversation)) wrong('a conversation has no usable id')
-    if (!known(['offline', 'codex'], l.provider)) wrong('a conversation is with nobody this version knows')
     const project = text(l.project, 'the project')
     text(l.subject, 'the subject')
     text(l.label, 'the label')
-    Object.assign(s, { lines: 1, conversation: l.conversation, project, provider: l.provider })
+    Object.assign(s, { lines: 1, conversation: l.conversation, project, provider })
     return
   }
-  if (l.provider !== s.provider) wrong('a line is from another provider')
   const running = runningOf(s)
+  const of = (whose: ProviderId): void => {
+    if (provider !== whose) wrong('a line is from another provider')
+  }
   // The attempt a line is about: only the one that is under way.
-  const mine = (): { turn: Turn; attempt: Attempt } =>
-    running && running.turn.turn === l.turn && running.attempt.attempt === l.attempt ? running : wrong('a line is about an answer that is not under way')
+  const mine = (): { turn: Turn; attempt: Attempt } => {
+    if (!running || running.turn.turn !== l.turn || running.attempt.attempt !== l.attempt) return wrong('a line is about an answer that is not under way')
+    of(running.turn.provider)
+    return running
+  }
   switch (l.kind) {
     case 'message': {
       if (running) wrong('a message came while an answer was under way')
       const turn: Turn = {
-        turn: text(l.turn, 'the turn'), message: text(l.message, 'the message id'), subject: text(l.subject, 'the subject'), label: text(l.label, 'the label'),
+        turn: text(l.turn, 'the turn'), provider, message: text(l.message, 'the message id'), subject: text(l.subject, 'the subject'), label: text(l.label, 'the label'),
         base: whole(l.base, 'the base'), text: text(l.text, 'the message'), shared: text(l.shared, 'what was shared'), attempts: [attemptOf(0)],
+        ...(l.unseen === undefined ? {} : { unseen: readUnseen(s, l.unseen) }), ...(l.model === undefined ? {} : { model: text(l.model, 'the model') }),
       }
       if (s.turns.some((t) => t.turn === turn.turn || t.message === turn.message)) wrong('a message is there twice')
       s.turns.push(turn)
@@ -143,25 +185,27 @@ export function take(s: State, v: unknown): void {
       const turn = s.turns.at(-1)
       const last = turn?.attempts.at(-1)
       if (!turn || !last?.end || turn.turn !== l.turn || l.attempt !== last.attempt + 1 || last.end.how === 'done') return wrong('a retry of what cannot be tried again')
+      of(turn.provider)
       turn.attempts.push(attemptOf(last.attempt + 1))
       break
     }
     case 'thread': {
-      mine()
+      const { attempt } = mine(), had = s.threads.get(provider)
       const t = (l.thread ?? {}) as Record<string, unknown>
       const thread = { id: text(t.id, 'the thread'), createdAt: whole(t.createdAt, 'the time of the thread'), tool: whole(t.tool, 'the version of the tool') }
       for (const k of ['model', 'effort', 'version']) text(l[k], `the ${k}`)
       if (l.how === 'resumed') {
-        if (s.thread?.id !== thread.id || s.thread.createdAt !== thread.createdAt) return wrong('a thread is gone on with that was not kept')
-        s.thread = { ...thread, last: s.thread.last }
-      } else if (l.how === 'new') s.thread = { ...thread, last: null }
+        if (had?.id !== thread.id || had.createdAt !== thread.createdAt) return wrong('a thread is gone on with that was not kept')
+        s.threads.set(provider, { ...thread, last: had.last })
+      } else if (l.how === 'new') s.threads.set(provider, { ...thread, last: null })
       else wrong('a thread is neither new nor gone on with')
+      attempt.thread = thread.id
       break
     }
     case 'taken': {
-      const { attempt } = mine()
-      if (!s.thread || attempt.taken !== null) return wrong('a message was taken with no thread, or twice')
-      attempt.taken = s.thread.last = text(l.id, "the provider's turn")
+      const { attempt } = mine(), thread = s.threads.get(provider)
+      if (!thread || attempt.taken !== null) return wrong('a message was taken with no thread, or twice')
+      attempt.taken = thread.last = text(l.id, "the provider's turn")
       break
     }
     case 'event': {
@@ -170,6 +214,7 @@ export function take(s: State, v: unknown): void {
       const e = heard.event
       if (e.project !== s.project || e.conversation !== s.conversation) wrong('an event is of another conversation')
       if (!running || e.turn !== running.turn.turn || e.attempt !== running.attempt.attempt) return wrong('an event is about an answer that is not under way')
+      of(running.turn.provider)
       const a = running.attempt
       if (e.seq !== a.next || a.closed) wrong('an event is out of its place')
       if (a.stopping && (e.type === 'say' || e.type === 'propose')) wrong('an event came after the stop')
@@ -194,10 +239,11 @@ export function take(s: State, v: unknown): void {
     }
     case 'new thread':
       if (running) wrong('a new thread was asked for while an answer was under way')
-      s.thread = null
-      s.fresh = s.turns.length
+      s.threads.delete(provider)
+      s.fresh.set(provider, s.turns.length)
       break
     case 'cut':
+      of(s.provider)
       if (l.of !== s.lines) wrong('a line says that another was cut short, and it was not')
       if (l.from !== undefined && whole(l.from, 'the first line that was cut') >= s.lines) wrong('a line says that more were cut short, and does not say which')
       break
