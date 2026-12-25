@@ -10,13 +10,15 @@ export function called(who: { name: string; kind: 'script' | 'model' }, first = 
 /** What our own side says of an answer, whoever gave it. `who` begins a sentence. */
 export const gaveUp = (who: string): string => `${who} gave up on this answer.`
 export const interrupted = (who: string): string => `${who} stopped this answer, and nobody here asked it to.`
+/** What is said of one that is set and has no second yes. */
+export const notThrough = (who: string): string => `${who} is set but not let through: nothing is sent to it.`
 
 export const WORDS: Record<Problem, string> = {
   'not signed in': 'Codex is not signed in. Sign in with Codex itself, then try again.',
   'no room': 'Codex has no room left for now.',
   'other version': 'This Codex is not the version this was written for.',
   'not found': 'Codex was not found on this machine.',
-  closed: 'Codex is set but not let through: nothing is sent to it.',
+  closed: notThrough('Codex'),
   'child died': 'Codex stopped running before the answer was over.',
   'no answer': 'Codex did not answer in time.',
   'turn failed': gaveUp('Codex'),

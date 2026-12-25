@@ -21,7 +21,7 @@ import type { Look, Looker } from './look.ts'
 import { createOffline } from './offline.ts'
 import type { Provider } from './provider.ts'
 import { Refusal } from './talk.ts'
-import { WORDS } from './words.ts'
+import { called, notThrough, WORDS } from './words.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -111,10 +111,28 @@ function named(env: Env, data: string, known: readonly Entry[]): { all: { entry:
   return { all: said.ids.map((id) => ({ entry: known.find((e) => e.id === id)!, at: { env, data, yes: live.ids.includes(id), odd: live.odd } })) }
 }
 
+/**
+ * One that has no second yes: it says who it is, is not ready, and sends nothing. The yes is held here, for
+ * whoever is live, so that an adapter that does not look at it starts nothing either.
+ */
+function shut(p: Provider, odd: string | null): Provider {
+  const { id, name, kind, at, model, goes, can } = p, why = notThrough(called(p, true)) + (odd ? ` ${odd}` : '')
+  return {
+    id, name, kind, at, model, goes, can,
+    ready: () => ({ ready: false, why }),
+    send(_, tell) {
+      tell.ended({ how: 'failed', problem: 'closed', words: why })
+      return { cancel() {}, abandon() {} }
+    },
+    close: () => p.close(),
+  }
+}
+
 /** Those who answer by these settings, made and not started. */
 export function providersOf(env: Env, data: string, known: readonly Entry[] = KNOWN): { providers: Provider[]; why?: string } {
   const { all, why } = named(env, data, known)
-  return { providers: all.map(({ entry, at }) => entry.make(at)), ...(why ? { why } : {}) }
+  const made = ({ entry, at }: (typeof all)[number]): Provider => (entry.live && !at.yes ? shut(entry.make(at), at.odd) : entry.make(at))
+  return { providers: all.map(made), ...(why ? { why } : {}) }
 }
 
 export type Looks = {

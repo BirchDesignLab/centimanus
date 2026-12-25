@@ -92,6 +92,25 @@ test('one more is an entry in the list: it is named, let through and looked at l
   assert.equal((await r.ended()).how, 'done')
 })
 
+test('the second yes is not left to the adapter: one that forgets it is closed all the same', async (t) => {
+  const p = puppet('forgets'), known = [...KNOWN, { ...third, id: 'forgets', make: () => p.provider }], data = folder(t)
+  for (const [live, open] of [[undefined, false], ['yes', false], ['codex', false], ['forgets,somebody', false], ['forgets', true]] as const) {
+    const env = { PATH: '', CENTIMANUS_TALK: 'forgets', ...(live === undefined ? {} : { CENTIMANUS_TALK_LIVE: live }) }
+    const { providers: [it] } = providersOf(env, data, known), is = it!.ready(), before = p.asks.length
+    assert.equal(is.ready, open, String(live))
+    if (!is.ready) assert.match(is.why, /Forgets is set but not let through/)
+    assert.deepEqual([it!.id, it!.goes, it!.can], ['forgets', p.provider.goes, p.provider.can], 'who it is can be read')
+    // Whoever calls it, and whatever they asked before.
+    const ended: unknown[] = [], tell = { event: () => ({ ok: true as const }), thread() {}, taken() {}, note() {}, ended: (e: unknown) => void ended.push(e) }
+    const run = it!.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, unsure: [], before: [] }, tell)
+    run.cancel()
+    run.abandon()
+    assert.equal(p.asks.length - before, open ? 1 : 0, String(live))
+    assert.deepEqual(ended.map((e) => (e as { how: string; problem?: string }).problem), open ? [] : ['closed'])
+    await it!.close()
+  }
+})
+
 for (const id of Object.keys(rigs)) {
   test(`${id}: it says who it is, where a text goes and what it can, and that starts nothing`, (t) => {
     const w = world(t, id), { p } = w
