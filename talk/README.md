@@ -33,6 +33,12 @@ You say what a screen should be, in plain words, and somebody answers with piece
 
 Each is `{ "what", "is", "words", "fix" }`, and `is` is `ready`, `missing` or `not known`. All of it is looked at, so you see everything that is missing at once; what hangs on a missing thing says `Not looked at`. Something that could not be learned is `not known`, never ready and never called missing: a program that is silent, says something else or says too much, or figures of Codex's that are not from just now. `ready` beside the items is true only when all of them are.
 
+**With Claude** it is the same six (`src/look-claude.ts`), and three of them say something else:
+
+- `version` is `claude --version`, held to the versions that were tested.
+- `sign-in` is always `not known`, so a look at Claude never says that everything is there. These conversations have a sign-in of their own, in the folder `talk/claude` of the data folder, and the engine knows only the one of its runs. `claude auth status` would say it, but no documentation says that it asks nobody, and the vendor's changelog says that it may renew a sign-in as it runs. So it is not started. You read the one command that signs in, with that folder in it, for a terminal of your own.
+- `windows` is what the last call left, with its age and whose figures they are. When they are older than `claude.ping-after`, or not there, that is said as `not known`. It does not stop a message, so `one more call` can be `ready` beside it.
+
 It is no promise. A message asks for its own room all the same, and what a look cannot learn for free stands in `unseen`: how it goes with the real model on your own sign-in.
 
 Two looks at once at the same one are one, and no answer is kept. The program has 10 seconds and the engine 40, and what does not answer is ended.
@@ -95,7 +101,7 @@ It can call the same one tool, over the same pipe, with no process of its own fo
 
 **A version is asked for before each message** (`claude --version`), and only one that was tested is taken: 2.1.331. Claude Code brings itself up to date, so it will be refused often. A new version goes into the list (`VERSIONS`) after a run of the probe.
 
-**Its sessions are its own.** Its config folder is `talk/claude` in the data folder, so your own sign-in, settings and history are not used, and it needs a sign-in of its own there. Of the variables here it is handed those of a short list (`ALONG`): what a program needs to start on Windows, macOS and Linux, your proxy, and your certificates (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`). Nothing else goes along, an API key or an address among it. The id of a session is made by us, and a message has an id made from its name.
+**Its sessions are its own.** Its config folder is `talk/claude` in the data folder, so your own sign-in, settings and history are not used, and it needs a sign-in of its own there. By its documentation one kind of sign-in is kept elsewhere, for the whole machine: a profile, from `ant auth login` or from a Console sign-in without a key. Whether Claude Code would use one here was not looked at. Of the variables here it is handed those of a short list (`ALONG`): what a program needs to start on Windows, macOS and Linux, your proxy, and your certificates (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`). Nothing else goes along, an API key or an address among it. The id of a session is made by us, and a message has an id made from its name.
 
 **Before a session is gone on with, its file is read**, and only read, twice: before the engine is asked for room, and right before the start. This is what is looked at:
 

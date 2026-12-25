@@ -156,6 +156,9 @@ function sessionIn(home: string, id: string): { at: number; messages: unknown[] 
     return 'odd'
   }
 }
+/** The version in what `claude --version` says, if that is all it says. */
+export const versionIn = (text: string): string | undefined => /^(\d[\w.+-]{0,39}) \(Claude Code\)$/.exec(text.trim())?.[1]
+
 /** The time we keep of a new session is that of our message to it. Its first entry is written as the message is read. */
 const WRITTEN_IN = 60_000
 
@@ -451,7 +454,7 @@ export function createClaude(o: ClaudeOptions): Provider {
       const env = claudeEnv(from, home)
       const said = await run(asking.program, env, times.ask, 4 * 1024)
       if (over) return
-      const version = said.ok ? /^(\d[\w.+-]{0,39}) \(Claude Code\)$/.exec(said.text.trim())?.[1] : undefined
+      const version = said.ok ? versionIn(said.text) : undefined
       if (!version) return fail('other version', `Which version this Claude Code is could not be learned, so nothing was sent: ${said.ok ? 'what it said is no version' : said.why}.`)
       if (!VERSIONS.includes(version)) fail('other version', `This Claude Code is ${version}. This was tested with ${VERSIONS.join(', ')}, and nothing was sent.`)
 

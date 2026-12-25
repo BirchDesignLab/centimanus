@@ -912,5 +912,5 @@ test('nobody can turn it on: it is in no list, by whatever setting, and nothing 
   }
   assert.deepEqual(fs.readdirSync(data), [])
   const src = path.join(import.meta.dirname, '..', 'src')
-  assert.deepEqual(fs.readdirSync(src).filter((f) => /createClaude|\.\/claude\.ts/.test(fs.readFileSync(path.join(src, f), 'utf8'))), ['claude.ts'])
+  assert.deepEqual(fs.readdirSync(src).filter((f) => /createClaude|\.\/claude\.ts/.test(fs.readFileSync(path.join(src, f), 'utf8'))), ['claude.ts', 'look-claude.ts'], 'the look only starts it for its version')
 })
