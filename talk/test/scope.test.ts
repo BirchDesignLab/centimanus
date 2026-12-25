@@ -184,6 +184,34 @@ test('an adapter that goes on with it all the same is not believed', (t) => {
   assert.ok(!r.lines.slice(from).some((l) => l.kind === 'thread'))
 })
 
+test('the code of before the scopes goes on in a thread that has one: that is no damage, and the next message is in a new one', (t) => {
+  const dir = folder(t), a = puppet('codex'), c = begun(talkOn(dir, a.provider)), file = journal(dir, c.where.conversation)
+  c.send('one')
+  a.last().tell.thread('new', { id: 'th', createdAt: 5, tool: 1 }, { ...by, account: 'c'.repeat(32) })
+  a.last().tell.taken('one')
+  a.last().tell.ended({ how: 'done', last: 0 })
+  // As that code writes them: neither the message nor the thread says where it is, or whose.
+  const base = fs.readFileSync(file, 'utf8'), n = base.trimEnd().split('\n').length, at = { turn: 't2', attempt: 0 }, head = { v: 1, ...c.where, ...at }
+  const more = (thread: object) => [
+    { kind: 'message', turn: 't2', message: 'mo', ...FIELDS, text: 'two', shared: 'two', model: 'codex-1' }, { kind: 'event', event: { ...head, seq: 0, type: 'open', subject: SUBJECT, base: 0 } },
+    { kind: 'thread', ...at, how: 'resumed', thread: { id: 'th', createdAt: 5, tool: 1 }, ...by, ...thread }, { kind: 'taken', ...at, id: 'two' },
+    { kind: 'event', event: { ...head, seq: 1, type: 'done' } }, { kind: 'ended', ...at, how: 'done' },
+  ].map((l, i) => `${JSON.stringify({ line: n + 1 + i, at: 9, provider: 'codex', ...l })}\n`).join('')
+  const there = (thread: object, over: object = { can: { propose: true, stop: true, resume: true, account: true } }) => {
+    fs.writeFileSync(file, base + more(thread))
+    return talkOn(dir, puppet('codex', over).provider)
+  }
+  const ask = { do: 'preview', ...c.where, provider: 'codex', text: '' }, scope = scopeOf(there({}), 'codex')
+  const next = there({}).ask(ask)
+  assert.deepEqual([next.thread, next.unseen, next.account], ['new', ['t1', 't2'], undefined])
+  // Where only whose it is was not said, the person is asked.
+  const known = there({ scope }).ask(ask)
+  assert.deepEqual([known.thread, known.account], ['resumed', 'not known'])
+  assert.equal(there({ scope, account: 'c'.repeat(32) }).ask(ask).account, undefined)
+  // Another one that is said is damage.
+  for (const thread of [{ scope: 'f'.repeat(32) }, { scope, account: 'd'.repeat(32) }, { scope: 7 }, { scope, account: 'somebody@example.com' }]) assert.equal(refused(() => there(thread).ask(ask)), 'damaged', JSON.stringify(thread))
+})
+
 test('a thread of before says no scope, and is not gone on with by a model; a script has none to say', (t) => {
   for (const [id, over, thread] of [['codex', {}, 'new'], ['codex', { scope: 'a' }, 'new'], ['offline', {}, 'resumed']] as const) {
     const dir = folder(t), a = puppet(id, over), c = begun(talkOn(dir, a.provider)), file = journal(dir, c.where.conversation)

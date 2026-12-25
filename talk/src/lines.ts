@@ -250,7 +250,8 @@ export function take(s: State, v: unknown): void {
       const as = { ...thread, ...(scope === undefined ? {} : { scope }), ...(account === undefined ? {} : { account }) }
       if (l.how === 'resumed') {
         if (had?.id !== thread.id || had.createdAt !== thread.createdAt) return wrong('a thread is gone on with that was not kept')
-        if (had.scope !== scope) return wrong('a thread is gone on with somewhere else than where it was made')
+        // The code of before the scopes says none, and goes on with a thread that has one. Where that was is not known.
+        if (scope !== undefined && had.scope !== scope) return wrong('a thread is gone on with somewhere else than where it was made')
         if (account !== undefined && had.account !== undefined && isOther(had.account, account)) return wrong('a thread is gone on with on another account')
         // Less may be said this time, and what was known of it still is. Where nothing is said, it is not known from here on.
         s.threads.set(provider, { ...as, ...(account === undefined ? {} : { account: withMore(had.account, account) }), last: had.last })
