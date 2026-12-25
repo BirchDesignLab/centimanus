@@ -85,13 +85,28 @@ These limits hold the model, not the program: `codex` itself runs with your righ
 
 This is what the adapter (`src/claude.ts`) does once it is let into the list. Each answer is one start of the installed Claude Code (`claude -p`, with JSON lines both ways), for `claude-haiku-5-5` at `low`, and it is closed when the answer is over.
 
-It can call the same one tool, over the same pipe, with no process of its own for it. Every tool of Claude Code itself is off. No settings, hooks, skills, instructions, tool servers or memory of yours are read, nothing can be approved, and its folder is an empty one. What it begins with is held to that: our one tool, our one tool server, no skill, no plugin but those built into it, nothing to be asked for, the version and the model. If anything is other than it was given, or its model as much as asks for another tool, the program is ended.
+It can call the same one tool, over the same pipe, with no process of its own for it. Every tool of Claude Code itself is off. No settings, hooks, skills, instructions, tool servers or memory of yours are read, nothing can be approved, and its folder is an empty one. Settings that an organization put on this machine for everybody still hold, their hooks included: nothing here turns those off. What it begins with is held to that: our one tool, our one tool server, no skill, no plugin but the three that are built into the tested version, nothing to be asked for, the version, the model, and that Anthropic serves it. If anything is other than it was given, the program is ended.
+
+**It is ended as well** when a line of it, of whatever kind, has a tool that is not ours in it: a call, the name of one, the answer of one, a task, a hook or a permission that was refused. A line of a kind that is not known, with none of that in it, is passed over, and a note says so once in an answer. The known kinds are those that were seen and those in the documentation of the Agent SDK. An answer that is over before Claude Code has said what it has is never called whole.
+
+**What is not held:** which sign-in or key it uses. It says where a key is from (`apiKeySource`), but what it says there once it is signed in was never seen.
 
 **That is seen late.** Claude Code says what it has only as it takes the message, a few milliseconds before it asks the model. So where a limit did not hold, you read that the message may have gone out, never that nothing was sent. And ending it takes a moment: after a tool that it was not given, one more request reached the model before it had gone.
 
 **A version is asked for before each message** (`claude --version`), and only one that was tested is taken: 2.1.331. Claude Code brings itself up to date, so it will be refused often. A new version goes into the list (`VERSIONS`) after a run of the probe.
 
-**Its sessions are its own.** Its config folder is `talk/claude` in the data folder, so your own sign-in, settings and history are not used, and it needs a sign-in of its own there. Variables that name an agent or its vendor are not handed on, an API key or address in them included. The id of a session is made by us, and a message has an id made from its name. Before a session is gone on with, its file is read, and only read: if its id, the time of its first entry or our last message is not as it was left, or the file cannot be read as the tested version writes it, it is not gone on with. By its documentation Claude Code removes a session after 30 days. The conversation is then still here, and its thread is gone.
+**Its sessions are its own.** Its config folder is `talk/claude` in the data folder, so your own sign-in, settings and history are not used, and it needs a sign-in of its own there. Of the variables here it is handed those of a short list (`ALONG`): what a program needs to start on Windows, macOS and Linux, your proxy, and your certificates (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`). Nothing else goes along, an API key or an address among it. The id of a session is made by us, and a message has an id made from its name.
+
+**Before a session is gone on with, its file is read**, and only read, twice: before the engine is asked for room, and right before the start. This is what is looked at:
+
+- its id, on every line, and the time of its first entry;
+- every line that holds a message is the person's or the model's, and going back from the last line, each to the one it hangs on, comes through all of them to one beginning. Beside that way there are only answers of our tool, each at its call. The one other line with a message is the copy of a request that Claude Code keeps beside the session, which has no place in it;
+- after our last message there are only answers, answers of our tool, the mark of a stop, and what Claude Code asks of the model when an answer was cut by its length;
+- no other tool is in it, it was not shortened, and its last line is whole.
+
+If any of that is not so, it is not gone on with, and you read that the thread is not as it was left. A session in which Claude reached for another tool is one of those. **What this cannot see:** other words under an id of ours, and an answer that somebody else wrote in the right place. Nobody but Claude Code writes in that folder. A line of a kind that is not known and holds no message is passed over.
+
+**A thread is never shortened.** Claude Code would put a summary in the place of a long conversation, and go on as if nothing were missing. That is turned off (`DISABLE_COMPACT`, `DISABLE_AUTO_COMPACT`). If it began all the same, it is ended at the first word of it. A thread that is full ends with words that say so, and a new one goes on from there. By its documentation Claude Code removes a session after 30 days. The conversation is then still here, and its thread is gone.
 
 **What Claude Code adds to a message by itself**, with no switch found for it: a line that it is a Claude agent, and a text about where it runs. That has the path of its empty folder (which can hold your name), whether it is in a git repository, the system and its version, the shell, the name of the model and the date. The request around it has a number that stands for this installation.
 
@@ -99,13 +114,17 @@ It can call the same one tool, over the same pipe, with no process of its own fo
 
 - The model was offered our one tool and nothing else, on every request.
 - Asked for Bash, Write, Read, Task, ToolSearch, `EndConversation` or another tool server, it was ended, and nothing was written.
-- The hooks, tool servers, skill and instructions in its config folder and in a project above its folder did nothing. Without our settings they did, and it tried to reach Anthropic as well.
+- The hooks, tool servers, skill and instructions (`CLAUDE.md`) in its config folder and in a project above its folder did nothing. Without our settings they did, and it tried to reach Anthropic as well.
+- An `AGENTS.md` above its folder, and one in it, was not given to the model, though a setting asked for it. Without our settings it was. With our switch for instructions left out it was still not given, so something else of ours keeps it out too. One in the config folder was not read either way.
+- A model that said that nearly all of its window was used, and one that refused a message as too long: the thread ended as full. With both switches against shortening left out, Claude Code began to shorten the session each time and was ended, after one or two more requests to the model. One of the two alone was enough to keep it from that.
+- After an answer that was cut by its length Claude Code asked the model for the rest by itself, and the session was gone on with. So it was after a stop in the middle of two calls.
+- At a made-up address it says that Anthropic does not serve it, which would end every answer. The probe changes that one field before the adapter reads it, and prints that it did.
 - With one flag changed on purpose (the permission mode, a tool, the model) it was ended as it began. The request had gone out by then.
 - `/cost` and `@file` in a message reached the model as text.
 - Text and proposals came through, a stop was confirmed, also one asked for before Claude had begun, and a session was gone on with after an end, after a stop and after it was ended in the middle of an answer.
 - It tried to reach nothing but the made-up model, as far as its proxy settings and one look at its connections, during one answer, show.
 
-**What was not:** a message to the real model, a sign-in, the limits of an account and what is said when they are reached, a long session that Claude Code shortens by itself, and another system than Windows. The stop, the tool over the pipe and the form of a session's file are in no document.
+**What was not:** a message to the real model, a sign-in, what it says of its key or its server then, the limits of an account and what is said when they are reached, a session that is long in fact, settings for the whole machine, and another system than Windows. The stop, the tool over the pipe and the form of a session's file are in no document.
 
 ## Before a message goes out
 
@@ -128,10 +147,10 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `provider
 | `conversation` | the project, and what was selected when it began |
 | `message` | what you typed, and `shared`. It begins attempt 0 of a turn. `model` is the one that was asked for, where there is one. `unseen` has the turns that the thread did not have, oldest first, and `included` those of them that went along. Both are only there when there were any unseen |
 | `retry` | the same turn again, with a higher `attempt`. It has `unseen`, `included` and `shared` of its own where that is not what the try before it was given: the last line that says so counts, and the message's own if none does |
-| `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays. For Claude, whose sessions we read ourselves, it is a minute either way |
+| `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays. For Claude, whose sessions we read ourselves, it is a minute either way, and [more is looked at](#what-claude-could-do) |
 | `taken` | the provider has the message |
 | `event` | one event of the answer |
-| `note` | something to know that changes nothing: a refused proposal or request, a late event, another model, a call the engine stopped counting |
+| `note` | something to know that changes nothing: a refused proposal or request, a late event, a line of a kind that is not known, another model, a call the engine stopped counting |
 | `stopping` | you asked for a stop. Nothing more of the answer is let in |
 | `ended` | how the attempt ended: `done`, `failed`, `cancelled` or `broken off`. This is the end to go by |
 | `new thread` | you asked for a new thread of that provider. The others keep theirs |
