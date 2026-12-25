@@ -42,7 +42,7 @@ export const CLAUDE_MODEL = 'claude-haiku-5-5'
 export const CLAUDE_EFFORT = 'low'
 
 /** Who gets the text and where it stays. What Claude Code adds was seen of the real one (`talk/README.md`). */
-const GOES = 'Exactly this goes to Claude, at Anthropic, on your own sign-in, when you press Send. With it go our fixed instructions and the description of our one tool. Claude Code adds a line that says it is a Claude agent, and a few about where it runs: the path of an empty folder on this machine and whether it is in a git repository, the system and its version, the shell, the name of the model and the date. It keeps the session in a folder of its own on this machine, and the inbox keeps this text. How long Anthropic keeps it follows your own settings there.'
+const GOES = 'Exactly this goes to Claude, at Anthropic, on your own sign-in, when you press Send. With it go our fixed instructions and the description of our one tool. Claude Code adds a line that says it is a Claude agent, and a few about where it runs: the path of an empty folder on this machine and whether it is in a git repository, the system and its version, the shell, the name of the model and the date. Around it goes a number that stands for this installation of it. It keeps the session in a folder of its own on this machine, and the inbox keeps this text. How long Anthropic keeps it follows your own settings there.'
 
 const TIMES = {
   /** For the version, and for the answer to what is asked before the message. */
