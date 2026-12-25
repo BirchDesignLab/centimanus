@@ -21,14 +21,17 @@ export function chosenSays(all: readonly Provider[], to: string | null, now: { a
   return out.join(' ')
 }
 
+/** Of a thread that was kept: whose it is by now is not known, and the person says whether to go on in it. */
+export const doubts = (name: string): string => `${name} would go on in an earlier thread. Whether that is of the account signed in now cannot be checked. If you changed the account since, a new one is safer.`
+
 /** What is said before a message crosses to one that has not seen all of it. */
 export function crossingSays(p: Provider, { shown, ticks }: Crossing): { head: string; thread: string; along: string } {
   const name = alone(p.name)
   if (!shown) return { head: `What ${name} would get`, thread: '', along: '' }
   const n = shown.unseen.length
   return {
-    head: n ? `${name} has not seen ${many(n, 'message')}` : `${name} has seen all of this`,
-    thread: shown.thread === 'new' ? 'It begins a thread of its own and knows nothing of what was said here.' : 'It goes on in its own earlier thread and knows only what is in that.',
+    head: n ? `${name} has not seen ${many(n, 'message')}` : shown.doubt ? `Go on in ${name}'s earlier thread?` : `${name} has seen all of this`,
+    thread: shown.doubt ? doubts(name) : shown.thread === 'new' ? 'It begins a thread of its own and knows nothing of what was said here.' : 'It goes on in its own earlier thread and knows only what is in that.',
     along: !n ? '' : !ticks.length ? 'None of it goes along unless you tick it.' : ticks.length === n ? 'All of it goes along.' : `${ticks.length} of ${n} ${ticks.length === 1 ? 'goes' : 'go'} along.`,
   }
 }

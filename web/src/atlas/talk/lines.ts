@@ -21,7 +21,10 @@ export type Answer = {
   shared?: string
 }
 /** One message, with its answers: the last is the one that counts, those before it were tried again. */
-export type Said = { turn: string; provider: ProviderId; message: string; label: string; text: string; shared: string; answers: Answer[] }
+export type Said = { turn: string; provider: ProviderId; message: string; label: string; text: string; shared: string; answers: Answer[]
+  /** The place it went to, where the line says so: see `Answerer`. */
+  scope?: string
+}
 /** The exact texts that went out for a message, each with the tries it was for, from 1. One text for tries that follow each other. */
 export function givenTo(s: Said): { from: number; to: number; shared: string }[] {
   const all = [{ from: 1, to: 1, shared: s.shared }]
@@ -66,8 +69,8 @@ export function read(h: Heard, l: Line): Heard {
   switch (l.kind) {
     case 'conversation': return { ...next, provider: l.provider }
     case 'message': {
-      const { turn, provider, message, label, text, shared } = l
-      return { ...next, provider, thread: provider === h.provider ? h.thread : null, turns: [...h.turns, { turn, provider, message, label, text, shared, answers: [answer(0)] }] }
+      const { turn, provider, message, label, text, shared, scope } = l
+      return { ...next, provider, thread: provider === h.provider ? h.thread : null, turns: [...h.turns, { turn, provider, message, label, text, shared, answers: [answer(0)], ...(scope === undefined ? {} : { scope }) }] }
     }
     case 'retry': return { ...next, turns: h.turns.map((t) => (t.turn === l.turn ? { ...t, answers: [...t.answers, { ...answer(l.attempt), ...(l.shared === undefined ? {} : { shared: l.shared }) }] } : t)) }
     case 'thread': return { ...next, thread: { how: l.how, model: l.model } }

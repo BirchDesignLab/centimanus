@@ -13,6 +13,18 @@ export const interrupted = (who: string): string => `${who} stopped this answer,
 /** What is said of one that is set and has no second yes. */
 export const notThrough = (who: string): string => `${who} is set but not let through: nothing is sent to it.`
 
+/** What is said where a message would go to another place than the person saw, or than it was written for. */
+export const hasMoved = (who: string): string => `Where messages to ${who} go has changed since this page showed it. Nothing was sent.`
+export const movedSince = (who: string): string => `Where messages to ${who} go has changed since this message was written, or was not kept with it. Send it as a new message. Nothing was sent.`
+/** The question that a person is asked of a thread of before. It claims nothing of any account. */
+export const accountUnknown = (who: string): string => `The inbox cannot tell whether the account that ${who} is signed in to now is the one this thread was made with. Go on with the thread all the same, or start a new one, which will not know what was said. Nothing was sent.`
+/** Said only where something that is known of both sign-ins is not the same. */
+export const otherAccount = (who: string): string => `The sign-in of ${who} is another one than this thread was made with, so it is not gone on with. Sign in as before, or start a new thread. Nothing was sent.`
+/** What is said where a message that is there already is asked for in the name of another. */
+export const wentTo = (who: string): string => `This message went to ${who}, and to nobody else. For another it is a new message.`
+/** What a page is told that is older than the scopes. */
+export const oldPage = (who: string): string => `This page does not say where a message to ${who} is to go. Load the page again. Nothing was sent.`
+
 /** What is said of each problem, by the name of who answers. */
 const wordsOf = (name: string): Record<Problem, string> => ({
   'not signed in': `${name} is not signed in. Sign in with ${name} itself, then try again.`,
@@ -35,6 +47,8 @@ const wordsOf = (name: string): Record<Problem, string> => ({
   'too long': 'This conversation is as long as it may be. Start another.',
   restarted: 'The inbox stopped while this answer was under way.',
   'shut down': 'The inbox was closed while this answer was under way.',
+  'account not known': `This time ${name} did not say enough of its sign-in to tell whether the account is still the same, so the thread was left as it is, and nothing was sent. If you try again, you are asked whether to go on with it.`,
+  'place changed': `While this message was made ready, the folder with the sign-in of ${name} came to be another one, so nothing was sent. Send it as a new message.`,
   script: 'The offline script was told to stop here.',
 })
 /** Codex's. Those that name nobody are everybody's. */

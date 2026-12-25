@@ -8,7 +8,6 @@
 // that is data stands on one line each, as JSON with no line end of any sort in it, before the one line
 // that says "The person typed:". Whatever comes after that line is theirs.
 
-import crypto from 'node:crypto'
 import { COLUMNS, isPieceId, KINDS, readBox, readEvent, readTexts, ROWS } from '../../atlas/src/canvas/events.ts'
 import type { Box, Kind, Texts } from '../../atlas/src/canvas/events.ts'
 import type { State } from './lines.ts'
@@ -145,9 +144,6 @@ export function retold(shared: string, earlier: Earlier): string {
   const rows = shared.slice(0, at).split('\n').filter((l) => !l.startsWith(EARLIER) && !l.startsWith(ALONG))
   return [...rows, ...earlierRows(earlier)].join('\n') + shared.slice(at)
 }
-
-/** What a text is known by: the sha-256 of its bytes. One byte more is another text. Nothing in one is half a character, so no two have the same bytes. */
-export const digestOf = (shared: string): string => crypto.createHash('sha256').update(shared, 'utf8').digest('hex')
 
 /** The design in a text that `sharedOf` made, as a provider can read it there, or null when none went along. */
 export function designIn(shared: string): Omit<Shared, 'picked'> | null {

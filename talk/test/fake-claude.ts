@@ -12,6 +12,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { linesIn } from './whole.ts'
 
 type Line = Record<string, unknown>
 export type Step =
@@ -83,7 +84,7 @@ function main(dir: string, args: string[]): void {
       return false
     }
   }
-  const before = fs.readFileSync(at('heard.jsonl'), 'utf8').trim().split('\n').flatMap((l) => (JSON.parse(l) as { started?: { pid: number } }).started?.pid ?? [])
+  const before = linesIn<{ started?: { pid: number } }>(at('heard.jsonl')).flatMap((l) => l.started?.pid ?? [])
   note({ started: { ...how, beside: before.filter(lives) } })
 
   const flag = (name: string): string | undefined => args[args.indexOf(name) + 1 || args.length]
@@ -107,7 +108,7 @@ function main(dir: string, args: string[]): void {
   }
   if (!resumed && fs.existsSync(kept)) return void process.exit(1)
   fs.mkdirSync(path.dirname(kept), { recursive: true })
-  for (const l of resumed ? fs.readFileSync(kept, 'utf8').trim().split('\n').map((x) => JSON.parse(x) as Line) : []) {
+  for (const l of resumed ? linesIn<Line>(kept) : []) {
     if (typeof l.uuid !== 'string') continue
     last = l.uuid
     if (l.message) waiting = l.type === 'user'
@@ -288,4 +289,8 @@ function main(dir: string, args: string[]): void {
   if (plan.stays) setInterval(() => { if (plan.stays === 'until go' && fs.existsSync(at('go'))) process.exit() }, 5)
 }
 
-if (import.meta.main) main(process.argv[2]!, process.argv.slice(3))
+if (import.meta.main) {
+  // Its test is given up after a minute. One that was told to stay does not outlive that by much.
+  setTimeout(() => process.exit(9), 90_000).unref()
+  main(process.argv[2]!, process.argv.slice(3))
+}

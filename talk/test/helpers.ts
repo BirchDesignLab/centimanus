@@ -1,6 +1,7 @@
 // What the tests of the conversations share: a folder of their own, a provider that says what the test
 // tells it to, and a reader to wait on. Nothing here waits by the clock.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +11,7 @@ import type { Line } from '../src/lines.ts'
 import type { About, Ask, Provider, Tell } from '../src/provider.ts'
 import { createTalk, Refusal } from '../src/talk.ts'
 import type { Talk } from '../src/talk.ts'
+import { wait } from './wait.ts'
 
 // What a test has to close before its folder can go, the last made first.
 const closers = new WeakMap<TestContext, (() => Promise<unknown> | void)[]>()
@@ -65,22 +67,21 @@ export function reading(talk: Talk, where: { project: string; conversation: stri
     },
     gone: (why) => void gone.push(why),
   })
-  const until = (is: (l: Line) => boolean, from = 0): Promise<Line> =>
-    new Promise((resolve) => {
-      const look = (): void => {
-        const found = lines.slice(from).find(is)
-        if (!found) return
-        waits.delete(look)
-        resolve(found)
-      }
-      waits.add(look)
-      look()
-    })
-  return { lines, gone, stop, until, ended: (from = 0) => until((l) => l.kind === 'ended', from) as Promise<Extract<Line, { kind: 'ended' }>> }
+  const until = (is: (l: Line) => boolean, from = 0, what = `a line of which this is so: ${is}`): Promise<Line> =>
+    wait(what, () => lines.slice(from).find(is), { waits, heard: () => ({ from, kinds: kindsIn(lines), last: lines.at(-1), gone }) })
+  return { lines, gone, stop, until, ended: (from = 0) => until((l) => l.kind === 'ended', from, 'the end of an answer') as Promise<Extract<Line, { kind: 'ended' }>> }
 }
 
 export const eventsIn = (lines: Line[]): CanvasEvent[] => lines.flatMap((l) => (l.kind === 'event' ? [l.event] : []))
 export const kindsIn = (lines: Line[]): string[] => lines.map((l) => (l.kind === 'event' ? l.event.type : l.kind))
+
+/** Where a message to one goes, as a page is told it. */
+export const scopeOf = (talk: Talk, id: string): string => (talk.ask({ do: 'state' }).providers as { id: string; scope: string }[]).find((p) => p.id === id)!.scope
+/** The one form of what a yes is for, made by hand: who gets it, where that is, and the bytes of the text. */
+export function digestFor(talk: Talk, id: string, shared: string): string {
+  const p = (talk.ask({ do: 'state' }).providers as { id: string; at: string; scope: string }[]).find((x) => x.id === id)!
+  return crypto.createHash('sha256').update(`${JSON.stringify([p.id, p.at, p.scope])}\n${shared}`).digest('hex')
+}
 
 /** What a preview of these fields says to be told of: the turns that were not seen, and the text by its digest. */
 export function told(talk: Talk, asked: Record<string, unknown>): { unseen: unknown; digest: unknown } {

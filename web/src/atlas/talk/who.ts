@@ -11,6 +11,8 @@ export type Answerer = {
   /** Where the text goes, in a word or two, and the adapter's own sentences on who gets it and where it stays. */
   at: string; goes: string
   model: string | null
+  /** One word for where that is and whose, as the server has it: another word is another place, under whatever id. Empty where it is not said. */
+  scope: string
   can: { propose: boolean; stop: boolean; resume: boolean }
   ready: boolean; why: string
 }
@@ -24,11 +26,11 @@ const text = (v: unknown): v is string => typeof v === 'string'
 export const isId = (v: unknown): v is ProviderId => text(v) && v !== 'none' && /^[a-z][a-z0-9-]{0,39}$/.test(v)
 
 function answerer(v: unknown): Answerer[] {
-  const { id, name, kind, at, model, goes, can, ready, why } = (v ?? {}) as Record<string, unknown>
+  const { id, name, kind, at, model, goes, scope, can, ready, why } = (v ?? {}) as Record<string, unknown>
   if (!isId(id) || !text(name) || !name || (kind !== 'script' && kind !== 'model') || !text(at) || !text(goes) || !(model === null || text(model)) || typeof can !== 'object' || !can) return []
   // What is not said is a no.
   const may = can as Record<string, unknown>
-  return [{ id, name, kind, at, model, goes, can: { propose: may.propose === true, stop: may.stop === true, resume: may.resume === true }, ready: ready === true, why: text(why) ? why : '' }]
+  return [{ id, name, kind, at, model, goes, scope: text(scope) ? scope : '', can: { propose: may.propose === true, stop: may.stop === true, resume: may.resume === true }, ready: ready === true, why: text(why) ? why : '' }]
 }
 /** The server's answer as a list. One that cannot be read is left out, since nobody could say who gets the message. */
 export function readListed(v: Record<string, unknown>): Listed {
@@ -51,6 +53,9 @@ export function whoFor(list: Listed, mine: ProviderId | null): Who {
 /** The list with one of them out for now, by what a refusal said. */
 export const without = (list: Listed | null, id: ProviderId | null, why: string): Listed =>
   (list && one(list, id) ? { ...list, all: list.all.map((a) => (a.id === id ? { ...a, ready: false, why } : a)) } : { all: [], first: null, why })
+
+/** Whom a request is for, and at which place, so that the server refuses it where that is another by now. */
+export const toOne = (provider: ProviderId, scope: string | undefined): { provider: ProviderId; scope?: string } => (scope ? { provider, scope } : { provider })
 
 export const nameOf = (list: Listed | null, id: ProviderId): string => one(list, id)?.name ?? id
 /** How one is called in the middle of a sentence. A script is a thing, and has a "the". */

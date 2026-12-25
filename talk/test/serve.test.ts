@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { Line } from '../src/lines.ts'
 import { closing, FIRST, folder, kindsIn } from './helpers.ts'
+import { wait, within } from './wait.ts'
 
 const ENTRY = path.join(import.meta.dirname, '..', 'src', 'main.ts')
 type Said = { id?: number | null; ok?: boolean; code?: string; of?: number; line?: string; gone?: string; [k: string]: unknown }
@@ -28,29 +29,21 @@ function start(t: TestContext, data: string, set: Record<string, string> = { CEN
     for (const w of [...waits]) w()
   })
   const gone = new Promise<number | null>((resolve) => p.on('exit', resolve))
-  const until = (is: (s: Said) => boolean): Promise<Said> => new Promise((resolve) => {
-    const look = (): void => {
-      const found = said.find(is)
-      if (found) {
-        waits.delete(look)
-        resolve(found)
-      }
-    }
-    waits.add(look)
-    look()
-  })
+  /** Its end, for a test to wait on. */
+  const ends = (): Promise<number | null> => within('the end of the process', gone, () => said)
+  const until = (is: (s: Said) => boolean, what = `something said of which this is so: ${is}`): Promise<Said> => wait(what, () => said.find(is), { waits, heard: () => said })
   let ids = 0
   const tell = (text: string): void => void p.stdin.write(`${text}\n`)
   const ask = (asked: object): Promise<Said> => {
     const id = ++ids
     tell(JSON.stringify({ id, ...asked }))
-    return until((s) => s.id === id)
+    return until((s) => s.id === id, `an answer to ${JSON.stringify(asked)}`)
   }
   closing(t, async () => {
     p.kill()
     await gone
   })
-  return { p, said, until, ask, tell, gone, linesOf: (of: number) => said.flatMap((s) => (s.of === of && s.line ? [JSON.parse(s.line) as Line] : [])) }
+  return { p, said, until, ask, tell, ends, linesOf: (of: number) => said.flatMap((s) => (s.of === of && s.line ? [JSON.parse(s.line) as Line] : [])) }
 }
 
 const subject = { provider: 'offline', subject: 's', label: 'l' }
@@ -74,7 +67,7 @@ test('it answers in lines, tells a conversation as it is written, and ends when 
   assert.equal((await s.until((x) => x.id === null)).code, 'bad request')
   assert.equal(s.linesOf(3).length, 5, 'nothing more is told')
   s.p.stdin.end()
-  assert.equal(await s.gone, 0)
+  assert.equal(await s.ends(), 0)
   const kept = fs.readFileSync(path.join(data, 'talk', String(conversation), 'journal.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Line)
   const end = kept.at(-1)
   assert.ok(end?.kind === 'ended' && end.how === 'broken off' && end.problem === 'shut down')
@@ -90,7 +83,7 @@ test('killed in the middle of an answer: the next process says it was broken off
   await s.ask({ do: 'send', ...where, message: 'm', base: 0, text: FIRST, ...subject })
   await s.until((x) => !!x.line?.includes('"seq":2'))
   s.p.kill()
-  await s.gone
+  await s.ends()
   const next = start(t, data)
   const kept = (await next.ask({ do: 'kept', ...where })) as { lines?: Line[] }
   const end = kept.lines?.at(-1)
@@ -106,7 +99,7 @@ test('a second process on the same folder is refused, and has it once the first 
   const no = await two.ask({ do: 'state' })
   assert.deepEqual([no.ok, no.code], [false, 'nobody'])
   one.p.stdin.end()
-  await one.gone
+  await one.ends()
   assert.equal((await two.ask({ do: 'state' })).ok, true)
 })
 
@@ -116,7 +109,9 @@ test('with Codex named and no second yes, it says why, keeps nothing and starts 
   const state = await s.ask({ do: 'state' })
   assert.deepEqual([state.provider, state.ready], ['codex', false])
   assert.match(String(state.why), /not let through/)
-  assert.equal((await s.ask({ do: 'start', project: 'demo', ...subject, provider: 'codex' })).code, 'nobody')
+  const { scope } = (state.providers as { scope: string }[])[0]!, begin = { do: 'start', project: 'demo', ...subject, provider: 'codex' }
+  assert.equal((await s.ask({ ...begin, scope })).code, 'nobody')
+  assert.equal((await s.ask(begin)).code, 'other provider', 'who is live comes from the settings')
   assert.deepEqual(fs.readdirSync(path.join(data, 'talk')).filter((n) => !n.startsWith('serve.hold')), [])
 })
 
@@ -154,5 +149,5 @@ test('a program of that name on PATH is asked for its version and nothing else, 
   // Its input closes in the middle of another, and it goes.
   s.tell(JSON.stringify({ id: 'more', do: 'look' }))
   s.p.stdin.end()
-  assert.equal(await s.gone, 0)
+  assert.equal(await s.ends(), 0)
 })

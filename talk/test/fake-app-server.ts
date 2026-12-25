@@ -173,4 +173,8 @@ function main(dir: string): void {
   if (plan.stays) setInterval(() => {}, 60_000)
 }
 
-if (import.meta.main) main(process.argv[2]!)
+if (import.meta.main) {
+  // Its test is given up after a minute. One that was told to stay does not outlive that by much.
+  setTimeout(() => process.exit(9), 90_000).unref()
+  main(process.argv[2]!)
+}

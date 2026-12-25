@@ -10,7 +10,7 @@ import type { TestContext } from 'node:test'
 import type { Line } from '../src/lines.ts'
 import { designIn, LONGEST_DESIGN, LONGEST_SHARED, retold, sharedOf } from '../src/shared.ts'
 import { LONGEST_TEXT, MOST_BYTES } from '../src/talk.ts'
-import { begun, folder, journal, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
+import { begun, digestFor, folder, journal, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
 
 const ENDS = /\r\n|[\n\r\u2028\u2029\u0085]/
 const by = { model: 'm', effort: 'low', version: '1' }
@@ -145,11 +145,11 @@ test('a list that is another by then is told anew, with what of the wish can sti
 
 const sha = (text: string): string => crypto.createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')
 
-test('a preview names its text by the sha-256 of its bytes, and none where there is no text', (t) => {
+test('a preview names what a yes is for by the sha-256 of one form: who gets it, where that is, and the bytes of the text', (t) => {
   const w = world(t)
-  for (const over of [{}, { include: ['t1'] }, { text: 'caf\u00e9 \ud83d\ude00' }, { provider: 'codex' }]) {
+  for (const over of [{}, { include: ['t1'] }, { text: 'caf\u00e9 \ud83d\ude00' }, { provider: 'codex' }] as { provider?: string }[]) {
     const { shared, digest } = w.preview(over)
-    assert.equal(digest, sha(shared), JSON.stringify(over))
+    assert.equal(digest, digestFor(w.talk, over.provider ?? 'other-one', shared), JSON.stringify(over))
   }
   assert.equal(w.preview({ text: ' ' }).digest, null)
 })
@@ -165,7 +165,7 @@ test('a yes is to one text: with another by then nothing is sent, and the text a
     const is = no(over, text)
     assert.equal(is?.code, 'other text', what)
     assert.deepEqual(is.now, w.preview({ ...base, ...over, ...(text === undefined ? {} : { text }) }), what)
-    assert.match(is.message, /not the text that was shown\. Nothing was sent/)
+    assert.match(is.message, /not what was shown\. Nothing was sent/)
   }
   // Two that look alike are two, and have other bytes.
   const [one, two] = ['caf\u00e9', 'cafe\u0301'] as const, seen = w.preview({ ...base, text: one }).digest
@@ -176,7 +176,7 @@ test('a yes is to one text: with another by then nothing is sent, and the text a
   for (const odd of ['', 'x', digest.toUpperCase(), `${digest} `, digest.slice(1), 7, null, [digest]]) assert.equal(no({ digest: odd })?.code, 'bad request', JSON.stringify(odd))
   assert.deepEqual([w.r.lines.length, w.b.asks.length], [lines, 0], 'nothing is written or asked')
   assert.equal(no({}), null)
-  assert.equal(sha(w.messages().at(-1)!.shared), digest)
+  assert.equal(digestFor(w.talk, 'other-one', w.messages().at(-1)!.shared), digest)
 })
 
 test('an answer that came anew since it was shown is another text, though the turns are the same', (t) => {

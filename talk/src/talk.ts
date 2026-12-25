@@ -9,18 +9,24 @@
 // SEVERAL MAY ANSWER. A request names who it is for, and that is held to the list this was made with. Each
 // has a thread of its own and knows only the turns that thread has. A message to one that has not seen all
 // of the conversation goes only when the request says so, and its text says it too. Which of the turns it has
-// not seen go along is the person's to say, by name, and what they say yes to is one exact text.
+// not seen go along is the person's to say, by name, and what they say yes to is one exact text for one of them.
+//
+// WHERE IT GOES. One who answers can come to be at another place under the same name: another account, or a
+// folder with another sign-in. `goesTo` (`scope.ts`) says where that is, the page gives it back with what it
+// asks, and a thread that was made elsewhere is not gone on with. Whose account it is there not everybody can
+// tell. So a thread from before this program began is gone on with only once the person has said so.
 
 import crypto from 'node:crypto'
 import { readEvent } from '../../atlas/src/canvas/events.ts'
 import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
 import { begin, open, write } from './book.ts'
 import type { Book, Reader } from './book.ts'
-import { Damaged, isConversation, isPart, isProvider, runningOf, sinceFresh, standing, toldIn } from './lines.ts'
+import { Damaged, isConversation, isPart, isProvider, runningOf, sinceFresh, sinceIn, standing, threadIn, toldIn } from './lines.ts'
 import type { Attempt, End, ProviderId, State, Turn } from './lines.ts'
 import type { Ask, Provider, Run, Taken, Tell } from './provider.ts'
-import { digestOf, earlierOf, LONGEST_SHARED, readDesign, retold, sharedOf } from './shared.ts'
-import { called, gaveUp, interrupted, WORDS } from './words.ts'
+import { digestOf, goesTo, isScope, isWhole } from './scope.ts'
+import { earlierOf, LONGEST_SHARED, readDesign, retold, sharedOf } from './shared.ts'
+import { accountUnknown, called, gaveUp, hasMoved, interrupted, movedSince, oldPage, wentTo, WORDS } from './words.ts'
 
 /** How long a stop may take before our side closes the answer. */
 export const CANCEL_MS = 8_000
@@ -32,7 +38,7 @@ export const MOST_BYTES = { begin: 3 * 1024 * 1024, stop: 4 * 1024 * 1024 }
 const MOST_WAITING = 200
 
 /** Why a request is refused: `code` for the page, the words for the person. */
-export type Code = 'bad request' | 'no conversation' | 'damaged' | 'nobody' | 'other provider' | 'unseen turns' | 'other text' | 'under way' | 'over' | 'too long' | 'too much' | 'not written' | 'failed'
+export type Code = 'bad request' | 'no conversation' | 'damaged' | 'nobody' | 'other provider' | 'unseen turns' | 'other text' | 'account not known' | 'under way' | 'over' | 'too long' | 'too much' | 'not written' | 'failed'
 export class Refusal extends Error {
   code: Code
   /** What a preview would say now, for a request that was made on something else. */
@@ -66,8 +72,8 @@ export type Talk = {
   close(): Promise<void>
 }
 
-/** `providers` are those who can be sent to, and the first is whom a new conversation starts with. `why`: the words for why there is none. */
-export function createTalk(o: { dir: string; providers: readonly Provider[]; why?: string; now?: () => number; cancelMs?: number }): Talk {
+/** `providers` are those who can be sent to, and the first is whom a new conversation starts with. `live`: those of them whose messages leave this machine. `why`: the words for why there is none. */
+export function createTalk(o: { dir: string; providers: readonly Provider[]; live?: readonly ProviderId[]; why?: string; now?: () => number; cancelMs?: number }): Talk {
   const now = o.now ?? (() => Date.now())
   const books = new Map<string, Book>()
   const going = new Map<string, Going>()
@@ -76,6 +82,10 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     if (!isProvider(p.id) || listed.has(p.id)) throw new Error(`"${p.id}" is no id for one who answers, or is there twice`)
     listed.set(p.id, p)
   }
+  // By conversation, provider and place, until this program ends: where the person said to go on with a thread
+  // whose account is not known, and where one was begun since the start.
+  const goneOn = new Set<string>()
+  const begunHere = new Set<string>()
   const NOBODY = o.why ?? 'Nobody answers here.'
 
   /** Whom a request names: the one the page showed as the person pressed. It is for them and for nobody else. */
@@ -87,6 +97,18 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     const now = [...listed.values()].map((p) => called(p))
     return listed.get(id) ?? refuse('other provider', `The page showed "${id}", and now ${now.join(' and ')} ${now.length > 1 ? 'answer' : 'answers'}. Nothing was sent.`)
   }
+  const scopeIn = (a: Asked): string | null => (a.scope === undefined ? null : isScope(a.scope) ? a.scope : refuse('bad request', '"scope" is not one of those that the state names'))
+  /**
+   * Whether the page that asks knows where a message to this one goes now. One that does not say is of before
+   * there was anything to say: that is taken for what sends nothing, and for one whose messages stay here.
+   */
+  const meant = (a: Asked, p: Provider, sends = false): Provider => {
+    const scope = scopeIn(a)
+    if (scope === null) return sends && o.live?.includes(p.id) ? refuse('other provider', oldPage(called(p))) : p
+    return scope === goesTo(p) ? p : refuse('other provider', hasMoved(called(p)))
+  }
+  /** Where the threads of one are, or null for a script that says nothing of it: it has no account and no place but this one. */
+  const placeOf = (p: Provider): string | null => (p.kind === 'script' && p.scope === undefined ? null : goesTo(p))
   const able = (p: Provider): Provider => {
     const is = p.ready()
     return is.ready ? p : refuse('nobody', is.why)
@@ -122,14 +144,29 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     const says = !unseen.length ? 'has seen all of this conversation by now' : fewer ? 'has seen some of what was to go along by now' : `may not have seen ${many} of this conversation`
     return refuse('unseen turns', `${called(p, true)} ${says}. Nothing was sent.`, now)
   }
-  /** The text that the person was shown, by its digest, or null where the request does not say. */
-  const shownIn = (v: unknown): string | null => (v === undefined ? null : typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : refuse('bad request', '"digest" is not the sha-256 of a text'))
+  /** What the person was shown, by its digest, or null where the request does not say. */
+  const shownIn = (v: unknown): string | null => (v === undefined ? null : typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : refuse('bad request', '"digest" is not one that a preview gives'))
   /** A text that is not too long to go out. What to leave out is the person's to choose, so nothing is cut. */
   const fit = (shared: string, instead: string): string => (shared.length <= LONGEST_SHARED ? shared
     : refuse('too much', `With all that goes along this is ${shared.length} characters, and ${LONGEST_SHARED} is the most. ${instead} Nothing was sent.`))
   const less = (along: number): string => (along ? 'Let fewer earlier turns go along.' : 'The design has too much text in it.')
   const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i])
-  const stands = (b: Book | null, p: Provider) => (b ? standing(b.state, p.id, p.can.resume === true) : { thread: 'new' as const, unseen: [] })
+  const stands = (b: Book | null, p: Provider) => (b ? standing(b.state, p.id, p.can.resume === true, placeOf(p)) : { thread: 'new' as const, unseen: [] })
+
+  const placed = (b: Book, p: Provider): string => JSON.stringify([b.state.conversation, p.id, placeOf(p)])
+  /**
+   * Whether the person has to say first that this thread is gone on with, since nobody can tell whose account it is
+   * on. Not of a script, which has none. The last answer may have ended for just that, whatever the thread's line says.
+   */
+  const asksAccount = (b: Book, p: Provider, thread: 'new' | 'resumed'): boolean => {
+    if (thread === 'new' || p.kind === 'script' || goneOn.has(placed(b, p))) return false
+    const end = b.state.turns.findLast((t) => t.provider === p.id)?.attempts.at(-1)?.end
+    if (end && 'problem' in end && end.problem === 'account not known') return true
+    return !begunHere.has(placed(b, p)) && !(p.can.account === true && isWhole(threadIn(b.state, p.id, placeOf(p))?.account))
+  }
+  const NOT_KNOWN = { account: 'not known' } as const
+  /** The person's word to go on all the same. */
+  const goesOn = (a: Asked): boolean => (a.goOn === undefined || typeof a.goOn === 'boolean' ? a.goOn === true : refuse('bad request', '"goOn" is not yes or no'))
 
   /** The conversation a request names, in the project it names. One of another project is not told apart from none. */
   const bookOf = (a: Asked): Book => {
@@ -185,6 +222,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     let timer: NodeJS.Timeout | null = null
     let late = false
     const failed = { problem: 'turn failed', words: gaveUp(called(provider, true)) } as const
+    const place = placeOf(provider)
     const me: Going = { run: null, over: false, cancel: () => {} }
     going.set(b.state.conversation, me)
 
@@ -217,6 +255,8 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       if (me.over) return
       const last = e.how === 'done' ? { type: 'done' } : e.how === 'failed' ? { type: 'failed', why: e.words } : e.how === 'cancelled' && e.confirmed ? { type: 'cancelled' } : null
       if (last && !put({ kind: 'event', event: event(last) })) return
+      // It was for a sign-in that could not be told, and not for whatever comes after this.
+      if ('problem' in e && (e.problem === 'thread moved on' || e.problem === 'account not known')) goneOn.delete(placed(b, provider))
       if (put({ kind: 'ended', ...at, ...e })) finish()
     }
     // Said once for an attempt that is still open: a flood of them must not fill the book.
@@ -251,7 +291,9 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
         return { ok: true }
       },
       thread(how, thread, by) {
-        if (!me.over) put({ kind: 'thread', ...at, how, thread, ...by })
+        // From here on it can be checked again, so the person's word is not gone by any more.
+        if (isWhole(by.account)) goneOn.delete(placed(b, provider))
+        if (!me.over) put({ kind: 'thread', ...at, how, thread, ...by, ...(place === null ? {} : { scope: place }) })
       },
       taken(id) {
         if (!me.over) put({ kind: 'taken', ...at, id })
@@ -287,13 +329,16 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
 
     if (!put({ kind: 'event', event: event({ type: 'open', subject: turn.subject, base: turn.base }) })) return
     const names = (t: Turn, a: Attempt): string => `${b.state.conversation}:${t.turn}:${a.attempt}`
-    // What this one was asked before, and nothing of what another was.
-    const resumes = provider.can.resume === true, since = resumes ? sinceFresh(b.state, provider.id) : [], thread = resumes ? b.state.threads.get(provider.id) : undefined
+    // What this one was asked before at the place it is at now, and nothing of what another was.
+    const resumes = provider.can.resume === true, since = resumes ? sinceIn(b.state, provider.id, place) : []
+    const { scope: _, ...thread } = (resumes ? threadIn(b.state, provider.id, place) : null) ?? { id: null }
     const ask: Ask = {
-      name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: toldIn(turn, attempt).shared, thread: thread ? { ...thread } : null,
+      name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: toldIn(turn, attempt).shared, thread: thread.id === null ? null : thread, goOn: goneOn.has(placed(b, provider)),
       unsure: since.flatMap((t) => t.attempts.filter((a) => a !== attempt && a.taken === null).map((a) => names(t.turn, a))),
-      before: since.filter((t) => t.turn !== turn && t.attempts.some((a) => a.end?.how === 'done')).map((t) => t.turn.text),
+      before: since.filter((t) => t.turn !== turn && t.attempts.some((a) => a.end?.how === 'done' && a.thread === thread.id)).map((t) => t.turn.text),
     }
+    // Whatever thread comes of it is one of this program's own.
+    if (!ask.thread) begunHere.add(placed(b, provider))
     try {
       me.run = provider.send(ask, tell)
     } catch {
@@ -305,7 +350,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     state() {
       const providers = [...listed.values()].map((p) => {
         const { id, name, kind, at, model, goes, can } = p
-        return { id, name, kind, at, model, goes, can: { propose: can.propose === true, stop: can.stop === true, resume: can.resume === true }, ...p.ready() }
+        return { id, name, kind, at, model, goes, scope: goesTo(p), can: { propose: can.propose === true, stop: can.stop === true, resume: can.resume === true, account: can.account === true }, ...p.ready() }
       })
       const [first] = providers
       // `provider`, `ready` and `why` are those of the first, for a page that knows of one.
@@ -313,7 +358,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       return { providers, first: first.id, provider: first.id, ready: first.ready, ...(first.ready ? {} : { why: first.why }) }
     },
     start(a) {
-      const p = able(inList(named(a)))
+      const p = able(meant(a, inList(named(a)), true))
       const conversation = `c-${crypto.randomBytes(16).toString('hex')}`
       const project = words(a.project, 'the project', 200)
       const subject = words(a.subject, 'the subject', 2000)
@@ -331,61 +376,75 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     // nothing to one and asks nobody. Whoever is named need not be ready: a person may want to read it before they
     // say yes. With nothing typed there is no text yet, and the rest is said all the same.
     preview(a) {
-      const p = inList(named(a)), project = words(a.project, 'the project', 200), include = turnsIn(a.include, 'include')
+      const p = meant(a, inList(named(a))), project = words(a.project, 'the project', 200), include = turnsIn(a.include, 'include')
       const b = a.conversation === undefined ? null : bookOf(a), has = stands(b, p)
       const wanted = among(include, b), included = has.unseen.filter((t) => wanted.includes(t))
       const shared = typeof a.text === 'string' && !a.text.trim() ? null : fit(composed(a, project, b?.state ?? null, has.unseen, included).shared, less(included.length))
-      const now = { provider: p.id, shared, digest: shared === null ? null : digestOf(shared), ...has, included: shared === null ? [] : included }
+      const now = { provider: p.id, shared, digest: shared === null ? null : digestOf(p, shared), ...has, ...(b && asksAccount(b, p, has.thread) ? NOT_KNOWN : {}), included: shared === null ? [] : included }
       return included.length < wanted.length ? otherTurns(p, has.unseen, true, now) : now
     },
     send(a) {
-      const b = bookOf(a), to = named(a), include = turnsIn(a.include, 'include'), told = turnsIn(a.unseen, 'unseen'), shown = shownIn(a.digest)
+      const b = bookOf(a), to = named(a), include = turnsIn(a.include, 'include'), told = turnsIn(a.unseen, 'unseen'), shown = shownIn(a.digest), yes = goesOn(a)
       writable(b)
-      const p = inList(to), message = words(a.message, 'the message id', 200)
+      scopeIn(a)
+      const message = words(a.message, 'the message id', 200)
+      // One that is there is told of before anything else is held to the present: nothing is sent for it, wherever
+      // messages go by now, and to say that it was not sent would be false.
       // The design is kept in what was shared and nowhere else, so that text says whether this is the same message.
       const kept = b.state.turns.find((t) => t.message === message)
       if (kept) {
-        if (to !== kept.provider) refuse('other provider', `This message went to ${theirName(kept.provider)}. For another it is a new message. Nothing was sent.`)
+        if (to !== kept.provider) refuse('other provider', wentTo(theirName(kept.provider)))
         // What was unseen then, and what of it went along, is what its text says, whatever was seen since.
         const went = kept.included ?? [], { m, shared } = composed(a, b.state.project, b.state, kept.unseen ?? [], went)
         if (!same(include ?? went, went) || kept.shared !== shared || (Object.keys(m) as (keyof typeof m)[]).some((k) => kept[k] !== m[k])) refuse('bad request', 'Another message was sent under this id.')
         return { provider: kept.provider, turn: kept.turn, attempt: 0, again: true }
       }
-      const has = stands(b, p), { unseen } = has
+      const p = meant(a, inList(to), true), has = stands(b, p), { unseen } = has, asks = asksAccount(b, p, has.thread)
       const wanted = among(include, b), included = unseen.filter((t) => wanted.includes(t))
-      const { m, shared } = composed(a, b.state.project, b.state, unseen, included), now = { provider: to, shared: fit(shared, less(included.length)), digest: digestOf(shared), ...has, included }
+      const { m, shared } = composed(a, b.state.project, b.state, unseen, included), now = { provider: to, shared: fit(shared, less(included.length)), digest: digestOf(p, shared), ...has, ...(asks ? NOT_KNOWN : {}), included }
       able(p)
       idle(b)
-      // A yes is to the very turns it names and to the very text that was shown, and to no others.
+      // First whether it is this thread at all: a new one has not seen the same turns.
+      if (asks && !yes) refuse('account not known', accountUnknown(called(p)), now)
+      // A yes is to the very turns it names, to the very text that was shown and to the one it was shown for, and to no others.
       const fewer = included.length < wanted.length
       if (fewer || !same(include && told ? told : [], unseen) || unseen.length && shown === null) otherTurns(p, unseen, fewer, now)
-      if (shown !== null && shown !== now.digest) refuse('other text', 'What would go out now is not the text that was shown. Nothing was sent.', now)
-      const turn = `t${b.state.turns.length + 1}`
-      written(b, () => write(b, to, { kind: 'message', turn, message, ...m, shared, ...(unseen.length ? { unseen, included } : {}), ...(p.model === null ? {} : { model: p.model }) }))
+      if (shown !== null && shown !== now.digest) refuse('other text', 'What would go out now, or where it would go, is not what was shown. Nothing was sent.', now)
+      const turn = `t${b.state.turns.length + 1}`, scope = placeOf(p)
+      written(b, () => write(b, to, { kind: 'message', turn, message, ...m, shared, ...(unseen.length ? { unseen, included } : {}), ...(p.model === null ? {} : { model: p.model }), ...(scope === null ? {} : { scope }) }))
+      if (asks) goneOn.add(placed(b, p))
       const begun = runningOf(b.state)!
       answer(b, p, begun.turn, begun.attempt)
       return { provider: to, turn, attempt: 0 }
     },
     retry(a) {
       const b = bookOf(a), to = named(a)
-      const attempt = whole(a.attempt, 'the attempt')
+      const attempt = whole(a.attempt, 'the attempt'), yes = goesOn(a)
       writable(b)
-      const turn = b.state.turns.at(-1)
-      if (!turn || turn.turn !== a.turn) return refuse('over', 'Only the last message can be tried again.')
+      scopeIn(a)
+      const turn = b.state.turns.find((t) => t.turn === a.turn)
+      if (!turn) return refuse('over', 'Only the last message can be tried again.')
+      if (to !== turn.provider) refuse('other provider', wentTo(theirName(turn.provider)))
+      // The same as with a message that is there.
       if (attempt > 0 && attempt < turn.attempts.length) return { provider: turn.provider, turn: turn.turn, attempt, again: true }
-      if (to !== turn.provider) refuse('other provider', `This message went to ${theirName(turn.provider)}. For another it is a new message. Nothing was sent.`)
-      const p = able(inList(to))
+      if (turn !== b.state.turns.at(-1)) refuse('over', 'Only the last message can be tried again.')
+      const p = able(meant(a, inList(to), true)), place = placeOf(p)
       idle(b)
+      // It was typed for one place, and so was what the person let go along.
+      if (place !== null && turn.scope !== place) refuse('other provider', movedSince(called(p)))
       if (turn.attempts.at(-1)?.end?.how === 'done') refuse('over', 'This message has its whole answer.')
       if (attempt !== turn.attempts.length) refuse('bad request', `The next attempt is number ${turn.attempts.length}.`)
       // Its thread may be another one by now, or have what went along. What the person let go along goes along
       // again where it is not there, and nothing else does: the rest is only said to be missing.
-      const unseen = stands(b, p).unseen.filter((t) => t !== turn.turn), included = unseen.filter((t) => turn.included?.includes(t))
+      const { thread, unseen: all } = stands(b, p), unseen = all.filter((t) => t !== turn.turn), included = unseen.filter((t) => turn.included?.includes(t))
       // Said only where the try before was given something else, so that many of them do not fill the conversation.
       const last = toldIn(turn, turn.attempts.at(-1)!), instead = `Send it as a new message${included.length ? ' and let fewer earlier turns go along' : ', with less in its design'}.`
       const as = same(unseen, last.unseen) ? {}
         : { unseen, included, shared: fit(retold(turn.shared, earlierOf(b.state, unseen, included)), instead) }
+      const asks = asksAccount(b, p, thread), { shared } = { ...last, ...as }
+      if (asks && !yes) refuse('account not known', accountUnknown(called(p)), { provider: to, shared, digest: digestOf(p, shared), thread, unseen, ...NOT_KNOWN, included })
       written(b, () => write(b, to, { kind: 'retry', turn: turn.turn, attempt, ...as }))
+      if (asks) goneOn.add(placed(b, p))
       answer(b, p, turn, turn.attempts.at(-1)!)
       return { provider: to, turn: turn.turn, attempt }
     },
@@ -397,7 +456,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       return { provider: turn.provider, over: attempt.end !== null }
     },
     'new thread'(a) {
-      const b = bookOf(a), p = able(inList(named(a)))
+      const b = bookOf(a), p = able(meant(a, inList(named(a))))
       idle(b)
       // Asked twice with nothing in between, it is one wish.
       if (b.state.threads.has(p.id) || sinceFresh(b.state, p.id).length) written(b, () => write(b, p.id, { kind: 'new thread' }))

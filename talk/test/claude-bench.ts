@@ -9,6 +9,8 @@ import type { ClaudeOptions } from '../src/claude.ts'
 import type { HoldNote, HoldPlan } from './bench.ts'
 import type { Plan } from './fake-claude.ts'
 import { begun, closing, folder, reading, talkOn } from './helpers.ts'
+import { wait } from './wait.ts'
+import { linesIn } from './whole.ts'
 
 export const FAKE = path.join(import.meta.dirname, 'fake-claude.ts')
 const HOLDER = path.join(import.meta.dirname, 'fake-hold.mjs')
@@ -30,7 +32,7 @@ export function claudeBench(t: TestContext, first: Plan = {}, o: Partial<ClaudeO
   const dir = folder(t), fake = path.join(dir, 'fake'), data = path.join(dir, 'talk')
   fs.mkdirSync(fake)
   const write = (name: string, v: unknown): void => fs.writeFileSync(path.join(fake, name), JSON.stringify(v))
-  const read = <T>(name: string): T[] => (fs.existsSync(path.join(fake, name)) ? fs.readFileSync(path.join(fake, name), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as T) : [])
+  const read = <T>(name: string): T[] => linesIn<T>(path.join(fake, name))
   const plan = (p: Plan): void => write('plan.json', p)
   const holds = (p: HoldPlan): void => write('hold.json', p)
   plan(first)
@@ -54,10 +56,10 @@ export function claudeBench(t: TestContext, first: Plan = {}, o: Partial<ClaudeO
     answers: () => heard().flatMap((h) => { const r = h.response?.response?.mcp_response; return r?.result?.content || r?.error ? [r] : [] }),
     go: (): void => fs.writeFileSync(path.join(fake, 'go'), ''),
     hears: async (method: string): Promise<void> => {
-      while (!heard().some((h) => h.method === method)) await new Promise((resolve) => setTimeout(resolve, 5))
+      await wait(`the stand-in for Claude Code is told ${method}`, () => heard().some((h) => h.method === method), { heard: () => heard().map((h) => h.method ?? Object.keys(h)[0]) })
     },
     /** The files of its sessions, and one of them line by line. */
     sessions: (): string[] => (fs.existsSync(sessions) ? fs.readdirSync(sessions).map((f) => path.join(sessions, f)) : []),
-    lines: (file: string): Kept[] => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Kept),
+    lines: (file: string): Kept[] => linesIn(file),
   }
 }

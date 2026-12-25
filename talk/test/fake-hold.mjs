@@ -7,12 +7,13 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { linesIn } from './whole.ts'
 
 const dir = process.argv[2]
 const at = (name) => path.join(dir, name)
 const plan = fs.existsSync(at('hold.json')) ? JSON.parse(fs.readFileSync(at('hold.json'), 'utf8')) : {}
 const note = (v) => fs.appendFileSync(at('hold.jsonl'), `${JSON.stringify(v)}\n`)
-const heard = () => (fs.existsSync(at('heard.jsonl')) ? fs.readFileSync(at('heard.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
+const heard = () => linesIn(at('heard.jsonl'))
 const lives = (pid) => {
   try {
     process.kill(pid, 0)
@@ -27,6 +28,8 @@ if (plan.die) process.exit(3)
 if (plan.says !== undefined) process.stdout.write(plan.says)
 else if (!plan.silent) process.stdout.write('{"ok":true}\n')
 
+// Its test is given up after a minute. One that was told to stay does not outlive that by much.
+setTimeout(() => process.exit(9), 90_000).unref()
 setInterval(() => { if (fs.existsSync(at('drop'))) process.exit(3) }, 5)
 let part = ''
 process.stdin.setEncoding('utf8').on('data', (d) => {

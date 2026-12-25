@@ -18,6 +18,7 @@ import { bench, notes, ops, problemOf, words } from './bench.ts'
 import type { End } from './bench.ts'
 import type { Plan, Step } from './fake-app-server.ts'
 import { closing, eventsIn, journal, kindsIn, put, reading } from './helpers.ts'
+import { wait, within } from './wait.ts'
 
 test('one message: text as it comes, proposals in their place, the end, and the program is closed', async (t) => {
   const b = bench(t, { turn: [
@@ -370,7 +371,7 @@ test('after a restart a thread is gone on with only when its id, its time and ou
     const r = reading(talk, b.where)
     const from = r.lines.length
     const go = async (): Promise<End> => {
-      talk.ask({ do: 'send', ...b.where, message: 'again', provider: 'codex', subject: 's', label: 'l', base: 0, text: 'two' })
+      talk.ask({ do: 'send', ...b.where, message: 'again', goOn: true, provider: 'codex', subject: 's', label: 'l', base: 0, text: 'two' })
       return r.ended(from)
     }
     const how = (): string | null => {
@@ -491,7 +492,7 @@ test('a thread made for another version of the tool is not gone on with', async 
   const talk = b.make()
   const r = reading(talk, b.where)
   const from = r.lines.length
-  talk.ask({ do: 'send', ...b.where, message: 'again', provider: 'codex', subject: 's', label: 'l', base: 0, text: 'two' })
+  talk.ask({ do: 'send', ...b.where, message: 'again', goOn: true, provider: 'codex', subject: 's', label: 'l', base: 0, text: 'two' })
   assert.equal(problemOf(await r.ended(from)), 'failed: other tool')
   assert.equal(b.heard().filter((h) => h.started).length, 1, 'and no program is started for it')
 })
@@ -517,7 +518,7 @@ test('the message does not go out when the line of its thread could not be writt
   fs.mkdirSync(file)
   b.go()
   // It holds nothing of ours any more once it has gone.
-  while (!b.r.gone.length) await new Promise((resolve) => setImmediate(resolve))
+  await wait('the reader is told that there is no more', () => b.r.gone.length > 0, { heard: () => kindsIn(b.r.lines) })
   await b.talk.close()
   assert.equal(b.of('turn/start').length, 0)
 })
@@ -527,7 +528,7 @@ test('an answer that is over says nothing more, whatever still comes', async (t)
   const provider = b.provider()
   closing(t, () => provider.close())
   const said: string[] = []
-  const run = provider.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, unsure: [], before: [] }, {
+  const run = provider.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, goOn: false, unsure: [], before: [] }, {
     event: () => { said.push('event'); return { ok: true } },
     thread: () => void said.push('thread'), taken: () => void said.push('taken'), note: () => void said.push('note'), ended: (e) => void said.push(e.how),
   })
@@ -588,10 +589,10 @@ test('what the program started ends with it', { skip: process.platform !== 'win3
     pipe.close()
   })
   b.send('go')
-  await here
+  await within('what the stand-in started is there', here, b.heard)
   b.cancel()
   await b.r.ended()
-  await gone
+  await within('what the stand-in started has gone', gone)
 })
 
 test('its folder has to be empty', async (t) => {

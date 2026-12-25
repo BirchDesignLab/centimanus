@@ -9,6 +9,7 @@
 
 import { readEvent } from '../../atlas/src/canvas/events.ts'
 import type { CanvasEvent } from '../../atlas/src/canvas/events.ts'
+import { isOther, isScope, isSignIn, withMore } from './scope.ts'
 
 /** The name of one who answers, to compare and nothing else: never a command, a path or a right. */
 export type ProviderId = string
@@ -20,7 +21,7 @@ export const isProvider = (v: unknown): v is ProviderId => typeof v === 'string'
 export const PROBLEMS = [
   'not signed in', 'no room', 'other version', 'not found', 'closed', 'child died', 'no answer', 'turn failed', 'interrupted',
   'thread gone', 'thread archived', 'thread busy', 'thread moved on', 'other tool', 'limits not taken', 'past its limits',
-  'part missing', 'too long', 'restarted', 'shut down', 'script',
+  'part missing', 'too long', 'account not known', 'place changed', 'restarted', 'shut down', 'script',
 ] as const
 export type Problem = (typeof PROBLEMS)[number]
 
@@ -50,14 +51,14 @@ export type Body =
   /**
    * What the person typed, and `shared`, the exact text the provider is given for it. It begins attempt 0.
    * `unseen` is there when its thread did not have every turn before: those, oldest first, and `included`
-   * says which of them are in `shared`. `model` is the one that was asked for, where there is one. Lines from
-   * before say none of these.
+   * says which of them are in `shared`. `model` is the one that was asked for, where there is one. `scope` is
+   * where it was to go (`goesTo`), and only a model has one. Lines from before say none of these.
    */
-  | { kind: 'message'; turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string; unseen?: string[]; included?: string[]; model?: string }
+  | { kind: 'message'; turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string; unseen?: string[]; included?: string[]; model?: string; scope?: string }
   /** The same turn again. It has a text of its own only where that is not what the try before it was given. */
   | ({ kind: 'retry'; turn: string; attempt: number } & Partial<Told>)
-  /** Which thread answers, and whether it was made now or gone on with. */
-  | { kind: 'thread'; turn: string; attempt: number; how: 'new' | 'resumed'; thread: Thread; model: string; effort: string; version: string }
+  /** Which thread answers, and whether it was made now or gone on with. `scope` is where it is, as in a message, and `account` what was said of the sign-in it is on (`scope.ts`). */
+  | { kind: 'thread'; turn: string; attempt: number; how: 'new' | 'resumed'; thread: Thread; model: string; effort: string; version: string; scope?: string; account?: string }
   /** The provider has the message, as its own turn `id`. */
   | { kind: 'taken'; turn: string; attempt: number; id: string }
   | { kind: 'event'; event: CanvasEvent }
@@ -79,7 +80,9 @@ export type Line = { line: number; at: number; provider: ProviderId } & Body
 
 /** `next` is the number the next event has, and `said` what the answer says so far. `closed` is the contract's own last event, once it is there. `thread` is the id of the one it was given to, once that is known. `told` is there where it, or a try before it, was told something else than the message says. */
 export type Attempt = { attempt: number; next: number; said: string; thread: string | null; closed: 'done' | 'failed' | 'cancelled' | null; stopping: boolean; taken: string | null; end: End | null; told?: Told }
-export type Turn = { turn: string; provider: ProviderId; unseen?: string[]; included?: string[]; model?: string; message: string; subject: string; label: string; base: number; text: string; shared: string; attempts: Attempt[] }
+export type Turn = { turn: string; provider: ProviderId; unseen?: string[]; included?: string[]; model?: string; scope?: string; message: string; subject: string; label: string; base: number; text: string; shared: string; attempts: Attempt[] }
+/** A thread as the last line of it says, and the last turn of it that we kept. */
+export type Kept = Thread & { last: string | null; scope?: string; account?: string }
 export type State = {
   lines: number
   conversation: string
@@ -87,8 +90,8 @@ export type State = {
   /** Who it began with. */
   provider: ProviderId
   turns: Turn[]
-  /** For each who answered, the thread its next message goes on with. None is there for a new one. `last` is the last turn of it that we kept. */
-  threads: Map<ProviderId, Thread & { last: string | null }>
+  /** For each who answered, the newest thread. None is there where the person asked for a new one. Whether the next message goes on with it hangs on where that goes (`threadIn`). */
+  threads: Map<ProviderId, Kept>
   /**
    * For each, how far the conversation was as the person last asked for a new thread of it: how many turns there
    * were, and how many attempts the last of them had. None is there where they never did.
@@ -130,16 +133,32 @@ const had = (a: Attempt): boolean => a.taken !== null || a.closed === 'done' || 
 export const toldIn = (t: Turn, a: Attempt): Told => a.told ?? { unseen: t.unseen ?? [], included: t.included ?? [], shared: t.shared }
 
 /**
+ * The thread that the next message of one goes on with, where it goes to `scope`. A thread that was made
+ * elsewhere, or of which that is not known, is none. `scope` is null for one that has none to say.
+ */
+export function threadIn(s: State, provider: ProviderId, scope: string | null): Kept | null {
+  const kept = s.threads.get(provider)
+  return kept && (scope === null || kept.scope === scope) ? kept : null
+}
+/** What went there of what `sinceFresh` has. */
+export const sinceIn = (s: State, provider: ProviderId, scope: string | null): ReturnType<typeof sinceFresh> =>
+  sinceFresh(s, provider).filter(({ turn }) => scope === null || turn.scope === scope)
+
+/**
  * How the thread of one stands: whether its next message goes on with one, and the turns of this
  * conversation that thread is not known to have, oldest first. It has those it was asked, and those that went
  * along with one of them. `resumes` is false for one that cannot go on with a thread, and so knows of none.
+ * `scope` is where the message goes, or null for one that has none to say.
  */
-export function standing(s: State, provider: ProviderId, resumes: boolean): { thread: 'new' | 'resumed'; unseen: string[] } {
-  const thread = resumes ? s.threads.get(provider)?.id ?? null : null
-  const has = resumes ? sinceFresh(s, provider).flatMap(({ turn, attempts }) => attempts.filter((a) => had(a) && a.thread === thread).map((a) => ({ turn, a }))) : []
+export function standing(s: State, provider: ProviderId, resumes: boolean, scope: string | null = null): { thread: 'new' | 'resumed'; unseen: string[] } {
+  const thread = resumes ? threadIn(s, provider, scope)?.id ?? null : null
+  const has = resumes ? sinceIn(s, provider, scope).flatMap(({ turn, attempts }) => attempts.filter((a) => had(a) && a.thread === thread).map((a) => ({ turn, a }))) : []
   const seen = new Set(has.flatMap(({ turn, a }) => [turn.turn, ...toldIn(turn, a).included]))
   return { thread: thread !== null || seen.size ? 'resumed' : 'new', unseen: s.turns.map((t) => t.turn).filter((t) => !seen.has(t)) }
 }
+
+/** A hash that a line may have, or nothing where it has none. */
+const hashIn = (v: unknown, what: string): string | undefined => (v === undefined || isScope(v) ? v : wrong(`${what} is not a hash`))
 
 const attemptOf = (attempt: number): Attempt => ({ attempt, next: 0, said: '', thread: null, closed: null, stopping: false, taken: null, end: null })
 
@@ -208,6 +227,8 @@ export function take(s: State, v: unknown): void {
         base: whole(l.base, 'the base'), text: text(l.text, 'the message'), shared: text(l.shared, 'what was shared'), attempts: [attemptOf(0)],
         ...readTold(s.turns, l), ...(l.model === undefined ? {} : { model: text(l.model, 'the model') }),
       }
+      const scope = hashIn(l.scope, 'where a message goes')
+      if (scope !== undefined) turn.scope = scope
       if (s.turns.some((t) => t.turn === turn.turn || t.message === turn.message)) wrong('a message is there twice')
       s.turns.push(turn)
       break
@@ -225,10 +246,16 @@ export function take(s: State, v: unknown): void {
       const t = (l.thread ?? {}) as Record<string, unknown>
       const thread = { id: text(t.id, 'the thread'), createdAt: whole(t.createdAt, 'the time of the thread'), tool: whole(t.tool, 'the version of the tool') }
       for (const k of ['model', 'effort', 'version']) text(l[k], `the ${k}`)
+      const scope = hashIn(l.scope, 'where a thread is'), account = l.account === undefined || isSignIn(l.account) ? l.account : wrong('the account of a thread is of no form that is known')
+      const as = { ...thread, ...(scope === undefined ? {} : { scope }), ...(account === undefined ? {} : { account }) }
       if (l.how === 'resumed') {
         if (had?.id !== thread.id || had.createdAt !== thread.createdAt) return wrong('a thread is gone on with that was not kept')
-        s.threads.set(provider, { ...thread, last: had.last })
-      } else if (l.how === 'new') s.threads.set(provider, { ...thread, last: null })
+        // The code of before the scopes says none, and goes on with a thread that has one. Where that was is not known.
+        if (scope !== undefined && had.scope !== scope) return wrong('a thread is gone on with somewhere else than where it was made')
+        if (account !== undefined && had.account !== undefined && isOther(had.account, account)) return wrong('a thread is gone on with on another account')
+        // Less may be said this time, and what was known of it still is. Where nothing is said, it is not known from here on.
+        s.threads.set(provider, { ...as, ...(account === undefined ? {} : { account: withMore(had.account, account) }), last: had.last })
+      } else if (l.how === 'new') s.threads.set(provider, { ...as, last: null })
       else wrong('a thread is neither new nor gone on with')
       attempt.thread = thread.id
       break

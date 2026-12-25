@@ -64,6 +64,15 @@ export function handedBack({ sending, shut, list }: Pick<Now, 'sending' | 'shut'
 export const resends = (now: Pick<Now, 'current' | 'sending' | 'post' | 'shut' | 'heard' | 'list'>): boolean => now.post?.state === 'unknown' && !!now.sending
   && !unread(now) && !now.shut && (handedBack(now) !== null || one(now.list, now.sending.provider)?.ready === true)
 
+/**
+ * Whether the last message was for a place that is not where its one is now. It is not tried again then, by nobody:
+ * what the person can do is say it anew. Not of one that is gone, nor of a script, which has no place but this one.
+ */
+export function strayed({ heard, list }: Pick<Now, 'heard' | 'list'>): boolean {
+  const turn = heard.turns.at(-1), its = one(list, turn?.provider ?? null)
+  return !!turn && (turn.answers.at(-1)?.problem === 'place changed' || !!its && its.kind !== 'script' && its.scope !== '' && turn.scope !== its.scope)
+}
+
 /** The picked piece, when it is there to be seen. One that was removed or put away is nobody's subject. */
 export const pickedIn = ({ design, picked }: Pick<Now, 'design' | 'picked'>): string | null =>
   (design && picked !== null && see(design).some((p) => p.id === picked) ? picked : null)

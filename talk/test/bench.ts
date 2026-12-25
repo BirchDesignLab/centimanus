@@ -9,6 +9,8 @@ import type { CodexOptions } from '../src/codex.ts'
 import type { Line } from '../src/lines.ts'
 import type { Plan } from './fake-app-server.ts'
 import { begun, closing, eventsIn, folder, put, reading, talkOn } from './helpers.ts'
+import { wait } from './wait.ts'
+import { linesIn } from './whole.ts'
 
 const FAKE = path.join(import.meta.dirname, 'fake-app-server.ts')
 const HOLDER = path.join(import.meta.dirname, 'fake-hold.mjs')
@@ -37,13 +39,13 @@ export function bench(t: TestContext, first: Plan = {}, o: Partial<CodexOptions>
   }
   const talk = make()
   const c = begun(talk)
-  const heard = (): Heard[] => fs.readFileSync(path.join(fake, 'heard.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Heard)
+  const heard = (): Heard[] => linesIn(path.join(fake, 'heard.jsonl'))
   const of = (method: string): Record<string, unknown>[] => heard().flatMap((h) => (h.method === method ? [h.params ?? {}] : []))
-  const held = (): HoldNote[] => (fs.existsSync(path.join(fake, 'hold.jsonl')) ? fs.readFileSync(path.join(fake, 'hold.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as HoldNote) : [])
+  const held = (): HoldNote[] => linesIn(path.join(fake, 'hold.jsonl'))
   // Lets an answer go that the stand-in holds, and waits until it was asked for something.
   const go = (): void => fs.writeFileSync(path.join(fake, 'go'), '')
   const hears = async (method: string): Promise<void> => {
-    while (!fs.existsSync(path.join(fake, 'heard.jsonl')) || !fs.readFileSync(path.join(fake, 'heard.jsonl'), 'utf8').includes(`"method":"${method}"`)) await new Promise((resolve) => setImmediate(resolve))
+    await wait(`the stand-in for Codex is asked for ${method}`, () => heard().some((h) => h.method === method), { heard: () => heard().map((h) => h.method ?? Object.keys(h)[0]) })
   }
   return { dir, data, fake, plan, holds, held, go, hears, provider, talk, make, ...c, r: reading(talk, c.where), heard, of }
 }

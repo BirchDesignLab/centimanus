@@ -15,6 +15,7 @@ import { ROOM } from '../src/look.ts'
 import type { Item, Look, LookOptions } from '../src/look.ts'
 import { FOREIGN } from './claude-bench.ts'
 import { closing, folder } from './helpers.ts'
+import { linesIn } from './whole.ts'
 
 const FAKE = path.join(import.meta.dirname, 'fake-look.mjs')
 type Does = { says?: string; code?: number; stays?: true; flood?: true }
@@ -42,10 +43,13 @@ function looking(t: TestContext, plan: { version?: Does; room?: Does } = {}, ove
     env: { ...process.env, ...FOREIGN, CODEX_HOME: 'h', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', CLAUDE_CONFIG_DIR: 'x', CENTIMANUS_X: 'x' }, ...over,
   })
   closing(t, () => looker.close())
-  const started = (): Started[] => (fs.existsSync(path.join(dir, 'look.jsonl')) ? fs.readFileSync(path.join(dir, 'look.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Started) : [])
+  const started = (): Started[] => linesIn(path.join(dir, 'look.jsonl'))
   return { dir, data, started, look: () => looker.look() }
 }
 const item = (l: Look, what: Item['what']): Item => l.items.find((i) => i.what === what) ?? assert.fail(`${what} is not there`)
+/** All that a look says, less the test's own folder, which the command to sign in names: anything can be in its path. */
+const wordsOf = (said: unknown, l: { dir: string; data: string }): string =>
+  [signInWith(path.join(l.data, 'talk', 'claude')), l.dir].reduce((all, own) => all.replaceAll(JSON.stringify(own).slice(1, -1), ''), JSON.stringify(said))
 const states = (l: Look): string[] => l.items.map((i) => i.is)
 
 test('all of it there: every item in order is ready but the sign-in, which nobody can be asked for free', async (t) => {
@@ -57,7 +61,7 @@ test('all of it there: every item in order is ready but the sign-in, which nobod
   // Its age, and whose they are.
   assert.match(item(said, 'windows').words, /^The figures are 7 minutes old, from the last call of these conversations: the five-hour window is at 12 percent, the weekly one at 12 percent\. What your engine runs saw is kept apart.*may be of another account.*held to both/)
   assert.doesNotMatch(item(said, 'windows').words, /66/)
-  assert.doesNotMatch(JSON.stringify(said), /codex|openai/i)
+  assert.doesNotMatch(wordsOf(said, l), /codex|openai/i)
 })
 
 test('the sign-in is not looked at: the words say how to sign in, with the folder these conversations have', async (t) => {
@@ -101,14 +105,17 @@ test('no second yes, and no program: what is missing is said, and what hangs on 
 })
 
 test('the version is one of those that were tested, or it is missing, or it is not known', async (t) => {
-  const of = async (version: Does): Promise<Item> => item(await looking(t, { version }).look(), 'version')
+  const of = async (version: Does): Promise<Item> => {
+    const l = looking(t, { version }), said = await l.look()
+    assert.doesNotMatch(wordsOf(said, l), /somebody/)
+    return item(said, 'version')
+  }
   const other = await of({ says: '2.1.332 (Claude Code)\n' })
   assert.deepEqual([other.is, /2\.1\.332.*2\.1\.331/.test(other.words), /2\.1\.331/.test(other.fix ?? '')], ['missing', true, true])
   const odd: [string, Does][] = [['no name', { says: '2.1.331\n' }], ['more', { says: '2.1.331 (Claude Code)\nand more\n' }], ['a path', { says: 'C:\\Users\\somebody (Claude Code)' }], ['it fails', { ...VERSION, code: 1 }], ['nothing', {}]]
   for (const [what, does] of odd) {
     const said = await of(does)
     assert.equal(said.is, 'not known', what)
-    assert.doesNotMatch(JSON.stringify(said), /somebody/)
   }
 })
 

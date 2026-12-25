@@ -279,7 +279,7 @@ async function main() {
     await new Promise((resolve) => {
       const tell = (kind) => (...v) => { heard.push({ ms: Date.now() - began, kind, v }); o.on?.(kind, v, run, seen, resolve); return { ok: true } }
       run = codex.send(
-        { name: seen.message, subject: 'x', text: name, shared: `MESSAGE ${name}`, thread: o.thread ?? null, unsure: o.unsure ?? [], before: [] },
+        { name: seen.message, subject: 'x', text: name, shared: `MESSAGE ${name}`, thread: o.thread ?? null, goOn: false, unsure: o.unsure ?? [], before: [] },
         { event: tell('event'), thread: tell('thread'), taken: tell('taken'), note: tell('note'), ended: (v) => { tell('ended')(v); resolve() } },
       )
     })

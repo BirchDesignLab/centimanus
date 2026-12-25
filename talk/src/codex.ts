@@ -21,6 +21,8 @@
 // looks again, against a made-up model.
 
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { INSTRUCTIONS, TOOL, TOOLS } from './design.ts'
 import { askHold, unasked } from './hold.ts'
 import type { Hold } from './hold.ts'
@@ -28,9 +30,10 @@ import type { Problem } from './lines.ts'
 import type { Ask, Provider, Run, Tell } from './provider.ts'
 import { Answered, connect, endAll, LEAVE_MS, lessAgents, within } from './rpc.ts'
 import type { Line, Program } from './rpc.ts'
+import { homeScope, idHash, isOther, isWhole, signInOf } from './scope.ts'
 import { list, record, speak } from './voice.ts'
 import type { Fields } from './voice.ts'
-import { roomAgain, saying, scrub, WORDS } from './words.ts'
+import { otherAccount, roomAgain, saying, scrub, WORDS } from './words.ts'
 
 /** The one version of Codex this was written for. Its protocol is partly experimental, so another one is refused. */
 export const CODEX_VERSION = '0.177.4'
@@ -38,7 +41,7 @@ export const MODEL = 'gpt-6-luna'
 export const EFFORT = 'low'
 
 /** Who gets the text and where it stays. What Codex adds was seen of the real one (`talk/README.md`). */
-const GOES = 'Exactly this goes to Codex, at OpenAI, when you press Send. With it go our fixed instructions and the description of our one tool. Codex adds its own instructions, the descriptions of its own tools, your AGENTS.md if there is one in its home folder, and a number that stands for this installation of it. Codex keeps the thread in its own history as well, and the inbox keeps this text.'
+const GOES = 'Exactly this goes to Codex, at OpenAI, when you press Send. With it go our fixed instructions and the description of our one tool. Codex adds its own instructions, the descriptions of its own tools, your AGENTS.md if there is one in its home folder, and a number that stands for this installation of it. Codex keeps the thread in its own history as well, and the inbox keeps this text. Whether it is still signed in to the same account is checked only where Codex says it. Where it does not, an earlier conversation is gone on with on whatever account is signed in there, and after a restart you are asked first.'
 
 const TIMES = {
   /** For an answer to anything we ask but the message itself. */
@@ -65,6 +68,25 @@ export const ARGS = [
 /** Ours, less every variable of an agent or its vendor. Codex's own home stays: its sign-in is there. */
 export function envOf(from: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...lessAgents(from, 'CODEX_HOME'), CODEX_EXEC_SERVER_URL: 'none' }
+}
+
+/** The folder its sign-in and its threads are in, as Codex finds it: the variable, unless it is empty, or its default. `from` is where it runs. */
+export function codexHome(env: NodeJS.ProcessEnv, from: string): string {
+  const said = Object.entries(env).find(([k]) => (process.platform === 'win32' ? k.toUpperCase() : k) === 'CODEX_HOME')?.[1]
+  return said ? path.resolve(from, said) : path.join(os.homedir(), '.codex')
+}
+
+/**
+ * What Codex says of its sign-in: its kind, and a hash for each id that is there. By the schema `account/read` may
+ * have the id of the user and that of the account they work in, and one user can have several accounts. An address
+ * or a name in it is not looked at: either can come to be another for the same account.
+ */
+export function signInIn(v: Fields): string {
+  const { type } = record(v.account), id = (what: string, is: unknown): string | null => (typeof is === 'string' && is ? idHash('codex', what, is) : null)
+  return signInOf({
+    kind: v.account === null || v.account === undefined ? 'none' : typeof type === 'string' && /^[A-Za-z]{1,40}$/.test(type) ? type : 'unknown',
+    user: id('user', v.userId), account: id('account', record(v.workspaceRouting).chatgptAccountId),
+  })
 }
 
 const versionIn = (agent: unknown): string => (typeof agent === 'string' ? /^[^/]*\/(\d[\w.+-]*)/.exec(agent)?.[1]?.slice(0, 40) : undefined) ?? 'not named'
@@ -132,7 +154,11 @@ export function createCodex(o: CodexOptions): Provider {
   const holds = new Set<Hold>()
   const holding = new Map<string, Promise<void>>()
 
+  /** Where its sign-in and its threads are now. */
+  const scope = (): string => homeScope('codex', 'OpenAI', codexHome(o.env ?? process.env, o.folder))
+
   function send(ask: Ask, tell: Tell): Run {
+    const place = scope()
     let codex: Line | null = null
     let hold: Hold | null = null
     let held = false
@@ -247,6 +273,8 @@ export function createCodex(o: CodexOptions): Provider {
       const before = ask.thread && holding.get(ask.thread.id)
       if (before && !(await within(before, LEAVE_MS * 2))) fail('thread busy')
       if (over) return
+      // The yes was for that one, and the wait may have been long. Codex reads the folder as it starts.
+      if (scope() !== place) fail('place changed')
 
       const line = codex = connect(found.program, { cwd: o.folder, env: envOf(o.env ?? process.env) }, {
         told, asked,
@@ -274,6 +302,12 @@ export function createCodex(o: CodexOptions): Provider {
 
       const account = await call('account/read', { refreshToken: false })
       if (!account.account && account.requiresOpenaiAuth !== false) fail('not signed in')
+      // A thread that is known to be of another sign-in is never gone on with. The person may have said to go on
+      // where it cannot be told, and that is no yes to another. Of a thread that never said enough they were asked
+      // before this began, unless it was made since the start.
+      const who = signInIn(account), its = ask.thread?.account
+      if (its !== undefined && isOther(its, who)) fail('thread moved on', otherAccount('Codex'))
+      if (isWhole(its) && !isWhole(who) && !ask.goOn) fail('account not known')
       // Not every account has windows to read. One that says nothing is not held back here.
       const limits = await call('account/rateLimits/read', null).catch((e: unknown) => {
         if (e instanceof Answered) return {}
@@ -343,7 +377,7 @@ export function createCodex(o: CodexOptions): Provider {
       void both.then(() => {
         if (holding.get(t.id as string) === both) holding.delete(t.id as string)
       })
-      tell.thread(how, { id: t.id, createdAt: how === 'resumed' ? ask.thread!.createdAt : t.createdAt as number, tool: TOOL }, { model: MODEL, effort: EFFORT, version })
+      tell.thread(how, { id: t.id, createdAt: how === 'resumed' ? ask.thread!.createdAt : t.createdAt as number, tool: TOOL }, { model: MODEL, effort: EFFORT, version, account: who })
       const sources = list(got.instructionSources).length
       if (sources) tell.note('loaded instructions', `Codex also loaded ${sources} instruction ${sources === 1 ? 'file' : 'files'} of its own, and they are shared with the message.`)
       if (typeof got.model === 'string' && got.model !== MODEL) tell.note('another model', `${scrub(got.model)} answers, not ${MODEL}.`)
@@ -376,7 +410,8 @@ export function createCodex(o: CodexOptions): Provider {
 
   return {
     id: 'codex', name: 'Codex', kind: 'model', at: 'OpenAI', model: MODEL, goes: GOES,
-    can: { propose: true, stop: true, resume: true },
+    get scope() { return scope() },
+    can: { propose: true, stop: true, resume: true, account: true },
     ready() {
       const found = o.program()
       return found.ok ? { ready: true } : { ready: false, why: found.words ?? WORDS[found.problem] }

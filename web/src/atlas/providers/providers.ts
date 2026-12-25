@@ -14,15 +14,18 @@ const fields = (v: unknown): Fields => (typeof v === 'object' && v !== null && !
 const text = (v: unknown, most: number): v is string => typeof v === 'string' && v.length <= most
 
 /** What would go out, as the server says it. There is no text and no digest without a message. Turns are the oldest first. */
-export type Shown = { shared: string | null; digest: string | null; thread: 'new' | 'resumed'; unseen: readonly string[]; included: readonly string[] }
+export type Shown = { shared: string | null; digest: string | null; thread: 'new' | 'resumed'; unseen: readonly string[]; included: readonly string[]
+  /** It would go on in a thread of which nobody can say that it is of the account that is signed in now. */
+  doubt?: true
+}
 export function readShown(v: unknown, to: string): Shown | null {
-  const { provider, shared, digest, thread, unseen, included = [] } = fields(v)
+  const { provider, shared, digest, thread, unseen, included = [], account } = fields(v), doubt = account === 'not known' && thread === 'resumed' ? { doubt: true as const } : {}
   const turns = (v: unknown): v is string[] => Array.isArray(v) && v.every((t) => text(t, 200)) && new Set(v).size === v.length
   if (provider !== to || (thread !== 'new' && thread !== 'resumed') || !turns(unseen) || !turns(included)) return null
   // In the order of the conversation, and none that was not named as unseen.
   if (unseen.filter((t) => included.includes(t)).join('\n') !== included.join('\n')) return null
-  if (shared === null && digest === null) return { shared, digest, thread, unseen, included }
-  return text(shared, 1_000_000) && typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest) ? { shared, digest, thread, unseen, included } : null
+  if (shared === null && digest === null) return { shared, digest, thread, unseen, included, ...doubt }
+  return text(shared, 1_000_000) && typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest) ? { shared, digest, thread, unseen, included, ...doubt } : null
 }
 
 export type Crossing = {
@@ -45,8 +48,8 @@ const ask = (c: Choice, crossing: Crossing): Choice => ({ ...c, asks: c.asks + 1
 
 /** Another one for the next message. What was ticked was for the one before, and goes with it. */
 export const choose = (c: Choice, to: string): Choice => (to === c.to ? c : { ...c, to, crossing: null })
-/** The person looks at what would cross. The text is to be asked for, under the number in `asked`. */
-export const open = (c: Choice): Choice => (c.to === null ? c : ask(c, { ticks: [], shown: null, asked: null, why: '' }))
+/** The person looks at what would cross. The text is to be asked for, under the number in `asked`. `ticks`: what they ticked for this very message, where only another question came up. */
+export const open = (c: Choice, ticks: readonly string[] = []): Choice => (c.to === null ? c : ask(c, { ticks, shown: null, asked: null, why: '' }))
 export const leave = (c: Choice): Choice => (c.crossing ? { ...c, crossing: null } : c)
 /** The words, the design or anything else that goes along is not what it was. */
 export const changed = (c: Choice): Choice => (c.crossing ? ask(c, c.crossing) : c)
@@ -73,10 +76,10 @@ export function fewer(c: Choice, asked: number, unseen: readonly string[]): Choi
   const x = c.crossing, ticks = x?.ticks.filter((t) => unseen.includes(t)) ?? []
   return x?.asked === asked && ticks.length < x.ticks.length ? ask(c, { ...x, ticks }) : c
 }
-/** A yes, as a message carries it: which turns go along, of which the person was told, and the very text. */
-export type Along = { include: readonly string[]; unseen: readonly string[]; digest: string }
+/** A yes, as a message carries it: which turns go along, of which the person was told, and the very text. `goOn`: also in a thread whose account nobody can check. */
+export type Along = { include: readonly string[]; unseen: readonly string[]; digest: string; goOn?: true }
 /** The yes to the text in sight, and whom it is for, or null while there is no such text. */
 export function yes(c: Choice): { provider: string; along: Along } | null {
   const x = c.crossing, digest = x?.shown?.digest
-  return c.to !== null && x?.shown && digest && x.asked === null && !x.why ? { provider: c.to, along: { include: x.shown.included, unseen: x.shown.unseen, digest } } : null
+  return c.to !== null && x?.shown && digest && x.asked === null && !x.why ? { provider: c.to, along: { include: x.shown.included, unseen: x.shown.unseen, digest, ...(x.shown.doubt ? { goOn: true as const } : {}) } } : null
 }

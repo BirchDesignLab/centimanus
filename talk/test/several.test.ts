@@ -8,7 +8,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { Damaged, readLines, standing } from '../src/lines.ts'
 import type { Line, State } from '../src/lines.ts'
-import { begun, eventsIn, folder, journal, kindsIn, knowing, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
+import { begun, eventsIn, folder, journal, kindsIn, knowing, puppet, put, reading, refusal, refused, say, scopeOf, SUBJECT, talkOn } from './helpers.ts'
 
 const by = (model: string) => ({ model, effort: 'low', version: '1' })
 const thread = (id: string) => ({ id, createdAt: 5, tool: 1 })
@@ -41,7 +41,7 @@ function before(s: State): object {
   }
 }
 
-test('a journal of before replays to the same state, and can be gone on with', (t) => {
+test('a journal of before replays to the same state, and can be gone on with: a model in a new thread, since where the old one is was not kept', (t) => {
   for (const name of ['offline', 'codex', 'codex-again']) {
     const id = name.split('-')[0]!, file = path.join(import.meta.dirname, 'fixtures', `${name}.jsonl`)
     const { state, lines } = readLines(fs.readFileSync(file))
@@ -54,9 +54,10 @@ test('a journal of before replays to the same state, and can be gone on with', (
     assert.deepEqual(kept.map((l) => JSON.stringify(l)), lines.filter((l) => l !== null))
     assert.ok(messages(kept).every((m) => m.model === undefined && m.unseen === undefined), 'none is made up for it')
     const asked = knowing(talk, { do: 'send', ...where, provider: id, message: 'next', subject: 's', label: 'l', base: 0, text: 'go on', include: [] })
-    assert.deepEqual(asked.unseen, standing(state, id, true).unseen)
+    assert.deepEqual(asked.unseen, id === 'offline' ? standing(state, id, true).unseen : state.turns.map((x) => x.turn))
     talk.ask(asked)
-    assert.equal(p.last().ask.thread?.last ?? null, { offline: null, codex: 'turn-three', 'codex-again': 'turn-two' }[name])
+    assert.equal(p.last().ask.thread, null)
+    assert.equal(state.threads.get('codex')?.last, { offline: undefined, codex: 'turn-three', 'codex-again': 'turn-two' }[name], 'it is read all the same')
   }
 })
 
@@ -74,7 +75,7 @@ test('one conversation has turns with several: each line is of who it went to, a
   whole(a, 'resumed', 'th-a', 'a-2')
   // And the same after a restart.
   const [a2, b2] = [puppet('codex'), puppet('other-one')], next = talkOn(dir, [a2.provider, b2.provider])
-  next.ask(knowing(next, { do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'four', include: [] }))
+  next.ask(knowing(next, { do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'four', include: [], goOn: true }))
   assert.deepEqual(b2.last().ask.thread, { ...thread('th-b'), last: 'b-1' })
 
   assert.deepEqual(messages(r.lines).map((m) => [m.turn, m.provider, m.model]), [['t1', 'codex', 'codex-1'], ['t2', 'other-one', 'other-one-1'], ['t3', 'codex', 'codex-1']])
@@ -347,8 +348,8 @@ test('the list says of each who it is and what it can, and a missing "can" is a 
   const { providers, ...rest } = talk.ask({ do: 'state' }) as { providers: object[] }
   assert.deepEqual(rest, { first: 'codex', provider: 'codex', ready: true })
   assert.deepEqual(providers, [
-    { id: 'codex', name: 'Codex', kind: 'model', at: 'Somewhere', model: 'codex-1', goes: 'It goes to codex.', can: { propose: true, stop: true, resume: true }, ready: true },
-    { id: 'plain', name: 'Plain', kind: 'model', at: 'Somewhere', model: null, goes: 'It goes to plain.', can: { propose: false, stop: false, resume: false }, ready: false, why: 'closed' },
+    { id: 'codex', name: 'Codex', kind: 'model', at: 'Somewhere', model: 'codex-1', goes: 'It goes to codex.', scope: scopeOf(talk, 'codex'), can: { propose: true, stop: true, resume: true, account: false }, ready: true },
+    { id: 'plain', name: 'Plain', kind: 'model', at: 'Somewhere', model: null, goes: 'It goes to plain.', scope: scopeOf(talk, 'plain'), can: { propose: false, stop: false, resume: false, account: false }, ready: false, why: 'closed' },
   ])
   assert.equal(refused(() => begun(talk, 'demo', 'plain')), 'nobody')
   for (const id of ['', 'Codex', '9x', 'a b', '../x', 'none', 'x'.repeat(41)]) assert.throws(() => talkOn('unused', puppet('x', { id }).provider), /id/, id)
@@ -434,12 +435,12 @@ test('a restart, a close and a cut while the second one answers: the end is of t
     const end = lines.at(-1)!
     assert.ok(end.kind === 'ended' && end.provider === 'other-one' && end.how === 'broken off' && end.problem === (closed && !cut ? 'shut down' : 'restarted'), `${what}: ${JSON.stringify(end)}`)
     assert.deepEqual(lines.filter((l) => l.kind === 'cut').map((l) => l.provider), cut ? ['codex'] : [], what)
-    next.ask(knowing(next, { do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'three', include: [] }))
+    next.ask(knowing(next, { do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'three', include: [], goOn: true }))
     assert.deepEqual(b2.last().ask.thread, { ...thread('th-b'), last: 'b-1' }, what)
   }
 })
 
-test('a message that is sent again is for who had it. For another, or for who is not here, it is refused', (t) => {
+test('a message that is sent again is for who had it. For another it is refused, and where who had it is not here any more it is still told of', (t) => {
   const dir = folder(t), a = puppet('codex'), b = puppet('other-one'), talk = talkOn(dir, [a.provider, b.provider]), c = begun(talk), r = reading(talk, c.where)
   c.send('one', { message: 'mine' })
   const lines = r.lines.length
@@ -447,5 +448,8 @@ test('a message that is sent again is for who had it. For another, or for who is
   assert.deepEqual([r.lines.length, a.asks.length, b.asks.length], [lines, 1, 0])
   assert.equal(c.send('one', { message: 'mine' }).again, true)
   whole(a, 'new', 'th', '1')
-  assert.equal(refused(() => talkOn(dir, b.provider).ask({ do: 'send', ...c.where, provider: 'codex', message: 'mine', subject: SUBJECT, label: 'Tests on #12', base: 0, text: 'one' })), 'other provider', 'who had it is not here any more')
+  const next = talkOn(dir, b.provider), again = { do: 'send', ...c.where, provider: 'codex', message: 'mine', subject: SUBJECT, label: 'Tests on #12', base: 0, text: 'one' }
+  assert.equal(next.ask(again).again, true)
+  assert.equal(refused(() => next.ask({ ...again, message: 'another' })), 'other provider')
+  assert.equal(b.asks.length, 0)
 })

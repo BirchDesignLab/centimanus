@@ -16,7 +16,9 @@ export type Ask = {
   /** The whole of what is shared for this message. */
   shared: string
   /** The thread to go on with, or null to start one. `last` is the last turn of it that was kept, or null when none was. */
-  thread: (Thread & { last: string | null }) | null
+  thread: (Thread & { last: string | null; account?: string }) | null
+  /** The person said to go on with that thread though nobody can tell whose account it is on. Not where it is known to be another's. */
+  goOn: boolean
   /** The name of every earlier attempt that was given to the thread and never known to be taken. */
   unsure: string[]
   /** The typed messages before this one that this thread answered whole. */
@@ -29,7 +31,8 @@ export type Taken = { ok: true } | { ok: false; why: string }
 export type Tell = {
   /** One event of the answer, numbered from 1 with no gap. It may come twice or out of order. A refused one did not use its number. */
   event(seq: number, said: unknown): Taken
-  thread(how: 'new' | 'resumed', thread: Thread, by: { model: string; effort: string; version: string }): void
+  /** `account` is what the provider says of the sign-in it is on, with a hash for each id (`signInOf` in `scope.ts`), where it says anything. */
+  thread(how: 'new' | 'resumed', thread: Thread, by: { model: string; effort: string; version: string; account?: string }): void
   /** The provider has the message, as its own turn `id`. */
   taken(id: string): void
   note(what: Note, words: string): void
@@ -52,6 +55,12 @@ export type Can = {
   stop: boolean
   /** Go on with its thread, so that it knows the turns it answered. One that cannot has seen none of them. */
   resume: boolean
+  /**
+   * See by itself, before it goes on with a thread whose line says enough of the sign-in, that this one is there
+   * still. A model that cannot is gone on with after a start only when the person says so, and so is a thread of
+   * which too little is known.
+   */
+  account: boolean
 }
 export type About = {
   id: ProviderId
@@ -65,6 +74,11 @@ export type About = {
   /** Who gets the text and where it stays, in the adapter's own sentences. */
   goes: string
   can: Partial<Can>
+  /**
+   * What sets apart the places that its text can go to and its threads can be in, where `at` does not say it: a
+   * string with nothing secret in it. It is only compared, and never shown or given out as it is (`scope.ts`).
+   */
+  scope?: string
 }
 
 export type Provider = About & {
