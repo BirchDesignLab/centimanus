@@ -182,15 +182,19 @@ export function createSession(o: Options) {
   const scopeOf = (id: ProviderId | null | undefined): string | undefined => one(now.list, id ?? null)?.scope || undefined
   /** Where it goes with one of them, by all that is said of it. The same id may be another place after a restart. */
   const place = (id: ProviderId | null): string => { const p = one(now.list, id); return p ? JSON.stringify([p.at, p.goes, p.model, p.scope]) : '' }
+  /** The place of each that was last put before the person: as it came first, as they chose that one, or beside a text. */
+  const shownAt = new Map<ProviderId, string | undefined>()
+  /** Whether one goes to another place now than the person last saw. The list alone does not tell them. */
+  const isElsewhere = (id: ProviderId): boolean => shownAt.has(id) && shownAt.get(id) !== scopeOf(id)
   /** All that the text is made of, which turns there are to be seen, and where it goes. */
   const along = (): readonly unknown[] => [now.draft.trim(), now.design, pickedIn(now), now.heard.turns.length, running(now.heard)?.turn, now.choice.to, about?.subject, about?.name, place(now.choice.to)]
   /** Shows the person what would go to who is shown. From here on nobody takes that one's place. */
-  function cross(subject: string, name: string): void {
+  function cross(subject: string, name: string, ticks: readonly string[] = []): void {
     if (!now.who?.provider || now.current === null) return
     about = { subject, name }
     // It is asked anew, so what they left out before counts no more.
     agreed = null
-    const choice = open({ ...now.choice, to: now.who.provider })
+    const choice = open({ ...now.choice, to: now.who.provider }, ticks)
     now = { ...now, choice }
     went = along()
     set({ choice })
@@ -214,6 +218,7 @@ export function createSession(o: Options) {
       about = null
       return set({ choice: leave(choice), missed: null, notice: { says: `${nameOf(now.list, to)} has seen all of this conversation by now. Nothing was sent yet. Send once more.`, way: null } }, false)
     }
+    if (is) shownAt.set(to, scopeOf(to))
     set({ choice: answered(choice, asked, r.ok ? r : null, r.ok ? '' : no || refusal(r).says) }, false)
   }
   let counts = 0
@@ -392,7 +397,11 @@ export function createSession(o: Options) {
   /** `whom`: who it was asked of. */
   const refused = (r: Refused, whom: ProviderId | null = now.who?.provider ?? null): void => {
     // Who it is now is said in the head, and the next press is for them.
-    if (r.code === 'other provider') void ask()
+    if (r.code === 'other provider') {
+      // They are told here that it is another place, or nobody's. What comes next is where it is now.
+      if (whom) shownAt.delete(whom)
+      void ask()
+    }
     const no = refusal(r)
     // Where only who it was for has gone, another can be chosen and the conversation goes on.
     if (no.way === 'another' && r.code !== 'other provider' && now.current !== null) {
@@ -438,7 +447,9 @@ export function createSession(o: Options) {
     const its = (x: { conversation: string; provider: ProviderId; scope: string | undefined } | null): boolean => x?.conversation === conversation && x.provider === provider && x.scope === scopeOf(provider)
     const own = (t: string): boolean => {
       const said = now.heard.turns.find((x) => x.turn === t)
-      return said?.provider === provider && (said.answers.at(-1)?.state === 'failed' || its(left) && left!.turns.has(t))
+      // What failed there was for there. A script has no place but this one, and its lines name none.
+      const here = said?.scope === scopeOf(provider) || said?.scope === undefined && one(now.list, provider)?.kind === 'script'
+      return said?.provider === provider && here && (said.answers.at(-1)?.state === 'failed' || its(left) && left!.turns.has(t))
     }
     return now.link === 'open' && unseen.length > 0 && unseen.every((t) => its(agreed) && agreed!.unseen.includes(t) || own(t))
   }
@@ -485,7 +496,8 @@ export function createSession(o: Options) {
     // It is shown to the person at once, unless it is somebody else who gets the next message by now.
     if ((r.code === 'account not known' || (r.code === 'unseen turns' || r.code === 'other text') && r.unseen?.length) && now.current === s.conversation && now.who?.provider === provider) {
       set({ notice: null }, false)
-      cross(looksAt?.subject ?? s.subject, looksAt?.name ?? s.label)
+      // Where only the account is asked about, what they ticked for this message is still what they want.
+      cross(looksAt?.subject ?? s.subject, looksAt?.name ?? s.label, r.code === 'account not known' ? s.along?.include : [])
     }
   }
 
@@ -561,6 +573,7 @@ export function createSession(o: Options) {
     if (!r.ok) return set({ list: without(null, null, r.code === 'unknown' ? 'Nobody answers here: there is no server to ask.' : refusal(r).says) }, false)
     const list = readListed(r), who = whoIn({ ...now, list })
     const { look } = now, other = look?.state === 'said' && look.said.provider !== (who?.provider ?? 'none')
+    for (const p of list.all) if (!shownAt.has(p.id)) shownAt.set(p.id, p.scope || undefined)
     set({ list, ...(other ? { look: null } : {}) }, false)
     void count()
     reached()
@@ -613,6 +626,7 @@ export function createSession(o: Options) {
     choose(id: ProviderId): void {
       if (!one(now.list, id) || id === now.choice.to || now.choice.to === null && id === now.who?.provider) return
       about = null
+      shownAt.set(id, scopeOf(id))
       set({ choice: choose(now.choice, id), missed: null, notice: null, ...putAway() })
       void count()
     },
@@ -672,6 +686,16 @@ export function createSession(o: Options) {
       if (to === null || !now.who?.ready) return
       const no = unfit(text)
       if (no) return set({ notice: { says: no, way: null } }, false)
+      // Another place than they last saw: they see where it is, and what goes there, before anything does.
+      if (isElsewhere(to)) {
+        const says = `Where messages to ${nameOf(now.list, to)} go has changed since this page last showed it.`
+        if (now.heard.turns.length) {
+          set({ notice: { says, way: null } }, false)
+          return cross(subject, name)
+        }
+        shownAt.set(to, scopeOf(to))
+        return set({ notice: { says: `${says} Nothing was sent. ${one(now.list, to)?.goes ?? ''} Send once more to go on.`, way: null } }, false)
+      }
       if (now.missed?.by === to && now.missed.turns.length) {
         set({ notice: null }, false)
         return cross(subject, name)

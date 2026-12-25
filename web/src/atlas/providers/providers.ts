@@ -48,8 +48,8 @@ const ask = (c: Choice, crossing: Crossing): Choice => ({ ...c, asks: c.asks + 1
 
 /** Another one for the next message. What was ticked was for the one before, and goes with it. */
 export const choose = (c: Choice, to: string): Choice => (to === c.to ? c : { ...c, to, crossing: null })
-/** The person looks at what would cross. The text is to be asked for, under the number in `asked`. */
-export const open = (c: Choice): Choice => (c.to === null ? c : ask(c, { ticks: [], shown: null, asked: null, why: '' }))
+/** The person looks at what would cross. The text is to be asked for, under the number in `asked`. `ticks`: what they ticked for this very message, where only another question came up. */
+export const open = (c: Choice, ticks: readonly string[] = []): Choice => (c.to === null ? c : ask(c, { ticks, shown: null, asked: null, why: '' }))
 export const leave = (c: Choice): Choice => (c.crossing ? { ...c, crossing: null } : c)
 /** The words, the design or anything else that goes along is not what it was. */
 export const changed = (c: Choice): Choice => (c.crossing ? ask(c, c.crossing) : c)

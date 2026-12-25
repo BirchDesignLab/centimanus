@@ -135,6 +135,110 @@ test('a message with nothing unseen goes to no other place either, nor does one 
   assert.deepEqual([messages(two.w, two.s).length, two.s.now().draft], [1, 'One more.'])
 })
 
+test('the place is another after a reconnect: the next Send shows that first, also where only failed turns are not seen', async (t) => {
+  const w = world(t)
+  w.net.restart(known('codex'), third)
+  const s = await w.visit()
+  await w.say(s, FIRST)
+  await failed(w)
+  await after(w, moved(known('codex')), third)
+  await press(s, SECOND)
+  assert.deepEqual([w.asks.length, s.now().draft, panel(s)?.shown?.unseen], [1, SECOND, ['t1']])
+  assert.match(s.now().notice!.says, /Where messages to Codex go has changed/)
+  await agree(s)
+  assert.equal(w.asks.length, 2)
+  // Said once: at the place that was shown it goes on as before.
+  await failed(w)
+  await press(s, 'And on.')
+  assert.deepEqual([w.asks.length, panel(s)?.shown?.unseen], [3, undefined])
+})
+
+test('and so it is before anything was said, in a new conversation and in one that was only begun', async (t) => {
+  for (const begun of [false, true]) {
+    const w = world(t)
+    w.net.restart(known('codex'), third)
+    const s = await w.visit()
+    if (begun) {
+      // Its beginning got there, and its first message did not.
+      const { post } = w.client
+      w.client.post = async (b) => ((b as { do: string }).do === 'send' ? { ok: false, code: 'nobody', error: 'Not now.' } : post(b))
+      await press(s, FIRST)
+      w.client.post = post
+    }
+    await after(w, moved(known('codex')), third)
+    await s.ask()
+    await press(s, SECOND)
+    assert.deepEqual([w.asks.length, s.now().draft.endsWith(SECOND)], [0, true], String(begun))
+    assert.match(s.now().notice!.says, /Where messages to Codex go has changed.*Nothing was sent/)
+    await s.send(SUBJECT, NAME)
+    await settle()
+    assert.deepEqual([w.asks.length, s.now().draft], [1, ''], 'the next press goes there')
+  }
+})
+
+test('a page that is loaded again holds a failed turn to the place on its line', async (t) => {
+  const w = world(t)
+  w.net.restart(known('codex'), third)
+  const s = await w.visit()
+  await w.say(s, FIRST)
+  await failed(w)
+  s.leave()
+  w.net.restart(moved(known('codex')), third)
+  const page = await w.visit()
+  await press(page, SECOND)
+  assert.deepEqual([w.asks.length, panel(page)?.shown?.unseen], [1, ['t1']])
+  // And at the same place it is one press, as it was.
+  page.leave()
+  w.net.restart(known('codex'), third)
+  const back = await w.visit()
+  await back.send(SUBJECT, NAME)
+  await settle()
+  assert.deepEqual([w.asks.length, panel(back)], [2, null])
+})
+
+test('where the server was the one to say that the place is another, it is not said a second time', async (t) => {
+  const w = world(t)
+  w.net.restart(known('codex'), third)
+  const s = await w.visit()
+  w.net.restart(moved(known('codex')), third)
+  await press(s, FIRST)
+  assert.match(s.now().notice!.says, /Nothing was sent/)
+  assert.deepEqual([w.asks.length, s.now().draft], [0, FIRST])
+  await s.send(SUBJECT, NAME)
+  await settle()
+  assert.equal(w.asks.length, 1)
+})
+
+test('one that is chosen is shown with its place, so that takes no press more', async (t) => {
+  const w = world(t)
+  w.net.restart(known('codex'), third)
+  const s = await w.visit()
+  await after(w, known('codex'), moved(third))
+  await s.ask()
+  await pick(s, 'third-one')
+  await press(s, FIRST)
+  assert.equal(w.asks.length, 1)
+})
+
+test('what was ticked stays ticked where only the account is asked about', async (t) => {
+  const { w, s, codex } = await placed(t)
+  await pick(s, 'third-one')
+  await press(s, SECOND)
+  await agree(s)
+  answered(w, 'new')
+  await settle()
+  await pick(s, 'codex')
+  await press(s, 'And back.')
+  s.along('t2', true)
+  await settle()
+  // The page has not heard that the program was started again, at the same place.
+  w.net.restart(codex, third)
+  await agree(s)
+  assert.deepEqual([messages(w, s).length, panel(s)?.shown?.doubt, panel(s)?.ticks, panel(s)?.shown?.included], [2, true, ['t2'], ['t2']])
+  await agree(s)
+  assert.deepEqual([messages(w, s).at(-1)!.included, last(w).goOn], [['t2'], true])
+})
+
 test('a yes to leave turns out is for one place, and is asked again for another', async (t) => {
   const { w, s } = await placed(t)
   await pick(s, 'third-one')
