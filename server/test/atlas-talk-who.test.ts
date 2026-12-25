@@ -328,7 +328,10 @@ test('a message kept by a page of before says not whom it was for: it is handed 
   const [key, text] = [...w.store].find(([k]) => k.includes('.sending.'))!, { provider, ...old } = JSON.parse(text) as { provider: string }
   assert.equal(provider, 'codex')
   w.store.set(key, JSON.stringify(old))
-  const next = await w.visit()
+  const { page: next, go } = await reloaded(w, s)
+  await next.resend()
+  assert.equal(next.now().sending?.text, FIRST, 'nothing is done with it before the conversation is read')
+  await go()
   assert.deepEqual([next.now().sending?.text, next.now().post?.state], [FIRST, 'unknown'], 'it is there to read')
   await next.resend()
   await settle()
@@ -458,6 +461,13 @@ test('until the lines of an open conversation are read nobody is shown for it, a
     await settle()
     assert.deepEqual(w.journal(page).filter((l) => l.kind === 'message').map((l) => l.provider), ['codex', 'codex'])
   }
+})
+
+test('a conversation that this page began is with whom it was begun for, also before its first line is read', async (t) => {
+  const { w, s } = await several(t, 'codex', third)
+  w.client.kept = () => new Promise(() => {})
+  await w.say(s, FIRST)
+  assert.deepEqual([s.now().heard.line, s.now().who?.provider, reading(s.now()), headOf(s.now())], [0, 'codex', false, 'Codex'])
 })
 
 test('where the lines cannot be read that is said, and where nobody answers that is said too', async (t) => {

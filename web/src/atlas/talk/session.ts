@@ -123,7 +123,7 @@ export function createSession(o: Options) {
   /** `by`: who changed it, so how soon it is written. False for what is not kept at all. */
   function set(patch: Partial<Omit<Now, 'who'>>, by: 'hand' | 'lines' | false = 'hand'): void {
     now = { ...now, ...patch }
-    if ('list' in patch || 'heard' in patch || 'current' in patch) now.who = whoIn(now)
+    if ('list' in patch || 'heard' in patch) now.who = whoIn(now)
     const design = stood()
     if (design !== now.design) {
       now = { ...now, design }
