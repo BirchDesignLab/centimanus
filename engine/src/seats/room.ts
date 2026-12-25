@@ -164,6 +164,22 @@ export function claudeRoom(limits: Limits | null, now: number, s: Pick<RoomSetti
   return overLimit('Claude', { fiveHour: fiveHour ?? 0, weekly: weekly ?? 0, short, long }, now, s, origin, { fiveHour, weekly, ageMinutes })
 }
 
+// THE RULE FOR CLAUDE'S OLD FIGURES WHERE A PERSON SENDS ONE MESSAGE (`room --hold claude`, hold.ts). It
+// is the developer's to change, and it is here and nowhere else. A run pings first; a hold pays for
+// nothing, since a ping costs about what the message does. So figures that are older than
+// `claude.ping-after`, or not there, do not stop a call, and this is what is said of them; null when there
+// is nothing to say. What stops a call is a window that is known to be full and has not reset, however old
+// that is (`claudeRoom`, `admit`). Where no run may ping (0) the default is the age. Pure.
+export function oldFigures(limits: Limits | null, now: number, pingAfterMin: number | undefined): string | null {
+  const has = (is: (minutes: number) => boolean): boolean => (limits?.windows ?? []).some((w) => is(w.windowMinutes))
+  const missing = [...(has((m) => m <= 24 * 60) ? [] : ['five-hour']), ...(has((m) => m > 24 * 60) ? [] : ['weekly'])]
+  if (!limits || missing.length) return `Nothing is known of how full Claude's ${missing.length === 1 ? `${missing[0]} window is` : 'windows are'}, and only a call can tell.`
+  const age = now - limits.at
+  if (age <= (pingAfterMin || (BUDGETS.claude.pingAfterMin as number)) * 60_000) return null
+  const minutes = Math.round(age / 60_000)
+  return `What is known of Claude's windows is ${minutes < 120 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`} old, and only a call brings newer figures.`
+}
+
 // The newest figures under Codex's home. Read only and optional: anything wrong is "not known".
 export function readCodexLimits(home: string, files = 5): Limits | null {
   const found: Array<{ p: string; m: number }> = []
@@ -535,6 +551,8 @@ export type VendorRoom = {
   ageMinutes: number | null
   // Where they came from: `live` (the account, just now), `last call` (what the last call left), or null.
   source: 'live' | 'last call' | null
+  // Claude only: what a hold would say of figures that are old or not there (`oldFigures`); null when nothing.
+  old: string | null
   limits: { fiveHour: RoomFigure; weekly: RoomFigure }
   reserves: { fiveHour: RoomFigure; weekly: RoomFigure }
   // Claude only: the age in minutes past which a run pings for fresh figures (0 never); null for Codex.
@@ -578,6 +596,7 @@ export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, o
     ageMinutes: limits ? Math.max(0, Math.round((now - limits.at) / 60_000)) : null,
     // A call's own figures are what the last call left, as the page says them.
     source: limits?.source === 'call' ? 'last call' : (limits?.source ?? null),
+    old: vendor === 'claude' ? oldFigures(limits, now, f.budget.pingAfterMin) : null,
     limits: { fiveHour: { value: f.budget.fiveHourMax, source: f.from.fiveHourMax }, weekly: { value: f.budget.weeklyMax, source: f.from.weeklyMax } },
     reserves: { fiveHour: { value: f.budget.reserve, source: f.from.reserve }, weekly: { value: f.budget.weeklyReserve, source: f.from.weeklyReserve } },
     pingAfterMin: vendor === 'claude' ? { value: f.budget.pingAfterMin ?? 0, source: f.from.pingAfterMin ?? 'default' } : null,

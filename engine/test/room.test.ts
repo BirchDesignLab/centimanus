@@ -4,7 +4,8 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { roomCommand, seams } from '../src/main.ts'
 import { dataFolder } from '../src/paths.ts'
-import { BUDGETS, ROOM_DEFAULTS, admit, codexRoom, inForce, isUsageWall, limitsIn, readCodexLimits, readLimits, setLimit, wallUntil } from '../src/seats/room.ts'
+import { BUDGETS, ROOM_DEFAULTS, admit, codexRoom, inForce, isUsageWall, limitsIn, noLimits, oldFigures, readCodexLimits, readLimits, setLimit, vendorRoom, wallUntil } from '../src/seats/room.ts'
+import type { Limits } from '../src/seats/room.ts'
 import { limits, signedIn, tmp } from './helpers.ts'
 
 const NOW = Date.parse('2026-11-24T12:00:00Z')
@@ -502,6 +503,15 @@ test('room: says which data folder it is using and why, on one line', async () =
 })
 
 // ---------- room --json ----------
+test('room --json: what a hold would say of old figures is there for Claude, and never for Codex', () => {
+  const now = Date.now(), f = noLimits()
+  const of = (vendor: 'claude' | 'codex', l: Limits | null) => vendorRoom(vendor, 'x', l, 0, now, f[vendor], 'signed in').old
+  const old = limits(now, 1, 1, 90 * 60_000)
+  assert.deepEqual([of('claude', old), of('claude', null)], [oldFigures(old, now, 60), oldFigures(null, now, 60)])
+  assert.match(of('claude', old) ?? '', /90 minutes old/)
+  assert.deepEqual([of('claude', limits(now, 1, 1)), of('codex', old), of('codex', null)], [null, null, null])
+})
+
 test('room --json: one object with both vendors, their sign-in, windows, limits, reserves, calls out, and the folder and file', async () => {
   const data = tmp('engine-data-')
   const now = Date.now()

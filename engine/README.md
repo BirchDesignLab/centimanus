@@ -122,7 +122,7 @@ It exits as the other commands do on the same script: 0 complete, 3 when a reade
 
 ```
 npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default>
-npm run engine -- room --hold codex
+npm run engine -- room --hold <codex|claude>
 ```
 
 Plain `room` makes **no model call**. It reports sign-in state, data folder, window usage and age, settings and sources, outstanding calls, and the reason another attempt may have to wait.
@@ -137,12 +137,16 @@ Plain `room` makes **no model call**. It reports sign-in state, data folder, win
 
 See [the worked example](../docs/runs.md#check-before-spending) for why a call can wait below its limit.
 
-`--json` prints the same facts as one JSON object, for the inbox page, and the text form is unchanged. Per vendor (`vendors.claude`, `vendors.codex`): `signIn` (`state`: `signed in`, `signed out`, `signed out with user token`, `failed` or `timed out`; and `step`, the plain step it needs, or null), `windows` (`fiveHour` and `weekly`, each `usedPercent` and `resetsAt` in ms, null when not known), `figuresAt` and `ageMinutes`, `limits` and `reserves` (each `fiveHour` and `weekly` as `{ value, source }`, the source being `default`, `limits.json` or `seat map`), `callsOut`, and `mayStart` (`ok`, and `refusal`, the one sentence that says why not, or null). Beside them: `at`, `problems` (what was said of `limits.json`), `dataFolder` (`dir`, `why`) and `limitsFile` (`path`, `exists`). It holds no token and no text a CLI printed. It cannot be given with `--set`.
+`--json` prints the same facts as one JSON object, for the inbox page, and the text form is unchanged. Per vendor (`vendors.claude`, `vendors.codex`): `signIn` (`state`: `signed in`, `signed out`, `signed out with user token`, `failed` or `timed out`; and `step`, the plain step it needs, or null), `windows` (`fiveHour` and `weekly`, each `usedPercent` and `resetsAt` in ms, null when not known), `figuresAt` and `ageMinutes`, `old` (for Claude, the sentence a hold says of figures that are old or not there, or null), `limits` and `reserves` (each `fiveHour` and `weekly` as `{ value, source }`, the source being `default`, `limits.json` or `seat map`), `callsOut`, and `mayStart` (`ok`, and `refusal`, the one sentence that says why not, or null). Beside them: `at`, `problems` (what was said of `limits.json`), `dataFolder` (`dir`, `why`) and `limitsFile` (`path`, `exists`). It holds no token and no text a CLI printed. It cannot be given with `--set`.
 
-`--hold codex` lets one paid call through for a program that is not a run, and counts it. It makes no model call. The canvas's conversations start it before each message to Codex ([Talk](../talk/README.md#before-a-message-goes-out)). It reads Codex's windows as `room` does and holds them to the launch rule and then to the rule for one more call, with every call that is out. It prints one JSON line:
+`--hold <codex|claude>` lets one paid call through for a program that is not a run, and counts it. It makes no model call. The canvas's conversations start it before each message ([Talk](../talk/README.md#before-a-message-goes-out)). It reads that vendor's windows as `room` does and holds them to the launch rule and then to the rule for one more call, with every call that is out. It prints one JSON line:
 
-- `{ "ok": true, "vendor", "fiveHour", "weekly", "out" }`, and it stays, with the call marked as out in `engine-room/codex/`, until its standard input closes. Killed, its mark counts for nobody.
-- `{ "ok": false, "why", "plain", "fix", "until" }`, and it ends with exit 1. `fix` names the setting that would change it, or is empty. `until` is when the window in the way resets, in ms, or null. Windows that are not known are a no.
+- `{ "ok": true, "vendor", "fiveHour", "weekly", "out" }`, and it stays, with the call marked as out in `engine-room/<vendor>/`, until its standard input closes. Killed, its mark counts for nobody.
+- `{ "ok": false, "why", "plain", "fix", "until" }`, and it ends with exit 1. `fix` names the setting that would change it, or is empty. `until` is when the window in the way resets, in ms, or null. Codex windows that are not known are a no.
+
+**Claude's figures are only as new as the last call to it, and a hold never pings**, since that costs about what the message does. So its yes also has `ageMinutes` (null when nothing is known) and `old`: a sentence for the person when the figures are older than `claude.ping-after` or not there, else null. Such figures do not stop the call. A window that was full and has not reset does, however old that is. With `claude.ping-after` at 0 the default of 60 minutes is the age. The rule is one function, `oldFigures` in `src/seats/room.ts`.
+
+After a yes for Claude, a line of JSON on its input that is a `rate_limit_event` of that call is kept as Claude's figures, as a run keeps its own. Any other line is dropped, and so is one over 64 KB. There is one set of figures for Claude: if the program is signed in to another account than your runs are, each sees what the other left.
 
 Two of these at the same moment take turns, so one reserve of room is given once. A run takes no such turn: it counts and then marks. So the hold marks first, waits a quarter of a second and counts again, which sees a run that was between the two. What is left is a run halted for longer than that exactly there.
 
