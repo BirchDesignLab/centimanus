@@ -252,6 +252,7 @@ Design conventions follow [the stylesheet](src/styles.css).
 | `Details.tsx`, `Gauge.tsx` | The historical example in words, and its dial. |
 | `Evidence.tsx` | What an imported report says of the thing in front. |
 | `Icons.tsx` | The icons and the seal. |
+| `providers/` | Choosing who answers: the list the server gives, the choice, and what is seen and agreed to before a message goes to one that has not seen all of the conversation. The rules are pure, in `providers.ts`. No page shows it yet. |
 | `evidence.ts` | A report checked whole, and asked what is saved, newer, not known or to be decided. Pure. |
 | `workspace.ts` | An atlas as it is kept, checked when it is read again, and the example. |
 | `geometry.ts` | Between the screen and the ground, where new pieces go, and the view that has them in sight. Pure. |
