@@ -22,7 +22,7 @@ A feature goes in as one pull request against `main`, however many tasks it took
 
 An example, in the words of a [program](conductor/README.md): a feature of three tasks is one `wave` with `"tasks": "1,2,3"` and one `branch`, and so one pull request. Three waves with a branch each, where the second needs `merged:` of the first, are three features, and the second starts from the `main` that has the first.
 
-The house rules refuse a pull request with any other base than `main`. There is no line for the body that lets one through. `gh pr edit <number> --base main` starts the check again.
+The house rules refuse a pull request with any other base than `main`. There is no line for the body that lets one through. Change the base on the page of the pull request, and the check starts again. Before you close one whose changes went into another, check that all of them are there.
 
 ## When something went wrong
 

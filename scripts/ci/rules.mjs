@@ -358,14 +358,15 @@ function walkTs(dir) {
 }
 
 /**
- * Rule 6. GitHub sets both names in the run of a pull request, and only there. Changing the base starts the
- * check again (the workflow listens to `edited`), so what the message says to do is all there is to do.
+ * Rule 6. GitHub sets both names in the run of a pull request; a local run may have inherited them, and is not asked.
+ * Changing the base starts the check again (the workflow listens to `edited`). No name of a branch goes into the
+ * message: anybody who opens a pull request chooses it, and it would stand where people copy commands from.
  */
-export function stackBreaks({ GITHUB_EVENT_NAME: event, GITHUB_BASE_REF: onto = '', GITHUB_HEAD_REF: head = '' }) {
-  if (event !== 'pull_request' || onto === 'main') return []
+export function stackBreaks({ GITHUB_ACTIONS: actions, GITHUB_EVENT_NAME: event, GITHUB_BASE_REF: onto }) {
+  if (actions !== 'true' || event !== 'pull_request' || onto === 'main') return []
   return [{
     rule: 'one-pull-request', file: 'CONTRIBUTING.md', line: 1,
-    message: `This pull request goes against ${onto ? `"${onto}"` : 'no branch that is known'}, not main. What depends on one another goes in as one pull request. If the branch below is part of the same feature, make this the one: gh pr edit ${head || '<number>'} --base main, and close the other. If it is a feature of its own, wait until it is in, bring main into this branch, and then set the base. See "One feature, one pull request" in CONTRIBUTING.md.`,
+    message: 'This pull request does not go against main. If it is one feature with the pull request below it, change the base of this one to main on its page, check that it holds every change, and only then close the other. If not, wait until the other is merged. See "One feature, one pull request" in CONTRIBUTING.md.',
   }]
 }
 
