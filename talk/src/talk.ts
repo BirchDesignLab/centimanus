@@ -125,8 +125,9 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
   /** The text that the person was shown, by its digest, or null where the request does not say. */
   const shownIn = (v: unknown): string | null => (v === undefined ? null : typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : refuse('bad request', '"digest" is not the sha-256 of a text'))
   /** A text that is not too long to go out. What to leave out is the person's to choose, so nothing is cut. */
-  const fit = (shared: string, along: number): string => (shared.length <= LONGEST_SHARED ? shared
-    : refuse('too much', `With all that goes along this is ${shared.length} characters, and ${LONGEST_SHARED} is the most. ${along ? 'Let fewer earlier turns go along.' : 'The design has too much text in it.'} Nothing was sent.`))
+  const fit = (shared: string, instead: string): string => (shared.length <= LONGEST_SHARED ? shared
+    : refuse('too much', `With all that goes along this is ${shared.length} characters, and ${LONGEST_SHARED} is the most. ${instead} Nothing was sent.`))
+  const less = (along: number): string => (along ? 'Let fewer earlier turns go along.' : 'The design has too much text in it.')
   const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i])
   const stands = (b: Book | null, p: Provider) => (b ? standing(b.state, p.id, p.can.resume === true) : { thread: 'new' as const, unseen: [] })
 
@@ -333,7 +334,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       const p = inList(named(a)), project = words(a.project, 'the project', 200), include = turnsIn(a.include, 'include')
       const b = a.conversation === undefined ? null : bookOf(a), has = stands(b, p)
       const wanted = among(include, b), included = has.unseen.filter((t) => wanted.includes(t))
-      const shared = typeof a.text === 'string' && !a.text.trim() ? null : fit(composed(a, project, b?.state ?? null, has.unseen, included).shared, included.length)
+      const shared = typeof a.text === 'string' && !a.text.trim() ? null : fit(composed(a, project, b?.state ?? null, has.unseen, included).shared, less(included.length))
       const now = { provider: p.id, shared, digest: shared === null ? null : digestOf(shared), ...has, included: shared === null ? [] : included }
       return included.length < wanted.length ? otherTurns(p, has.unseen, true, now) : now
     },
@@ -352,7 +353,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       }
       const has = stands(b, p), { unseen } = has
       const wanted = among(include, b), included = unseen.filter((t) => wanted.includes(t))
-      const { m, shared } = composed(a, b.state.project, b.state, unseen, included), now = { provider: to, shared: fit(shared, included.length), digest: digestOf(shared), ...has, included }
+      const { m, shared } = composed(a, b.state.project, b.state, unseen, included), now = { provider: to, shared: fit(shared, less(included.length)), digest: digestOf(shared), ...has, included }
       able(p)
       idle(b)
       // A yes is to the very turns it names and to the very text that was shown, and to no others.
@@ -380,8 +381,10 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       // Its thread may be another one by now, or have what went along. What the person let go along goes along
       // again where it is not there, and nothing else does: the rest is only said to be missing.
       const unseen = stands(b, p).unseen.filter((t) => t !== turn.turn), included = unseen.filter((t) => turn.included?.includes(t))
-      const as = same(unseen, turn.unseen ?? []) && same(included, turn.included ?? []) ? {}
-        : { unseen, included, shared: fit(retold(turn.shared, earlierOf(b.state, unseen, included)), included.length) }
+      // Said only where the try before was given something else, so that many of them do not fill the conversation.
+      const last = toldIn(turn, turn.attempts.at(-1)!), instead = `Send it as a new message${included.length ? ' and let fewer earlier turns go along' : ', with less in its design'}.`
+      const as = same(unseen, last.unseen) ? {}
+        : { unseen, included, shared: fit(retold(turn.shared, earlierOf(b.state, unseen, included)), instead) }
       written(b, () => write(b, to, { kind: 'retry', turn: turn.turn, attempt, ...as }))
       answer(b, p, turn, turn.attempts.at(-1)!)
       return { provider: to, turn: turn.turn, attempt }

@@ -49,9 +49,9 @@ One conversation can have turns with several. A message goes to the one it names
 
 `preview` gives all of that, and so does each of the two refusals, for the request as it was made. Nothing is written or sent by a refused one. A `digest` that is given where every turn was seen is held as well.
 
-**What goes along** is data in `shared`, one line for each turn: what was typed, what was answered as far as it came, who answered, and how that ended. Of a turn that was tried again it is the last answer. What an answer proposed is not repeated, since the design as it is now goes along anyway. Another line names the turns that were left out. The message's line keeps both lists.
+**What goes along** is data in `shared`, one line for each turn: what was typed, what was answered as far as it came, who answered, and how that ended. Of a turn that was tried again it is the last answer. What an answer proposed is not repeated, since the design as it is now goes along anyway. Characters that nobody sees, or that turn the direction of a text, are written out there as JSON does it (`\u202e`), so what you read is all there is. Another line names the turns that were left out. The message's line keeps both lists.
 
-**Trying again** sends the text of its message as it was, as long as the same turns are unseen. If others are by then, after a new thread or because what went along did get there, the `retry` line has a text of its own that says so. Of the earlier turns it carries only those that the person let go along with that message, where they are not in the thread. All else in it stays as it was. That text is not shown to you before it goes, since it carries no more than you let go before. The line has it, and the thread shows it afterward.
+**Trying again** sends the text of its message as it was, as long as the same turns are unseen. If others are by then, after a new thread or because what went along did get there, the `retry` line has a text of its own that says so. Of the earlier turns it carries only those that the person let go along with that message, where they are not in the thread. All else in it stays as it was. That text is not shown to you before it goes, since it carries no more than you let go before. The line has it, and the thread shows it afterward. A try that is given what the one before it was given has a line that says nothing of it, so failed tries do not fill the conversation. Where it would be longer than a text may be, the try is refused, and the way on is a new message.
 
 ## What is shared, and what is kept
 
@@ -99,7 +99,7 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `provider
 | --- | --- |
 | `conversation` | the project, and what was selected when it began |
 | `message` | what you typed, and `shared`. It begins attempt 0 of a turn. `model` is the one that was asked for, where there is one. `unseen` has the turns that the thread did not have, oldest first, and `included` those of them that went along. Both are only there when there were any unseen |
-| `retry` | the same turn again, with a higher `attempt`. It has `unseen`, `included` and `shared` of its own where they are not those of the message |
+| `retry` | the same turn again, with a higher `attempt`. It has `unseen`, `included` and `shared` of its own where that is not what the try before it was given: the last line that says so counts, and the message's own if none does |
 | `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays |
 | `taken` | the provider has the message |
 | `event` | one event of the answer |

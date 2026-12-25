@@ -99,6 +99,10 @@ export function readDesign(v: unknown, project: string, base: number): { ok: tru
 
 // JSON leaves these three as they are, and a reader may take them for the end of a line.
 const data = (v: unknown): string => JSON.stringify(v).replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+// Nor does it write out what nobody sees or what turns a text around: other controls, what only formats, what is made to be ignored.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+/** The same as `data`, with nothing in it that a person who reads it could miss. It is for words that came from elsewhere. */
+const open = (v: unknown): string => data(v).replace(HIDDEN, (c) => c.split('').map((half) => `\\u${half.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
 const DESIGN = 'The design as the person sees it, as data', TYPED = 'The person typed:'
 const ABOUT = '"set" is what they changed by hand, "pinned" is what no answer may change, "offered" is not kept yet, "removed" is what they took away, "choices" is what they have not settled'
 
@@ -108,7 +112,7 @@ const EARLIER = 'Earlier turns of this conversation that you may not have seen'
 const TURN = '"typed" is what the person typed then, "answer" is what "by" said to it as far as it came, "ended" is how that ended, and what was proposed for the design is not repeated'
 const ALONG = 'Earlier turn, as data: '
 const earlierRows = ({ along, left }: Earlier): string[] => [
-  ...(along.length ? [`${EARLIER}, a line each as data, oldest first (${TURN}): ${along.length}`, ...along.map((t) => ALONG + data(t))] : []),
+  ...(along.length ? [`${EARLIER}, a line each as data, oldest first (${TURN}): ${along.length}`, ...along.map((t) => ALONG + open(t))] : []),
   ...(left.length ? [`${EARLIER} and that are not included here: ${left.length}, as data: ${data(left)}`] : []),
 ]
 /** Those turns out of a conversation. Of one that was tried again it is the last answer, which is the one that counts. */

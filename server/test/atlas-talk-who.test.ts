@@ -10,9 +10,9 @@ import type { TestContext } from 'node:test'
 import { decodeSending } from '../../web/src/atlas/talk/kept.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
 import { handedBack, headOf, idle, reading, resends, talking } from '../../web/src/atlas/talk/sight.ts'
-import { nothing, read, sharedIn } from '../../web/src/atlas/talk/lines.ts'
+import { givenTo, read } from '../../web/src/atlas/talk/lines.ts'
 import { nameOf, one, readListed, strangers, whoFor, whoIs } from '../../web/src/atlas/talk/who.ts'
-import { comesAs, goesAlong, refusal } from '../../web/src/atlas/talk/words.ts'
+import { comesAs, forTries, goesAlong, refusal } from '../../web/src/atlas/talk/words.ts'
 import { FIRST, known, SECOND, settle, state, SUBJECT, world } from './atlas-talk-help.ts'
 
 const NAME = 'Tests on #12'
@@ -164,7 +164,7 @@ test('a try again and a new thread name whose they are', async (t) => {
   assert.equal(w.journal(s).findLast((l) => l.kind === 'new thread')?.provider, 'third-one')
 })
 
-test('what was shared is shown as the last try had it', async (t) => {
+test('what was shared is there for every try that was given another text', async (t) => {
   const { w, s } = await several(t, 'codex'), last = () => s.now().heard.turns.at(-1)!, fails = async () => {
     w.asks.at(-1)!.tell.ended({ how: 'failed', problem: 'no room', words: 'No room.' })
     await settle()
@@ -175,19 +175,26 @@ test('what was shared is shown as the last try had it', async (t) => {
   await w.say(s, SECOND)
   await fails()
   await s.retry()
-  assert.equal(sharedIn(last()), last().shared, 'the same text once more')
+  assert.deepEqual(givenTo(last()), [{ from: 1, to: 2, shared: last().shared }], 'the same text once more')
   await fails()
   await s.rethread()
   await s.retry()
   await settle()
-  assert.deepEqual([sharedIn(last()), last().answers.length], [w.asks.at(-1)!.ask.shared, 3])
-  assert.match(sharedIn(last()), /not included here: 1/)
-  assert.doesNotMatch(last().shared, /not included/)
-  // A line that says nothing of it had the text of the message, whatever the try before it had.
+  const first = last().shared, second = w.asks.at(-1)!.ask.shared
+  assert.match(second, /not included here: 1/)
+  assert.doesNotMatch(first, /not included/)
+  assert.deepEqual(givenTo(last()), [{ from: 1, to: 2, shared: first }, { from: 3, to: 3, shared: second }])
+  // A line that says nothing of it had what the try before it had, as the server reads it.
+  await fails()
+  await s.retry()
+  await settle()
+  assert.equal(w.asks.at(-1)!.ask.shared, second)
+  assert.deepEqual(givenTo(last()), [{ from: 1, to: 2, shared: first }, { from: 3, to: 4, shared: second }])
+  // And one that has the first text again is told apart from those between.
   const { turn, answers } = last(), line = s.now().heard.line + 1
-  const next = read(s.now().heard, { line, at: 1, provider: 'codex', kind: 'retry', turn, attempt: answers.length })
-  assert.equal(sharedIn(next.turns.at(-1)!), last().shared)
-  assert.equal(sharedIn(read(nothing, w.journal(s)[1]!).turns[0]!), s.now().heard.turns[0]!.shared)
+  const next = read(s.now().heard, { line, at: 1, provider: 'codex', kind: 'retry', turn, attempt: answers.length, unseen: [], included: [], shared: first })
+  assert.deepEqual(givenTo(next.turns.at(-1)!).map((g) => [g.from, g.to, g.shared === first]), [[1, 2, true], [3, 4, false], [5, 5, true]])
+  assert.deepEqual([forTries(1, 1), forTries(1, 2), forTries(2, 5)], ['For try 1', 'For tries 1 and 2', 'For tries 2 to 5'])
 })
 
 test('who is not in the list is read by its id, and nothing is sent in that conversation', async (t) => {

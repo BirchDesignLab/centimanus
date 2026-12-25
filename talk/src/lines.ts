@@ -54,7 +54,7 @@ export type Body =
    * before say none of these.
    */
   | { kind: 'message'; turn: string; message: string; subject: string; label: string; base: number; text: string; shared: string; unseen?: string[]; included?: string[]; model?: string }
-  /** The same turn again. It has a text of its own only where other turns are unseen by then than the message says. */
+  /** The same turn again. It has a text of its own only where that is not what the try before it was given. */
   | ({ kind: 'retry'; turn: string; attempt: number } & Partial<Told>)
   /** Which thread answers, and whether it was made now or gone on with. */
   | { kind: 'thread'; turn: string; attempt: number; how: 'new' | 'resumed'; thread: Thread; model: string; effort: string; version: string }
@@ -77,7 +77,7 @@ export type Body =
  */
 export type Line = { line: number; at: number; provider: ProviderId } & Body
 
-/** `next` is the number the next event has, and `said` what the answer says so far. `closed` is the contract's own last event, once it is there. `thread` is the id of the one it was given to, once that is known. `told` is there where it was told something else than the message says. */
+/** `next` is the number the next event has, and `said` what the answer says so far. `closed` is the contract's own last event, once it is there. `thread` is the id of the one it was given to, once that is known. `told` is there where it, or a try before it, was told something else than the message says. */
 export type Attempt = { attempt: number; next: number; said: string; thread: string | null; closed: 'done' | 'failed' | 'cancelled' | null; stopping: boolean; taken: string | null; end: End | null; told?: Told }
 export type Turn = { turn: string; provider: ProviderId; unseen?: string[]; included?: string[]; model?: string; message: string; subject: string; label: string; base: number; text: string; shared: string; attempts: Attempt[] }
 export type State = {
@@ -167,7 +167,7 @@ function readTold(before: readonly Turn[], l: Record<string, unknown>): Pick<Tur
   if (included === undefined) return { unseen }
   return Array.isArray(included) && isPart(included, unseen) ? { unseen, included } : wrong('a message says that turns went along that it did not call unseen')
 }
-/** The same of a try again, which says all of it or nothing. By then there may be none that is unseen. */
+/** The same of a try again, which says all of it, or nothing where it was told what the try before it was. By then there may be none that is unseen. */
 function readRetold(before: readonly Turn[], { unseen, included, shared }: Record<string, unknown>): Pick<Attempt, 'told'> {
   if (unseen === undefined && included === undefined && shared === undefined) return {}
   if (!Array.isArray(unseen) || !isPart(unseen, before.map((t) => t.turn)) || !Array.isArray(included) || !isPart(included, unseen)) return wrong('a retry says of turns that they were not seen or went along, and they are not there')
@@ -217,7 +217,7 @@ export function take(s: State, v: unknown): void {
       const last = turn?.attempts.at(-1)
       if (!turn || !last?.end || turn.turn !== l.turn || l.attempt !== last.attempt + 1 || last.end.how === 'done') return wrong('a retry of what cannot be tried again')
       of(turn.provider)
-      turn.attempts.push({ ...attemptOf(last.attempt + 1), ...readRetold(s.turns.slice(0, -1), l) })
+      turn.attempts.push({ ...attemptOf(last.attempt + 1), ...(last.told ? { told: last.told } : {}), ...readRetold(s.turns.slice(0, -1), l) })
       break
     }
     case 'thread': {

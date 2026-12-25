@@ -61,6 +61,9 @@ export const comesAs = (a: Answerer | undefined): string => (a && !a.can.propose
   ? `The answer comes here as text. ${a.name} cannot change the design.`
   : 'The answer comes here as text, and as a design that takes shape beside it. Nothing of it is kept until you keep it.')
 
+/** Which tries of a message a text was for, where there is more than one text. */
+export const forTries = (from: number, to: number): string => (from === to ? `For try ${from}` : `For tries ${from} ${to === from + 1 ? 'and' : 'to'} ${to}`)
+
 /** What goes along with the next message beside what it is about, before it is sent. */
 export const goesAlong = (pieces: number | null, picked: boolean): string =>
   (pieces === null ? 'no design yet' : `design, ${pieces === 1 ? '1 piece' : `${pieces} pieces`}${picked ? ', 1 picked' : ''}`)

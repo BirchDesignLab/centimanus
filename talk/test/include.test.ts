@@ -4,12 +4,13 @@
 
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { Line } from '../src/lines.ts'
 import { designIn, LONGEST_DESIGN, LONGEST_SHARED, retold, sharedOf } from '../src/shared.ts'
 import { LONGEST_TEXT, MOST_BYTES } from '../src/talk.ts'
-import { begun, folder, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
+import { begun, folder, journal, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
 
 const ENDS = /\r\n|[\n\r\u2028\u2029\u0085]/
 const by = { model: 'm', effort: 'low', version: '1' }
@@ -166,6 +167,10 @@ test('a yes is to one text: with another by then nothing is sent, and the text a
     assert.deepEqual(is.now, w.preview({ ...base, ...over, ...(text === undefined ? {} : { text }) }), what)
     assert.match(is.message, /not the text that was shown\. Nothing was sent/)
   }
+  // Two that look alike are two, and have other bytes.
+  const [one, two] = ['caf\u00e9', 'cafe\u0301'] as const, seen = w.preview({ ...base, text: one }).digest
+  assert.notEqual(seen, w.preview({ ...base, text: two }).digest)
+  assert.equal(no({ digest: seen }, two)?.code, 'other text')
   // With no digest nobody was shown a text, and that is said as it is where nobody was told of the turns.
   assert.equal(no({ digest: undefined })?.code, 'unseen turns')
   for (const odd of ['', 'x', digest.toUpperCase(), `${digest} `, digest.slice(1), 7, null, [digest]]) assert.equal(no({ digest: odd })?.code, 'bad request', JSON.stringify(odd))
@@ -242,10 +247,10 @@ test('a message tried again after a new thread tells the model what is not there
   assert.deepEqual([line?.unseen, line?.included, line?.shared], [before, ['t3'], got], 'the turn itself is not among them')
   assert.deepEqual([along(got), left(got)], [along(m.shared), ['t1', 't2', 't4']])
   assert.deepEqual(got.split('\n').filter((l) => !l.startsWith('Earlier turn')), m.shared.split('\n').filter((l) => !l.startsWith('Earlier turn')), 'all else is as it was')
-  // Not there yet: the next try says the same. Then it is, and so is what went along.
+  // Not there yet: the next try is given the same, and its line has no need to say it. Then it is, and so is what went along.
   w.b.last().tell.ended(NONE.ended)
   w.talk.ask({ ...as, attempt: 2 })
-  assert.deepEqual([retries(w)[1]?.unseen, w.b.last().ask.shared], [before, got])
+  assert.deepEqual([Object.keys(retries(w)[1]!).length, w.b.last().ask.shared], [6, got])
   w.whole(w.b, 'C', say('x'))
   const next = talkOn(w.dir, [w.a.provider, w.b.provider])
   for (const on of [w.talk, next]) assert.deepEqual(on.ask({ do: 'preview', ...w.where, provider: 'other-one', text: '' }).unseen, ['t1', 't2', 't4'])
@@ -277,6 +282,82 @@ test('what went along and got there is not sent twice, and is unseen again where
   w.b.last().tell.taken('c-1')
   w.b.last().tell.ended({ how: 'done', last: 0 })
   assert.deepEqual(w.preview({ text: '' }).unseen, ['t1', 't2', 't3'], 'this thread never had them')
+})
+
+test('failed tries do not fill the conversation, however long what goes along is', (t) => {
+  const w = world(t), fails = () => w.b.last().tell.ended(NONE.ended)
+  w.send('Say much', { include: [], provider: 'codex' })
+  w.whole(w.a, 'A', ...Array.from({ length: 14 }, () => say('x'.repeat(20_000))))
+  w.send('one', { ...w.fields, include: [] })
+  w.whole(w.b, 'B', say('x'))
+  w.send('two', { ...w.fields, include: ['t4'] })
+  fails()
+  w.fresh('other-one')
+  const sizes: number[] = [], texts = new Set<string>()
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    w.talk.ask({ do: 'retry', ...w.where, provider: 'other-one', turn: 't6', attempt })
+    fails()
+    texts.add(w.b.last().ask.shared)
+    sizes.push(fs.statSync(journal(w.dir, w.where.conversation)).size)
+  }
+  assert.equal(texts.size, 1, 'each was given the same')
+  assert.ok(sizes.at(-1)! - sizes[0]! < 9 * 2000, String(sizes))
+  assert.deepEqual(retries(w).map((l) => l.shared === undefined), [false, ...Array<boolean>(9).fill(true)])
+  // After a restart the last line that says so still counts.
+  const b = puppet('other-one'), next = talkOn(w.dir, [w.a.provider, b.provider])
+  next.ask({ do: 'retry', ...w.where, provider: 'other-one', turn: 't6', attempt: 11 })
+  assert.ok(texts.has(b.last().ask.shared))
+})
+
+test('a try that is given what the message says again, after one that was not, has a line that says so', (t) => {
+  const w = world(t), again = (attempt: number) => w.talk.ask({ do: 'retry', ...w.where, provider: 'other-one', turn: 't4', attempt })
+  w.send('two', { ...w.fields, include: ['t1'] })
+  const { tell } = w.b.last(), first = w.b.last().ask.shared
+  tell.thread('new', { id: 'B', createdAt: 5, tool: 1 }, by)
+  tell.taken('b-1')
+  tell.ended(NONE.ended)
+  again(1)
+  assert.notEqual(w.b.last().ask.shared, first)
+  w.b.last().tell.ended(NONE.ended)
+  w.fresh('other-one')
+  again(2)
+  assert.equal(w.b.last().ask.shared, first)
+  assert.deepEqual([retries(w)[1]?.unseen, retries(w)[1]?.included, retries(w)[1]?.shared], [['t1', 't2', 't3'], ['t1'], first])
+})
+
+test('a try over the limit is refused, and what can be done is said', (t) => {
+  const w = world(t)
+  w.send('Say much', { include: [], provider: 'codex' })
+  w.whole(w.a, 'A', ...Array.from({ length: 14 }, () => say('x'.repeat(20_000))), say('x'.repeat(12_000)))
+  w.send('one', { ...w.fields, include: [] })
+  w.whole(w.b, 'B', say('x'))
+  const include = ['t4'], text = 'x'.repeat(LONGEST_SHARED - w.preview({ include, text: 'x' }).shared.length + 1)
+  w.send(text, { ...w.fields, include })
+  assert.equal(w.b.last().ask.shared.length, LONGEST_SHARED)
+  w.b.last().tell.ended(NONE.ended)
+  w.fresh('other-one')
+  const lines = w.r.lines.length, asks = w.b.asks.length
+  // The name of one turn more is what is too much.
+  const no = refusal(() => w.talk.ask({ do: 'retry', ...w.where, provider: 'other-one', turn: 't6', attempt: 1 }))
+  assert.equal(no?.code, 'too much')
+  assert.match(no.message, /300000 is the most\. Send it as a new message and let fewer earlier turns go along\. Nothing was sent\.$/)
+  assert.deepEqual([w.r.lines.length, w.b.asks.length], [lines, asks])
+  assert.equal(refused(() => w.send(text, { ...w.fields, include: [] })), null, 'and that can be done')
+})
+
+test('what cannot be seen in an earlier turn is written out, and reads back the same', (t) => {
+  // Zero width, a joiner, marks and isolates of direction, the byte order mark, a soft hyphen, tags, a variation, fillers, a control.
+  const hidden = ['200b', '200d', '200e', '202e', '2066', '2069', '061c', 'feff', 'ad', '2060', 'e0041', 'e0001', 'fe0f', 'e0100', '3164', '34f', '9b', '85', '2028'].map((h) => String.fromCodePoint(parseInt(h, 16)))
+  const typed = hidden.join('a'), plain = 'caf\u00e9 \u05d0\u05d1 \u5b57 \ud83d\ude00 \u00a0 "q" \\u200b'
+  const w = world(t)
+  w.send(typed + plain, { include: [], provider: 'codex' })
+  w.whole(w.a, 'A', say(hidden.join('b') + plain))
+  const { shared } = w.preview({ include: ['t4'], text: typed }), rows = ours(shared), row = rows.find((l) => l.startsWith('Earlier turn, as data: '))!
+  for (const c of hidden) assert.ok(!rows.join('').includes(c), c.codePointAt(0)!.toString(16))
+  assert.ok(row.includes('\\u202e') && row.includes('\\udb40\\udc41'), 'as JSON writes them')
+  assert.ok(row.includes('caf\u00e9 \u05d0\u05d1 \u5b57 \ud83d\ude00 \u00a0'), 'and what can be seen stays')
+  assert.deepEqual(along(shared), [{ turn: 't4', typed: typed + plain, by: 'codex', answer: hidden.join('b') + plain, ended: 'done' }])
+  assert.ok(shared.endsWith(`\nThe person typed:\n${typed}`), 'what is typed now goes as it is typed')
 })
 
 test('it is the turns that count for that, and not how many they are', (t) => {

@@ -17,13 +17,21 @@ export type Answer = {
   /** Proposals that came with it. */
   proposals: number
   notes: string[]
-  /** What this try was given, where that is not what the message says. */
+  /** What this try was given, where its line says so. Where it does not, that is what the try before it was given. */
   shared?: string
 }
 /** One message, with its answers: the last is the one that counts, those before it were tried again. */
 export type Said = { turn: string; provider: ProviderId; message: string; label: string; text: string; shared: string; answers: Answer[] }
-/** The exact text that the last try of a message was given. */
-export const sharedIn = (s: Said): string => s.answers.at(-1)?.shared ?? s.shared
+/** The exact texts that went out for a message, each with the tries it was for, from 1. One text for tries that follow each other. */
+export function givenTo(s: Said): { from: number; to: number; shared: string }[] {
+  const all = [{ from: 1, to: 1, shared: s.shared }]
+  for (const [i, a] of s.answers.entries()) {
+    const last = all.at(-1)!
+    if (a.shared === undefined || a.shared === last.shared) last.to = i + 1
+    else all.push({ from: i + 1, to: i + 1, shared: a.shared })
+  }
+  return all
+}
 export type Heard = {
   /** The last line that was read. */
   line: number
