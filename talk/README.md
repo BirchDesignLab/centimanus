@@ -41,13 +41,21 @@ Each says of itself what it is: its id, its name, whether it is a script or a mo
 
 One conversation can have turns with several. A message goes to the one it names, once the answer under way is over, and trying again is for the one that had it. Each has a thread of its own, and nothing that one says touches the thread of another. An id that is not in the list can be read and not sent to.
 
-**What the next one has not seen.** One that answers knows only the turns its own thread has. A turn counts as seen when that thread is known to have it: the provider said that it took the message, or something of an answer came. So a turn with somebody else is unseen, and so are one that failed before it got there and all that came before a new thread. A message that is tried again after a new thread is in the new one, though it was typed before. A message to one that has not seen every turn before is refused as `unseen turns`, unless the request says `"include": []` and names those very turns in `unseen`. A yes is to that one list: if it is another by the time the message is there, since something was said or a new thread was asked for in between, the message is refused again, with the new list. Otherwise it goes without them, one line of `shared` says how many are not included, and the message's line keeps which. Earlier turns cannot go along yet: any other `include` is a `bad request`.
+**What the next one has not seen.** One that answers knows only the turns its own thread has. A turn counts as seen when that thread is known to have it: the provider said that it took the message, or something of an answer came. So does one that went along with a message that it took. So a turn with somebody else is unseen, and so are one that failed before it got there and all that came before a new thread. A message that is tried again after a new thread is in the new one, though it was typed before. A message to one that has not seen every turn before is refused as `unseen turns`, unless the request says three things:
 
-Trying again sends the text of its message as it was. If a new thread was asked for in between, that text does not say so.
+- `include`: which of those turns go along, by name and in their order. `[]` is none. Any other turn, or one twice, is a `bad request`.
+- `unseen`: the very turns that the person was told of. If the list is another by the time the message is there, since something was said or a new thread was asked for in between, it is refused again as `unseen turns`.
+- `digest`: the sha-256, in hex, of the very text that the person was shown (`shared`, as UTF-8). If one byte of it would be another now, the message is refused as `other text`. That can be a design that changed, a word, a choice of turns, or an answer that was tried again since.
+
+`preview` gives all of that, and so does each of the two refusals, for the request as it was made. Nothing is written or sent by a refused one. A `digest` that is given where every turn was seen is held as well.
+
+**What goes along** is data in `shared`, one line for each turn: what was typed, what was answered as far as it came, who answered, and how that ended. Of a turn that was tried again it is the last answer. What an answer proposed is not repeated, since the design as it is now goes along anyway. Another line names the turns that were left out. The message's line keeps both lists.
+
+**Trying again** sends the text of its message as it was, as long as the same turns are unseen. If others are by then, after a new thread or because what went along did get there, the `retry` line has a text of its own that says so. Of the earlier turns it carries only those that the person let go along with that message, where they are not in the thread. All else in it stays as it was.
 
 ## What is shared, and what is kept
 
-For each message the provider is given one text: the label and the key of what you selected, the kept revision of the design, the design itself as you see it with what you did to it by hand, which piece you have picked, and your words. All but your words is data: one line each, before the line that says they are yours, so nothing written in a piece can pass for them (`src/shared.ts`). A design of another project or revision, or with a field that is not known, is refused, and nothing is sent. That exact text is kept as `shared` in the message's line, so you can read back what went out. It can be read before as well: `preview` takes what `send` takes and gives the text made by the same code, writes nothing and asks nobody. Codex also gets our fixed instructions and the description of its one tool (`src/codex.ts`), and it remembers its own thread. If it loads instruction files of its own, the conversation says so.
+For each message the provider is given one text: the label and the key of what you selected, the kept revision of the design, the design itself as you see it with what you did to it by hand, which piece you have picked, and your words. All but your words is data: one line each, before the line that says they are yours, so nothing written in a piece can pass for them (`src/shared.ts`). A design of another project or revision, or with a field that is not known, is refused, and nothing is sent. That exact text is kept as `shared` in the message's line, so you can read back what went out. It can be read before as well: `preview` takes what `send` takes and gives the text made by the same code, writes nothing and asks nobody. The whole of it is at most 300,000 characters (`LONGEST_SHARED`). A longer one is refused as `too much` before anything is written, and nothing is cut: what to leave out is yours to say. Codex also gets our fixed instructions and the description of its one tool (`src/codex.ts`), and it remembers its own thread. If it loads instruction files of its own, the conversation says so.
 
 A conversation is one file, `<data>/talk/<conversation>/journal.jsonl`. It is only added to, and a line is written before the page is told of it. What you wait on (a message, a thread, an end) is also flushed to the disk itself before that. A piece of an answer (`event`), a `note`, `stopping` and `cut` are not, so after a power cut a page may have had a few that the file has not. Codex keeps its thread in its own home as well.
 
@@ -90,8 +98,8 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `provider
 | `kind` | what it says |
 | --- | --- |
 | `conversation` | the project, and what was selected when it began |
-| `message` | what you typed, and `shared`. It begins attempt 0 of a turn. `model` is the one that was asked for, where there is one. `unseen` has the turns that the thread did not have, oldest first, and is only there when there were any |
-| `retry` | the same turn again, with a higher `attempt` |
+| `message` | what you typed, and `shared`. It begins attempt 0 of a turn. `model` is the one that was asked for, where there is one. `unseen` has the turns that the thread did not have, oldest first, and `included` those of them that went along. Both are only there when there were any unseen |
+| `retry` | the same turn again, with a higher `attempt`. It has `unseen`, `included` and `shared` of its own where they are not those of the message |
 | `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays |
 | `taken` | the provider has the message |
 | `event` | one event of the answer |
@@ -113,13 +121,13 @@ The server starts `talk serve` when a page first asks, and never imports it (`..
 - `GET /api/talk?project=&conversation=`: every line.
 - `GET /api/talk/stream?project=&conversation=&after=<line>`: every line after that one, then those to come. The id of each is its number, so a browser that lost the connection goes on where it was. A page that takes nothing of what waits for it for 15 seconds is let go. An event named `gone` says that there is no more for now, and why.
 
-A request that is refused is answered `{ "ok": false, "code", "error" }`: a short code for the page (`Code` in `src/talk.ts`, and `stopped` when the process is not there) and words for a person. `unseen turns` also carries what `preview` would answer now.
+A request that is refused is answered `{ "ok": false, "code", "error" }`: a short code for the page (`Code` in `src/talk.ts`, and `stopped` when the process is not there) and words for a person. `unseen turns` and `other text` also carry what `preview` would answer now.
 
 - One answer at a time in a conversation. A second message is refused, not queued.
 - `start`, `preview`, `send`, `retry` and `new thread` carry `provider`, the one the page showed as the person pressed. One that is not in the list is refused as `other provider`, and nothing is written or asked. So is a `retry`, or a message sent again under its id, for another than the one that had it.
-- `preview` answers `{ "provider", "shared", "thread", "unseen" }`: the exact text that `send` would share with the same fields, `"include": []` and the `unseen` of this answer, whether the thread would be `new` or `resumed`, and the turns it has not seen. It needs no conversation and no message id, and whoever is named need not be ready. With an empty `text`, `shared` is `null` and the other fields of the message can be left out.
+- `preview` takes `include` and answers `{ "provider", "shared", "digest", "thread", "unseen", "included" }`: the exact text that `send` would share with the same fields and its sha-256, whether the thread would be `new` or `resumed`, the turns it has not seen, and which of them are in the text. It needs no conversation and no message id, and whoever is named need not be ready. With an empty `text`, `shared` and `digest` are `null`, `included` is empty, and the other fields of the message can be left out.
 - `send` takes `design`, `{ "brief", "picked" }`: what the canvas's own `brief` says of it, and the id of the picked piece or `null`. It may be left out.
-- `message` is an id the page makes up. Sent again to the same one, with the same words and the same design, it is the same message and not a second one.
+- `message` is an id the page makes up. Sent again to the same one, with the same words, the same design and the same `include` (or none), it is the same message and not a second one.
 - When a line cannot be written, the conversation takes nothing more until the inbox is started again: every request to add to it or follow it is `not written`, also one sent again. `GET /api/talk` still has every line that was kept, and says `closed`, with the reason.
 - A thread is called gone only when Codex names that thread as missing. Any other refusal is said in Codex's words. A new one is started only when you ask for it.
 - Every request names its project. A conversation of another project is answered as if it were not there.
@@ -129,7 +137,7 @@ A request that is refused is answered `{ "ok": false, "code", "error" }`: a shor
 ## Limits
 
 - One process has the conversations of a data folder. A second inbox on the same folder is told so.
-- A conversation takes no new message past 3 MB. A message is at most 8,000 characters.
+- A conversation takes no new message past 3 MB. A message is at most 8,000 characters, and with all that goes along at most 300,000.
 - A stop that is not confirmed within 8 seconds is closed by our side, and Codex is ended.
 - If Codex never says that a turn has started, and the whole answer comes at once with its reply to the message, that answer is missed and is broken off after five minutes.
 - A message is one call to the limits, however long its answer. What an answer uses shows in the figures only afterwards; the reserve is there for that.
