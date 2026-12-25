@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { decodeSending } from '../../web/src/atlas/talk/kept.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
 import { handedBack, idle, resends, talking } from '../../web/src/atlas/talk/sight.ts'
 import { nameOf, one, readListed, strangers, whoFor, whoIs } from '../../web/src/atlas/talk/who.ts'
@@ -325,6 +326,8 @@ test('a message kept by a page of before says not whom it was for: it is handed 
   await next.send(SUBJECT, NAME)
   await settle()
   assert.equal(w.asks.length, 1, 'and it goes as a new one')
+  // What says it in a way that nobody can read is not a message that can be sent.
+  for (const [provider, is] of [['codex', 'codex'], [null, null], ['none', undefined], ['Not A Name', undefined], [7, undefined]] as const) assert.equal(decodeSending(JSON.stringify({ ...old, provider }))?.provider, is)
 })
 
 test('a new thread that this page did not ask for is told of first: of another tab, and of a page before', async (t) => {
@@ -381,6 +384,17 @@ test('what was told is that very list: with another one the person is told anew'
   await s.send(SUBJECT, NAME)
   await settle()
   assert.equal(w.asks.length, asks + 1)
+  // The turns of another conversation have the same names, and nothing was told of those.
+  w.give()
+  s.fresh()
+  await w.say(s, FIRST)
+  w.give()
+  await elsewhere(w, s, 'third-one', 'e2')
+  w.net.talk.ask({ do: 'new thread', project: 'demo', conversation: s.now().current, provider: 'third-one' })
+  await settle()
+  await w.say(s, SECOND)
+  assert.deepEqual([w.asks.length, s.now().draft], [asks + 3, SECOND])
+  assert.match(s.now().notice!.says, /2 earlier messages/)
 })
 
 test('only an end that is shown as failed is known without a word, and only while what is shown is what there is', async (t) => {
