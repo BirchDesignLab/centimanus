@@ -129,7 +129,7 @@ test('only a version that was tested is asked anything, and that is seen before 
     [{ stays: true }, /could not be learned.*in time/],
   ]
   await Promise.all(cases.map(async ([version, why]) => {
-    const b = claudeBench(t, { version: version! }, version!.stays ? { times: { ask: 1_500 } } : {})
+    const b = claudeBench(t, { version: version! }, version!.stays ? { times: { version: 1_500 } } : {})
     b.send('go')
     const end = await b.r.ended()
     assert.equal(problemOf(end), 'failed: other version')
@@ -342,7 +342,8 @@ test('a stop that is not confirmed is closed by our side, the program is ended, 
   b.plan({})
   const from = b.r.lines.length
   b.send('next')
-  assert.equal((await b.r.ended(from)).how, 'done')
+  const next = await b.r.ended(from)
+  assert.equal(problemOf(next), 'done', wordsOf(next))
   assert.deepEqual(b.held().flatMap((h) => h.letGo ?? [])[0], { codexGone: true })
 })
 
@@ -414,7 +415,8 @@ test('it dies at every stage, or says nothing: the answer is broken off, and a r
   await Promise.all(plans.map(async ([what, plan, problem, how]) => {
     const b = claudeBench(t, plan, problem === 'no answer' ? { times: { ask: 2_500, quiet: 2_500 } } : {})
     b.send('go')
-    assert.equal(problemOf(await b.r.ended()), `broken off: ${problem}`, what)
+    const end = await b.r.ended()
+    assert.equal(problemOf(end), `broken off: ${problem}`, `${what}: ${wordsOf(end)}`)
     b.plan({})
     const from = b.r.lines.length
     b.retry('t1', 1)
@@ -836,27 +838,59 @@ test('what the call shows of the windows is handed to the engine whole, and noth
   assert.equal((await late.r.ended()).how, 'done')
   await late.talk.close()
   assert.equal(told(late).length, 1)
+  // And so is one that comes once a stop was asked for.
+  const stopped = claudeBench(t, { turn: [{ delta: 'x' }, { until: 'interrupt' }, limitsAre('allowed'), { end: 'aborted_streaming' }], interrupt: 'goes on' })
+  stopped.send('go')
+  await stopped.r.until((l) => l.kind === 'event' && l.event.type === 'say')
+  stopped.cancel()
+  assert.equal((await stopped.r.ended()).how, 'cancelled')
+  await stopped.talk.close()
+  assert.deepEqual([told(stopped).length, notes(stopped.r.lines)], [1, []])
 })
 
-test('a call that is refused for usage is no room, where nothing else is known to be the reason; an answer that comes all the same is whole', async (t) => {
-  const failed: Step = { end: 'api_error', over: { is_error: true } }
+test('a call that is refused for usage is no room, where nothing of an answer came and nothing else is known to be the reason', async (t) => {
+  const failed: Step = { end: 'api_error', over: { is_error: true } }, credits = limitsAre('rejected', { errorCode: 'credits_required' }), DIES: Step = { die: 'until go' }
   const cases: [string, Step[], string, Partial<Parameters<typeof claudeBench>[2]>?][] = [
     ['it fails', [limitsAre('rejected'), failed], 'failed: no room'],
     ['with a word that says nothing of it', [limitsAre('rejected'), ...refusedWith('unknown', 'x')], 'failed: no room'],
     ['it says that it is not signed in', [limitsAre('rejected'), ...refusedWith('authentication_failed', 'x')], 'failed: not signed in'],
-    ['it dies', [limitsAre('rejected'), { die: true }], 'failed: no room'],
+    ['it dies', [limitsAre('rejected'), DIES], 'failed: no room'],
     ['it is silent', [limitsAre('rejected'), { until: 'interrupt' }], 'failed: no room', { times: { quiet: 1_500 } }],
     ['it is let through again', [limitsAre('rejected'), limitsAre('allowed'), failed], 'failed: turn failed'],
     ['only a warning', [limitsAre('allowed_warning'), failed], 'failed: turn failed'],
     ['the answer comes', [limitsAre('rejected'), { delta: 'x' }, { end: 'completed' }], 'done'],
+    // Something of an answer came, before it or after: what ended it is something else.
+    ['it dies after some text', [limitsAre('rejected'), { delta: 'x' }, DIES], 'broken off: child died'],
+    ['it dies, and the text came first', [{ delta: 'x' }, limitsAre('rejected'), DIES], 'broken off: child died'],
+    ['the text came whole', [{ whole: 'x' }, limitsAre('rejected'), DIES], 'broken off: child died'],
+    ['a proposal came', [limitsAre('rejected'), { call: ops('a') }, DIES], 'broken off: child died'],
+    ['too much in one piece', [limitsAre('rejected'), { delta: 'x' }, { flood: true }], 'broken off: child died'],
+    ['it is silent after some text', [{ delta: 'x' }, limitsAre('rejected'), { until: 'interrupt' }], 'broken off: no answer', { times: { quiet: 1_500 } }],
+    ['it had its turns', [limitsAre('rejected'), { delta: 'x' }, { end: 'max_turns', over: { subtype: 'error_max_turns', is_error: true } }], 'failed: turn failed'],
+    ['it says so itself after some text', [{ delta: 'x' }, ...refusedWith('rate_limit', 'x')], 'failed: turn failed'],
+    // Waiting does not help here.
+    ['credits, and it fails', [credits, failed], 'failed: turn failed'],
+    ['credits, and it says that it is the limits', [credits, ...refusedWith('rate_limit', 'x')], 'failed: turn failed'],
+    ['credits, and it dies', [credits, DIES], 'failed: turn failed'],
+    ['credits, and it is not signed in', [credits, ...refusedWith('authentication_failed', 'x')], 'failed: not signed in'],
+    ['credits, and it is let through', [credits, limitsAre('allowed'), DIES], 'broken off: child died'],
+    ['credits after some text', [{ delta: 'x' }, credits, DIES], 'broken off: child died'],
   ]
-  await Promise.all(cases.map(async ([what, turn, how, o]) => {
+  await each(cases, async ([what, turn, how, o]) => {
     const b = claudeBench(t, { turn }, o)
     b.send('go')
+    if (turn.includes(DIES)) {
+      // All that it said before has been heard.
+      while (told(b).length < turn.filter((s) => 'line' in s).length) await new Promise((resolve) => setTimeout(resolve, 5))
+      if (turn.some((s) => 'delta' in s || 'whole' in s)) await b.r.until((l) => l.kind === 'event' && l.event.type === 'say')
+      b.go()
+    }
     const end = await b.r.ended()
     assert.equal(problemOf(end), how, what)
     if (how.endsWith('no room')) assert.match(wordsOf(end), /^Claude has no room left for now\./, what)
-  }))
+    else assert.doesNotMatch(wordsOf(end), /no room/, what)
+    assert.equal(/until usage credits are bought.*[Ww]aiting does not help/.test(wordsOf(end)), /^credits, and it (fails|says|dies)/.test(what), `${what}: ${wordsOf(end)}`)
+  })
 })
 
 test('what the yes says of old figures is told beside the answer, once, and a yes without it tells nothing', async (t) => {

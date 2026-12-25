@@ -46,6 +46,8 @@ export const CLAUDE_WORDS: Record<Problem, string> = {
   'not found': 'Claude Code was not found on this machine.',
   'other version': 'This Claude Code is not a version this was tested with.',
 }
+/** A call that was refused, and will be until something is bought. */
+export const CLAUDE_CREDITS = 'Claude takes no more on this account until usage credits are bought for it, so it did not answer. Waiting does not help.'
 /** Two ways in which a thread of Claude's ends for good. */
 export const CLAUDE_FULL = 'The Claude thread is full, so Claude did not answer. What was said is still here. A new thread goes on from here, and will not know it.'
 export const CLAUDE_SHORTENED = 'Claude Code began to shorten this thread by itself, so it was ended: Claude would not have seen all that was said in it. A new thread is needed, and will not know it.'

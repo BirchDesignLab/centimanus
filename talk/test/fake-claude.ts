@@ -33,7 +33,8 @@ export type Step =
   | { asks: Line }
   | { end: string; over?: Line }
   | { until: 'interrupt' }
-  | { die: true }
+  /** `until go`: only once the test lets it, since what a program says right before it goes may never be read. */
+  | { die: true | 'until go' }
   /** Nine megabytes with no line end. */
   | { flood: true }
 
@@ -211,7 +212,10 @@ function main(dir: string, args: string[]): void {
         result(s.end, s.over)
       } else if ('until' in s) await stopped
       else if ('flood' in s) process.stdout.write('x'.repeat(9 * 1024 * 1024))
-      else process.exit(3)
+      else {
+        while (s.die === 'until go' && !fs.existsSync(at('go'))) await new Promise((resolve) => setTimeout(resolve, 5))
+        process.exit(3)
+      }
     }
   }
 
