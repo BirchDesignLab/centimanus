@@ -14,6 +14,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { Line } from '../../talk/src/lines.ts'
+import { lookOf } from '../../talk/src/settings.ts'
 import { DesktopIndex } from '../src/desktop.ts'
 import { createApp, TALK_IDLE_MS } from '../src/http.ts'
 import { createReads } from '../src/reads.ts'
@@ -28,13 +29,13 @@ const SELECTED = { provider: 'offline', subject: 'p/demo/c/12', label: 'Change 1
 type Reply = { status: number; text: string; json: TalkAnswer & { [k: string]: unknown } }
 type Event = { id: string; event: string; data: string }
 
-async function bench(t: TestContext, set: Record<string, string>, o: { script?: string; timeoutMs?: number; now?: () => number; talk?: Talk } = {}) {
+async function bench(t: TestContext, set: Record<string, string>, o: { script?: string; timeoutMs?: number; lookMs?: number; now?: () => number; talk?: Talk } = {}) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-talk-'))
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(path|CENTIMANUS_.*)$/i.test(k))), PATH: '', ...set }
   const children: { process: ChildProcess; gone: Promise<void> }[] = []
   const args = o.script === undefined ? ['--disable-warning=ExperimentalWarning', path.join(import.meta.dirname, '..', '..', 'talk', 'src', 'main.ts'), 'serve', '--data', data] : ['-e', o.script]
   const talk = o.talk ?? createTalk({
-    data, env, timeoutMs: o.timeoutMs ?? 30_000, ...(o.now ? { now: o.now } : {}),
+    data, env, timeoutMs: o.timeoutMs ?? 30_000, ...(o.lookMs ? { lookMs: o.lookMs } : {}), ...(o.now ? { now: o.now } : {}),
     start() {
       const process_ = spawn(process.execPath, args, { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
       children.push({ process: process_, gone: new Promise((resolve) => process_.on('exit', () => resolve())) })
@@ -131,8 +132,8 @@ test('a post from anything but the page itself is refused, and only the fields o
   assert.equal((await b.post(good, { ...OWN, host: 'evil.example' })).status, 403)
   assert.equal((await b.post(good, { ...OWN, origin: 'https://evil.example' })).status, 403)
   assert.equal((await b.post({ ...good, label: 'x'.repeat(1_100_000) })).status, 413)
-  for (const body of ['{nope', 'null', '[]', '{}', '{"do":"kept"}', '{"do":"follow"}', '{"do":"state"}', '{"do":"thread/start"}', '{"do":["send"]}']) assert.equal((await b.post(body)).status, 400, body)
-  for (const [method, p] of [['PUT', '/api/talk'], ['POST', '/api/talk/state'], ['POST', '/api/talk/stream']] as const) assert.equal((await b.request(method, p, '{}', OWN)).status, 405)
+  for (const body of ['{nope', 'null', '[]', '{}', '{"do":"kept"}', '{"do":"follow"}', '{"do":"state"}', '{"do":"look"}', '{"do":"thread/start"}', '{"do":["send"]}']) assert.equal((await b.post(body)).status, 400, body)
+  for (const [method, p] of [['PUT', '/api/talk'], ['POST', '/api/talk/state'], ['POST', '/api/talk/stream'], ['POST', '/api/talk/look']] as const) assert.equal((await b.request(method, p, '{}', OWN)).status, 405)
   assert.equal((await b.get('/api/talk/more')).status, 404)
   assert.equal(b.children.length, 0, 'none of it reached the child')
 
@@ -438,4 +439,64 @@ test('Codex named and not let through: the page is told why, and nothing is begu
   assert.deepEqual([state.ok, state.provider, state.ready], [true, 'codex', false])
   const r = await b.post({ do: 'start', project: 'demo', ...SELECTED })
   assert.deepEqual([r.status, r.json.code], [422, 'nobody'])
+})
+
+const LOOK = '/api/talk/look'
+const comes = async (is: () => boolean): Promise<void> => {
+  for (const last = Date.now() + 20_000; !is(); await new Promise((resolve) => setTimeout(resolve, 5))) assert.ok(Date.now() < last, 'it did not come')
+}
+test('a look is for the page itself, and with no setting it is one line that starts nothing', async (t) => {
+  const b = await bench(t, {})
+  for (const headers of [{}, { 'sec-fetch-site': 'none' }, { 'sec-fetch-site': 'same-site' }, { 'sec-fetch-site': 'cross-site' }, { ...OWN, host: 'evil.example' }, { ...OWN, origin: 'https://evil.example' }] as Record<string, string>[]) {
+    assert.equal((await b.request('GET', LOOK, undefined, headers)).status, 403, JSON.stringify(headers))
+  }
+  const r = await b.request('GET', LOOK, undefined, OWN)
+  assert.equal(r.status, 200)
+  // The server says it in the words the conversations have for it, and has no need of them.
+  assert.deepEqual(r.json, { ok: true, ...await lookOf({}, b.data).look() })
+  assert.equal(b.children.length, 0)
+  const on = await bench(t, OFFLINE)
+  assert.equal((await on.get(LOOK)).status, 403)
+  assert.equal(on.children.length, 0, 'a refused one starts nothing')
+  const looked = await on.request('GET', LOOK, undefined, OWN)
+  assert.deepEqual([looked.status, looked.json.provider, looked.json.ready], [200, 'offline', true])
+  assert.deepEqual(fs.readdirSync(on.data), [])
+})
+
+test('neither the state, a stream nor any other page asks for a look', async (t) => {
+  const kept = path.join(os.tmpdir(), `inbox-talk-${process.pid}-state.jsonl`)
+  t.after(() => fs.rmSync(kept, { force: true }))
+  const b = await bench(t, { ...OFFLINE, KEPT: kept }, { script: KEEPS(true) })
+  await b.get('/api/talk/state')
+  const page = await b.listen({ project: 'demo', conversation: 'c' })
+  for (const p of ['/', '/api/inbox', '/api/talk?project=demo&conversation=c']) await b.get(p)
+  assert.ok(!fs.readFileSync(kept, 'utf8').includes('look'))
+  page.close()
+})
+
+test('a look that does not come has a time of its own: no hook waits, nobody else does, and the process stays', async (t) => {
+  const kept = path.join(os.tmpdir(), `inbox-talk-${process.pid}-look.jsonl`)
+  t.after(() => fs.rmSync(kept, { force: true }))
+  // It answers everything but a look, and a look it is told of later.
+  const script = "let late; require('readline').createInterface({ input: process.stdin }).on('line', (l) => { require('fs').appendFileSync(process.env.KEPT, l + '\\n'); const { id, do: what } = JSON.parse(l); if (what === 'look') late = id; else { console.log(JSON.stringify({ id, ok: true })); if (late) console.log(JSON.stringify({ id: late, ok: true, ready: true })) } })"
+  const b = await bench(t, { ...OFFLINE, KEPT: kept }, { script, timeoutMs: 30_000, lookMs: 1_500 })
+  let answered = 0
+  const looks = [1, 2, 3].map(() => b.request('GET', LOOK, undefined, OWN).then((r) => { answered++; return r }))
+  await comes(() => fs.existsSync(kept))
+  const hook = await b.hook()
+  assert.deepEqual([hook.status, hook.text, answered], [200, '', 0])
+  for (const r of await Promise.all(looks)) {
+    assert.equal(r.status, 503)
+    assert.ok(!r.json.ok && r.json.code === 'stopped' && /took too long/.test(r.json.error), r.text)
+  }
+  assert.equal(fs.readFileSync(kept, 'utf8').trim().split('\n').length, 1, 'those at once are one')
+  // Its answer comes late and counts for nothing. The process is the same one.
+  assert.equal((await b.get('/api/talk/state')).status, 200)
+  assert.equal((await b.get('/api/talk/state')).status, 200)
+  assert.equal(b.children.length, 1)
+  assert.equal(b.children[0]!.process.exitCode, null)
+  const more = b.request('GET', LOOK, undefined, OWN)
+  await comes(() => fs.readFileSync(kept, 'utf8').split('look').length === 3)
+  await b.get('/api/talk/state')
+  assert.deepEqual((await more).json, { ok: true, ready: true }, 'and another click is another look')
 })

@@ -455,7 +455,8 @@ export function createApp(o: AppOptions): App {
 
   // A conversation with whoever answers on the canvas. A post is held to the same as an answer on the
   // wire: the browser has to say that the page itself sent it. The body is cut down to the fields a page
-  // may name, and nothing of it is logged. All else is the child's to decide.
+  // may name, and nothing of it is logged. All else is the child's to decide. A look is a read, but it
+  // starts programs, so it too is for the page itself and nobody else.
   async function talking(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<void> {
     const q = new URL(req.url ?? '/', 'http://local').searchParams
     const where = { project: q.get('project'), conversation: q.get('conversation') }
@@ -476,8 +477,12 @@ export function createApp(o: AppOptions): App {
       if ('error' in input) return reply({ ok: false, code: 'bad request', error: input.error })
       return reply(talk ? await talk.ask(input.asked) : nobody)
     }
-    if (p !== '/api/talk' && p !== '/api/talk/state' && p !== '/api/talk/stream') return json(res, 404, { error: 'not found' })
+    if (p !== '/api/talk' && p !== '/api/talk/state' && p !== '/api/talk/look' && p !== '/api/talk/stream') return json(res, 404, { error: 'not found' })
     if (req.method !== 'GET') return json(res, 405, { error: p === '/api/talk' ? 'get or post only' : 'get only' })
+    if (p === '/api/talk/look') {
+      if (req.headers['sec-fetch-site'] !== 'same-origin') return json(res, 403, { error: 'only the page itself looks' })
+      return reply(talk ? await talk.ask({ do: 'look' }) : nobody)
+    }
     if (p === '/api/talk/state') return reply(talk ? await talk.ask({ do: 'state' }) : { ok: true, provider: 'none', ready: false, why: nobody.error })
     if (!talk) return reply(nobody)
     if (p === '/api/talk') return reply(await talk.ask({ do: 'kept', ...where }))

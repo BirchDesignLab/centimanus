@@ -16,6 +16,23 @@ You say what a screen should be, in plain words, and somebody answers with piece
 
 **No conversation with the real Codex has been had yet.** The adapter was written from the schema of version 0.177.4 and tested against a stand-in for the program. It refuses any other version.
 
+## Can a conversation start?
+
+`GET /api/talk/look` says, for whoever is named, what a first message needs, whether it is there, and what would put it right (`src/look.ts`). It is a click, never a poll: neither the state nor a page that is drawn asks for it. It sends no message, starts no thread, holds no call and changes no file. With nobody named, or with the script, it is one line. With Codex it is six, in this order:
+
+| `what` | where it comes from |
+| --- | --- |
+| `second yes` | `CENTIMANUS_TALK_LIVE`. Yours to give, and nobody else's. |
+| `program` | `codex` in a folder on `PATH`. |
+| `version` | `codex --version`, held to the one version the adapter was written for. |
+| `sign-in`, `windows`, `one more call` | the engine's `room --json`, as the inbox's Room has it, on the data folder of the conversations. For Codex's figures the engine asks Codex's own app server, and it looks at Claude's sign-in as well. No model is asked. |
+
+Each is `{ "what", "is", "words", "fix" }`, and `is` is `ready`, `missing` or `not known`. All of it is looked at, so you see everything that is missing at once; what hangs on a missing thing says `Not looked at`. Something that could not be learned is `not known`, never ready and never called missing: a program that is silent, says something else or says too much, or figures of Codex's that are not from just now. `ready` beside the items is true only when all of them are.
+
+It is no promise. A message asks for its own room all the same, and what a look cannot learn for free stands in `unseen`: whether the real Codex takes the limits it is given, and whether a second message goes on in the same thread.
+
+Two looks at once are one, and no answer is kept. The program has 10 seconds and the engine 40, and what does not answer is ended.
+
 ## What is shared, and what is kept
 
 For each message the provider is given one text: the label and the key of what you selected, the kept revision of the design, the design itself as you see it with what you did to it by hand, which piece you have picked, and your words. All but your words is data: one line each, before the line that says they are yours, so nothing written in a piece can pass for them (`src/shared.ts`). A design of another project or revision, or with a field that is not known, is refused, and nothing is sent. That exact text is kept as `shared` in the message's line, so you can read back what went out. Codex also gets our fixed instructions and the description of its one tool (`src/codex.ts`), and it remembers its own thread. If it loads instruction files of its own, the conversation says so.
@@ -67,7 +84,8 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` l
 The server starts `talk serve` when a page first asks, and never imports it (`../server/src/talk.ts`).
 
 - `POST /api/talk` with `{ "do": ... }`: `start`, `send`, `cancel`, `retry`, `new thread`. With the script, also `direct`.
-- `GET /api/talk/state`: who would answer, and why not if nobody.
+- `GET /api/talk/state`: who would answer, and why not if nobody. It starts no program.
+- `GET /api/talk/look`: [whether a conversation can start](#can-a-conversation-start). Only for the page itself, as a post is, since it starts programs. One that has not come after a minute is given up, and the conversations go on.
 - `GET /api/talk?project=&conversation=`: every line.
 - `GET /api/talk/stream?project=&conversation=&after=<line>`: every line after that one, then those to come. The id of each is its number, so a browser that lost the connection goes on where it was. A page that takes nothing of what waits for it for 15 seconds is let go. An event named `gone` says that there is no more for now, and why.
 

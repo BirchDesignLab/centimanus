@@ -117,3 +117,40 @@ test('with Codex named and no second yes, it says why, keeps nothing and starts 
   assert.equal((await s.ask({ do: 'start', project: 'demo', ...subject })).code, 'nobody')
   assert.deepEqual(fs.readdirSync(path.join(data, 'talk')).filter((n) => !n.startsWith('serve.hold')), [])
 })
+
+type Looked = Said & { ready?: boolean; provider?: string; items?: { what: string; is: string; words: string }[] }
+const states = (l: Looked): string => (l.items ?? []).map((i) => i.is).join(', ')
+
+test('a look makes no file, holds nothing up, and leaves the folder to whoever has it', async (t) => {
+  const data = folder(t)
+  const s = start(t, data, { CENTIMANUS_TALK: 'codex' })
+  const look = await s.ask({ do: 'look' }) as Looked
+  assert.deepEqual([look.ok, look.provider, look.ready, states(look)], [true, 'codex', false, 'missing, missing, not known, not known, not known, not known'])
+  assert.deepEqual(fs.readdirSync(data), [])
+  // Another process has the folder by now, so nobody answers in this one.
+  const other = start(t, data)
+  assert.equal((await other.ask({ do: 'state' })).ok, true)
+  const no = await s.ask({ do: 'look' })
+  assert.deepEqual([no.ok, no.code], [false, 'nobody'])
+  assert.deepEqual([(await other.ask({ do: 'look' }) as Looked).ready, (await other.ask({ do: 'look' }) as Looked).items?.length], [true, 1])
+})
+
+test('a program of that name on PATH is asked for its version and nothing else, and others are answered meanwhile', async (t) => {
+  const data = folder(t), bin = folder(t), home = folder(t)
+  // Node under another name: it says a version, and it is not one of Codex.
+  fs.copyFileSync(process.execPath, path.join(bin, process.platform === 'win32' ? 'codex.exe' : 'codex'))
+  const s = start(t, data, { CENTIMANUS_TALK: 'codex', PATH: bin, CODEX_HOME: home })
+  s.tell(JSON.stringify({ id: 'look', do: 'look' }))
+  assert.equal((await s.ask({ do: 'state' })).ready, false)
+  assert.ok(!s.said.some((x) => String(x.id) === 'look'), 'the look is still going')
+  const look = await s.until((x) => String(x.id) === 'look') as Looked
+  assert.deepEqual([look.ready, states(look)], [false, 'missing, ready, not known, not known, not known, not known'], JSON.stringify(look))
+  assert.match(look.items?.[2]?.words ?? '', /is not a version of Codex/)
+  assert.ok(!JSON.stringify(look).includes(path.basename(bin)))
+  assert.deepEqual(fs.readdirSync(path.join(data, 'talk')).filter((n) => !n.startsWith('serve.hold')), [])
+  assert.deepEqual([fs.readdirSync(data), fs.readdirSync(home)], [['talk'], []])
+  // Its input closes in the middle of another, and it goes.
+  s.tell(JSON.stringify({ id: 'more', do: 'look' }))
+  s.p.stdin.end()
+  assert.equal(await s.gone, 0)
+})

@@ -9,6 +9,9 @@
 // for ten seconds is ended. Whatever waited is refused in words, every open stream is told that there
 // is no more, and the next request starts a new child. One that ends before it ever answered is not
 // started again for ten seconds. Nothing here throws, and nothing of a child's standard error is read.
+//
+// A LOOK TAKES LONGER. The child starts two programs for it, so it has a time of its own. One that does
+// not come in it is given up, and the child stays: it has the conversations. Clicks at once share one.
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
@@ -17,6 +20,8 @@ import { ROOT } from './config.ts'
 
 export const TALK_TIMEOUT_MS = 10_000
 export const TALK_REST_MS = 10_000
+/** Longer than the child gives the slower of the two programs of a look (`TIMES` in talk/src/look.ts). */
+export const TALK_LOOK_MS = 60_000
 /** How long the child has to write down what was under way when the server ends. */
 export const TALK_LEAVE_MS = 8_000
 /** More than a whole conversation in one answer (4 MB at most, and as text within text a little more). */
@@ -41,8 +46,10 @@ export type Talk = {
 }
 
 const NOBODY = 'Nobody answers here: CENTIMANUS_TALK is not set.'
+const FIX = 'Start the inbox with CENTIMANUS_TALK=offline for the script, or CENTIMANUS_TALK=codex for Codex.'
 const DIED = 'The process that has the conversations stopped. What was said is kept. Ask again.'
 const SILENT = 'The process that has the conversations did not answer, so it was ended. What was said is kept. Ask again.'
+const TOO_LONG = 'The look took too long, so it was given up. Nothing was sent, and nothing was changed. Look again.'
 const no = (code: string, error: string): Extract<TalkAnswer, { ok: false }> => ({ ok: false, code, error })
 
 /** The request in a body the page posted, or why it is refused. */
@@ -62,7 +69,7 @@ const child = (data: string, env: NodeJS.ProcessEnv): TalkStart => () =>
 type Waiting = { yes: (a: TalkAnswer) => void; timer: NodeJS.Timeout }
 type Going = { process: ChildProcess; waiting: Map<number, Waiting>; listeners: Map<number, TalkListener>; answered: boolean; over: boolean; gone: Promise<void> }
 
-export function createTalk(o: { data: string; env?: NodeJS.ProcessEnv; start?: TalkStart; now?: () => number; timeoutMs?: number; leaveMs?: number }): Talk {
+export function createTalk(o: { data: string; env?: NodeJS.ProcessEnv; start?: TalkStart; now?: () => number; timeoutMs?: number; lookMs?: number; leaveMs?: number }): Talk {
   const env = o.env ?? process.env
   const now = o.now ?? (() => Date.now())
   const start = o.start ?? child(o.data, env)
@@ -71,6 +78,7 @@ export function createTalk(o: { data: string; env?: NodeJS.ProcessEnv; start?: T
   let closed = false
   // No new child before this time.
   let rest = 0
+  let looking: Promise<TalkAnswer> | null = null
 
   // The child is over for us, whether it has gone yet or not.
   const drop = (g: Going, why: string): void => {
@@ -172,7 +180,12 @@ export function createTalk(o: { data: string; env?: NodeJS.ProcessEnv; start?: T
     // Before the answer, so that no line that comes with it is missed.
     if (listener) g.listeners.set(id, listener)
     return new Promise((resolve) => {
-      const timer = setTimeout(() => endNow(g, SILENT), o.timeoutMs ?? TALK_TIMEOUT_MS)
+      const look = asked.do === 'look'
+      const giveUp = (): void => {
+        g.waiting.delete(id)
+        resolve({ answer: no('stopped', TOO_LONG), g, id })
+      }
+      const timer = setTimeout(() => (look ? giveUp() : endNow(g, SILENT)), look ? (o.lookMs ?? TALK_LOOK_MS) : (o.timeoutMs ?? TALK_TIMEOUT_MS))
       timer.unref()
       g.waiting.set(id, { timer, yes: (answer) => resolve({ answer, g, id }) })
       g.process.stdin?.write(`${JSON.stringify({ ...asked, id })}\n`)
@@ -182,7 +195,10 @@ export function createTalk(o: { data: string; env?: NodeJS.ProcessEnv; start?: T
   return {
     async ask(asked) {
       if (asked.do === 'state' && !env.CENTIMANUS_TALK && !closed) return { ok: true, provider: 'none', ready: false, why: NOBODY }
-      return (await pass(asked)).answer
+      if (asked.do !== 'look') return (await pass(asked)).answer
+      // As the child says it where it is asked (`talk/src/look.ts`).
+      if (!env.CENTIMANUS_TALK && !closed) return { ok: true, provider: 'none', ready: false, items: [{ what: 'who answers', is: 'missing', words: NOBODY, fix: FIX }], unseen: [] }
+      return looking ??= pass(asked).then((r) => r.answer).finally(() => { looking = null })
     },
     async follow(asked, listener) {
       if (going && going.listeners.size >= MOST_LISTENING) return no('stopped', 'Too many pages are listening.')

@@ -123,6 +123,7 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 | GET | `/api/talk` | Every line of a conversation. Query: `project`, `conversation`. |
 | GET | `/api/talk/stream` | The same as server-sent events, then the lines to come. Query: `project`, `conversation`, `after`; a `Last-Event-ID` header goes before `after`. |
 | GET | `/api/talk/state` | Who would answer, and why not if nobody. |
+| GET | `/api/talk/look` | What a first message needs, whether each thing is there and what would put it right: `{ provider, ready, items, unseen }` ([Talk](../talk/README.md#can-a-conversation-start)). `Sec-Fetch-Site: same-origin` has to be there (403), since it starts programs. Looks at once share one, and none is kept. One that takes over a minute is a 503, and the process that has the conversations stays. |
 | GET | `/api/stream` | Server-sent events. Sends the `revision` on connect and on each change, and a keep-alive every 20 seconds. |
 | GET | `/api/health` | `{ ok, revision, dropped, staleToken, watching, desktopKnown, data, events, sessions }`. |
 | POST | `/hook/:token` | The hook address. See above. |
@@ -161,7 +162,7 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 - **A hook post, the inbox and a session open no transcript.** `server/test/http.test.ts`.
 - **The wire is read by one child at a time, only when something is there to read and only while a page is open, and a hook post and `/api/wire` are answered while that child hangs.** `server/test/wire.test.ts` and `server/test/http.test.ts`.
 - **An answer is posted only by the page itself, as far as a browser can say so, and the key and your words reach the child on standard input alone.** `server/test/http.test.ts`, and the whole way through the real wire in `server/test/wire.test.ts`.
-- **With `CENTIMANUS_TALK` not set no process is started for a conversation, and a hook post is answered while that process hangs.** `server/test/talk.test.ts`.
+- **With `CENTIMANUS_TALK` not set no process is started for a conversation, and a hook post is answered while that process hangs or a look is out.** `server/test/talk.test.ts`.
 - **`server/src` imports nothing from `wire/`, `engine/`, `records/`, `conductor/` or `talk/`.** `server/test/boundary.test.ts`.
 - **A burst of notices reaches an open page as one message.** `server/test/http.test.ts`, and `server/test/gather.test.ts` for the page's own batching.
 - **The engine's address answers an empty 200 to a wrong id, a path, a wrong token, a wrong method and an oversized body, and changes nothing.** `server/test/http-engine.test.ts`.
