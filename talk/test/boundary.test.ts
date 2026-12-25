@@ -47,17 +47,21 @@ test('no part behind the page imports the conversations, and they open no connec
 })
 
 test('what holds for everybody who answers names none of them', () => {
-  for (const file of ['book.ts', 'lines.ts', 'provider.ts', 'rows.ts', 'shared.ts', 'talk.ts']) {
+  for (const file of ['book.ts', 'design.ts', 'lines.ts', 'provider.ts', 'rows.ts', 'shared.ts', 'talk.ts', 'voice.ts']) {
     assert.doesNotMatch(code(fs.readFileSync(path.join(ROOT, 'talk', 'src', file), 'utf8')).replace(/\/\/.*$/gm, ''), /codex|offline|openai|claude|anthropic/i, file)
   }
 })
 
-test('three files start programs, each its own, and one names the real Codex and asks for the second yes', () => {
+test('three files start programs, each its own, and one names the real Codex and asks for the second yes; none names the real Claude', () => {
   const holding = (what: RegExp): string[] => sources('talk/src').filter((f) => what.test(code(fs.readFileSync(f, 'utf8')))).map((f) => path.basename(f))
   assert.deepEqual(holding(/node:child_process/), ['hold.ts', 'look.ts', 'rpc.ts'])
   // `rpc.ts` starts what the adapter hands it, which is what `settings.ts` found, and nothing else hands it one.
   assert.deepEqual(holding(/\bconnect\(/), ['codex.ts', 'rpc.ts'])
-  assert.deepEqual(holding(/\baskHold\(/), ['codex.ts', 'hold.ts'])
+  // The Claude adapter starts what it is handed as well, by `open`, and `look.ts` runs it for its version. Nothing hands it one.
+  assert.deepEqual(holding(/\bopen\(found\.program/), ['claude.ts'])
+  assert.deepEqual(holding(/\brunner\(/), ['claude.ts', 'look.ts'])
+  assert.deepEqual(holding(/\bcreateClaude\b|'claude(?:\.exe)?'/), ['claude.ts'])
+  assert.deepEqual(holding(/\baskHold\(/), ['claude.ts', 'codex.ts', 'hold.ts'])
   // `hold.ts` has one fixed command: Node, with the engine's entry, and nothing a page or a provider said.
   assert.deepEqual(holding(/'engine'/), ['hold.ts', 'look.ts'])
   const engine = ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'engine', 'src', 'main.ts')]

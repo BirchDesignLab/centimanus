@@ -2,6 +2,8 @@
 // sides ask and both answer, so a line is an answer to us (`id`, no `method`), something asked of us
 // (`id` and `method`), or something told (`method`, no `id`).
 //
+// `connect` speaks like that. `open` is for any program that speaks in lines of JSON.
+//
 // It is started with no shell. Closing its input is the orderly way to end it. One that does not go is
 // ended by its tree, through its own handle and only while it is known to be running.
 
@@ -31,15 +33,11 @@ export type Line = {
   tell(method: 'initialized'): void
   answer(id: string | number, result: unknown): void
   refuse(id: string | number, message: string): void
-  /** Closes its input, and ends it by force when it has not gone in time. */
-  end(): void
-  /** Ends it and what it started, now. */
-  kill(): void
-  /** Settles once it has gone. */
-  gone: Promise<void>
-}
+} & Omit<Pipe, 'put'>
 
 export const LEAVE_MS = 5_000
+/** How long after a program's end what it said last is waited for. */
+const LAST_WORDS_MS = 500
 const LONGEST_LINE = 8 * 1024 * 1024
 
 /** Ends a process we started and everything it started. Does nothing for one that has gone. */
@@ -57,22 +55,53 @@ export function killTree(child: ChildProcess): void {
   }
 }
 
+/** What a program we start is given of our environment: all but the names of an agent or its vendor, less one that is named (`but`). */
+export function lessAgents(from: NodeJS.ProcessEnv, but?: string): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(from).filter(([k]) => k.toUpperCase() === but || !/^(CLAUDE|ANTHROPIC|OPENAI|CODEX|CENTIMANUS|ONETOOL)/i.test(k)))
+}
+
+export const within = (p: Promise<unknown>, ms: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), ms)
+    void p.then(() => { clearTimeout(t); resolve(true) })
+  })
+
+/** Ends all of these: in a second by themselves, or by force. */
+export async function endAll(these: Iterable<Omit<Pipe, 'put'>>): Promise<void> {
+  const all = [...these]
+  const gone = Promise.all(all.map((one) => one.gone))
+  for (const one of all) one.end()
+  if (await within(gone, 1_000)) return
+  for (const one of all) one.kill()
+  await within(gone, LEAVE_MS)
+}
+
 const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 
-export function connect(program: Program, o: { cwd: string; env: NodeJS.ProcessEnv }, ears: Ears): Line {
-  const waiting = new Map<number, { yes: (v: Record<string, unknown>) => void; no: (e: Error) => void }>()
-  let ids = 0
+/** A program that is running. */
+export type Pipe = {
+  put(line: unknown): void
+  /** Closes its input, and ends it by force when it has not gone in time. */
+  end(): void
+  /** Ends it and what it started, now. */
+  kill(): void
+  /** Settles once it has gone. */
+  gone: Promise<void>
+}
+
+/** Starts a program. `line` is told every line of JSON it says, and `gone` is as in `Ears`. */
+export function open(program: Program, o: { cwd: string; env: NodeJS.ProcessEnv }, ears: { line(m: Record<string, unknown>): void; gone: Ears['gone'] }): Pipe {
   let left = false
   let flooded = false
   let leaving: NodeJS.Timeout | null = null
+  let late: NodeJS.Timeout | null = null
   const { promise: gone, resolve: isGone } = Promise.withResolvers<void>()
 
   const leave = (started: boolean): void => {
     if (left) return
     left = true
     if (leaving) clearTimeout(leaving)
-    for (const w of waiting.values()) w.no(new Silent('it has gone'))
-    waiting.clear()
+    if (late) clearTimeout(late)
     isGone()
     ears.gone(started, flooded)
   }
@@ -82,7 +111,7 @@ export function connect(program: Program, o: { cwd: string; env: NodeJS.ProcessE
     child = spawn(program.file, program.args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: false })
   } catch {
     queueMicrotask(() => leave(false))
-    return { ask: () => Promise.reject(new Silent('it has gone')), tell() {}, answer() {}, refuse() {}, end() {}, kill() {}, gone }
+    return { put() {}, end() {}, kill() {}, gone }
   }
   const kill = (): void => {
     if (!left) killTree(child)
@@ -91,37 +120,67 @@ export function connect(program: Program, o: { cwd: string; env: NodeJS.ProcessE
   child.on('error', () => {
     if (child.pid === undefined) leave(false)
   })
-  child.on('exit', () => leave(true))
+  // What it said last may come after its end, as why it ended. Something it started may keep its output open.
+  child.on('exit', () => {
+    late = setTimeout(() => leave(true), LAST_WORDS_MS)
+  })
+  child.on('close', () => leave(true))
   child.stdin?.on('error', () => {})
-
-  const put = (v: unknown): void => {
-    if (!left && child.stdin?.writable) child.stdin.write(`${JSON.stringify(v)}\n`)
-  }
   child.stdout?.on('data', splitter(LONGEST_LINE, (row) => {
     if (left) return
-    let m: Record<string, unknown>
+    let m: unknown
     try {
-      m = record(JSON.parse(row))
+      m = JSON.parse(row)
     } catch {
       return // not of the protocol
     }
-    const { id, method } = m
-    if (typeof method === 'string') {
-      if (typeof id === 'string' || typeof id === 'number') ears.asked(id, method, record(m.params))
-      else ears.told(method, record(m.params))
-      return
-    }
-    const w = typeof id === 'number' ? waiting.get(id) : undefined
-    if (!w) return
-    waiting.delete(id as number)
-    if (m.error !== undefined && m.error !== null) {
-      const e = record(m.error)
-      w.no(new Answered(typeof e.message === 'string' ? e.message : ''))
-    } else w.yes(record(m.result))
+    ears.line(record(m))
   }, () => {
     flooded = true
     kill()
   }))
+
+  return {
+    put(line) {
+      if (!left && child.stdin?.writable) child.stdin.write(`${JSON.stringify(line)}\n`)
+    },
+    end() {
+      if (left || leaving) return
+      child.stdin?.end()
+      leaving = setTimeout(kill, LEAVE_MS)
+    },
+    kill,
+    gone,
+  }
+}
+
+export function connect(program: Program, o: { cwd: string; env: NodeJS.ProcessEnv }, ears: Ears): Line {
+  const waiting = new Map<number, { yes: (v: Record<string, unknown>) => void; no: (e: Error) => void }>()
+  let ids = 0
+  let left = false
+  const { put, end, kill, gone } = open(program, o, {
+    line(m) {
+      const { id, method } = m
+      if (typeof method === 'string') {
+        if (typeof id === 'string' || typeof id === 'number') ears.asked(id, method, record(m.params))
+        else ears.told(method, record(m.params))
+        return
+      }
+      const w = typeof id === 'number' ? waiting.get(id) : undefined
+      if (!w) return
+      waiting.delete(id as number)
+      if (m.error !== undefined && m.error !== null) {
+        const e = record(m.error)
+        w.no(new Answered(typeof e.message === 'string' ? e.message : ''))
+      } else w.yes(record(m.result))
+    },
+    gone(started, flooded) {
+      left = true
+      for (const w of waiting.values()) w.no(new Silent('it has gone'))
+      waiting.clear()
+      ears.gone(started, flooded)
+    },
+  })
 
   return {
     ask(method, params, ms) {
@@ -142,12 +201,6 @@ export function connect(program: Program, o: { cwd: string; env: NodeJS.ProcessE
     tell: (method) => put({ method }),
     answer: (id, result) => put({ id, result }),
     refuse: (id, message) => put({ id, error: { code: -32600, message } }),
-    end() {
-      if (left || leaving) return
-      child.stdin?.end()
-      leaving = setTimeout(kill, LEAVE_MS)
-    },
-    kill,
-    gone,
+    end, kill, gone,
   }
 }

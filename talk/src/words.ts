@@ -13,29 +13,42 @@ export const interrupted = (who: string): string => `${who} stopped this answer,
 /** What is said of one that is set and has no second yes. */
 export const notThrough = (who: string): string => `${who} is set but not let through: nothing is sent to it.`
 
-export const WORDS: Record<Problem, string> = {
-  'not signed in': 'Codex is not signed in. Sign in with Codex itself, then try again.',
-  'no room': 'Codex has no room left for now.',
-  'other version': 'This Codex is not the version this was written for.',
-  'not found': 'Codex was not found on this machine.',
-  closed: notThrough('Codex'),
-  'child died': 'Codex stopped running before the answer was over.',
-  'no answer': 'Codex did not answer in time.',
-  'turn failed': gaveUp('Codex'),
-  interrupted: interrupted('Codex'),
-  'thread gone': 'The Codex thread of this conversation is gone. What was said is still here. A new thread will not know it.',
-  'thread archived': 'The Codex thread of this conversation is archived. Take it out of the archive in Codex, or start a new thread.',
-  'thread busy': 'The Codex thread of this conversation is open in another program.',
-  'thread moved on': 'The Codex thread is not as this conversation left it, so it is not gone on with.',
-  'other tool': 'The Codex thread was made for another version of the design tool. A new thread is needed.',
-  'limits not taken': 'Codex did not take the limits it was given, so nothing was sent.',
-  'past its limits': 'Codex reached for something it was not given. The answer was stopped.',
+/** What is said of each problem, by the name of who answers. */
+const wordsOf = (name: string): Record<Problem, string> => ({
+  'not signed in': `${name} is not signed in. Sign in with ${name} itself, then try again.`,
+  'no room': `${name} has no room left for now.`,
+  'other version': `This ${name} is not the version this was written for.`,
+  'not found': `${name} was not found on this machine.`,
+  closed: notThrough(name),
+  'child died': `${name} stopped running before the answer was over.`,
+  'no answer': `${name} did not answer in time.`,
+  'turn failed': gaveUp(name),
+  interrupted: interrupted(name),
+  'thread gone': `The ${name} thread of this conversation is gone. What was said is still here. A new thread will not know it.`,
+  'thread archived': `The ${name} thread of this conversation is archived. Take it out of the archive in ${name}, or start a new thread.`,
+  'thread busy': `The ${name} thread of this conversation is open in another program.`,
+  'thread moved on': `The ${name} thread is not as this conversation left it, so it is not gone on with.`,
+  'other tool': `The ${name} thread was made for another version of the design tool. A new thread is needed.`,
+  'limits not taken': `${name} did not take the limits it was given, so nothing was sent.`,
+  'past its limits': `${name} reached for something it was not given. The answer was stopped.`,
   'part missing': 'Part of the answer never came.',
   'too long': 'This conversation is as long as it may be. Start another.',
   restarted: 'The inbox stopped while this answer was under way.',
   'shut down': 'The inbox was closed while this answer was under way.',
   script: 'The offline script was told to stop here.',
+})
+/** Codex's. Those that name nobody are everybody's. */
+export const WORDS = wordsOf('Codex')
+export const CLAUDE_WORDS: Record<Problem, string> = {
+  ...wordsOf('Claude'),
+  // A sign-in elsewhere on this machine is not one here.
+  'not signed in': 'Claude is not signed in for these conversations. They have a sign-in of their own, in the folder talk/claude of the inbox\'s data.',
+  'not found': 'Claude Code was not found on this machine.',
+  'other version': 'This Claude Code is not a version this was tested with.',
 }
+/** Two ways in which a thread of Claude's ends for good. */
+export const CLAUDE_FULL = 'The Claude thread is full, so Claude did not answer. What was said is still here. A new thread goes on from here, and will not know it.'
+export const CLAUDE_SHORTENED = 'Claude Code began to shorten this thread by itself, so it was ended: Claude would not have seen all that was said in it. A new thread is needed, and will not know it.'
 
 /** When a window resets, as a sentence after the words for why there is no room. Nothing for a time that has passed or is none. */
 export const roomAgain = (until: number, now: number): string =>
@@ -69,7 +82,7 @@ export function scrub(v: unknown): string {
 }
 
 /** The words of a problem, and what the provider said of it, if anything is left to say. */
-export function saying(problem: Problem, detail?: unknown): string {
+export function saying(problem: Problem, detail?: unknown, words = WORDS): string {
   const said = scrub(detail)
-  return said ? `${WORDS[problem]} It said: ${said}` : WORDS[problem]
+  return said ? `${words[problem]} It said: ${said}` : words[problem]
 }

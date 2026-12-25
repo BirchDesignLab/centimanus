@@ -80,7 +80,7 @@ const sentence = (v: unknown): string => {
   return s && `${s[0]!.toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`
 }
 
-type Ran = { ok: true; text: string } | { ok: false; why: string }
+export type Ran = { ok: true; text: string } | { ok: false; why: string }
 
 function versionItem(ran: Ran): Item {
   const again = `See what "codex --version" says in a terminal. It has to be ${CODEX_VERSION}.`
@@ -132,17 +132,10 @@ function roomItems(ran: Ran): Item[] {
   return [item('sign-in', 'ready', 'Codex is signed in.'), figures, call]
 }
 
-/** A look where there is one thing to say and nothing to start. */
-export const oneLine = (provider: ProviderId | 'none', only: Item): Looker => ({
-  look: async () => ({ provider, ready: only.is === 'ready', items: [only], unseen: [] }), close: async () => {},
-})
-
-/** The look at Codex. */
-export function createLook(o: LookOptions): Looker {
-  const times = { ...TIMES, ...o.times }
+/** Runs commands that say something and end, and ends those that are left when it is closed. */
+export function runner() {
   const running = new Map<ChildProcess, Promise<void>>()
   let closed = false
-  let going: Promise<Look> | null = null
 
   /** What a command says before it ends by itself, well and in time, or why there is nothing to go by. */
   function run(program: Program, env: NodeJS.ProcessEnv, ms: number, most: number): Promise<Ran> {
@@ -192,6 +185,31 @@ export function createLook(o: LookOptions): Looker {
     return promise
   }
 
+  return {
+    run,
+    async close() {
+      closed = true
+      const all = [...running]
+      for (const [child] of all) killTree(child)
+      const late = Promise.withResolvers<void>()
+      const timer = setTimeout(late.resolve, LEAVE_MS)
+      await Promise.race([Promise.all(all.map(([, gone]) => gone)), late.promise])
+      clearTimeout(timer)
+    },
+  }
+}
+
+/** A look where there is one thing to say and nothing to start. */
+export const oneLine = (provider: ProviderId | 'none', only: Item): Looker => ({
+  look: async () => ({ provider, ready: only.is === 'ready', items: [only], unseen: [] }), close: async () => {},
+})
+
+/** The look at Codex. */
+export function createLook(o: LookOptions): Looker {
+  const times = { ...TIMES, ...o.times }
+  const { run, close } = runner()
+  let going: Promise<Look> | null = null
+
   async function codex(): Promise<Item[]> {
     const yes = o.yes ? item('second yes', 'ready', `The second yes is given. ${LEAVES}`)
       : item('second yes', 'missing', `The second yes is not given. ${o.odd ? `${o.odd} ` : ''}It is yours to give and nobody else's. ${LEAVES}`, 'Start the inbox with CENTIMANUS_TALK_LIVE=yes set as well.')
@@ -215,14 +233,6 @@ export function createLook(o: LookOptions): Looker {
 
   return {
     look: () => (going ??= look().finally(() => { going = null })),
-    async close() {
-      closed = true
-      const all = [...running]
-      for (const [child] of all) killTree(child)
-      const late = Promise.withResolvers<void>()
-      const timer = setTimeout(late.resolve, LEAVE_MS)
-      await Promise.race([Promise.all(all.map(([, gone]) => gone)), late.promise])
-      clearTimeout(timer)
-    },
+    close,
   }
 }
