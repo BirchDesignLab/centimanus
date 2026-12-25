@@ -192,6 +192,11 @@ test('an answer that ended since the account could not be told: the next try ask
   p.last().tell.ended({ how: 'done', last: 0 })
   c.send('five')
   assert.deepEqual([p.last().ask.thread?.account, p.last().ask.goOn], [ONE, false], 'where less is said, what was known of it still is')
+  // One that ends so though the person had said yes: it is asked about again.
+  fails(p, 'account not known')
+  talk.ask({ ...again, turn: 't5', goOn: true })
+  fails(p, 'account not known')
+  assert.equal(talk.ask(say).account, 'not known')
 })
 
 test('a thread that is gone on with on another account is not believed', (t) => {
