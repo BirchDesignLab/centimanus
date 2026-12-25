@@ -152,7 +152,7 @@ test('what is shown before sending is what is then shared, letter for letter, an
     talk.ask({ do: 'send', ...c.where, message: 'm', ...said })
     const kept = (talk.ask({ do: 'kept', ...c.where }).lines as Line[]).find((l) => l.kind === 'message')
     assert.ok(kept?.kind === 'message')
-    assert.deepEqual(shown, { provider: 'codex', shared: kept.shared, thread: 'new', unseen: [] })
+    assert.deepEqual(shown, { provider: 'codex', shared: kept.shared, thread: 'new', unseen: [], included: [] })
     assert.equal(p.last().ask.shared, shown.shared)
   }
 })

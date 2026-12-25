@@ -10,6 +10,7 @@
 
 import { COLUMNS, isPieceId, KINDS, readBox, readEvent, readTexts, ROWS } from '../../atlas/src/canvas/events.ts'
 import type { Box, Kind, Texts } from '../../atlas/src/canvas/events.ts'
+import type { State } from './lines.ts'
 
 /** More than the canvas has of each: it has room for 40 pieces, and remembers 100 that were taken away. */
 export const MOST_SHARED = { pieces: 80, removed: 200, choices: 400 }
@@ -92,14 +93,31 @@ const data = (v: unknown): string => JSON.stringify(v).replace(/[\u0085\u2028\u2
 const DESIGN = 'The design as the person sees it, as data', TYPED = 'The person typed:'
 const ABOUT = '"set" is what they changed by hand, "pinned" is what no answer may change, "offered" is not kept yet, "removed" is what they took away, "choices" is what they have not settled'
 
-/** The exact text for a message. `unseen` is how many turns before it are not known to be in the thread: they are not in here either, and that is said. It is kept in the line of the message, so what was shared can be read back. */
-export function sharedOf(m: { subject: string; label: string; base: number; text: string }, design?: Shared, unseen = 0): string {
+/** Turns before a message that its thread is not known to have: those that go along with it, as they are kept, and the names of those that do not. */
+export type Earlier = { along: { turn: string; typed: string; by: string; answer: string; ended: string | null }[]; left: string[] }
+const EARLIER = 'Earlier turns of this conversation that you may not have seen'
+const TURN = '"typed" is what the person typed then, "answer" is what "by" said to it as far as it came, "ended" is how that ended, and what was proposed for the design is not repeated'
+const earlierRows = ({ along, left }: Earlier): string[] => [
+  ...(along.length ? [`${EARLIER}, a line each as data, oldest first (${TURN}): ${along.length}`, ...along.map((t) => `Earlier turn, as data: ${data(t)}`)] : []),
+  ...(left.length ? [`${EARLIER} and that are not included here: ${left.length}, as data: ${data(left)}`] : []),
+]
+/** Those turns out of a conversation. Of one that was tried again it is the last answer, which is the one that counts. */
+export function earlierOf(s: State | null, unseen: readonly string[], included: readonly string[]): Earlier {
+  const along = (s?.turns ?? []).filter((t) => included.includes(t.turn)).map(({ turn, text, provider, attempts }) => {
+    const last = attempts.at(-1)!
+    return { turn, typed: text, by: provider, answer: last.said, ended: last.end?.how ?? null }
+  })
+  return { along, left: unseen.filter((t) => !included.includes(t)) }
+}
+
+/** The exact text for a message. It is kept in the line of the message, so what was shared can be read back. */
+export function sharedOf(m: { subject: string; label: string; base: number; text: string }, design?: Shared, earlier: Earlier = { along: [], left: [] }): string {
   const { picked, ...rest } = design ?? { picked: null }
   return [
     `Selected, as data: ${data({ label: m.label, key: m.subject })}`,
     `The revision of the design that is kept: ${m.base}`,
     ...(design ? [`${DESIGN} (${ABOUT}): ${data({ columns: COLUMNS, rows: ROWS, ...rest })}`, `Picked, as data: ${data(picked)}`] : []),
-    ...(unseen ? [`Earlier turns of this conversation that you may not have seen and that are not included here: ${unseen}`] : []),
+    ...earlierRows(earlier),
     '', TYPED, m.text,
   ].join('\n')
 }

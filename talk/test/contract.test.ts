@@ -203,6 +203,22 @@ for (const id of Object.keys(rigs)) {
     if (mine.length) assert.deepEqual(mine[1], ['resumed', mine[0]![1]])
   })
 
+  test(`${id}: what another one answered goes along as it is asked for, and is then in its thread`, async (t) => {
+    const w = world(t, id)
+    for (const text of ['for the other', 'and this too']) {
+      w.send(text, { provider: 'another', include: [] })
+      w.other.last().tell.event(1, { type: 'say', text: `an answer to: ${text}` })
+      w.other.last().tell.ended({ how: 'done', last: 1 })
+    }
+    const shown = w.talk.ask({ do: 'preview', ...w.where, provider: id, subject: 's', label: 'l', base: 0, text: FIRST, include: ['t2'] })
+    const [m] = await w.whole(FIRST, { subject: 's', label: 'l', include: ['t2'] })
+    assert.ok(m?.kind === 'message' && m.shared === shown.shared)
+    assert.deepEqual([m.unseen, m.included], [['t1', 't2'], ['t2']])
+    assert.match(m.shared, /"typed":"and this too","by":"another","answer":"an answer to: and this too"/)
+    assert.doesNotMatch(m.shared, /for the other/)
+    assert.deepEqual(w.stands(), ['resumed', ['t1']])
+  })
+
   test(`${id}: closed in the middle of an answer, it ends, and that is written down`, async (t) => {
     const w = world(t, id)
     w.rig.next(w.p, 'holds')
