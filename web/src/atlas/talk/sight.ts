@@ -2,7 +2,7 @@
 // hold them. `Atlas.tsx`, `Thread.tsx` and `useTalk.ts` ask here.
 import { see } from '../../../../atlas/src/canvas/index.ts'
 import type { Now, Session } from './session.ts'
-import { one, strangers } from './who.ts'
+import { one, strangers, whoIs } from './who.ts'
 import { label } from './words.ts'
 
 /** `designing`: the design stands in the place of the map. `covered`: the thread has the whole screen. */
@@ -35,6 +35,18 @@ export const held = (now: Pick<Now, 'sending'>): boolean => now.sending !== null
 export const idle = (now: Pick<Now, 'current' | 'shut' | 'heard' | 'who' | 'list' | 'link'>): boolean => now.current !== null
   && (now.shut !== null || !!now.who && (strangers(now.heard.provider, now.list) !== null || now.who.provider === null && now.link === 'none'))
 
+/** Whether a conversation is open that not one line was read of. Who it is with is not known then. */
+export const unread = (now: Pick<Now, 'current' | 'heard'>): boolean => now.current !== null && now.heard.provider === null
+/** Whether that is still to come. Until then nobody is shown for it and nothing goes. */
+export const reading = (now: Pick<Now, 'current' | 'heard' | 'who' | 'shut'>): boolean => unread(now) && !now.who && !now.shut
+/** Who it is with, for the head of the thread. */
+export function headOf(now: Pick<Now, 'current' | 'heard' | 'who' | 'shut' | 'list'>): string {
+  const { heard, who, list } = now
+  if (heard.provider) return whoIs(list, heard.provider, heard.thread)
+  if (who) return who.provider ? whoIs(list, who.provider, null) : 'Nobody answers'
+  return reading(now) ? 'Reading the conversation' : unread(now) ? 'Not read' : 'Asking who answers'
+}
+
 /** Why a message that may not have arrived cannot be sent again to whom it was for. Its words go back then. Null where it can, or may again soon. */
 export function handedBack({ sending, shut, heard, list }: Pick<Now, 'sending' | 'shut' | 'heard' | 'list'>): string | null {
   if (!sending) return null
@@ -44,8 +56,8 @@ export function handedBack({ sending, shut, heard, list }: Pick<Now, 'sending' |
   return list?.all.length && !one(list, to) ? `This message was for ${to}, and nobody of that name answers here now.` : null
 }
 /** Whether Send again does something. Not while the thread is shut: that is said already, and the way back is beside it. */
-export const resends = (now: Pick<Now, 'sending' | 'post' | 'shut' | 'heard' | 'list'>): boolean => now.post?.state === 'unknown' && !!now.sending
-  && !now.shut && !strangers(now.heard.provider, now.list) && (handedBack(now) !== null || one(now.list, now.sending.provider)?.ready === true)
+export const resends = (now: Pick<Now, 'current' | 'sending' | 'post' | 'shut' | 'heard' | 'list'>): boolean => now.post?.state === 'unknown' && !!now.sending
+  && !unread(now) && !now.shut && !strangers(now.heard.provider, now.list) && (handedBack(now) !== null || one(now.list, now.sending.provider)?.ready === true)
 
 /** The picked piece, when it is there to be seen. One that was removed or put away is nobody's subject. */
 export const pickedIn = ({ design, picked }: Pick<Now, 'design' | 'picked'>): string | null =>

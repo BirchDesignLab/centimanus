@@ -21,7 +21,7 @@ import { again, next, nothing, onto, read, readLine, running, takeBack } from '.
 import type { At, Heard, Line, ProviderId } from './lines.ts'
 import { readLook } from './look.ts'
 import type { Look } from './look.ts'
-import { handedBack, held, idle, pickedIn, resends } from './sight.ts'
+import { handedBack, held, idle, pickedIn, reading, resends, unread } from './sight.ts'
 import { readListed, strangers, whoFor, without } from './who.ts'
 import type { Listed, Who } from './who.ts'
 import { announced, label, refusal, unfit, UNKNOWN, unsure } from './words.ts'
@@ -114,11 +114,16 @@ export function createSession(o: Options) {
     },
   }
 
+  /**
+   * Who gets the next message. Null until that is known: the list is not there yet, or no line of the open
+   * conversation is, and the first of the list may not be who it is with. Where nobody answers that is said.
+   */
+  const whoIn = (n: Pick<Now, 'list' | 'heard' | 'current'>): Who | null => (!n.list || n.list.all.length && unread(n) ? null : whoFor(n.list, n.heard.provider))
   let call: (() => void) | null = null, due = 0
   /** `by`: who changed it, so how soon it is written. False for what is not kept at all. */
   function set(patch: Partial<Omit<Now, 'who'>>, by: 'hand' | 'lines' | false = 'hand'): void {
     now = { ...now, ...patch }
-    if ('list' in patch || 'heard' in patch) now.who = now.list && whoFor(now.list, now.heard.provider)
+    if ('list' in patch || 'heard' in patch || 'current' in patch) now.who = whoIn(now)
     const design = stood()
     if (design !== now.design) {
       now = { ...now, design }
@@ -372,16 +377,18 @@ export function createSession(o: Options) {
       s = { ...s, conversation }
       caught = loaded = false
       keeper.begun()
-      set({ ...none, current: conversation, design, sending: s, talks: [{ conversation, about: s.text.slice(0, 120), at: o.clock() }, ...now.talks] }, 'lines')
+      // It is with whom it was begun for, before its first line is read.
+      set({ ...none, heard: { ...nothing, provider }, current: conversation, design, sending: s, talks: [{ conversation, about: s.text.slice(0, 120), at: o.clock() }, ...now.talks] }, 'lines')
       // A page that is closed now still knows what it began.
       flush()
       connect()
     }
     const { message, text, subject, label, base, design, conversation } = s
     const post = (more: object): Promise<Reply> => client.post({ do: 'send', provider, project, conversation, message, subject, label, base, text, ...(design ? { design } : {}), ...more })
-    // What was not seen is the server's to say. Where the person knows of all of it, the message goes on at once.
+    // What was not seen is the server's to say. Where the person knows of all of it, the message goes on at once,
+    // for that very list, and while who it is for is still who is shown.
     let r = await post({})
-    if (!r.ok && r.code === 'unseen turns' && conversation !== null && goesWithout(conversation, provider, r.unseen ?? [])) r = await post({ include: [] })
+    if (!r.ok && r.code === 'unseen turns' && r.unseen && conversation !== null && now.who?.provider === provider && goesWithout(conversation, provider, r.unseen)) r = await post({ include: [], unseen: r.unseen })
     if (!r.ok) return undelivered(s, provider, r)
     // Its line may have come before this did. Then there is nothing left to say.
     if (now.sending?.message === message) set({ post: { state: 'sent' } }, false)
@@ -463,8 +470,8 @@ export function createSession(o: Options) {
     const mine = ++asked, r = await o.client.state()
     if (mine !== asked) return
     if (!r.ok) return set({ list: without(null, null, r.code === 'unknown' ? 'Nobody answers here: there is no server to ask.' : refusal(r).says) }, false)
-    const list = readListed(r), { provider } = whoFor(list, now.heard.provider)
-    const { look } = now, other = look?.state === 'said' && look.said.provider !== (provider ?? 'none')
+    const list = readListed(r), who = whoIn({ ...now, list })
+    const { look } = now, other = look?.state === 'said' && look.said.provider !== (who?.provider ?? 'none')
     set({ list, ...(other ? { look: null } : {}) }, false)
     reached()
     // A conversation that nobody could read before may be read now.
@@ -542,7 +549,7 @@ export function createSession(o: Options) {
     },
     /** Asks whether a first message can go, or leaves the look that is out. Only ever for a press. */
     async check(): Promise<void> {
-      if (justNow(checkedAt)) return
+      if (justNow(checkedAt) || reading(now)) return
       checkedAt = o.clock()
       if (looking) {
         leaveLook()
@@ -563,7 +570,7 @@ export function createSession(o: Options) {
     /** The same message once more, under its own id and to whom it was for. Where that cannot be, its words go back. */
     async resend(): Promise<void> {
       const { sending, post } = now
-      if (!sending || post?.state !== 'unknown') return
+      if (!sending || post?.state !== 'unknown' || unread(now) && !now.shut) return
       const why = handedBack(now)
       if (why !== null) return set({ sending: null, post: null, draft: returned(sending.text), notice: { says: `${why} Nothing was sent again.`, way: null } })
       if (resends(now)) await deliver()
@@ -596,6 +603,10 @@ export function createSession(o: Options) {
     /** The canvas asked for a turn again. The number is the journal's to give. */
     async retried(turn: string, attempt: number): Promise<void> {
       const before = beforeAct(turn), at = next(now.heard)
+      if (reading(now)) {
+        if (before) change((d) => takeBack(d, turn, before, []))
+        return set({ notice: { says: 'The conversation is still being read. Nothing was asked again.', way: null } }, false)
+      }
       if (out || (caught && at?.turn !== turn)) {
         if (before) change((d) => takeBack(d, turn, before, []))
         return set({ notice: running(now.heard) ? refusal({ ok: false, code: 'under way', error: '' }) : { says: 'Only the last message can be tried again, and only while its answer is not whole.', way: null } }, false)

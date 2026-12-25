@@ -10,8 +10,8 @@ import { Before } from './Before.tsx'
 import { next, running, took } from './lines.ts'
 import type { Answer, AnswerState, Said } from './lines.ts'
 import type { Now, Session } from './session.ts'
-import { atItsEnd, idle, keyIn, pickedIn, resends } from './sight.ts'
-import { nameOf, one as oneOf, strangers, whoIs } from './who.ts'
+import { atItsEnd, idle, headOf, keyIn, pickedIn, reading, resends } from './sight.ts'
+import { nameOf, one as oneOf, strangers } from './who.ts'
 import { goesAlong, LONGEST, needsThread, stateWords } from './words.ts'
 import type { Notice } from './words.ts'
 import './talk.css'
@@ -57,7 +57,7 @@ export function Thread({ session, now, subject, label, local, day }: {
   /** Who had the last message, or gets the first. */
   const is = oneOf(list, heard.provider ?? who?.provider ?? null)
   /** Nothing was said here yet, so this is where one looks before the first message. */
-  const first = !turns.length && !sending && !shut
+  const waits = reading(now), first = !turns.length && !sending && !shut && !waits
   const blocked = !who?.ready || !!shut || !!going || !!sending, again = !blocked && !now.asking && next(heard)
 
   // What comes is followed only while the thread is at its end. It is the reader's to go back there.
@@ -113,11 +113,10 @@ export function Thread({ session, now, subject, label, local, day }: {
     ;(draft.trim() || sending ? scroll : field).current?.focus({ preventScroll: true })
   }
   const sentence = (n: Notice) => <p>{n.says} {n.way === 'another' && <button type="button" className="at-inline" onClick={another}>Start another conversation</button>}</p>
-  const name = heard.provider ? whoIs(list, heard.provider, heard.thread) : who?.provider ? whoIs(list, who.provider, null) : who ? 'Nobody answers' : 'Asking who answers'
 
   return <div className="tk" ref={root}>
     <div className="tk-head">
-      <span className="tk-who">{name}</span>
+      <span className="tk-who">{headOf(now)}</span>
       {others.length > 0 && <button type="button" className="at-inline" aria-expanded={listed} onClick={() => unlist(!listed)}>Earlier <span className="tk-count">{others.length}</span></button>}
       <ToolButton icon="add" name="New conversation" off={now.current === null || post?.state === 'posting'} onClick={another}/>
     </div>
@@ -164,6 +163,7 @@ export function Thread({ session, now, subject, label, local, day }: {
       </div>
       {now.link === 'lost' && <p className="tk-line">The connection was lost. The page asks for it again by itself.</p>}
       <p className="tk-line">{going ? stopping ? 'The answer is being stopped.' : 'The answer is being written.' : first && is?.kind === 'model' && !is.ready ? 'This cannot be sent yet. Check says why.'
+        : waits ? 'The conversation is being read. Nothing can be sent until then.'
         : who && !who.ready ? <>{who.why} <button type="button" className="at-inline tk-small" onClick={() => void session.ask()}>Ask again</button></>
         : <><span>Shares: </span><b>{label}</b><span> · {goesAlong(design && see(design).length, pickedIn(now) !== null)}</span></>}</p>
       <div className="at-entry">

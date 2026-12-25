@@ -8,14 +8,14 @@ export type Refused = { ok: false; code: string; error: string; unseen?: string[
 export type Notice = { says: string; way: 'another' | 'thread' | null }
 
 // The server's own words where they say more than ours could.
-const refusals: Record<string, { says: (error: string) => string; way?: Notice['way'] }> = {
+const refusals: Record<string, { says: (error: string, unseen?: string[]) => string; way?: Notice['way'] }> = {
   'bad request': { says: (e) => `This was not taken: ${e || 'it cannot be read'}` },
   'no conversation': { says: () => 'The server does not have this conversation any more. What is on the canvas is still here. To go on, start another.', way: 'another' },
   damaged: { says: () => 'The lines of this conversation cannot be read. What is on the canvas is still here. To go on, start another.', way: 'another' },
   nobody: { says: (e) => e || 'Nobody answers here.' },
   'other provider': { says: (e) => e || 'Somebody else answers now. Nothing was sent.', way: 'another' },
   // The next press is the person's word that they stay out.
-  'unseen turns': { says: (e) => `${e || 'Not all of this conversation was seen by who answers. Nothing was sent.'} Send once more to go on without them. The text will say that they are not in it.` },
+  'unseen turns': { says: (e, unseen) => `${e || 'Not all of this conversation was seen by who answers. Nothing was sent.'} Send once more${unseen?.length === 0 ? '.' : ' to go on without them. The text will say that they are not in it.'}` },
   'under way': { says: () => 'An answer is still being written. Wait for it, or stop it.' },
   over: { says: (e) => e || 'This cannot be tried again.' },
   'too long': { says: () => 'This conversation is as long as it may be. Start another.', way: 'another' },
@@ -25,9 +25,9 @@ const refusals: Record<string, { says: (error: string) => string; way?: Notice['
   unknown: { says: () => 'The server did not answer.' },
 }
 export const codes = Object.keys(refusals)
-export function refusal({ code, error }: Refused): Notice {
+export function refusal({ code, error, unseen }: Refused): Notice {
   const known = refusals[code] ?? refusals.failed!
-  return { says: known.says(error), way: known.way ?? null }
+  return { says: known.says(error, unseen), way: known.way ?? null }
 }
 /** After these nobody knows whether what was asked was done. After any other it was not. */
 export const unsure = (code: string): boolean => code === 'unknown' || code === 'stopped' || code === 'failed' || !codes.includes(code)
