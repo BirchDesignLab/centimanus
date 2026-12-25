@@ -12,7 +12,7 @@ You say what a screen should be, in plain words, and somebody answers with piece
 | `offline` | A script. It asks no model and opens no connection, and `offline` is on every line it makes. It knows two requests and says so to any other. |
 | `codex` | Codex, but only with a second yes in `CENTIMANUS_TALK_LIVE` as well. A message then leaves this machine, goes to OpenAI on your own sign-in, and uses your Codex allowance. |
 
-`CENTIMANUS_TALK_LIVE` is the second yes, for each by name: `codex`. `yes` alone means Codex and nobody else, so whoever says it for one has not said it for two. A name that nobody has is said and starts nothing: in the first setting nobody answers then, and in the second nobody is let through.
+`CENTIMANUS_TALK_LIVE` is the second yes, for each by name: `codex`. `yes` alone means Codex and nobody else, so whoever says it for one has not said it for two. A name that nobody has is said and starts nothing: in the first setting nobody answers then, and in the second nobody is let through. The yes is held for everybody whose messages leave this machine, in `src/settings.ts` and before the adapter is asked, so an adapter that forgets it sends nothing either.
 
 `CENTIMANUS_TALK_PACE` is the script's wait between two events, in milliseconds (400).
 
@@ -41,7 +41,7 @@ Each says of itself what it is: its id, its name, whether it is a script or a mo
 
 One conversation can have turns with several. A message goes to the one it names, once the answer under way is over, and trying again is for the one that had it. Each has a thread of its own, and nothing that one says touches the thread of another. An id that is not in the list can be read and not sent to.
 
-**What the next one has not seen.** One that answers knows only the turns its own thread has. A turn counts as seen when that thread is known to have it: the provider said that it took the message, or something of an answer came. So a turn with somebody else is unseen, and so are one that failed before it got there and all that came before a new thread. A message to one that has not seen every turn before is refused as `unseen turns`, unless the request says `"include": []`. Then it goes without them, one line of `shared` says how many are not included, and the message's line keeps which. Earlier turns cannot go along yet: any other `include` is a `bad request`.
+**What the next one has not seen.** One that answers knows only the turns its own thread has. A turn counts as seen when that thread is known to have it: the provider said that it took the message, or something of an answer came. So a turn with somebody else is unseen, and so are one that failed before it got there and all that came before a new thread. A message that is tried again after a new thread is in the new one, though it was typed before. A message to one that has not seen every turn before is refused as `unseen turns`, unless the request says `"include": []`. Then it goes without them, one line of `shared` says how many are not included, and the message's line keeps which. Earlier turns cannot go along yet: any other `include` is a `bad request`.
 
 Trying again sends the text of its message as it was. If a new thread was asked for in between, that text does not say so.
 
@@ -116,10 +116,10 @@ The server starts `talk serve` when a page first asks, and never imports it (`..
 A request that is refused is answered `{ "ok": false, "code", "error" }`: a short code for the page (`Code` in `src/talk.ts`, and `stopped` when the process is not there) and words for a person. `unseen turns` also carries what `preview` would answer now.
 
 - One answer at a time in a conversation. A second message is refused, not queued.
-- `start`, `preview`, `send`, `retry` and `new thread` carry `provider`, the one the page showed as the person pressed. One that is not in the list is refused as `other provider`, and nothing is written or asked. So is a `retry` for another than the one that had the message.
+- `start`, `preview`, `send`, `retry` and `new thread` carry `provider`, the one the page showed as the person pressed. One that is not in the list is refused as `other provider`, and nothing is written or asked. So is a `retry`, or a message sent again under its id, for another than the one that had it.
 - `preview` answers `{ "provider", "shared", "thread", "unseen" }`: the exact text that `send` would share with the same fields and `"include": []`, whether the thread would be `new` or `resumed`, and the turns it has not seen. It needs no conversation and no message id, and whoever is named need not be ready. With an empty `text`, `shared` is `null` and the other fields of the message can be left out.
 - `send` takes `design`, `{ "brief", "picked" }`: what the canvas's own `brief` says of it, and the id of the picked piece or `null`. It may be left out.
-- `message` is an id the page makes up. Sent again with the same words and the same design it is the same message, not a second one.
+- `message` is an id the page makes up. Sent again to the same one, with the same words and the same design, it is the same message and not a second one.
 - When a line cannot be written, the conversation takes nothing more until the inbox is started again: every request to add to it or follow it is `not written`, also one sent again. `GET /api/talk` still has every line that was kept, and says `closed`, with the reason.
 - A thread is called gone only when Codex names that thread as missing. Any other refusal is said in Codex's words. A new one is started only when you ask for it.
 - Every request names its project. A conversation of another project is answered as if it were not there.
