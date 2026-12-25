@@ -13,7 +13,7 @@ import { Before } from './Before.tsx'
 import { givenTo, next, running, took } from './lines.ts'
 import type { Answer, AnswerState, Said } from './lines.ts'
 import type { Now, Session } from './session.ts'
-import { atItsEnd, idle, headOf, keyIn, pickedIn, reading, resends, withIn } from './sight.ts'
+import { atItsEnd, idle, headOf, keyIn, pickedIn, reading, resends, strayed, withIn } from './sight.ts'
 import { nameOf, one as oneOf, strangers } from './who.ts'
 import { forTries, goesAlong, LONGEST, needsThread, stateWords } from './words.ts'
 import type { Notice } from './words.ts'
@@ -155,7 +155,8 @@ export function Thread({ session, now, subject, label, local, day }: {
       {turns.map((t, i) => <One key={t.turn} said={t} now={now} gone={over}>
         {again && i === turns.length - 1 && now.doubt === t.turn && <p className="at-caption" role="status">{doubts(nameOf(list, t.provider))}</p>}
         {again && i === turns.length - 1 && <div className="tk-ways">
-          <button type="button" className="at-action" onClick={() => void session.retry(now.doubt === t.turn)}><Icon name="redo" size={15}/>{now.doubt === t.turn ? 'Go on and try again' : 'Try again'}</button>
+          {strayed(now) ? <button type="button" className="at-action" onClick={() => { session.anewFrom(); toHands() }}><Icon name="redo" size={15}/>Write it as a new message</button>
+            : <button type="button" className="at-action" onClick={() => void session.retry(now.doubt === t.turn)}><Icon name="redo" size={15}/>{now.doubt === t.turn ? 'Go on and try again' : 'Try again'}</button>}
           {(needsThread(last?.problem ?? null) || now.doubt === t.turn) && is?.can.resume && <button type="button" className="at-inline" onClick={() => void session.rethread()}>Begin a new thread of {is.name}</button>}
         </div>}
       </One>)}

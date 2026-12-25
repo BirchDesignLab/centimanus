@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { About } from '../../talk/src/provider.ts'
 import { decodeSending, encodeSending } from '../../web/src/atlas/talk/kept.ts'
+import { strayed } from '../../web/src/atlas/talk/sight.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
 import { FIRST, known, SECOND, settle, SUBJECT, world } from './atlas-talk-help.ts'
 
@@ -33,6 +34,7 @@ const failed = async (w: World) => { w.asks.at(-1)!.tell.ended({ how: 'failed', 
 const after = async (w: World, ...all: About[]) => { w.net.restart(...all); await w.pass() }
 const messages = (w: World, s: Session) => w.journal(s).flatMap((l) => (l.kind === 'message' ? [l] : []))
 const panel = (s: Session) => s.now().choice.crossing
+const sends = (w: World) => w.net.posts.filter((p) => p.do === 'send')
 const last = (w: World) => w.net.posts.at(-1)!
 const press = async (s: Session, text: string) => { s.type(text); await s.send(SUBJECT, NAME); await settle() }
 const agree = async (s: Session) => { await s.agree(); await settle() }
@@ -318,6 +320,41 @@ test('a try again in such a thread says so where it stands, and goes on by a pre
   await s.retry()
   await settle()
   assert.deepEqual([w.asks.length, w.asks.at(-1)!.ask.thread], [4, null])
+})
+
+test('a message whose place changed is not tried again: its words are taken up as a new one, which is shown first', async (t) => {
+  const { w, s } = await placed(t)
+  await press(s, SECOND)
+  assert.equal(strayed(s.now()), false)
+  // The folder came to be another while the message was made ready, and the list says so from now on.
+  const { state } = w.client
+  let asked = 0
+  w.client.state = async () => { asked++; const r = await state(); return r.ok ? { ...r, providers: (r.providers as { id: string }[]).map((p) => (p.id === 'codex' ? { ...p, scope: 'f'.repeat(32) } : p)) } : r }
+  w.asks.at(-1)!.tell.ended({ how: 'failed', problem: 'place changed', words: 'Send it as a new message.' })
+  await settle()
+  assert.deepEqual([strayed(s.now()), asked], [true, 1])
+  s.type('And this.')
+  s.anewFrom()
+  s.anewFrom()
+  assert.equal(s.now().draft, `${SECOND}\n\nAnd this.`, 'before what was typed since, and once')
+  const { length } = sends(w)
+  await s.send(SUBJECT, NAME)
+  await settle()
+  assert.deepEqual([sends(w).length, panel(s) !== null], [length, true])
+})
+
+test('nor is one that failed at the place of before, and one that failed here is', async (t) => {
+  const { w, s } = await placed(t)
+  await press(s, SECOND)
+  await failed(w)
+  assert.equal(strayed(s.now()), false)
+  await after(w, moved(known('codex')), third)
+  await s.ask()
+  assert.equal(strayed(s.now()), true)
+  const script = world(t), o = await script.visit()
+  await script.say(o, FIRST)
+  await failed(script)
+  assert.equal(strayed(o.now()), false, 'a script has no place on its lines')
 })
 
 test('a yes to go on in such a thread is not kept for a page that is loaded again', () => {

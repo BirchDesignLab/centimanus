@@ -378,6 +378,8 @@ export function createSession(o: Options) {
     prior = null
     set({ heard, design, line, view, shown, unseen, spoken, sending, post }, 'lines')
     if (turns) void count()
+    // The list that is here still has the place of before.
+    if (live && heard.turns.at(-1)?.answers.at(-1)?.problem === 'place changed') void ask()
     meet()
   }
 
@@ -750,6 +752,12 @@ export function createSession(o: Options) {
     },
     /** The words of a message that may not have arrived, back to be typed on. */
     withdraw() { if (now.sending && now.post?.state === 'unknown') set({ draft: returned(now.sending.text), sending: null, post: null }) },
+
+    /** The words of the last message once more, to be sent as a new one. They stay where they were said, too. */
+    anewFrom(): void {
+      const text = now.heard.turns.at(-1)?.text
+      if (text && !now.sending && !now.draft.includes(text)) set({ draft: returned(text), notice: null })
+    },
 
     /** Stops the answer, from the thread. */
     async stop(): Promise<void> {
