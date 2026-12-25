@@ -3,6 +3,7 @@
 // All of it is made up.
 
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { Line } from '../src/lines.ts'
@@ -141,11 +142,64 @@ test('a list that is another by then is told anew, with what of the wish can sti
   assert.deepEqual([late.now?.unseen, late.now?.included], [['t1'], ['t1']])
 })
 
+const sha = (text: string): string => crypto.createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')
+
+test('a preview names its text by the sha-256 of its bytes, and none where there is no text', (t) => {
+  const w = world(t)
+  for (const over of [{}, { include: ['t1'] }, { text: 'caf\u00e9 \ud83d\ude00' }, { provider: 'codex' }]) {
+    const { shared, digest } = w.preview(over)
+    assert.equal(digest, sha(shared), JSON.stringify(over))
+  }
+  assert.equal(w.preview({ text: ' ' }).digest, null)
+})
+
+test('a yes is to one text: with another by then nothing is sent, and the text as it is now is told', (t) => {
+  const w = world(t), base = { ...w.fields, include: ['t2'], unseen: ['t1', 't2', 't3'] }, { digest } = w.preview(base), lines = w.r.lines.length
+  const no = (over: object, text = 'Go on from there') => refusal(() => w.send(text, { ...base, digest, ...over }))
+  const others: [string, object, string?][] = [
+    ['one more turn', { include: ['t1', 't2'] }], ['one less', { include: [] }], ['another subject', { subject: 's' }], ['another label', { label: 'Tests on #12 ' }], ['another revision', { base: 1 }],
+    ['a space more', {}, 'Go on from there '], ['another end of a line', {}, 'Go on from there\n'], ['a digest of nothing', { digest: sha('') }],
+  ]
+  for (const [what, over, text] of others) {
+    const is = no(over, text)
+    assert.equal(is?.code, 'other text', what)
+    assert.deepEqual(is.now, w.preview({ ...base, ...over, ...(text === undefined ? {} : { text }) }), what)
+    assert.match(is.message, /not the text that was shown\. Nothing was sent/)
+  }
+  // With no digest nobody was shown a text, and that is said as it is where nobody was told of the turns.
+  assert.equal(no({ digest: undefined })?.code, 'unseen turns')
+  for (const odd of ['', 'x', digest.toUpperCase(), `${digest} `, digest.slice(1), 7, null, [digest]]) assert.equal(no({ digest: odd })?.code, 'bad request', JSON.stringify(odd))
+  assert.deepEqual([w.r.lines.length, w.b.asks.length], [lines, 0], 'nothing is written or asked')
+  assert.equal(no({}), null)
+  assert.equal(sha(w.messages().at(-1)!.shared), digest)
+})
+
+test('an answer that came anew since it was shown is another text, though the turns are the same', (t) => {
+  const w = world(t)
+  w.send('Try', { include: [], provider: 'codex' })
+  w.a.last().tell.event(1, say('one'))
+  w.a.last().tell.ended({ how: 'broken off', problem: 'child died', words: 'x' })
+  const base = { ...w.fields, include: ['t4'] }, { unseen, digest } = w.preview(base)
+  w.retry('t4', 1)
+  w.a.last().tell.event(1, say('two'))
+  w.a.last().tell.ended({ how: 'broken off', problem: 'child died', words: 'x' })
+  const no = refusal(() => w.send('Go on from there', { ...base, unseen, digest }))
+  assert.deepEqual([no?.code, no?.now], ['other text', w.preview(base)])
+  assert.equal(refused(() => w.send('Go on from there', { ...base, unseen, digest: no!.now!.digest })), null)
+})
+
+test('a digest that is given is held also where every turn was seen, and none has to be', (t) => {
+  const p = puppet(), talk = talkOn(folder(t), p.provider), c = begun(talk)
+  assert.equal(refused(() => c.send('one', { digest: sha('one') })), 'other text')
+  assert.equal(p.asks.length, 0)
+  assert.equal(refused(() => c.send('one', { include: [] })), null)
+})
+
 test('one id is one message with the same turns: sent again with others it is another', (t) => {
   const w = world(t), first = w.send('go', { ...w.fields, include: ['t1'], message: 'mine' })
   w.whole(w.b, 'B', say('x'))
   const again = (over: object) => w.talk.ask({ do: 'send', ...w.where, ...w.fields, text: 'go', message: 'mine', ...over })
-  for (const over of [{}, { include: ['t1'] }, { include: ['t1'], unseen: ['t1', 't2', 't3'] }]) assert.deepEqual(again(over), { ...first, again: true }, JSON.stringify(over))
+  for (const over of [{}, { include: ['t1'] }, { include: ['t1'], unseen: ['t1', 't2', 't3'] }, { digest: sha('since then') }]) assert.deepEqual(again(over), { ...first, again: true }, JSON.stringify(over))
   for (const include of [[], ['t2'], ['t1', 't2']]) assert.equal(refused(() => again({ include })), 'bad request', JSON.stringify(include))
   assert.equal(w.b.asks.length, 1)
 })

@@ -87,6 +87,8 @@ export function told(talk: Talk, asked: Record<string, unknown>): { unseen: unkn
   const { unseen, digest } = talk.ask({ ...asked, do: 'preview' })
   return { unseen, digest }
 }
+/** A message by its fields, from somebody who was told all of that. */
+export const knowing = <T extends Record<string, unknown>>(talk: Talk, asked: T) => ({ ...asked, ...told(talk, asked) })
 
 let ids = 0
 export function begun(talk: Talk, project = 'demo', provider = talk.ask({ do: 'state' }).provider) {

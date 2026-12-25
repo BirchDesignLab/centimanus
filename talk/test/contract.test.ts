@@ -211,7 +211,10 @@ for (const id of Object.keys(rigs)) {
       w.other.last().tell.ended({ how: 'done', last: 1 })
     }
     const shown = w.talk.ask({ do: 'preview', ...w.where, provider: id, subject: 's', label: 'l', base: 0, text: FIRST, include: ['t2'] })
-    const [m] = await w.whole(FIRST, { subject: 's', label: 'l', include: ['t2'] })
+    const lines = w.r.lines.length
+    assert.equal(refused(() => w.send(FIRST, { subject: 's', label: 'l', include: ['t1'], digest: shown.digest })), 'other text')
+    assert.equal(w.r.lines.length, lines)
+    const [m] = await w.whole(FIRST, { subject: 's', label: 'l', include: ['t2'], digest: shown.digest })
     assert.ok(m?.kind === 'message' && m.shared === shown.shared)
     assert.deepEqual([m.unseen, m.included], [['t1', 't2'], ['t2']])
     assert.match(m.shared, /"typed":"and this too","by":"another","answer":"an answer to: and this too"/)

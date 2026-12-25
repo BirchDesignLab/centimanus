@@ -2,8 +2,8 @@
 import type { Answer, Heard, Took } from './lines.ts'
 import type { Answerer } from './who.ts'
 
-/** `unseen`: with `unseen turns`, the turns that who answers may not have seen. */
-export type Refused = { ok: false; code: string; error: string; unseen?: string[] }
+/** `unseen`: with `unseen turns`, the turns that who answers may not have seen. `digest`: the text that would go out now, by its digest. */
+export type Refused = { ok: false; code: string; error: string; unseen?: string[]; digest?: string }
 /** A sentence about something that did not go as asked, and the way on: `another` conversation, or a new `thread` of the provider's. */
 export type Notice = { says: string; way: 'another' | 'thread' | null }
 
@@ -16,6 +16,7 @@ const refusals: Record<string, { says: (error: string, unseen?: string[]) => str
   'other provider': { says: (e) => e || 'Somebody else answers now. Nothing was sent.', way: 'another' },
   // The next press is the person's word that they stay out.
   'unseen turns': { says: (e, unseen) => `${e || 'Not all of this conversation was seen by who answers. Nothing was sent.'} Send once more${unseen?.length === 0 ? '.' : ' to go on without them. The text will say that they are not in it.'}` },
+  'other text': { says: (e) => `${e || 'What would go out now is not the text that was shown. Nothing was sent.'} Send once more.` },
   'under way': { says: () => 'An answer is still being written. Wait for it, or stop it.' },
   over: { says: (e) => e || 'This cannot be tried again.' },
   'too long': { says: () => 'This conversation is as long as it may be. Start another.', way: 'another' },

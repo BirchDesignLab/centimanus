@@ -634,4 +634,8 @@ test('the client waits only so long, and a 200 that is not a yes is not one', as
     const no = createClient({ open, fetch: async () => ({ ok: false, status: 422, json: async () => ({ ok: false, code: 'unseen turns', error: 'x', unseen }) }) })
     assert.deepEqual((await no.post({ do: 'send' }) as { unseen?: string[] }).unseen, is)
   }
+  for (const [digest, is] of [['ab', 'ab'], [7, undefined], [null, undefined]] as const) {
+    const no = createClient({ open, fetch: async () => ({ ok: false, status: 422, json: async () => ({ ok: false, code: 'unseen turns', error: 'x', digest }) }) })
+    assert.equal((await no.post({ do: 'send' }) as { digest?: string }).digest, is)
+  }
 })

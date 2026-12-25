@@ -9,7 +9,7 @@
 // SEVERAL MAY ANSWER. A request names who it is for, and that is held to the list this was made with. Each
 // has a thread of its own and knows only the turns that thread has. A message to one that has not seen all
 // of the conversation goes only when the request says so, and its text says it too. Which of the turns it has
-// not seen go along is the person's to say, by name.
+// not seen go along is the person's to say, by name, and what they say yes to is one exact text.
 
 import crypto from 'node:crypto'
 import { readEvent } from '../../atlas/src/canvas/events.ts'
@@ -19,7 +19,7 @@ import type { Book, Reader } from './book.ts'
 import { Damaged, isConversation, isPart, isProvider, runningOf, sinceFresh, standing } from './lines.ts'
 import type { Attempt, End, ProviderId, State, Turn } from './lines.ts'
 import type { Ask, Provider, Run, Taken, Tell } from './provider.ts'
-import { earlierOf, readDesign, sharedOf } from './shared.ts'
+import { digestOf, earlierOf, readDesign, sharedOf } from './shared.ts'
 import { called, gaveUp, interrupted, WORDS } from './words.ts'
 
 /** How long a stop may take before our side closes the answer. */
@@ -32,7 +32,7 @@ export const MOST_BYTES = { begin: 3 * 1024 * 1024, stop: 4 * 1024 * 1024 }
 const MOST_WAITING = 200
 
 /** Why a request is refused: `code` for the page, the words for the person. */
-export type Code = 'bad request' | 'no conversation' | 'damaged' | 'nobody' | 'other provider' | 'unseen turns' | 'under way' | 'over' | 'too long' | 'not written' | 'failed'
+export type Code = 'bad request' | 'no conversation' | 'damaged' | 'nobody' | 'other provider' | 'unseen turns' | 'other text' | 'under way' | 'over' | 'too long' | 'not written' | 'failed'
 export class Refusal extends Error {
   code: Code
   /** What a preview would say now, for a request that was made on something else. */
@@ -116,6 +116,8 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
   /** What is to go along: only turns that are unseen, each once and in their order. */
   const among = (include: string[] | null, unseen: readonly string[]): string[] =>
     (isPart(include ?? [], unseen) ? include ?? [] : refuse('bad request', '"include" names something else than unseen turns, each once and in their order'))
+  /** The text that the person was shown, by its digest, or null where the request does not say. */
+  const shownIn = (v: unknown): string | null => (v === undefined ? null : typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : refuse('bad request', '"digest" is not the sha-256 of a text'))
   const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i])
   const stands = (b: Book | null, p: Provider) => (b ? standing(b.state, p.id, p.can.resume === true) : { thread: 'new' as const, unseen: [] })
 
@@ -321,11 +323,12 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     preview(a) {
       const p = inList(named(a)), project = words(a.project, 'the project', 200), include = turnsIn(a.include, 'include')
       const b = a.conversation === undefined ? null : bookOf(a), has = stands(b, p), included = among(include, has.unseen)
-      if (typeof a.text === 'string' && !a.text.trim()) return { provider: p.id, shared: null, ...has, included: [] }
-      return { provider: p.id, shared: composed(a, project, b?.state ?? null, has.unseen, included).shared, ...has, included }
+      if (typeof a.text === 'string' && !a.text.trim()) return { provider: p.id, shared: null, digest: null, ...has, included: [] }
+      const { shared } = composed(a, project, b?.state ?? null, has.unseen, included)
+      return { provider: p.id, shared, digest: digestOf(shared), ...has, included }
     },
     send(a) {
-      const b = bookOf(a), to = named(a), include = turnsIn(a.include, 'include'), told = turnsIn(a.unseen, 'unseen')
+      const b = bookOf(a), to = named(a), include = turnsIn(a.include, 'include'), told = turnsIn(a.unseen, 'unseen'), shown = shownIn(a.digest)
       writable(b)
       const p = inList(to), message = words(a.message, 'the message id', 200)
       // The design is kept in what was shared and nowhere else, so that text says whether this is the same message.
@@ -340,19 +343,20 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       const has = stands(b, p), { unseen } = has
       // A turn that the person was told of and that is seen by now is no mistake of theirs: the list is another one.
       const wanted = among(include, told ?? unseen), included = unseen.filter((t) => wanted.includes(t))
-      const { m, shared } = composed(a, b.state.project, b.state, unseen, included)
+      const { m, shared } = composed(a, b.state.project, b.state, unseen, included), now = { provider: to, shared, digest: digestOf(shared), ...has, included }
       able(p)
       idle(b)
-      // A yes is to the very turns it names, and to no others.
-      if (!same(include && told ? told : [], unseen)) {
+      // A yes is to the very turns it names and to the very text that was shown, and to no others.
+      if (!same(include && told ? told : [], unseen) || unseen.length && shown === null) {
         const many = unseen.length === 1 ? '1 earlier message' : `${unseen.length} earlier messages`
         const says = unseen.length ? `may not have seen ${many} of this conversation` : 'has seen all of this conversation by now'
-        refuse('unseen turns', `${called(p, true)} ${says}. Nothing was sent.`, { provider: to, shared, ...has, included })
+        refuse('unseen turns', `${called(p, true)} ${says}. Nothing was sent.`, now)
       }
+      if (shown !== null && shown !== now.digest) refuse('other text', 'What would go out now is not the text that was shown. Nothing was sent.', now)
       const turn = `t${b.state.turns.length + 1}`
       written(b, () => write(b, to, { kind: 'message', turn, message, ...m, shared, ...(unseen.length ? { unseen, included } : {}), ...(p.model === null ? {} : { model: p.model }) }))
-      const now = runningOf(b.state)!
-      answer(b, p, now.turn, now.attempt)
+      const begun = runningOf(b.state)!
+      answer(b, p, begun.turn, begun.attempt)
       return { provider: to, turn, attempt: 0 }
     },
     retry(a) {
