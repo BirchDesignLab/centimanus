@@ -15,6 +15,9 @@
 //      tracked text file: a line that opens, closes or names the base of a conflict, and the
 //      line of equals signs between them in a file that has an opening one. A merge whose
 //      conflicted file is staged by hand commits its markers, and nothing else stops that.
+//   6. A pull request goes against main, not against the branch of another one. A stack is as many
+//      merges as it has layers, each on what the one below it left. Only read in a pull request's
+//      own run; there is no line in the body that lets one through.
 //
 //   node scripts/ci/rules.mjs                 what this branch changed since main (a local run)
 //   node scripts/ci/rules.mjs --base <rev>    what changed since <rev>, working tree included
@@ -354,9 +357,21 @@ function walkTs(dir) {
   return fs.readdirSync(abs, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.ts')).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/'))
 }
 
-/** Runs the five rules. `mode` is { all: true } or { base: '<rev>' }. Returns the breaks. */
+/**
+ * Rule 6. GitHub sets both names in the run of a pull request, and only there. Changing the base starts the
+ * check again (the workflow listens to `edited`), so what the message says to do is all there is to do.
+ */
+export function stackBreaks({ GITHUB_EVENT_NAME: event, GITHUB_BASE_REF: onto = '', GITHUB_HEAD_REF: head = '' }) {
+  if (event !== 'pull_request' || onto === 'main') return []
+  return [{
+    rule: 'one-pull-request', file: 'CONTRIBUTING.md', line: 1,
+    message: `This pull request goes against ${onto ? `"${onto}"` : 'no branch that is known'}, not main. What depends on one another goes in as one pull request. If the branch below is part of the same feature, make this the one: gh pr edit ${head || '<number>'} --base main, and close the other. If it is a feature of its own, wait until it is in, bring main into this branch, and then set the base. See "One feature, one pull request" in CONTRIBUTING.md.`,
+  }]
+}
+
+/** Runs the six rules. `mode` is { all: true } or { base: '<rev>' }. Returns the breaks. */
 export function check(mode) {
-  const breaks = []
+  const breaks = stackBreaks(process.env)
 
   // 1. Em dashes, and 5. conflict markers, in the same lines
   let lines = []
@@ -419,6 +434,7 @@ const TITLES = {
   'import-ts': 'Relative imports end in .ts',
   'sensitive-paths': 'Sensitive paths are placed, and changes to them proved',
   'no-conflict-marker': 'No merge conflict marker',
+  'one-pull-request': 'The pull request goes against main',
 }
 
 export function summarize(breaks, scope) {

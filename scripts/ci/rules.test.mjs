@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
 import { test } from 'node:test'
-import { addedLines, conflictBreaks, dependencyBreaks, emDashBreaks, IMPORT_DIRS, importBreaks, lockBreaks, sensitiveBreaks, tokenize } from './rules.mjs'
+import { addedLines, conflictBreaks, dependencyBreaks, emDashBreaks, IMPORT_DIRS, importBreaks, lockBreaks, sensitiveBreaks, stackBreaks, tokenize } from './rules.mjs'
+import { root } from './lib.mjs'
 
 const DASH = String.fromCodePoint(0x2014)
 // Built here, so that this file holds no line that is a marker.
@@ -238,6 +241,33 @@ test('a malformed or misshapen sensitive.json is one break, not a crash', () => 
     assert.equal(found[0]?.file, 'scripts/ci/sensitive.json')
     assert.match(found[0]?.message ?? '', /sensitive\.json/)
   }
+})
+
+const PR = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'main', GITHUB_HEAD_REF: 'one-feature' }
+
+test('a pull request against the branch of another one is a break that says what to do', () => {
+  const [b, ...more] = stackBreaks({ ...PR, GITHUB_BASE_REF: 'talk/room' })
+  assert.deepEqual([b.rule, more.length], ['one-pull-request', 0])
+  assert.match(b.message, /"talk\/room", not main.*gh pr edit one-feature --base main/)
+  // A name that only looks like it is another branch, and one that is not there is not main either.
+  for (const base of ['Main', 'main-2', 'feature/main', 'refs/heads/main', '']) assert.equal(stackBreaks({ ...PR, GITHUB_BASE_REF: base }).length, 1, base)
+})
+
+test('a pull request against main holds, and nothing but a pull request is asked', () => {
+  assert.deepEqual(stackBreaks(PR), [])
+  assert.deepEqual(stackBreaks({}), [])
+  for (const event of ['push', 'workflow_dispatch']) assert.deepEqual(stackBreaks({ GITHUB_EVENT_NAME: event, GITHUB_BASE_REF: '' }), [], event)
+})
+
+test('no line in the body lets a stack through, and the run fails with the rule named', () => {
+  const run = (env) => spawnSync(process.execPath, [path.join(root, 'scripts', 'ci', 'rules.mjs'), '--base', 'HEAD'], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: '', GITHUB_STEP_SUMMARY: '', ...env },
+  })
+  const no = run({ ...PR, GITHUB_BASE_REF: 'talk/room', PR_BODY: 'No proof test for S1: x\nStack allowed: yes\none-pull-request: ok' })
+  assert.equal(no.status, 1)
+  assert.match(no.stdout, /\[one-pull-request\]/)
+  assert.match(no.stdout, /BROKEN: The pull request goes against main/)
+  assert.match(run(PR).stdout, /held: The pull request goes against main/)
 })
 
 test('imports are read in the source and the tests of every back end package', () => {
