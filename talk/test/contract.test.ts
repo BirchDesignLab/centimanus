@@ -1,6 +1,7 @@
 // What everybody who answers is held to, whoever it is: the offline script, the Codex adapter with a
-// stand-in for its two programs (`bench.ts`), and a third that is made up (`third.ts`). One more adapter
-// gets a rig here and passes the same tests. No Codex is started, and no model is asked.
+// stand-in for its two programs (`bench.ts`), the Claude adapter with its own (`claude-bench.ts`), and one
+// that is made up (`third.ts`). One more adapter gets a rig here and passes the same tests. No Codex and no
+// Claude Code is started, and no model is asked.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -9,11 +10,13 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { isProvider } from '../src/lines.ts'
 import type { Line } from '../src/lines.ts'
+import { createClaude } from '../src/claude.ts'
 import { createCodex } from '../src/codex.ts'
 import { createOffline } from '../src/offline.ts'
 import type { Provider } from '../src/provider.ts'
 import { KNOWN, lookOf, providersOf } from '../src/settings.ts'
 import { bench } from './bench.ts'
+import { claudeBench } from './claude-bench.ts'
 import type { Plan } from './fake-app-server.ts'
 import { begun, closing, FIRST, folder, kindsIn, puppet, reading, refusal, refused, SECOND, talkOn } from './helpers.ts'
 import { does, third } from './third.ts'
@@ -43,6 +46,17 @@ const rigs: Record<string, (t: TestContext) => Rig> = {
       },
       next: (_, what) => once(what === 'holds' ? [{ delta: 'Some words.' }, { until: 'interrupt' }] : [{ delta: 'Some words.' }, { end: 'failed', error: { message: 'x' } }]),
       closed: () => createCodex({ program: () => ({ ok: false, problem: 'closed' }), folder: path.join(b.dir, 'none'), data: b.dir, hold: { file: 'none', args: [] } }),
+    }
+  },
+  claude(t) {
+    const b = claudeBench(t)
+    return {
+      make: () => {
+        const p = b.provider(), { send } = p
+        return { ...p, send: (ask, tell) => send(ask, { ...tell, ended: (e) => { b.plan({}); tell.ended(e) } }) }
+      },
+      next: (_, what) => b.plan({ turn: what === 'holds' ? [{ delta: 'Some words.' }, { until: 'interrupt' }] : [{ delta: 'Some words.' }, { end: 'api_error', over: { is_error: true } }] }),
+      closed: () => createClaude({ program: () => ({ ok: false, problem: 'closed' }), folder: path.join(b.dir, 'none'), data: b.dir, hold: { file: 'none', args: [] } }),
     }
   },
   'third-one'(t) {
@@ -75,8 +89,8 @@ function world(t: TestContext, id: string) {
 const saysSome = (l: Line): boolean => l.kind === 'event' && l.event.type === 'say'
 const threads = (lines: Line[]) => lines.flatMap((l) => (l.kind === 'thread' ? [[l.how, l.thread.id]] : []))
 
-test('everybody there is has a rig here, and so has one more', () => {
-  assert.deepEqual(Object.keys(rigs), [...KNOWN, third].map((e) => e.id))
+test('everybody there is has a rig here, and so have one that nobody can turn on yet and one more', () => {
+  assert.deepEqual(Object.keys(rigs), [...KNOWN.map((e) => e.id), 'claude', third.id])
 })
 
 test('one more is an entry in the list: it is named, let through and looked at like the others', async (t) => {
@@ -264,5 +278,8 @@ test('who gets a text and what is added to it is said by the adapter, as it was 
   const { goes } = createCodex({ program: () => ({ ok: false, problem: 'closed' }), folder: 'x', data: 'x', hold: { file: 'x', args: [] } })
   // Seen with the real one: it adds text of its own, and the AGENTS.md of its home, to every conversation.
   assert.match(goes, /Codex, at OpenAI.*its own instructions.*AGENTS\.md.*its own history/)
+  // Seen with the real one: a line that it is an agent, and an environment with the path of its folder in it.
+  const claude = createClaude({ program: () => ({ ok: false, problem: 'closed' }), folder: 'x', data: 'x', hold: { file: 'x', args: [] } }).goes
+  for (const said of [/Claude, at Anthropic, on your own sign-in/, /our fixed instructions/, /our one tool/, /a Claude agent/, /the path of an empty folder on this machine/, /the system and its version/, /the date/, /a folder of its own/, /How long Anthropic keeps it follows your own settings there/]) assert.match(claude, said)
   assert.match(createOffline().goes, /this machine.*nobody else/)
 })
