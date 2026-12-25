@@ -55,12 +55,12 @@ jobs:
   test:
     name: Tests (shard ${{ matrix.shard }})
     strategy:
-      # A shard that failed does not stop the other: both say what they found.
+      # A shard that failed does not stop the others: each says what it found.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -90,12 +90,12 @@ jobs:
   test-short-temp:
     name: Tests (TEMP on a short name, shard ${{ matrix.shard }})
     strategy:
-      # A shard that failed does not stop the other: both say what they found.
+      # A shard that failed does not stop the others: each says what it found.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup

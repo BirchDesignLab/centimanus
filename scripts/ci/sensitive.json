@@ -105,7 +105,7 @@
     "atlas/src/ids.ts", "atlas/src/main.ts",
     "atlas/src/work/assignments.ts", "atlas/src/work/command.ts", "atlas/src/work/readonly.ts", "atlas/src/work/text.ts", "atlas/src/work/view.ts",
     "atlas/src/nav/history.ts", "atlas/src/nav/index.ts", "atlas/src/nav/listing.ts", "atlas/src/nav/place.ts", "atlas/src/nav/text.ts", "talk/src/offline.ts", "talk/src/provider.ts", "talk/src/rows.ts",
-    "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs"
+    "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs", "scripts/ci/weigh.mjs"
   ],
   "notes": {
     "server/src/reduce.ts": "Held by its mutants (npm run mutants), not by review depth.",
@@ -114,6 +114,7 @@
     "server/src/repo.ts": "Reads a folder's own .git entry, kept five minutes; anything unreadable is nothing known. Wrong is a wrong project name on a row.",
     "server/src/run.ts": "The run picture and the books: wrong is visible on sight and costs nothing.",
     "scripts/ci/rules.mjs": "House rules: a wrong rule fails loudly.",
+    "scripts/ci/weigh.mjs": "Run by hand; writes the weights the test files are dealt by, which only balance the shards. Wrong is a slower shard.",
     "records/src/env.ts": "Reads environment variables by name, with the old name as a fallback; tested in records/test/env.test.ts. Wrong is a wrong data folder for records tooling.",
     "server/src/env.ts": "The same reader as records/src/env.ts, for the inbox; tested in server/test/env.test.ts. Wrong is a wrong port or folder, which shows at start.",
     "records/src/where.ts": "Reads a folder's own .git entry; anything unreadable is nothing known. Wrong is a wrong project name on a record.",
