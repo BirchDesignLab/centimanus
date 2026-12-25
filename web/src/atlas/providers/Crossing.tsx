@@ -48,7 +48,7 @@ export function Crossing({ all, choice, turns, onTick, onSend, onLeave, onAgain 
     <p className="pv-stand" role="status">{x.why ? <>{x.why} <button type="button" className="at-inline" onClick={onAgain}>Ask again</button></>
       : x.asked !== null ? 'Asking for the exact text.' : ok ? 'This is the whole text. Nothing was sent yet.' : 'There is no message yet. Say what you need below.'}</p>
     <div className="pv-ways">
-      <Act className="pv-yes" means={'send ' + ok?.digest} disabled={!ok || !to.ready} act={onSend}><Icon name="next" size={15}/>Send to {name}</Act>
+      <Act className="pv-yes" means={'send ' + ok?.along.digest} disabled={!ok || !to.ready} act={onSend}><Icon name="next" size={15}/>Send to {name}</Act>
       <Act className="at-action" means="leave" act={onLeave}>Not now</Act>
     </div>
   </section>

@@ -11,7 +11,7 @@ export const three: readonly Provider[] = [
 ]
 
 export type Told = { turn: string; provider: string; text: string; answer: string }
-export type Asked = { provider: string; text: string; design: unknown; include?: readonly string[]; digest?: string }
+export type Asked = { provider: string; text: string; design: unknown; include?: readonly string[]; unseen?: readonly string[]; digest?: string }
 type Preview = { ok: true; provider: string } & Shown
 export type Sent = { ok: true; turn: string } | ({ ok: false; code: 'unseen turns' | 'other text' } & Omit<Preview, 'ok'>) | { ok: false; code: 'nobody' }
 
@@ -36,14 +36,14 @@ export function standIn(all: readonly Provider[]) {
       ...(unseen.length > along.length ? [{ 'left out': `${unseen.length - along.length} of ${unseen.length} earlier messages of this conversation` }] : []),
     ]
     const shared = text.trim() ? rows.map((r) => JSON.stringify(r)).join('\n') : null
-    return { ok: true, provider, shared, digest: shared === null ? null : digestOf(shared), thread: its ? 'resumed' : 'new', unseen: unseen.map((t) => t.turn), included: along.map((t) => t.turn) }
+    return { ok: true, provider, shared, digest: shared === null ? null : digestOf(shared), thread: its ? 'resumed' : 'new', unseen: unseen.map((t) => t.turn), included: shared === null ? [] : along.map((t) => t.turn) }
   }
   return {
     turns, sent, preview,
     send(m: Asked, answer: string): Sent {
       if (!all.some((p) => p.id === m.provider && p.ready)) return { ok: false, code: 'nobody' }
       const { ok: _, ...p } = preview(m)
-      if (p.unseen.length && (!m.include || m.digest === undefined)) return { ok: false, code: 'unseen turns', ...p }
+      if (p.unseen.length && (!m.include || m.digest === undefined || m.unseen?.join() !== p.unseen.join())) return { ok: false, code: 'unseen turns', ...p }
       if (m.digest !== undefined && m.digest !== p.digest) return { ok: false, code: 'other text', ...p }
       const turn = 't' + (turns.length + 1)
       seen.set(m.provider, new Set([...seen.get(m.provider) ?? [], ...p.included, turn]))

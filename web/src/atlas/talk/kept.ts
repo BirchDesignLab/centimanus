@@ -7,12 +7,13 @@
 // A design, the number of the last line it has heard and the picked piece are written together, always.
 // So the journal's lines after that number, and no others, are what a page that comes back still has to hear.
 import type { Brief } from '../../../../atlas/src/canvas/index.ts'
+import type { Along } from '../providers/providers.ts'
 import type { ProviderId } from './lines.ts'
 import { isId } from './who.ts'
 
 const PLACE = 'centimanus.atlas.talk.v2.'
 export const keysOf = (atlas: string) => ({
-  list: PLACE + 'list.' + atlas, draft: PLACE + 'draft.' + atlas, sending: PLACE + 'sending.' + atlas,
+  list: PLACE + 'list.' + atlas, draft: PLACE + 'draft.' + atlas, to: PLACE + 'to.' + atlas, sending: PLACE + 'sending.' + atlas,
   talk: (conversation: string): string => `${PLACE}talk.${atlas}.${conversation}`,
   /** Where one that cannot be read is put. */
   aside: (key: string, at: number): string => `centimanus.atlas.talk.aside.${at}.${key.slice(PLACE.length)}`,
@@ -44,7 +45,11 @@ export type Sending = {
   message: string; text: string; subject: string; label: string; base: number
   design: { brief: Brief; picked: string | null } | null
   conversation: string | null
+  /** The person's yes to what goes along, where whom it is for had not seen all of the conversation. */
+  along?: Along
 }
+/** Whom the person chose for the next message, and of which conversation. Null is one that is not begun. */
+export type Chosen = { conversation: string | null; to: ProviderId }
 
 const text = (v: unknown): v is string => typeof v === 'string'
 const whole = (v: unknown): boolean => Number.isSafeInteger(v) && (v as number) >= 0
@@ -72,9 +77,14 @@ export function markOf(raw: string | null): { hand: string; line: number } | nul
   return hand === undefined ? null : { hand, line: Number(line) }
 }
 
+export const encodeChosen = ({ conversation, to }: Chosen): string => JSON.stringify({ conversation, to })
+export const decodeChosen = (raw: string): Chosen | null => decode<Chosen>(raw, (c) => maybe(c.conversation) && isId(c.to))
+
+const isAlong = (a: Along): boolean => [a.include, a.unseen].every((l) => Array.isArray(l) && l.every(text)) && text(a.digest)
 export const encodeSending = (s: Sending): string => JSON.stringify(s)
 export function decodeSending(raw: string): Sending | null {
   const kept = decode<Omit<Sending, 'provider'> & { provider?: ProviderId | null }>(raw, (s) => (s.provider == null || isId(s.provider))
-    && [s.message, s.text, s.subject, s.label].every(text) && whole(s.base) && maybe(s.conversation) && (s.design === null || (typeof s.design === 'object' && typeof s.design.brief === 'object' && maybe(s.design.picked))))
+    && [s.message, s.text, s.subject, s.label].every(text) && whole(s.base) && maybe(s.conversation) && (s.design === null || (typeof s.design === 'object' && typeof s.design.brief === 'object' && maybe(s.design.picked)))
+    && (s.along === undefined || isAlong(s.along)))
   return kept && { ...kept, provider: kept.provider ?? null }
 }

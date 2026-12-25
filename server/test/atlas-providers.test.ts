@@ -6,25 +6,13 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { ROOT } from '../src/config.ts'
 import { digestOf, standIn, three } from '../../web/src/atlas/providers/fixture.ts'
-import { answered, changed, choose, leave, open, readProviders, readShown, start, tick, yes } from '../../web/src/atlas/providers/providers.ts'
+import { answered, changed, choose, fewer, leave, open, readShown, start, tick, yes } from '../../web/src/atlas/providers/providers.ts'
 import type { Choice, Provider } from '../../web/src/atlas/providers/providers.ts'
 import { chosenSays, crossingSays, nameIn } from '../../web/src/atlas/providers/words.ts'
 
 const one = three[0]!
 const plain = (s: string) => s.replace(/[\u2066-\u2069]/g, '')
 const DESIGN = { pieces: 2 }
-
-test('a list is taken whole or not at all, and what is not said to be there is not there', () => {
-  assert.deepEqual(readProviders({ ok: true, providers: three, first: 'codex', provider: 'codex' }), { all: three, first: 'codex' })
-  assert.deepEqual(readProviders({ providers: [], first: null }), { all: [], first: null })
-  assert.equal(readProviders({ providers: three, first: 'gone' })?.first, null, 'nobody is picked who is not there')
-  const bare = readProviders({ providers: [{ id: 'x', name: 'X', kind: 'model', goes: '' }] })?.all[0]
-  assert.deepEqual([bare?.ready, bare?.can, bare?.model, bare?.at], [false, { propose: false, stop: false, resume: false }, null, ''])
-  for (const wrong of [{ id: 'X' }, { id: '../x' }, { id: 'x y' }, { id: '__proto__' }, { id: 'a'.repeat(41) }, { name: ' ' }, { name: 7 }, { name: 'n'.repeat(61) }, { kind: 'other' }, { goes: undefined }, { why: 1 }, { model: 3 }]) {
-    assert.equal(readProviders({ providers: [three[1], { ...one, ...wrong }] }), null, JSON.stringify(wrong))
-  }
-  for (const wrong of [null, [], {}, { providers: {} }, { providers: [one, one] }, { providers: [null] }]) assert.equal(readProviders(wrong), null, JSON.stringify(wrong))
-})
 
 test('the text that would go is one for who was chosen, and names no turn that is not unseen', () => {
   const said = { ok: true, provider: 'codex', shared: 'a', digest: digestOf('a'), thread: 'new', unseen: ['t1', 't2'], included: ['t2'] }
@@ -51,7 +39,7 @@ function page(all: readonly Provider[] = three) {
     tick(turn: string, on = true) { c = tick(c, turn, on); ask() },
     leave() { c = leave(c) },
     send() {
-      const got = server.send({ text, design: DESIGN, provider: c.to!, ...(yes(c) ?? {}) }, 'An answer.')
+      const got = server.send({ text, design: DESIGN, provider: c.to!, ...(yes(c)?.along ?? {}) }, 'An answer.')
       if (got.ok) { c = leave(c); text = '' } else if (got.code === 'unseen turns') { c = open(c); ask() }
       return got.ok ? 'sent' : got.code
     },
@@ -94,7 +82,7 @@ test('a text that is not the one in sight cannot be sent', () => {
   const first = c.crossing!.asked!
   c = answered(c, first, server.preview(m))
   const now = yes(c)
-  assert.deepEqual(now?.include, [])
+  assert.deepEqual(now, { provider: 'codex', along: { include: [], unseen: ['t1'], digest: c.crossing!.shown!.digest } })
   const later = changed(c)
   assert.equal(yes(later), null, 'the words changed')
   assert.equal(yes(answered(later, first, server.preview(m))), null, 'an answer to the question before counts for nothing')
@@ -102,15 +90,20 @@ test('a text that is not the one in sight cannot be sent', () => {
   assert.equal(yes(tick(c, 't1', true)), null)
   assert.equal(tick(c, 'other', true), c)
   // The server holds to it as well.
-  assert.equal(server.send({ ...m, text: 'Go on!', ...now! }, 'x').ok, false)
+  assert.equal(server.send({ ...m, text: 'Go on!', ...now!.along }, 'x').ok, false)
   assert.equal(server.sent.length, 1)
   // An answer with other turns in it than were ticked, or none at all.
   const t = tick(c, 't1', true), asked = t.crossing!.asked!
   assert.match(answered(t, asked, server.preview(m)).crossing!.why, /not the one/)
   const failed = answered(t, asked, { ok: false }, 'The server did not answer.')
   assert.deepEqual([yes(failed), failed.crossing!.why, failed.crossing!.ticks], [null, 'The server did not answer.', ['t1']])
-  // Nothing typed any more: there is no text to say yes to.
-  assert.equal(yes(answered(t, asked, server.preview({ ...m, text: ' ', include: ['t1'] }))), null)
+  // Nothing typed any more: there is no text to say yes to, and what was ticked waits.
+  const empty = answered(t, asked, server.preview({ ...m, text: ' ', include: ['t1'] }))
+  assert.deepEqual([yes(empty), empty.crossing!.ticks, empty.crossing!.why], [null, ['t1'], ''])
+  // One that was ticked has been seen by now: the text is asked for without it, and an old question asks for nothing.
+  const less = fewer(t, asked, [])
+  assert.deepEqual([less.crossing!.ticks, less.crossing!.asked], [[], asked + 1])
+  assert.deepEqual([fewer(t, asked, ['t1']), fewer(t, asked - 1, [])], [t, t])
 })
 
 test('another choice takes what was ticked for the one before with it, and an earlier question does not come back', () => {

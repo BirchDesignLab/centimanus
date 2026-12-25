@@ -37,3 +37,10 @@
   .atlas .pv-one, .atlas .pv-yes, .atlas .pv-ways .at-action { min-height: 44px }
   .atlas .pv-cross label { min-height: 44px }
 }
+/* A low window has one line for each, and what is longer scrolls in itself. */
+@media (max-height: 540px) {
+  .atlas .pv { margin-bottom: 2px }
+  .atlas .pv-row { flex-wrap: nowrap; overflow: auto hidden }
+  .atlas .pv-one { flex: none }
+  .atlas .pv-says { height: 19px; margin-top: 3px }
+}

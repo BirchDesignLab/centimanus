@@ -39,8 +39,12 @@ export function readListed(v: Record<string, unknown>): Listed {
 
 export const one = (list: Listed | null, id: ProviderId | null): Answerer | undefined => list?.all.find((a) => a.id === id)
 
-/** Who gets the next message of a conversation that is with `mine`: they, while they are there. A new one is with nobody yet, and starts with the first. */
+/**
+ * Who gets the next message of a conversation that is with `mine`: they, while they are there. A new one is with nobody
+ * yet, and starts with the first. Nobody takes the place of one that has gone but whom the person chooses.
+ */
 export function whoFor(list: Listed, mine: ProviderId | null): Who {
+  if (mine !== null && list.all.length && !one(list, mine)) return { provider: mine, ready: false, why: `${mine} is not here any more.` }
   const is = one(list, mine) ?? one(list, list.first)
   return is ? { provider: is.id, ready: is.ready, why: is.why } : { provider: null, ready: false, why: list.why }
 }
@@ -59,9 +63,9 @@ export function whoIs(list: Listed | null, id: ProviderId, thread: Heard['thread
   return thread ? `${name}, ${thread.how === 'new' ? 'a new thread' : 'the same thread, resumed'}` : name
 }
 
-/** Who had the last message is not here any more, and others are: the way on is another conversation. */
+/** Who had the last message is not here any more, and others are: the person says who goes on, or begins another conversation. */
 export function strangers(mine: ProviderId | null, list: Listed | null): Notice | null {
   if (!mine || !list?.all.length || one(list, mine)) return null
   const now = list.all.map(called), last = now.pop()!
-  return { says: `This conversation is with ${mine}, and now ${now.length ? `${now.join(', ')} and ${last} answer` : `${last} answers`}.`, way: 'another' }
+  return { says: `This conversation is with ${mine}, and now ${now.length ? `${now.join(', ')} and ${last} answer` : `${last} answers`}. Choose who goes on with it.`, way: 'another' }
 }

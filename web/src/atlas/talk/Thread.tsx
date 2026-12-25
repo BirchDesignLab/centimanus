@@ -5,12 +5,14 @@ import type { ReactNode } from 'react'
 import { see } from '../../../../atlas/src/canvas/index.ts'
 import { Icon } from '../Icons.tsx'
 import type { IconName } from '../Icons.tsx'
+import { Chooser } from '../providers/Chooser.tsx'
+import { Crossing } from '../providers/Crossing.tsx'
 import { ToolButton } from '../ToolButton.tsx'
 import { Before } from './Before.tsx'
 import { givenTo, next, running, took } from './lines.ts'
 import type { Answer, AnswerState, Said } from './lines.ts'
 import type { Now, Session } from './session.ts'
-import { atItsEnd, idle, headOf, keyIn, pickedIn, reading, resends } from './sight.ts'
+import { atItsEnd, idle, headOf, keyIn, pickedIn, reading, resends, withIn } from './sight.ts'
 import { nameOf, one as oneOf, strangers } from './who.ts'
 import { forTries, goesAlong, LONGEST, needsThread, stateWords } from './words.ts'
 import type { Notice } from './words.ts'
@@ -56,7 +58,11 @@ export function Thread({ session, now, subject, label, local, day }: {
   const { list, who, heard, design, sending, post, draft } = now, turns = heard.turns, last = turns.at(-1)?.answers.at(-1)
   const over = idle(now), going = over ? null : running(heard), stopping = last?.state === 'stopping' || now.asking === 'stop'
   const others = now.talks.filter((t) => t.conversation !== now.current)
-  const shut = now.shut ?? strangers(heard.provider, list)
+  const shut = now.shut ?? strangers(withIn(now), list), { crossing } = now.choice
+  /** Turns that who gets the next message has not seen: Send shows what goes along, and sends nothing. */
+  const missed = now.missed && now.missed.by === who?.provider ? now.missed.turns.length : 0
+  /** One who is alone needs no choosing, and stands in the head. */
+  const several = !!list && (list.all.length > 1 || !!who?.provider && !oneOf(list, who.provider))
   /** Who had the last message, or gets the first. */
   const is = oneOf(list, heard.provider ?? who?.provider ?? null)
   /** Nothing was said here yet, so this is where one looks before the first message. */
@@ -71,11 +77,14 @@ export function Thread({ session, now, subject, label, local, day }: {
     atEnd.current = true
     setBelow(false)
   }
-  useLayoutEffect(() => { if (atEnd.current) toEnd(); else setBelow(true) }, [heard, sending])
+  // What would cross is read from its beginning, and nothing takes it from under the reader.
+  const reads = useRef(false)
+  reads.current = !!crossing
+  useLayoutEffect(() => { if (reads.current) return; if (atEnd.current) toEnd(); else setBelow(true) }, [heard, sending])
   useLayoutEffect(toEnd, [now.current])
   // Words under it, or a taller line to type in, take room from the thread. Its end is still its end.
   useEffect(() => {
-    const observer = new ResizeObserver(() => { if (atEnd.current) toEnd() })
+    const observer = new ResizeObserver(() => { if (atEnd.current && !reads.current) toEnd() })
     observer.observe(scroll.current!)
     return () => observer.disconnect()
   }, [])
@@ -89,14 +98,16 @@ export function Thread({ session, now, subject, label, local, day }: {
   // What is unfolded at the end leaves the reader above it, though nothing was scrolled.
   const measure = () => { atEnd.current = atItsEnd(scroll.current!) }
   // Try again comes a moment after the last line, and is in sight whole.
-  useLayoutEffect(() => { if (atEnd.current) toEnd() }, [!!again])
+  useLayoutEffect(() => { if (atEnd.current && !reads.current) toEnd() }, [!!again])
+  useEffect(() => session.regards(subject, label), [subject, label])
   // Before the first message the reader is above what came under the buttons, and typing does not take them to its end.
   useLayoutEffect(() => { if (first) measure() }, [now.look, now.preview])
   function stop() {
     void session.stop()
-    // Where the hands are for what comes next. On a phone that would bring up its keyboard, and nobody asked for it.
-    ;(window.matchMedia('(pointer: coarse)').matches ? scroll : field).current?.focus({ preventScroll: true })
+    toHands()
   }
+  /** Where the hands are for what comes next. On a phone that would bring up its keyboard, and nobody asked for it. */
+  const toHands = () => (window.matchMedia('(pointer: coarse)').matches ? scroll : field).current?.focus({ preventScroll: true })
   // The rows below a removed one move up, under a second press that was not meant for them.
   const removedAt = useRef(-Infinity)
   function remove(conversation: string) {
@@ -105,7 +116,7 @@ export function Thread({ session, now, subject, label, local, day }: {
     session.forget(conversation)
   }
   function send() {
-    if (blocked || !draft.trim()) return
+    if (blocked || crossing || !draft.trim()) return
     atEnd.current = true
     void session.send(subject, label)
   }
@@ -134,7 +145,7 @@ export function Thread({ session, now, subject, label, local, day }: {
       </li>)}</ul>}
     <div className="at-scroll at-thread" ref={scroll} tabIndex={-1} onClick={() => requestAnimationFrame(measure)} onScroll={() => {
       // At another width the words break anew, and the browser scrolls by itself. That is not the reader leaving the end.
-      if (atEnd.current && scroll.current!.clientWidth !== width.current) toEnd()
+      if (atEnd.current && !reads.current && scroll.current!.clientWidth !== width.current) toEnd()
       else measure()
       if (atEnd.current) setBelow(false)
     }}>
@@ -156,6 +167,8 @@ export function Thread({ session, now, subject, label, local, day }: {
           <p className="at-caption">Sent again it is the same message{sending.provider && `, for ${nameOf(list, sending.provider)}`}, and counts once.</p>
         </> : <State icon="more">{post?.state === 'sent' ? 'Sent' : 'Sending'}</State>}
       </article>}
+      {crossing && list && <Crossing key={now.choice.to} all={list.all} choice={now.choice} turns={turns} onTick={session.along} onAgain={session.anew}
+        onSend={() => { atEnd.current = true; toHands(); void session.agree() }} onLeave={() => { toHands(); session.stay() }}/>}
     </div>
     <div className="at-compose">
       {below && <button type="button" className="at-action tk-below" onClick={toEnd}><Icon name="down" size={14}/>Newest</button>}
@@ -165,9 +178,10 @@ export function Thread({ session, now, subject, label, local, day }: {
         {now.warning && <p>{now.warning}</p>}
       </div>
       {now.link === 'lost' && <p className="tk-line">The connection was lost. The page asks for it again by itself.</p>}
+      {several && <Chooser all={list.all} to={who?.provider ?? now.choice.to} choose={session.choose} answering={going ? turns.at(-1)!.provider : null} unseen={missed}/>}
       <p className="tk-line">{going ? stopping ? 'The answer is being stopped.' : 'The answer is being written.' : first && is?.kind === 'model' && !is.ready ? 'This cannot be sent yet. Check says why.'
         : waits ? 'The conversation is being read. Nothing can be sent until then.'
-        : who && !who.ready ? <>{who.why} <button type="button" className="at-inline tk-small" onClick={() => void session.ask()}>Ask again</button></>
+        : who && !who.ready ? <>{several && who.provider ? 'Nothing can be sent there yet.' : who.why} <button type="button" className="at-inline tk-small" onClick={() => void session.ask()}>Ask again</button></>
         : <><span>Shares: </span><b>{label}</b><span> · {goesAlong(design && see(design).length, pickedIn(now) !== null)}</span></>}</p>
       <div className="at-entry">
         <textarea ref={field} rows={3} maxLength={LONGEST} value={draft} aria-label="What you need" placeholder={turns.length ? 'Go on…' : 'Say what you need…'}
@@ -180,7 +194,7 @@ export function Thread({ session, now, subject, label, local, day }: {
           }}/>
         {/* Both are always there, each in its place, so that neither can come under a finger that meant the other. */}
         <span className="tk-stop"><ToolButton icon="stop" name="Stop" off={!going || stopping || is?.can.stop === false} onClick={stop}/></span>
-        <ToolButton icon="next" name="Send" off={blocked || !draft.trim()} onClick={send}/>
+        <ToolButton icon="next" name={missed ? 'See what goes along' : 'Send'} off={blocked || !!crossing || !draft.trim()} onClick={send}/>
       </div>
     </div>
   </div>

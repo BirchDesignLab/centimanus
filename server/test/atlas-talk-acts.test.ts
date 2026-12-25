@@ -58,10 +58,10 @@ test('who answers is asked again when the thread opens and when a stream opens',
   w.net.restart('codex')
   assert.equal(s.now().who?.provider, 'offline')
   await w.pass()
-  assert.equal(s.now().who?.provider, 'codex', 'by the stream that opened')
+  assert.deepEqual([s.now().list?.first, s.now().who?.provider, s.now().who?.ready], ['codex', 'offline', false], 'by the stream that opened, and nobody takes the place of who it is with')
   w.net.restart('offline')
   await s.ask()
-  assert.equal(s.now().who?.provider, 'offline', 'by the thread that opened')
+  assert.deepEqual([s.now().list?.first, s.now().who?.ready], ['offline', true], 'by the thread that opened')
   // An answer that took longer than the next one does not count.
   const { state } = w.client, late: (() => void)[] = []
   w.client.state = async () => { await new Promise<void>((go) => late.push(go)); return answersAs('codex') }
@@ -70,7 +70,7 @@ test('who answers is asked again when the thread opens and when a stream opens',
   await s.ask()
   late[0]!()
   await slow
-  assert.equal(s.now().who?.provider, 'offline')
+  assert.deepEqual([s.now().list?.first, s.now().who?.ready], ['offline', true])
   // One that is sent again after a change is for whom it was sent, and they are not here any more.
   s.fresh()
   w.net.lose = 'before'
