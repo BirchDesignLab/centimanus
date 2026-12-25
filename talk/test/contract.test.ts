@@ -64,7 +64,7 @@ function world(t: TestContext, id: string) {
     const said = on.ask({ do: 'preview', ...c.where, provider: id, text: '' })
     return [said.thread, said.unseen]
   }
-  const whole = async (text: string, over: object = {}): Promise<Line[]> => {
+  const whole = async (text: string, over: Record<string, unknown> = {}): Promise<Line[]> => {
     const from = r.lines.length
     c.send(text, over)
     assert.equal((await r.ended(from)).how, 'done')
@@ -182,7 +182,8 @@ for (const id of Object.keys(rigs)) {
     w.fresh()
     const no = refusal(() => w.send('two'))
     assert.deepEqual([no?.code, no?.now?.thread, no?.now?.unseen], ['unseen turns', 'new', ['t1']])
-    const lines = await w.whole('two', { include: [] }), [m] = lines
+    for (const unseen of [undefined, [], ['t1', 't2']]) assert.equal(refused(() => w.send('two', { include: [], unseen })), 'unseen turns', 'a yes to another list is none')
+    const lines = await w.whole('two', { include: [], unseen: ['t1'] }), [m] = lines
     assert.ok(m?.kind === 'message' && /not included/.test(m.shared) && m.unseen?.length === 1)
     for (const [how] of threads(lines)) assert.equal(how, 'new')
   })

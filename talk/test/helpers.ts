@@ -88,7 +88,11 @@ export function begun(talk: Talk, project = 'demo', provider = talk.ask({ do: 's
   const where = { project, conversation }
   return {
     where,
-    send: (text: string, over: object = {}) => talk.ask({ do: 'send', ...where, message: `m${++ids}`, provider, subject: SUBJECT, label: 'Tests on #12', base: 0, text, ...over }),
+    /** With `include` and no `unseen` of its own, it says what a preview says now: the person was told of these very turns. */
+    send(text: string, over: { provider?: unknown; include?: unknown; unseen?: unknown; [k: string]: unknown } = {}) {
+      const told = 'include' in over && !('unseen' in over) ? { unseen: talk.ask({ do: 'preview', ...where, provider: over.provider ?? provider, text: '' }).unseen } : {}
+      return talk.ask({ do: 'send', ...where, message: `m${++ids}`, provider, subject: SUBJECT, label: 'Tests on #12', base: 0, text, ...told, ...over })
+    },
     cancel: (turn = 't1', attempt = 0) => talk.ask({ do: 'cancel', ...where, turn, attempt }),
     retry: (turn: string, attempt: number) => talk.ask({ do: 'retry', ...where, provider, turn, attempt }),
     /** A new thread, of who began it or of somebody else. */

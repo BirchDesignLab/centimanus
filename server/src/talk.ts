@@ -34,7 +34,7 @@ export const MOST_LISTENING = 50
 const ENTRY = path.join(ROOT, 'talk', 'src', 'main.ts')
 const DOING = ['start', 'preview', 'send', 'cancel', 'retry', 'new thread', 'direct'] as const
 // What a page may say with each of them. Nothing else of a body goes further than this file.
-const FIELDS = ['project', 'conversation', 'provider', 'message', 'subject', 'label', 'base', 'text', 'design', 'include', 'turn', 'attempt', 'hold', 'pace', 'fault', 'at', 'go'] as const
+const FIELDS = ['project', 'conversation', 'provider', 'message', 'subject', 'label', 'base', 'text', 'design', 'include', 'unseen', 'turn', 'attempt', 'hold', 'pace', 'fault', 'at', 'go'] as const
 
 /** `code` is one short word or two for the page (`talk/README.md` has them); `error` is for the person. What else a refusal carries goes through as it is. */
 export type TalkAnswer = { ok: true; [k: string]: unknown } | { ok: false; code: string; error: string }

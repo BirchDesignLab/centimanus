@@ -52,7 +52,7 @@ test('a journal of before replays to the same state, and can be gone on with', (
     const kept = talk.ask({ do: 'kept', ...where }).lines as Line[]
     assert.deepEqual(kept.map((l) => JSON.stringify(l)), lines.filter((l) => l !== null))
     assert.ok(messages(kept).every((m) => m.model === undefined && m.unseen === undefined), 'none is made up for it')
-    talk.ask({ do: 'send', ...where, provider: id, message: 'next', subject: 's', label: 'l', base: 0, text: 'go on', include: [] })
+    talk.ask({ do: 'send', ...where, provider: id, message: 'next', subject: 's', label: 'l', base: 0, text: 'go on', include: [], unseen: standing(state, id, true).unseen })
     assert.equal(p.last().ask.thread?.last ?? null, { offline: null, codex: 'turn-three', 'codex-again': 'turn-two' }[name])
   }
 })
@@ -71,7 +71,7 @@ test('one conversation has turns with several: each line is of who it went to, a
   whole(a, 'resumed', 'th-a', 'a-2')
   // And the same after a restart.
   const [a2, b2] = [puppet('codex'), puppet('other-one')], next = talkOn(dir, [a2.provider, b2.provider])
-  next.ask({ do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'four', include: [] })
+  next.ask({ do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'four', include: [], unseen: ['t1', 't3'] })
   assert.deepEqual(b2.last().ask.thread, { ...thread('th-b'), last: 'b-1' })
 
   assert.deepEqual(messages(r.lines).map((m) => [m.turn, m.provider, m.model]), [['t1', 'codex', 'codex-1'], ['t2', 'other-one', 'other-one-1'], ['t3', 'codex', 'codex-1']])
@@ -134,7 +134,7 @@ test('where every turn before was seen nothing more is asked, and the message an
   assert.deepEqual(stands(talk, c.where, 'codex'), ['resumed', []])
   c.send('two')
   whole(p, 'resumed', 'th', '2')
-  c.send('three', { include: [] })
+  c.send('three', { include: [], unseen: undefined })
   assert.equal(messages(r.lines).length, 3)
   for (const m of messages(r.lines)) {
     assert.ok(!Object.hasOwn(m, 'unseen'))
@@ -185,7 +185,48 @@ test('nothing but an empty "include" is taken for now, by a message and by a pre
     assert.equal(refused(() => c.send('x', { include })), 'bad request', JSON.stringify(include))
     assert.equal(refused(() => talk.ask({ do: 'preview', ...c.where, provider: 'codex', text: '', include })), 'bad request', JSON.stringify(include))
   }
+  for (const unseen of ['t1', null, {}, [1]]) assert.equal(refused(() => c.send('x', { include: [], unseen })), 'bad request', JSON.stringify(unseen))
   assert.equal(p.asks.length, 0)
+})
+
+test('a yes is to one list: with another one by then, or with none, nothing is sent and the new one is told', (t) => {
+  const a = puppet('codex'), b = puppet('other-one'), talk = talkOn(folder(t), [a.provider, b.provider]), c = begun(talk), r = reading(talk, c.where)
+  c.send('one')
+  whole(a, 'new', 'th-a', 'a-1')
+  const to = { provider: 'other-one', include: [] }
+  const no = (unseen: unknown, over: object = to) => {
+    const lines = r.lines.length, asks = a.asks.length + b.asks.length, is = refusal(() => c.send('x', { ...over, unseen }))
+    assert.deepEqual([r.lines.length, a.asks.length + b.asks.length], [lines, asks], 'nothing is written or asked')
+    return is && [is.code, is.now?.unseen]
+  }
+  for (const unseen of [undefined, [], ['t2'], ['t1', 't2'], ['t1', 't1']]) assert.deepEqual(no(unseen), ['unseen turns', ['t1']], JSON.stringify(unseen))
+  // A turn from elsewhere, and then a new thread from elsewhere.
+  c.send('two', { ...to, unseen: ['t1'] })
+  whole(b, 'new', 'th-b', 'b-1')
+  c.send('three', { include: [] })
+  whole(a, 'resumed', 'th-a', 'a-2')
+  assert.deepEqual(no(['t1']), ['unseen turns', ['t1', 't3']])
+  c.fresh('other-one')
+  assert.deepEqual(no(['t1', 't3']), ['unseen turns', ['t1', 't2', 't3']])
+  assert.deepEqual(no(['t1,t2,t3']), ['unseen turns', ['t1', 't2', 't3']])
+  assert.deepEqual(no(['t3', 't2', 't1']), ['unseen turns', ['t1', 't2', 't3']], 'in their order')
+  c.send('four', { ...to, unseen: ['t1', 't2', 't3'] })
+  assert.deepEqual(messages(r.lines).at(-1)!.unseen, ['t1', 't2', 't3'])
+})
+
+test('a list that was told and is empty by then is another list too', (t) => {
+  const p = puppet(), talk = talkOn(folder(t), p.provider), c = begun(talk)
+  c.send('one')
+  p.last().tell.ended({ how: 'failed', problem: 'no room', words: 'x' })
+  c.retry('t1', 1)
+  whole(p, 'new', 'th', '1')
+  const no = refusal(() => c.send('two', { include: [], unseen: ['t1'] }))
+  assert.deepEqual([no?.code, no?.now?.unseen], ['unseen turns', []])
+  assert.match(no!.message, /has seen all of this conversation by now. Nothing was sent/)
+  for (const over of [{}, { include: [], unseen: [] }, { include: [], unseen: undefined }]) {
+    assert.equal(refused(() => c.send('two', over)), null, JSON.stringify(over))
+    whole(p, 'resumed', 'th', '2')
+  }
 })
 
 test('with nothing typed a preview says how the thread stands, for one that is not ready too, and in a conversation of that project alone', (t) => {
@@ -382,7 +423,7 @@ test('a restart, a close and a cut while the second one answers: the end is of t
     const end = lines.at(-1)!
     assert.ok(end.kind === 'ended' && end.provider === 'other-one' && end.how === 'broken off' && end.problem === (closed && !cut ? 'shut down' : 'restarted'), `${what}: ${JSON.stringify(end)}`)
     assert.deepEqual(lines.filter((l) => l.kind === 'cut').map((l) => l.provider), cut ? ['codex'] : [], what)
-    next.ask({ do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'three', include: [] })
+    next.ask({ do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'three', include: [], unseen: ['t1'] })
     assert.deepEqual(b2.last().ask.thread, { ...thread('th-b'), last: 'b-1' }, what)
   }
 })

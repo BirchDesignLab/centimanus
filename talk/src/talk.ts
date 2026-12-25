@@ -109,10 +109,15 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     if (read && !read.ok) return refuse('bad request', `The design was not taken: ${read.why}.`)
     return { m, shared: sharedOf(m, read?.design, unseen) }
   }
-  /** Which earlier turns go along. For now that can be said, and nothing but "none". */
-  const included = (a: Asked): boolean => {
-    if (a.include === undefined) return false
-    return Array.isArray(a.include) && !a.include.length || refuse('bad request', '"include" is an empty list: earlier turns cannot go along yet')
+  /**
+   * Which earlier turns go along: for now that can be said, and nothing but "none". Gives the turns that the
+   * person knows stay out, which is what `unseen` beside it says. A yes is to those and to no others.
+   */
+  const included = ({ include, unseen }: Asked): unknown[] => {
+    if (include === undefined) return []
+    if (!Array.isArray(include) || include.length) return refuse('bad request', '"include" is an empty list: earlier turns cannot go along yet')
+    if (unseen === undefined) return []
+    return Array.isArray(unseen) && unseen.every((t) => typeof t === 'string') ? unseen : refuse('bad request', '"unseen" is the list of the turns that stay out')
   }
   const stands = (b: Book | null, p: Provider) => (b ? standing(b.state, p.id, p.can.resume === true) : { thread: 'new' as const, unseen: [] })
 
@@ -323,7 +328,7 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       return { provider: p.id, shared, ...has }
     },
     send(a) {
-      const b = bookOf(a), to = named(a), without = included(a)
+      const b = bookOf(a), to = named(a), known = included(a)
       writable(b)
       const p = inList(to), message = words(a.message, 'the message id', 200)
       // The design is kept in what was shared and nowhere else, so that text says whether this is the same message.
@@ -339,9 +344,10 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
       const { m, shared } = composed(a, b.state.project, unseen.length)
       able(p)
       idle(b)
-      if (unseen.length && !without) {
+      if (JSON.stringify(known) !== JSON.stringify(unseen)) {
         const many = unseen.length === 1 ? '1 earlier message' : `${unseen.length} earlier messages`
-        refuse('unseen turns', `${called(p, true)} may not have seen ${many} of this conversation. Nothing was sent.`, { provider: to, shared, ...has })
+        const says = unseen.length ? `may not have seen ${many} of this conversation` : 'has seen all of this conversation by now'
+        refuse('unseen turns', `${called(p, true)} ${says}. Nothing was sent.`, { provider: to, shared, ...has })
       }
       const turn = `t${b.state.turns.length + 1}`
       written(b, () => write(b, to, { kind: 'message', turn, message, ...m, shared, ...(unseen.length ? { unseen } : {}), ...(p.model === null ? {} : { model: p.model }) }))

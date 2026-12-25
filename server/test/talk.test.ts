@@ -143,7 +143,7 @@ test('a post from anything but the page itself is refused, and only the fields o
   const echo = await bench(t, OFFLINE, { script })
   assert.deepEqual((await echo.post({ ...good, id: 7, of: 1, program: 'x', shared: 'y', env: {} })).json, { ok: true, got: good })
   assert.deepEqual((await echo.post({ ...good, do: 'preview', id: 7 })).json, { ok: true, got: { ...good, do: 'preview' } })
-  assert.deepEqual((await echo.post({ ...good, do: 'send', include: [], unseen: ['t1'] })).json, { ok: true, got: { ...good, do: 'send', include: [] } })
+  assert.deepEqual((await echo.post({ ...good, do: 'send', include: [], unseen: ['t1'], seen: 1 })).json, { ok: true, got: { ...good, do: 'send', include: [], unseen: ['t1'] } })
 })
 
 test('the design goes through whole, however large the canvas makes it, and stands in what was shared', async (t) => {
@@ -171,7 +171,8 @@ test('a refusal comes with what a preview would say now, and a message goes once
   assert.deepEqual([no.status, no.json.ok, no.json.code, no.json.thread, no.json.unseen], [422, false, 'unseen turns', 'new', ['t1']])
   const { shared } = (await b.post({ do: 'preview', ...where, ...SELECTED, base: 0, text: FIRST })).json
   assert.ok(typeof shared === 'string' && no.json.shared === shared)
-  assert.equal((await b.send(where, { message: 'm2', include: [] })).status, 200)
+  assert.equal((await b.send(where, { message: 'm2', include: [] })).status, 422, 'a yes has to say to what')
+  assert.equal((await b.send(where, { message: 'm2', include: [], unseen: no.json.unseen })).status, 200)
   page.close()
 })
 
