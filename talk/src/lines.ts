@@ -85,8 +85,11 @@ export type State = {
   turns: Turn[]
   /** For each who answered, the thread its next message goes on with. None is there for a new one. `last` is the last turn of it that we kept. */
   threads: Map<ProviderId, Thread & { last: string | null }>
-  /** For each, how many turns came before the person last asked for a new thread of it. None is there where they never did. */
-  fresh: Map<ProviderId, number>
+  /**
+   * For each, how far the conversation was as the person last asked for a new thread of it: how many turns there
+   * were, and how many attempts the last of them had. None is there where they never did.
+   */
+  fresh: Map<ProviderId, { turns: number; attempts: number }>
 }
 
 export class Damaged extends Error {}
@@ -106,8 +109,15 @@ export const runningOf = (s: State): { turn: Turn; attempt: Attempt } | null => 
   return turn && attempt && !attempt.end ? { turn, attempt } : null
 }
 
-/** The turns that went to this one since the person last asked for a new thread of it. */
-export const sinceFresh = (s: State, provider: ProviderId): Turn[] => s.turns.slice(s.fresh.get(provider) ?? 0).filter((t) => t.provider === provider)
+/**
+ * What went to this one since the person last asked for a new thread of it: each turn, with its attempts since
+ * then. A turn of before that was tried again after it is there with the later attempts alone.
+ */
+export function sinceFresh(s: State, provider: ProviderId): { turn: Turn; attempts: Attempt[] }[] {
+  const { turns, attempts } = s.fresh.get(provider) ?? { turns: 0, attempts: 0 }
+  return s.turns.slice(Math.max(turns - 1, 0)).filter((t) => t.provider === provider)
+    .map((turn) => ({ turn, attempts: turn === s.turns[turns - 1] ? turn.attempts.slice(attempts) : turn.attempts })).filter((t) => t.attempts.length > 0)
+}
 
 // Whether the provider is known to have had it: it said so, or something of an answer came.
 const had = (a: Attempt): boolean => a.taken !== null || a.closed === 'done' || a.next - (a.closed ? 1 : 0) > 1
@@ -119,7 +129,7 @@ const had = (a: Attempt): boolean => a.taken !== null || a.closed === 'done' || 
  */
 export function standing(s: State, provider: ProviderId, resumes: boolean): { thread: 'new' | 'resumed'; unseen: string[] } {
   const thread = resumes ? s.threads.get(provider)?.id ?? null : null
-  const seen = new Set(resumes ? sinceFresh(s, provider).filter((t) => t.attempts.some((a) => had(a) && a.thread === thread)) : [])
+  const seen = new Set(resumes ? sinceFresh(s, provider).filter((t) => t.attempts.some((a) => had(a) && a.thread === thread)).map((t) => t.turn) : [])
   return { thread: thread !== null || seen.size ? 'resumed' : 'new', unseen: s.turns.filter((t) => !seen.has(t)).map((t) => t.turn) }
 }
 
@@ -240,7 +250,7 @@ export function take(s: State, v: unknown): void {
     case 'new thread':
       if (running) wrong('a new thread was asked for while an answer was under way')
       s.threads.delete(provider)
-      s.fresh.set(provider, s.turns.length)
+      s.fresh.set(provider, { turns: s.turns.length, attempts: s.turns.at(-1)?.attempts.length ?? 0 })
       break
     case 'cut':
       of(s.provider)

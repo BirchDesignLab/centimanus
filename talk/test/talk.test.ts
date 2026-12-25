@@ -322,9 +322,9 @@ test('a page that showed another than who answers sends nothing: neither a conve
   const c = begun(talk), r = reading(talk, c.where)
   assert.equal(refused(() => c.send('go', { provider: 'offline' })), 'other provider')
   assert.deepEqual([kindsIn(r.lines), codex.asks.length], [['conversation'], 0])
-  // One that is in already is in, whoever the page shows by now.
   const first = c.send('go', { message: 'mine' })
-  assert.deepEqual(c.send('go', { message: 'mine', provider: 'offline' }), { ...first, again: true })
+  assert.equal(refused(() => c.send('go', { message: 'mine', provider: 'offline' })), 'other provider', 'nor one that is in already')
+  assert.deepEqual(c.send('go', { message: 'mine' }), { ...first, again: true })
   assert.equal(codex.asks.length, 1)
 })
 

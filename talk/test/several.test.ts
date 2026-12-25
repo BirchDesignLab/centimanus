@@ -1,12 +1,12 @@
 // One conversation with several who answer: whose each line is, a thread for each, and what the next one
-// has not seen. The two journals in `fixtures/` were written by the version before there could be several,
-// and so was what that version read from each. Both are made up.
+// has not seen. The three journals in `fixtures/` were written by the version before there could be several,
+// and so was what that version read from each. All are made up.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { Damaged, readLines } from '../src/lines.ts'
+import { Damaged, readLines, standing } from '../src/lines.ts'
 import type { Line, State } from '../src/lines.ts'
 import { begun, eventsIn, folder, journal, kindsIn, puppet, put, reading, refusal, refused, say, SUBJECT, talkOn } from './helpers.ts'
 
@@ -32,7 +32,7 @@ const stands = (talk: ReturnType<typeof talkOn>, where: object, provider: string
 function before(s: State): object {
   const { threads, fresh, turns, ...rest } = s
   return {
-    ...rest, thread: threads.get(s.provider) ?? null, fresh: fresh.get(s.provider) ?? 0,
+    ...rest, thread: threads.get(s.provider) ?? null, fresh: fresh.get(s.provider)?.turns ?? 0,
     turns: turns.map(({ provider, attempts, ...t }) => {
       assert.equal(provider, s.provider)
       return { ...t, attempts: attempts.map(({ thread: _, ...a }) => a) }
@@ -41,10 +41,10 @@ function before(s: State): object {
 }
 
 test('a journal of before replays to the same state, and can be gone on with', (t) => {
-  for (const id of ['offline', 'codex']) {
-    const file = path.join(import.meta.dirname, 'fixtures', `${id}.jsonl`)
+  for (const name of ['offline', 'codex', 'codex-again']) {
+    const id = name.split('-')[0]!, file = path.join(import.meta.dirname, 'fixtures', `${name}.jsonl`)
     const { state, lines } = readLines(fs.readFileSync(file))
-    assert.deepEqual(before(state), JSON.parse(fs.readFileSync(file.replace('.jsonl', '.state.json'), 'utf8')), id)
+    assert.deepEqual(before(state), JSON.parse(fs.readFileSync(file.replace('.jsonl', '.state.json'), 'utf8')), name)
     const dir = folder(t), where = { project: state.project, conversation: state.conversation }
     fs.mkdirSync(path.join(dir, state.conversation))
     fs.copyFileSync(file, journal(dir, state.conversation))
@@ -53,7 +53,7 @@ test('a journal of before replays to the same state, and can be gone on with', (
     assert.deepEqual(kept.map((l) => JSON.stringify(l)), lines.filter((l) => l !== null))
     assert.ok(messages(kept).every((m) => m.model === undefined && m.unseen === undefined), 'none is made up for it')
     talk.ask({ do: 'send', ...where, provider: id, message: 'next', subject: 's', label: 'l', base: 0, text: 'go on', include: [] })
-    assert.equal(p.last().ask.thread?.last ?? null, id === 'codex' ? 'turn-three' : null)
+    assert.equal(p.last().ask.thread?.last ?? null, { offline: null, codex: 'turn-three', 'codex-again': 'turn-two' }[name])
   }
 })
 
@@ -324,4 +324,76 @@ test('a line of somebody else than the turn is with is damage, and so is a list 
   assert.deepEqual(read(as(25, { unseen: ['t1', 't2'], model: 'm' })).state.turns[2]?.unseen, ['t1', 't2'])
   // A new thread of somebody else leaves this one's as it is.
   assert.equal(read(as(24, { provider: 'other-one' })).state.fresh.get('codex'), undefined)
+})
+
+test('a new thread is told apart by the try it was asked for after: the same message again is in it', (t) => {
+  const dir = folder(t), p = puppet(), talk = talkOn(dir, p.provider), c = begun(talk), r = reading(talk, c.where)
+  c.send('one')
+  whole(p, 'new', 'A', '1')
+  c.send('two')
+  p.last().tell.ended({ how: 'failed', problem: 'thread gone', words: 'x' })
+  c.fresh()
+  assert.deepEqual(stands(talk, c.where, 'codex'), ['new', ['t1', 't2']])
+  c.retry('t2', 1)
+  assert.deepEqual([p.last().ask.thread, p.last().ask.unsure, p.last().ask.before], [null, [], []], 'the try before it went to the thread before')
+  p.last().tell.ended({ how: 'broken off', problem: 'child died', words: 'x' })
+  c.retry('t2', 2)
+  assert.deepEqual(p.last().ask.unsure, [`${c.where.conversation}:t2:1`], 'one since then may be in this one')
+  whole(p, 'new', 'B', '2')
+  for (const on of [talk, talkOn(dir, puppet().provider)]) assert.deepEqual(stands(on, c.where, 'codex'), ['resumed', ['t1']])
+  c.send('three', { include: [] })
+  const m = messages(r.lines).at(-1)!
+  assert.deepEqual(m.unseen, ['t1'])
+  assert.match(m.shared, /not included here: 1$/m)
+  assert.deepEqual([p.last().ask.before, p.last().ask.unsure, p.last().ask.thread?.last], [['two'], [`${c.where.conversation}:t2:1`], '2'])
+  // The one kept by the version before says the same.
+  const { state } = readLines(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'codex-again.jsonl')))
+  assert.deepEqual(standing(state, 'codex', true), { thread: 'resumed', unseen: ['t1'] })
+})
+
+test('what one never took is not said to another as a message it may have', (t) => {
+  const a = puppet('codex'), b = puppet('other-one'), talk = talkOn(folder(t), [a.provider, b.provider]), c = begun(talk)
+  c.send('one')
+  a.last().tell.ended({ how: 'broken off', problem: 'child died', words: 'x' })
+  c.send('two', { provider: 'other-one', include: [] })
+  assert.deepEqual(b.last().ask.unsure, [])
+  b.last().tell.ended({ how: 'broken off', problem: 'child died', words: 'x' })
+  c.send('three', { include: [] })
+  assert.deepEqual(a.last().ask.unsure, [`${c.where.conversation}:t1:0`])
+})
+
+test('a restart, a close and a cut while the second one answers: the end is of that one, and its thread is kept', async (t) => {
+  for (const closed of [false, true]) for (const cut of [false, true]) {
+    const what = `closed ${closed}, cut ${cut}`
+    const dir = folder(t), a = puppet('codex'), b = puppet('other-one'), talk = talkOn(dir, [a.provider, b.provider]), c = begun(talk)
+    c.send('one')
+    whole(a, 'new', 'th-a', 'a-1')
+    c.send('two', { provider: 'other-one', include: [] })
+    const { tell } = b.last()
+    tell.thread('new', thread('th-b'), by('m'))
+    tell.taken('b-1')
+    tell.event(1, say('half an ans'))
+    if (closed) await talk.close()
+    const file = journal(dir, c.where.conversation)
+    if (cut) fs.writeFileSync(file, fs.readFileSync(file).subarray(0, -9))
+    const [a2, b2] = [puppet('codex'), puppet('other-one')], next = talkOn(dir, [a2.provider, b2.provider])
+    const { lines, closed: shut } = next.ask({ do: 'kept', ...c.where }) as { lines: Line[]; closed?: string }
+    assert.equal(shut, undefined, what)
+    const end = lines.at(-1)!
+    assert.ok(end.kind === 'ended' && end.provider === 'other-one' && end.how === 'broken off' && end.problem === (closed && !cut ? 'shut down' : 'restarted'), `${what}: ${JSON.stringify(end)}`)
+    assert.deepEqual(lines.filter((l) => l.kind === 'cut').map((l) => l.provider), cut ? ['codex'] : [], what)
+    next.ask({ do: 'send', ...c.where, provider: 'other-one', message: 'x', subject: 's', label: 'l', base: 0, text: 'three', include: [] })
+    assert.deepEqual(b2.last().ask.thread, { ...thread('th-b'), last: 'b-1' }, what)
+  }
+})
+
+test('a message that is sent again is for who had it. For another, or for who is not here, it is refused', (t) => {
+  const dir = folder(t), a = puppet('codex'), b = puppet('other-one'), talk = talkOn(dir, [a.provider, b.provider]), c = begun(talk), r = reading(talk, c.where)
+  c.send('one', { message: 'mine' })
+  const lines = r.lines.length
+  for (const provider of ['other-one', 'not-here']) assert.equal(refused(() => c.send('one', { message: 'mine', provider })), 'other provider', provider)
+  assert.deepEqual([r.lines.length, a.asks.length, b.asks.length], [lines, 1, 0])
+  assert.equal(c.send('one', { message: 'mine' }).again, true)
+  whole(a, 'new', 'th', '1')
+  assert.equal(refused(() => talkOn(dir, b.provider).ask({ do: 'send', ...c.where, provider: 'codex', message: 'mine', subject: SUBJECT, label: 'Tests on #12', base: 0, text: 'one' })), 'other provider', 'who had it is not here any more')
 })

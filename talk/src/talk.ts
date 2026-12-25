@@ -276,8 +276,8 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     const resumes = provider.can.resume === true, since = resumes ? sinceFresh(b.state, provider.id) : [], thread = resumes ? b.state.threads.get(provider.id) : undefined
     const ask: Ask = {
       name: names(turn, attempt), subject: turn.subject, text: turn.text, shared: turn.shared, thread: thread ? { ...thread } : null,
-      unsure: since.flatMap((t) => t.attempts.filter((a) => a !== attempt && a.taken === null).map((a) => names(t, a))),
-      before: since.filter((t) => t !== turn && t.attempts.some((a) => a.end?.how === 'done')).map((t) => t.text),
+      unsure: since.flatMap((t) => t.attempts.filter((a) => a !== attempt && a.taken === null).map((a) => names(t.turn, a))),
+      before: since.filter((t) => t.turn !== turn && t.attempts.some((a) => a.end?.how === 'done')).map((t) => t.turn.text),
     }
     try {
       me.run = provider.send(ask, tell)
@@ -325,16 +325,17 @@ export function createTalk(o: { dir: string; providers: readonly Provider[]; why
     send(a) {
       const b = bookOf(a), to = named(a), without = included(a)
       writable(b)
-      const message = words(a.message, 'the message id', 200)
+      const p = inList(to), message = words(a.message, 'the message id', 200)
       // The design is kept in what was shared and nowhere else, so that text says whether this is the same message.
       const kept = b.state.turns.find((t) => t.message === message)
       if (kept) {
+        if (to !== kept.provider) refuse('other provider', `This message went to ${theirName(kept.provider)}. For another it is a new message. Nothing was sent.`)
         // What was unseen then is what its text says, whatever was seen since.
         const { m, shared } = composed(a, b.state.project, kept.unseen?.length ?? 0)
         if (kept.shared !== shared || (Object.keys(m) as (keyof typeof m)[]).some((k) => kept[k] !== m[k])) refuse('bad request', 'Another message was sent under this id.')
         return { provider: kept.provider, turn: kept.turn, attempt: 0, again: true }
       }
-      const p = inList(to), has = stands(b, p), { unseen } = has
+      const has = stands(b, p), { unseen } = has
       const { m, shared } = composed(a, b.state.project, unseen.length)
       able(p)
       idle(b)
