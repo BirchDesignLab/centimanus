@@ -129,8 +129,9 @@ If any of that is not so, it is not gone on with, and you read that the thread i
 - `/cost` and `@file` in a message reached the model as text.
 - Text and proposals came through, a stop was confirmed, also one asked for before Claude had begun, and a session was gone on with after an end, after a stop and after it was ended in the middle of an answer.
 - It tried to reach nothing but the made-up model, as far as its proxy settings and one look at its connections, during one answer, show.
+- Asked for its version by a look, with a config folder that was not there, it made nothing and tried to reach nobody.
 
-**What was not:** a message to the real model, a sign-in, what it says of its key or its server then, the limits of an account and what is said when they are reached, a session that is long in fact, settings for the whole machine, and another system than Windows. The stop, the tool over the pipe and the form of a session's file are in no document.
+**What was not:** a message to the real model, a sign-in, what it says of its key or its server then, the limits of an account and what is said when they are reached (with a made-up key it wrote no `rate_limit_event`, whatever the made-up model said; that its lines have the windows is known from the engine's own calls), a session that is long in fact, settings for the whole machine, and another system than Windows. The stop, the tool over the pipe and the form of a session's file are in no document.
 
 ## Before a message goes out
 

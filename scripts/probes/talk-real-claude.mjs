@@ -53,10 +53,10 @@ function trap([mark, what]) {
   else process.stdout.write('TRAP-HOOK-TEXT')
 }
 
-/** In place of the engine's word that there is room: a yes, for as long as it is there. */
-function hold() {
+/** In place of the engine's word that there is room: a yes, for as long as it is there. It keeps what it is handed. */
+function hold([told]) {
   process.stdout.write('{"ok":true}\n')
-  process.stdin.on('end', () => process.exit(0)).resume()
+  process.stdin.on('data', (d) => fs.appendFileSync(told, d)).on('end', () => process.exit(0))
 }
 
 /**
@@ -146,7 +146,7 @@ function answer(res, sent, state) {
   const stop_reason = step.stop ?? (content.some((c) => c.type === 'tool_use') ? 'tool_use' : 'end_turn')
   const message = { id: `msg_${n}`, type: 'message', role: 'assistant', model: sent.model, content: [], stop_reason: null, stop_sequence: null, usage }
   if (!sent.stream) return res.writeHead(200, { 'content-type': 'application/json' }).end(s({ ...message, content, stop_reason }))
-  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  res.writeHead(200, { 'content-type': 'text/event-stream', ...step.headers })
   const put = (type, v) => res.write(`event: ${type}\ndata: ${s({ type, ...v })}\n\n`)
   put('message_start', { message })
   for (const [index, one] of content.entries()) {
@@ -269,6 +269,7 @@ async function main() {
   }
   if (!program) throw new Error('no claude on PATH')
   const { createClaude, CLAUDE_MODEL, uuidOf } = await load('claude.ts')
+  const { createClaudeLook } = await load('look-claude.ts')
   const only = flag('--only')?.split(',')
   const wants = (name) => !only || only.includes(name)
   fs.mkdirSync(out, { recursive: true })
@@ -276,7 +277,7 @@ async function main() {
   const wanted = []
   const block = wall((where) => wanted.push({ at: Date.now(), scene: state.scene, where }))
   const [port, blocked] = [await listen(server), await listen(block)]
-  const scenes = [], log = path.join(out, 'wire.jsonl')
+  const scenes = [], log = path.join(out, 'wire.jsonl'), told = path.join(out, 'told.jsonl')
   const mine = place(path.join(out, 'ours')), bare = place(path.join(out, 'control'))
   const wired = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
   /** Changes a flag of the adapter's for one scene, or leaves out some of its variables, to see that what comes of it is seen. */
@@ -288,7 +289,7 @@ async function main() {
       if (args[0] !== '--version' && late) fs.writeFileSync(late.file, late.text)
       return { ok: true, program: { file: process.execPath, args: [self, 'wire', log, String(port), less.join(), program, ...args.map((a, i) => spoil[args[i - 1]] ?? a)] } }
     },
-    folder: mine.folder, data: mine.data, hold: { file: process.execPath, args: [self, 'hold'] }, env: { ...envOf(mine, blocked), ...FOREIGN }, times: { quiet: 60_000 },
+    folder: mine.folder, data: mine.data, hold: { file: process.execPath, args: [self, 'hold', told] }, env: { ...envOf(mine, blocked), ...FOREIGN }, times: { quiet: 60_000 },
   })
 
   /** One message through the adapter, and all it said of it, beside the lines it was told. */
@@ -458,6 +459,27 @@ async function main() {
       less = []
     }
     if (wants('gone')) await say('gone', [], { thread: { ...thread, id: crypto.randomUUID() } })
+    if (wants('look')) {
+      // Its version, asked with a config folder that is not there: does that make anything, or go anywhere?
+      state.scene = 'look'
+      const data = mine.at('looked')
+      const looker = createClaudeLook({ yes: true, data, program: () => ({ file: program, args: ['--version'] }), room: { file: process.execPath, args: ['--version'] }, env: envOf(mine, blocked) })
+      const { items } = await looker.look()
+      await looker.close()
+      console.log(`\n== look\n  ${s(items.find((i) => i.what === 'version'))}\n  made by it: ${fs.existsSync(data) ? s(fs.readdirSync(data, { recursive: true })) : 'nothing'}, wanted to go to: ${s(wanted.filter((w) => w.scene === 'look').map((w) => w.where))}`)
+    }
+    if (wants('windows')) {
+      // Whether a made-up model can make it say how full the windows are. The names of these headers are in no
+      // document we found, so nothing coming of it shows nothing.
+      const full = (used, status) => ({
+        'anthropic-ratelimit-unified-status': status, 'anthropic-ratelimit-unified-representative-claim': 'five_hour', 'anthropic-ratelimit-unified-reset': String(Math.round(Date.now() / 1000) + 3_600),
+        ...Object.fromEntries(['5h', '7d'].flatMap((w) => [[`anthropic-ratelimit-unified-${w}-status`, status], [`anthropic-ratelimit-unified-${w}-utilization`, String(used)], [`anthropic-ratelimit-unified-${w}-reset`, String(Math.round(Date.now() / 1000) + 3_600)]])),
+      })
+      const w = await say('windows', [{ items: [text('With figures.')], headers: full(0.41, 'allowed') }])
+      const r = await say('windows, refused', Array(4).fill({ status: 429, headers: { ...full(1, 'rejected'), 'x-should-retry': 'false' }, body: { type: 'error', error: { type: 'rate_limit_error', message: 'made up: used up' } } }))
+      for (const x of [w, r]) show(x, (m) => m.type === 'rate_limit_event')
+      console.log(`  handed to the hold: ${fs.existsSync(told) ? fs.readFileSync(told, 'utf8').trim() : 'nothing'}`)
+    }
     if (wants('wrong')) {
       const error = (status, type, message, headers) => ({ status, headers, body: { type: 'error', error: { type, message } } })
       await say('no room at the model', Array(4).fill(error(429, 'rate_limit_error', 'made up: no room', { 'x-should-retry': 'false', 'retry-after': '1' })))
@@ -490,5 +512,5 @@ async function main() {
 const [mode, ...rest] = process.argv.slice(2)
 if (mode === 'trap') trap(rest)
 else if (mode === 'wire') wire(rest)
-else if (mode === 'hold') hold()
+else if (mode === 'hold') hold(rest)
 else await main()
