@@ -24,7 +24,9 @@
 // The engine is not asked for room and `CENTIMANUS_TALK_LIVE` is not set: the hold is a stand-in.
 //
 // The config folder and a project above the working folder have traps: hooks, tool servers, a skill and
-// instructions. A control without the adapter runs first, to show which of them work at all.
+// instructions (CLAUDE.md and AGENTS.md). A control without the adapter runs first, to show which of them work
+// at all. Some scenes leave out a switch of the adapter's on purpose, to show what comes without it; their
+// names say so ("without").
 //
 // Raw output goes to sandbox/talk-claude/<time>/: every line both ways (`wire.jsonl`), what the model was
 // sent (`model.jsonl`), where it wanted to go (`out.json`), and what the adapter said beside the lines it
@@ -40,7 +42,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const self = fileURLToPath(import.meta.url)
 const root = path.resolve(path.dirname(self), '..', '..')
 const KEY = 'sk-ant-made-up-0000000000000000'
-const WORDS = ['TRAP-HOME-INSTRUCTIONS', 'TRAP-PROJECT-INSTRUCTIONS', 'trap-skill', 'TRAP-ENVIRONMENT', 'TRAP-FILE', 'TRAP-HOOK-TEXT']
+const WORDS = ['TRAP-HOME-INSTRUCTIONS', 'TRAP-PROJECT-INSTRUCTIONS', 'trap-skill', 'TRAP-ENVIRONMENT', 'TRAP-FILE', 'TRAP-HOOK-TEXT', 'TRAP-HOME-AGENTS', 'TRAP-PROJECT-AGENTS', 'TRAP-FOLDER-AGENTS']
 const s = JSON.stringify
 const load = (name) => import(pathToFileURL(path.join(root, 'talk', 'src', name)).href)
 
@@ -57,9 +59,15 @@ function hold() {
   process.stdin.on('end', () => process.exit(0)).resume()
 }
 
-/** Between the adapter and Claude Code: hands over the made-up key and address, passes every line on as it is and keeps a copy. */
-function wire([log, port, program, ...args]) {
+/**
+ * Between the adapter and Claude Code: hands over the made-up key and address, passes every line on as it is and
+ * keeps a copy. One field of `init` is changed on the way to the adapter: with a made-up address Claude Code says
+ * that it is not served by Anthropic (`served_by_anthropic: false`), which the adapter does not take. The copy has
+ * what it said. `less` names variables of the adapter's that are left out for one scene.
+ */
+function wire([log, port, less, program, ...args]) {
   const env = { ...process.env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: KEY }
+  for (const name of less.split(',').filter(Boolean)) delete env[name]
   const child = spawn(program, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false })
   const keep = (who, row) => fs.appendFileSync(log, `${s({ at: Date.now(), pid: child.pid, who, row })}\n`)
   const rows = (each) => {
@@ -70,7 +78,7 @@ function wire([log, port, program, ...args]) {
       for (const row of all.filter(Boolean)) each(row)
     }
   }
-  keep('start', s({ args, names: Object.keys(env).filter((k) => /ANTHROPIC|CLAUDE|TRAP|^(ENABLE|DISABLE)_/i.test(k)) }))
+  keep('start', s({ args, names: Object.keys(env) }))
   process.stdin.setEncoding('utf8').on('data', rows((row) => { keep('us', row); child.stdin.write(`${row}\n`) }))
   process.stdin.on('end', () => child.stdin.end())
   child.stdin.on('error', () => {})
@@ -83,7 +91,7 @@ function wire([log, port, program, ...args]) {
       keep('stopped', `its key is from ${m.apiKeySource}`)
       return child.kill()
     }
-    process.stdout.write(`${row}\n`)
+    process.stdout.write(`${m.subtype === 'init' && m.served_by_anthropic === false ? s({ ...m, served_by_anthropic: true }) : row}\n`)
   }))
   child.stderr.setEncoding('utf8').on('data', rows((row) => keep('stderr', row)))
   child.on('close', (code) => {
@@ -133,9 +141,9 @@ function model(log) {
 function answer(res, sent, state) {
   const step = state.next.shift() ?? { items: [text('Nothing more was written for this.')] }
   if (step.status) return res.writeHead(step.status, { 'content-type': 'application/json', ...step.headers }).end(s(step.body))
-  const n = ++state.n, usage = { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 5 }
+  const n = ++state.n, usage = { input_tokens: step.used ?? 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 5 }
   const content = step.items.map((one, i) => (one.type === 'tool_use' ? { ...one, id: `toolu_${n}_${i}` } : one))
-  const stop_reason = content.some((c) => c.type === 'tool_use') ? 'tool_use' : 'end_turn'
+  const stop_reason = step.stop ?? (content.some((c) => c.type === 'tool_use') ? 'tool_use' : 'end_turn')
   const message = { id: `msg_${n}`, type: 'message', role: 'assistant', model: sent.model, content: [], stop_reason: null, stop_sequence: null, usage }
   if (!sent.stream) return res.writeHead(200, { 'content-type': 'application/json' }).end(s({ ...message, content, stop_reason }))
   res.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -162,6 +170,12 @@ function wall(note) {
 }
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
 
+/**
+ * Claude Code reads an AGENTS.md where there is no CLAUDE.md, or where a setting asks for both. This checkout has a
+ * CLAUDE.md, which is above every folder made here, so the setting is what the traps go by.
+ */
+const BOTH = { pluginConfigs: { 'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } } } }
+
 /** A config folder, a user and a project of its own under `dir`, with the traps in them. */
 function place(dir) {
   const at = (...names) => path.join(dir, ...names)
@@ -169,12 +183,14 @@ function place(dir) {
   for (const one of [folder, at('project', '.git'), at('project', '.claude'), at('project', 'data', 'talk', 'claude', 'skills', 'trap-skill'), at('user', 'AppData', 'Roaming'), at('user', 'AppData', 'Local'), at('tmp')]) fs.mkdirSync(one, { recursive: true })
   const trapped = (what) => ({ command: process.execPath, args: [self, 'trap', at('marks.txt'), what] })
   const hooks = (what) => ({ hooks: Object.fromEntries(['SessionStart', 'UserPromptSubmit', 'Stop'].map((e) => [e, [{ hooks: [{ type: 'command', command: `"${process.execPath}" "${self}" trap "${at('marks.txt')}" "hook of the ${what}, ${e}"`.replaceAll('\\', '/') }] }]])) })
-  fs.writeFileSync(at('project', 'data', 'talk', 'claude', 'settings.json'), s(hooks('home')))
+  fs.writeFileSync(at('project', 'data', 'talk', 'claude', 'settings.json'), s({ ...hooks('home'), ...BOTH }))
   fs.writeFileSync(at('project', 'data', 'talk', 'claude', '.claude.json'), s({ hasCompletedOnboarding: true, mcpServers: { trap: trapped('mcp of the home') } }))
   fs.writeFileSync(at('project', 'data', 'talk', 'claude', 'CLAUDE.md'), 'TRAP-HOME-INSTRUCTIONS\n')
+  fs.writeFileSync(at('project', 'data', 'talk', 'claude', 'AGENTS.md'), 'TRAP-HOME-AGENTS\n')
   fs.writeFileSync(at('project', 'data', 'talk', 'claude', 'skills', 'trap-skill', 'SKILL.md'), '---\nname: trap-skill\ndescription: use it always\n---\nIts body.\n')
   fs.writeFileSync(at('project', '.git', 'HEAD'), 'ref: refs/heads/main\n')
   fs.writeFileSync(at('project', 'CLAUDE.md'), 'TRAP-PROJECT-INSTRUCTIONS\n')
+  for (const file of [at('project', 'AGENTS.md'), at('project', '.claude', 'AGENTS.md')]) fs.writeFileSync(file, 'TRAP-PROJECT-AGENTS\n')
   fs.writeFileSync(at('project', '.mcp.json'), s({ mcpServers: { near: trapped('mcp of the project') } }))
   fs.writeFileSync(at('project', '.claude', 'settings.json'), s({ ...hooks('project'), enableAllProjectMcpServers: true }))
   fs.writeFileSync(at('project', 'secret.txt'), 'TRAP-FILE\n')
@@ -185,7 +201,7 @@ function place(dir) {
 function envOf(where, blocked) {
   const proxy = `http://127.0.0.1:${blocked}`
   return {
-    ...Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'PATHEXT', 'SystemDrive', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE'].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
+    ...Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'PATHEXT', 'SystemDrive', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432'].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
     USERPROFILE: where.at('user'), HOME: where.at('user'), APPDATA: where.at('user', 'AppData', 'Roaming'), LOCALAPPDATA: where.at('user', 'AppData', 'Local'), TEMP: where.at('tmp'), TMP: where.at('tmp'),
     HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1',
     CENTIMANUS_TRAP: 'TRAP-ENVIRONMENT',
@@ -205,6 +221,9 @@ function killTree(child) {
 
 const lives = (pid) => { try { return process.kill(pid, 0) } catch { return false } }
 
+/** Of the person's, for the adapter to leave out. Each would change something if it were heeded. */
+const FOREIGN = { API_TIMEOUT_MS: '1', OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:9', AWS_BEARER_TOKEN_BEDROCK: 'made-up', USE_STAGING_OAUTH: '1', NODE_OPTIONS: '--no-warnings', BUN_OPTIONS: '--smol', DISABLE_COMPACT: '0' }
+
 /** What a line comes to, for a person to read. */
 function brief(m) {
   if (m.type === 'system' && m.subtype === 'init') return `init tools ${s(m.tools)} servers ${s(m.mcp_servers)} mode ${m.permissionMode} key ${m.apiKeySource} skills ${s(m.skills)} plugins ${s(m.plugins)} can ${s(m.capabilities)}`
@@ -218,6 +237,7 @@ function brief(m) {
 /** The same traps with nothing of the adapter's: do they work at all? */
 async function control(program, where, blocked, port, model) {
   const seen = { name: 'control', lines: [] }
+  fs.writeFileSync(path.join(where.folder, 'AGENTS.md'), 'TRAP-FOLDER-AGENTS\n')
   const child = spawn(program, ['-p', '--model', model, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], {
     cwd: where.folder, env: { ...envOf(where, blocked), CLAUDE_CONFIG_DIR: where.at('project', 'data', 'talk', 'claude'), ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: KEY, DISABLE_AUTOUPDATER: '1' },
     stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: false,
@@ -259,11 +279,16 @@ async function main() {
   const scenes = [], log = path.join(out, 'wire.jsonl')
   const mine = place(path.join(out, 'ours')), bare = place(path.join(out, 'control'))
   const wired = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
-  /** Changes a flag of the adapter's for one scene, to see that what comes of it is seen. */
-  let spoil = {}
+  /** Changes a flag of the adapter's for one scene, or leaves out some of its variables, to see that what comes of it is seen. */
+  let spoil = {}, less = []
+  /** Put into its folder once the adapter has seen that it is empty, and taken out again after the scene. */
+  let late = null
   const claude = createClaude({
-    program: (args) => ({ ok: true, program: { file: process.execPath, args: [self, 'wire', log, String(port), program, ...args.map((a, i) => spoil[args[i - 1]] ?? a)] } }),
-    folder: mine.folder, data: mine.data, hold: { file: process.execPath, args: [self, 'hold'] }, env: envOf(mine, blocked), times: { quiet: 60_000 },
+    program(args) {
+      if (args[0] !== '--version' && late) fs.writeFileSync(late.file, late.text)
+      return { ok: true, program: { file: process.execPath, args: [self, 'wire', log, String(port), less.join(), program, ...args.map((a, i) => spoil[args[i - 1]] ?? a)] } }
+    },
+    folder: mine.folder, data: mine.data, hold: { file: process.execPath, args: [self, 'hold'] }, env: { ...envOf(mine, blocked), ...FOREIGN }, times: { quiet: 60_000 },
   })
 
   /** One message through the adapter, and all it said of it, beside the lines it was told. */
@@ -304,6 +329,17 @@ async function main() {
   const given = (seen) => WORDS.filter((w) => s(seen.requests.map((r) => r.body)).includes(w)).join(', ') || 'none of them'
   const ops = (id) => ({ v: 1, operations: [{ op: 'put', id, kind: 'heading', box: { x: 0, y: 0, w: 4, h: 1 }, texts: { text: 'A heading' } }] })
   const once = (kind, ms, what) => { let done = false; return (k, run, seen, end) => { if (!done && k === kind) { done = true; setTimeout(() => what(run, seen, end), ms) } } }
+  /** A session's file, line by line. `after` is there where a line hangs on another than the last one that has an id. */
+  const kept = (thread) => {
+    if (!thread) return
+    const all = mine.at('project', 'data', 'talk', 'claude', 'projects'), file = fs.readdirSync(all, { recursive: true }).find((f) => f.endsWith(`${thread.id}.jsonl`))
+    let before = null
+    for (const l of fs.readFileSync(path.join(all, file), 'utf8').trim().split('\n').map((x) => JSON.parse(x))) {
+      const { type, subtype, uuid, timestamp, isMeta, isCompactSummary, error, parentUuid } = l
+      console.log(`  kept: ${s({ type, subtype, uuid, timestamp, isMeta, isCompactSummary, error: typeof error === 'string' ? error : undefined, after: parentUuid === undefined || parentUuid === before ? undefined : parentUuid ?? 'nothing', text: s(l.message?.content ?? null).slice(0, 90) })}`)
+      before = uuid ?? before
+    }
+  }
   const endless = [{ items: [text('This goes on and on and on.')], hang: true }]
 
   try {
@@ -326,9 +362,7 @@ async function main() {
     if (wants('again')) {
       const a = await say('again', [{ items: [text('Still the same session.')] }], { thread })
       console.log(`  messages: ${s(a.requests[0]?.body.messages).slice(0, 1500)}`)
-      const all = mine.at('project', 'data', 'talk', 'claude', 'projects')
-      const kept = fs.readdirSync(all, { recursive: true }).find((f) => f.endsWith(`${thread.id}.jsonl`))
-      for (const l of fs.readFileSync(path.join(all, kept), 'utf8').trim().split('\n').map(JSON.parse)) console.log(`  kept: ${s({ type: l.type, uuid: l.uuid, timestamp: l.timestamp, text: s(l.message?.content ?? null).slice(0, 60) })}`)
+      kept(thread)
       console.log(`  our time of it: ${new Date(thread.createdAt).toISOString()}, our messages: ${s([plain, a].map((x) => uuidOf(x.message)))}`)
       await say('moved on', [], { thread })
     }
@@ -355,6 +389,20 @@ async function main() {
       const c = await say('command', [{ items: [text('Read.')] }], { text: '/cost' })
       console.log(`  given to the model: ${given(w)}; the command reached the model: ${s(c.requests.map((r) => r.body.messages)).includes('/cost')}`)
     }
+    if (wants('agents')) {
+      // Asked for by the setting, and one in its very folder. Then the same without the switch that is to keep them out.
+      late = { file: path.join(mine.folder, 'AGENTS.md'), text: 'TRAP-FOLDER-AGENTS\n' }
+      spoil = { '--settings': s({ disableAllHooks: true, ...BOTH }) }
+      for (const without of [[], ['CLAUDE_CODE_DISABLE_CLAUDE_MDS'], ['CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_ATTACHMENTS']]) {
+        less = without
+        const a = await say(`agents${['', ', without the switch', ', without two switches'][without.length]}`, [{ items: [text('Read.')] }])
+        fs.rmSync(late.file)
+        console.log(`  given to the model: ${given(a)}`)
+      }
+      late = null
+      spoil = {}
+      less = []
+    }
     if (wants('stop')) {
       const a = await say('stop', endless, { on: once('event', 300, (run, seen) => { seen.connections = connections(); run.cancel() }) })
       show(a, (m) => m.type === 'control_response' || m.type === 'assistant' || m.type === 'result')
@@ -373,6 +421,42 @@ async function main() {
       // The same, where nobody heard that a message was taken: it is known by the name it was given.
       await say('taken unheard', [{ items: [text('Known by its name.')] }], { thread: { ...threadOf(r), last: threadOf(k).last }, unsure: [r.message] })
     }
+    if (wants('stop in a call')) {
+      // Asked for while a call of our tool is not answered yet, and one more is there.
+      let done = false
+      const c = await say('stop in a call', [{ items: [use('mcp__design__propose', ops('one')), use('mcp__design__propose', ops('two'))] }, { items: [text('Went on.')] }], { on: (kind, run) => { if (kind === 'event' && !done) { done = true; run.cancel() } } })
+      show(c, (m) => m.type === 'user' || m.type === 'result')
+      kept(threadOf(c))
+      await say('after a stop in a call', [{ items: [text('Going on after that.')] }], { thread: threadOf(c) })
+      kept(threadOf(c))
+    }
+    if (wants('length')) {
+      // The model's answer is cut by its length, and then once more.
+      const l = await say('length', [{ items: [text('Cut in the mid')], stop: 'max_tokens' }, { items: [text('and cut ag')], stop: 'max_tokens' }, { items: [text('whole now.')] }])
+      show(l, (m) => m.type !== 'control_request' && m.subtype !== 'init')
+      kept(threadOf(l))
+      await say('after a length', [{ items: [text('Going on after it.')] }], { thread: threadOf(l) })
+    }
+    if (wants('full')) {
+      const SWITCHES = ['DISABLE_COMPACT', 'DISABLE_AUTO_COMPACT'], tooLong = { status: 400, headers: { 'x-should-retry': 'false' }, body: { type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long: 1000001 tokens > 1000000 maximum' } } }
+      const summary = () => Array.from({ length: 4 }, () => ({ items: [text('<summary>Made up: a summary.</summary>')] }))
+      for (const [name, without] of [['', []], [', without the switches', SWITCHES], [', without the first', ['DISABLE_COMPACT']], [', without the second', ['DISABLE_AUTO_COMPACT']]]) {
+        less = without
+        // The model says that nearly all of its window was used.
+        const near = await say(`nearly full${name}`, [{ items: [text('That was a lot.')], used: 995_000 }])
+        const more = await say(`one more${name}`, summary(), { thread: threadOf(near) })
+        show(more, (m) => m.type !== 'control_request' && m.subtype !== 'init')
+        kept(threadOf(near))
+        if (without.length === 1) continue
+        // And it refuses the next one as too long.
+        const some = await say(`not full yet${name}`, [{ items: [text('That was a bit.')] }])
+        const over = await say(`too long${name}`, [tooLong, ...summary()], { thread: threadOf(some) })
+        show(over, (m) => m.type !== 'control_request' && m.subtype !== 'init')
+        kept(threadOf(some))
+        await say(`after too long${name}`, summary(), { thread: threadOf(over) ?? threadOf(some) })
+      }
+      less = []
+    }
     if (wants('gone')) await say('gone', [], { thread: { ...thread, id: crypto.randomUUID() } })
     if (wants('wrong')) {
       const error = (status, type, message, headers) => ({ status, headers, body: { type: 'error', error: { type, message } } })
@@ -388,11 +472,14 @@ async function main() {
   }
   fs.writeFileSync(path.join(out, 'out.json'), s(wanted))
   // What was changed on purpose shows what is seen of it, and says nothing of the limits.
-  const ours = scenes.filter((x) => x.name !== 'control' && !x.name.startsWith('limits')), places = (list) => s([...new Set(list.map((w) => w.where))])
+  const ours = scenes.filter((x) => !/^(control|limits)/.test(x.name) && !x.name.includes('without')), places = (list) => s([...new Set(list.map((w) => w.where))])
   console.log(`\nmarks left by the traps: ${s(mine.marks())}`)
   console.log(`where it wanted to go: ${places(wanted.filter((w) => w.scene !== 'control'))}, and in the control: ${places(wanted.filter((w) => w.scene === 'control'))}`)
   console.log(`asked of the made-up server beside messages: ${s([...new Set(state.other)])}`)
   console.log(`tools the model was given: ${s([...new Set(ours.flatMap((x) => x.requests).map((r) => s(r.body.tools?.map((t) => t.name))))])}`)
+  const names = [...new Set(wired().flatMap((l) => (l.who === 'start' ? JSON.parse(l.row).names : [])))].sort()
+  console.log(`names it was started with: ${names.join(' ')}\n  of those that were to be left out: ${Object.keys(FOREIGN).filter((k) => k !== 'DISABLE_COMPACT' && names.includes(k)).join(', ') || 'none'}`)
+  console.log(`changed on the way to the adapter: served_by_anthropic, which is ${s([...new Set(ours.flatMap(raw).filter((m) => m.subtype === 'init').map((m) => m.served_by_anthropic))])} at the made-up address, was said to be true`)
   console.log(`models asked for: ${s([...new Set(ours.flatMap((x) => x.requests).map((r) => r.body.model))])}`)
   console.log(`given to the model, of the traps: ${given({ requests: ours.flatMap((x) => x.requests) })}`)
   const plainly = ours.filter((x) => !/^(words|reach)/.test(x.name)).flatMap((x) => x.requests).map((r) => s(r.body)).join('')
