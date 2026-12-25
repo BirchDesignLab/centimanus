@@ -301,7 +301,7 @@ async function main() {
     await new Promise((resolve) => {
       const tell = (kind) => (...v) => { heard.push({ ms: Date.now() - began, asked: state.asked.length - from, kind, v }); o.on?.(kind, run, seen, resolve); return { ok: true } }
       run = claude.send(
-        { name: seen.message, subject: 'x', text: name, shared: o.text ?? `MESSAGE ${name}`, thread: o.thread ?? null, unsure: o.unsure ?? [], before: [] },
+        { name: seen.message, subject: 'x', text: name, shared: o.text ?? `MESSAGE ${name}`, thread: o.thread ?? null, goOn: false, unsure: o.unsure ?? [], before: [] },
         // As the canvas has it: a piece called BAD is refused.
         { event: (seq, said) => (s(said).includes('"BAD"') ? { ok: false, why: 'made up: a bad piece' } : tell('event')(seq, said)), thread: tell('thread'), taken: tell('taken'), note: tell('note'), ended: (v) => { tell('ended')(v); resolve() } },
       )
