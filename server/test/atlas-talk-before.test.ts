@@ -188,6 +188,8 @@ test('the words: what is missing is said first, what is not known is never calle
   assert.deepEqual(Object.keys(STANDS), ['ready', 'missing', 'not known'])
   for (const i of [...bare.items, ...none.items]) assert.ok(nameOfItem(i.what))
   assert.match(goesTo('codex'), /Codex.*OpenAI.*its own history/)
+  // Seen with the real one: it adds text of its own, and the AGENTS.md of its home, to every conversation.
+  assert.match(goesTo('codex'), /its own instructions.*AGENTS\.md/)
   assert.match(goesTo('offline'), /this machine/)
 })
 

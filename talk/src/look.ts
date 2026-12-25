@@ -66,8 +66,7 @@ export type LookOptions = {
 
 /** What only a message can show. */
 export const UNSEEN = [
-  'Whether this Codex really takes the limits it is given. That has not been seen with the real program.',
-  'Whether a second message goes on in the same thread of Codex.',
+  'How it goes with the real model on your own sign-in. This version of Codex was run with its limits, and went on with a conversation, against a made-up model only.',
 ]
 
 const LEAVES = 'Each message leaves this machine, goes to OpenAI on your own Codex sign-in, and uses your Codex allowance.'

@@ -86,7 +86,7 @@ test('all of it there: every item is ready, in order, and what cannot be learned
   assert.ok(said.items.every((i) => i.fix === null && i.words.trim()))
   assert.match(item(said, 'windows').words, /12 percent.*12 percent/)
   assert.deepEqual(said.unseen, UNSEEN)
-  assert.equal(UNSEEN.length, 2)
+  assert.equal(UNSEEN.length, 1)
   // What it means is said with the yes, given or not.
   assert.match(item(said, 'second yes').words, /leaves this machine.*OpenAI.*your own.*sign-in.*allowance/)
 })

@@ -5,15 +5,20 @@
 // nothing else, and a thread is looked at again before every message.
 //
 // NO POWER. It is given no environment to run anything in, twice: by the process's own setting and on
-// every turn. Its tools are off, its sandbox is read-only, nothing can be approved, and its folder is
-// an empty one. What it can do is call one tool of ours, `design.propose`. Anything else it asks for is
-// refused and said. If it starts to do anything else, in any thread or turn, the process is ended.
+// every turn. Every tool we found a switch for is off, its sandbox is read-only, nothing can be approved, and its
+// folder is an empty one. What it can do is call one tool of ours, `design.propose`. Anything else it asks
+// of us is refused and said. If it starts to do anything else, in any thread or turn, the process is ended.
+// One tool has no switch for this model: `exec`, which runs JavaScript with no files and no network. What
+// is under it can read the time and nothing else: `apply_patch` has no folder, and there is no tool server
+// to read from. Codex refuses a patch, and a read from a server it does not have, by itself
+// and does not tell us. It does tell of a question which servers there are, and that ends the answer.
 //
 // NO ROOM, NO MESSAGE. Once all that costs nothing is in order, the engine is asked to hold one call
 // (`hold.ts`). No thread is started or gone on with before its yes, and the hold is kept until the
 // answer is over and the program has gone, however that comes.
 //
-// What was not seen running is in `talk/README.md`.
+// What was seen of the real one, and what was not, is in `talk/README.md`. `scripts/probes/talk-real-codex.mjs`
+// looks again, against a made-up model.
 
 import fs from 'node:fs'
 import { COLUMNS, KINDS, LEADS, LONGEST, MOST_OPS, ROWS } from '../../atlas/src/canvas/events.ts'
@@ -87,13 +92,14 @@ export const TOOLS = [{
   }],
 }]
 
-/** How the program is started: every tool it has a switch for is off, and so is the program a person may have it run after each turn (`notify`). */
+/** How the program is started: every tool we found a switch for is off, and so are the program a person may have it run after each turn (`notify`) and the text it would add about its sandbox, the date and the time zone. */
 export const ARGS = [
   'app-server',
-  ...['shell_tool', 'view_image', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'goals', 'hooks'].flatMap((f) => ['--disable', f]),
+  ...['shell_tool', 'view_image', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'goals', 'hooks', 'sleep_tool'].flatMap((f) => ['--disable', f]),
   ...[
     'web_search="disabled"', 'agents.enabled=false', 'tools.experimental_request_user_input.enabled=false', 'skills.include_instructions=false',
     'skills.bundled.enabled=false', 'project_doc_max_bytes=0', 'features.code_mode.direct_only_tool_namespaces=["design"]', 'notify=[]',
+    'include_permissions_instructions=false', 'include_environment_context=false',
   ].flatMap((c) => ['-c', c]),
 ]
 
@@ -150,6 +156,12 @@ const within = (p: Promise<unknown>, ms: number): Promise<boolean> =>
   })
 
 class Stop extends Error {}
+
+/**
+ * A new thread is given the time of Codex's answer, and a kept one the time of its record, which was
+ * written before that. So the second is the same or earlier, by as long as making it took, in seconds.
+ */
+const MADE_IN = 60
 
 /** How long the engine has to go when it is not to answer any more. */
 const ASKED_MS = 1_000
@@ -414,7 +426,8 @@ export function createCodex(o: CodexOptions): Provider {
 
       if (how === 'resumed') {
         const kept = ask.thread!
-        if (t.id !== kept.id || t.createdAt !== kept.createdAt) fail('thread moved on')
+        const earlier = kept.createdAt - (t.createdAt as number)
+        if (t.id !== kept.id || earlier < 0 || earlier > MADE_IN) fail('thread moved on')
         const page = await call('thread/turns/list', { threadId: kept.id, limit: ask.unsure.length + 1, sortDirection: 'desc', itemsView: 'summary' })
         // Turns of ours that we never heard were taken are known by the name we gave the message.
         const ours = (v: unknown): boolean => list(record(v).items).map(record).some((i) => i.type === 'userMessage' && ask.unsure.includes(i.clientId as string))
@@ -428,7 +441,7 @@ export function createCodex(o: CodexOptions): Provider {
       void both.then(() => {
         if (holding.get(t.id as string) === both) holding.delete(t.id as string)
       })
-      tell.thread(how, { id: t.id, createdAt: t.createdAt as number, tool: TOOL }, { model: MODEL, effort: EFFORT, version })
+      tell.thread(how, { id: t.id, createdAt: how === 'resumed' ? ask.thread!.createdAt : t.createdAt as number, tool: TOOL }, { model: MODEL, effort: EFFORT, version })
       const sources = list(got.instructionSources).length
       if (sources) tell.note('loaded instructions', `Codex also loaded ${sources} instruction ${sources === 1 ? 'file' : 'files'} of its own, and they are shared with the message.`)
       if (typeof got.model === 'string' && got.model !== MODEL) tell.note('another model', `${scrub(got.model)} answers, not ${MODEL}.`)
