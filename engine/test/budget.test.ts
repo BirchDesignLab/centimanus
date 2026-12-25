@@ -14,7 +14,7 @@ import type { RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
 import { BUDGETS, admit, claudeLimits, roomLine } from '../src/seats/room.ts'
-import type { Limits } from '../src/seats/room.ts'
+import type { Limits, Window } from '../src/seats/room.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import { fixture, guard, limits, repo, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
@@ -72,6 +72,63 @@ test('the newest figures heard by any run are the ones kept', () => {
   fs.writeFileSync(path.join(roomDir(data), 'claude-limits.json'), 'not json')
   assert.equal(readClaudeLimits(data), null)
 })
+
+test("a window of Claude's that cannot be is not known, and the other one counts all the same", () => {
+  const at = Math.round(NOW / 1000), H = 3600
+  const five = (utilization: unknown, resetsAt: unknown = at + H) => claudeLimits({ rate_limit_info: { unifiedWindows: { five_hour: { utilization, resetsAt }, seven_day: { utilization: 0.5, resetsAt: at + 9 * H } } } }, NOW)?.windows.map((w) => w.usedPercent)
+  for (const used of [-5, -0.001, 1e308, Infinity, NaN, null]) assert.deepEqual(five(used), [50], String(used))
+  for (const reset of [0, -1, Infinity, NaN, at + 29 * H + 1, 884_541_340_800]) assert.deepEqual(five(0.2, reset), [50], String(reset))
+  for (const reset of [1, at - H, at + 5 * H, at + 29 * H]) assert.deepEqual(five(0.2, reset), [20, 50], String(reset))
+  assert.deepEqual([five(0), five(1.2)], [[0, 50], [120, 50]])
+  const week = (resetsAt: number) => claudeLimits({ rate_limit_info: { unifiedWindows: { seven_day: { utilization: 1, resetsAt } } } }, NOW)
+  assert.ok(week(at + 8 * 24 * H))
+  assert.equal(week(at + 8 * 24 * H + 1), null)
+})
+
+for (const whose of ['runs', 'conversations'] as const) {
+  const five = (usedPercent: number, resetsAt = NOW + HOUR): Window => ({ usedPercent, windowMinutes: 300, resetsAt })
+  const week = (usedPercent: number, resetsAt = NOW + 48 * HOUR): Window => ({ usedPercent, windowMinutes: 10080, resetsAt })
+  const read = (data: string) => readClaudeLimits(data, whose)
+
+  test(`${whose}: a window that a new line does not have is carried on until it resets, with its own age`, () => {
+    const data = tmp('engine-data-')
+    keepClaudeLimits(data, { at: NOW - 3 * HOUR, windows: [five(30), week(95)] }, whose)
+    keepClaudeLimits(data, { at: NOW - HOUR, windows: [five(40)] }, whose)
+    keepClaudeLimits(data, { at: NOW, windows: [five(50)] }, whose)
+    const had = read(data) as Limits
+    assert.deepEqual([had.at, had.windows], [NOW, [five(50), { ...week(95), at: NOW - 3 * HOUR }]])
+    assert.equal(admit('Claude', had, 0, NOW, BUDGETS.claude).ok, false, 'known full and not reset is a no')
+    assert.match(roomLine('Claude', had, 0, NOW, BUDGETS.claude), /figures 180 min old/, 'as old as the oldest of them')
+    keepClaudeLimits(data, { at: NOW + 1, windows: [week(3)] }, whose)
+    assert.deepEqual(read(data)?.windows, [week(3), { ...five(50), at: NOW }], 'a new figure takes its place')
+    keepClaudeLimits(data, { at: NOW + HOUR, windows: [week(4)] }, whose)
+    assert.deepEqual(read(data)?.windows, [week(4)], 'one that has reset is not carried on')
+  })
+
+  test(`${whose}: figures from more than five minutes ahead of the clock are not known, and keep no newer ones out`, () => {
+    const data = tmp('engine-data-'), now = Date.now(), MIN = 60_000
+    const from = (at: number, used: number): Limits => ({ at, windows: [five(used, at + HOUR), week(used, at + HOUR)] })
+    keepClaudeLimits(data, from(now + 4 * MIN, 1), whose)
+    assert.equal(read(data)?.windows[0]?.usedPercent, 1)
+    keepClaudeLimits(data, from(now + 90 * 24 * HOUR, 2), whose)
+    assert.equal(read(data), null)
+    keepClaudeLimits(data, from(now, 100), whose)
+    assert.deepEqual(read(data)?.windows.map((w) => w.usedPercent), [100, 100])
+  })
+
+  test(`${whose}: a file with figures that cannot be is not gone by, nor carried on`, () => {
+    const data = tmp('engine-data-')
+    fs.mkdirSync(roomDir(data), { recursive: true })
+    const file = path.join(roomDir(data), whose === 'runs' ? 'claude-limits.json' : 'claude-talk-limits.json')
+    for (const windows of [[week(100, 9e15)], [week(-5)], [{ ...week(1), usedPercent: null }], [null], []]) {
+      fs.writeFileSync(file, JSON.stringify({ at: NOW - HOUR, windows }))
+      assert.equal(read(data), null, JSON.stringify(windows))
+    }
+    fs.writeFileSync(file, JSON.stringify({ at: NOW - HOUR, windows: [week(100, 9e15)] }))
+    keepClaudeLimits(data, { at: NOW, windows: [five(1)] }, whose)
+    assert.deepEqual(read(data)?.windows, [five(1)])
+  })
+}
 
 // ---------- calls out, across runs ----------
 test('a call that is out is counted until it is back; one whose process is gone, or too old to be a call, is not', () => {

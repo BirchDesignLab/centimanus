@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import { isBuiltin } from 'node:module'
 import path from 'node:path'
 import { test } from 'node:test'
-import { HOLD } from '../src/hold.ts'
+import { CLAUDE_HOLD, HOLD } from '../src/hold.ts'
 import { ROOM, VERSION_ARGS } from '../src/look.ts'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
@@ -52,22 +52,28 @@ test('what holds for everybody who answers names none of them', () => {
   }
 })
 
-test('three files start programs, each its own, and one names the real Codex and asks for the second yes; none names the real Claude', () => {
+test('three files start programs, each its own, and one names the real programs and asks for the second yes', () => {
   const holding = (what: RegExp): string[] => sources('talk/src').filter((f) => what.test(code(fs.readFileSync(f, 'utf8')))).map((f) => path.basename(f))
   assert.deepEqual(holding(/node:child_process/), ['hold.ts', 'look.ts', 'rpc.ts'])
   // `rpc.ts` starts what the adapter hands it, which is what `settings.ts` found, and nothing else hands it one.
   assert.deepEqual(holding(/\bconnect\(/), ['codex.ts', 'rpc.ts'])
-  // The Claude adapter starts what it is handed as well, by `open`, and `look.ts` runs it for its version. Nothing hands it one.
+  // The Claude adapter starts what it is handed as well, by `open`, and by `runner` for its version.
   assert.deepEqual(holding(/\bopen\(found\.program/), ['claude.ts'])
   assert.deepEqual(holding(/\brunner\(/), ['claude.ts', 'look.ts'])
-  assert.deepEqual(holding(/\bcreateClaude\b|'claude(?:\.exe)?'/), ['claude.ts'])
+  assert.deepEqual(holding(/\bcreateClaude\b/), ['claude.ts', 'settings.ts'])
+  assert.deepEqual(holding(/\bcreateCodex\(.* hold: HOLD,/), ['settings.ts'], 'each asks for room of its own vendor')
+  assert.deepEqual(holding(/\bcreateClaude\(.* hold: CLAUDE_HOLD,/), ['settings.ts'])
   assert.deepEqual(holding(/\baskHold\(/), ['claude.ts', 'codex.ts', 'hold.ts'])
-  // `hold.ts` has one fixed command: Node, with the engine's entry, and nothing a page or a provider said.
+  // `hold.ts` has one fixed command for each: Node, with the engine's entry, and nothing a page or a provider said.
   assert.deepEqual(holding(/'engine'/), ['hold.ts', 'look.ts'])
   const engine = ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'engine', 'src', 'main.ts')]
   assert.deepEqual(HOLD, { file: process.execPath, args: [...engine, 'room', '--hold', 'codex'] })
-  // `look.ts` has two: the engine's free look at the room, and the program that `settings.ts` found, for its version.
+  assert.deepEqual(CLAUDE_HOLD, { file: process.execPath, args: [...engine, 'room', '--hold', 'claude'] })
+  // A look has two: the engine's free look at the room, and the program that `settings.ts` found, for its version.
   assert.deepEqual(holding(/\bcreateLook\(/), ['look.ts', 'settings.ts'])
+  assert.deepEqual(holding(/\bcreateClaudeLook\(/), ['look-claude.ts', 'settings.ts'])
+  // The sign-in is the person's: the command for it is text to read, and the one that would look at it is not run.
+  assert.deepEqual(holding(/\bauth\b|'login'/), ['look-claude.ts'])
   assert.deepEqual(ROOM, { file: process.execPath, args: [...engine, 'room', '--json'] })
   assert.deepEqual(VERSION_ARGS, ['--version'])
   for (const file of ['hold.ts', 'look.ts', 'rpc.ts']) {
@@ -75,8 +81,8 @@ test('three files start programs, each its own, and one names the real Codex and
     assert.equal(text.match(/\bspawn\(program\.file, program\.args, \{[^}]*shell: false \}\)/g)?.length, 1, file)
     assert.deepEqual([...text.matchAll(/\bspawn\((?!program\.file)([^,]*)/g)].map((m) => m[1]), file === 'rpc.ts' ? ["'taskkill'"] : [], file)
   }
-  // `look.ts` names it for a person to read, and never reads it.
-  assert.deepEqual(holding(/CENTIMANUS_TALK_LIVE/), ['look.ts', 'settings.ts'])
+  // Both looks name it for a person to read, and never read it.
+  assert.deepEqual(holding(/CENTIMANUS_TALK_LIVE/), ['look-claude.ts', 'look.ts', 'settings.ts'])
   assert.deepEqual(holding(/\.CENTIMANUS_TALK_LIVE/), ['settings.ts'])
   assert.deepEqual(holding(/\bwhich\(/), ['settings.ts'])
 })

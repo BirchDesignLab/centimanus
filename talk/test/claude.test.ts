@@ -13,6 +13,7 @@ import type { Line } from '../src/lines.ts'
 import { KNOWN, letThrough, lookOf, providersOf } from '../src/settings.ts'
 import { notes, ops, problemOf, words } from './bench.ts'
 import type { HoldPlan } from './bench.ts'
+import { CLAUDE_HOLD } from '../src/hold.ts'
 import { claudeBench, FAKE, FOREIGN } from './claude-bench.ts'
 import type { Kept } from './claude-bench.ts'
 import type { Plan, Step } from './fake-claude.ts'
@@ -128,7 +129,7 @@ test('only a version that was tested is asked anything, and that is seen before 
     [{ stays: true }, /could not be learned.*in time/],
   ]
   await Promise.all(cases.map(async ([version, why]) => {
-    const b = claudeBench(t, { version: version! }, version!.stays ? { times: { ask: 1_500 } } : {})
+    const b = claudeBench(t, { version: version! }, version!.stays ? { times: { version: 1_500 } } : {})
     b.send('go')
     const end = await b.r.ended()
     assert.equal(problemOf(end), 'failed: other version')
@@ -341,7 +342,8 @@ test('a stop that is not confirmed is closed by our side, the program is ended, 
   b.plan({})
   const from = b.r.lines.length
   b.send('next')
-  assert.equal((await b.r.ended(from)).how, 'done')
+  const next = await b.r.ended(from)
+  assert.equal(problemOf(next), 'done', wordsOf(next))
   assert.deepEqual(b.held().flatMap((h) => h.letGo ?? [])[0], { codexGone: true })
 })
 
@@ -413,7 +415,8 @@ test('it dies at every stage, or says nothing: the answer is broken off, and a r
   await Promise.all(plans.map(async ([what, plan, problem, how]) => {
     const b = claudeBench(t, plan, problem === 'no answer' ? { times: { ask: 2_500, quiet: 2_500 } } : {})
     b.send('go')
-    assert.equal(problemOf(await b.r.ended()), `broken off: ${problem}`, what)
+    const end = await b.r.ended()
+    assert.equal(problemOf(end), `broken off: ${problem}`, `${what}: ${wordsOf(end)}`)
     b.plan({})
     const from = b.r.lines.length
     b.retry('t1', 1)
@@ -818,18 +821,143 @@ test('an end or an echo of another message is not that of ours, and thinking is 
   assert.ok(!kindsIn(echo.r.lines).includes('taken'))
 })
 
-test('nobody can turn it on: it is in no list, by whatever setting, and nothing starts it', async (t) => {
-  assert.deepEqual(KNOWN.map((e) => e.id), ['offline', 'codex'])
+const limitsAre = (status: string, over: object = {}): Step => ({ line: { type: 'rate_limit_event', uuid: 'e', rate_limit_info: { status, unifiedWindows: { five_hour: { utilization: 0.4, resetsAt: Math.round(Date.now() / 1000) + 3_600 }, seven_day: { utilization: 0.1, resetsAt: Math.round(Date.now() / 1000) + 86_400 } }, ...over } } })
+const told = (b: Bench) => b.held().flatMap((h) => (h.told === undefined ? [] : [JSON.parse(h.told) as Record<string, unknown>]))
+
+test('what the call shows of the windows is handed to the engine whole, and nothing else of it is', async (t) => {
+  const events = [limitsAre('allowed', { extra: { deep: [1, 'x'] } }), limitsAre('allowed_warning')]
+  const b = claudeBench(t, { turn: [events[0]!, { delta: 'private words' }, { call: ops('a') }, events[1]!, { end: 'completed' }] })
+  b.send('go')
+  assert.equal((await b.r.ended()).how, 'done')
+  await b.talk.close()
+  assert.deepEqual(told(b), events.map((e) => (e as { line: object }).line))
+  assert.deepEqual([notes(b.r.lines), words(b.r.lines)], [[], 'private words'], 'and none of it is told to the page')
+  // One that comes when the answer is over is of that call too.
+  const late = claudeBench(t, { turn: [{ end: 'completed' }, limitsAre('allowed')] })
+  late.send('go')
+  assert.equal((await late.r.ended()).how, 'done')
+  await late.talk.close()
+  assert.equal(told(late).length, 1)
+  // And so is one that comes once a stop was asked for.
+  const stopped = claudeBench(t, { turn: [{ delta: 'x' }, { until: 'interrupt' }, limitsAre('allowed'), { end: 'aborted_streaming' }], interrupt: 'goes on' })
+  stopped.send('go')
+  await stopped.r.until((l) => l.kind === 'event' && l.event.type === 'say')
+  stopped.cancel()
+  assert.equal((await stopped.r.ended()).how, 'cancelled')
+  await stopped.talk.close()
+  assert.deepEqual([told(stopped).length, notes(stopped.r.lines)], [1, []])
+})
+
+test('a call that is refused for usage is no room, where nothing of an answer came and nothing else is known to be the reason', async (t) => {
+  const failed: Step = { end: 'api_error', over: { is_error: true } }, credits = limitsAre('rejected', { errorCode: 'credits_required' }), DIES: Step = { die: 'until go' }
+  const cases: [string, Step[], string, Partial<Parameters<typeof claudeBench>[2]>?][] = [
+    ['it fails', [limitsAre('rejected'), failed], 'failed: no room'],
+    ['with a word that says nothing of it', [limitsAre('rejected'), ...refusedWith('unknown', 'x')], 'failed: no room'],
+    ['it says that it is not signed in', [limitsAre('rejected'), ...refusedWith('authentication_failed', 'x')], 'failed: not signed in'],
+    ['it dies', [limitsAre('rejected'), DIES], 'failed: no room'],
+    ['it is silent', [limitsAre('rejected'), { until: 'interrupt' }], 'failed: no room', { times: { quiet: 1_500 } }],
+    ['it is let through again', [limitsAre('rejected'), limitsAre('allowed'), failed], 'failed: turn failed'],
+    ['only a warning', [limitsAre('allowed_warning'), failed], 'failed: turn failed'],
+    ['the answer comes', [limitsAre('rejected'), { delta: 'x' }, { end: 'completed' }], 'done'],
+    // Something of an answer came, before it or after: what ended it is something else.
+    ['it dies after some text', [limitsAre('rejected'), { delta: 'x' }, DIES], 'broken off: child died'],
+    ['it dies, and the text came first', [{ delta: 'x' }, limitsAre('rejected'), DIES], 'broken off: child died'],
+    ['the text came whole', [{ whole: 'x' }, limitsAre('rejected'), DIES], 'broken off: child died'],
+    ['a proposal came', [limitsAre('rejected'), { call: ops('a') }, DIES], 'broken off: child died'],
+    ['too much in one piece', [limitsAre('rejected'), { delta: 'x' }, { flood: true }], 'broken off: child died'],
+    ['it is silent after some text', [{ delta: 'x' }, limitsAre('rejected'), { until: 'interrupt' }], 'broken off: no answer', { times: { quiet: 1_500 } }],
+    ['it had its turns', [limitsAre('rejected'), { delta: 'x' }, { end: 'max_turns', over: { subtype: 'error_max_turns', is_error: true } }], 'failed: turn failed'],
+    ['it says so itself after some text', [{ delta: 'x' }, ...refusedWith('rate_limit', 'x')], 'failed: turn failed'],
+    // Waiting does not help here.
+    ['credits, and it fails', [credits, failed], 'failed: turn failed'],
+    ['credits, and it says that it is the limits', [credits, ...refusedWith('rate_limit', 'x')], 'failed: turn failed'],
+    ['credits, and it dies', [credits, DIES], 'failed: turn failed'],
+    ['credits, and it is not signed in', [credits, ...refusedWith('authentication_failed', 'x')], 'failed: not signed in'],
+    ['credits, and it is let through', [credits, limitsAre('allowed'), DIES], 'broken off: child died'],
+    ['credits after some text', [{ delta: 'x' }, credits, DIES], 'broken off: child died'],
+  ]
+  await each(cases, async ([what, turn, how, o]) => {
+    const b = claudeBench(t, { turn }, o)
+    b.send('go')
+    if (turn.includes(DIES)) {
+      // All that it said before has been heard.
+      while (told(b).length < turn.filter((s) => 'line' in s).length) await new Promise((resolve) => setTimeout(resolve, 5))
+      if (turn.some((s) => 'delta' in s || 'whole' in s)) await b.r.until((l) => l.kind === 'event' && l.event.type === 'say')
+      b.go()
+    }
+    const end = await b.r.ended()
+    assert.equal(problemOf(end), how, what)
+    if (how.endsWith('no room')) assert.match(wordsOf(end), /^Claude has no room left for now\./, what)
+    else assert.doesNotMatch(wordsOf(end), /no room/, what)
+    assert.equal(/until usage credits are bought.*[Ww]aiting does not help/.test(wordsOf(end)), /^credits, and it (fails|says|dies)/.test(what), `${what}: ${wordsOf(end)}`)
+  })
+})
+
+test('what the yes says of old figures is told beside the answer, once, and a yes without it tells nothing', async (t) => {
+  const says = (old: unknown): HoldPlan => ({ says: `${JSON.stringify({ ok: true, vendor: 'claude', old })}\n` })
+  const b = claudeBench(t, {}, { holds: says("What is known is\u0007\n3 hours old.") })
+  b.send('go')
+  assert.equal((await b.r.ended()).how, 'done')
+  assert.deepEqual(b.r.lines.flatMap((l) => (l.kind === 'note' ? [[l.what, l.words]] : [])), [['old figures', 'What is known is 3 hours old.']])
+  await Promise.all([null, undefined, '', '  ', 7, { a: 1 }].map(async (old) => {
+    const none = claudeBench(t, {}, { holds: says(old) })
+    none.send('go')
+    assert.equal((await none.r.ended()).how, 'done')
+    assert.deepEqual(notes(none.r.lines), [], String(old))
+  }))
+})
+
+test("with the engine's own command: old figures are said, what the call shows is kept, and the next call goes by it", async (t) => {
+  // PATH is empty, and the figures are in the data folder made here: no Claude is looked for and no account read.
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), PATH: '' }
+  const b = claudeBench(t, { turn: [limitsAre('allowed'), { delta: 'x' }, { end: 'completed' }] }, { hold: CLAUDE_HOLD, env })
+  const figures = path.join(b.dir, 'engine-room', 'claude-talk-limits.json')
+  const next = async (text: string) => {
+    const from = b.r.lines.length
+    b.send(text)
+    const end = await b.r.ended(from)
+    return { end, notes: b.r.lines.slice(from).flatMap((l) => (l.kind === 'note' ? [l.words] : [])) }
+  }
+  const first = await next('one')
+  assert.deepEqual([problemOf(first.end), first.notes], ['done', ["Nothing is known of how full Claude's windows are for these conversations, and only a call can tell."]])
+  // It is counted until its program has gone, and by then the figures are kept.
+  const marks = path.join(b.dir, 'engine-room', 'claude')
+  while (fs.readdirSync(marks).length) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual((JSON.parse(fs.readFileSync(figures, 'utf8')) as { windows: { usedPercent: number }[] }).windows.map((w) => w.usedPercent), [40, 10])
+  assert.ok(!fs.existsSync(path.join(b.dir, 'engine-room', 'claude-limits.json')), 'and no run goes by them')
+  const second = await next('two')
+  assert.deepEqual([problemOf(second.end), second.notes], ['done', []])
+  fs.writeFileSync(path.join(b.dir, 'limits.json'), JSON.stringify({ claude: { fiveHourMax: 30 } }))
+  const starts = b.starts().length, third = await next('three')
+  assert.equal(problemOf(third.end), 'failed: no room')
+  assert.match(wordsOf(third.end), /^Claude's five-hour window is at 40 percent, over 30 .*claude\.five-hour=41\)\. There is room again /)
+  assert.equal(b.starts().length, starts)
+})
+
+test('nobody can turn it on without both names, and "yes" is not one of them', async (t) => {
   const data = folder(t)
-  // PATH is empty, so that not even a broken rule could find the real one.
-  for (const live of [undefined, 'yes', 'claude', 'codex,claude']) for (const talk of ['claude', 'codex,claude', 'claude,offline']) {
-    const env = { PATH: '', CENTIMANUS_TALK: talk, ...(live ? { CENTIMANUS_TALK_LIVE: live } : {}) }
-    const { providers, why } = providersOf(env, data)
-    assert.ok(!providers.length && /says "claude", and nobody of that name is known/.test(why ?? ''), String(why))
-    assert.equal((await lookOf(env, data).look()).ready, false)
-    assert.ok(!letThrough(env).ids.includes('claude'))
+  // PATH is empty, so that not even a broken rule could find the real one: "not found" says that it was looked for.
+  for (const [talk, live, open] of [
+    ['claude', undefined, false], ['claude', '', false], ['claude', 'yes', false], ['claude', 'codex', false], ['codex,claude', 'yes', false], ['claude', 'Claude', false], ['claude', 'claude,yes', false], ['claude', 'claude,', false],
+    ['claude', 'claude', true], ['codex,claude', 'claude', true], ['claude,offline', 'codex,claude', true],
+  ] as const) {
+    const env = { PATH: '', CENTIMANUS_TALK: talk, ...(live === undefined ? {} : { CENTIMANUS_TALK_LIVE: live }) }, what = `${talk} and ${String(live)}`
+    const it = providersOf(env, data).providers.find((p) => p.id === 'claude')!, is = it.ready()
+    assert.ok(!is.ready && is.why.startsWith(open ? 'Claude Code was not found' : 'Claude is set but not let through'), `${what}: ${JSON.stringify(is)}`)
+    assert.equal(letThrough(env).ids.includes('claude'), open, what)
+    const ends: string[] = []
+    await new Promise<void>((resolve) => void it.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, unsure: [], before: [] }, {
+      event: () => ({ ok: true }), thread: () => void ends.push('thread'), taken: () => void ends.push('taken'), note: () => void ends.push('note'), ended(e) { ends.push(e.how === 'failed' ? e.problem : e.how); resolve() },
+    }))
+    assert.deepEqual(ends, [open ? 'not found' : 'closed'], what)
+    await it.close()
+    const look = await lookOf(env, data).look('claude')
+    assert.deepEqual([look.provider, look.ready, look.items[0]!.what, look.items[0]!.is], ['claude', false, 'second yes', open ? 'ready' : 'missing'], what)
+  }
+  for (const live of ['claude', 'codex,claude']) for (const talk of [undefined, 'codex', 'offline', 'Claude']) {
+    const { providers } = providersOf({ PATH: '', CENTIMANUS_TALK: talk, CENTIMANUS_TALK_LIVE: live }, data)
+    assert.ok(!providers.some((p) => p.id === 'claude'), `${String(talk)} does not name it`)
   }
   assert.deepEqual(fs.readdirSync(data), [])
-  const src = path.join(import.meta.dirname, '..', 'src')
-  assert.deepEqual(fs.readdirSync(src).filter((f) => /createClaude|\.\/claude\.ts/.test(fs.readFileSync(path.join(src, f), 'utf8'))), ['claude.ts'])
+  assert.ok(KNOWN.find((e) => e.id === 'claude')!.live)
 })

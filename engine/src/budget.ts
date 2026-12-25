@@ -4,6 +4,9 @@
 // Kept as small files under the inbox's data folder, so runs started from different checkouts
 // share them:
 //   engine-room/claude-limits.json   Claude's windows as the last Claude seat's stream gave them
+//   engine-room/claude-talk-limits.json  the same of the canvas's conversations (hold.ts). They have a
+//                                    sign-in of their own, which may be another account: no run and no
+//                                    ping goes by it
 //   engine-room/<vendor>/<run>.<n>   one file per paid call that is out, removed when it is back; one
 //                                    let through for somebody who is not a run is there too (hold.ts)
 // Codex writes its own windows to its own files (seats/room.ts). Everything here is read as
@@ -11,36 +14,45 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { canBe, carryOn } from './seats/room.ts'
 import type { Limits } from './seats/room.ts'
 
 export type Vendor = 'claude' | 'codex'
 export const isVendor = (seat: string): seat is Vendor => seat === 'claude' || seat === 'codex'
 
 export const roomDir = (data: string): string => path.join(data, 'engine-room')
-const limitsFile = (data: string): string => path.join(roomDir(data), 'claude-limits.json')
+// Whose calls to Claude showed the figures.
+export type Whose = 'runs' | 'conversations'
+const limitsFile = (data: string, whose: Whose): string => path.join(roomDir(data), whose === 'runs' ? 'claude-limits.json' : 'claude-talk-limits.json')
 
 // A call that is out for longer than this is not counted: its run died without taking its file.
 const OUT_MAX_MS = 6 * 3_600_000
 
-// Claude's windows as last heard, by whichever run heard them. The newest is kept.
-export function keepClaudeLimits(data: string, limits: Limits): void {
+// Figures from further ahead of the clock than this are not known: the clock was wrong as they were kept.
+const AHEAD_MS = 5 * 60_000
+
+// Claude's windows as last heard, by whichever call heard them. The newest are kept, and with them a window
+// that they do not have and the ones before did (`carryOn`).
+export function keepClaudeLimits(data: string, limits: Limits, whose: Whose = 'runs'): void {
   try {
-    const had = readClaudeLimits(data)
+    const had = readClaudeLimits(data, whose)
     if (had && had.at >= limits.at) return
     fs.mkdirSync(roomDir(data), { recursive: true })
-    const file = limitsFile(data)
-    fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(limits))
+    const file = limitsFile(data, whose)
+    fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(carryOn(had, limits)))
     fs.renameSync(`${file}.${process.pid}.tmp`, file)
   } catch {
     // Not kept: the next call's figures will be.
   }
 }
 
-export function readClaudeLimits(data: string): Limits | null {
+export function readClaudeLimits(data: string, whose: Whose = 'runs'): Limits | null {
   try {
-    const v = JSON.parse(fs.readFileSync(limitsFile(data), 'utf8')) as Limits
-    // Kept from the last engine Claude call: Claude used anywhere else since is not seen (#73).
-    return typeof v?.at === 'number' && Array.isArray(v.windows) ? { at: v.at, windows: v.windows, source: 'last call' } : null
+    const v = JSON.parse(fs.readFileSync(limitsFile(data, whose), 'utf8')) as Limits
+    if (typeof v?.at !== 'number' || v.at > Date.now() + AHEAD_MS) return null
+    const windows = v.windows.filter((w) => canBe(w, w.at ?? v.at))
+    // Kept from the last call of theirs: Claude used anywhere else since is not seen (#73).
+    return windows.length ? { at: v.at, windows, source: 'last call' } : null
   } catch {
     return null
   }

@@ -89,8 +89,8 @@ function world(t: TestContext, id: string) {
 const saysSome = (l: Line): boolean => l.kind === 'event' && l.event.type === 'say'
 const threads = (lines: Line[]) => lines.flatMap((l) => (l.kind === 'thread' ? [[l.how, l.thread.id]] : []))
 
-test('everybody there is has a rig here, and so have one that nobody can turn on yet and one more', () => {
-  assert.deepEqual(Object.keys(rigs), [...KNOWN.map((e) => e.id), 'claude', third.id])
+test('everybody there is has a rig here, and so has one more', () => {
+  assert.deepEqual(Object.keys(rigs), [...KNOWN.map((e) => e.id), third.id])
 })
 
 test('one more is an entry in the list: it is named, let through and looked at like the others', async (t) => {
@@ -280,6 +280,6 @@ test('who gets a text and what is added to it is said by the adapter, as it was 
   assert.match(goes, /Codex, at OpenAI.*its own instructions.*AGENTS\.md.*its own history/)
   // Seen with the real one: a line that it is an agent, and an environment with the path of its folder in it.
   const claude = createClaude({ program: () => ({ ok: false, problem: 'closed' }), folder: 'x', data: 'x', hold: { file: 'x', args: [] } }).goes
-  for (const said of [/Claude, at Anthropic, on your own sign-in/, /our fixed instructions/, /our one tool/, /a Claude agent/, /the path of an empty folder on this machine/, /the system and its version/, /the date/, /a folder of its own/, /How long Anthropic keeps it follows your own settings there/]) assert.match(claude, said)
+  for (const said of [/Claude, at Anthropic, on your own sign-in/, /our fixed instructions/, /our one tool/, /a Claude agent/, /the path of an empty folder on this machine/, /the system and its version/, /the date/, /a folder of its own/, /Settings that an organization put on this machine for everybody still hold/, /by what the last call of these conversations showed, and also by what your engine runs last saw, which may be of another account/, /How long Anthropic keeps it follows your own settings there/]) assert.match(claude, said)
   assert.match(createOffline().goes, /this machine.*nobody else/)
 })

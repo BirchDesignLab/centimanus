@@ -49,7 +49,7 @@ export type Talk = {
 const NOBODY = 'Nobody answers here: CENTIMANUS_TALK is not set.'
 /** What the state is where nobody can be asked. */
 export const noState = (why: string): Extract<TalkAnswer, { ok: true }> => ({ ok: true, providers: [], first: null, provider: 'none', ready: false, why })
-const FIX = 'Start the inbox with CENTIMANUS_TALK=offline for the script, or CENTIMANUS_TALK=codex for Codex.'
+const FIX = 'Start the inbox with CENTIMANUS_TALK=offline for the script, CENTIMANUS_TALK=codex for Codex, or CENTIMANUS_TALK=claude for Claude.'
 const DIED = 'The process that has the conversations stopped. What was said is kept. Ask again.'
 const SILENT = 'The process that has the conversations did not answer, so it was ended. What was said is kept. Ask again.'
 const TOO_LONG = 'The look took too long, so it was given up. Nothing was sent, and nothing was changed. Look again.'

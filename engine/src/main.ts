@@ -16,7 +16,7 @@
 //                         [--timeout-min <n>] [--at-once <n>] [--permission-mode <mode>] [--hold-max-min <n>] [--wait]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
 //   npm run engine -- room [--json] [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
-//   npm run engine -- room --hold codex
+//   npm run engine -- room --hold <codex|claude>
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //   npm run engine -- wait <run id> [--timeout-min <n>]
@@ -223,7 +223,7 @@ import { which } from './seats/proc.ts'
 import { LIVE_TIMEOUT_MS, codexLimitsNow, readCodexLiveAsync } from './seats/codexlive.ts'
 import { pingClaude, pingLine } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
-import { holdOne } from './hold.ts'
+import { heard, holdOne } from './hold.ts'
 import { figuresText, inForce, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
@@ -774,10 +774,11 @@ const codexAfterNow = (): (() => Promise<Limits | null>) | undefined =>
 // its own in place; a test's seats never make a paid call.
 const pingNow = (): (() => Promise<Ping>) | undefined => seams.ping ?? (seams.seats ? undefined : () => pingClaude(dataDir()))
 
-// `room --hold codex`: one paid call let through and counted, for a program that is not a run (hold.ts).
-// One JSON line says yes or no. After a yes it stays, with the call marked as out, until its input
-// closes. It pays for nothing. Input that closes before the answer ends it with no line and no mark.
-async function holdCommand(data: string): Promise<number> {
+// `room --hold <codex|claude>`: one paid call let through and counted, for a program that is not a run
+// (hold.ts). One JSON line says yes or no. After a yes it stays, with the call marked as out, until its input
+// closes; until then it takes what a call to Claude shows of the windows (`heard`). It pays for nothing, and
+// for Claude it starts nothing either. Input that closes before the answer ends it with no line and no mark.
+async function holdCommand(data: string, vendor: Vendor): Promise<number> {
   const stop = new AbortController()
   const input = process.stdin
   const closed = new Promise<null>((done) => stop.signal.addEventListener('abort', () => done(null)))
@@ -790,16 +791,12 @@ async function holdCommand(data: string): Promise<number> {
   process.on('exit', () => release())
   for (const s of ['SIGTERM', 'SIGHUP'] as const) process.on(s, () => process.exit(1))
 
-  const bin = found('codex')
-  const read = seams.codexLive ? seams.codexLive() : bin ? readCodexLiveAsync(bin, LIVE_TIMEOUT_MS) : null
-  const live = await Promise.race([read, closed])
-  // Nobody listens any more, and the read may still be under way: it is not waited for.
-  if (stop.signal.aborted) process.exit(0)
-  // With no answer, the figures in Codex's own files, as every check takes them.
-  const limits = live ?? codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), () => null)
-  const held = await holdOne({ data, limits, signal: stop.signal })
+  // The figures the last calls left are all there is of Claude's: those of the runs, and those of the conversations.
+  const figures = vendor === 'claude' ? { limits: readClaudeLimits(data), own: readClaudeLimits(data, 'conversations') } : { limits: await codexForHold(stop.signal, closed) }
+  const held = await holdOne({ vendor, data, ...figures, signal: stop.signal })
   if (!held) return 0
   release = held.release
+  if (vendor === 'claude' && held.answer.ok) input.on('data', heard(data))
   if (!stop.signal.aborted) say(JSON.stringify(held.answer))
   if (!held.answer.ok) {
     input.destroy()
@@ -810,6 +807,17 @@ async function holdCommand(data: string): Promise<number> {
   return 0
 }
 
+// Codex's windows for a hold, asked of its account now. It ends this process when `closed` comes first.
+async function codexForHold(signal: AbortSignal, closed: Promise<null>): Promise<Limits | null> {
+  const bin = found('codex')
+  const read = seams.codexLive ? seams.codexLive() : bin ? readCodexLiveAsync(bin, LIVE_TIMEOUT_MS) : null
+  const live = await Promise.race([read, closed])
+  // Nobody listens any more, and the read may still be under way: it is not waited for.
+  if (signal.aborted) process.exit(0)
+  // With no answer, the figures in Codex's own files, as every check takes them.
+  return live ?? codexLimitsNow(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), () => null)
+}
+
 export async function roomCommand(argv: string[]): Promise<number> {
   const data = dataDir()
   const file = limitsFile(data)
@@ -817,8 +825,9 @@ export async function roomCommand(argv: string[]): Promise<number> {
   let asJson = false
   let refresh = false
   if (argv.some((a) => a === '--hold' || a.startsWith('--hold='))) {
-    if (argv.length !== 2 || argv[0] !== '--hold' || argv[1] !== 'codex') throw new Error('--hold is given alone and for Codex only: npm run engine -- room --hold codex')
-    return holdCommand(data)
+    const [flag, vendor] = argv
+    if (argv.length !== 2 || flag !== '--hold' || (vendor !== 'codex' && vendor !== 'claude')) throw new Error('--hold is given alone and for one of the two: npm run engine -- room --hold <codex|claude>')
+    return holdCommand(data, vendor)
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
@@ -829,7 +838,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
       if (v === undefined) throw new Error('--set needs <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n>, or =default to take one away')
       set = v
     } else if (a.startsWith('--set=')) set = a.slice('--set='.length)
-    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default> | --hold codex`)
+    else throw new Error(`unknown option ${a}; usage: npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default> | --hold <codex|claude>`)
   }
   if (asJson && set !== null) throw new Error('--json and --set are not given together: --set changes a limit, --json reads the room')
   if (refresh && set !== null) throw new Error('--refresh and --set are not given together: --set changes a limit, --refresh reads the room')
@@ -857,11 +866,11 @@ export async function roomCommand(argv: string[]): Promise<number> {
   if (asJson) {
     // The same facts as the lines below, as fields, for the inbox page. One object, nothing else printed.
     const folder = dataFolder()
-    const vendor = (v: Vendor, who: string, limits: Limits | null, status: SignIn) => vendorRoom(v, who, limits, callsOut(data, v, now), now, inForce(read[v], undefined), status)
+    const vendor = (v: Vendor, who: string, limits: Limits | null, status: SignIn, own?: Limits | null) => vendorRoom(v, who, limits, callsOut(data, v, now), now, inForce(read[v], undefined), status, own)
     const report: RoomReport = {
       at: now,
       vendors: {
-        claude: vendor('claude', 'Claude', readClaudeLimits(data), claude),
+        claude: vendor('claude', 'Claude', readClaudeLimits(data), claude, readClaudeLimits(data, 'conversations')),
         codex: vendor('codex', 'Codex', codexNow(), codex),
       },
       problems: read.problems,

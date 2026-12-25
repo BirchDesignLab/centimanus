@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { keepClaudeLimits, markOut } from '../src/budget.ts'
+import { holdOne } from '../src/hold.ts'
 import { roomCommand, seams } from '../src/main.ts'
 import { dataFolder } from '../src/paths.ts'
-import { BUDGETS, ROOM_DEFAULTS, admit, codexRoom, inForce, isUsageWall, limitsIn, readCodexLimits, readLimits, setLimit, wallUntil } from '../src/seats/room.ts'
+import { BUDGETS, ROOM_DEFAULTS, admit, codexRoom, inForce, isUsageWall, limitsIn, noLimits, oldFigures, readCodexLimits, readLimits, setLimit, vendorRoom, wallUntil } from '../src/seats/room.ts'
+import type { Limits, SignIn } from '../src/seats/room.ts'
 import { limits, signedIn, tmp } from './helpers.ts'
 
 const NOW = Date.parse('2026-11-24T12:00:00Z')
@@ -502,6 +505,46 @@ test('room: says which data folder it is using and why, on one line', async () =
 })
 
 // ---------- room --json ----------
+test("room --json: the conversations' own figures stand beside the runs', with what a hold would say by both", async () => {
+  const now = Date.now(), f = noLimits(), data = tmp('engine-data-')
+  const of = (runs: Limits | null, own: Limits | null, out = 0, state: SignIn = 'signed in') => vendorRoom('claude', 'Claude', runs, out, now, f.claude, state, own)
+  const runs = limits(now, 10, 20), mine = limits(now, 30, 40, 90 * 60_000, 5 * HOUR)
+  const both = of(runs, mine)
+  assert.deepEqual([both.windows.fiveHour.usedPercent, both.windows.weekly.usedPercent, both.ageMinutes, both.mayStart], [10, 20, 1, { ok: true, refusal: null }])
+  assert.deepEqual(both.conversations, {
+    windows: { fiveHour: { usedPercent: 30, resetsAt: mine.windows[0]?.resetsAt }, weekly: { usedPercent: 40, resetsAt: mine.windows[1]?.resetsAt } },
+    figuresAt: mine.at, ageMinutes: 90, old: oldFigures(mine, now, 60), mayStart: { ok: true, refusal: null },
+  })
+  assert.match(both.conversations?.old ?? '', /90 minutes old/)
+  const none = { usedPercent: null, resetsAt: null }
+  assert.deepEqual(of(runs, null).conversations, { windows: { fiveHour: none, weekly: none }, figuresAt: null, ageMinutes: null, old: oldFigures(null, now, 60), mayStart: { ok: true, refusal: null } })
+  assert.equal(vendorRoom('codex', 'Codex', runs, 0, now, f.codex, 'signed in').conversations, null)
+  assert.equal(of(runs, mine, 0, 'signed out').conversations?.mayStart.ok, true, 'the sign-in of the runs says nothing of theirs')
+
+  // `mayStart` stays that of the runs, and the one beside it is the hold's own word.
+  for (const [r, m, out, runsMay] of [[limits(now, 10, 95), limits(now, 1, 1), 0, false], [runs, limits(now, 95, 1), 0, true], [null, limits(now, 89, 1), 5, true], [limits(now, 89, 1), null, 5, false]] as const) {
+    const room = of(r, m, out), may = room.conversations?.mayStart
+    assert.deepEqual([room.mayStart.ok, may?.ok], [runsMay, false])
+    const at = tmp('engine-data-')
+    for (let n = 0; n < out; n++) markOut(at, 'claude', 'en_a', n, now)
+    const held = await holdOne({ vendor: 'claude', data: at, limits: r, own: m, signal: new AbortController().signal, now: () => now, settle: async () => {} })
+    assert.ok(held && !held.answer.ok && may?.refusal)
+    assert.equal(may.refusal, `${held.answer.plain}${held.answer.until ? `, until ${new Date(held.answer.until).toISOString()}` : ''} ${held.answer.fix}`)
+  }
+
+  // The command reads each from its own file.
+  keepClaudeLimits(data, runs)
+  keepClaudeLimits(data, mine, 'conversations')
+  await inRoom(data, async (lines) => {
+    assert.equal(await roomCommand(['--json']), 0)
+    const { claude, codex } = JSON.parse(lines[0] as string).vendors
+    assert.deepEqual([claude.windows.fiveHour.usedPercent, claude.conversations.windows.fiveHour.usedPercent, claude.conversations.ageMinutes, codex.conversations], [10, 30, 90, null])
+    lines.length = 0
+    assert.equal(await roomCommand([]), 0)
+    assert.match(lines.join('\n'), /^Claude: five-hour 10 percent, weekly 20 percent/m)
+  })
+})
+
 test('room --json: one object with both vendors, their sign-in, windows, limits, reserves, calls out, and the folder and file', async () => {
   const data = tmp('engine-data-')
   const now = Date.now()

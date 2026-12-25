@@ -2,12 +2,15 @@
 // asks before they send.
 //
 // IT IS FREE AND CHANGES NOTHING. Two fixed commands are started, with no shell: the program's own
-// `--version`, and the engine's `room --json`, which the inbox's Room runs too. No message, no thread, no
-// app server of ours, no hold and no mark. The rules for room are the engine's: what is said of it here is
+// `--version`, and the engine's `room --json`, which the inbox's Room runs too. The engine starts more by that:
+// it asks both programs whether the person is signed in (`codex login status`, `claude auth status`), and
+// Codex's own app server for its figures. No message, no thread, no app server of ours, no hold and no mark. The rules for room are the engine's: what is said of it here is
 // its own words, and no figure is weighed.
 //
 // IT IS NO PROMISE. `ready` is true only when every item is. What could not be learned is `not known`,
 // which is neither ready nor missing. A message asks for its own hold all the same (`hold.ts`).
+//
+// Here is the look at Codex, and what every look has. The one at Claude is in `look-claude.ts`.
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
@@ -27,12 +30,12 @@ export const ROOM: Program = {
   args: ['--disable-warning=ExperimentalWarning', path.resolve(import.meta.dirname, '..', '..', 'engine', 'src', 'main.ts'), 'room', '--json'],
 }
 
-const TIMES = {
+export const TIMES = {
   version: 10_000,
   /** The engine's own limits come first: ten seconds for a sign-in, and twenty for the windows after it. */
   room: 40_000,
 }
-const MOST = { version: 4 * 1024, room: 256 * 1024 }
+export const MOST = { version: 4 * 1024, room: 256 * 1024 }
 
 export type Item = {
   what: 'who answers' | 'second yes' | 'program' | 'version' | 'sign-in' | 'windows' | 'one more call'
@@ -68,14 +71,14 @@ export const UNSEEN = [
 ]
 
 const LEAVES = 'Each message leaves this machine, goes to OpenAI on your own Codex sign-in, and uses your Codex allowance.'
-const AGAIN = 'Look again in a moment.'
-const item = (what: Item['what'], is: Item['is'], words: string, fix: string | null = null): Item => ({ what, is, words, fix })
-const after = (what: Item['what'], why: string): Item => item(what, 'not known', `Not looked at: ${why}.`)
+export const AGAIN = 'Look again in a moment.'
+export const item = (what: Item['what'], is: Item['is'], words: string, fix: string | null = null): Item => ({ what, is, words, fix })
+export const after = (what: Item['what'], why: string): Item => item(what, 'not known', `Not looked at: ${why}.`)
 
 type Fields = Record<string, unknown>
-const record = (v: unknown): Fields => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Fields) : {})
+export const record = (v: unknown): Fields => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Fields) : {})
 /** The engine's words as a sentence of their own. */
-const sentence = (v: unknown): string => {
+export const sentence = (v: unknown): string => {
   const s = scrub(v)
   return s && `${s[0]!.toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`
 }
@@ -92,17 +95,37 @@ function versionItem(ran: Ran): Item {
     : item('version', 'missing', `This Codex is ${version}. This was written for ${CODEX_VERSION} and takes no other.`, `Install version ${CODEX_VERSION} of Codex.`)
 }
 
+/** What the engine is given: the data folder to look at, and of Codex its home. */
+export const roomEnv = (o: Pick<LookOptions, 'env' | 'data'>): NodeJS.ProcessEnv => ({ ...envOf(o.env), CENTIMANUS_DATA: o.data })
+/** What the engine says of one of the two, and why there is nothing to go by where there is not. */
+export function roomOf(ran: Ran, vendor: 'codex' | 'claude'): { of: Fields; why: string } {
+  if (!ran.ok) return { of: {}, why: ran.why }
+  let of: Fields = {}
+  try {
+    of = record(record(record(JSON.parse(ran.text)).vendors)[vendor])
+  } catch {
+    // not its answer
+  }
+  return { of, why: 'what it said cannot be read' }
+}
+/** Where both windows stand, in words, or null when one is not known. */
+export function bothAt(of: Fields): string | null {
+  const windows = record(of.windows)
+  const [five, week] = [record(windows.fiveHour).usedPercent, record(windows.weekly).usedPercent]
+  return Number.isFinite(five) && Number.isFinite(week) ? `the five-hour window is at ${String(five)} percent, the weekly one at ${String(week)} percent` : null
+}
+/** Whether one more call may start, by the engine's `mayStart`. `hangs` is what else has to be known for a yes and is not. */
+export function callItem(may: Fields, hangs: string | null): Item {
+  const refusal = may.ok === false ? sentence(may.refusal) : ''
+  return refusal ? item('one more call', 'missing', refusal, 'Wait until there is room again, or change the setting it names, in the Room of the inbox.')
+    : may.ok !== true ? item('one more call', 'not known', 'Whether one more call may start could not be learned from the engine.', AGAIN)
+      : hangs ? after('one more call', hangs)
+        : item('one more call', 'ready', 'The engine would let one more call start now. It is asked again as you send.')
+}
+
 /** The engine's answer as three items. What is not in the form it has is not known. */
 function roomItems(ran: Ran): Item[] {
-  let codex: Fields = {}
-  let why = ran.ok ? 'what it said cannot be read' : ran.why
-  if (ran.ok) {
-    try {
-      codex = record(record(record(JSON.parse(ran.text)).vendors).codex)
-    } catch {
-      // not its answer
-    }
-  }
+  let { of: codex, why } = roomOf(ran, 'codex')
   const signIn = record(codex.signIn)
   const state = signIn.state
   if (typeof state !== 'string') return [item('sign-in', 'not known', `Whether Codex is signed in could not be learned from the engine: ${why}.`, AGAIN), after('windows', 'the engine did not say'), after('one more call', 'the engine did not say')]
@@ -115,21 +138,12 @@ function roomItems(ran: Ran): Item[] {
     ]
   }
 
-  const windows = record(codex.windows)
-  const [five, week] = [record(windows.fiveHour).usedPercent, record(windows.weekly).usedPercent]
-  const known = Number.isFinite(five) && Number.isFinite(week)
+  const at = bothAt(codex)
   const old = codex.source === 'last call' && Number.isFinite(codex.ageMinutes)
-  const figures = known && codex.source === 'live'
-    ? item('windows', 'ready', `Read just now: the five-hour window is at ${String(five)} percent, the weekly one at ${String(week)} percent.`)
-    : item('windows', 'not known', known && old ? `Codex did not give its figures now. The last ones known are ${String(codex.ageMinutes)} minutes old.` : 'Codex did not give the figures of both its windows.', AGAIN)
-
-  const may = record(codex.mayStart)
-  const refusal = may.ok === false ? sentence(may.refusal) : ''
-  const call = refusal ? item('one more call', 'missing', refusal, 'Wait until there is room again, or change the setting it names, in the Room of the inbox.')
-    : may.ok !== true ? item('one more call', 'not known', 'Whether one more call may start could not be learned from the engine.', AGAIN)
-      : figures.is !== 'ready' ? after('one more call', 'it hangs on both windows')
-        : item('one more call', 'ready', 'The engine would let one more call start now. It is asked again as you send.')
-  return [item('sign-in', 'ready', 'Codex is signed in.'), figures, call]
+  const figures = at && codex.source === 'live'
+    ? item('windows', 'ready', `Read just now: ${at}.`)
+    : item('windows', 'not known', at && old ? `Codex did not give its figures now. The last ones known are ${String(codex.ageMinutes)} minutes old.` : 'Codex did not give the figures of both its windows.', AGAIN)
+  return [item('sign-in', 'ready', 'Codex is signed in.'), figures, callItem(record(codex.mayStart), figures.is !== 'ready' ? 'it hangs on both windows' : null)]
 }
 
 /** Runs commands that say something and end, and ends those that are left when it is closed. */
@@ -204,13 +218,24 @@ export const oneLine = (provider: ProviderId | 'none', only: Item): Looker => ({
   look: async () => ({ provider, ready: only.is === 'ready', items: [only], unseen: [] }), close: async () => {},
 })
 
+/** A look whose items are learned anew each time, by commands that it may run. */
+export function looker(provider: ProviderId, unseen: string[], items: (run: ReturnType<typeof runner>['run']) => Promise<Item[]>): Looker {
+  const { run, close } = runner()
+  let going: Promise<Look> | null = null
+  const look = async (): Promise<Look> => {
+    const all = await items(run)
+    return { provider, ready: all.every((i) => i.is === 'ready'), items: all, unseen }
+  }
+  return {
+    look: () => (going ??= look().finally(() => { going = null })),
+    close,
+  }
+}
+
 /** The look at Codex. */
 export function createLook(o: LookOptions): Looker {
   const times = { ...TIMES, ...o.times }
-  const { run, close } = runner()
-  let going: Promise<Look> | null = null
-
-  async function codex(): Promise<Item[]> {
+  return looker('codex', UNSEEN, async (run) => {
     const yes = o.yes ? item('second yes', 'ready', `The second yes is given. ${LEAVES}`)
       : item('second yes', 'missing', `The second yes is not given. ${o.odd ? `${o.odd} ` : ''}It is yours to give and nobody else's. ${LEAVES}`, 'Start the inbox with CENTIMANUS_TALK_LIVE=yes set as well.')
     const found = o.program()
@@ -221,18 +246,7 @@ export function createLook(o: LookOptions): Looker {
         after('version', why), after('sign-in', why), after('windows', why), after('one more call', why),
       ]
     }
-    const env = envOf(o.env)
-    const [version, room] = await Promise.all([run(found, env, times.version, MOST.version), run(o.room, { ...env, CENTIMANUS_DATA: o.data }, times.room, MOST.room)])
+    const [version, room] = await Promise.all([run(found, envOf(o.env), times.version, MOST.version), run(o.room, roomEnv(o), times.room, MOST.room)])
     return [yes, item('program', 'ready', 'Codex is on this machine.'), versionItem(version), ...roomItems(room)]
-  }
-
-  async function look(): Promise<Look> {
-    const items = await codex()
-    return { provider: 'codex', ready: items.every((i) => i.is === 'ready'), items, unseen: UNSEEN }
-  }
-
-  return {
-    look: () => (going ??= look().finally(() => { going = null })),
-    close,
-  }
+  })
 }

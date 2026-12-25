@@ -478,6 +478,7 @@ test('a look is for the page itself, and with no setting it is one line that sta
   assert.equal(r.status, 200)
   // The server says it in the words the conversations have for it, and has no need of them.
   assert.deepEqual(r.json, { ok: true, ...await lookOf({}, b.data).look() })
+  assert.match(JSON.stringify(r.json), /CENTIMANUS_TALK=offline for .*=codex for Codex, .*=claude for Claude/)
   assert.equal(b.children.length, 0)
   const on = await bench(t, OFFLINE)
   assert.equal((await on.get(LOOK)).status, 403)
