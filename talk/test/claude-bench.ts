@@ -13,7 +13,13 @@ import { begun, closing, folder, reading, talkOn } from './helpers.ts'
 const FAKE = path.join(import.meta.dirname, 'fake-claude.ts')
 const HOLDER = path.join(import.meta.dirname, 'fake-hold.mjs')
 
-type How = { beside?: number[]; pid: number; args: string[]; cwd: string; env: Record<string, string> }
+/** Names that a program could read and Claude Code is not to be given, of each family there is. */
+export const FOREIGN = {
+  NODE_OPTIONS: '--no-warnings', BUN_OPTIONS: 'x', API_TIMEOUT_MS: '1', AWS_BEARER_TOKEN_BEDROCK: 'x', AWS_PROFILE: 'x', GOOGLE_APPLICATION_CREDENTIALS: 'x', OTEL_EXPORTER_OTLP_ENDPOINT: 'x', USE_STAGING_OAUTH: '1',
+  USE_BUILTIN_RIPGREP: '0', FORCE_AUTOUPDATE_PLUGINS: '1', DEBUG: '1', DO_NOT_TRACK: '1', IS_DEMO: '1', NODE_TLS_REJECT_UNAUTHORIZED: '0', GITHUB_TOKEN: 'x', NOBODY_KNOWS_THIS: 'x',
+}
+
+type How = { beside?: number[]; pid: number; args: string[]; cwd: string; env: Record<string, string>; names: string[] }
 export type Heard = {
   method?: string; uuid?: string; message?: { content: string }; client_composed?: boolean; closed?: true; begun?: true; started?: How; version?: How; tools?: { name: string }[]
   request?: Record<string, unknown>; response?: { response?: { mcp_response?: { id: number; result?: { isError?: boolean; content?: { text: string }[] }; error?: unknown } } }
@@ -29,7 +35,7 @@ export function claudeBench(t: TestContext, first: Plan = {}, o: Partial<ClaudeO
   const holds = (p: HoldPlan): void => write('hold.json', p)
   plan(first)
   if (o.holds) holds(o.holds)
-  const env = { ...process.env, CODEX_HOME: 'x', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', ANTHROPIC_BASE_URL: 'x', claude_code_child_session: 'x', CLAUDE_CONFIG_DIR: 'x', CENTIMANUS_X: 'x', DISABLE_COMPACT: 'x', MAX_THINKING_TOKENS: '9999', mcp_timeout: '1', BASH_ENV: 'x' }
+  const env = { ...process.env, ...FOREIGN, CODEX_HOME: 'x', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', ANTHROPIC_BASE_URL: 'x', claude_code_child_session: 'x', CLAUDE_CONFIG_DIR: 'x', CENTIMANUS_X: 'x', DISABLE_COMPACT: 'x', MAX_THINKING_TOKENS: '9999', mcp_timeout: '1', BASH_ENV: 'x' }
   const provider = () => createClaude({ program: (args) => ({ ok: true, program: { file: process.execPath, args: [FAKE, fake, ...args] } }), folder: path.join(data, 'empty'), data: dir, hold: { file: process.execPath, args: [HOLDER, fake] }, env, ...o })
   const make = () => {
     const talk = talkOn(data, provider(), { cancelMs: o.cancelMs ?? 20_000 })

@@ -5,8 +5,11 @@
 //   go            made by the test: a message that is held for it (`wait`) goes on
 //   heard.jsonl   everything it was told, with how it was started, for the test to read
 //
-// It keeps its sessions where the real one does: a file for each in `projects` of its config folder.
+// It keeps its sessions where the real one does: a file for each in `projects` of its config folder, with the
+// kinds of line the real one had, in their order, each hanging on the one before it (`parentUuid`). They have
+// the fields that somebody here could read, and no others.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -18,6 +21,12 @@ export type Step =
   | { whole: string }
   /** Our tool, called over the pipe. */
   | { call: unknown; id?: string; over?: Line }
+  /** Our tool, called several times in one answer of the model. */
+  | { calls: unknown[] }
+  /** The answer was cut by its length, and Claude Code asks the model for the rest by itself. */
+  | { cut: true }
+  /** The session is shortened before the model is asked: a summary is put in the place of what was in it. */
+  | { shorten: true }
   /** Another tool: the model writes that it wants it. `late`: only the finished line says so. */
   | { use: string; late?: true }
   | { line: Line }
@@ -57,7 +66,7 @@ function main(dir: string, args: string[]): void {
   const plan = JSON.parse(fs.readFileSync(at('plan.json'), 'utf8')) as Plan
   const note = (v: unknown): void => fs.appendFileSync(at('heard.jsonl'), `${JSON.stringify(v)}\n`)
   const put = (v: Line): void => void process.stdout.write(`${JSON.stringify(v)}\n`)
-  const how = { pid: process.pid, args, cwd: process.cwd(), env: Object.fromEntries(Object.entries(process.env).filter(([k]) => /CLAUDE|ANTHROPIC|CODEX|OPENAI|CENTIMANUS|ONETOOL|^(ENABLE|DISABLE|MAX|MCP|BASH)_/i.test(k))) }
+  const how = { pid: process.pid, args, cwd: process.cwd(), env: Object.fromEntries(Object.entries(process.env).filter(([k]) => /CLAUDE|ANTHROPIC|CODEX|OPENAI|CENTIMANUS|ONETOOL|^(ENABLE|DISABLE|MAX|MCP|BASH)_/i.test(k))), names: Object.keys(process.env) }
   if (args[0] === '--version') {
     note({ version: how })
     process.stdout.write(plan.version?.says ?? '2.1.331 (Claude Code)\n')
@@ -81,6 +90,15 @@ function main(dir: string, args: string[]): void {
   const kept = path.join(process.env.CLAUDE_CONFIG_DIR!, 'projects', 'made-up', `${id}.jsonl`)
   const keep = (v: Line): void => fs.appendFileSync(kept, `${JSON.stringify({ ...v, sessionId: id })}\n`)
   const now = (): string => new Date().toISOString()
+  // The last line that has an id, and whether nothing has come yet to the last one from the person's side.
+  let last: string | null = null, waiting = false
+  /** A line with a place in the session: after the last one, or after another. It gives its id. */
+  const link = (v: Line, on = last): string => {
+    const uuid = (v.uuid as string | undefined) ?? crypto.randomUUID()
+    keep({ parentUuid: on, isSidechain: false, ...v, uuid, timestamp: now(), version: '2.1.331' })
+    if (v.message) waiting = v.type === 'user'
+    return last = uuid
+  }
   if (resumed && (plan.gone || !fs.existsSync(kept))) {
     put({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: id, errors: [`No conversation found with session ID: ${id}`] })
     process.exitCode = 1
@@ -88,6 +106,11 @@ function main(dir: string, args: string[]): void {
   }
   if (!resumed && fs.existsSync(kept)) return void process.exit(1)
   fs.mkdirSync(path.dirname(kept), { recursive: true })
+  for (const l of resumed ? fs.readFileSync(kept, 'utf8').trim().split('\n').map((x) => JSON.parse(x) as Line) : []) {
+    if (typeof l.uuid !== 'string') continue
+    last = l.uuid
+    if (l.message) waiting = l.type === 'user'
+  }
 
   let asks = 0, messages = 0, open: { id: string; index: number } | null = null, said = '', block = -1, user = ''
   const answers = new Map<string, (v: Line) => void>()
@@ -101,9 +124,13 @@ function main(dir: string, args: string[]): void {
   }
   const rpc = (message: Line): Promise<Line> => ask({ subtype: 'mcp_message', server_name: 'design', message: { jsonrpc: '2.0', ...message } })
   const stream = (event: Line): void => put({ type: 'stream_event', event, session_id: id, parent_tool_use_id: null })
-  const message = (content: Line[], over: Line = {}): void => {
+  const message = (content: Line[], over: Line = {}): string => {
     put({ type: 'assistant', message: { id: open?.id ?? 'none', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content }, session_id: id, parent_tool_use_id: null, ...over })
-    keep({ type: 'assistant', uuid: `a${messages}`, timestamp: now(), message: { role: 'assistant', content } })
+    return link({ type: 'assistant', message: { role: 'assistant', model: 'claude-haiku-5-5', content } })
+  }
+  /** What stands in the person's place and nobody typed: in a list on the wire, and in the file as it is. */
+  const own = (text: string, more: Line = {}): void => {
+    put({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, session_id: id, parent_tool_use_id: null, uuid: link({ type: 'user', message: { role: 'user', content: text }, ...more }) })
   }
   const begin = (): { id: string; index: number } => {
     if (open) return open
@@ -127,7 +154,25 @@ function main(dir: string, args: string[]): void {
     open = null
   }
   const result = (reason: string, more: Line = {}): void => {
-    put({ type: 'result', subtype: 'success', is_error: false, terminal_reason: reason, session_id: id, user_message_uuid: user, result: 'x', ...more })
+    put({ type: 'result', subtype: 'success', is_error: false, terminal_reason: reason, session_id: id, user_message_uuid: user, result: 'x', permission_denials: [], ...more })
+    if (reason !== 'completed') process.exitCode = 1
+    link({ type: 'attachment', attachment: { type: 'prompt_snapshot' } })
+    keep({ type: 'last-prompt', leafUuid: last })
+    keep({ type: 'cost-state' })
+  }
+  /** Calls of our tool in one answer: each is a line of its own, and what it was answered hangs on it. */
+  const called = async (all: { input: unknown; id?: string | undefined; more?: Line | undefined }[]): Promise<void> => {
+    const made = all.map(({ input, id: given, more }, i) => {
+      const tool = given ?? `toolu_${asks}_${i}`, use = { type: 'tool_use', id: tool, name: 'mcp__design__propose' }
+      start({ ...use, input: {} })
+      return { tool, input, more, line: message([{ ...use, input }], { tool_use_meta: [{ id: tool, display_name: 'Propose', server_display_name: 'design', tool_name: 'propose' }] }) }
+    })
+    for (const { tool, input, more, line } of made) {
+      const answer = await rpc({ id: 100 + asks, method: 'tools/call', params: { name: 'propose', arguments: input, _meta: { 'claudecode/toolUseId': tool }, ...more } })
+      const content = [{ type: 'tool_result', tool_use_id: tool, content: answer.content, ...(answer.isError ? { is_error: true } : {}) }]
+      put({ type: 'user', message: { role: 'user', content }, session_id: id, parent_tool_use_id: null, uuid: link({ type: 'user', message: { role: 'user', content } }, line) })
+    }
+    over()
   }
 
   const run = async (steps: Step[]): Promise<void> => {
@@ -140,15 +185,19 @@ function main(dir: string, args: string[]): void {
         said += s.delta
         stream({ type: 'content_block_delta', index: open!.index, delta: { type: 'text_delta', text: s.delta } })
       } else if ('whole' in s) message([{ type: 'text', text: s.whole }])
-      else if ('call' in s) {
-        const tool = s.id ?? `toolu_${asks}`, use = { type: 'tool_use', id: tool, name: 'mcp__design__propose' }
-        start({ ...use, input: {} })
-        message([{ ...use, input: s.call }])
-        const answer = await rpc({ id: 100 + asks, method: 'tools/call', params: { name: 'propose', arguments: s.call, _meta: { 'claudecode/toolUseId': tool }, ...s.over } })
-        const content = [{ type: 'tool_result', tool_use_id: tool, content: answer.content, ...(answer.isError ? { is_error: true } : {}) }]
-        put({ type: 'user', message: { role: 'user', content }, session_id: id, parent_tool_use_id: null, uuid: `r${asks}` })
-        keep({ type: 'user', uuid: `r${asks}`, timestamp: now(), isSidechain: false, message: { role: 'user', content } })
+      else if ('call' in s) await called([{ input: s.call, id: s.id, more: s.over }])
+      else if ('calls' in s) await called(s.calls.map((input) => ({ input })))
+      else if ('cut' in s) {
+        if (said) message([{ type: 'text', text: said }])
+        said = ''
         over()
+        own('Output token limit hit. Resume directly, no apology.', { isMeta: true })
+      } else if ('shorten' in s) {
+        put({ type: 'system', subtype: 'status', status: 'compacting', session_id: id })
+        put({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: id })
+        put({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 995_009 }, session_id: id })
+        link({ type: 'system', subtype: 'compact_boundary' }, null)
+        own('This session is being continued from a previous conversation.', { isCompactSummary: true })
       } else if ('use' in s) {
         const use = { type: 'tool_use', id: 'toolu_x', name: s.use, input: {} }
         if (s.late) begin()
@@ -189,13 +238,21 @@ function main(dir: string, args: string[]): void {
       interrupted()
       if (plan.interrupt === 'goes on') return
       if (said) message([{ type: 'text', text: said }], { aborted: true })
-      keep({ type: 'user', uuid: 'marker', timestamp: now(), message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
+      link({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
       over()
       return result('aborted_streaming', { subtype: 'error_during_execution', is_error: true, errors: ['x'], result: undefined })
     }
     user = m.uuid as string
     keep({ type: 'queue-operation', operation: 'enqueue', timestamp: now(), content: (m.message as Line).content })
-    keep({ type: 'user', uuid: user, timestamp: now(), isSidechain: false, promptSource: 'sdk', message: m.message })
+    keep({ type: 'queue-operation', operation: 'dequeue', timestamp: now() })
+    // After a stop, or an answer that never came.
+    if (waiting) link({ type: 'assistant', message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } })
+    link({ type: 'user', uuid: user, promptSource: 'sdk', message: m.message })
+    if (!resumed) for (const type of ['environment', 'model', 'session_context', 'date', 'prompt_snapshot']) link({ type: 'attachment', attachment: { type } })
+    // What was sent is kept beside the session: that line has a message, and no place among the others.
+    keep({ type: 'api-request-shape', timestamp: now() })
+    keep({ type: 'api-request-blob', hash: 'x', message: { role: 'user', content: [{ type: 'text', text: '# Environment' }] } })
+    keep({ type: 'api-request', timestamp: now() })
     if (plan.unheard) process.exit(3)
     while (plan.wait && !fs.existsSync(at('go'))) await new Promise((resolve) => setTimeout(resolve, 5))
     put({ type: 'command_lifecycle', command_uuid: user, state: 'started', session_id: id })
@@ -204,7 +261,8 @@ function main(dir: string, args: string[]): void {
       note({ begun: true })
       put({
         type: 'system', subtype: 'init', cwd: process.cwd(), session_id: id, tools: ['mcp__design__propose'], mcp_servers: [{ name: 'design', status: 'connected', source: 'sdk' }], model: 'claude-haiku-5-5', permissionMode: 'dontAsk',
-        slash_commands: [], claude_code_version: '2.1.331', skills: [], plugins: [{ name: 'cc-plugin-privacy', path: 'builtin', source: 'cc-plugin-privacy@builtin' }], ...plan.init,
+        slash_commands: [], apiKeySource: 'ANTHROPIC_API_KEY', served_by_anthropic: true, claude_code_version: '2.1.331', skills: [],
+        plugins: ['agents-md', 'privacy', 'plugin-authoring'].map((n) => ({ name: `cc-plugin-${n}`, path: 'builtin', source: `cc-plugin-${n}@builtin` })), ...plan.init,
       })
       put({ type: 'system', subtype: 'status', status: 'requesting', session_id: id })
       put({ type: 'user', message: m.message, session_id: id, parent_tool_use_id: null, uuid: user, isReplay: true })
