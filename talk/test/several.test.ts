@@ -290,6 +290,11 @@ test('what one cannot do is not taken from it, and it is not asked to do it', (t
   assert.deepEqual([no?.code, no?.now?.thread], ['unseen turns', 'new'])
   d.send('two', { include: [] })
   assert.deepEqual([q.last().ask.thread, q.last().ask.before], [null, []])
+  // Nor has one that never spoke of a thread.
+  const e = begun(other)
+  e.send('one')
+  q.last().tell.ended({ how: 'done', last: 0 })
+  assert.deepEqual(stands(other, e.where, 'forgetful'), ['new', ['t1']])
 })
 
 test('the list says of each who it is and what it can, and a missing "can" is a no', (t) => {

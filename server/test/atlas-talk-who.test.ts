@@ -168,15 +168,19 @@ test('who is not in the list is read by its id, and nothing is sent in that conv
 })
 
 test('the head and the thread know a thread by the one it is of', async (t) => {
-  const { w, s } = await several(t, 'codex', third)
+  const { w, s } = await several(t, third, 'codex')
   await w.say(s, FIRST)
+  w.give()
+  w.net.talk.ask({ do: 'send', project: 'demo', conversation: s.now().current, provider: 'codex', message: 'e0', subject: SUBJECT, label: NAME, base: 0, text: FIRST, include: [] })
+  await settle()
   const by = { model: 'm', effort: 'low', version: '1' }
-  w.asks[0]!.tell.thread('new', { id: 'a', createdAt: 1, tool: 1 }, by)
+  w.asks[1]!.tell.thread('new', { id: 'a', createdAt: 1, tool: 1 }, by)
   w.give()
   await settle()
   assert.equal(s.now().heard.thread?.how, 'new')
   w.net.talk.ask({ do: 'new thread', project: 'demo', conversation: s.now().current, provider: 'third-one' })
   await settle()
+  assert.equal(w.journal(s).at(-1)?.kind, 'new thread')
   assert.equal(s.now().heard.thread?.how, 'new', 'another one\'s wish is not this one\'s')
   await elsewhere(w, s, 'third-one', 'e1')
   assert.deepEqual([s.now().heard.provider, s.now().heard.thread], ['third-one', null])
