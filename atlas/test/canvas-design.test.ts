@@ -7,7 +7,7 @@ import {
   MOST_STEPS, pin, redo, remove, retry, see, set, standing, told, undo, yoursIn,
 } from '../src/canvas/design.ts'
 import type { Design, Field, Seen } from '../src/canvas/design.ts'
-import { load, LONGEST_SAVE, save } from '../src/canvas/saved.ts'
+import { leftOut, load, LONGEST_SAVE, save } from '../src/canvas/saved.ts'
 import { done, failed, numbers, open, PROJECT, propose, say, shuffle, TALK } from './canvas-help.ts'
 
 const none = begin(PROJECT, TALK)
@@ -851,6 +851,7 @@ test('a saved design stays under its size, whatever was done: the oldest steps s
   assert.deepEqual([ids(shelved), piece(shelved, 'title')?.texts.text], [['title'], 'Mine'])
   let far = keeps
   for (let i = 0; i < 60; i++) far = undo(far)
+  const steps = (d: Design) => [d.past.length, d.next.length]
   for (const [name, d] of Object.entries({ long, keeps, discards, words, shelved, undone: undo(keeps), far })) {
     const text = save(d), l = load(text, PROJECT)
     assert.ok(text.length <= LONGEST_SAVE, `${name}: ${text.length}`)
@@ -859,9 +860,45 @@ test('a saved design stays under its size, whatever was done: the oldest steps s
     assert.equal(canUndo(l.design), canUndo(d), name)
     assert.deepEqual([shown(undo(l.design)), shown(undo(undo(l.design)))], [shown(undo(d)), shown(undo(undo(d)))], `${name}, undone`)
     assert.equal(save(l.design), text)
+    // What stayed behind is known before the page is left, and after it is opened again.
+    const left = leftOut(d)
+    assert.deepEqual([l.design.cut, steps(l.design)], [left, [d.past.length - left.undo, d.next.length - left.redo]], name)
+    assert.deepEqual([leftOut(l.design), d.cut], [{ undo: 0, redo: 0 }, { undo: 0, redo: 0 }], name)
   }
+  assert.ok(leftOut(keeps).undo > 0 && leftOut(far).redo > 0, JSON.stringify([keeps, far].map(leftOut)))
+  assert.deepEqual([words, first].map(leftOut), [{ undo: 0, redo: 0 }, { undo: 0, redo: 0 }])
   assert.ok(load(save(keeps), PROJECT).ok)
   assert.ok(save(first).length < 5_000)
+})
+
+test('undo steps that a save left out are counted on, until they would be gone anyway', () => {
+  let d = none
+  for (let i = 0; i < 60; i++) d = keep(full(d, 'n' + i, i))
+  const reopened = (d: Design): Design => { const l = load(save(d), PROJECT); assert.ok(l.ok); return l.design }
+  const once = reopened(d), { undo: gone } = once.cut
+  assert.ok(gone > 0 && once.past.length + gone === d.past.length)
+  // More of the same, saved again: both times count.
+  let more = once
+  for (let i = 60; i < 90; i++) more = keep(full(more, 'n' + i, i))
+  const left = leftOut(more).undo, twice = reopened(more)
+  assert.ok(left > 0)
+  assert.deepEqual([more.cut.undo, twice.cut.undo, shown(twice)], [gone, gone + left, shown(more)])
+  // A hundred acts on, no older step would be here in any case.
+  let on = once
+  for (let i = 0; on.past.length < MOST_STEPS; i++) {
+    on = set(on, 'p0', 'text', 'now ' + i)
+    assert.equal(on.cut.undo, Math.min(gone, MOST_STEPS - on.past.length))
+  }
+  assert.equal(on.cut.undo, 0)
+  // Redo steps go when there are no undo steps left to go, and an act that ends redo ends the count of them.
+  let back = d
+  while (canUndo(back)) back = undo(back)
+  const far = reopened(back)
+  assert.ok(far.cut.redo > 0 && far.cut.undo === 0 && far.next.length + far.cut.redo === back.next.length)
+  assert.deepEqual(set(far, 'p0', 'text', 'Mine').cut, { undo: 0, redo: 0 })
+  // A design saved before this was counted has no count, and one that is not a count is refused.
+  assert.ok(!save(first).includes('"cut"') && save(once).includes('"cut"'))
+  for (const cut of [{ undo: 0, redo: 0 }, { undo: -1, redo: 0 }, { undo: 1 }, 1, null]) assert.equal(load(JSON.stringify({ ...JSON.parse(save(once)), cut }), PROJECT).ok, false, JSON.stringify(cut))
 })
 
 test('any order and any duplication of a turn gives the same design', () => {

@@ -6,8 +6,8 @@ export {
   add, ask, begin, brief, BY_HAND, canDiscard, canKeep, canRedo, canUndo, choices, choose, clean, discard, fieldsOf, fit, grab, hear, hidden, hold, keep, letGo, MOST_PIECES,
   MOST_STEPS, offerOf, onItsWay, pin, redo, remove, retry, see, set, standing, told, undo, valueOf, withValue, yoursIn,
 } from './design.ts'
-export type { Brief, Choice, Design, Field, Heard, Piece, Seen, Standing, Value } from './design.ts'
-export { load, LONGEST_SAVE, save } from './saved.ts'
+export type { Brief, Choice, Design, Field, Heard, Piece, Seen, Standing, Steps, Value } from './design.ts'
+export { leftOut, load, LONGEST_SAVE, save } from './saved.ts'
 export type { Loaded } from './saved.ts'
 export { same } from './same.ts'
 export { find, isLive, LIMITS, reply, stateOf } from './turns.ts'

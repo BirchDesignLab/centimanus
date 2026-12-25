@@ -4,10 +4,10 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { DragEvent as Dragged, KeyboardEvent as Key, PointerEvent as Pointer, ReactNode } from 'react'
 import {
-  add, BY_HAND, canDiscard, canRedo, canUndo, choices, choose, COLUMNS, discard, find, grab, hold, keep, letGo, pin, redo, remove, retry, ROWS, same, see, set, standing,
+  add, BY_HAND, canDiscard, canRedo, canUndo, choices, choose, COLUMNS, discard, find, grab, hold, keep, leftOut, letGo, pin, redo, remove, retry, ROWS, same, see, set, standing,
   told, undo, withValue,
 } from '../../../../atlas/src/canvas/index.ts'
-import type { Box, Choice, Design, Field, Kind, Piece, Seen, Texts, Value } from '../../../../atlas/src/canvas/index.ts'
+import type { Box, Choice, Design, Field, Kind, Piece, Seen, Steps, Texts, Value } from '../../../../atlas/src/canvas/index.ts'
 import { Icon, Seal } from '../Icons.tsx'
 import type { IconName } from '../Icons.tsx'
 import { relief } from '../relief.ts'
@@ -16,7 +16,7 @@ import { Editor, Face, Sign, texts, ways } from './Face.tsx'
 import type { TextField, Written } from './Face.tsx'
 import { beside, cellFor, moved, resized, reveal, roomFor } from './place.ts'
 import type { Change } from './useCanvas.ts'
-import { askOf, discardLabel, keepLabel, keepOff, kinds, marksOf, nameOf, news, NOBODY, notes, placeOf, spoken, stateLine } from './words.ts'
+import { askOf, cutNotes, discardLabel, keepLabel, keepOff, kinds, marksOf, nameOf, news, NOBODY, notes, placeOf, spoken, stateLine } from './words.ts'
 import './canvas.css'
 
 type Props = {
@@ -56,6 +56,7 @@ export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle =
   const [wantsBefore, compare] = useState(false), [peek, look] = useState<{ id: string; field: Choice['field'] } | null>(null)
   const [editing, edit] = useState<{ id: string; field: TextField } | null>(null)
   const [spokenNow, speak] = useState(''), [out, setOut] = useState(false), [listed, list] = useState(false)
+  const [left, setLeft] = useState<Steps>({ undo: 0, redo: 0 })
   const drag = useRef<Drag | null>(null), inSight = useRef(true), resting = useRef(0), written = useRef<Written | null>(null)
 
   // What is said of the design is said of it with nothing in the hand, so that a press alone changes no word and no button.
@@ -65,7 +66,7 @@ export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle =
   const gone = open.filter((c) => c.field === 'piece' && c.mine === 'gone')
   const piece = pieces.find((p) => p.id === picked), asked = open.filter((c) => c.id === picked), ask = asked[0]
   const looking = ask && peek && peek.id === ask.id && peek.field === ask.field ? ask : undefined
-  const said = notes(rest), line = stateLine(rest, idle), keeps = keepLabel(rest), discards = discardLabel(rest)
+  const said = [...cutNotes(rest, left), ...notes(rest)], line = stateLine(rest, idle), keeps = keepLabel(rest), discards = discardLabel(rest)
 
   // The frame's size hangs on the room there is and on nothing that arrives.
   useLayoutEffect(() => {
@@ -153,6 +154,18 @@ export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle =
       since.current = 0
       if (words) speak(words)
     }, wait)
+    return () => clearTimeout(timer)
+  }, [design])
+
+  // What a saved copy has no room for is looked at when the design has come to rest, by when the page has saved it. Said
+  // aloud once, and not again for each step more.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const now = leftOut(design)
+      if (same(now, left)) return
+      if (!left.undo && !left.redo) speak(cutNotes(design, now).at(-1)!)
+      setLeft(now)
+    }, 700)
     return () => clearTimeout(timer)
   }, [design])
 
@@ -532,7 +545,7 @@ export function Canvas({ design, change, picked, pick, onCancel, onRetry, idle =
           const i = open.findIndex((c) => c.id === picked), next = open.slice(i + 1).find((c) => c.id !== picked) ?? open[0]!
           go(next.id)
         }}><Sign name="choice"/><b>{open.length}</b><span>to choose</span></Act>}
-        {tool('undo', 'Undo', () => does(undo), { off: !canUndo(design), each: true })}
+        {tool('undo', 'Undo', () => does(undo), { off: !canUndo(design), each: true, why: canUndo(design) || !design.cut.undo ? undefined : said[0] })}
         {tool('redo', 'Redo', () => does(redo), { off: !canRedo(design), each: true, why: said.find((n) => n.startsWith('Redo is off')) })}
       </div>
     </footer>

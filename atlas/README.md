@@ -224,7 +224,7 @@ What is still there:
 - **No answer writes over a hand edit.** Where one wants a field the person set to be something else, theirs stays in sight and the other is an open choice, mine or theirs, that can be undone.
 - **A follow-up builds on what is in sight,** kept or not. `keep` makes one revision of all of it, and `discard` goes back to the kept one. No event ever changes what is kept.
 - **Undo** goes through the person's own acts and never loses what arrived.
-- `save` and `load` do the whole design, with a version. A text that is not wholly valid, or is another project's, is refused with why. An answer that was still arriving comes back as one whose connection was lost. A saved text is at most 3,000,000 characters: what does not fit is left behind, the oldest undo steps first.
+- `save` and `load` do the whole design, with a version. A text that is not wholly valid, or is another project's, is refused with why. An answer that was still arriving comes back as one whose connection was lost. A saved text is at most 3,000,000 characters: what does not fit is left behind, the oldest undo steps first. `leftOut` says how many steps that would be, and `cut` in a design how many it was.
 - `brief` is what an adapter may tell a model of the design: the pieces as they are seen, what the person set or pinned, and the open choices.
 
 ## Since
