@@ -4,13 +4,15 @@
 
 You say what a screen should be, in plain words, and somebody answers with pieces to put on it. This part has the conversation: it passes your message on, holds the answer to the rules, and keeps every line. It draws nothing, and nothing it passes on is applied until you accept it on the page.
 
-**Nobody answers until you say who.**
+**Nobody answers until you say who.** `CENTIMANUS_TALK` takes one name, or several with commas and no spaces between them. The first is whom a new conversation starts with.
 
-| `CENTIMANUS_TALK` | who answers |
+| name | who answers |
 | --- | --- |
 | not set | Nobody. The page is told so, and no process is started. |
 | `offline` | A script. It asks no model and opens no connection, and `offline` is on every line it makes. It knows two requests and says so to any other. |
-| `codex` | Codex, but only with `CENTIMANUS_TALK_LIVE=yes` as well. A message then leaves this machine, goes to OpenAI on your own sign-in, and uses your Codex allowance. |
+| `codex` | Codex, but only with a second yes in `CENTIMANUS_TALK_LIVE` as well. A message then leaves this machine, goes to OpenAI on your own sign-in, and uses your Codex allowance. |
+
+`CENTIMANUS_TALK_LIVE` is the second yes, for each by name: `codex`. `yes` alone means Codex and nobody else, so whoever says it for one has not said it for two. A name that nobody has is said and starts nothing: in the first setting nobody answers then, and in the second nobody is let through.
 
 `CENTIMANUS_TALK_PACE` is the script's wait between two events, in milliseconds (400).
 
@@ -18,11 +20,11 @@ You say what a screen should be, in plain words, and somebody answers with piece
 
 ## Can a conversation start?
 
-`GET /api/talk/look` says, for whoever is named, what a first message needs, whether it is there, and what would put it right (`src/look.ts`). It is a click, never a poll: neither the state nor a page that is drawn asks for it. It sends no message, starts no thread, holds no call and changes no file. With nobody named, or with the script, it is one line. With Codex it is six, in this order:
+`GET /api/talk/look?provider=<name>` says, for the one that is named or for the first, what a first message needs, whether it is there, and what would put it right (`src/look.ts`). It is a click, never a poll: neither the state nor a page that is drawn asks for it. It sends no message, starts no thread, holds no call and changes no file. With nobody named, or with the script, it is one line. With Codex it is six, in this order:
 
 | `what` | where it comes from |
 | --- | --- |
-| `second yes` | `CENTIMANUS_TALK_LIVE`. Yours to give, and nobody else's. |
+| `second yes` | `CENTIMANUS_TALK_LIVE`. Yours to give, and nobody else's. A name in it that nobody has is said here. |
 | `program` | `codex` in a folder on `PATH`. |
 | `version` | `codex --version`, held to the one version the adapter was written for. |
 | `sign-in`, `windows`, `one more call` | the engine's `room --json`, as the inbox's Room has it, on the data folder of the conversations. For Codex's figures the engine asks Codex's own app server, and it looks at Claude's sign-in as well. No model is asked. |
@@ -31,7 +33,17 @@ Each is `{ "what", "is", "words", "fix" }`, and `is` is `ready`, `missing` or `n
 
 It is no promise. A message asks for its own room all the same, and what a look cannot learn for free stands in `unseen`: how it goes with the real model on your own sign-in.
 
-Two looks at once are one, and no answer is kept. The program has 10 seconds and the engine 40, and what does not answer is ended.
+Two looks at once at the same one are one, and no answer is kept. The program has 10 seconds and the engine 40, and what does not answer is ended.
+
+## Several who answer
+
+Each says of itself what it is: its id, its name, whether it is a script or a model, where the text goes, which model is asked for, who gets the text in its own sentences, and what it can (`src/provider.ts`). `propose` is to change the design, `stop` to stop when it is asked to, `resume` to go on with its thread. What is not said is a no. The page draws from that list and knows nobody by name. Another one needs an adapter, an entry in `KNOWN` (`src/settings.ts`) and a rig in `test/contract.test.ts`, where all of them pass the same tests.
+
+One conversation can have turns with several. A message goes to the one it names, once the answer under way is over, and trying again is for the one that had it. Each has a thread of its own, and nothing that one says touches the thread of another. An id that is not in the list can be read and not sent to.
+
+**What the next one has not seen.** One that answers knows only the turns its own thread has. A turn counts as seen when that thread is known to have it: the provider said that it took the message, or something of an answer came. So a turn with somebody else is unseen, and so are one that failed before it got there and all that came before a new thread. A message to one that has not seen every turn before is refused as `unseen turns`, unless the request says `"include": []`. Then it goes without them, one line of `shared` says how many are not included, and the message's line keeps which. Earlier turns cannot go along yet: any other `include` is a `bad request`.
+
+Trying again sends the text of its message as it was. If a new thread was asked for in between, that text does not say so.
 
 ## What is shared, and what is kept
 
@@ -73,12 +85,12 @@ Both look at one data folder: the one the conversations are in. The script never
 
 ## The lines
 
-Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` lines carry the canvas contract, whole. The rest is what only the transport knows.
+Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `provider` is whose line it is: who the message of the turn went to, whose thread is let go, and on `conversation` and `cut` who the conversation began with. A file from before there could be several reads as it did. `event` lines carry the canvas contract, whole. The rest is what only the transport knows.
 
 | `kind` | what it says |
 | --- | --- |
 | `conversation` | the project, and what was selected when it began |
-| `message` | what you typed, and `shared`. It begins attempt 0 of a turn |
+| `message` | what you typed, and `shared`. It begins attempt 0 of a turn. `model` is the one that was asked for, where there is one. `unseen` has the turns that the thread did not have, oldest first, and is only there when there were any |
 | `retry` | the same turn again, with a higher `attempt` |
 | `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays |
 | `taken` | the provider has the message |
@@ -86,7 +98,7 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` l
 | `note` | something to know that changes nothing: a refused proposal or request, a late event, another model, a call the engine stopped counting |
 | `stopping` | you asked for a stop. Nothing more of the answer is let in |
 | `ended` | how the attempt ended: `done`, `failed`, `cancelled` or `broken off`. This is the end to go by |
-| `new thread` | you asked for a new thread |
+| `new thread` | you asked for a new thread of that provider. The others keep theirs |
 | `cut` | the line before, `of`, was cut short by a crash, and is passed over. With `from`, so was every line from that one on |
 
 `failed` and `broken off` have a `problem` (one of `PROBLEMS` in `src/lines.ts`) and words for a person. A `cancelled` with `confirmed: false` means that we closed it and the provider never said it had stopped, or that Codex started something it was not given after the stop. The words say which. The contract's own `cancelled` event is only there when it did.
@@ -96,23 +108,23 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `event` l
 The server starts `talk serve` when a page first asks, and never imports it (`../server/src/talk.ts`).
 
 - `POST /api/talk` with `{ "do": ... }`: `start`, `preview`, `send`, `cancel`, `retry`, `new thread`. With the script, also `direct`.
-- `GET /api/talk/state`: who would answer, and why not if nobody. It starts no program.
+- `GET /api/talk/state`: who can answer, and why not if nobody. It starts no program. `providers` has each of them, as [above](#several-who-answer), with `ready` and, if not, `why`. `first` is whom a new conversation starts with, or `null`. `provider`, `ready` and `why` beside them are those of the first.
 - `GET /api/talk/look`: [whether a conversation can start](#can-a-conversation-start). Only for the page itself, as a post is, since it starts programs. One that has not come after a minute is given up, and the conversations go on.
 - `GET /api/talk?project=&conversation=`: every line.
 - `GET /api/talk/stream?project=&conversation=&after=<line>`: every line after that one, then those to come. The id of each is its number, so a browser that lost the connection goes on where it was. A page that takes nothing of what waits for it for 15 seconds is let go. An event named `gone` says that there is no more for now, and why.
 
-A request that is refused is answered `{ "ok": false, "code", "error" }`: a short code for the page (`Code` in `src/talk.ts`, and `stopped` when the process is not there) and words for a person.
+A request that is refused is answered `{ "ok": false, "code", "error" }`: a short code for the page (`Code` in `src/talk.ts`, and `stopped` when the process is not there) and words for a person. `unseen turns` also carries what `preview` would answer now.
 
 - One answer at a time in a conversation. A second message is refused, not queued.
-- `start`, `preview` and `send` carry `provider`, the one the page showed as the person pressed. Where another answers they are refused as `other provider`, and nothing is written or asked.
-- `preview` answers `{ "provider", "shared" }`: the exact text that `send` would share with the same fields. It needs no conversation and no message id, and whoever is named need not be ready.
+- `start`, `preview`, `send`, `retry` and `new thread` carry `provider`, the one the page showed as the person pressed. One that is not in the list is refused as `other provider`, and nothing is written or asked. So is a `retry` for another than the one that had the message.
+- `preview` answers `{ "provider", "shared", "thread", "unseen" }`: the exact text that `send` would share with the same fields and `"include": []`, whether the thread would be `new` or `resumed`, and the turns it has not seen. It needs no conversation and no message id, and whoever is named need not be ready. With an empty `text`, `shared` is `null` and the other fields of the message can be left out.
 - `send` takes `design`, `{ "brief", "picked" }`: what the canvas's own `brief` says of it, and the id of the picked piece or `null`. It may be left out.
 - `message` is an id the page makes up. Sent again with the same words and the same design it is the same message, not a second one.
 - When a line cannot be written, the conversation takes nothing more until the inbox is started again: every request to add to it or follow it is `not written`, also one sent again. `GET /api/talk` still has every line that was kept, and says `closed`, with the reason.
 - A thread is called gone only when Codex names that thread as missing. Any other refusal is said in Codex's words. A new one is started only when you ask for it.
 - Every request names its project. A conversation of another project is answered as if it were not there.
 
-**Directing the script.** `{ "do": "direct", "hold": 4 }` holds the next answer before its event 4, and `{ "do": "direct", "go": true }` lets it go on. `"fault"` is `fail`, `break off`, `repeat`, `late` or `deaf`, at event `"at"`, for one answer. `"pace"` changes the wait.
+**Directing the script.** Where the script is among those who answer, `{ "do": "direct", "hold": 4 }` holds the next answer before its event 4, and `{ "do": "direct", "go": true }` lets it go on. `"fault"` is `fail`, `break off`, `repeat`, `late` or `deaf`, at event `"at"`, for one answer. `"pace"` changes the wait.
 
 ## Limits
 

@@ -46,6 +46,12 @@ test('no part behind the page imports the conversations, and they open no connec
   for (const file of sources('talk/src')) assert.doesNotMatch(code(fs.readFileSync(file, 'utf8')), /node:(?:https?|http2|net|tls|dgram|dns)\b|\bfetch\s*\(|\bWebSocket\b/, file)
 })
 
+test('what holds for everybody who answers names none of them', () => {
+  for (const file of ['book.ts', 'lines.ts', 'provider.ts', 'rows.ts', 'shared.ts', 'talk.ts']) {
+    assert.doesNotMatch(code(fs.readFileSync(path.join(ROOT, 'talk', 'src', file), 'utf8')).replace(/\/\/.*$/gm, ''), /codex|offline|openai|claude|anthropic/i, file)
+  }
+})
+
 test('three files start programs, each its own, and one names the real Codex and asks for the second yes', () => {
   const holding = (what: RegExp): string[] => sources('talk/src').filter((f) => what.test(code(fs.readFileSync(f, 'utf8')))).map((f) => path.basename(f))
   assert.deepEqual(holding(/node:child_process/), ['hold.ts', 'look.ts', 'rpc.ts'])
