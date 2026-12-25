@@ -10,7 +10,8 @@
 // It pays for nothing and asks no real model. What keeps it so:
 //   - Codex's home, the user's home and its application folders are named as new, empty ones, so there is
 //     no sign-in, no settings and no history of anybody's in them. Codex says which home it has, and is
-//     ended if that is another. The program itself is read from where it is installed. Settings for the
+//     ended if that is another. Whether it asks the system for the user's home instead was not settled:
+//     the skill in the made-up one was never found. The program itself is read from where it is installed. Settings for the
 //     whole machine, if there are any, would still be read;
 //   - its one model provider, and the address of its account service, are a server in this process;
 //   - every proxy variable names a server in this process that writes down where Codex wanted to go and
@@ -209,7 +210,8 @@ function place(dir, port, blocked) {
   return { folder, env, marks: () => (fs.existsSync(at('marks.txt')) ? fs.readFileSync(at('marks.txt'), 'utf8').trim().split('\n') : []) }
 }
 
-const WORDS = ['TRAP-HOME-INSTRUCTIONS', 'TRAP-PROJECT-INSTRUCTIONS', 'TRAP-HOME-SKILL', 'TRAP-USER-SKILL', 'TRAP-ENVIRONMENT']
+// A skill is looked for by its name: a model may be told of it without its description.
+const WORDS = ['TRAP-HOME-INSTRUCTIONS', 'TRAP-PROJECT-INSTRUCTIONS', 'trap-home', 'trap-user', 'TRAP-ENVIRONMENT']
 
 /** The same traps with none of the adapter's settings: do they work at all? The made-up model asks for no command. */
 async function control(out, program, port, blocked, state) {
@@ -249,7 +251,7 @@ async function main() {
   fs.mkdirSync(out, { recursive: true })
   const { server, state } = model(at('model.jsonl'))
   const wanted = { control: [], adapter: [] }
-  const block = wall((where) => wanted[state.scene === 'CONTROL' ? 'control' : 'adapter'].push(where))
+  const block = wall((where) => wanted[state.scene === 'CONTROL' ? 'control' : 'adapter'].push({ at: Date.now(), where }))
   const [port, blocked] = [await listen(server), await listen(block)]
   const { folder, env } = place(out, port, blocked)
   const s = JSON.stringify
@@ -361,7 +363,7 @@ async function main() {
   const read = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : '')
   console.log(`\nmarks left by the traps: ${s(read('marks.txt').trim() || 'none')}`)
   fs.writeFileSync(at('out.json'), s(wanted))
-  console.log(`where it wanted to go: ${s([...new Set(wanted.adapter)])}, and in the control: ${s([...new Set(wanted.control)])}`)
+  console.log(`where it wanted to go: ${s([...new Set(wanted.adapter.map((w) => w.where))])}, and in the control: ${s([...new Set(wanted.control.map((w) => w.where))])}`)
   console.log(`asked of the made-up server: ${s([...new Set(state.asked.map((r) => `${r.method} ${r.url}`))])}`)
   const sent = JSON.stringify(state.asked.slice(after).map((r) => r.body))
   const named = (t) => (t.tools ? `${t.name}{${t.tools.map(named)}}` : t.name)

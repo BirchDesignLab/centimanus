@@ -42,11 +42,11 @@ export function scrub(v: unknown): string {
     .toWellFormed()
     .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ')
     .replace(/[^\s@<>"'(),;:]+@[^\s@<>"'(),;:]+/g, '(an address)')
-    // An address of the vendor's own site is kept, less what follows a question mark. No other is.
-    .replace(/(https:\/\/(?:[\w-]+\.)*(?:openai|chatgpt)\.com(?:\/[^\s?#]*)?)[?#]\S*/g, '$1')
+    // The page where a person sees what they have used is kept, less what follows a question mark. No other address is.
+    .replace(/(\bhttps:\/\/chatgpt\.com\/settings\/usage)[?#]\S*/g, '$1')
     // A path may have a space in it: what follows the space is of it while another separator comes.
     // One that ends in the name of a person's folder is marked: the rest of that name may follow it.
-    .replace(/(?:(?!(?<=\bhttp)s:\/\/(?:[\w-]+\.)*(?:openai|chatgpt)\.com[\/?#\s])[A-Za-z]:[\\/]|\\\\|~[\\/])[^\s"'<>|]*(?: [^\s\\/"'<>|]+[\\/][^\s"'<>|]*)*|(?<![\w/:])\/(?:[^\s"'<>/]+\/)+[^\s"'<>]*/g, (p) => (/[\\/]Users[\\/]+[^\\/]*[^\\/:,;.)]$/i.test(p) ? '(a path)\0' : '(a path)'))
+    .replace(/(?:(?!(?<=\bhttp)s:\/\/chatgpt\.com\/settings\/usage(?![\w\/%~-]))[A-Za-z]:[\\/]|\\\\|~[\\/])[^\s"'<>|]*(?: [^\s\\/"'<>|]+[\\/][^\s"'<>|]*)*|(?<![\w/:])\/(?:[^\s"'<>/]+\/)+[^\s"'<>]*/g, (p) => (/[\\/]Users[\\/]+[^\\/]*[^\\/:,;.)]$/i.test(p) ? '(a path)\0' : '(a path)'))
     .replace(/\0[^"'<>|:,;()\0]*/g, (rest) => (rest.endsWith(' ') ? ' ' : ''))
     .replace(/(?<![A-Za-z])(bearer[\s:=]+)\S{16,}/gi, '$1(hidden)')
     .replace(/(?<![A-Za-z])(bearer|token|key|secret|password|authorization)\b(\s*[:=]?\s*)(?=\S*\d)\S{6,}/gi, '$1$2(hidden)')

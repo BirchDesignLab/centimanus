@@ -10,8 +10,8 @@
 // of us is refused and said. If it starts to do anything else, in any thread or turn, the process is ended.
 // One tool has no switch for this model: `exec`, which runs JavaScript with no files and no network. What
 // is under it can read the time and nothing else: `apply_patch` has no folder, and there is no tool server
-// to read from. Codex refuses a patch by itself and does not tell us of it. It does tell
-// of the asking for tool servers, and that ends the answer.
+// to read from. Codex refuses a patch, and a read from a server it does not have, by itself
+// and does not tell us. It does tell of a question which servers there are, and that ends the answer.
 //
 // NO ROOM, NO MESSAGE. Once all that costs nothing is in order, the engine is asked to hold one call
 // (`hold.ts`). No thread is started or gone on with before its yes, and the hold is kept until the

@@ -52,12 +52,12 @@ These limits hold the model, not the program: `codex` itself runs with your righ
 **What was seen of the real one.** Version 0.177.4 on Windows was run with these settings against a made-up model on the same machine, with a home of its own (`scripts/probes/talk-real-codex.mjs`, which pays for nothing):
 
 - The model was offered `design.propose`, `exec` and the `wait` that goes with it, on the first message and on every one after.
-- Asked for a shell, a patch, a tool server or another agent, it did nothing, and no file was written. A patch through `exec` did nothing either. As it asked through `exec` what the tool servers have, it was told of none, and our side ended the answer.
-- The tool servers and the `notify` program in its settings, and the tool server of a project above its folder, were not started, and that project's instructions were not given to the model. The same home without our settings did all of it, and tried to reach GitHub and OpenAI as well. Skills were not given either, but then they were not without our settings.
+- Asked for a shell, a patch, a tool server or another agent, it did nothing, and no file was written. A patch through `exec` did nothing either. A read from a tool server of its settings, through `exec`, was refused: Codex knew of none by that name. A question what the tool servers have ends the answer, whatever Codex says to it.
+- The tool servers and the `notify` program in its settings, and the tool server of a project above its folder, were not started, and that project's instructions were not given to the model. The same home without our settings did all of it, and tried to reach GitHub and OpenAI as well. A skill in its home was not given to the model either; without our settings the model was told of it.
 - Text and proposals came through, a stop was confirmed, and a conversation was gone on with after an end, after a stop and after Codex was ended in the middle of an answer.
 - It tried to reach nothing but the made-up model, as far as its proxy settings and one look at its connections, during one answer, show.
 
-**What was not:** a message to the real model, a signed-in account and its limits, the connection a signed-in Codex opens as a thread starts, and another system than Windows. Which tools there are hangs on what Codex knows of the model, which it may renew from its account.
+**What was not:** a message to the real model, a signed-in account and its limits, the connection a signed-in Codex opens as a thread starts, and another system than Windows. Whether Codex looks for skills in the person's own `.agents` folder was not settled: the one made up for the test was not found even without our settings. Which tools there are hangs on what Codex knows of the model, which it may renew from its account.
 
 ## Before a message goes out
 

@@ -639,7 +639,11 @@ test('no address, secret or place on this machine is left in a text from outside
     // As the real one said it (scripts/probes/talk-real-codex.mjs): an address of a page is no path.
     ['Visit https://chatgpt.com/settings/usage to purchase more credits', 'Visit https://chatgpt.com/settings/usage to purchase more credits'],
     ['Visit https://chatgpt.com/settings/usage?for=jo and', 'Visit https://chatgpt.com/settings/usage and'],
-    // Only an address of theirs, whole: any other may name a person or a place.
+    // That one page only: any other address, of theirs too, may name a person, a place or an invitation.
+    ['https://chatgpt.com/g/jo-smith-acme-plan', 'http(a path)'],
+    ['https://chatgpt.com/settings/usage/jo-smith', 'http(a path)'],
+    ['https://chatgpt.com/settings/usage-of-jo', 'http(a path)'],
+    ['https://platform.openai.com/invite/abcdefgh', 'http(a path)'],
     ['https://files.example.net/home/jo/x.txt?sig=ab12', 'http(a path)'],
     ['https://notopenai.com/home/jo/x', 'http(a path)'],
     ['https://openai.com.example.net/home/jo/x', 'http(a path)'],
