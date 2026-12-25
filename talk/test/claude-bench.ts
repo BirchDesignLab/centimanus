@@ -10,7 +10,7 @@ import type { HoldNote, HoldPlan } from './bench.ts'
 import type { Plan } from './fake-claude.ts'
 import { begun, closing, folder, reading, talkOn } from './helpers.ts'
 
-const FAKE = path.join(import.meta.dirname, 'fake-claude.ts')
+export const FAKE = path.join(import.meta.dirname, 'fake-claude.ts')
 const HOLDER = path.join(import.meta.dirname, 'fake-hold.mjs')
 
 /** Names that a program could read and Claude Code is not to be given, of each family there is. */

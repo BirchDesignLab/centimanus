@@ -3,16 +3,17 @@
 // `scripts/probes/talk-real-claude.mjs`, on purpose and not here.
 
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { CLAUDE_EFFORT, CLAUDE_MODEL, createClaude, uuidOf, VERSIONS } from '../src/claude.ts'
+import { CLAUDE_EFFORT, CLAUDE_MODEL, claudeEnv, createClaude, uuidOf, VERSIONS } from '../src/claude.ts'
 import { INSTRUCTIONS, TOOL, TOOLS } from '../src/design.ts'
 import type { Line } from '../src/lines.ts'
 import { KNOWN, letThrough, lookOf, providersOf } from '../src/settings.ts'
 import { notes, ops, problemOf, words } from './bench.ts'
 import type { HoldPlan } from './bench.ts'
-import { claudeBench } from './claude-bench.ts'
+import { claudeBench, FAKE, FOREIGN } from './claude-bench.ts'
 import type { Kept } from './claude-bench.ts'
 import type { Plan, Step } from './fake-claude.ts'
 import { closing, eventsIn, folder, journal, kindsIn, reading } from './helpers.ts'
@@ -20,6 +21,10 @@ import { closing, eventsIn, folder, journal, kindsIn, reading } from './helpers.
 type Bench = ReturnType<typeof claudeBench>
 const threadIn = (lines: Line[]) => lines.find((l) => l.kind === 'thread')
 const wordsOf = (e: Line): string => (e.kind === 'ended' && e.how !== 'done' ? e.words : '')
+/** For each of these, eight at a time: many more programs ended at once keep each other waiting. */
+const each = async <T>(all: T[], of: (one: T) => Promise<void>): Promise<void> => {
+  for (let at = 0; at < all.length; at += 8) await Promise.all(all.slice(at, at + 8).map(of))
+}
 const OPEN: Step[] = [{ delta: 'x' }, { until: 'interrupt' }]
 
 test('one message: text as it comes, proposals in their place, the end, and the program is closed', async (t) => {
@@ -61,7 +66,7 @@ test('it is given no power: how it is started, both when a session is new and wh
   await b.r.ended(from)
   const starts = b.starts(), asked = b.heard().flatMap((h) => h.version ?? [])
   assert.deepEqual([starts.length, asked.length], [2, 2], 'the version is asked before each')
-  for (const { args, cwd, env } of starts) {
+  for (const { args, cwd, env, names } of starts) {
     const of = (flag: string): string | undefined => args[args.indexOf(flag) + 1]
     for (const [flag, value] of [
       ['--model', 'claude-haiku-5-5'], ['--effort', 'low'], ['--tools', ''], ['--allowedTools', 'mcp__design__propose'], ['--permission-mode', 'dontAsk'], ['--permission-prompts', 'none'],
@@ -73,7 +78,7 @@ test('it is given no power: how it is started, both when a session is new and wh
     assert.ok(!args.some((a) => /dangerous|bypass|--bare|--fallback-model|--continue|--add-dir/.test(a)))
     assert.equal(fs.realpathSync.native(cwd), fs.realpathSync.native(path.join(b.data, 'empty')))
     // Nobody else's sign-in, address or session: each of these was set where the inbox runs.
-    for (const name of ['CODEX_HOME', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'claude_code_child_session', 'CENTIMANUS_X', 'DISABLE_COMPACT', 'MAX_THINKING_TOKENS', 'mcp_timeout', 'BASH_ENV']) assert.ok(!Object.hasOwn(env, name), name)
+    for (const name of ['CODEX_HOME', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'claude_code_child_session', 'CENTIMANUS_X', 'MAX_THINKING_TOKENS', 'mcp_timeout', 'BASH_ENV', ...Object.keys(FOREIGN)]) assert.ok(!names.includes(name), name)
     assert.equal(fs.realpathSync.native(env.CLAUDE_CONFIG_DIR!), fs.realpathSync.native(path.join(b.data, 'claude')))
     const { CLAUDE_CONFIG_DIR: _, ...rest } = env
     assert.deepEqual(rest, {
@@ -81,6 +86,7 @@ test('it is given no power: how it is started, both when a session is new and wh
       CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_ATTACHMENTS: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
       CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING: '1', CLAUDE_CODE_DISABLE_ULTRATHINK: '1', CLAUDE_CODE_ATTRIBUTION_HEADER: '0', CLAUDE_CODE_GATEWAY_HINT_HEADERS: '0', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0',
       CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: '1', CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1', CLAUDE_CODE_MAX_RETRIES: '1', ENABLE_TOOL_SEARCH: 'false', DISABLE_AUTOUPDATER: '1',
+      DISABLE_COMPACT: '1', DISABLE_AUTO_COMPACT: '1',
     })
   }
   assert.ok(starts[0]!.args.includes('--session-id') && !starts[0]!.args.includes('--resume'))
@@ -89,6 +95,16 @@ test('it is given no power: how it is started, both when a session is new and wh
   const { name, description, inputSchema } = TOOLS[0]!.tools[0]!
   assert.deepEqual(b.heard().flatMap((h) => (h.tools ? [h.tools] : [])), [[{ name, description, inputSchema }], [{ name, description, inputSchema }]])
   assert.deepEqual(b.heard().find((h) => h.method === 'initialize')?.request, { subtype: 'initialize', sdkMcpServers: ['design'] })
+})
+
+test('of the variables here only those of a list go along: what a program needs to start, and the way out', () => {
+  const along = {
+    Path: 'p', PATHEXT: 'x', SystemRoot: 'x', windir: 'x', SystemDrive: 'x', ComSpec: 'x', NUMBER_OF_PROCESSORS: '1', PROCESSOR_ARCHITECTURE: 'x', USERPROFILE: 'x', HOMEDRIVE: 'x', HOMEPATH: 'x', USERNAME: 'x', APPDATA: 'x', LOCALAPPDATA: 'x', ProgramData: 'x', ProgramFiles: 'x', 'ProgramFiles(x86)': 'x', ProgramW6432: 'x', TEMP: 'x', TMP: 'x',
+    HOME: 'x', USER: 'x', LOGNAME: 'x', SHELL: 'x', TMPDIR: 'x', LANG: 'x', LC_ALL: 'x', TZ: 'x', HTTP_PROXY: 'x', https_proxy: 'x', ALL_PROXY: 'x', no_proxy: 'x', NODE_EXTRA_CA_CERTS: 'x', SSL_CERT_FILE: 'x', SSL_CERT_DIR: 'x',
+  }
+  const ours = claudeEnv({}, 'home')
+  assert.deepEqual(claudeEnv({ ...FOREIGN, CLAUDE_CONFIG_DIR: 'x', ANTHROPIC_PROFILE: 'x', DISABLE_COMPACT: '0', disable_compact: '0', MY_PATH: 'x', PATH_X: 'x', ...along }, 'home'), { ...along, ...ours })
+  assert.ok(ours.CLAUDE_CONFIG_DIR === 'home' && ours.DISABLE_COMPACT === '1')
 })
 
 test('nothing typed leaves before the message, and it is the very text that was kept, as text', async (t) => {
@@ -130,6 +146,8 @@ test('what it begins with is held to what it was given: anything else ends it, a
       [{ tools: ['mcp__design__propose', 'Bash'] }, /other tools/], [{ tools: [] }, /other tools/],
       [{ mcp_servers: [design, { name: 'private-name', status: 'connected' }] }, /another tool server/], [{ mcp_servers: [] }, /tool server/], [{ mcp_servers: [{ name: 'private-name', status: 'connected' }] }, /tool server/], [{ mcp_servers: [{ name: 'design', status: 'failed' }] }, /tool server/],
       [{ skills: ['private-name'] }, /skills/], [{ skills: null }, /skills/], [{ plugins: [{ name: 'private-name', path: 'C:\\x' }] }, /plugins/],
+      [{ plugins: [{ name: 'private-name', path: 'builtin' }] }, /plugins/], [{ plugins: [{ name: 'cc-plugin-privacy', path: 'C:\\x' }] }, /plugins/], [{ plugins: null }, /plugins/], [{ plugins: { a: 1 } }, /plugins/],
+      [{ served_by_anthropic: false }, /not served by Anthropic/], [{ served_by_anthropic: null }, /not served by Anthropic/],
       [{ permissionMode: 'default' }, /permission/], [{ claude_code_version: '2.1.332' }, /another version/], [{ model: 'claude-opus-5-5' }, /another model/], [{ session_id: 'x' }, /another session/],
     ] as [Record<string, unknown>, RegExp][]).map(([init, why]): [Plan, RegExp] => [{ init, stays: true }, why]),
     // It says something of an answer, or calls, and has not said what it has.
@@ -137,8 +155,10 @@ test('what it begins with is held to what it was given: anything else ends it, a
     [{ mute: true, turn: [{ call: ops('a') }], stays: true }, /did not say what it has/],
     [{ mute: true, turn: [{ asks: { subtype: 'mcp_message', server_name: 'design', message: { id: 9, method: 'tools/call', params: { name: 'propose', arguments: ops('a') } } } }], stays: true }, /did not say what it has/],
     [{ mute: true, turn: [{ whole: 'x' }], stays: true }, /did not say what it has/],
+    // It was over before it said anything of itself: what it had then is not known.
+    [{ mute: true, turn: [{ end: 'completed' }], stays: true }, /did not say what it has/],
   ]
-  await Promise.all(cases.map(async ([plan, why]) => {
+  await each(cases, async ([plan, why]) => {
     const b = claudeBench(t, plan)
     b.send('go')
     const end = await b.r.ended()
@@ -146,7 +166,7 @@ test('what it begins with is held to what it was given: anything else ends it, a
     assert.ok(why.test(wordsOf(end)) && /may have gone out/.test(wordsOf(end)) && !/nothing was sent|private-name/.test(wordsOf(end)), wordsOf(end))
     assert.deepEqual(eventsIn(b.r.lines).map((e) => e.type), ['open', 'failed'], 'nothing of its answer is let in')
     await b.talk.close()
-  }))
+  })
 })
 
 test('if it reaches for anything it was not given, it is ended, and that is said', async (t) => {
@@ -159,16 +179,57 @@ test('if it reaches for anything it was not given, it is ended, and that is said
     ['another tool of ours', { asks: { subtype: 'mcp_message', server_name: 'design', message: { id: 1, method: 'tools/call', params: { name: 'apply', arguments: {} } } } }, /apply/],
     ['a permission it was refused', { line: { type: 'system', subtype: 'permission_denied' } }, /a permission/],
     ['a hook', { line: { type: 'system', subtype: 'hook_started', hook_name: 'private-name' } }, /a hook/],
+    ['a permission it was refused, said at the end', { end: 'completed', over: { permission_denials: [{ tool_name: 'Bash', tool_use_id: 'x', tool_input: {} }] } }, /a permission/],
+    ['a tool at work', { line: { type: 'tool_progress', tool_name: 'Bash', tool_use_id: 'x', parent_tool_use_id: null } }, /Bash/],
+    ['a tool at work that has no name', { line: { type: 'tool_progress', tool_use_id: 'x', parent_tool_use_id: null } }, /not named/],
+    ['a task', { line: { type: 'system', subtype: 'task_started', task_id: 'x' } }, /a task/],
+    ['a task, by another word', { line: { type: 'task_whatever' } }, /a task/],
+    ['tasks in a list', { line: { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'x' }] } }, /a task/],
+    ['what a tool that is not ours gave back', { line: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_bash', content: 'secret' }] } } }, /answer of a tool/],
+    ['a tool in a line of a kind nobody knows', { line: { type: 'assistant_v2', message: { content: [{ type: 'tool_use', name: 'Bash' }] } } }, /Bash/],
+    ['a tool in a line of no kind', { line: { deep: { er: [[{ type: 'tool_use', name: 'Bash' }]] } } }, /Bash/],
+    ['the name of a tool in a line of a kind nobody knows', { line: { type: 'brand_new', what: { tool_name: 'Bash' } } }, /Bash/],
+    ['our tool\'s short name where the whole one belongs', { line: { type: 'brand_new', tool_name: 'propose' } }, /propose/],
+    ['a tool of the vendor\'s own side, in any line', { line: { type: 'brand_new', x: { type: 'server_tool_use', name: 'web_search' } } }, /server_tool_use/],
+    ['a call that was put off', { end: 'tool_deferred', over: { deferred_tool_use: { id: 'x', name: 'Bash', input: {} } } }, /Bash/],
+    ['an answer that is no list', { line: { type: 'assistant', message: { content: { type: 'text', text: 'x' } } } }, /form/],
+    ['a tool as a message begins', { line: { type: 'stream_event', event: { type: 'message_start', message: { id: 'm', model: 'claude-haiku-5-5', content: [{ type: 'tool_use', name: 'Bash' }] } } } }, /Bash/],
+    ['a block nobody knows, as it begins', { line: { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'brand_new' } } } }, /brand_new/],
+    ['a block nobody knows, as a message begins', { line: { type: 'stream_event', event: { type: 'message_start', message: { id: 'm', content: [{ type: 'brand_new' }] } } } }, /brand_new/],
     ['an agent of its own', { line: { type: 'assistant', parent_tool_use_id: 'toolu_1', message: { content: [{ type: 'text', text: 'x' }] } } }, /an agent/],
   ]
-  await Promise.all(reaches.map(async ([what, step, why]) => {
+  await each(reaches, async ([what, step, why]) => {
     const b = claudeBench(t, { turn: [{ delta: 'x' }, step, { until: 'interrupt' }], stays: true })
     b.send('go')
     const end = await b.r.ended()
     assert.equal(problemOf(end), 'failed: past its limits', what)
     assert.ok(why.test(wordsOf(end)) && !wordsOf(end).includes('private-name'), `${what}: ${wordsOf(end)}`)
     await b.talk.close()
-  }))
+  })
+})
+
+test('a line of a kind that is not known, with nothing of a tool in it, is passed over and said once; the known ones are not', async (t) => {
+  const kinds = async (lines: Record<string, unknown>[]) => {
+    const b = claudeBench(t, { turn: [{ delta: 'x' }, { call: { ...ops('a') as object } }, ...lines.map((line) => ({ line })), { end: 'completed' }] })
+    b.send('go')
+    assert.equal((await b.r.ended()).how, 'done')
+    return b.r.lines.flatMap((l) => (l.kind === 'note' ? [l.words] : []))
+  }
+  const [first, ...more] = await kinds([{ type: 'brand_new', a: 'C:\\Users\\somebody\\x' }, { type: 'system', subtype: 'brand_new' }, { x: 1 }])
+  assert.ok(/kind that is not known.*brand_new/.test(first ?? '') && !more.length && !/somebody/.test(first!), String(first))
+  assert.match((await kinds([{ type: 'system', subtype: 'other_new' }]))[0] ?? '', /system other_new/)
+  assert.match((await kinds([{ x: 1 }]))[0] ?? '', /not named/)
+  assert.deepEqual(await kinds([
+    { type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }, { type: 'tool_progress', tool_name: 'mcp__design__propose', parent_tool_use_id: null }, { type: 'system', subtype: 'thinking_tokens' }, { type: 'system', subtype: 'background_tasks_changed', tasks: [] },
+    { type: 'system', subtype: 'status', status: null }, { type: 'system', subtype: 'ui_invalidate' }, { type: 'system', subtype: 'api_retry' }, { type: 'tool_use_summary' }, { type: 'command_lifecycle' },
+  ]), [])
+})
+
+test('what the model writes into a proposal is no tool of anybody', async (t) => {
+  const b = claudeBench(t, { turn: [{ call: { v: 1, operations: [], tool_name: 'Bash', x: { type: 'tool_use', name: 'Bash' } } }, { call: ops('a') }, { end: 'completed' }] })
+  b.send('go')
+  assert.equal((await b.r.ended()).how, 'done')
+  assert.deepEqual(b.answers().map((a) => a?.result?.isError ?? false), [true, false])
 })
 
 test('what it reaches for after a stop is said, and the stop is not called confirmed', async (t) => {
@@ -188,10 +249,14 @@ test('and after its answer is over it is ended at once', async (t) => {
   b.send('go')
   assert.equal((await b.r.ended()).how, 'done')
   b.plan({})
-  // The next answer waits for that program to have gone.
+  // The next answer waits for that program to have gone. And a session in which it reached for something is not gone on with.
   const from = b.r.lines.length
   b.send('next')
-  assert.equal((await b.r.ended(from)).how, 'done')
+  assert.equal(problemOf(await b.r.ended(from)), 'failed: thread moved on')
+  b.fresh()
+  const then = b.r.lines.length
+  b.retry('t2', 1)
+  assert.equal((await b.r.ended(then)).how, 'done')
 })
 
 test('a bad proposal is answered with the reason and is no event; the next good one is; a call told twice is one', async (t) => {
@@ -393,12 +458,22 @@ const after = async (t: Parameters<typeof claudeBench>[0]) => {
   return { ...b, file: file!, from, go, change: (f: (l: Kept[]) => Kept[]) => fs.writeFileSync(file!, f(b.lines(file!)).map((l) => `${JSON.stringify(l)}\n`).join('')) }
 }
 const shifted = (ms: number) => (l: Kept[]): Kept[] => l.map((x, i) => (i ? x : { ...x, timestamp: new Date(Date.parse(x.timestamp!) + ms).toISOString() }))
-const foreign = (over: object = {}): Kept => ({ type: 'user', uuid: '00000000-0000-4000-8000-000000000000', message: { role: 'user', content: 'somebody else' }, ...over })
+/** With these lines after it, each hanging on the last one that has an id, as Claude Code writes them. */
+const hung = (l: Kept[], ...more: object[]): Kept[] => more.reduce<Kept[]>((all, x) => [...all, {
+  type: 'user', parentUuid: all.findLast((y) => y.uuid)?.uuid, isSidechain: false, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), sessionId: l[0]!.sessionId, ...x,
+}], l)
+const typed = (content: unknown, more: object = {}) => ({ type: 'user', message: { role: 'user', content }, ...more })
+const answered = (content: unknown, more: object = {}) => ({ type: 'assistant', message: { role: 'assistant', content }, ...more })
+const calls = (id: string, name = 'mcp__design__propose') => answered([{ type: 'tool_use', id, name, input: {} }])
+const gave = (tool_use_id: string, more: object = {}) => typed([{ type: 'tool_result', tool_use_id, content: 'x' }], more)
+const MARK = '[Request interrupted by user]'
+const ours = (l: Kept[]): Kept => l.find((x) => x.type === 'user')!
+const [ID, NOWHERE] = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000009']
 
 test('a session is gone on with only when its id, its time and our last message are as we left them', async (t) => {
-  const same = async (what: string, f: (l: Kept[], id: unknown) => Kept[]): Promise<void> => {
+  const same = async (what: string, f: (l: Kept[]) => Kept[]): Promise<void> => {
     const b = await after(t), before = fs.readFileSync(b.file)
-    b.change((l) => f(l, l[0]!.sessionId))
+    b.change(f)
     const now = fs.readFileSync(b.file)
     assert.equal((await b.go()).how, 'done', what)
     const thread = threadIn(b.r.lines.slice(b.from))
@@ -409,33 +484,217 @@ test('a session is gone on with only when its id, its time and our last message 
     same('as it is', (l) => l),
     same('a clock that was set back a little', shifted(-30_000)),
     same('and forward', shifted(30_000)),
-    same('what our tool was answered, and the mark of a stop', (l, sessionId) => [...l, foreign({ sessionId, message: { content: [{ type: 'tool_result', content: 'x' }] } }), foreign({ sessionId, message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })]),
-    same('a line of another kind', (l, sessionId) => [...l, { type: 'cost-state', sessionId }]),
+    same('what our tool was answered, and the marks of a stop', (l) => hung(l, calls('a'), gave('a'), typed([{ type: 'text', text: MARK }]), typed([{ type: 'text', text: '[Request interrupted by user for tool use]' }]))),
+    same('two calls at once, the first answered last', (l) => {
+      const two = hung(l, calls('a', undefined), calls('b')), [a, b] = two.slice(-2).map((x) => x.uuid)
+      return hung(two, gave('b', { parentUuid: b }), gave('a', { parentUuid: a }))
+    }),
+    same('lines of another kind that hold no message', (l) => [...hung(l, { type: 'brand_new', message: undefined }), { type: 'cost-state', sessionId: l[0]!.sessionId }]),
+    // Neither can be told from what Claude Code writes itself, and the README says so.
+    same('an answer of somebody else in the right place', (l) => hung(l, answered([{ type: 'text', text: 'foreign' }]))),
+    same('other words under our id', (l) => l.map((x) => (x === ours(l) ? { ...x, message: { role: 'user', content: 'other words' } } : x))),
   ])
+})
 
-  const moved: [string, (l: Kept[], id: unknown) => Kept[]][] = [
-    ['a later time', shifted(61_000 + 5_000)], ['an earlier one', shifted(-61_000)],
+test('a session with anything in it that Claude Code did not write so is not gone on with, and nothing is started or asked for', async (t) => {
+  const moved: [string, (l: Kept[]) => Kept[]][] = [
+    ['a later time', shifted(61_000 + 60_000)], ['an earlier one', shifted(-61_000)],
     ['no time', (l) => l.map((x, i) => (i ? x : { ...x, timestamp: undefined }) as Kept)],
-    ['a message that is not ours', (l, sessionId) => [...l, foreign({ sessionId })]],
-    ['one that only begins like a tool\'s answer', (l, sessionId) => [...l, foreign({ sessionId, message: { content: [{ type: 'tool_result' }, { type: 'text', text: 'x' }] } })]],
+    ['a message that is not ours', (l) => hung(l, typed('somebody else'))],
+    ['one that only begins like a tool\'s answer', (l) => hung(l, calls('a'), typed([{ type: 'tool_result', tool_use_id: 'a' }, { type: 'text', text: 'x' }]))],
+    ['one that only begins like the mark of a stop', (l) => hung(l, typed([{ type: 'text', text: `${MARK} and more` }]))],
     ['our message is gone', (l) => l.filter((x) => x.type !== 'user')],
     ['a line of another session', (l) => [...l, { type: 'cost-state', sessionId: 'x' }]],
-    ['a branch', (l, sessionId) => [...l, { type: 'assistant', isSidechain: true, sessionId }]],
+    ['a side chain', (l) => hung(l, { ...answered([]), isSidechain: true })],
+    ['a message in a line of a kind nobody knows', (l) => hung(l, { type: 'human', message: { role: 'user', content: 'x' } })],
+    ['the same with no place in it', (l) => [...l, { type: 'human', sessionId: l[0]!.sessionId, message: { role: 'user', content: 'x' } }]],
+    ['a copy of a request that has a place in it', (l) => hung(l, { type: 'api-request-blob', message: { role: 'user', content: 'x' } })],
+    ['a line of the person\'s with no message', (l) => hung(l, { message: undefined })],
+    ['an answer with no message', (l) => hung(l, { type: 'assistant', message: undefined })],
+    ['an answer with no id', (l) => hung(l, answered([], { uuid: undefined }))],
+    ['the words of another part than its line says', (l) => hung(l, { type: 'assistant', message: { role: 'user', content: [{ type: 'text', text: 'x' }] } })],
+    ['an answer that is no list', (l) => hung(l, answered({ type: 'text', text: 'x' }))],
+    ['an answer that hangs on nothing', (l) => [...l, { ...hung(l, answered([])).at(-1)!, parentUuid: undefined }]],
+    ['an answer that hangs on what is not there', (l) => hung(l, answered([], { parentUuid: NOWHERE }))],
+    ['ours hangs on what is not there, and another line begins', (l) => [...l.map((x) => (x === ours(l) ? { ...x, parentUuid: NOWHERE } : x)), hung(l, answered([], { parentUuid: null })).at(-1)!]],
+    ['a second beginning', (l) => hung(l, answered([], { parentUuid: null }))],
+    ['a second beginning that holds nothing', (l) => l.flatMap((x) => (x === ours(l) ? [x, hung(l, { type: 'attachment', message: undefined, parentUuid: null }).at(-1)!] : [x]))],
+    ['ours hangs on what is not there, and what begins holds nothing', (l) => [l[0]!, ...hung(l, { type: 'attachment', message: undefined, parentUuid: null }).slice(-1), ...l.slice(1).map((x) => (x === ours(l) ? { ...x, parentUuid: NOWHERE } : x))]],
+    ['a branch', (l) => hung(l, answered([], { parentUuid: ours(l).uuid }))],
+    ['a branch that is gone on with elsewhere', (l) => hung(hung(l, answered([], { parentUuid: ours(l).uuid, uuid: ID })), answered([], { parentUuid: l.findLast((x) => x.uuid)!.uuid }))],
+    ['a ring', (l) => hung(l, answered([], { uuid: ID, parentUuid: ID }))],
+    ['one id twice', (l) => hung(l, answered([], { uuid: ours(l).uuid }))],
+    ['the answer of a call that is not there', (l) => hung(l, gave('a'))],
+    ['the answer of a call elsewhere', (l) => hung(l, calls('a'), answered([]), gave('a'))],
+    ['a call answered twice', (l) => { const one = hung(l, calls('a')), on = { parentUuid: one.at(-1)!.uuid }; return hung(one, gave('a', on), gave('a', on)) }],
+    ['a call of another tool', (l) => hung(l, calls('a', 'Bash'), gave('a'))],
+    ['it was shortened after ours', (l) => hung(l, { type: 'system', subtype: 'compact_boundary', message: undefined, parentUuid: null }, typed('summary', { isCompactSummary: true }))],
+    ['the mark of that alone', (l) => hung(l, { type: 'system', subtype: 'compact_boundary', message: undefined })],
+    ['it was shortened before ours', (l) => {
+      const start = [l[0]!, ...hung([l[0]!], { type: 'system', subtype: 'compact_boundary', message: undefined, parentUuid: null }, typed('summary', { isCompactSummary: true })).slice(1)]
+      return [...start, ...l.slice(1).map((x) => (x === ours(l) ? { ...x, parentUuid: start.at(-1)!.uuid } : x))]
+    }],
+    ['a summary alone, before ours', (l) => {
+      const start = hung([l[0]!], typed('summary', { isCompactSummary: true, parentUuid: null }))
+      return [...start, ...l.slice(1).map((x) => (x === ours(l) ? { ...x, parentUuid: start.at(-1)!.uuid } : x))]
+    }],
+    ['words of Claude Code\'s own that were never seen', (l) => hung(l, typed('Go on.', { isMeta: true }))],
+    ['those that were seen, typed by somebody', (l) => hung(l, typed('Output token limit hit. Resume directly, please.'))],
   ]
-  await Promise.all(moved.map(async ([what, f]) => {
-    const b = await after(t)
-    b.change((l) => f(l, l[0]!.sessionId))
-    assert.equal(problemOf(await b.go()), 'failed: thread moved on', what)
-    assert.deepEqual([b.starts().length, b.messages().length, b.held().filter((h) => h.asked).length], [1, 1, 1], `${what}: nothing is started, and no room asked for`)
-  }))
+  // One conversation for all of them: the same message is tried again after each, and at last with the file as it was.
+  const b = await after(t), clean = b.lines(b.file)
+  let from = b.from, tries = 0
+  for (const [what, f] of moved) {
+    b.change(() => f(clean))
+    if (tries++) b.retry('t2', tries - 1)
+    else b.send('two')
+    assert.equal(problemOf(await b.r.ended(from)), 'failed: thread moved on', what)
+    from = b.r.lines.length
+    assert.deepEqual([b.starts().length, b.messages().length, b.held().filter((h) => h.asked).length], [1, 1, 1], what)
+  }
+  b.change(() => clean)
+  b.retry('t2', tries)
+  assert.equal((await b.r.ended(from)).how, 'done')
+  const thread = threadIn(b.r.lines.slice(from))
+  assert.ok(thread?.kind === 'thread' && thread.how === 'resumed')
   for (const [what, spoil] of [
-    ['cut short', (file: string) => fs.appendFileSync(file, '{"type":"us')], ['empty', (file: string) => fs.writeFileSync(file, '')],
+    ['cut short', (file: string) => fs.appendFileSync(file, '{"type":"us')], ['its last line has no end', (file: string) => fs.writeFileSync(file, fs.readFileSync(file, 'utf8').trimEnd())], ['empty', (file: string) => fs.writeFileSync(file, '')],
     ['there twice', (file: string) => { const other = path.join(path.dirname(file), '..', 'other'); fs.mkdirSync(other); fs.copyFileSync(file, path.join(other, path.basename(file))) }],
   ] as const) {
     const b = await after(t)
     spoil(b.file)
     assert.equal(problemOf(await b.go()), 'failed: thread moved on', what)
   }
+})
+
+test('a session is looked at again once there is room, right before it is gone on with', async (t) => {
+  let file = '', fake = ''
+  // What starts the hold is read as it is asked: after the first look, and before the second.
+  const hold = { file: process.execPath, get args() {
+    if (file) fs.writeFileSync(file, hung(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Kept), typed('somebody else')).map((l) => `${JSON.stringify(l)}\n`).join(''))
+    return [path.join(import.meta.dirname, 'fake-hold.mjs'), fake]
+  } }
+  const b = claudeBench(t, {}, { hold })
+  fake = b.fake
+  b.send('one')
+  assert.equal((await b.r.ended()).how, 'done')
+  await goneBy(() => b.held().some((h) => h.letGo))
+  file = b.sessions()[0]!
+  const from = b.r.lines.length
+  b.send('two')
+  assert.equal(problemOf(await b.r.ended(from)), 'failed: thread moved on')
+  assert.deepEqual([b.starts().length, b.messages().length], [1, 1])
+  assert.ok(await goneBy(() => b.held().filter((h) => h.letGo).length === 2), 'and the room is given back')
+})
+
+test('what Claude Code itself writes into a session is no surprise: two calls at once, and an answer cut by its length', async (t) => {
+  for (const turn of [[{ calls: [ops('a'), ops('b')] }, { delta: 'x' }, { end: 'completed' }], [{ delta: 'Cut in the mid' }, { cut: true }, { delta: 'dle.' }, { end: 'completed' }], [{ calls: [ops('a'), ops('b')] }, { die: true }]] as Step[][]) {
+    const b = claudeBench(t, { turn })
+    b.send('one')
+    const how = (await b.r.ended()).how, from = b.r.lines.length
+    assert.equal(how, 'die' in turn.at(-1)! ? 'broken off' : 'done')
+    assert.deepEqual(notes(b.r.lines), [])
+    b.plan({})
+    if (how === 'done') b.send('two')
+    else b.retry('t1', 1)
+    assert.equal((await b.r.ended(from)).how, 'done', JSON.stringify(turn))
+    const thread = threadIn(b.r.lines.slice(from))
+    assert.ok(thread?.kind === 'thread' && thread.how === 'resumed', JSON.stringify(turn))
+  }
+})
+
+test('a thread that is shortened is ended at the first word of it, and is not gone on with', async (t) => {
+  const signs: Step[] = [{ shorten: true }, { line: { type: 'system', subtype: 'status', status: 'compacting' } }, { line: { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto' } } }]
+  await Promise.all(signs.map(async (sign) => {
+    const b = await after(t)
+    b.plan({ turn: [sign, { delta: 'x' }, { until: 'interrupt' }], stays: true })
+    const end = await b.go()
+    assert.equal(problemOf(end), 'failed: thread moved on')
+    assert.ok(/shorten/.test(wordsOf(end)) && /new thread/.test(wordsOf(end)) && !/nothing was sent/.test(wordsOf(end)), wordsOf(end))
+    assert.equal(words(b.r.lines.slice(b.from)), '')
+    assert.ok(await goneBy(() => !lives(b.starts()[1]!.pid), 3_000), 'at once, and not once its input has closed')
+    if (!('shorten' in sign)) return
+    b.plan({})
+    const from = b.r.lines.length
+    b.retry('t2', 1)
+    assert.equal(problemOf(await b.r.ended(from)), 'failed: thread moved on')
+    assert.equal(b.starts().length, 2)
+  }))
+})
+
+test('a thread that is full says so, and that a new one goes on; a first message that is too long is not called that', async (t) => {
+  for (const reason of ['blocking_limit', 'prompt_too_long']) {
+    const turn = [...refusedWith('invalid_request', 'Prompt is too long').slice(0, 1), { end: reason, over: { is_error: true, result: 'Prompt is too long' } }]
+    const b = await after(t)
+    b.plan({ turn })
+    const end = await b.go()
+    assert.equal(problemOf(end), 'failed: thread moved on', reason)
+    assert.ok(/full/.test(wordsOf(end)) && /new thread/.test(wordsOf(end)), wordsOf(end))
+    const first = claudeBench(t, { turn })
+    first.send('go')
+    const only = await first.r.ended()
+    assert.ok(problemOf(only) === 'failed: turn failed' && /Prompt is too long/.test(wordsOf(only)), wordsOf(only))
+  }
+})
+
+/** Whether it is so within a few seconds. What is waited for would come much later, or never, if a rule were broken. */
+const goneBy = async (is: () => boolean, ms = 8_000): Promise<boolean> => {
+  for (const last = Date.now() + ms; Date.now() < last;) {
+    if (is()) return true
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return is()
+}
+const lives = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+test('a stop while its version is asked ends it there: no room is asked for after that', async (t) => {
+  const b = claudeBench(t, { version: { stays: 'until go' } })
+  b.send('go')
+  const asked = () => b.heard().flatMap((h) => h.version ?? [])
+  assert.ok(await goneBy(() => asked().length > 0))
+  b.cancel()
+  const end = await b.r.ended()
+  assert.ok(end.how === 'cancelled' && end.confirmed)
+  b.go()
+  assert.ok(await goneBy(() => !lives(asked()[0]!.pid)))
+  // Long enough for the engine to have been asked, if nothing kept it.
+  await new Promise((resolve) => setTimeout(resolve, 1_500))
+  assert.deepEqual([b.held(), b.starts()], [[], []])
+})
+
+test('a stop while the engine is asked lets go of what it would hold, and nothing is started', async (t) => {
+  const b = claudeBench(t, {}, { holds: { silent: true } })
+  b.send('go')
+  assert.ok(await goneBy(() => b.held().some((h) => h.asked)))
+  b.cancel()
+  const end = await b.r.ended()
+  assert.ok(end.how === 'cancelled' && end.confirmed)
+  assert.ok(await goneBy(() => b.held().some((h) => h.letGo)), 'the inbox goes on, and the engine is not asked any more')
+  assert.deepEqual(b.starts(), [])
+})
+
+test('a program that is not there any more once there is room gives the room back', async (t) => {
+  let fake = ''
+  const b = claudeBench(t, {}, { program: (args) => (args[0] === '--version' ? { ok: true, program: { file: process.execPath, args: [FAKE, fake, ...args] } } : { ok: false, problem: 'not found' }) })
+  fake = b.fake
+  b.send('go')
+  assert.equal(problemOf(await b.r.ended()), 'failed: not found')
+  assert.ok(await goneBy(() => b.held().some((h) => h.letGo)))
+})
+
+test('closing ends the program that is asked for its version too', async (t) => {
+  const b = claudeBench(t, { version: { stays: true } })
+  b.send('go')
+  assert.ok(await goneBy(() => b.heard().some((h) => h.version)))
+  const { pid } = b.heard().flatMap((h) => h.version ?? [])[0]!
+  await b.talk.close()
+  assert.ok(await goneBy(() => !lives(pid), 2_000))
 })
 
 test('a session that is gone is said, and a new one is started only when it is asked for', async (t) => {
@@ -529,6 +788,11 @@ test('another model, and a finished text that is not what came, are said; a line
   await b.r.ended()
   assert.deepEqual(notes(b.r.lines), ['another model', 'text differs'])
   assert.ok(b.r.lines.some((l) => l.kind === 'note' && l.words === 'claude-opus-5-5 answers, not claude-haiku-5-5.'), 'one with a date is no other')
+  // Only the finished line says it.
+  const late = claudeBench(t, { turn: [{ delta: 'x' }, { line: { type: 'assistant', message: { id: 'm', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'x' }] } } }, { end: 'completed' }] })
+  late.send('go')
+  await late.r.ended()
+  assert.deepEqual(notes(late.r.lines), ['another model'])
   const flood = claudeBench(t, { turn: [{ delta: 'x' }, { flood: true }], stays: true })
   flood.send('go')
   const end = await flood.r.ended()

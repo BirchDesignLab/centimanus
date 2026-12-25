@@ -38,8 +38,8 @@ export type Step =
   | { flood: true }
 
 export type Plan = {
-  /** What `--version` says, and whether it fails or never ends. */
-  version?: { says?: string; code?: number; stays?: true }
+  /** What `--version` says, and whether it fails, never ends, or ends only once the test lets it (`go`). */
+  version?: { says?: string; code?: number; stays?: true | 'until go' }
   /** What happens to our `initialize`. */
   initialize?: 'silent' | 'dies' | 'refuses'
   /** Fields of `init` that are other than ours asks for. */
@@ -71,7 +71,7 @@ function main(dir: string, args: string[]): void {
     note({ version: how })
     process.stdout.write(plan.version?.says ?? '2.1.331 (Claude Code)\n')
     process.exitCode = plan.version?.code ?? 0
-    if (plan.version?.stays) setInterval(() => {}, 60_000)
+    if (plan.version?.stays) setInterval(() => { if (plan.version?.stays === 'until go' && fs.existsSync(at('go'))) process.exit() }, 5)
     return
   }
   // Whether another one is still at work: two on one session lose messages, and the real one lets them.
