@@ -1,6 +1,6 @@
 // What the canvas says, in plain words. Pure, so that each state can be read in a test.
 import { canDiscard, canKeep, canRedo, choices, hidden, HIGHEST, MOST_PIECES, offerOf, onItsWay, same, see, standing, yoursIn } from '../../../../atlas/src/canvas/index.ts'
-import type { Box, Choice, Design, Field, Kind, Piece } from '../../../../atlas/src/canvas/index.ts'
+import type { Box, Choice, Design, Field, Kind, Piece, Steps } from '../../../../atlas/src/canvas/index.ts'
 
 export const kinds: Record<Kind, string> = { heading: 'Heading', text: 'Text', result: 'Result', evidence: 'Evidence', action: 'Control' }
 
@@ -91,6 +91,14 @@ export function notes(d: Design): string[] {
   out.push(...s.refused)
   if (see(d).length > MOST_PIECES) out.push(`More than ${MOST_PIECES} pieces. Take some away to keep.`)
   return out
+}
+
+/** What a saved copy has no room for: `left`, what this page still has and a reload would not, and what an earlier save left out. */
+export function cutNotes(d: Design, left: Steps): string[] {
+  const steps = ({ undo, redo }: Steps) => [undo && many(undo, 'older undo step'), redo && many(redo, 'later redo step')].filter(Boolean).join(' and ')
+  const goes = steps(left), went = steps(d.cut)
+  return [went && `${went} did not fit when this was saved. The design itself is all here.`,
+    goes && `${goes} will be gone after a reload: this is too large to save with all its steps. The design itself fits.`].filter((s) => s !== '')
 }
 
 const keepWords = { whole: 'Keep', arrived: 'Keep what arrived', mine: 'Keep my changes' } as const

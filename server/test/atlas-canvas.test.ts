@@ -9,7 +9,7 @@ import {
 import type { Brief, CanvasEvent, Design } from '../../atlas/src/canvas/index.ts'
 import { answer, LABEL, PROJECT, questions, SUBJECT } from '../../web/src/atlas/canvas/fixture.ts'
 import { beside, cellFor, moved, over, resized, reveal, roomFor, SMALLEST } from '../../web/src/atlas/canvas/place.ts'
-import { alone, askOf, discardLabel, keepLabel, keepOff, marksOf, nameOf, news, notes, spoken, stateLine, summary } from '../../web/src/atlas/canvas/words.ts'
+import { alone, askOf, cutNotes, discardLabel, keepLabel, keepOff, marksOf, nameOf, news, notes, spoken, stateLine, summary } from '../../web/src/atlas/canvas/words.ts'
 
 const none = begin(PROJECT, 'talk')
 const events = (which: number, base = 0, turn = 't' + (which + 1), attempt = 0, design?: Brief) =>
@@ -209,6 +209,14 @@ test('an answer that broke off with words alone is not said to have brought noth
   // Only opened, or with no words in what was said, it had brought nothing.
   assert.equal(stateLine(told(begun, { ...at, what: 'lost' })), 'Connection lost. Nothing had arrived.')
   assert.equal(stateLine(told(all(begun, [{ ...events(0)[1]!, type: 'say', text: ' ' } as CanvasEvent]), { ...at, what: 'lost' })), 'Connection lost. Nothing had arrived.')
+})
+
+test('undo steps that a save has no room for are said, before a reload and after it', () => {
+  const whole = all(none, events(0)), nothing = { undo: 0, redo: 0 }
+  assert.deepEqual(cutNotes(whole, nothing), [])
+  assert.deepEqual(cutNotes(whole, { undo: 25, redo: 0 }), ['25 older undo steps will be gone after a reload: this is too large to save with all its steps. The design itself fits.'])
+  assert.deepEqual(cutNotes({ ...whole, cut: { undo: 1, redo: 2 } }, nothing), ['1 older undo step and 2 later redo steps did not fit when this was saved. The design itself is all here.'])
+  assert.deepEqual(cutNotes({ ...whole, cut: { undo: 0, redo: 1 } }, { undo: 0, redo: 3 }).map((s) => s.slice(0, 18)), ['1 later redo step ', '3 later redo steps'])
 })
 
 test('what is off, or passed over, says why', () => {

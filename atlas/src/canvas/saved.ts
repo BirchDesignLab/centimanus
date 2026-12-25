@@ -7,12 +7,13 @@
 // turn that was still arriving is one whose connection is lost, with what had arrived.
 //
 // A text is never longer than `LONGEST_SAVE`. What does not fit stays behind: the oldest undo steps, and only
-// when there are none left, the oldest answers that ended.
+// when there are none left, the oldest answers that ended. The text says how many steps that were, and `leftOut`
+// says it before the page is left.
 
 import { HIGHEST, isPieceId, KINDS, readBox, readEvent, readTexts } from './events.ts'
 import type { CanvasEvent, Kind, Texts } from './events.ts'
 import { BY_HAND, fieldsOf, MOST_BURIED, MOST_PIECES, MOST_REFUSED, MOST_STEPS, settledDesign, shorter } from './design.ts'
-import type { Design, Field, Mine, Offer, Offered, Own, Piece, Revision, Touch, Value } from './design.ts'
+import type { Design, Field, Mine, Offer, Offered, Own, Piece, Revision, Steps, Touch, Value } from './design.ts'
 import { stable } from './same.ts'
 import { isLive, LIMITS } from './turns.ts'
 import type { End, Turn } from './turns.ts'
@@ -36,20 +37,29 @@ function written(d: Design): unknown {
   return {
     what: WHAT, v: 2, ...all, touches: table, revisions: [...revisions.values()],
     turns: d.turns, offers: d.offers, clock: d.clock, offered: d.offered, made: d.made, last: d.last,
+    ...(d.cut.undo || d.cut.redo ? { cut: d.cut } : {}),
   }
 }
 
-/** The design as text. What is in the person's hand is saved as it has come to there. */
-export function save(d: Design): string {
-  let on = settledDesign(d), text = stable(written(on))
+type Fitted = { of: Design; text: string; left: Steps }
+/** The last one, since who saves a design also asks what was left out of it, and a large one takes a while. */
+let last: Fitted | null = null
+function fitted(d: Design): Fitted {
+  if (last?.of === d) return last
+  const all = settledDesign(d)
+  let on = all, text = stable(written(on))
   while (text.length > LONGEST_SAVE) {
     const less = shorter(on)
     if (less === on) break
     on = less
     text = stable(written(on))
   }
-  return text
+  return last = { of: d, text, left: { undo: on.cut.undo - all.cut.undo, redo: on.cut.redo - all.cut.redo } }
 }
+/** The design as text. What is in the person's hand is saved as it has come to there. */
+export const save = (d: Design): string => fitted(d).text
+/** The steps that are here now and are not in the text `save` makes: they go with the page. */
+export const leftOut = (d: Design): Steps => fitted(d).left
 
 class Wrong extends Error {}
 const wrong = (what: string): never => { throw new Wrong(what) }
@@ -171,6 +181,10 @@ function read(s: Fields, t: Fields, project: string, conversation: string): Desi
       ...some('wants', t.wants === undefined ? undefined : t.wants === 'gone' ? 'gone' as const : own(readPiece(t.wants))),
     }
   })
+  const cut = (v: unknown): Steps => {
+    const c = record(v, 'what was left out'), of = (n: unknown) => upTo(n, MOST_STEPS, 'a count of steps')
+    return { undo: of(c.undo), redo: of(c.redo) }
+  }
   const mine = (v: unknown): Mine => {
     const m = record(v, 'a step'), hand = new Map<string, Touch>(), kept = revisions.find((r) => r.n === m.kept) ?? wrong('a revision is missing')
     for (const pair of list(m.hand, 'the hand layer', (v) => list(v, 'a touch', (x) => x, 2))) {
@@ -188,6 +202,7 @@ function read(s: Fields, t: Fields, project: string, conversation: string): Desi
   }
   return {
     turns: { project, conversation, turns, past }, offers, clock, offered, made, last,
-    mine: mine(s.mine), past: list(s.past, 'steps', mine, MOST_STEPS), next: list(s.next, 'steps', mine, MOST_STEPS), run: null, grip: null,
+    mine: mine(s.mine), past: list(s.past, 'steps', mine, MOST_STEPS), next: list(s.next, 'steps', mine, MOST_STEPS),
+    cut: s.cut === undefined ? { undo: 0, redo: 0 } : cut(s.cut), run: null, grip: null,
   }
 }

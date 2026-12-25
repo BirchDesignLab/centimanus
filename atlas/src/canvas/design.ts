@@ -86,6 +86,9 @@ export type Mine = { kept: Revision; hand: ReadonlyMap<string, Touch>; closed: n
 /** A field in the person's hand: what it held when they took it up, and `mine` as it was before. */
 export type Grip = { id: string; field: Field; from: Value; was: Mine }
 
+/** Steps that lead back and on. */
+export type Steps = { undo: number; redo: number }
+
 export type Design = {
   readonly turns: Turns
   readonly offers: readonly Offer[]
@@ -97,6 +100,8 @@ export type Design = {
   readonly mine: Mine
   readonly past: readonly Mine[]
   readonly next: readonly Mine[]
+  /** Steps that would still be there, had they not been too much for a saved text. */
+  readonly cut: Steps
   /** The field a run of keys is changing. */
   readonly run: string | null
   readonly grip: Grip | null
@@ -118,7 +123,7 @@ export type Seen = Piece & {
 
 export const begin = (project: string, conversation: string): Design => ({
   turns: order.start(project, conversation), offers: [], clock: 0, offered: 0, made: 0, last: 0,
-  mine: { kept: { n: 0, pieces: [] }, hand: new Map(), closed: 0 }, past: [], next: [], run: null, grip: null,
+  mine: { kept: { n: 0, pieces: [] }, hand: new Map(), closed: 0 }, past: [], next: [], cut: { undo: 0, redo: 0 }, run: null, grip: null,
 })
 
 export const fieldsOf = (kind: Kind): Field[] => ['box', ...KINDS[kind]]
@@ -269,7 +274,8 @@ export function shorter(d: Design): Design {
   const turn = offerOf(d)?.turn, quarter = (n: number) => Math.ceil(n / 4)
   if (d.past.length || d.next.length) {
     const past = d.past.slice(quarter(d.past.length)), next = d.past.length ? d.next : d.next.slice(0, d.next.length - quarter(d.next.length))
-    const on = { ...d, past, next }, shown = new Set(reachable(on).map((m) => offerOf(d, m))), last = d.offers.at(-1)
+    const cut = { undo: d.cut.undo + d.past.length - past.length, redo: d.cut.redo + d.next.length - next.length }
+    const on = { ...d, past, next, cut }, shown = new Set(reachable(on).map((m) => offerOf(d, m))), last = d.offers.at(-1)
     return { ...on, offers: d.offers.filter((o) => shown.has(o) || o === last) }
   }
   const goes = d.turns.turns.find((t, i, { length }) => i < length - 1 && t.turn !== turn && !order.isLive(t))
@@ -347,8 +353,9 @@ export const retry = (d: Design, turn: string): Design => turned(d, order.retry(
 const free = (d: Design): Design => (d.grip ? { ...d, mine: d.grip.was, grip: null } : d)
 
 function step(d: Design, from: Mine, mine: Mine, run: string | null = null, again = false): Design {
-  const goesOn = again && run !== null && run === d.run
-  return { ...d, mine, past: goesOn ? d.past : [...d.past, from].slice(-MOST_STEPS), next: [], run, grip: null }
+  const goesOn = again && run !== null && run === d.run, past = goesOn ? d.past : [...d.past, from].slice(-MOST_STEPS)
+  // One that would by now be older than any that is kept is not missed.
+  return { ...d, mine, past, next: [], cut: { undo: Math.min(d.cut.undo, MOST_STEPS - past.length), redo: 0 }, run, grip: null }
 }
 /** The hand layer with one piece's part changed. A part with nothing in it is none, and else it has the piece it lies on. */
 function touch(d: Design, id: string, to: Touch | undefined, m = d.mine): Mine {
