@@ -539,7 +539,7 @@ test('each refusal is a sentence, and what was typed is there to be typed on', a
     const { says } = refusal({ ok: false, code, error: '' })
     assert.ok(/^[A-Z].{8,}/.test(says) && !says.includes('\u2014'), code)
   }
-  for (const [code, way] of [['too long', 'another'], ['not written', 'another'], ['other provider', 'another'], ['under way', null], ['nobody', null], ['bad request', null]] as const) {
+  for (const [code, way] of [['too long', 'another'], ['not written', 'another'], ['other provider', null], ['under way', null], ['nobody', null], ['bad request', null]] as const) {
     const w = world(t), s = await w.visit()
     await w.say(s, 'Something')
     w.give()
@@ -570,7 +570,7 @@ test('who answers now is not who this conversation is with: it says so and anoth
   w.net.restart('codex')
   await w.pass()
   await w.say(s, SECOND)
-  assert.ok(s.now().shut?.way === 'another' && /offline/.test(s.now().shut!.says) && /Codex/.test(s.now().shut!.says))
+  assert.ok(s.now().notice?.way === 'another' && /offline/.test(s.now().notice!.says) && /Codex/.test(s.now().notice!.says))
   assert.equal(s.now().draft, SECOND)
   s.fresh()
   await s.send(SUBJECT, 'Tests')

@@ -35,6 +35,10 @@ const elsewhere = async (w: World, s: Session, provider: string, message: string
   w.give()
   await settle()
 }
+/** What the person is shown before a message crosses: the turns that one has not seen, or null. */
+const crosses = (s: Session) => s.now().choice.crossing?.shown?.unseen ?? null
+/** The person's yes to it. */
+const agree = async (s: Session) => { await s.agree(); await settle() }
 const sends = (w: World) => w.net.posts.filter((p) => p.do === 'send')
 
 test('one the page has never heard of is shown, asked and gone on with by what the list says of it', async (t) => {
@@ -84,7 +88,7 @@ test('a conversation goes on with who had its last message, whoever is first by 
   assert.deepEqual(w.net.posts.slice(-2).map((p) => [p.do, p.provider]), [['start', 'third-one'], ['send', 'third-one']])
 })
 
-test('a message to one that has not seen all of it goes on the second press, once the person was told', async (t) => {
+test('a message to one that has not seen all of it is shown first, and goes on a yes and no second press', async (t) => {
   const { w, s } = await several(t, 'codex', third)
   await w.say(s, FIRST)
   w.give()
@@ -92,17 +96,20 @@ test('a message to one that has not seen all of it goes on the second press, onc
   assert.equal(s.now().who?.provider, 'third-one')
   const asks = w.asks.length
   await w.say(s, SECOND)
-  assert.deepEqual([w.asks.length, s.now().draft, s.now().sending, s.now().shut, s.now().notice?.way], [asks, SECOND, null, null, null], 'nothing was sent, and the words are back')
-  assert.match(s.now().notice!.says, /Third .*1 earlier message.*Nothing was sent.*Send/)
+  assert.deepEqual([w.asks.length, s.now().draft, s.now().sending, s.now().shut, s.now().notice], [asks, SECOND, null, null, null], 'nothing was sent, and the words are back')
+  assert.deepEqual([crosses(s), s.now().choice.crossing!.ticks], [['t1'], []])
   assert.ok(!Object.hasOwn(sends(w).at(-1)!, 'include'))
   await s.send(SUBJECT, NAME)
   await settle()
+  assert.equal(w.asks.length, asks, 'Send once more is no yes')
+  const seen = s.now().choice.crossing!.shown!.shared
+  await agree(s)
   assert.deepEqual([w.asks.length, sends(w).at(-1)!.include, sends(w).at(-1)!.unseen], [asks + 1, [], ['t1']])
   const { shared } = s.now().heard.turns.at(-1)!
   assert.match(shared, /not included/)
   assert.equal(sends(w).at(-1)!.digest, crypto.createHash('sha256').update(shared).digest('hex'), 'the yes is to the text that went out')
-  assert.equal(w.net.posts.filter((p) => p.do === 'preview').length, 0, 'which the refusal had said')
-  // They know of that turn now. The next message says so in its text, and nobody has to press twice for it.
+  assert.equal(shared, seen, 'and to the one that was in sight')
+  // They said that this turn stays out. The next message says so in its text, and nobody is asked again.
   w.give()
   await settle()
   await w.say(s, 'And more')
@@ -116,13 +123,15 @@ test('what was told of one is not taken for another, nor after more was said', a
   w.give()
   await elsewhere(w, s, 'third-one', 'e1')
   await w.say(s, SECOND)
-  assert.match(s.now().notice!.says, /1 earlier message/)
+  assert.deepEqual(crosses(s), ['t1'])
   await elsewhere(w, s, 'codex', 'e2')
   const asks = w.asks.length
-  await s.send(SUBJECT, NAME)
-  await settle()
-  assert.equal(w.asks.length, asks)
-  assert.match(s.now().notice!.says, /Codex .*1 earlier message/)
+  await agree(s)
+  assert.deepEqual([w.asks.length, s.now().who?.provider], [asks, 'third-one'], 'the text is another by now, and nobody takes the place of who it was shown for')
+  await w.pass()
+  assert.deepEqual(crosses(s), ['t1', 't3'])
+  await agree(s)
+  assert.deepEqual([w.asks.length, sends(w).at(-1)!.provider], [asks + 1, 'third-one'])
 })
 
 test('with one who answers, a message after one that failed or after a new thread takes one press, as it did', async (t) => {
@@ -146,7 +155,7 @@ test('one that cannot go on with a thread has seen nothing of its own either, an
   w.give()
   await w.say(s, SECOND)
   assert.equal(w.asks.length, 1)
-  assert.match(s.now().notice!.says, /1 earlier message/)
+  assert.deepEqual(crosses(s), ['t1'])
 })
 
 test('a try again and a new thread name whose they are', async (t) => {
@@ -209,7 +218,16 @@ test('who is not in the list is read by its id, and nothing is sent in that conv
   assert.equal(idle(s.now()), true)
   const posts = w.net.posts.length
   await w.say(s, SECOND)
-  assert.deepEqual([w.net.posts.length, s.now().draft, s.now().shut?.way], [posts, SECOND, 'another'])
+  assert.deepEqual([w.net.posts.length, s.now().draft, s.now().shut, s.now().notice?.way], [posts, SECOND, null, 'another'])
+  assert.match(s.now().notice!.says, /Choose who goes on with it.*Nothing was sent/)
+  // The person says who goes on, in the same conversation, and sees what goes along.
+  s.choose('codex')
+  await settle()
+  assert.deepEqual([strangers('codex', list), idle(s.now()), s.now().notice, s.now().missed], [null, false, null, { by: 'codex', turns: ['t1'] }])
+  await s.send(SUBJECT, NAME)
+  await settle()
+  await agree(s)
+  assert.deepEqual(w.journal(s).filter((l) => l.kind === 'message').map((l) => l.provider), ['third-one', 'codex'])
 })
 
 test('the head and the thread know a thread by the one it is of', async (t) => {
@@ -237,7 +255,7 @@ test('what the server says is read as a list only as far as it is one', () => {
   assert.deepEqual(read.all.map((a) => [a.id, a.ready, a.why, a.can]), [['codex', false, 'closed', { propose: true, stop: true, resume: true }], ['third-one', true, '', { propose: false, stop: true, resume: true }]])
   assert.deepEqual(whoFor(read, null), { provider: 'codex', ready: false, why: 'closed' })
   assert.deepEqual(whoFor(read, 'third-one'), { provider: 'third-one', ready: true, why: '' })
-  assert.deepEqual(whoFor(read, 'somebody'), { provider: 'codex', ready: false, why: 'closed' })
+  assert.deepEqual(whoFor(read, 'somebody'), { provider: 'somebody', ready: false, why: 'somebody is not here any more.' }, 'nobody takes their place')
   for (const over of [{ id: 7 }, { id: 'none' }, { id: 'A b' }, { name: '' }, { kind: 'person' }, { at: null }, { model: 3 }, { goes: undefined }, { can: null }]) {
     const { all, first, why } = readListed({ providers: [{ ...good, ...over }], first: 'codex' })
     assert.deepEqual([all, first], [[], null], JSON.stringify(over))
@@ -285,12 +303,12 @@ test('a message that is sent again goes to whom it was sent, or to nobody: who h
   await lost(w, s)
   w.net.restart(third)
   await w.pass()
-  assert.equal(resends(s.now()), false, 'the thread is shut, so it is off')
+  assert.equal(resends(s.now()), true, 'its words can go back')
   await s.resend()
   await settle()
   assert.deepEqual([w.asks.length, w.journal(s).map((l) => l.kind)], [0, ['conversation']])
   assert.deepEqual([s.now().draft, s.now().sending, s.now().post], [FIRST, null, null], 'the words are back')
-  assert.match(s.now().notice!.says, /now Third answers.*Nothing was sent/)
+  assert.match(s.now().notice!.says, /for codex.*Nothing was sent/)
 })
 
 test('and where another is first by now, before a line of the conversation is read', async (t) => {
@@ -390,8 +408,7 @@ test('a new thread that this page did not ask for is told of first: of another t
   w.net.talk.ask({ do: 'new thread', project: 'demo', conversation: s.now().current, provider: 'codex' })
   await settle()
   await w.say(s, SECOND)
-  assert.deepEqual([w.asks.length, s.now().draft], [1, SECOND])
-  assert.match(s.now().notice!.says, /1 earlier message/)
+  assert.deepEqual([w.asks.length, s.now().draft, crosses(s)], [1, SECOND, ['t1']])
 
   const b = await several(t, 'codex')
   await b.w.say(b.s, FIRST)
@@ -401,8 +418,7 @@ test('a new thread that this page did not ask for is told of first: of another t
   const next = await b.w.visit()
   await b.w.say(next, SECOND)
   assert.deepEqual([b.w.asks.length, next.now().draft], [1, SECOND])
-  await next.send(SUBJECT, NAME)
-  await settle()
+  await agree(next)
   assert.equal(b.w.asks.length, 2)
 })
 
@@ -416,7 +432,7 @@ test('a new thread of this page covers what was there then, and nothing that cam
   const asks = w.asks.length
   await w.say(s, SECOND)
   assert.equal(w.asks.length, asks, 'what was said to another meanwhile was not in it')
-  assert.match(s.now().notice!.says, /2 earlier messages/)
+  assert.deepEqual(crosses(s), ['t1', 't2'])
 })
 
 test('what was told is that very list: with another one the person is told anew', async (t) => {
@@ -425,17 +441,14 @@ test('what was told is that very list: with another one the person is told anew'
   w.give()
   await elsewhere(w, s, 'third-one', 'e1')
   await w.say(s, SECOND)
-  assert.match(s.now().notice!.says, /1 earlier message /)
+  assert.deepEqual(crosses(s), ['t1'])
   const asks = w.asks.length
   // The same number of turns, and none of them is in the thread any more.
   w.net.talk.ask({ do: 'new thread', project: 'demo', conversation: s.now().current, provider: 'third-one' })
   await settle()
-  await s.send(SUBJECT, NAME)
-  await settle()
-  assert.deepEqual([w.asks.length, s.now().draft], [asks, SECOND])
-  assert.match(s.now().notice!.says, /2 earlier messages/)
-  await s.send(SUBJECT, NAME)
-  await settle()
+  await agree(s)
+  assert.deepEqual([w.asks.length, s.now().draft, crosses(s)], [asks, SECOND, ['t1', 't2']])
+  await agree(s)
   assert.equal(w.asks.length, asks + 1)
   // The turns of another conversation have the same names, and nothing was told of those.
   w.give()
@@ -446,8 +459,7 @@ test('what was told is that very list: with another one the person is told anew'
   w.net.talk.ask({ do: 'new thread', project: 'demo', conversation: s.now().current, provider: 'third-one' })
   await settle()
   await w.say(s, SECOND)
-  assert.deepEqual([w.asks.length, s.now().draft], [asks + 3, SECOND])
-  assert.match(s.now().notice!.says, /2 earlier messages/)
+  assert.deepEqual([w.asks.length, s.now().draft, crosses(s)], [asks + 3, SECOND, ['t1', 't2']])
 })
 
 test('only an end that is shown as failed is known without a word, and only while what is shown is what there is', async (t) => {
@@ -460,7 +472,7 @@ test('only an end that is shown as failed is known without a word, and only whil
     if (cut) w.net.cut()
     await w.say(s, SECOND)
     assert.equal(w.asks.length, end.how === 'failed' && !cut ? 2 : 1, `${end.how}, cut ${cut}`)
-    if (w.asks.length === 1) assert.match(s.now().notice!.says, /1 earlier message/)
+    if (w.asks.length === 1) assert.deepEqual(crosses(s), ['t1'])
   }
 })
 
@@ -539,15 +551,17 @@ test('a text that is another by then is not sent, and the words are back', async
   // One that names no text has nothing to say yes to.
   w.client.post = async (b) => { const { digest, ...r } = await post(b) as { digest?: string; ok: false; code: string; error: string }; return r }
   await w.say(s, SECOND)
-  assert.deepEqual([sends(w).length, w.asks.length, s.now().draft], [2, 1, SECOND])
+  assert.deepEqual([sends(w).length, w.asks.length, s.now().draft, s.now().choice.crossing?.why], [2, 1, SECOND, 'The text could not be had.'])
+  await agree(s)
+  assert.equal(sends(w).length, 2)
   w.client.post = async (b) => post('digest' in b ? { ...b, digest: '0'.repeat(64) } : b)
-  await s.send(SUBJECT, NAME)
+  s.anew()
   await settle()
-  assert.deepEqual([sends(w).length, w.asks.length, s.now().draft, s.now().sending, s.now().shut], [4, 1, SECOND, null, null])
-  assert.match(s.now().notice!.says, /not the text that was shown.*Nothing was sent.*Send once more/)
+  await agree(s)
+  assert.deepEqual([sends(w).length, w.asks.length, s.now().draft, s.now().sending, s.now().shut], [3, 1, SECOND, null, null])
+  assert.ok(crosses(s), 'it is shown as it is by now')
   w.client.post = post
-  await s.send(SUBJECT, NAME)
-  await settle()
+  await agree(s)
   assert.equal(w.asks.length, 2)
 })
 
@@ -582,11 +596,9 @@ test('the second request of one press goes only while who it is for is still sho
     another(w, s, 'codex', 'e1')
     w.asks.at(-1)!.tell.ended({ how: 'broken off', problem: 'child died', words: 'x' })
   })
-  assert.deepEqual([deaf.n, deaf.asks, deaf.s.now().draft], [2, 1, SECOND])
-  assert.match(deaf.s.now().notice!.says, /Codex may not have seen 2 earlier messages/)
-  await deaf.s.send(SUBJECT, NAME)
-  await settle()
-  assert.deepEqual([deaf.w.asks.length, sends(deaf.w).at(-1)!.unseen], [3, ['t1', 't2']], 'told of these, they go at the next press')
+  assert.deepEqual([deaf.n, deaf.asks, deaf.s.now().draft, crosses(deaf.s)], [2, 1, SECOND, ['t1', 't2']])
+  await agree(deaf.s)
+  assert.deepEqual([deaf.w.asks.length, sends(deaf.w).at(-1)!.unseen], [3, ['t1', 't2']], 'shown these, they go on a yes')
 
   // All of it is seen by then: nothing has to stay out, and nothing is said of that.
   const seen = await between((w, s) => {
@@ -599,5 +611,5 @@ test('the second request of one press goes only while who it is for is still sho
   assert.ok(!Object.hasOwn(sends(seen.w).at(-1)!, 'include'))
   assert.equal(seen.w.journal(seen.s).filter((l) => l.kind === 'message').length, 2)
   const says = (unseen: string[]) => refusal({ ok: false, code: 'unseen turns', error: 'So it is.', unseen }).says
-  assert.deepEqual([says([]), says(['t1'])], ['So it is. Send once more.', 'So it is. Send once more to go on without them. The text will say that they are not in it.'])
+  assert.deepEqual([says([]), says(['t1'])], ['So it is. Send once more.', 'So it is. Send once more to see what would go along.'])
 })

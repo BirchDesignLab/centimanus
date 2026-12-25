@@ -9,8 +9,9 @@
 // leaves room for it. What does not grow needs no room. The list is small and is always tried.
 import { save } from '../../../../atlas/src/canvas/index.ts'
 import type { Design } from '../../../../atlas/src/canvas/index.ts'
-import { decodeList, decodeSending, decodeTalk, encodeList, encodeSending, encodeTalk, keysOf, markOf } from './kept.ts'
+import { decodeChosen, decodeList, decodeSending, decodeTalk, encodeChosen, encodeList, encodeSending, encodeTalk, keysOf, markOf } from './kept.ts'
 import type { Named, Sending, Talked, View } from './kept.ts'
+import type { ProviderId } from './lines.ts'
 
 export type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
 /** What stays free for the map, and how much this may grow before that is looked at again. In characters. */
@@ -26,6 +27,8 @@ const anew = 'It was made again from the conversation, without your changes by h
 /** What is kept of the state of a session, and nothing else of it. */
 export type Held = {
   talks: readonly Named[]; current: string | null; draft: string; sending: Sending | null
+  /** Whom the person chose for the next message, or null while they did not. */
+  choice: { to: ProviderId | null }
   design: Design | null; line: number; picked: string | null; view: View; shown: boolean
 }
 export type Keeper = ReturnType<typeof createKeeper>
@@ -57,8 +60,10 @@ export function createKeeper(o: { atlas: string; project: string; storage: Store
     }
   }
 
-  function first(): Pick<Held, 'talks' | 'current' | 'draft' | 'sending'> {
-    let talks: Named[] = [], current: string | null = null, draft = '', sending: Sending | null = null
+  /** The choice as this page read or wrote it last, or null. Another tab's is left alone. */
+  let chose: string | null = null
+  function first(): Pick<Held, 'talks' | 'current' | 'draft' | 'sending' | 'choice'> {
+    let to: ProviderId | null = null, talks: Named[] = [], current: string | null = null, draft = '', sending: Sending | null = null
     try {
       storage.removeItem(keys.old)
       listed = storage.getItem(keys.list)
@@ -85,14 +90,17 @@ export function createKeeper(o: { atlas: string; project: string; storage: Store
         sent = null
       }
       wrote.sending = sending
-      const to = sending?.conversation ?? null
-      if (to !== null) {
-        if (!talks.some((t) => t.conversation === to)) talks.push({ conversation: to, about: sending!.text.slice(0, 120), at: o.clock() })
-        current = to
+      const its = sending?.conversation ?? null
+      if (its !== null) {
+        if (!talks.some((t) => t.conversation === its)) talks.push({ conversation: its, about: sending!.text.slice(0, 120), at: o.clock() })
+        current = its
       }
       if (!talks.some((t) => t.conversation === current)) current = null
+      // What was typed for one goes to no other because the page was loaded again.
+      const raw = storage.getItem(keys.to), chosen = decodeChosen(raw ?? '')
+      if (chosen?.conversation === current) [to, chose] = [chosen!.to, raw]
     } catch { dead = true }
-    return { talks: newest(talks), current, draft, sending }
+    return { talks: newest(talks), current, draft, sending, choice: { to } }
   }
 
   /**
@@ -156,6 +164,15 @@ export function createKeeper(o: { atlas: string; project: string; storage: Store
     const text = now.draft || null, how = text === typed ? 'kept' : put(keys.draft, text, (s) => s === typed, true)
     if (how === 'kept') typed = text
     return said(how, OTHER_DRAFT)
+  }
+  /** The last one who chose counts, in whichever tab. It is one word, and every tab shows its own. */
+  function keepChosen({ choice: { to }, current }: Held): string {
+    const text = to === null ? null : encodeChosen({ conversation: current, to })
+    if (text === chose) return ''
+    // A page takes away only its own.
+    const how = put(keys.to, text, (s) => text !== null || s === chose, true)
+    if (text === null || how === 'kept') chose = text
+    return text === null ? '' : said(how)
   }
   function keepSending(now: Held): string {
     if (now.sending === (wrote.sending ?? null)) return ''
@@ -223,9 +240,9 @@ export function createKeeper(o: { atlas: string; project: string; storage: Store
      */
     keep(now: Held, hidden: boolean): { warning: string; talks: readonly Named[] } {
       // Words go where they are going first. A page that ends between the two has them twice, and never not at all.
-      const words = now.sending ? [keepSending(now), keepDraft(now)] : [keepDraft(now), keepSending(now)]
+      const words = now.sending ? [keepSending(now), keepDraft(now)] : [keepDraft(now), keepSending(now)], chosen = keepChosen(now)
       const { says, talks } = keepList(now)
-      return { warning: joined([...asides, ...words, says, keepTalk({ ...now, talks }, hidden)]), talks }
+      return { warning: joined([...asides, ...words, chosen, says, keepTalk({ ...now, talks }, hidden)]), talks }
     },
     /** What is to be said before anything was written. */
     warning: (): string => joined([...asides, dead ? NO_STORAGE : '']),

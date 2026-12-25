@@ -1,0 +1,46 @@
+/* Who answers, on the atlas's tokens. Each rule names .atlas to win over atlas.css and panel.css. */
+
+.atlas .pv { margin-bottom: 8px }
+.atlas .pv-row { display: flex; flex-wrap: wrap; gap: 6px; max-height: 100px; overflow-y: auto }
+.atlas .pv-one { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px 4px 10px; border: 1px solid var(--rule); border-radius: 4px; font: 14px/1.25 var(--sans); color: var(--sub); cursor: pointer }
+.atlas .pv-one:hover { border-color: var(--gold) }
+.atlas .pv-one input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: inherit }
+.atlas .pv-one:has(:checked) { border-color: var(--gold); background: var(--plate); color: var(--fg) }
+.atlas .pv-one:has(:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px }
+.atlas .pv-one small { margin-left: 7px; font-size: 12px; color: var(--dim) }
+/* A mark by shape as well as by colour: full where it can answer, open where it cannot. */
+.atlas .pv-one i { flex: none; width: 7px; height: 7px; border: 1px solid var(--land); background: var(--land); transform: rotate(45deg) }
+.atlas .pv-one.is-off i { border-color: var(--gold); background: none }
+/* Two lines whatever it says. What is longer scrolls in itself. */
+.atlas .pv-says { height: 38px; margin: 7px 0 0; overflow-y: auto; font: 13px/19px var(--sans); color: var(--sub) }
+.atlas .pv-aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+.atlas .pv-cross { margin: 8px 0 24px; padding: 16px; border: 1px solid var(--gold); border-radius: 5px; background: var(--panel) }
+.atlas .pv-cross h3 { font: 400 22px/1.2 var(--serif); letter-spacing: -.03em; outline: none }
+.atlas .pv-cross p { margin: 8px 0 0; font: 14px/1.45 var(--sans); color: var(--sub); white-space: normal }
+.atlas .pv-cross fieldset { margin: 14px 0 0; padding: 0; border: 0; max-height: 240px; overflow-y: auto }
+.atlas .pv-cross legend { padding: 0 0 6px; font: 13px/1.4 var(--sans); color: var(--dim) }
+.atlas .pv-cross label { display: flex; align-items: flex-start; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--hairline); cursor: pointer }
+.atlas .pv-cross input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; padding: 0; accent-color: var(--gold) }
+.atlas .pv-cross label b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: 14px/1.4 var(--sans); color: var(--fg) }
+.atlas .pv-cross label small { font: 12px/1.4 var(--sans); color: var(--dim) }
+.atlas .pv-cross pre { margin: 10px 0 0; padding: 10px 12px; height: 150px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); color: var(--sub); background: var(--deep); border: 1px solid var(--rule); border-radius: 4px }
+.atlas .pv-cross pre.is-old { border-style: dashed; color: var(--dim) }
+.atlas .pv-cross .pv-stand { min-height: 20px; font-size: 13px }
+.atlas .pv-stand .at-inline { padding: 0; font-size: 13px }
+.atlas .pv-ways { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px }
+.atlas .pv-yes { min-height: 38px; padding: 7px 14px; border: 1px solid var(--gold); border-radius: 5px; background: var(--gold); color: var(--deep); font: 14px/1.3 var(--sans) }
+.atlas .pv-yes:enabled:hover { color: var(--deep); filter: brightness(1.08) }
+.atlas .pv-yes:disabled { background: none; border-color: var(--rule); color: var(--sub); opacity: .75 }
+
+@media (pointer: coarse), (max-width: 760px) {
+  .atlas .pv-one, .atlas .pv-yes, .atlas .pv-ways .at-action { min-height: 44px }
+  .atlas .pv-cross label { min-height: 44px }
+}
+/* A low window has one line for each, and what is longer scrolls in itself. */
+@media (max-height: 540px) {
+  .atlas .pv { margin-bottom: 2px }
+  .atlas .pv-row { flex-wrap: nowrap; overflow: auto hidden }
+  .atlas .pv-one { flex: none }
+  .atlas .pv-says { height: 19px; margin-top: 3px }
+}
