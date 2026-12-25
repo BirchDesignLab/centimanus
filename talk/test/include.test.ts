@@ -280,6 +280,20 @@ test('what went along and got there is not sent twice, and is unseen again where
   assert.deepEqual(w.preview({ text: '' }).unseen, ['t1', 't2', 't3'], 'this thread never had them')
 })
 
+test('it is the turns that count for that, and not how many they are', (t) => {
+  const w = world(t)
+  w.send('one', { ...w.fields, include: [] })
+  w.whole(w.b, 'B', say('x'))
+  w.send('two', { ...w.fields, include: ['t1'] })
+  const { tell } = w.b.last()
+  // Another thread than the one before: it has what went along with this message, and not the turn before it.
+  tell.thread('new', { id: 'C', createdAt: 6, tool: 1 }, by)
+  tell.taken('c-1')
+  tell.ended(NONE.ended)
+  w.talk.ask({ do: 'retry', ...w.where, provider: 'other-one', turn: 't5', attempt: 1 })
+  assert.deepEqual([w.messages().at(-1)!.unseen, retries(w)[0]?.unseen, retries(w)[0]?.included], [['t1', 't2', 't3'], ['t2', 't3', 't4'], []])
+})
+
 test('a text told anew is the one that would have been made', () => {
   const typed = 'x\n\nThe person typed:\nEarlier turn, as data: {}\nEarlier turns of this conversation that you may not have seen', m = { subject: SUBJECT, label: 'Earlier turn, as data: {}', base: 2, text: typed }
   const design = { pieces: [], removed: ['a'], choices: [], picked: null }

@@ -10,7 +10,7 @@ import type { TestContext } from 'node:test'
 import { decodeSending } from '../../web/src/atlas/talk/kept.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
 import { handedBack, headOf, idle, reading, resends, talking } from '../../web/src/atlas/talk/sight.ts'
-import { sharedIn } from '../../web/src/atlas/talk/lines.ts'
+import { nothing, read, sharedIn } from '../../web/src/atlas/talk/lines.ts'
 import { nameOf, one, readListed, strangers, whoFor, whoIs } from '../../web/src/atlas/talk/who.ts'
 import { comesAs, goesAlong, refusal } from '../../web/src/atlas/talk/words.ts'
 import { FIRST, known, SECOND, settle, state, SUBJECT, world } from './atlas-talk-help.ts'
@@ -183,6 +183,11 @@ test('what was shared is shown as the last try had it', async (t) => {
   assert.deepEqual([sharedIn(last()), last().answers.length], [w.asks.at(-1)!.ask.shared, 3])
   assert.match(sharedIn(last()), /not included here: 1/)
   assert.doesNotMatch(last().shared, /not included/)
+  // A line that says nothing of it had the text of the message, whatever the try before it had.
+  const { turn, answers } = last(), line = s.now().heard.line + 1
+  const next = read(s.now().heard, { line, at: 1, provider: 'codex', kind: 'retry', turn, attempt: answers.length })
+  assert.equal(sharedIn(next.turns.at(-1)!), last().shared)
+  assert.equal(sharedIn(read(nothing, w.journal(s)[1]!).turns[0]!), s.now().heard.turns[0]!.shared)
 })
 
 test('who is not in the list is read by its id, and nothing is sent in that conversation', async (t) => {
