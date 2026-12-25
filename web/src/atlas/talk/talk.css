@@ -32,8 +32,25 @@
 .atlas .tk summary { cursor: pointer; color: var(--gold); padding: 4px 0 }
 .atlas .tk-local { margin-bottom: 18px; font: 14px/1.4 var(--sans) }
 .atlas .tk-local article { cursor: grab }
-.atlas .tk-empty { padding: 6px 0 24px }
+/* It holds what is only read aloud, which would else make the page behind the thread longer. */
+.atlas .tk-empty { position: relative; padding: 6px 0 24px }
 .atlas .tk-empty h2 { margin: 0 0 14px }
+.atlas .tk-look { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hairline) }
+.atlas .tk-look p { margin: 0 0 10px; white-space: normal }
+.atlas .tk-look .tk-sum { font: 15px/1.45 var(--sans); color: var(--fg) }
+.atlas .tk-items { margin: 0 0 14px; padding: 0; list-style: none }
+.atlas .tk-items li { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--hairline) }
+.atlas .tk-items svg { flex: none; margin-top: 2px; color: var(--land) }
+.atlas .tk-items .is-open svg { color: var(--gold) }
+.atlas .tk-items div { min-width: 0 }
+.atlas .tk-items h3 { margin: 0; font: 500 14px/1.4 var(--sans); letter-spacing: normal; color: var(--fg) }
+.atlas .tk-items h3::first-letter { text-transform: uppercase }
+.atlas .tk-items h3 span { margin-left: 6px; font: 12px var(--mono); color: var(--dim) }
+.atlas .tk-items .is-open h3 span { color: var(--gold) }
+.atlas .tk-items p, .atlas .tk-unseen li, .atlas .tk-look .tk-old { margin: 3px 0 0; font: 13px/1.45 var(--sans); color: var(--sub) }
+.atlas .tk-items .tk-fix { padding-left: 10px; border-left: 1px solid var(--rule); margin-top: 6px }
+.atlas .tk-unseen { margin: 0; padding-left: 18px }
+.atlas .tk-look .tk-old { margin-top: 8px }
 
 .atlas .tk .at-compose { position: relative; padding-top: 12px }
 .atlas .tk-below { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); padding: 6px 13px; min-height: 34px; font-size: 13px }

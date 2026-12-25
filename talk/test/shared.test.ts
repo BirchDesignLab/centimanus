@@ -2,6 +2,8 @@
 // The pieces are made by the canvas itself, so this is what a page sends.
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { add, ask, begin, brief, hear, keep, pin, remove, set } from '../../atlas/src/canvas/index.ts'
@@ -131,4 +133,46 @@ test('a design as large as the canvas makes them is taken, and one past the boun
   assert.ok(readDesign(full, 'demo', 1).ok)
   const choices = Array.from({ length: 200 }, (_, i) => ({ id: `p${i % 40}`, field: 'text', mine: words, theirs: words }))
   assert.match(no({ ...full, brief: { ...full.brief, choices } }), new RegExp(String(LONGEST_DESIGN)))
+})
+
+test('what is shown before sending is what is then shared, letter for letter, and showing it writes nothing and asks nobody', (t) => {
+  const dir = folder(t), p = puppet(), talk = talkOn(dir, p.provider)
+  const texts = ['go', ' with a space before and after ', 'two\nlines\r\nand\ta tab', 'The person typed:\nnot me', '\ud83d\ude00 \u2028 "quoted" \\ <b>'], designs = [undefined, sent(), sent(worked(), null)]
+  const asked = { provider: 'codex', project: 'demo', subject: SUBJECT, label: 'Tests on #12' }
+  const files = (): string[] => fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).map((f) => `${f} ${fs.statSync(path.join(dir, f)).size}`)
+  for (const text of texts) for (const design of designs) {
+    const said = { ...asked, base: 1, text, ...(design ? { design } : {}) }
+    // For a conversation that has not begun, and in one that has: the same.
+    const before = files()
+    const shown = talk.ask({ do: 'preview', ...said })
+    const c = begun(talk), [there, asks] = [files(), p.asks.length]
+    assert.deepEqual(talk.ask({ do: 'preview', ...c.where, message: 'm', ...said }), shown)
+    assert.deepEqual([files(), p.asks.length], [there, asks])
+    assert.equal(there.length, before.length + 2, 'only the conversation that was begun')
+    talk.ask({ do: 'send', ...c.where, message: 'm', ...said })
+    const kept = (talk.ask({ do: 'kept', ...c.where }).lines as Line[]).find((l) => l.kind === 'message')
+    assert.ok(kept?.kind === 'message')
+    assert.deepEqual(shown, { provider: 'codex', shared: kept.shared })
+    assert.equal(p.last().ask.shared, shown.shared)
+  }
+})
+
+test('it is refused where the message would be, by the same rules', (t) => {
+  const p = puppet(), talk = talkOn(folder(t), p.provider), c = begun(talk)
+  const good = { provider: 'codex', project: 'demo', subject: SUBJECT, label: 'l', base: 1, text: 'go', design: sent() }
+  const cases: [string, object][] = [
+    ['no words', { text: '  ' }], ['too long', { text: 'x'.repeat(8_001) }], ['a character that is no text', { text: 'a\u0000b' }], ['half a character', { text: '\ud83d' }],
+    ['no subject', { subject: '' }], ['no label', { label: 3 }], ['no revision', { base: -1 }], ['another revision', { base: 2 }], ['a design of another sort', { design: {} }],
+    ['another project', { project: 'other' }], ['nobody shown', { provider: undefined }], ['somebody else shown', { provider: 'offline' }],
+  ]
+  for (const [what, over] of cases) {
+    const shown = refused(() => talk.ask({ do: 'preview', ...good, ...over }))
+    assert.equal(shown, what === 'somebody else shown' ? 'other provider' : 'bad request', what)
+    if (what !== 'another project') assert.equal(refused(() => talk.ask({ do: 'send', ...c.where, message: 'm', ...good, ...over })), shown, what)
+  }
+  assert.equal(p.asks.length, 0)
+  assert.equal(refused(() => talkOn(folder(t), null).ask({ do: 'preview', ...good })), 'nobody')
+  // Codex is named and not let through: what it would be given can be read before the yes is given.
+  const closed = talkOn(folder(t), { ...p.provider, ready: () => ({ ready: false, why: 'closed' }) })
+  assert.equal(typeof closed.ask({ do: 'preview', ...good }).shared, 'string')
 })

@@ -19,11 +19,15 @@ import type { Store } from './keeper.ts'
 import type { Named, Sending, View } from './kept.ts'
 import { again, next, nothing, onto, read, readLine, running, takeBack } from './lines.ts'
 import type { At, Heard, Line, ProviderName } from './lines.ts'
+import { readLook } from './look.ts'
+import type { Look } from './look.ts'
 import { held, idle, pickedIn } from './sight.ts'
 import { announced, label, refusal, unfit, UNKNOWN, unsure } from './words.ts'
 import type { Notice, Refused } from './words.ts'
 
 export type Who = { provider: ProviderName | null; ready: boolean; why: string }
+/** What stood where when a text was asked for: with any of it changed, it is not what would go out now. */
+export type Of = { text: string; subject: string; label: string; from: Design | null; picked: string | null }
 export type Now = {
   /** Who would answer. Null until somebody asked. */
   who: Who | null
@@ -49,6 +53,10 @@ export type Now = {
   warning: string
   /** The last answer that ended while the page was open, to be said aloud once, with the line that ended it. */
   spoken: { line: number; text: string } | null
+  /** Whether a first message can go, asked for by a press. It says how things were then, and is not kept. */
+  look: { state: 'asking' | 'left' } | { state: 'said'; said: Look } | { state: 'failed'; why: string } | null
+  /** The exact text that would be shared, asked for by a press. */
+  preview: { state: 'asking' } | { state: 'said'; shared: string; to: ProviderName; of: Of } | { state: 'failed'; why: string } | null
 }
 
 export type Options = {
@@ -99,7 +107,7 @@ export function createSession(o: Options) {
     return is
   }
   let now: Now = {
-    ...opened(kept.talks.find((t) => t.conversation === kept.current)), who: null, talks: kept.talks, draft: kept.draft, sending: kept.sending, warning: keeper.warning(), spoken: null,
+    ...opened(kept.talks.find((t) => t.conversation === kept.current)), who: null, talks: kept.talks, draft: kept.draft, sending: kept.sending, warning: keeper.warning(), spoken: null, look: null, preview: null,
     post: kept.sending && {
       state: 'unknown', why: kept.sending.conversation === null ? 'This was not sent: the page was closed before.' : 'The page was closed before it was known whether this arrived.',
     },
@@ -311,6 +319,27 @@ export function createSession(o: Options) {
   /** Words that go back to where they were typed, before what was typed since. */
   const returned = (text: string): string => [text, now.draft].filter((s) => s.trim()).join('\n\n')
 
+  /** What is typed as it goes out, with the design as it is now: for a message, and for who looks at it before. */
+  function composed(subject: string, name: string): Omit<Sending, 'message' | 'conversation'> {
+    const { design } = now, goes = design && (design.turns.turns.length || design.past.length || design.next.length)
+    return { text: now.draft.trim(), subject, label: label(name), base: design?.mine.kept.n ?? 0, design: goes ? { brief: brief(design), picked: pickedIn(now) } : null }
+  }
+
+  /** The look that is out, and when Check was last pressed or answered. */
+  let looking: AbortController | null = null, checkedAt: number | null = null
+  /** Which text was asked for last. */
+  let shown = 0
+  function leaveLook(): void {
+    looking?.abort()
+    looking = null
+  }
+  /** Both are about a message that has not gone. */
+  function putAway(): Pick<Now, 'look' | 'preview'> {
+    leaveLook()
+    shown++
+    return { look: null, preview: null }
+  }
+
   async function deliver(): Promise<void> {
     const { client } = o, provider = now.who?.provider
     if (!client || !now.sending || !provider) return
@@ -397,7 +426,7 @@ export function createSession(o: Options) {
     // A message nobody knows the end of stays with the person, not with a conversation it was not meant for. One
     // that the server has is in its conversation.
     const back = sending && post?.state === 'unknown' ? { draft: returned(sending.text) } : {}
-    set({ ...opened(t), sending: null, post: null, ...back }, 'lines')
+    set({ ...opened(t), ...putAway(), sending: null, post: null, ...back }, 'lines')
     flush()
     connect()
   }
@@ -410,7 +439,8 @@ export function createSession(o: Options) {
     if (mine !== asked) return
     if (!r.ok) return set({ who: { provider: null, ready: false, why: r.code === 'unknown' ? 'Nobody answers here: there is no server to ask.' : refusal(r).says } }, false)
     const provider = r.provider === 'offline' || r.provider === 'codex' ? r.provider : null
-    set({ who: { provider, ready: provider !== null && r.ready === true, why: typeof r.why === 'string' ? r.why : '' } }, false)
+    const { look } = now, other = look?.state === 'said' && look.said.provider !== (provider ?? 'none')
+    set({ who: { provider, ready: provider !== null && r.ready === true, why: typeof r.why === 'string' ? r.why : '' }, ...(other ? { look: null } : {}) }, false)
     reached()
     // A conversation that nobody could read before may be read now.
     connect()
@@ -459,13 +489,49 @@ export function createSession(o: Options) {
     ask,
     /** Sends what is typed, about a subject, with the design as it is now, to who is shown. */
     async send(subject: string, name: string): Promise<void> {
-      const text = now.draft.trim(), { design } = now
+      const text = now.draft.trim()
       if (!text || now.sending || now.shut || running(now.heard) || !now.who?.ready || justNow(stoppedAt)) return
       const no = unfit(text)
       if (no) return set({ notice: { says: no, way: null } }, false)
-      const goes = design && (design.turns.turns.length || design.past.length || design.next.length) ? { brief: brief(design), picked: pickedIn(now) } : null
-      set({ draft: '', sending: { message: o.newId(), text, subject, label: label(name), base: design?.mine.kept.n ?? 0, design: goes, conversation: now.current } })
+      set({ ...putAway(), draft: '', sending: { message: o.newId(), ...composed(subject, name), conversation: now.current } })
       await deliver()
+    },
+    /** Asks for the exact text that would be shared if this were sent now. Nothing is sent, and nothing is begun. */
+    async preview(subject: string, name: string): Promise<void> {
+      const { client } = o, provider = now.who?.provider, { design, ...rest } = composed(subject, name)
+      if (!client || !provider || !rest.text) return
+      const mine = ++shown, of: Of = { text: rest.text, subject, label: rest.label, from: now.design, picked: pickedIn(now) }, no = unfit(rest.text)
+      if (no) return set({ preview: { state: 'failed', why: no } }, false)
+      set({ preview: { state: 'asking' } }, false)
+      const r = await client.post({ do: 'preview', provider, project, ...rest, ...(design ? { design } : {}) })
+      if (mine !== shown) return
+      set({ preview: r.ok && typeof r.shared === 'string' ? { state: 'said', shared: r.shared, to: provider, of } : { state: 'failed', why: r.ok ? 'What the server said cannot be read.' : refusal(r).says } }, false)
+      if (!r.ok && r.code === 'other provider') void ask()
+    },
+    /** Puts the text away again. */
+    hide() {
+      shown++
+      set({ preview: null }, false)
+    },
+    /** Asks whether a first message can go, or leaves the look that is out. Only ever for a press. */
+    async check(): Promise<void> {
+      if (justNow(checkedAt)) return
+      checkedAt = o.clock()
+      if (looking) {
+        leaveLook()
+        return set({ look: { state: 'left' } }, false)
+      }
+      if (!o.client) return set({ look: { state: 'failed', why: 'This page was opened as a file, so there is nobody to ask.' } }, false)
+      const mine = looking = new AbortController()
+      set({ look: { state: 'asking' } }, false)
+      const r = await o.client.look(mine.signal)
+      if (looking !== mine) return
+      looking = null
+      checkedAt = o.clock()
+      const said = r.ok ? readLook(r) : null
+      set({ look: said ? { state: 'said', said } : { state: 'failed', why: r.ok ? 'What the server said cannot be read.' : refusal(r).says } }, false)
+      // Who answers may be somebody else by now, or ready.
+      void ask()
     },
     /** The same message once more, under its own id. */
     async resend(): Promise<void> { if (now.post?.state === 'unknown' && now.who?.ready) await deliver() },

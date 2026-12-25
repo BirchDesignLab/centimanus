@@ -2,7 +2,7 @@
 // hold them. `Atlas.tsx`, `Thread.tsx` and `useTalk.ts` ask here.
 import { see } from '../../../../atlas/src/canvas/index.ts'
 import type { Now, Session } from './session.ts'
-import { strangers } from './words.ts'
+import { label, strangers } from './words.ts'
 
 /** `designing`: the design stands in the place of the map. `covered`: the thread has the whole screen. */
 export type Sight = { designing: boolean; covered: boolean }
@@ -18,9 +18,12 @@ export const mapHears = (s: Sight, fromThread: boolean): boolean => !s.covered &
 export const keyIn = (e: { key: string; shiftKey: boolean; repeat: boolean; keyCode: number; nativeEvent: { isComposing: boolean } }): 'sends' | 'nothing' | 'types' =>
   (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229 ? 'types' : e.repeat ? 'nothing' : 'sends')
 
-/** Whether the thread is a conversation. Where nobody answers, nothing was said and nothing is typed, it is the local one. */
+/**
+ * Whether the thread is a conversation. Where nobody answers, nothing was said and nothing is typed, it is the local
+ * one. With Codex named it is a conversation also while Codex is not ready: Check says there what is missing.
+ */
 export const talking = (now: Now): boolean =>
-  !now.who || now.who.ready || now.current !== null || now.heard.turns.length > 0 || now.shut !== null || now.sending !== null || now.draft.trim() !== ''
+  !now.who || now.who.ready || now.who.provider === 'codex' || now.current !== null || now.heard.turns.length > 0 || now.shut !== null || now.sending !== null || now.draft.trim() !== ''
 
 /** A message is on its way that the design does not know of. Its line takes this away and tells the design at once. */
 export const held = (now: Pick<Now, 'sending'>): boolean => now.sending !== null
@@ -34,6 +37,13 @@ export const idle = (now: Pick<Now, 'current' | 'shut' | 'heard' | 'who' | 'link
 /** The picked piece, when it is there to be seen. One that was removed or put away is nobody's subject. */
 export const pickedIn = ({ design, picked }: Pick<Now, 'design' | 'picked'>): string | null =>
   (design && picked !== null && see(design).some((p) => p.id === picked) ? picked : null)
+
+/** Whether the text that is shown is still what would go out: nothing in it has changed since, and it is for who answers now. */
+export function asShown(now: Pick<Now, 'preview' | 'draft' | 'design' | 'picked' | 'who'>, subject: string, name: string): boolean {
+  const p = now.preview
+  return p?.state === 'said' && p.to === now.who?.provider && p.of.text === now.draft.trim() && p.of.subject === subject && p.of.label === label(name)
+    && p.of.from === now.design && p.of.picked === pickedIn(now)
+}
 
 /** Whether a list that scrolls is at its end, so that what comes is followed. */
 export const atItsEnd = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }): boolean => el.scrollHeight - el.scrollTop - el.clientHeight < 28

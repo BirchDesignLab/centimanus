@@ -31,7 +31,7 @@ const MOST_WAITING = 50
 export const MOST_LISTENING = 50
 
 const ENTRY = path.join(ROOT, 'talk', 'src', 'main.ts')
-const DOING = ['start', 'send', 'cancel', 'retry', 'new thread', 'direct'] as const
+const DOING = ['start', 'preview', 'send', 'cancel', 'retry', 'new thread', 'direct'] as const
 // What a page may say with each of them. Nothing else of a body goes further than this file.
 const FIELDS = ['project', 'conversation', 'provider', 'message', 'subject', 'label', 'base', 'text', 'design', 'turn', 'attempt', 'hold', 'pace', 'fault', 'at', 'go'] as const
 

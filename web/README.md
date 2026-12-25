@@ -26,6 +26,7 @@ An **evidence atlas** has a marker for each change and a panel for what the repo
 
 - The answer comes as text, and as a **design** that takes shape where the map is. The page turns to the design once, for the first piece, and not while you have a hand on the map. After that **Map** and **Design** say what is in sight, and only you change it. Something that arrives while you look elsewhere is marked on **Design**.
 - Take hold of any piece while the answer is still coming. What you moved or wrote stays, and where the answer wants something else you are asked. **Undo** in the head goes to what is in sight.
+- Before the first message, **What would be shared** shows the exact text that Send would share as things stand, who gets it and where it stays. Type on and it says that it is from before your change. **Check** says whether a first message can go: what is missing, what is not known, and what would put each right, as text to read. It can take up to a minute, you can type on meanwhile, and the same button leaves it. Neither comes by itself. With Codex named and not ready, what you type is kept and Check says why it cannot be sent.
 - **Enter** sends, **Shift+Enter** is a new line. The line above says what goes along: what the message is about, and how much of the design. **What was shared** shows the exact text afterward.
 - **Keep** waits while a message is on its way, since its answer is written for the revision that is kept now. When nobody can answer a conversation any more, what had arrived can still be kept. When the design took less than the whole answer, the thread says why.
 - **Stop** ends an answer and **Try again** asks once more. A second press of a double one asks for nothing. Nothing is sent or asked again without your click. If it is not known whether a message arrived, the thread says so, and sent again it counts once.
@@ -241,6 +242,7 @@ Design conventions follow [the stylesheet](src/styles.css).
 | `Atlas.tsx` | The page: the masthead, the panel, the thread, the dialogs, undo, import, export and what is kept in the browser. |
 | `talk/session.ts` | The conversations of one atlas: what is asked, what comes back, what is kept. No React and no browser in it. |
 | `talk/lines.ts`, `talk/words.ts`, `talk/sight.ts`, `talk/kept.ts` | What the journal's lines come to for the thread and the design, the words for it, what a key or a button means by what is in sight, and the browser's records as text. Pure. |
+| `talk/look.ts`, `talk/Before.tsx` | Before the first message: what a look comes to in words (pure), and the part of the thread that shows it and the text that would be shared. |
 | `talk/keeper.ts` | When a record is written, what another tab may have written meanwhile, and room for the map. |
 | `talk/client.ts`, `talk/useTalk.ts`, `talk/Thread.tsx` | The server's addresses, the session for React, and the thread itself. |
 | `canvas/` | The design: its pieces, by hand and as they arrive, and an offline example of two answers for the tests. |

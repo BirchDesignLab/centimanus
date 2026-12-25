@@ -70,6 +70,20 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
     return is.ready ? o.provider : nobody(is.why)
   }
 
+  /**
+   * What a person sends, read field by field, and the one text that is made of it. The same for a message and for
+   * who wants to see that text before, so the two cannot differ.
+   */
+  const composed = (a: Asked, project: string) => {
+    const m = {
+      subject: words(a.subject, 'the subject', 2000), label: words(a.label, "the subject's label", 600),
+      base: whole(a.base, 'the revision'), text: words(a.text, 'the message', LONGEST_TEXT),
+    }
+    const read = a.design === undefined ? null : readDesign(a.design, project, m.base)
+    if (read && !read.ok) return refuse('bad request', `The design was not taken: ${read.why}.`)
+    return { m, shared: sharedOf(m, read?.design) }
+  }
+
   /** The conversation a request names, in the project it names. One of another project is not told apart from none. */
   const bookOf = (a: Asked): Book => {
     const project = words(a.project, 'the project', 200)
@@ -270,17 +284,19 @@ export function createTalk(o: { dir: string; provider: Provider | null; why?: st
       books.set(conversation, book)
       return { conversation }
     },
+    // What would be shared, for who is shown. It needs no conversation and looks at none, writes nothing and asks
+    // nobody. Whoever is named need not be ready: a person may want to read it before they say yes.
+    preview(a) {
+      const page = shown(a)
+      as(o.provider ?? nobody(o.why ?? 'Nobody answers here.'), page)
+      return { shared: composed(a, words(a.project, 'the project', 200)).shared }
+    },
     send(a) {
       const b = bookOf(a), page = shown(a)
-      const m = {
-        message: words(a.message, 'the message id', 200), subject: words(a.subject, 'the subject', 2000), label: words(a.label, "the subject's label", 600),
-        base: whole(a.base, 'the revision'), text: words(a.text, 'the message', LONGEST_TEXT),
-      }
       writable(b)
-      const read = a.design === undefined ? null : readDesign(a.design, b.state.project, m.base)
-      if (read && !read.ok) return refuse('bad request', `The design was not taken: ${read.why}.`)
+      const message = words(a.message, 'the message id', 200)
       // The design is kept in what was shared and nowhere else, so that text says whether this is the same message.
-      const shared = sharedOf(m, read?.design)
+      const { m: said, shared } = composed(a, b.state.project), m = { message, ...said }
       const kept = b.state.turns.find((t) => t.message === m.message)
       if (kept) {
         if (kept.shared !== shared || (Object.keys(m) as (keyof typeof m)[]).some((k) => kept[k] !== m[k])) refuse('bad request', 'Another message was sent under this id.')

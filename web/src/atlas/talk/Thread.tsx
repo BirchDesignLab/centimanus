@@ -6,6 +6,7 @@ import { see } from '../../../../atlas/src/canvas/index.ts'
 import { Icon } from '../Icons.tsx'
 import type { IconName } from '../Icons.tsx'
 import { ToolButton } from '../ToolButton.tsx'
+import { Before } from './Before.tsx'
 import { next, running, took } from './lines.ts'
 import type { Answer, AnswerState, Said } from './lines.ts'
 import type { Now, Session } from './session.ts'
@@ -52,6 +53,8 @@ export function Thread({ session, now, subject, label, local, day }: {
   const over = idle(now), going = over ? null : running(heard), stopping = last?.state === 'stopping' || now.asking === 'stop'
   const others = now.talks.filter((t) => t.conversation !== now.current)
   const shut = now.shut ?? strangers(heard.provider, who?.provider ?? null)
+  /** Nothing was said here yet, so this is where one looks before the first message. */
+  const first = !turns.length && !sending && !shut
   const blocked = !who?.ready || !!shut || !!going || !!sending, again = !blocked && !now.asking && next(heard)
 
   // What comes is followed only while the thread is at its end. It is the reader's to go back there.
@@ -77,10 +80,12 @@ export function Thread({ session, now, subject, label, local, day }: {
   useLayoutEffect(() => { if (inside.current && document.activeElement === document.body) scroll.current!.focus({ preventScroll: true }) })
   useEffect(() => { inside.current = root.current!.contains(document.activeElement) })
 
-  // Try again comes a moment after the last line, and is in sight whole.
-  useLayoutEffect(() => { if (atEnd.current) toEnd() }, [!!again])
   // What is unfolded at the end leaves the reader above it, though nothing was scrolled.
   const measure = () => { atEnd.current = atItsEnd(scroll.current!) }
+  // Try again comes a moment after the last line, and is in sight whole.
+  useLayoutEffect(() => { if (atEnd.current) toEnd() }, [!!again])
+  // Before the first message the reader is above what came under the buttons, and typing does not take them to its end.
+  useLayoutEffect(() => { if (first) measure() }, [now.look, now.preview])
   function stop() {
     void session.stop()
     // Where the hands are for what comes next. On a phone that would bring up its keyboard, and nobody asked for it.
@@ -129,8 +134,7 @@ export function Thread({ session, now, subject, label, local, day }: {
       if (atEnd.current) setBelow(false)
     }}>
       {local}
-      {!turns.length && !sending && !shut && <div className="tk-empty"><h2>What do you need to see?</h2>
-        <p className="at-caption">Say it in your own words. The answer comes here as text, and as a design that takes shape beside it. Nothing of it is kept until you keep it.</p></div>}
+      {first && <Before session={session} now={now} subject={subject} label={label}/>}
       {turns.map((t, i) => <One key={t.turn} said={t} now={now} gone={over}>
         {again && i === turns.length - 1 && <div className="tk-ways">
           <button type="button" className="at-action" onClick={() => void session.retry()}><Icon name="redo" size={15}/>Try again</button>
@@ -156,7 +160,8 @@ export function Thread({ session, now, subject, label, local, day }: {
         {now.warning && <p>{now.warning}</p>}
       </div>
       {now.link === 'lost' && <p className="tk-line">The connection was lost. The page asks for it again by itself.</p>}
-      <p className="tk-line">{going ? stopping ? 'The answer is being stopped.' : 'The answer is being written.' : who && !who.ready ? <>{who.why} <button type="button" className="at-inline tk-small" onClick={() => void session.ask()}>Ask again</button></>
+      <p className="tk-line">{going ? stopping ? 'The answer is being stopped.' : 'The answer is being written.' : first && who?.provider === 'codex' && !who.ready ? 'This cannot be sent yet. Check says why.'
+        : who && !who.ready ? <>{who.why} <button type="button" className="at-inline tk-small" onClick={() => void session.ask()}>Ask again</button></>
         : <><span>Shares: </span><b>{label}</b><span> · {goesAlong(design && see(design).length, pickedIn(now) !== null)}</span></>}</p>
       <div className="at-entry">
         <textarea ref={field} rows={3} maxLength={LONGEST} value={draft} aria-label="What you need" placeholder={turns.length ? 'Go on…' : 'Say what you need…'}
