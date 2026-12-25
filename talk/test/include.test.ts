@@ -96,7 +96,6 @@ test('only what is unseen can go along, once each and in the order of the conver
   }
   // Codex has the first and the third in its thread. The second is not known to be there.
   assert.deepEqual(w.preview({ provider: 'codex' }).unseen, ['t2'])
-  for (const include of [['t1'], ['t3'], ['t2', 't3']]) assert.equal(refused(() => w.preview({ provider: 'codex', include })), 'bad request')
   assert.deepEqual([w.r.lines.length, w.b.asks.length], [lines, asks])
   // With nothing typed there is no text, and so nothing is in it.
   const { shared, included, unseen } = w.preview({ include: ['t1'], text: '' })
@@ -302,6 +301,39 @@ test('a text told anew is the one that would have been made', () => {
   // As the version before this one said it.
   const old = sharedOf(m).replace('\n\nThe person', '\nEarlier turns of this conversation that you may not have seen and that are not included here: 1\n\nThe person')
   assert.equal(retold(old, all[1]!), sharedOf(m, undefined, all[1]))
+})
+
+test('a turn that is seen by now is news and no mistake: it is refused with the new list, and what can still go along', (t) => {
+  const w = world(t), lines = w.r.lines.length, asks = w.a.asks.length
+  // Codex has the first and the third in its thread. The second is not known to be there.
+  for (const [include, still] of [[['t1'], []], [['t3'], []], [['t2', 't3'], ['t2']], [['t1', 't2', 't3'], ['t2']]] as const) {
+    const what = include.join(), as = { ...w.fields, provider: 'codex' }, now = w.preview({ provider: 'codex', include: still })
+    assert.deepEqual([now.unseen, now.included], [['t2'], still], what)
+    const shown = refusal(() => w.preview({ provider: 'codex', include }))
+    assert.deepEqual([shown?.code, shown?.now], ['unseen turns', now], what)
+    assert.match(shown!.message, /Codex has seen some of what was to go along by now\. Nothing was sent/)
+    // Whatever the request was told, and also where that is the list as it is now.
+    for (const unseen of [undefined, ['t2'], ['t1', 't2', 't3']]) {
+      const no = refusal(() => w.send('Go on from there', { ...as, include, unseen, digest: now.digest }))
+      assert.deepEqual([no?.code, no?.now], ['unseen turns', now], `${what} of ${String(unseen)}`)
+    }
+    const blank = refusal(() => w.preview({ provider: 'codex', include, text: '' }))
+    assert.deepEqual([blank?.code, blank?.now], ['unseen turns', w.preview({ provider: 'codex', text: '' })], what)
+  }
+  for (const include of [['t9'], ['t1', 't9'], ['t1', 't1'], ['t3', 't1']]) {
+    assert.equal(refused(() => w.preview({ provider: 'codex', include })), 'bad request', include.join())
+    assert.equal(refused(() => w.send('x', { ...w.fields, provider: 'codex', include, unseen: ['t2'], digest: undefined })), 'bad request', include.join())
+  }
+  assert.deepEqual([w.r.lines.length, w.a.asks.length], [lines, asks])
+  // With all of it seen there is nothing that could go along, and that is said.
+  w.send('one', { include: ['t2'], provider: 'codex' })
+  w.whole(w.a, 'A', say('x'))
+  for (const no of [refusal(() => w.preview({ provider: 'codex', include: ['t2'] })), refusal(() => w.send('x', { ...w.fields, provider: 'codex', include: ['t2'], unseen: undefined, digest: undefined }))]) {
+    assert.deepEqual([no?.code, no?.now?.unseen, no?.now?.included], ['unseen turns', [], []])
+    assert.match(no!.message, /has seen all of this conversation by now/)
+  }
+  // A conversation that has not begun has no turns.
+  assert.equal(refused(() => w.preview({ conversation: undefined, include: ['t1'] })), 'bad request')
 })
 
 test('one id is one message with the same turns: sent again with others it is another', (t) => {

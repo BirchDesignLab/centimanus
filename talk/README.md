@@ -43,7 +43,7 @@ One conversation can have turns with several. A message goes to the one it names
 
 **What the next one has not seen.** One that answers knows only the turns its own thread has. A turn counts as seen when that thread is known to have it: the provider said that it took the message, or something of an answer came. So does one that went along with a message that it took. So a turn with somebody else is unseen, and so are one that failed before it got there and all that came before a new thread. A message that is tried again after a new thread is in the new one, though it was typed before. A message to one that has not seen every turn before is refused as `unseen turns`, unless the request says three things:
 
-- `include`: which of those turns go along, by name and in their order. `[]` is none. Any other turn, or one twice, is a `bad request`.
+- `include`: which of those turns go along, by name and in their order. `[]` is none. A turn that is not of the conversation, or one twice, is a `bad request`. One that is seen by now is `unseen turns`, for a `preview` too: the list is another one, and the refusal says what would go out with those that are still unseen.
 - `unseen`: the very turns that the person was told of. If the list is another by the time the message is there, since something was said or a new thread was asked for in between, it is refused again as `unseen turns`.
 - `digest`: the sha-256, in hex, of the very text that the person was shown (`shared`, as UTF-8). If one byte of it would be another now, the message is refused as `other text`. That can be a design that changed, a word, a choice of turns, or an answer that was tried again since.
 
@@ -51,7 +51,7 @@ One conversation can have turns with several. A message goes to the one it names
 
 **What goes along** is data in `shared`, one line for each turn: what was typed, what was answered as far as it came, who answered, and how that ended. Of a turn that was tried again it is the last answer. What an answer proposed is not repeated, since the design as it is now goes along anyway. Another line names the turns that were left out. The message's line keeps both lists.
 
-**Trying again** sends the text of its message as it was, as long as the same turns are unseen. If others are by then, after a new thread or because what went along did get there, the `retry` line has a text of its own that says so. Of the earlier turns it carries only those that the person let go along with that message, where they are not in the thread. All else in it stays as it was.
+**Trying again** sends the text of its message as it was, as long as the same turns are unseen. If others are by then, after a new thread or because what went along did get there, the `retry` line has a text of its own that says so. Of the earlier turns it carries only those that the person let go along with that message, where they are not in the thread. All else in it stays as it was. That text is not shown to you before it goes, since it carries no more than you let go before. The line has it, and the thread shows it afterward.
 
 ## What is shared, and what is kept
 
