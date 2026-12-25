@@ -157,8 +157,10 @@ for (const id of ['claude', 'codex']) test(`${id}: a thread belongs to where it 
   whole(b, 'made-at-b')
   await two.close()
   // Back at the first the newest thread counts, so it is new again.
-  const back = talkOn(dir, puppet(id, { at: 'Account A' }).provider).ask({ do: 'preview', ...args })
+  const again = puppet(id, { at: 'Account A' }), three = talkOn(dir, again.provider), back = three.ask({ do: 'preview', ...args })
   assert.deepEqual([back.thread, back.unseen], ['new', ['t1', 't2', 't3']])
+  three.ask(knowing(three, { do: 'send', ...args, message: 'fourth' }))
+  assert.deepEqual([again.last().ask.thread, again.last().ask.before], [null, []], 'nor is what the old thread there had taken for the new one')
 })
 
 test('one that keeps no thread of its own has seen only what it was told at the same place', (t) => {
