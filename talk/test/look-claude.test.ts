@@ -13,6 +13,7 @@ import { VERSIONS } from '../src/claude.ts'
 import { CLAUDE_UNSEEN, createClaudeLook, signInWith } from '../src/look-claude.ts'
 import { ROOM } from '../src/look.ts'
 import type { Item, Look, LookOptions } from '../src/look.ts'
+import { FOREIGN } from './claude-bench.ts'
 import { closing, folder } from './helpers.ts'
 
 const FAKE = path.join(import.meta.dirname, 'fake-look.mjs')
@@ -38,7 +39,7 @@ function looking(t: TestContext, plan: { version?: Does; room?: Does } = {}, ove
   fs.writeFileSync(path.join(dir, 'look.json'), JSON.stringify({ version: VERSION, room: room(), ...plan }))
   const looker = createClaudeLook({
     yes: true, data, program: () => ({ file: process.execPath, args: [FAKE, dir, '--version'] }), room: { file: process.execPath, args: [FAKE, dir, 'room', '--json'] },
-    env: { ...process.env, CODEX_HOME: 'h', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', CLAUDE_CONFIG_DIR: 'x', CENTIMANUS_X: 'x' }, ...over,
+    env: { ...process.env, ...FOREIGN, CODEX_HOME: 'h', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', CLAUDE_CONFIG_DIR: 'x', CENTIMANUS_X: 'x' }, ...over,
   })
   closing(t, () => looker.close())
   const started = (): Started[] => (fs.existsSync(path.join(dir, 'look.jsonl')) ? fs.readFileSync(path.join(dir, 'look.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Started) : [])
@@ -78,6 +79,9 @@ test('the two commands get what they get for a message, and nothing is made', as
   assert.deepEqual([engine.data, version.data], [l.data, undefined])
   assert.ok(![...engine.names, ...version.names].some((n) => /^(ANTHROPIC|OPENAI)|CENTIMANUS_X/i.test(n)))
   assert.ok(!engine.names.includes('CLAUDE_CONFIG_DIR'))
+  // Claude Code gets the variables of its own short list. The engine looks for Codex too, and gets what a hold does.
+  for (const name of Object.keys(FOREIGN)) assert.deepEqual([version.names.includes(name), engine.names.includes(name)], [false, true], name)
+  assert.deepEqual([version.names.includes('CODEX_HOME'), engine.names.includes('CODEX_HOME')], [false, true])
   assert.equal(version.home, path.join(l.data, 'talk', 'claude'), 'its own config folder, never the person\'s')
   assert.ok(version.names.includes('DISABLE_AUTOUPDATER') && version.names.includes('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'))
   assert.deepEqual(fs.readdirSync(l.data), [])
