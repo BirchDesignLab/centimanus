@@ -235,7 +235,7 @@ const figure = (value) => ({ value, source: 'default' })
 const vendor = (name, fiveHour, weekly, reserve, weeklyReserve) => ({
   name, signIn: { state: 'signed in', step: null },
   windows: { fiveHour: { usedPercent: fiveHour, resetsAt: null }, weekly: { usedPercent: weekly, resetsAt: null } },
-  figuresAt: null, ageMinutes: null, source: null, pingAfterMin: null,
+  figuresAt: null, ageMinutes: null, source: null, conversations: null, pingAfterMin: null,
   limits: { fiveHour: figure(90), weekly: figure(90) },
   reserves: { fiveHour: figure(reserve), weekly: figure(weeklyReserve) },
   callsOut: 0, mayStart: { ok: true, refusal: null },

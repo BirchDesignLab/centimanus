@@ -21,12 +21,13 @@ type Started = { which: 'version' | 'room'; args: string[]; pid: number; cwd: st
 
 const VERSION = { says: `${VERSIONS[0]} (Claude Code)\n` }
 const HOUR = 3_600_000
-/** The engine's own words and shape for these figures. `old` is in minutes. */
-const claudeOf = (o: { state?: SignIn; five?: number | null; week?: number | null; out?: number; old?: number } = {}) => {
+/** The engine's own words and shape for these figures of the conversations' own. `old` is in minutes. `runs` is how full the runs saw both windows. */
+const claudeOf = (o: { state?: SignIn; five?: number | null; week?: number | null; out?: number; old?: number; runs?: number } = {}) => {
   const now = Date.now(), window = (used: number | null | undefined, windowMinutes: number) => (used === null ? [] : [{ usedPercent: used ?? 12, windowMinutes, resetsAt: now + HOUR }])
   const windows = [...window(o.five, 300), ...window(o.week, 10080)]
   const limits: Limits | null = windows.length ? { at: now - (o.old ?? 7) * 60_000, windows, source: 'last call' } : null
-  return vendorRoom('claude', 'Claude', limits, o.out ?? 0, now, noLimits().claude, o.state ?? 'signed in')
+  const runs: Limits = { at: now - 3 * 60_000, windows: [...window(o.runs ?? 66, 300), ...window(o.runs ?? 66, 10080)], source: 'last call' }
+  return vendorRoom('claude', 'Claude', runs, o.out ?? 0, now, noLimits().claude, o.state ?? 'signed in', limits)
 }
 const says = (claude: unknown): Does => ({ says: JSON.stringify({ at: 1, vendors: { claude, codex: {} }, problems: ['C:\\Users\\somebody\\x of somebody@example.com'] }) })
 const room = (o?: Parameters<typeof claudeOf>[0]): Does => says(claudeOf(o))
@@ -53,7 +54,8 @@ test('all of it there: every item in order is ready but the sign-in, which nobod
   assert.deepEqual([said.provider, said.ready, said.unseen], ['claude', false, CLAUDE_UNSEEN], 'what is not known is not ready')
   assert.match(item(said, 'second yes').words, /leaves this machine.*Anthropic.*sign-in.*allowance/)
   // Its age, and whose they are.
-  assert.match(item(said, 'windows').words, /^The figures are 7 minutes old, .*five-hour window is at 12 percent, the weekly one at 12 percent\. They are of the account that Claude Code last used.*may be another/)
+  assert.match(item(said, 'windows').words, /^The figures are 7 minutes old, from the last call of these conversations: the five-hour window is at 12 percent, the weekly one at 12 percent\. What your engine runs saw is kept apart.*may be of another account.*held to both/)
+  assert.doesNotMatch(item(said, 'windows').words, /66/)
   assert.doesNotMatch(JSON.stringify(said), /codex|openai/i)
 })
 
@@ -114,11 +116,11 @@ test("the windows and one more call are the engine's to say; old figures are sai
   }
   let r = await of(room({ old: 180 }))
   assert.deepEqual(r.is, ['not known', 'ready'])
-  assert.match(r.windows, /^What is known of Claude's windows is 180 minutes old|^What is known of Claude's windows is 3 hours old/)
-  assert.match(r.windows, /five-hour window is at 12 percent, the weekly one at 12 percent.*may be another/)
+  assert.match(r.windows, /^What is known of Claude's windows for these conversations is 3 hours old/)
+  assert.match(r.windows, /five-hour window is at 12 percent, the weekly one at 12 percent.*may be of another account/)
   r = await of(room({ five: null, week: null }))
   assert.deepEqual(r.is, ['not known', 'ready'])
-  assert.match(r.windows, /^Nothing is known of how full Claude's windows are/)
+  assert.match(r.windows, /^Nothing is known of how full Claude's windows are for these conversations/)
   r = await of(room({ week: null }))
   assert.deepEqual(r.is, ['not known', 'ready'])
 
@@ -129,6 +131,11 @@ test("the windows and one more call are the engine's to say; old figures are sai
     assert.match(r.call.words, /^Claude's five-hour window is at 95 percent, over 90, until .*claude\.five-hour=96\)\.$/)
     assert.ok(r.call.fix)
   }
+
+  // A no by the figures of the runs is one too, and says whose they are.
+  r = await of(room({ runs: 95 }))
+  assert.deepEqual(r.is, ['ready', 'missing'])
+  assert.match(r.call.words, /^By the figures of your engine runs, which may be of another account, Claude's .* at 95 percent/)
 
   // The engine looks at the sign-in of its runs, which is not the one of these conversations: it says nothing here.
   for (const state of ['signed out', 'signed out with user token', 'failed', 'timed out'] as const) {
@@ -145,13 +152,19 @@ test('an engine that says nothing or something else leaves both not known, and h
     assert.deepEqual(states(said).slice(3), ['not known', 'not known', 'not known'], JSON.stringify(does))
   }
   const bad = 'C:\\Users\\somebody\\x of somebody@example.com'
+  const whole = claudeOf(), own = whole.conversations ?? assert.fail('the engine has no such figures')
   for (const [half, at] of [
-    [{ mayStart: { ok: 'yes' } }, 5], [{ mayStart: null }, 5], [{ mayStart: { ok: false } }, 5], [{ mayStart: { ok: false, refusal: 7 } }, 5], [{ signIn: { state: 'signed out', step: '' }, mayStart: { ok: false, refusal: '' } }, 5],
+    [{ mayStart: { ok: 'yes' } }, 5], [{ mayStart: null }, 5], [{ mayStart: { ok: false } }, 5], [{ mayStart: { ok: false, refusal: 7 } }, 5], [{ mayStart: { ok: false, refusal: '' } }, 5],
     [{ old: undefined }, 4], [{ old: 7 }, 4], [{ ageMinutes: null }, 4], [{ windows: { fiveHour: { usedPercent: '1' } } }, 4], [{ windows: 1 }, 4], [{ old: bad }, 4],
   ] as const) {
-    const said = await looking(t, { room: says({ ...claudeOf(), ...half }) }).look()
+    const said = await looking(t, { room: says({ ...whole, conversations: { ...own, ...half } }) }).look()
     assert.equal(states(said)[at], 'not known', JSON.stringify(half))
     assert.doesNotMatch(JSON.stringify(said.items.filter((i) => i.what !== 'sign-in')), /somebody/)
+  }
+  // The figures of the runs are never taken for them.
+  for (const conversations of [undefined, null, [], 'x']) {
+    const said = await looking(t, { room: says({ ...whole, conversations }) }).look()
+    assert.deepEqual(states(said).slice(4), ['not known', 'not known'], JSON.stringify(conversations))
   }
 })
 
@@ -159,10 +172,12 @@ test("the engine's own command, with neither program to be found: old figures ar
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), PATH: '', CODEX_HOME: folder(t) }
   const l = looking(t, {}, { room: ROOM, env }), now = Date.now()
   fs.mkdirSync(path.join(l.data, 'engine-room'))
-  fs.writeFileSync(path.join(l.data, 'engine-room', 'claude-limits.json'), JSON.stringify({ at: now - 5 * HOUR, windows: [{ usedPercent: 41, windowMinutes: 300, resetsAt: now + HOUR }, { usedPercent: 7, windowMinutes: 10080, resetsAt: now + HOUR }] }))
+  fs.writeFileSync(path.join(l.data, 'engine-room', 'claude-talk-limits.json'), JSON.stringify({ at: now - 5 * HOUR, windows: [{ usedPercent: 41, windowMinutes: 300, resetsAt: now + HOUR }, { usedPercent: 7, windowMinutes: 10080, resetsAt: now + HOUR }] }))
+  fs.writeFileSync(path.join(l.data, 'engine-room', 'claude-limits.json'), JSON.stringify({ at: now, windows: [{ usedPercent: 63, windowMinutes: 300, resetsAt: now + HOUR }] }))
   const files = (): string[] => (fs.readdirSync(l.data, { recursive: true }) as string[]).sort(), before = files()
   const said = await l.look()
   assert.deepEqual(states(said), ['ready', 'ready', 'ready', 'not known', 'not known', 'ready'], JSON.stringify(said))
   assert.match(item(said, 'windows').words, /5 hours old.*41 percent.*7 percent/)
+  assert.doesNotMatch(item(said, 'windows').words, /63/)
   assert.deepEqual(files(), before)
 })

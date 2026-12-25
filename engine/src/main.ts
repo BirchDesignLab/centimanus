@@ -791,8 +791,9 @@ async function holdCommand(data: string, vendor: Vendor): Promise<number> {
   process.on('exit', () => release())
   for (const s of ['SIGTERM', 'SIGHUP'] as const) process.on(s, () => process.exit(1))
 
-  // The figures the last call left are all there is of Claude's.
-  const held = await holdOne({ vendor, data, limits: vendor === 'claude' ? readClaudeLimits(data) : await codexForHold(stop.signal, closed), signal: stop.signal })
+  // The figures the last calls left are all there is of Claude's: those of the runs, and those of the conversations.
+  const figures = vendor === 'claude' ? { limits: readClaudeLimits(data), own: readClaudeLimits(data, 'conversations') } : { limits: await codexForHold(stop.signal, closed) }
+  const held = await holdOne({ vendor, data, ...figures, signal: stop.signal })
   if (!held) return 0
   release = held.release
   if (vendor === 'claude' && held.answer.ok) input.on('data', heard(data))
@@ -865,11 +866,11 @@ export async function roomCommand(argv: string[]): Promise<number> {
   if (asJson) {
     // The same facts as the lines below, as fields, for the inbox page. One object, nothing else printed.
     const folder = dataFolder()
-    const vendor = (v: Vendor, who: string, limits: Limits | null, status: SignIn) => vendorRoom(v, who, limits, callsOut(data, v, now), now, inForce(read[v], undefined), status)
+    const vendor = (v: Vendor, who: string, limits: Limits | null, status: SignIn, own?: Limits | null) => vendorRoom(v, who, limits, callsOut(data, v, now), now, inForce(read[v], undefined), status, own)
     const report: RoomReport = {
       at: now,
       vendors: {
-        claude: vendor('claude', 'Claude', readClaudeLimits(data), claude),
+        claude: vendor('claude', 'Claude', readClaudeLimits(data), claude, readClaudeLimits(data, 'conversations')),
         codex: vendor('codex', 'Codex', codexNow(), codex),
       },
       problems: read.problems,

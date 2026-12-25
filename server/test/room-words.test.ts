@@ -11,6 +11,7 @@ const vendor = (name: string, over: Partial<VendorRoom> = {}): VendorRoom => ({
   figuresAt: null,
   ageMinutes: null,
   source: null,
+  conversations: null,
   limits: { fiveHour: fig(90), weekly: fig(80, 'limits.json') },
   reserves: { fiveHour: fig(3), weekly: fig(1, 'seat map') },
   pingAfterMin: null,

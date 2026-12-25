@@ -29,15 +29,15 @@ You say what a screen should be, in plain words, and somebody answers with piece
 | `second yes` | `CENTIMANUS_TALK_LIVE`. Yours to give, and nobody else's. A name in it that nobody has is said here. |
 | `program` | `codex` in a folder on `PATH`. |
 | `version` | `codex --version`, held to the one version the adapter was written for. |
-| `sign-in`, `windows`, `one more call` | the engine's `room --json`, as the inbox's Room has it, on the data folder of the conversations. For Codex's figures the engine asks Codex's own app server, and it looks at Claude's sign-in as well. No model is asked. |
+| `sign-in`, `windows`, `one more call` | the engine's `room --json`, as the inbox's Room has it, on the data folder of the conversations. For Codex's figures the engine asks Codex's own app server, and it asks both programs whether you are signed in, on your own sign-ins (`codex login status`, `claude auth status`), whoever the look is at. No model is asked. |
 
 Each is `{ "what", "is", "words", "fix" }`, and `is` is `ready`, `missing` or `not known`. All of it is looked at, so you see everything that is missing at once; what hangs on a missing thing says `Not looked at`. Something that could not be learned is `not known`, never ready and never called missing: a program that is silent, says something else or says too much, or figures of Codex's that are not from just now. `ready` beside the items is true only when all of them are.
 
 **With Claude** it is the same six (`src/look-claude.ts`), and three of them say something else:
 
 - `version` is `claude --version`, held to the versions that were tested.
-- `sign-in` is always `not known`, so a look at Claude never says that everything is there. These conversations have a sign-in of their own, in the folder `talk/claude` of the data folder, and the engine knows only the one of its runs. `claude auth status` would say it, but no documentation says that it asks nobody, and the vendor's changelog says that it may renew a sign-in as it runs. So it is not started. You read the one command that signs in, with that folder in it, for a terminal of your own.
-- `windows` is what the last call left, with its age and whose figures they are. When they are older than `claude.ping-after`, or not there, that is said as `not known`. It does not stop a message, so `one more call` can be `ready` beside it.
+- `sign-in` is always `not known`, so a look at Claude never says that everything is there. These conversations have a sign-in of their own, in the folder `talk/claude` of the data folder, and the engine knows only your own, which its runs use. `claude auth status` would say it, but no documentation says that it asks nobody, and the vendor's changelog says that it may renew a sign-in as it runs. So nothing asks it of that folder. Of your own sign-in the engine does ask it, for a look as for the inbox's Room. You read the one command that signs in, with that folder in it, for a terminal of your own.
+- `windows` is what the last call of these conversations left, with its age. What your engine runs saw is not shown there; `one more call` goes by both ([below](#before-a-message-goes-out)). When the figures are older than `claude.ping-after`, or not there, that is said as `not known`. It does not stop a message, so `one more call` can be `ready` beside it.
 
 It is no promise. A message asks for its own room all the same, and what a look cannot learn for free stands in `unseen`: how it goes with the real model on your own sign-in.
 
@@ -145,10 +145,10 @@ A message to Codex is held to the limits you set in the inbox's Room, as every c
 
 **For Claude** it is `room --hold claude`, after its version and its session are in order, and all of the above holds with two differences, since there is no free way to read Claude's windows:
 
-- **The figures are those that the last call left**, of an engine run or of a conversation here. Where a window was full and has not reset, that is a no, however old it is. Where they are older than `claude.ping-after` (60 minutes, in the Room's settings), or nothing is known, the message goes all the same, and a note beside the answer says how old they are. No small paid call is made to learn more: it would cost about what the message does.
-- **What the call itself shows of the windows is handed back** (`rate_limit_event`, as Claude Code writes it) and the engine keeps it, for the next message and for the next run. The adapter reads one word of it: a call that Claude refused for its limits, and that came to nothing, ends as `no room`.
+- **The figures are those that the last call of these conversations left.** Where a window was full and has not reset, that is a no, however old it is. Where they are older than `claude.ping-after` (60 minutes, in the Room's settings), or nothing is known, the message goes all the same, and a note beside the answer says how old they are. No small paid call is made to learn more: it would cost about what the message does.
+- **What the call itself shows of the windows is handed back** (`rate_limit_event`, as Claude Code writes it) and the engine keeps it for the next message. The adapter reads one word of it: a call that Claude refused for its limits, and that came to nothing, ends as `no room`.
 
-The figures are of the account that Claude Code last used, in a run or here. The one signed in for these conversations may be another. Then neither the message nor a run beside it is held to its own account's figures.
+**The two sets of figures are kept apart.** Your engine runs use your own sign-in, these conversations one of their own, and the two may be of two accounts; nobody here can tell. So what a conversation shows is kept in a file beside the one of the runs, and no run and no ping goes by it. A message is held to both, each alone, and a no of either is a no. One by the figures of the runs says that it is. If the accounts are two, such a no can be about the other one, and it lasts until that window resets or a run brings newer figures.
 
 Both look at one data folder: the one the conversations are in. The script never asks the engine, and neither does Codex without `CENTIMANUS_TALK_LIVE=yes`.
 

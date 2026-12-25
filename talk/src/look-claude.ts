@@ -4,15 +4,19 @@
 //
 // THE SIGN-IN IS NOT KNOWN HERE, EVER. It is one of its own, in that config folder, so the engine's word on the
 // person's own is not it. The command that would say it, `claude auth status`, is nowhere said to ask nobody, and
-// the vendor's changelog says that it may renew a sign-in as it runs. So nothing here starts it, and the words
-// say how a person signs in, in a terminal of their own. Nothing here signs in, or reads or copies a sign-in.
+// the vendor's changelog says that it may renew a sign-in as it runs. So nothing asks it of that folder, and the
+// words say how a person signs in, in a terminal of their own. Of the person's own sign-in it is asked: the
+// engine's `room --json` does that, here as for the inbox's Room. Nothing here signs in, or reads or copies a
+// sign-in.
 //
-// THE FIGURES ARE NEVER OF NOW. They are what the last call left. How old is too old, and what is said of it,
-// is the engine's (`old`); such figures are not known here, and they do not stop a call.
+// THE FIGURES ARE NEVER OF NOW. They are what the last call of these conversations left (`conversations`). How old
+// is too old, and what is said of it, is the engine's (`old`); such figures are not known here, and they do not
+// stop a call. What the runs left is not shown, since it may be of another account. A hold goes by both, and what
+// it would say is the engine's too.
 
 import path from 'node:path'
 import { claudeEnv, versionIn, VERSIONS } from './claude.ts'
-import { after, AGAIN, bothAt, callItem, item, looker, MOST, roomEnv, roomOf, sentence, TIMES } from './look.ts'
+import { after, AGAIN, bothAt, callItem, item, looker, MOST, record, roomEnv, roomOf, sentence, TIMES } from './look.ts'
 import type { Item, Looker, LookOptions, Ran } from './look.ts'
 import { CLAUDE_WORDS } from './words.ts'
 
@@ -22,7 +26,7 @@ export const CLAUDE_UNSEEN = [
 ]
 
 const LEAVES = 'Each message leaves this machine, goes to Anthropic on the Claude sign-in of these conversations, and uses the allowance of that account.'
-const WHOSE = 'They are of the account that Claude Code last used in an engine run or here, which may be another than the one signed in for these conversations.'
+const APART = 'What your engine runs saw is kept apart, since it may be of another account. A message is held to both.'
 
 /** The one command that signs in for that folder, for a person to run. PowerShell takes a curly quote for a straight one. */
 export function signInWith(home: string, platform = process.platform): string {
@@ -42,21 +46,16 @@ const signInItem = (home: string): Item => item('sign-in', 'not known',
   'These conversations have a sign-in of their own, in the folder talk/claude of the inbox\'s data. Whether there is one is not looked at, since asking Claude Code may go over the network. A message without one ends as not signed in.',
   `If you have not signed in for them yet, do it in a ${process.platform === 'win32' ? 'PowerShell window' : 'terminal'} that you close afterward: ${signInWith(home)}`)
 
-/** The engine's answer as two items. */
+/** The engine's answer as two items: what it has of these conversations, and nothing of what it says of its runs. */
 function roomItems(ran: Ran): Item[] {
-  const { of, why } = roomOf(ran, 'claude'), signIn = (of.signIn ?? {}) as { state?: unknown; step?: unknown }
-  if (typeof signIn.state !== 'string') return [item('windows', 'not known', `How full Claude's windows are could not be learned from the engine: ${why}.`, AGAIN), after('one more call', 'the engine did not say')]
+  const { of, why } = roomOf(ran, 'claude'), own = record(of.conversations)
+  if (!Object.keys(own).length) return [item('windows', 'not known', `How full Claude's windows are could not be learned from the engine: ${why}.`, AGAIN), after('one more call', 'the engine did not say')]
 
-  const at = bothAt(of), old = sentence(of.old)
-  const windows = old ? item('windows', 'not known', [old, ...(at ? [`By them, ${at}.`, WHOSE] : [])].join(' '))
-    : of.old === null && at && Number.isFinite(of.ageMinutes) ? item('windows', 'ready', `The figures are ${String(of.ageMinutes)} minutes old, from the last call: ${at}. ${WHOSE}`)
+  const at = bothAt(own), old = sentence(own.old)
+  const windows = old ? item('windows', 'not known', [old, ...(at ? [`By what is known, ${at}.`] : []), APART].join(' '))
+    : own.old === null && at && Number.isFinite(own.ageMinutes) ? item('windows', 'ready', `The figures are ${String(own.ageMinutes)} minutes old, from the last call of these conversations: ${at}. ${APART}`)
       : item('windows', 'not known', 'The engine did not give the figures of both of Claude\'s windows.', AGAIN)
-
-  // The engine says no for a sign-in as well, after it has found room. It means the one of its own runs.
-  const may = (of.mayStart ?? {}) as { ok?: unknown; refusal?: unknown }
-  const { step } = signIn
-  const onlySignIn = signIn.state !== 'signed in' && may.ok === false && typeof step === 'string' && step !== '' && typeof may.refusal === 'string' && may.refusal.endsWith(step)
-  return [windows, callItem(onlySignIn ? { ok: true } : { ...may }, null)]
+  return [windows, callItem(record(own.mayStart), null)]
 }
 
 /** The look at Claude. */

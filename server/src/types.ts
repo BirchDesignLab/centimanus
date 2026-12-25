@@ -506,6 +506,16 @@ export interface RoomWindow {
   // ms since the epoch
   resetsAt: number | null
 }
+// Claude's figures as the canvas's conversations left them. They have a sign-in of their own, so these are kept
+// apart from the runs'. `old`: what is said to a person of figures that are old or not there. `mayStart`:
+// what a message would be told now, by these figures and by the runs'.
+export interface ConversationsRoom {
+  windows: { fiveHour: RoomWindow; weekly: RoomWindow }
+  figuresAt: number | null
+  ageMinutes: number | null
+  old: string | null
+  mayStart: { ok: boolean; refusal: string | null }
+}
 export interface VendorRoom {
   name: string
   signIn: { state: RoomSignInState; step: string | null }
@@ -514,6 +524,8 @@ export interface VendorRoom {
   ageMinutes: number | null
   // Where the window figures came from: read live from the account, or what the last call heard.
   source: 'live' | 'last call' | null
+  // Claude only; null for Codex.
+  conversations: ConversationsRoom | null
   limits: { fiveHour: RoomFigure; weekly: RoomFigure }
   reserves: { fiveHour: RoomFigure; weekly: RoomFigure }
   // Claude only: how old its figures may be, in minutes, before a launch with a Claude seat pings first. 0 never.

@@ -64,12 +64,17 @@ export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?
   return 'failed'
 }
 
-export type Window = { usedPercent: number; windowMinutes: number; resetsAt: number } // resetsAt in ms
+// resetsAt in ms. `at`: when it was heard, where that was before the figures it stands with (`carryOn`).
+export type Window = { usedPercent: number; windowMinutes: number; resetsAt: number; at?: number }
 // at: the line's own time, ms. source: where the figures came from, when the reader knows: `live`, the
 // vendor's account asked just now (codexlive.ts); `last call`, what the last call left behind, which
 // does not see a reset or the developer's own use since; `call`, a call's own output as it ended (a
 // Codex seat's rollout, seats/codex.ts readRollout), as current as a live read made then.
 export type Limits = { at: number; windows: Window[]; source?: 'live' | 'last call' | 'call' }
+
+// How old figures are: as old as the oldest window in them.
+const heardAt = (l: Limits): number => Math.min(l.at, ...l.windows.map((w) => w.at ?? l.at))
+export const ageOf = (l: Limits, now: number): number => Math.max(0, Math.round((now - heardAt(l)) / 60_000))
 
 export type RoomSettings = { fiveHourMax: number; weeklyMax: number; maxAgeHours: number }
 // Room was ruled by the developer, 11-24-26: Codex takes its seats while each window is at or
@@ -164,20 +169,21 @@ export function claudeRoom(limits: Limits | null, now: number, s: Pick<RoomSetti
   return overLimit('Claude', { fiveHour: fiveHour ?? 0, weekly: weekly ?? 0, short, long }, now, s, origin, { fiveHour, weekly, ageMinutes })
 }
 
-// THE RULE FOR CLAUDE'S OLD FIGURES WHERE A PERSON SENDS ONE MESSAGE (`room --hold claude`, hold.ts). It
-// is the developer's to change, and it is here and nowhere else. A run pings first; a hold pays for
-// nothing, since a ping costs about what the message does. So figures that are older than
-// `claude.ping-after`, or not there, do not stop a call, and this is what is said of them; null when there
-// is nothing to say. What stops a call is a window that is known to be full and has not reset, however old
-// that is (`claudeRoom`, `admit`). Where no run may ping (0) the default is the age. Pure.
+// THE RULE FOR CLAUDE'S OLD FIGURES WHERE A PERSON SENDS ONE MESSAGE (`claudeHold`, below). It is the
+// developer's to change, and it is here and nowhere else. The figures are those that the conversations' own
+// calls left. A run pings first; a hold pays for nothing, since a ping costs about what the message does. So
+// figures that are older than `claude.ping-after`, or not there, do not stop a call, and this is what is
+// said of them; null when there is nothing to say. What stops a call is a window that is known to be full
+// and has not reset, however old that is (`claudeRoom`, `admit`). Where no run may ping (0) the default is
+// the age. Pure.
 export function oldFigures(limits: Limits | null, now: number, pingAfterMin: number | undefined): string | null {
   const has = (is: (minutes: number) => boolean): boolean => (limits?.windows ?? []).some((w) => is(w.windowMinutes))
   const missing = [...(has((m) => m <= 24 * 60) ? [] : ['five-hour']), ...(has((m) => m > 24 * 60) ? [] : ['weekly'])]
-  if (!limits || missing.length) return `Nothing is known of how full Claude's ${missing.length === 1 ? `${missing[0]} window is` : 'windows are'}, and only a call can tell.`
-  const age = now - limits.at
+  if (!limits || missing.length) return `Nothing is known of how full Claude's ${missing.length === 1 ? `${missing[0]} window is` : 'windows are'} for these conversations, and only a call can tell.`
+  const age = now - heardAt(limits)
   if (age <= (pingAfterMin || (BUDGETS.claude.pingAfterMin as number)) * 60_000) return null
   const minutes = Math.round(age / 60_000)
-  return `What is known of Claude's windows is ${minutes < 120 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`} old, and only a call brings newer figures.`
+  return `What is known of Claude's windows for these conversations is ${minutes < 120 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`} old, and only a call brings newer figures.`
 }
 
 // The newest figures under Codex's home. Read only and optional: anything wrong is "not known".
@@ -254,14 +260,30 @@ export function wallUntil(vendor: Vendor, r: Refusal, limits: Limits | null, now
 // ---------- one more call, or not ----------
 // Claude's windows, from a `rate_limit_event` line of a seat's own stream. Captured 12-14-26 in
 // 53 of 53 Claude calls (scripts/probes/window-costs.mjs): `rate_limit_info.unifiedWindows` has
-// `five_hour` and `seven_day`, each `utilization` from 0 to 1 and `resetsAt` in seconds.
+// `five_hour` and `seven_day`, each `utilization` from 0 to 1 and `resetsAt` in seconds. A window whose
+// figures cannot be (`canBe`) is not known.
 export function claudeLimits(event: unknown, at: number): Limits | null {
   const w = (event as { rate_limit_info?: { unifiedWindows?: Record<string, { utilization?: unknown; resetsAt?: unknown }> } } | null)?.rate_limit_info?.unifiedWindows
   if (!w || typeof w !== 'object') return null
   const one = (v: { utilization?: unknown; resetsAt?: unknown } | undefined, windowMinutes: number): Window | null =>
     v && typeof v.utilization === 'number' && typeof v.resetsAt === 'number' ? { usedPercent: Math.round(v.utilization * 1000) / 10, windowMinutes, resetsAt: v.resetsAt < 1e12 ? v.resetsAt * 1000 : v.resetsAt } : null
-  const windows = [one(w.five_hour, 300), one(w.seven_day, 10080)].filter((x): x is Window => x !== null)
+  const windows = [one(w.five_hour, 300), one(w.seven_day, 10080)].filter((x): x is Window => x !== null && canBe(x, at))
   return windows.length ? { at, windows } : null
+}
+
+// Whether a window heard at `at` can be one: used by a finite figure that is not below zero, with a reset
+// after the epoch and no further ahead than the window is long, with a day to spare for a clock that is
+// off. A full window that never resets would be a no for good. Pure.
+const SPARE_MS = 24 * 3_600_000
+export const canBe = (w: Window, at: number): boolean =>
+  Number.isFinite(w.usedPercent) && w.usedPercent >= 0 && w.resetsAt > 0 && w.resetsAt - at <= w.windowMinutes * 60_000 + SPARE_MS
+
+// New figures of Claude's over those that were there. A window that the new ones do not have is carried on
+// while its reset is ahead: until then it can only have filled since, so what stopped a call goes on
+// stopping it. It keeps the time it was heard at. Pure.
+export function carryOn(had: Limits | null, heard: Limits): Limits {
+  const left = (had?.windows ?? []).filter((w) => w.resetsAt > heard.at && !heard.windows.some((h) => h.windowMinutes === w.windowMinutes))
+  return left.length ? { ...heard, windows: [...heard.windows, ...left.map((w) => ({ ...w, at: w.at ?? (had as Limits).at }))] } : heard
 }
 
 // How far a vendor's windows may be filled, and what one call is allowed for: the points of each
@@ -313,6 +335,28 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
   return check('weekly', 'weeklyMax', 'weeklyReserve', weekly, long, b.weeklyMax, b.weeklyReserve) ?? check('five-hour', 'fiveHourMax', 'reserve', fiveHour, short, b.fiveHourMax, b.reserve) ?? { ok: true, ...base }
 }
 
+// What `room --hold claude` says of one more call, and what `room --json` says that it would say. Two sets of
+// figures are held to a run's rules, each alone: the launch rule (`claudeRoom`), then `admit`. `own` is what
+// the conversations' own calls showed, `runs` what those of the runs did. They are kept apart since the
+// sign-ins may be of two accounts, and nobody here can tell. So a no of either is a no, and one by the runs'
+// figures says that it is; a yes has the figures and the age of `own`. Pure.
+export type ClaudeHold =
+  | { ok: true; fiveHour: number | null; weekly: number | null; ageMinutes: number | null; old: string | null }
+  | { ok: false; plain: string; fix: string; until: number | null }
+export function claudeHold(own: Limits | null, runs: Limits | null, out: number, now: number, f: Figures): ClaudeHold {
+  const origin: Origin = { vendor: 'claude', from: f.from }
+  const by = (limits: Limits | null, whose: string) => {
+    const room = claudeRoom(limits, now, f.budget, origin)
+    const a = room.ok ? admit('Claude', limits, out, now, f.budget, origin) : { ok: false as const, plain: room.plain ?? room.why, fix: room.fix ?? '', until: room.until ?? null }
+    return a.ok ? a : { ok: false as const, plain: `${whose}${a.plain}`, fix: a.fix, until: a.until }
+  }
+  const mine = by(own, '')
+  if (!mine.ok) return mine
+  const theirs = by(runs, 'By the figures of your engine runs, which may be of another account, ')
+  if (!theirs.ok) return theirs
+  return { ok: true, fiveHour: mine.fiveHour, weekly: mine.weekly, ageMinutes: own && ageOf(own, now), old: oldFigures(own, now, f.budget.pingAfterMin) }
+}
+
 // One vendor's windows as a line: where each stands, how old the figures are, the calls out, and
 // whether one more call may start. Pure.
 // Where the figures came from, as a room line says it after their age. Empty when not known.
@@ -330,7 +374,7 @@ export function roomLine(who: string, limits: Limits | null, out: number, now: n
   const may = parts.join('; ')
   if (!limits) return `${who}: nothing known of its windows yet; ${out} call(s) out; ${may}`
   const show = (v: number | null): string => (v === null ? 'not known' : `${v} percent`)
-  return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${Math.max(0, Math.round((now - limits.at) / 60_000))} min old${sourceText(limits)}; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
+  return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${ageOf(limits, now)} min old${sourceText(limits)}; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
 }
 
 // ---------- the limits the developer sets ----------
@@ -387,7 +431,7 @@ export function reserveFixFor(o: Origin, key: ReserveKey, reserve: number, used:
 }
 
 // A refusal as one sentence: its words, when the window resets, and the fix.
-export function refusal(a: Extract<Admit, { ok: false }>): string {
+export function refusal(a: Pick<Extract<Admit, { ok: false }>, 'plain' | 'fix' | 'until'>): string {
   return `${a.plain}${a.until === null ? '' : `, until ${new Date(a.until).toISOString()}`}${a.fix ? ` ${a.fix}` : ''}`
 }
 
@@ -541,25 +585,31 @@ export function setLimit(file: string, spec: string): { ok: true; line: string }
 // holds a sign-in's state and its plain step, never a token or any text a CLI printed.
 export type RoomWindow = { usedPercent: number | null; resetsAt: number | null }
 export type RoomFigure = { value: number; source: Source }
-export type VendorRoom = {
-  name: string
-  signIn: { state: SignIn; step: string | null }
+type Standing = {
   // The windows as `admit` reads them: a window past its reset is 0. `resetsAt` is in ms.
   windows: { fiveHour: RoomWindow; weekly: RoomWindow }
   // When the figures were written (ms) and how old they are; null when nothing is known of the windows.
   figuresAt: number | null
   ageMinutes: number | null
+}
+type MayStart = { ok: boolean; refusal: string | null }
+// What the conversations' own calls to Claude showed, and what a hold would say (`claudeHold`): `old` is
+// its sentence for figures that are old or not there, null when there is nothing to say.
+export type ConversationsRoom = Standing & { old: string | null; mayStart: MayStart }
+export type VendorRoom = Standing & {
+  name: string
+  signIn: { state: SignIn; step: string | null }
   // Where they came from: `live` (the account, just now), `last call` (what the last call left), or null.
   source: 'live' | 'last call' | null
-  // Claude only: what a hold would say of figures that are old or not there (`oldFigures`); null when nothing.
-  old: string | null
+  // Claude only, null for Codex: the figures of the canvas's conversations, which no run goes by.
+  conversations: ConversationsRoom | null
   limits: { fiveHour: RoomFigure; weekly: RoomFigure }
   reserves: { fiveHour: RoomFigure; weekly: RoomFigure }
   // Claude only: the age in minutes past which a run pings for fresh figures (0 never); null for Codex.
   pingAfterMin: RoomFigure | null
   callsOut: number
-  // Whether one more call may start; `refusal` is the one sentence that says why not.
-  mayStart: { ok: boolean; refusal: string | null }
+  // Whether one more call of a run may start; `refusal` is the one sentence that says why not.
+  mayStart: MayStart
 }
 export type RoomReport = {
   at: number
@@ -578,25 +628,31 @@ export function signInStep(vendor: Vendor, state: SignIn): string | null {
   return `the sign-in check did not answer; run ${vendor === 'claude' ? 'claude auth status' : 'codex login status'} in a terminal to see`
 }
 
-// One vendor's room as fields. Pure.
-export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, out: number, now: number, f: Figures, state: SignIn): VendorRoom {
-  const a = admit(who, limits, out, now, f.budget, { vendor, from: f.from })
+// Where figures stand, as fields. Pure.
+function standing(limits: Limits | null, now: number): Standing {
   const byLength = [...(limits?.windows ?? [])].sort((x, y) => x.windowMinutes - y.windowMinutes)
-  const short = byLength.find((w) => w.windowMinutes <= 24 * 60)
-  const long = byLength.find((w) => w.windowMinutes > 24 * 60)
-  const win = (used: number | null, w: Window | undefined): RoomWindow => ({ usedPercent: used, resetsAt: w ? w.resetsAt : null })
+  const of = (w: Window | undefined): RoomWindow => (w ? { usedPercent: w.resetsAt <= now ? 0 : w.usedPercent, resetsAt: w.resetsAt } : { usedPercent: null, resetsAt: null })
+  return {
+    windows: { fiveHour: of(byLength.find((w) => w.windowMinutes <= 24 * 60)), weekly: of(byLength.find((w) => w.windowMinutes > 24 * 60)) },
+    figuresAt: limits && heardAt(limits),
+    ageMinutes: limits && ageOf(limits, now),
+  }
+}
+
+// One vendor's room as fields. `own`: for Claude, what the conversations' own calls showed. Pure.
+export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, out: number, now: number, f: Figures, state: SignIn, own: Limits | null = null): VendorRoom {
+  const a = admit(who, limits, out, now, f.budget, { vendor, from: f.from })
+  const hold = vendor === 'claude' ? claudeHold(own, limits, out, now, f) : null
   const step = signInStep(vendor, state)
   const notSignedIn = state === 'signed out' ? `${who} is signed out: ${step}` : state === 'signed out with user token' ? `${step}` : `${who}'s sign-in is not known: ${step}`
   const mayStart = !a.ok ? { ok: false, refusal: refusal(a) } : state !== 'signed in' ? { ok: false, refusal: notSignedIn } : { ok: true, refusal: null }
   return {
     name: who,
     signIn: { state, step },
-    windows: { fiveHour: win(a.fiveHour, short), weekly: win(a.weekly, long) },
-    figuresAt: limits ? limits.at : null,
-    ageMinutes: limits ? Math.max(0, Math.round((now - limits.at) / 60_000)) : null,
+    ...standing(limits, now),
     // A call's own figures are what the last call left, as the page says them.
     source: limits?.source === 'call' ? 'last call' : (limits?.source ?? null),
-    old: vendor === 'claude' ? oldFigures(limits, now, f.budget.pingAfterMin) : null,
+    conversations: hold && { ...standing(own, now), old: oldFigures(own, now, f.budget.pingAfterMin), mayStart: hold.ok ? { ok: true, refusal: null } : { ok: false, refusal: refusal(hold) } },
     limits: { fiveHour: { value: f.budget.fiveHourMax, source: f.from.fiveHourMax }, weekly: { value: f.budget.weeklyMax, source: f.from.weeklyMax } },
     reserves: { fiveHour: { value: f.budget.reserve, source: f.from.reserve }, weekly: { value: f.budget.weeklyReserve, source: f.from.weeklyReserve } },
     pingAfterMin: vendor === 'claude' ? { value: f.budget.pingAfterMin ?? 0, source: f.from.pingAfterMin ?? 'default' } : null,

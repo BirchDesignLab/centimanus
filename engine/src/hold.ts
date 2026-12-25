@@ -1,7 +1,7 @@
 // One paid call let through for somebody who is not a run: `room --hold <codex|claude>` (main.ts). The
 // rules are a run's own, and nothing of them is said again here: the launch rule (`codexRoom`,
-// `claudeRoom`), then `admit` with every call that is out. What is let through is marked as one call out
-// until it is let go.
+// `claudeRoom`), then `admit` with every call that is out; for Claude the two are in `claudeHold`. What is
+// let through is marked as one call out until it is let go.
 //
 // COUNTING AND MARKING. Those who ask here do it one at a time: an open `begin immediate` of a file of
 // its own, which the system lets go when the process ends, however it ends. A run takes no such turn: it
@@ -12,8 +12,11 @@
 //
 // Codex's figures are read as it is asked for, so those that are not known are a no: a person asks here, and
 // nothing waits. Claude's are what the last call left, and there is no free way to newer ones: old ones and
-// none are let through, and the answer says so (`oldFigures`, seats/room.ts). It never pings. What the call
-// that is let through shows of the windows is handed back, and kept as a run's is (`heard`).
+// none are let through, and the answer says so (`oldFigures`, seats/room.ts). It never pings.
+//
+// CLAUDE HAS TWO SETS OF FIGURES. The conversations that ask here have a sign-in of their own, and it may be
+// of another account than the runs'. What a call that is let through shows of the windows is handed back
+// (`heard`) and kept in a file of its own (budget.ts), which no run and no ping goes by. Both sets are asked.
 
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
@@ -22,7 +25,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { callsOut, keepClaudeLimits, roomDir, tryMark } from './budget.ts'
 import type { Mark } from './budget.ts'
-import { ROOM_DEFAULTS, admit, claudeLimits, claudeRoom, codexRoom, inForce, limitsFile, oldFigures, readLimits } from './seats/room.ts'
+import { ROOM_DEFAULTS, admit, carryOn, claudeHold, claudeLimits, codexRoom, inForce, limitsFile, readLimits } from './seats/room.ts'
 import type { Limits, Origin, Vendor } from './seats/room.ts'
 
 export const LOCK = 'hold.lock'
@@ -35,7 +38,8 @@ const LONGEST_LINE = 64 * 1024
 
 export type HoldAnswer =
   | { ok: true; vendor: 'codex'; fiveHour: number | null; weekly: number | null; out: number }
-  // `ageMinutes` is null when nothing is known. `old` is a sentence for a person, or null when the figures are new.
+  // The figures and their age are those of the conversations' own. `ageMinutes` is null when nothing is known;
+  // `old` is a sentence for a person, or null when they are new.
   | { ok: true; vendor: 'claude'; fiveHour: number | null; weekly: number | null; out: number; ageMinutes: number | null; old: string | null }
   // `plain` says why, `fix` names the setting that would change it (empty when none would), `why` is the
   // two together, `until` is when the window in the way resets, in ms.
@@ -67,8 +71,9 @@ async function turn(data: string, ms: number, signal: AbortSignal): Promise<Data
   return null
 }
 
-// `limits`: the vendor's windows, as just read. Null when `signal` came first: then nothing is marked.
-export async function holdOne(o: { vendor: Vendor; data: string; limits: Limits | null; signal: AbortSignal; now?: () => number; lockMs?: number; settle?: () => Promise<void> }): Promise<Held | null> {
+// `limits`: the vendor's windows, as just read, for Claude those that the runs go by; `own`: for Claude, what
+// the conversations' own calls showed. Null when `signal` came first: then nothing is marked.
+export async function holdOne(o: { vendor: Vendor; data: string; limits: Limits | null; own?: Limits | null; signal: AbortSignal; now?: () => number; lockMs?: number; settle?: () => Promise<void> }): Promise<Held | null> {
   const { vendor, limits } = o
   const now = o.now ?? Date.now
   const nothing = (answer: HoldAnswer): Held => ({ answer, release: () => {} })
@@ -76,15 +81,16 @@ export async function holdOne(o: { vendor: Vendor; data: string; limits: Limits 
   const look = (but?: string): HoldAnswer => {
     const at = now()
     const f = inForce(readLimits(limitsFile(o.data))[vendor], undefined)
-    const origin: Origin = { vendor, from: f.from }
-    const room = (vendor === 'claude' ? claudeRoom : codexRoom)(limits, at, { ...ROOM_DEFAULTS, fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax }, origin)
-    if (!room.ok) return no(room.plain ?? room.why, room.fix, room.until ?? null)
     const out = callsOut(o.data, vendor, at, undefined, but)
-    const a = admit(vendor === 'claude' ? 'Claude' : 'Codex', limits, out, at, f.budget, origin)
-    if (!a.ok) return no(a.plain, a.fix, a.until)
-    const yes = { fiveHour: a.fiveHour, weekly: a.weekly, out }
-    if (vendor === 'codex') return { ok: true, vendor, ...yes }
-    return { ok: true, vendor, ...yes, ageMinutes: limits && Math.max(0, Math.round((at - limits.at) / 60_000)), old: oldFigures(limits, at, f.budget.pingAfterMin) }
+    if (vendor === 'claude') {
+      const c = claudeHold(o.own ?? null, limits, out, at, f)
+      return c.ok ? { ok: true, vendor, fiveHour: c.fiveHour, weekly: c.weekly, out, ageMinutes: c.ageMinutes, old: c.old } : no(c.plain, c.fix, c.until)
+    }
+    const origin: Origin = { vendor, from: f.from }
+    const room = codexRoom(limits, at, { ...ROOM_DEFAULTS, fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax }, origin)
+    if (!room.ok) return no(room.plain ?? room.why, room.fix, room.until ?? null)
+    const a = admit('Codex', limits, out, at, f.budget, origin)
+    return a.ok ? { ok: true, vendor, fiveHour: a.fiveHour, weekly: a.weekly, out } : no(a.plain, a.fix, a.until)
   }
 
   let mine: DatabaseSync | null
@@ -117,29 +123,33 @@ export async function holdOne(o: { vendor: Vendor; data: string; limits: Limits 
 }
 
 // What the program that was let through hands back of its Claude call, in lines of JSON as Claude's own stream
-// has them: the windows of a `rate_limit_event` are kept as Claude's figures. Any other line is dropped, and
-// so is one that is too long.
+// has them: the windows of a `rate_limit_event` are kept as the figures of the conversations. Any other line is
+// dropped, and so is one that is too long. Of what comes at once only the last is written, so that many lines
+// do not hold up the end.
 export function heard(data: string, now: () => number = Date.now): (chunk: Buffer) => void {
   const decoder = new TextDecoder()
   let rest = ''
   // The rest of a line whose beginning was too long.
   let within = false
-  const keep = (row: string): void => {
+  const limitsIn = (row: string, at: number): Limits | null => {
     try {
       const v = JSON.parse(row) as { type?: unknown } | null
-      const limits = v?.type === 'rate_limit_event' ? claudeLimits(v, now()) : null
-      if (limits) keepClaudeLimits(data, limits)
+      return v?.type === 'rate_limit_event' ? claudeLimits(v, at) : null
     } catch {
-      // not such a line
+      return null // not such a line
     }
   }
   return (chunk) => {
     const rows = (rest + decoder.decode(chunk, { stream: true })).split('\n')
     rest = rows.pop() ?? ''
+    const at = now()
+    let last: Limits | null = null
     for (const row of rows) {
-      if (!within && row.length <= LONGEST_LINE) keep(row)
+      const limits = !within && row.length <= LONGEST_LINE ? limitsIn(row, at) : null
+      if (limits) last = carryOn(last, limits)
       within = false
     }
+    if (last) keepClaudeLimits(data, last, 'conversations')
     if (rest.length > LONGEST_LINE) {
       within = true
       rest = ''

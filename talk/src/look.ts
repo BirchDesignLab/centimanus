@@ -2,8 +2,9 @@
 // asks before they send.
 //
 // IT IS FREE AND CHANGES NOTHING. Two fixed commands are started, with no shell: the program's own
-// `--version`, and the engine's `room --json`, which the inbox's Room runs too. No message, no thread, no
-// app server of ours, no hold and no mark. The rules for room are the engine's: what is said of it here is
+// `--version`, and the engine's `room --json`, which the inbox's Room runs too. The engine starts more by that:
+// it asks both programs whether the person is signed in (`codex login status`, `claude auth status`), and
+// Codex's own app server for its figures. No message, no thread, no app server of ours, no hold and no mark. The rules for room are the engine's: what is said of it here is
 // its own words, and no figure is weighed.
 //
 // IT IS NO PROMISE. `ready` is true only when every item is. What could not be learned is `not known`,
@@ -75,7 +76,7 @@ export const item = (what: Item['what'], is: Item['is'], words: string, fix: str
 export const after = (what: Item['what'], why: string): Item => item(what, 'not known', `Not looked at: ${why}.`)
 
 type Fields = Record<string, unknown>
-const record = (v: unknown): Fields => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Fields) : {})
+export const record = (v: unknown): Fields => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Fields) : {})
 /** The engine's words as a sentence of their own. */
 export const sentence = (v: unknown): string => {
   const s = scrub(v)

@@ -10,9 +10,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { callsOut, markOut, readClaudeLimits, roomDir } from '../src/budget.ts'
+import { callsOut, keepClaudeLimits, markOut, readClaudeLimits, roomDir } from '../src/budget.ts'
 import { heard, holdOne, LOCK } from '../src/hold.ts'
 import type { HoldAnswer } from '../src/hold.ts'
+import { wantsPing } from '../src/seats/claudeping.ts'
 import { claudeLimits, oldFigures } from '../src/seats/room.ts'
 import type { Limits, Vendor } from '../src/seats/room.ts'
 import { fixture, limits, tmp } from './helpers.ts'
@@ -158,7 +159,8 @@ test('a call that is out for longer than a mark counts is still counted while it
 })
 
 // ---------- Claude ----------
-const claude = (data: string, figures: Limits | null, over: Over = {}) => ask(data, figures, { vendor: 'claude', ...over })
+// `own` is what the conversations' own calls showed. What those of the runs did is `limits`: not known, but where it is given.
+const claude = (data: string, own: Limits | null, over: Over = {}) => ask(data, null, { vendor: 'claude', own, ...over })
 const MIN = 60_000
 
 test('Claude: with new figures the rules are those of a run, and the age is said', async () => {
@@ -198,12 +200,12 @@ test('Claude: old figures and none are let through, and that is said in words', 
   }
   assert.equal((await yes(limits(NOW, 40, 10, 60 * MIN))).old, null, 'the limit itself is not over it')
   const old = await yes(limits(NOW, 40, 10, 61 * MIN))
-  assert.deepEqual([old.ageMinutes, old.old], [61, "What is known of Claude's windows is 61 minutes old, and only a call brings newer figures."])
+  assert.deepEqual([old.ageMinutes, old.old], [61, "What is known of Claude's windows for these conversations is 61 minutes old, and only a call brings newer figures."])
   assert.match((await yes(limits(NOW, 40, 10, 50 * HOUR))).old ?? '', / 50 hours old/)
   const none = await yes(null)
-  assert.deepEqual([none.fiveHour, none.weekly, none.ageMinutes, none.old], [null, null, null, "Nothing is known of how full Claude's windows are, and only a call can tell."])
+  assert.deepEqual([none.fiveHour, none.weekly, none.ageMinutes, none.old], [null, null, null, "Nothing is known of how full Claude's windows are for these conversations, and only a call can tell."])
   const one = await yes({ at: NOW, windows: [{ usedPercent: 1, windowMinutes: 300, resetsAt: NOW + HOUR }] })
-  assert.deepEqual([one.ageMinutes, one.old], [0, "Nothing is known of how full Claude's weekly window is, and only a call can tell."])
+  assert.deepEqual([one.ageMinutes, one.old], [0, "Nothing is known of how full Claude's weekly window is for these conversations, and only a call can tell."])
   // The age is the developer's setting.
   fs.writeFileSync(path.join(data, 'limits.json'), JSON.stringify({ claude: { pingAfterMin: 10 } }))
   assert.match((await yes(limits(NOW, 40, 10, 11 * MIN))).old ?? '', / 11 minutes old/)
@@ -221,6 +223,57 @@ test('Claude: a window that was full and has not reset is a no however old that 
   h.release()
 })
 
+test("Claude: the runs' figures and the conversations' own are held to the rules each alone, and a no of either is a no", async () => {
+  const data = tmp('engine-data-')
+  const RUNS = 'By the figures of your engine runs, which may be of another account, '
+  const byRuns = no((await claude(data, limits(NOW, 1, 1), { limits: limits(NOW, 10, 95, 0) }))?.answer)
+  assert.deepEqual(byRuns, {
+    ok: false, why: `${byRuns.plain} ${byRuns.fix}`, plain: `${RUNS}Claude's weekly window is at 95 percent, over 90`,
+    fix: '(limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=96)', until: NOW + 48 * HOUR,
+  })
+  assert.ok(no((await claude(data, null, { limits: limits(NOW, 98, 1) }))?.answer).plain.startsWith(RUNS), 'also where nothing is known of its own')
+  const byOwn = no((await claude(data, limits(NOW, 95, 1), { limits: limits(NOW, 1, 1) }))?.answer)
+  assert.equal(byOwn.plain, "Claude's five-hour window is at 95 percent, over 90")
+  assert.equal(no((await claude(data, limits(NOW, 95, 1), { limits: limits(NOW, 95, 1) }))?.answer).plain, byOwn.plain, 'its own go first')
+  // The rule for one more call, with those that are out, is asked of both as well.
+  const back = [1, 2, 3].map((n) => markOut(data, 'claude', 'en_a', n, NOW))
+  assert.match(no((await claude(data, limits(NOW, 1, 1), { limits: limits(NOW, 90, 1) }))?.answer).plain, /^By the figures of your engine runs, .* with 3 call\(s\) out/)
+  for (const b of back) b()
+  assert.deepEqual(marks(data, 'claude'), [])
+
+  // The yes has its own figures and their age, and nothing of the runs'.
+  const yes = async (own: Limits | null) => {
+    const h = await claude(data, own, { limits: limits(NOW, 40, 50, 3 * HOUR, 5 * HOUR) })
+    h?.release()
+    return h?.answer
+  }
+  assert.deepEqual(await yes(limits(NOW, 7, 8, 5 * MIN)), { ok: true, vendor: 'claude', fiveHour: 7, weekly: 8, out: 0, ageMinutes: 5, old: null })
+  assert.deepEqual(await yes(null), { ok: true, vendor: 'claude', fiveHour: null, weekly: null, out: 0, ageMinutes: null, old: oldFigures(null, NOW, 60) })
+})
+
+test('Claude: a run that counted before the mark and marked after it is seen here too, by the figures of either', async () => {
+  for (const [own, runs] of [[limits(NOW, 89, 1), null], [null, limits(NOW, 89, 1)]] as const) {
+    const data = tmp('engine-data-')
+    fs.writeFileSync(path.join(data, 'limits.json'), JSON.stringify({ claude: { reserve: 6 } }))
+    const a = no((await claude(data, own, {
+      limits: runs,
+      settle: async () => {
+        assert.equal(callsOut(data, 'claude', NOW), 1, 'the mark is there first')
+        markOut(data, 'claude', 'en_run', 1, NOW)
+      },
+    }))?.answer)
+    assert.match(a.plain, /with 1 call\(s\) out/)
+    assert.equal(marks(data, 'claude').length, 1, "only the run's own is left")
+  }
+})
+
+test('Claude: figures from a little ahead of the clock are of now, and never younger than that', async () => {
+  const h = await claude(tmp('engine-data-'), limits(NOW, 1, 1, -4 * MIN))
+  assert.ok(h?.answer.ok && h.answer.vendor === 'claude')
+  assert.deepEqual([h.answer.ageMinutes, h.answer.old], [0, null])
+  h.release()
+})
+
 test('the words for old figures are one pure rule, with the default age where no ping is ever wanted', () => {
   const at = (min: number) => limits(NOW, 1, 1, min * MIN)
   assert.deepEqual([oldFigures(at(60), NOW, 60), oldFigures(at(60), NOW, 0), oldFigures(at(60), NOW, undefined)], [null, null, null])
@@ -233,9 +286,10 @@ test('the words for old figures are one pure rule, with the default age where no
 const event = (five: number, week: number, over: object = {}) => ({
   type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: five / 100, resetsAt: Math.round((NOW + HOUR) / 1000) }, seven_day: { utilization: week / 100, resetsAt: Math.round((NOW + 48 * HOUR) / 1000) } } }, ...over,
 })
-const used = (data: string) => readClaudeLimits(data)?.windows.map((w) => w.usedPercent)
+const kept = (data: string) => readClaudeLimits(data, 'conversations')
+const used = (data: string) => kept(data)?.windows.map((w) => w.usedPercent)
 
-test('what a call shows of the windows is kept as a run keeps it, and any other line is dropped', () => {
+test('what a call shows of the windows is kept, and any other line is dropped', () => {
   const data = tmp('engine-data-')
   let now = NOW
   const hear = heard(data, () => now++)
@@ -247,7 +301,7 @@ test('what a call shows of the windows is kept as a run keeps it, and any other 
   say(row.slice(0, 40))
   assert.equal(used(data), undefined, 'half a line is none yet')
   say(row.slice(40))
-  assert.deepEqual(readClaudeLimits(data), { ...claudeLimits(event(12, 34), now - 1), source: 'last call' })
+  assert.deepEqual(kept(data), { ...claudeLimits(event(12, 34), now - 1), source: 'last call' })
   // A line that is longer than its limit is dropped whole, however it comes, and the next one counts.
   const long = `${JSON.stringify(event(50, 50, { x: 'x'.repeat(70_000) }))}\n`
   say(long)
@@ -260,7 +314,42 @@ test('what a call shows of the windows is kept as a run keeps it, and any other 
   assert.deepEqual(used(data), [13, 35])
 })
 
+test("what a call shows here is kept beside the runs' figures, and no run and no ping goes by it", () => {
+  const data = tmp('engine-data-')
+  const runs = limits(NOW, 10, 95, 70 * MIN)
+  keepClaudeLimits(data, runs)
+  heard(data, () => NOW)(Buffer.from(`${JSON.stringify(event(2, 1))}\n`))
+  assert.deepEqual(used(data), [2, 1])
+  assert.deepEqual(readClaudeLimits(data), { ...runs, source: 'last call' })
+  assert.equal(wantsPing(readClaudeLimits(data), NOW, 60), true, 'the ping of a run is as wanted as before')
+  keepClaudeLimits(data, limits(NOW, 50, 60, 0))
+  assert.deepEqual(used(data), [2, 1], 'nor the other way')
+})
+
+test('of what comes at once there is one write, of the last line that says something', (t) => {
+  const data = tmp('engine-data-')
+  const writes = t.mock.method(fs, 'renameSync')
+  const { seven_day } = event(0, 77).rate_limit_info.unifiedWindows
+  const rows = [...Array.from({ length: 200 }, (_, i) => event(i % 90, 5)), { type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { seven_day } } }, { type: 'rate_limit_event' }, { type: 'assistant' }]
+  heard(data, () => NOW)(Buffer.from(rows.map((r) => `${JSON.stringify(r)}\n`).join('')))
+  assert.equal(writes.mock.callCount(), 1)
+  assert.deepEqual(kept(data)?.windows.map((w) => [w.windowMinutes, w.usedPercent]).sort((a, b) => a[0]! - b[0]!), [[300, 19], [10080, 77]], 'a window that the last one does not have is that of the one before')
+})
+
 // ---------- the command ----------
+// Each wait has a limit of its own, so that what did not come has a name.
+const WAIT_MS = 25_000
+async function inTime<T>(what: Promise<T>, name: string, said: () => string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${name} did not come within ${WAIT_MS / 1000} seconds. It said: ${said() || 'nothing'}`)), WAIT_MS)
+  })
+  try {
+    return await Promise.race([what, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 const MAIN = path.join(import.meta.dirname, '..', 'src', 'main.ts')
 // Codex's own file of its figures, in a home of its own.
 function homeWith(fiveHour: number, weekly: number): string {
@@ -286,9 +375,12 @@ function start(t: { after(f: () => void): void }, data: string, home: string, ar
     if (out.includes('\n')) heard()
   })
   child.stderr.on('data', (d: Buffer) => { err += d.toString('utf8') })
-  const gone = new Promise<number | null>((resolve) => child.on('close', (code) => { heard(); resolve(code) }))
+  const closed = new Promise<number | null>((resolve) => child.on('close', (code) => { heard(); resolve(code) }))
+  const name = args.slice(1).join(' ') || path.basename(args[0] ?? '')
+  const all = (): string => `${out}${err}`
+  const gone = () => inTime(closed, `The end of "${name}"`, all)
   const answer = async (): Promise<HoldAnswer> => {
-    await line
+    await inTime(line, `The answer of "${name}"`, all)
     assert.ok(out, err)
     return JSON.parse(out) as HoldAnswer
   }
@@ -301,7 +393,7 @@ test('the command: one line, the mark for as long as its input is open, and then
   assert.deepEqual(await h.answer(), { ok: true, vendor: 'codex', fiveHour: 40, weekly: 10, out: 0 })
   assert.equal(callsOut(data, 'codex', Date.now()), 1)
   h.child.stdin.end()
-  assert.equal(await h.gone, 0)
+  assert.equal(await h.gone(), 0)
   assert.deepEqual(marks(data), [])
   assert.equal(h.out().trim().split('\n').length, 1)
 })
@@ -312,7 +404,7 @@ test('the command: killed, its mark counts for nobody', async (t) => {
   await h.answer()
   assert.equal(callsOut(data, 'codex', Date.now()), 1)
   h.child.kill('SIGKILL')
-  await h.gone
+  await h.gone()
   assert.equal(callsOut(data, 'codex', Date.now()), 0)
 })
 
@@ -322,7 +414,7 @@ test('the command: a no is one line, and it ends by itself with its input still 
   const a = no(await h.answer())
   assert.match(a.plain, /five-hour window is at 95 percent, over 90$/)
   assert.ok(a.until && a.until > Date.now())
-  assert.equal(await h.gone, 1)
+  assert.equal(await h.gone(), 1)
   assert.equal(h.out().trim().split('\n').length, 1)
   assert.deepEqual(marks(data), [])
   const unknown = start(t, data, tmp('codex-home-'))
@@ -336,7 +428,7 @@ test('the command: two at the same moment, and room for one', async (t) => {
   assert.deepEqual((await Promise.all(both.map((h) => h.answer()))).map((a) => a.ok).sort(), [false, true])
   assert.equal(callsOut(data, 'codex', Date.now()), 1)
   for (const h of both) h.child.stdin.end()
-  await Promise.all(both.map((h) => h.gone))
+  await Promise.all(both.map((h) => h.gone()))
   assert.deepEqual(marks(data), [])
 })
 
@@ -345,10 +437,10 @@ test('the command: the figures are read live, and input that closes while they a
   const asked = start(t, data, tmp('codex-home-'), [fixture('hold-live.ts')])
   assert.equal((await asked.answer()).ok, true, 'there is no file in this home, so this is the live reply')
   asked.child.stdin.end()
-  assert.equal(await asked.gone, 0)
+  assert.equal(await asked.gone(), 0)
   const silent = start(t, data, tmp('codex-home-'), [fixture('hold-live.ts'), 'silent'])
   silent.child.stdin.end()
-  assert.equal(await silent.gone, 0)
+  assert.equal(await silent.gone(), 0)
   assert.equal(silent.out(), '')
   assert.deepEqual(marks(data), [])
 })
@@ -358,17 +450,23 @@ test('the command for Claude: nothing is started or asked, and what the call sho
   const data = tmp('engine-data-')
   // Codex's own figures are there and full: they are not looked at.
   const h = start(t, data, homeWith(95, 95), CLAUDE)
-  assert.deepEqual(await h.answer(), { ok: true, vendor: 'claude', fiveHour: null, weekly: null, out: 0, ageMinutes: null, old: "Nothing is known of how full Claude's windows are, and only a call can tell." })
+  assert.deepEqual(await h.answer(), { ok: true, vendor: 'claude', fiveHour: null, weekly: null, out: 0, ageMinutes: null, old: "Nothing is known of how full Claude's windows are for these conversations, and only a call can tell." })
   assert.equal(callsOut(data, 'claude', Date.now()), 1)
   const at = Date.now(), window = (utilization: number, hours: number) => ({ utilization, resetsAt: Math.round((at + hours * HOUR) / 1000) })
   h.child.stdin.end(`hello\n${JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: window(0.95, 1), seven_day: window(0.1, 48) } } })}\n`)
-  assert.equal(await h.gone, 0)
-  assert.deepEqual([marks(data, 'claude'), used(data)], [[], [95, 10]])
+  assert.equal(await h.gone(), 0)
+  assert.deepEqual([marks(data, 'claude'), used(data), readClaudeLimits(data)], [[], [95, 10], null])
   assert.equal(h.out().trim().split('\n').length, 1, 'and nothing more is said')
   const full = start(t, data, tmp('codex-home-'), CLAUDE)
   assert.match(no(await full.answer()).why, /^Claude's five-hour window is at 95 percent, over 90 .*claude\.five-hour=96\)$/)
-  assert.equal(await full.gone, 1)
-  assert.ok(!fs.existsSync(path.join(roomDir(data), 'pings')), 'it never pings')
+  assert.equal(await full.gone(), 1)
+  // The figures of the runs are asked too.
+  const other = tmp('engine-data-')
+  keepClaudeLimits(other, limits(at, 10, 95))
+  const runs = start(t, other, tmp('codex-home-'), CLAUDE)
+  assert.match(no(await runs.answer()).plain, /^By the figures of your engine runs, .* weekly window is at 95 percent, over 90$/)
+  assert.equal(await runs.gone(), 1)
+  for (const d of [data, other]) assert.ok(!fs.existsSync(path.join(roomDir(d), 'pings')), 'it never pings')
 })
 
 test('the command for Codex drops whatever is on its input', async (t) => {
@@ -376,14 +474,14 @@ test('the command for Codex drops whatever is on its input', async (t) => {
   const h = start(t, data, homeWith(40, 10))
   await h.answer()
   h.child.stdin.end(`${JSON.stringify(event(12, 34))}\n`)
-  assert.equal(await h.gone, 0)
-  assert.equal(readClaudeLimits(data), null)
+  assert.equal(await h.gone(), 0)
+  assert.deepEqual([kept(data), readClaudeLimits(data)], [null, null])
 })
 
 test('the command: for one of the two and with nothing beside it; anything else prints no line that could be taken for a yes', async (t) => {
   await Promise.all([['--hold'], ['--hold', 'gemini'], ['--hold=claude'], ['--hold', 'claude', 'codex'], ['--hold', 'claude', '--refresh'], ['--hold', 'codex', '--json'], ['--refresh', '--hold', 'codex'], ['--hold', 'codex', '--hold', 'codex']].map(async (args) => {
     const h = start(t, tmp('engine-data-'), tmp('codex-home-'), [MAIN, 'room', ...args])
-    assert.equal(await h.gone, 2, args.join(' '))
+    assert.equal(await h.gone(), 2, args.join(' '))
     assert.equal(h.out(), '')
     assert.match(h.err(), /room --hold <codex\|claude>/)
   }))

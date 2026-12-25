@@ -877,7 +877,7 @@ test("with the engine's own command: old figures are said, what the call shows i
   // PATH is empty, and the figures are in the data folder made here: no Claude is looked for and no account read.
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), PATH: '' }
   const b = claudeBench(t, { turn: [limitsAre('allowed'), { delta: 'x' }, { end: 'completed' }] }, { hold: CLAUDE_HOLD, env })
-  const figures = path.join(b.dir, 'engine-room', 'claude-limits.json')
+  const figures = path.join(b.dir, 'engine-room', 'claude-talk-limits.json')
   const next = async (text: string) => {
     const from = b.r.lines.length
     b.send(text)
@@ -885,11 +885,12 @@ test("with the engine's own command: old figures are said, what the call shows i
     return { end, notes: b.r.lines.slice(from).flatMap((l) => (l.kind === 'note' ? [l.words] : [])) }
   }
   const first = await next('one')
-  assert.deepEqual([problemOf(first.end), first.notes], ['done', ["Nothing is known of how full Claude's windows are, and only a call can tell."]])
+  assert.deepEqual([problemOf(first.end), first.notes], ['done', ["Nothing is known of how full Claude's windows are for these conversations, and only a call can tell."]])
   // It is counted until its program has gone, and by then the figures are kept.
   const marks = path.join(b.dir, 'engine-room', 'claude')
   while (fs.readdirSync(marks).length) await new Promise((resolve) => setTimeout(resolve, 5))
   assert.deepEqual((JSON.parse(fs.readFileSync(figures, 'utf8')) as { windows: { usedPercent: number }[] }).windows.map((w) => w.usedPercent), [40, 10])
+  assert.ok(!fs.existsSync(path.join(b.dir, 'engine-room', 'claude-limits.json')), 'and no run goes by them')
   const second = await next('two')
   assert.deepEqual([problemOf(second.end), second.notes], ['done', []])
   fs.writeFileSync(path.join(b.dir, 'limits.json'), JSON.stringify({ claude: { fiveHourMax: 30 } }))
