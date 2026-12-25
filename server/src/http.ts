@@ -17,7 +17,7 @@ import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
-import { talkInput } from './talk.ts'
+import { noState, talkInput } from './talk.ts'
 import type { Talk, TalkAnswer } from './talk.ts'
 import type { HookEvent, TrailKind, Wire, WireAnswer } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
@@ -481,9 +481,9 @@ export function createApp(o: AppOptions): App {
     if (req.method !== 'GET') return json(res, 405, { error: p === '/api/talk' ? 'get or post only' : 'get only' })
     if (p === '/api/talk/look') {
       if (req.headers['sec-fetch-site'] !== 'same-origin') return json(res, 403, { error: 'only the page itself looks' })
-      return reply(talk ? await talk.ask({ do: 'look' }) : nobody)
+      return reply(talk ? await talk.ask({ do: 'look', ...(q.has('provider') ? { provider: q.get('provider') } : {}) }) : nobody)
     }
-    if (p === '/api/talk/state') return reply(talk ? await talk.ask({ do: 'state' }) : { ok: true, provider: 'none', ready: false, why: nobody.error })
+    if (p === '/api/talk/state') return reply(talk ? await talk.ask({ do: 'state' }) : noState(nobody.error))
     if (!talk) return reply(nobody)
     if (p === '/api/talk') return reply(await talk.ask({ do: 'kept', ...where }))
 
