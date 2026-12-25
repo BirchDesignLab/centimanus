@@ -18,6 +18,7 @@ import { claudeBench, FAKE, FOREIGN } from './claude-bench.ts'
 import type { Kept } from './claude-bench.ts'
 import type { Plan, Step } from './fake-claude.ts'
 import { closing, eventsIn, folder, journal, kindsIn, reading } from './helpers.ts'
+import { wait, within } from './wait.ts'
 
 type Bench = ReturnType<typeof claudeBench>
 const threadIn = (lines: Line[]) => lines.find((l) => l.kind === 'thread')
@@ -452,7 +453,7 @@ const after = async (t: Parameters<typeof claudeBench>[0]) => {
   b.send('one')
   await b.r.ended()
   // Its program has gone, so nothing more is written to the file.
-  while (!b.held().some((h) => h.letGo)) await new Promise((resolve) => setTimeout(resolve, 5))
+  await wait('the engine is let go', () => b.held().some((h) => h.letGo), { heard: b.held })
   const [file] = b.sessions(), from = b.r.lines.length
   const go = async () => {
     b.send('two')
@@ -881,7 +882,7 @@ test('a call that is refused for usage is no room, where nothing of an answer ca
     b.send('go')
     if (turn.includes(DIES)) {
       // All that it said before has been heard.
-      while (told(b).length < turn.filter((s) => 'line' in s).length) await new Promise((resolve) => setTimeout(resolve, 5))
+      await wait('the engine is told every line about the windows', () => told(b).length >= turn.filter((s) => 'line' in s).length, { heard: b.held })
       if (turn.some((s) => 'delta' in s || 'whole' in s)) await b.r.until((l) => l.kind === 'event' && l.event.type === 'say')
       b.go()
     }
@@ -922,7 +923,7 @@ test("with the engine's own command: old figures are said, what the call shows i
   assert.deepEqual([problemOf(first.end), first.notes], ['done', ["Nothing is known of how full Claude's windows are for these conversations, and only a call can tell."]])
   // It is counted until its program has gone, and by then the figures are kept.
   const marks = path.join(b.dir, 'engine-room', 'claude')
-  while (fs.readdirSync(marks).length) await new Promise((resolve) => setTimeout(resolve, 5))
+  await wait('no call is counted any more', () => !fs.readdirSync(marks).length, { heard: () => fs.readdirSync(marks) })
   assert.deepEqual((JSON.parse(fs.readFileSync(figures, 'utf8')) as { windows: { usedPercent: number }[] }).windows.map((w) => w.usedPercent), [40, 10])
   assert.ok(!fs.existsSync(path.join(b.dir, 'engine-room', 'claude-limits.json')), 'and no run goes by them')
   const second = await next('two')
@@ -946,9 +947,9 @@ test('nobody can turn it on without both names, and "yes" is not one of them', a
     assert.ok(!is.ready && is.why.startsWith(open ? 'Claude Code was not found' : 'Claude is set but not let through'), `${what}: ${JSON.stringify(is)}`)
     assert.equal(letThrough(env).ids.includes('claude'), open, what)
     const ends: string[] = []
-    await new Promise<void>((resolve) => void it.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, goOn: false, unsure: [], before: [] }, {
+    await within('the end of an answer', new Promise<void>((resolve) => void it.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, goOn: false, unsure: [], before: [] }, {
       event: () => ({ ok: true }), thread: () => void ends.push('thread'), taken: () => void ends.push('taken'), note: () => void ends.push('note'), ended(e) { ends.push(e.how === 'failed' ? e.problem : e.how); resolve() },
-    }))
+    })), () => ends)
     assert.deepEqual(ends, [open ? 'not found' : 'closed'], what)
     await it.close()
     const look = await lookOf(env, data).look('claude')

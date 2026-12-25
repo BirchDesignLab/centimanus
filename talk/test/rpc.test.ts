@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import { test } from 'node:test'
 import { open } from '../src/rpc.ts'
+import { within } from './wait.ts'
 
 const at = { cwd: os.tmpdir(), env: process.env }
 const program = (code: string) => ({ file: process.execPath, args: ['-e', code] })
@@ -17,7 +18,7 @@ test('what a program says right before it ends is heard, and it has gone only af
     },
     gone: (started) => seen.push(started),
   })
-  await pipe.gone
+  await within('the end of the program', pipe.gone)
   assert.deepEqual(seen, [1, 2, 3, true])
 })
 
@@ -26,6 +27,6 @@ test('a program has gone soon after its end, also when something it started keep
   let ended = 0
   const from = Date.now()
   const pipe = open(program(left), at, { line() {}, gone: () => { ended = Date.now() } })
-  await pipe.gone
+  await within('the end of the program', pipe.gone)
   assert.ok(ended - from < 4_000, `it took ${ended - from} ms`)
 })

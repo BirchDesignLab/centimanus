@@ -11,6 +11,7 @@ import type { Line } from '../src/lines.ts'
 import type { About, Ask, Provider, Tell } from '../src/provider.ts'
 import { createTalk, Refusal } from '../src/talk.ts'
 import type { Talk } from '../src/talk.ts'
+import { wait } from './wait.ts'
 
 // What a test has to close before its folder can go, the last made first.
 const closers = new WeakMap<TestContext, (() => Promise<unknown> | void)[]>()
@@ -66,18 +67,9 @@ export function reading(talk: Talk, where: { project: string; conversation: stri
     },
     gone: (why) => void gone.push(why),
   })
-  const until = (is: (l: Line) => boolean, from = 0): Promise<Line> =>
-    new Promise((resolve) => {
-      const look = (): void => {
-        const found = lines.slice(from).find(is)
-        if (!found) return
-        waits.delete(look)
-        resolve(found)
-      }
-      waits.add(look)
-      look()
-    })
-  return { lines, gone, stop, until, ended: (from = 0) => until((l) => l.kind === 'ended', from) as Promise<Extract<Line, { kind: 'ended' }>> }
+  const until = (is: (l: Line) => boolean, from = 0, what = `a line of which this is so: ${is}`): Promise<Line> =>
+    wait(what, () => lines.slice(from).find(is), { waits, heard: () => ({ from, kinds: kindsIn(lines), last: lines.at(-1), gone }) })
+  return { lines, gone, stop, until, ended: (from = 0) => until((l) => l.kind === 'ended', from, 'the end of an answer') as Promise<Extract<Line, { kind: 'ended' }>> }
 }
 
 export const eventsIn = (lines: Line[]): CanvasEvent[] => lines.flatMap((l) => (l.kind === 'event' ? [l.event] : []))

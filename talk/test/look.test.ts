@@ -15,6 +15,8 @@ import type { Item, Look, LookOptions } from '../src/look.ts'
 import { lookOf } from '../src/settings.ts'
 import { bench, problemOf } from './bench.ts'
 import { closing, folder } from './helpers.ts'
+import { wait } from './wait.ts'
+import { linesIn } from './whole.ts'
 
 const FAKE = path.join(import.meta.dirname, 'fake-look.mjs')
 /** What a stand-in does: what it says, how it ends, that it stays, or that it never stops talking. */
@@ -46,7 +48,7 @@ function looking(t: TestContext, plan: LookPlan = {}, over: Partial<LookOptions>
     env: { ...process.env, CODEX_HOME: 'h', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', CLAUDE_CODE: 'x', CENTIMANUS_X: 'x', CODEX_THREAD: 'x' }, ...over,
   })
   closing(t, () => looker.close())
-  const started = (): Started[] => (fs.existsSync(path.join(dir, 'look.jsonl')) ? fs.readFileSync(path.join(dir, 'look.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Started) : [])
+  const started = (): Started[] => linesIn(path.join(dir, 'look.jsonl'))
   return { dir, data, does, looker, started, look: () => looker.look() }
 }
 const item = (l: Look, what: Item['what']): Item => l.items.find((i) => i.what === what) ?? assert.fail(`${what} is not there`)
@@ -59,9 +61,7 @@ const lives = (pid: number): boolean => {
     return false
   }
 }
-const until = async (is: () => boolean): Promise<void> => {
-  for (const last = Date.now() + 30_000; !is(); await new Promise((resolve) => setTimeout(resolve, 5))) assert.ok(Date.now() < last, 'it did not come')
-}
+const until = async (is: () => boolean): Promise<void> => void (await wait(`this is so: ${is}`, is))
 
 test('with nobody named, somebody not known or the script it is one line, and nothing is started', async (t) => {
   const data = folder(t)

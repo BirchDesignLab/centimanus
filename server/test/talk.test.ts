@@ -15,6 +15,8 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { Line } from '../../talk/src/lines.ts'
 import { lookOf } from '../../talk/src/settings.ts'
+import { wait, within } from '../../talk/test/wait.ts'
+import { linesIn } from '../../talk/test/whole.ts'
 import { DesktopIndex } from '../src/desktop.ts'
 import { createApp, TALK_IDLE_MS } from '../src/http.ts'
 import { createReads } from '../src/reads.ts'
@@ -74,15 +76,11 @@ async function bench(t: TestContext, set: Record<string, string>, o: { script?: 
       }
       wake()
     }).on('close', () => { ended = true; wake() })
-    const until = (is: () => boolean): Promise<void> => new Promise((resolve) => {
-      const look = (): void => { if (is()) { waits.delete(look); resolve() } }
-      waits.add(look)
-      look()
-    })
+    const until = async (what: string, is: () => boolean): Promise<void> => void (await wait(what, is, { waits, heard: () => ({ ended, events: events.length, last: events.at(-1) }) }))
     const lines = (): Line[] => events.filter((e) => !e.event).map((e) => JSON.parse(e.data) as Line)
     return {
-      status: res.statusCode, events, lines, close: () => req.destroy(), ended: () => until(() => ended),
-      seq: (n: number) => until(() => lines().some((l) => l.kind === 'event' && l.event.seq === n)), over: () => until(() => lines().some((l) => l.kind === 'ended')),
+      status: res.statusCode, events, lines, close: () => req.destroy(), ended: () => until('the end of the stream', () => ended),
+      seq: (n: number) => until(`event ${n}`, () => lines().some((l) => l.kind === 'event' && l.event.seq === n)), over: () => until('the end of an answer', () => lines().some((l) => l.kind === 'ended')),
     }
   }
   t.after(async () => {
@@ -249,7 +247,7 @@ test('a child that hangs holds no hook and no other page, and is ended', async (
   const r = await asking
   assert.equal(r.status, 503)
   assert.ok(!r.json.ok && r.json.code === 'stopped' && /did not answer/.test(r.json.error))
-  await b.children[0]!.gone
+  await within('the end of the child', b.children[0]!.gone)
 })
 
 test('a child that dies at once or talks nonsense is not started again and again', async (t) => {
@@ -273,7 +271,7 @@ test('when the server ends the child ends, and what was under way is written dow
   await b.send(where)
   await page.seq(2)
   await Promise.all([b.app.close(), b.talk.close()])
-  await b.children[0]!.gone
+  await within('the end of the child', b.children[0]!.gone)
   await page.ended()
   assert.equal(b.children[0]!.process.exitCode, 0, 'it ended by itself')
   const kept = fs.readFileSync(path.join(b.data, 'talk', where.conversation, 'journal.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Line)
@@ -308,7 +306,7 @@ test('the process the server starts by itself has the conversations of its data 
   })
   assert.equal(followed.ok, true)
   assert.equal((await talk.ask({ do: 'send', ...where, message: 'm1', ...SELECTED, base: 0, text: FIRST })).ok, true)
-  await ended
+  await within('the end of an answer', ended, () => lines)
   const end = lines.at(-1)
   assert.ok(end?.kind === 'ended' && end.how === 'done')
   assert.ok(lines.every((l) => l.provider === 'offline'))
@@ -329,10 +327,10 @@ test('a page that goes is no longer told anything, and only so many may listen a
   assert.ok(pages.every((p) => p.status === 200))
   const more = await b.listen({ project: 'demo', conversation: 'c' })
   assert.equal(more.status, 503)
-  const asked = () => fs.readFileSync(kept, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l) as { id: number; do: string; of?: number })
+  const asked = () => linesIn<{ id: number; do: string; of?: number }>(kept)
   assert.equal(asked().length, MOST_LISTENING, 'the one too many was not even asked for')
   pages[0]!.close()
-  while (!asked().some((a) => a.do === 'unfollow')) await new Promise((resolve) => setImmediate(resolve))
+  await wait('the child is told that a page has gone', () => asked().some((a) => a.do === 'unfollow'), { heard: asked })
   const [first] = asked().filter((a) => a.do === 'unfollow')
   assert.ok(asked().some((a) => a.do === 'follow' && a.id === first?.of))
   assert.equal((await b.listen({ project: 'demo', conversation: 'c' })).status, 200, 'and there is room for another')
@@ -356,12 +354,21 @@ test('a child that never ends its line is ended', async (t) => {
   const b = await bench(t, OFFLINE, { script: "process.stdin.once('data', () => { for (let i = 0; i < 25; i++) process.stdout.write('x'.repeat(1024 * 1024)) })" })
   const r = await b.talk.ask({ do: 'state' })
   assert.ok(!r.ok && r.code === 'stopped' && /stopped/.test(r.error))
-  await b.children[0]!.gone
+  await within('the end of the child', b.children[0]!.gone)
 })
 
 // A conversation as long as one may be, in the hand of the test: `line` gives a page one, `gone` resolves
 // once a page was let go or has left.
 const LONG = Array.from({ length: 200 }, (_, i) => JSON.stringify({ line: i + 1, kind: 'note', words: 'x'.repeat(20_000) }))
+/** Ticks the clock that the test has in its hand until the page was let go. */
+const letGo = async (t: TestContext, hand: { gone: Promise<void> }): Promise<void> => {
+  let gone = false
+  void hand.gone.then(() => { gone = true })
+  await wait('the page is let go', () => {
+    if (!gone) t.mock.timers.tick(TALK_IDLE_MS)
+    return gone
+  })
+}
 function inHand(first: string[]) {
   let leave = (): void => {}
   let ask = (): void => {}
@@ -390,8 +397,8 @@ test('a page that does not read is let go, and nothing more is had for it', asyn
   const page = net.connect(b.port, '127.0.0.1').on('error', () => {}).pause()
   t.after(() => void page.destroy())
   page.write(`GET /api/talk/stream?project=demo&conversation=c HTTP/1.1\r\nHost: 127.0.0.1:${b.port}\r\n\r\n`)
-  await hand.asked
-  for (let gone = false; !gone; gone ||= await Promise.race([hand.gone.then(() => true), new Promise<false>((resolve) => setImmediate(resolve, false))])) t.mock.timers.tick(TALK_IDLE_MS)
+  await within('the page asks', hand.asked)
+  await letGo(t, hand)
 })
 
 test('nor is one kept that does not read that there is no more, and it is given nothing after that', async (t) => {
@@ -401,7 +408,7 @@ test('nor is one kept that does not read that there is no more, and it is given 
   const page = net.connect(b.port, '127.0.0.1').on('error', () => {}).pause()
   t.after(() => void page.destroy())
   page.write(`GET /api/talk/stream?project=demo&conversation=c HTTP/1.1\r\nHost: 127.0.0.1:${b.port}\r\n\r\n`)
-  await hand.asked
+  await within('the page asks', hand.asked)
   await b.hook()
   t.mock.timers.tick(10_000)
   for (const l of LONG) hand.line(l)
@@ -409,7 +416,7 @@ test('nor is one kept that does not read that there is no more, and it is given 
   // A sign of life is due now. Written after the end it would be an error that nothing catches.
   t.mock.timers.tick(10_000)
   await b.hook()
-  for (let gone = false; !gone; gone ||= await Promise.race([hand.gone.then(() => true), new Promise<false>((resolve) => setImmediate(resolve, false))])) t.mock.timers.tick(TALK_IDLE_MS)
+  await letGo(t, hand)
 })
 
 test('a whole conversation, as long as one may be, gets through to a page that reads', async (t) => {
@@ -418,7 +425,7 @@ test('a whole conversation, as long as one may be, gets through to a page that r
   const file = path.join(b.data, 'talk', where.conversation, 'journal.jsonl')
   // Written as the answers before it would have been, for a process that has not read it yet.
   b.children[0]!.process.kill()
-  await b.children[0]!.gone
+  await within('the end of the child', b.children[0]!.gone)
   const at = { v: 1, ...where, turn: 't1', attempt: 0 }
   const says = Array.from({ length: 209 }, (_, i) => ({ kind: 'event', event: { ...at, type: 'say', seq: i + 1, text: 'x'.repeat(20_000) } }))
   const rows = [
@@ -453,7 +460,7 @@ test('a page that reads stays, however long it listens', async (t) => {
   await b.hook()
   assert.equal(left, false)
   page.close()
-  await hand.gone
+  await within('the page has left', hand.gone)
 })
 
 test('Codex named and not let through: the page is told why, and nothing is begun', async (t) => {
@@ -468,9 +475,7 @@ test('Codex named and not let through: the page is told why, and nothing is begu
 })
 
 const LOOK = '/api/talk/look'
-const comes = async (is: () => boolean): Promise<void> => {
-  for (const last = Date.now() + 20_000; !is(); await new Promise((resolve) => setTimeout(resolve, 5))) assert.ok(Date.now() < last, 'it did not come')
-}
+const comes = async (is: () => boolean, heard?: () => unknown): Promise<void> => void (await wait(`this is so: ${is}`, is, heard ? { heard } : {}))
 test('a look is for the page itself, and with no setting it is one line that starts nothing', async (t) => {
   const b = await bench(t, {})
   for (const headers of [{}, { 'sec-fetch-site': 'none' }, { 'sec-fetch-site': 'same-site' }, { 'sec-fetch-site': 'cross-site' }, { ...OWN, host: 'evil.example' }, { ...OWN, origin: 'https://evil.example' }] as Record<string, string>[]) {

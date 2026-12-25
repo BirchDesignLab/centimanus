@@ -15,6 +15,7 @@ import { ROOM } from '../src/look.ts'
 import type { Item, Look, LookOptions } from '../src/look.ts'
 import { FOREIGN } from './claude-bench.ts'
 import { closing, folder } from './helpers.ts'
+import { linesIn } from './whole.ts'
 
 const FAKE = path.join(import.meta.dirname, 'fake-look.mjs')
 type Does = { says?: string; code?: number; stays?: true; flood?: true }
@@ -42,7 +43,7 @@ function looking(t: TestContext, plan: { version?: Does; room?: Does } = {}, ove
     env: { ...process.env, ...FOREIGN, CODEX_HOME: 'h', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', CLAUDE_CONFIG_DIR: 'x', CENTIMANUS_X: 'x' }, ...over,
   })
   closing(t, () => looker.close())
-  const started = (): Started[] => (fs.existsSync(path.join(dir, 'look.jsonl')) ? fs.readFileSync(path.join(dir, 'look.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Started) : [])
+  const started = (): Started[] => linesIn(path.join(dir, 'look.jsonl'))
   return { dir, data, started, look: () => looker.look() }
 }
 const item = (l: Look, what: Item['what']): Item => l.items.find((i) => i.what === what) ?? assert.fail(`${what} is not there`)

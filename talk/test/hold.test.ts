@@ -14,12 +14,10 @@ import { bench, notes, problemOf } from './bench.ts'
 import type { HoldPlan } from './bench.ts'
 import type { Plan } from './fake-app-server.ts'
 import { folder, kindsIn } from './helpers.ts'
+import { wait, within } from './wait.ts'
 
 type Bench = ReturnType<typeof bench>
-const until = async (is: () => boolean): Promise<void> => {
-  // A wait that never ends would keep the whole file from ending.
-  for (const last = Date.now() + 30_000; !is(); await new Promise((resolve) => setTimeout(resolve, 5))) assert.ok(Date.now() < last, 'it did not come')
-}
+const until = async (is: () => boolean, heard?: () => unknown): Promise<void> => void (await wait(`this is so: ${is}`, is, heard ? { heard } : {}))
 const lives = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
@@ -29,7 +27,7 @@ const lives = (pid: number): boolean => {
   }
 }
 const letGo = async (b: Bench, times = 1) => {
-  await until(() => b.held().filter((h) => h.letGo).length >= times)
+  await until(() => b.held().filter((h) => h.letGo).length >= times, b.held)
   return b.held().flatMap((h) => h.letGo ?? [])
 }
 /** Nothing of a message may have gone: no thread, new or old, and no turn. */
@@ -222,13 +220,13 @@ test('where nothing could be sent anyway the engine is not asked', async (t) => 
 test('without the second yes neither program is started', async (t) => {
   const send = async (provider: Provider): Promise<string[]> => {
     const said: string[] = []
-    await new Promise<void>((resolve) => {
+    await within('the end of an answer', new Promise<void>((resolve) => {
       const tell: Tell = {
         event: () => ({ ok: true }), thread: () => void said.push('thread'), taken: () => void said.push('taken'), note: () => void said.push('note'),
         ended(e) { said.push(e.how === 'failed' ? e.problem : e.how); resolve() },
       }
       provider.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, goOn: false, unsure: [], before: [] }, tell)
-    })
+    }), () => said)
     await provider.close()
     return said
   }
