@@ -17,30 +17,32 @@ type Props = Omit<ComponentProps<'button'>, 'onClick' | 'type'> & {
   act: (at: number) => void
   /** Quick presses count one by one. */
   each?: boolean
+  /** It does nothing now, and can still be come to and asked why. `disabled` takes the focus from who is on it. */
+  off?: boolean
 }
-export function Act({ means, act, each = false, ...rest }: Props) {
+export function Act({ means, act, each = false, off = false, ...rest }: Props) {
   const came = useRef(0), did = useRef(-QUIET)
   /** What the press under way began on, or null when it does not count. */
   const press = useRef<{ key: boolean; on: string | null } | null>(null)
   useLayoutEffect(() => { came.current = performance.now() }, [means])
   // By when the press was made, and not by when a busy page comes to hear of it.
   const since = (e: { timeStamp: number }, at: number) => each || e.timeStamp - at >= QUIET
-  return <button type="button" {...rest}
-    onPointerDown={(e) => { press.current = { key: false, on: !rest.disabled && since(e, came.current) && since(e, did.current) ? means : null } }}
+  return <button type="button" {...rest} {...(off ? { 'aria-disabled': true } : {})}
+    onPointerDown={(e) => { press.current = { key: false, on: !rest.disabled && !off && since(e, came.current) && since(e, did.current) ? means : null } }}
     // A press that does not count takes no focus either, away from what the first one opened.
     onMouseDown={(e) => { if (press.current?.on === null) e.preventDefault() }}
     onKeyDown={(e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return
       // Who presses a key has chosen what has the focus. Only one that is held down goes on by itself.
       if (e.repeat) e.preventDefault()
-      else press.current = { key: true, on: means }
+      else press.current = { key: true, on: off ? null : means }
     }}
     onBlur={() => { press.current = null }}
     onClick={(e) => {
       // A screen reader's click comes without a press, and one that was drawn off the button is not its press.
       const { key, on } = press.current ?? { key: true, on: undefined }, its = on !== undefined && key === (e.detail === 0)
       press.current = null
-      if (its ? on !== means : !since(e, came.current)) return
+      if (off || (its ? on !== means : !since(e, came.current))) return
       did.current = e.timeStamp
       act(e.timeStamp)
     }}/>

@@ -184,15 +184,16 @@ test('an answer that broke off says why, a lost connection says that, and where 
 
 test('Keep, where it is off, says what is true', () => {
   const list = events(0), whole = all(none, list), kept = keep(whole), at = { turn: 't1', attempt: 0 }
-  assert.deepEqual([keepOff(all(none, list.slice(0, 4))), keepOff(whole), keepOff(kept)], ['The answer is still to come.', null, 'There is nothing to keep.'])
-  assert.equal(keepOff(whole, false, true), 'A message is on its way.')
-  assert.equal(keepOff(all(none, list.slice(0, 4)), true), 'The answer has not come to its end.')
+  const off = (...of: Parameters<typeof keepOff>) => { const o = keepOff(...of); return o && [o.short, o.why] }
+  assert.deepEqual([off(all(none, list.slice(0, 4))), off(whole), off(kept)], [['after the answer', 'The answer is still to come.'], null, ['nothing new', 'There is nothing to keep.']])
+  assert.deepEqual(off(whole, false, true), ['once it is sent', 'A message is on its way.'])
+  assert.deepEqual(off(all(none, list.slice(0, 4)), true), ['no whole answer', 'The answer has not come to its end.'])
   assert.equal(keepOff(told(all(none, list.slice(0, 4)), { ...at, what: 'lost' })), null)
-  assert.equal(keepOff(told(ask(all(none, list.slice(0, 4)), 't2'), { turn: 't2', attempt: 0, what: 'lost' })), 'The answer is still to come.', 'the one before a lost question')
+  assert.equal(off(told(ask(all(none, list.slice(0, 4)), 't2'), { turn: 't2', attempt: 0, what: 'lost' }))?.[1], 'The answer is still to come.', 'the one before a lost question')
   // The answer wants the title elsewhere, and all else is as it is kept.
   const own = keep(set(kept, 'title', 'box', { x: 2, y: 1, w: 14, h: 3 })), base = own.mine.kept.n
   const asks = all(own, [{ ...list[0]!, turn: 'x', base } as CanvasEvent, { ...list[2]!, turn: 'x', seq: 1, type: 'propose', ops: [{ op: 'set', id: 'title', box: { x: 9, y: 9, w: 14, h: 3 } }] } as CanvasEvent, { ...list.at(-1)!, turn: 'x', seq: 2 }])
-  assert.deepEqual([standing(asks).state, choices(asks).length, keepOff(asks)], ['whole', 1, 'There is nothing to keep but a choice to make.'])
+  assert.deepEqual([standing(asks).state, choices(asks).length, off(asks)], ['whole', 1, ['choose first', 'There is nothing to keep but a choice to make.']])
 })
 
 test('an answer that broke off with words alone is not said to have brought nothing', () => {
