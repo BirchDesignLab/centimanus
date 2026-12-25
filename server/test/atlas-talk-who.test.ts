@@ -107,7 +107,9 @@ test('a message to one that has not seen all of it is shown first, and goes on a
   assert.deepEqual([w.asks.length, sends(w).at(-1)!.include, sends(w).at(-1)!.unseen], [asks + 1, [], ['t1']])
   const { shared } = s.now().heard.turns.at(-1)!
   assert.match(shared, /not included/)
-  assert.equal(sends(w).at(-1)!.digest, crypto.createHash('sha256').update(shared).digest('hex'), 'the yes is to the text that went out')
+  const to = one(s.now().list, 'third-one')!, digest = (id: string, at: string, scope: string) => crypto.createHash('sha256').update(`${JSON.stringify([id, at, scope])}\n${shared}`).digest('hex')
+  assert.equal(sends(w).at(-1)!.digest, digest(to.id, to.at, to.scope), 'the yes is to the text that went out, and to the one it went to')
+  assert.notEqual(sends(w).at(-1)!.digest, digest('codex', to.at, to.scope))
   assert.equal(shared, seen, 'and to the one that was in sight')
   // They said that this turn stays out. The next message says so in its text, and nobody is asked again.
   w.give()
@@ -510,6 +512,9 @@ test('until the lines of an open conversation are read nobody is shown for it, a
     assert.deepEqual([page.now().who?.provider, headOf(page.now()), reading(page.now())], ['codex', 'Codex', false])
     await page.send(SUBJECT, NAME)
     await settle()
+    // A thread that was answered in is of before the restart, so the person is asked whether to go on with it.
+    assert.equal(page.now().choice.crossing?.shown?.doubt, failed ? undefined : true)
+    if (!failed) await agree(page)
     assert.deepEqual(w.journal(page).filter((l) => l.kind === 'message').map((l) => l.provider), ['codex', 'codex'])
   }
 })

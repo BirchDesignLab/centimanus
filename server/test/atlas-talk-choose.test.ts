@@ -257,9 +257,12 @@ test('one that leaves the list stays chosen and gets nothing, and nobody gets it
   await press(s, SECOND)
   assert.deepEqual([messages(w, s).length, s.now().draft, w.asks.length], [1, SECOND, 1])
   // What it said is still there to be read, and the one who was there before goes on.
+  // Its thread is of before the restart, and whose account that is on nobody can tell: that is asked, and no turn is.
   await pick(s, 'codex')
   await press(s, SECOND)
-  assert.deepEqual([panel(s), messages(w, s).map((l) => l.provider)], [null, ['codex', 'codex']], 'who has seen all of it is sent to at once')
+  assert.deepEqual([panel(s)?.shown?.unseen, panel(s)?.shown?.doubt, messages(w, s).length], [[], true, 1])
+  await agree(s)
+  assert.deepEqual(messages(w, s).map((l) => l.provider), ['codex', 'codex'])
 })
 
 test('one that is not ready can be chosen and is not sent to', async (t) => {
@@ -322,6 +325,8 @@ test('one that left the list as the person said yes: another is chosen, and the 
   await pick(s, 'codex')
   assert.deepEqual([s.now().shut, s.now().draft], [null, SECOND])
   await press(s, SECOND)
+  assert.equal(panel(s)?.shown?.doubt, true)
+  await agree(s)
   assert.deepEqual(messages(w, s).map((l) => l.provider), ['codex', 'codex'])
 })
 
