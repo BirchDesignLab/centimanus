@@ -12,8 +12,9 @@ import { ROOM } from '../../web/src/atlas/talk/keeper.ts'
 import { nothing, onto, read, readLine, running, took } from '../../web/src/atlas/talk/lines.ts'
 import { DOUBLE_MS, SAVES, WAITS } from '../../web/src/atlas/talk/session.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
-import { codes, goesAlong, label, refusal, stateWords, strangers, whoIs } from '../../web/src/atlas/talk/words.ts'
-import { FIRST, SECOND, settle, SUBJECT, world } from './atlas-talk-help.ts'
+import { readListed, whoIs } from '../../web/src/atlas/talk/who.ts'
+import { codes, goesAlong, label, refusal, stateWords } from '../../web/src/atlas/talk/words.ts'
+import { FIRST, SECOND, settle, SUBJECT, state as says, world } from './atlas-talk-help.ts'
 
 const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h })
 const LEFT = box(1, 14, 7, 2)
@@ -387,7 +388,7 @@ test('what another tab stopped and asked again is followed, in the thread and in
   const where = { project: 'demo', conversation: s.now().current, turn: 't1' }
   w.net.talk.ask({ do: 'cancel', ...where, attempt: 0 })
   assert.deepEqual([last(s).state, turnOf(s).end], ['cancelled', 'cancelled'])
-  w.net.talk.ask({ do: 'retry', ...where, attempt: 1 })
+  w.net.talk.ask({ do: 'retry', provider: 'offline', ...where, attempt: 1 })
   assert.deepEqual([turnOf(s).attempt, standing(s.now().design!).state], [1, 'arriving'])
   w.give()
   assert.deepEqual([turnOf(s).end, ids(s).length, last(s).state], ['whole', 6, 'done'])
@@ -452,7 +453,7 @@ test('the number of a retry is the journal\'s, and one that is refused leaves th
   const list = [...w.net.ears]
   for (const l of list) l.stop()
   const heard = s.now().heard.line
-  w.net.talk.ask({ do: 'retry', project: 'demo', conversation: s.now().current, turn: 't1', attempt: 1 })
+  w.net.talk.ask({ do: 'retry', provider: 'offline', project: 'demo', conversation: s.now().current, turn: 't1', attempt: 1 })
   w.asks.at(-1)!.tell.ended({ how: 'failed', problem: 'turn failed', words: 'No.' })
   // Asked for as number 1, which is there already: the server says so, and nothing is asked for.
   w.rest()
@@ -533,7 +534,7 @@ test('text that looks like markup, a command or our own words is only text, in a
 })
 
 test('each refusal is a sentence, and what was typed is there to be typed on', async (t) => {
-  assert.deepEqual([...codes].sort(), ['bad request', 'damaged', 'failed', 'no conversation', 'nobody', 'not written', 'other provider', 'over', 'stopped', 'too long', 'under way', 'unknown'])
+  assert.deepEqual([...codes].sort(), ['bad request', 'damaged', 'failed', 'no conversation', 'nobody', 'not written', 'other provider', 'over', 'stopped', 'too long', 'under way', 'unknown', 'unseen turns'])
   for (const code of [...codes, 'one from later']) {
     const { says } = refusal({ ok: false, code, error: '' })
     assert.ok(/^[A-Z].{8,}/.test(says) && !says.includes('\u2014'), code)
@@ -569,7 +570,7 @@ test('who answers now is not who this conversation is with: it says so and anoth
   w.net.restart('codex')
   await w.pass()
   await w.say(s, SECOND)
-  assert.ok(s.now().shut?.way === 'another' && /offline script/.test(s.now().shut!.says) && /Codex/.test(s.now().shut!.says))
+  assert.ok(s.now().shut?.way === 'another' && /offline/.test(s.now().shut!.says) && /Codex/.test(s.now().shut!.says))
   assert.equal(s.now().draft, SECOND)
   s.fresh()
   await s.send(SUBJECT, 'Tests')
@@ -792,24 +793,21 @@ test('a conversation that nobody could read is read as soon as somebody answers'
 })
 
 test('the thread of the provider is new or resumed by its own line and nothing else', () => {
-  assert.equal(whoIs('offline', null), 'Offline script, no model is called')
-  assert.equal(whoIs('codex', null), 'Codex')
+  const list = readListed(says('codex') as Record<string, unknown>), whose = (thread: Parameters<typeof whoIs>[2]) => whoIs(list, 'codex', thread)
+  assert.equal(whose(null), 'Codex')
   const head = { at: 1, provider: 'codex' as const }
   const thread = { kind: 'thread' as const, turn: 't1', attempt: 0, thread: { id: 'x', createdAt: 1, tool: 1 }, model: 'm', effort: 'low', version: '1' }
   let h = read(nothing, { ...head, line: 1, kind: 'conversation', v: 1, conversation: 'c', project: 'p', subject: 's', label: 'l' })
   h = read(h, { ...head, line: 2, kind: 'message', turn: 't1', message: 'm', subject: 's', label: 'l', base: 0, text: 'x', shared: 'x' })
-  assert.equal(whoIs('codex', h.thread), 'Codex')
+  assert.equal(whose(h.thread), 'Codex')
   const one = read(h, { ...head, line: 3, ...thread, how: 'new' })
-  assert.match(whoIs('codex', one.thread), /new thread/)
-  assert.match(whoIs('codex', read(one, { ...head, line: 4, ...thread, how: 'new' }).thread), /new thread/)
-  assert.match(whoIs('codex', read(h, { ...head, line: 3, ...thread, how: 'resumed' }).thread), /resumed/)
-  assert.equal(whoIs('codex', read(one, { ...head, line: 4, kind: 'new thread' }).thread), 'Codex')
+  assert.match(whose(one.thread), /new thread/)
+  assert.match(whose(read(one, { ...head, line: 4, ...thread, how: 'new' }).thread), /new thread/)
+  assert.match(whose(read(h, { ...head, line: 3, ...thread, how: 'resumed' }).thread), /resumed/)
+  assert.equal(whose(read(one, { ...head, line: 4, kind: 'new thread' }).thread), 'Codex')
 })
 
-test('a conversation with one provider is not another\'s, and each state of an answer has words', () => {
-  assert.equal(strangers('codex', 'codex'), null)
-  assert.equal(strangers(null, 'codex'), null)
-  assert.match(strangers('offline', 'codex')!.says, /with the offline script, and now Codex answers/)
+test('each state of an answer has words', () => {
   const a = { attempt: 0, text: '', state: 'arriving' as const, why: 'It stopped.', problem: null, proposals: 0, notes: [] }
   assert.match(stateWords(a, 'whole'), /Nothing has come yet/)
   assert.match(stateWords({ ...a, state: 'done', proposals: 1 }, 'whole'), /1 change to the design/)

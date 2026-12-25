@@ -7,7 +7,7 @@ import path from 'node:path'
 import type { TestContext } from 'node:test'
 import type { Line } from '../../talk/src/lines.ts'
 import { scriptOf } from '../../talk/src/offline.ts'
-import type { Ask, Said, Tell } from '../../talk/src/provider.ts'
+import type { About, Ask, Said, Tell } from '../../talk/src/provider.ts'
 import { createTalk, Refusal } from '../../talk/src/talk.ts'
 import type { Client, Ears, Reply } from '../../web/src/atlas/talk/client.ts'
 import { createSession, DOUBLE_MS } from '../../web/src/atlas/talk/session.ts'
@@ -18,19 +18,29 @@ export const SECOND = 'Keep that where I put it. Put the newer result beside the
 export const SUBJECT = 'p/demo/c/12@a1b2c3d4e5f60718293a4b5c6d7e8f9001122334/r/77/o/tests'
 export const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)) }
 
+const ALL = { propose: true, stop: true, resume: true }
+/** Whom the tests name, as their adapters say it of themselves. */
+export const known = (id: string): About => (id === 'offline'
+  ? { id, name: 'Offline script', kind: 'script', at: 'this machine', model: null, goes: 'It stays on this machine.', can: ALL }
+  : { id, name: 'Codex', kind: 'model', at: 'OpenAI', model: 'gpt-6-luna', goes: 'It goes to Codex.', can: ALL })
+
+/** What the server says where this one alone answers. */
+export const state = (id: string, over: object = {}): Reply => ({ ok: true, providers: [{ ...known(id), ready: true, ...over }], first: id })
+
 export function world(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-talk-'))
   const asks: { ask: Ask; tell: Tell; script: Said[]; at: number }[] = []
-  const make = (name: 'offline' | 'codex') => createTalk({
-    dir, cancelMs: 60_000, provider: {
-      name, ready: () => ({ ready: true }), close: async () => {},
+  /** Those who answer from here on, by an id the tests know or as they are made up in one. The first is whom a new conversation starts with. */
+  const make = (...all: (string | About)[]) => createTalk({
+    dir, cancelMs: 60_000, providers: all.map((who) => ({
+      ...(typeof who === 'string' ? known(who) : who), ready: () => ({ ready: true }), close: async () => {},
       send(ask, tell) {
         const mine = { ask, tell, script: scriptOf(ask), at: 0 }
         asks.push(mine)
         // Stops when it is told to, as the script does.
         return { cancel: () => tell.ended({ how: 'cancelled' }), abandon: () => {} }
       },
-    },
+    })),
   })
   const net = {
     talk: make('offline'),
@@ -41,7 +51,7 @@ export function world(t: TestContext) {
     /** Answers to posts wait here while this is a list. */
     held: null as null | (() => void)[],
     /** What a look comes to, when the test says so. Each is one that was asked for. */
-    looks: [] as { say: (r: Reply) => void; left: () => boolean }[],
+    looks: [] as { of: string | undefined; say: (r: Reply) => void; left: () => boolean }[],
     /** Nothing gets through. */
     down: false,
     ears: new Set<{ ears: Ears; stop: () => void }>(),
@@ -54,15 +64,15 @@ export function world(t: TestContext) {
       }
     },
     /** Another process has the conversations from here on: a restart, or somebody else who answers. */
-    restart(name: 'offline' | 'codex' = 'offline') {
+    restart(...all: (string | About)[]) {
       net.cut('gone')
-      net.talk = make(name)
+      net.talk = make(...(all.length ? all : ['offline']))
     },
   }
   const ask = (body: object): Reply => {
     try { return { ok: true, ...net.talk.ask({ ...body }) } }
     catch (e) {
-      if (e instanceof Refusal) return { ok: false, code: e.code, error: e.message }
+      if (e instanceof Refusal) return { ok: false, code: e.code, error: e.message, ...e.now }
       throw e
     }
   }
@@ -78,7 +88,7 @@ export function world(t: TestContext) {
       if (net.held) await new Promise<void>((go) => net.held!.push(go))
       return lose ? nothing : r
     },
-    look: (signal) => new Promise((say) => void net.looks.push({ say, left: () => signal.aborted })),
+    look: (signal, of) => new Promise((say) => void net.looks.push({ of, say, left: () => signal.aborted })),
     async kept(where) {
       net.keeps++
       return net.down ? nothing : ask({ do: 'kept', ...where })

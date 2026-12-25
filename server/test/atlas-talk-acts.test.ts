@@ -13,7 +13,7 @@ import { DOUBLE_MS, WAITS } from '../../web/src/atlas/talk/session.ts'
 import type { Session } from '../../web/src/atlas/talk/session.ts'
 import { atItsEnd, held, idle, keyIn, mapHears, pickedIn, sessions, stepsOf, talking } from '../../web/src/atlas/talk/sight.ts'
 import { LONGEST, stateWords, unfit } from '../../web/src/atlas/talk/words.ts'
-import { FIRST, SECOND, settle, SUBJECT, world } from './atlas-talk-help.ts'
+import { FIRST, SECOND, settle, SUBJECT, state as answersAs, world } from './atlas-talk-help.ts'
 
 type World = ReturnType<typeof world>
 const ids = (s: Session) => see(s.now().design!).map((p) => p.id)
@@ -64,7 +64,7 @@ test('who answers is asked again when the thread opens and when a stream opens',
   assert.equal(s.now().who?.provider, 'offline', 'by the thread that opened')
   // An answer that took longer than the next one does not count.
   const { state } = w.client, late: (() => void)[] = []
-  w.client.state = async () => { await new Promise<void>((go) => late.push(go)); return { ok: true, provider: 'codex', ready: true } }
+  w.client.state = async () => { await new Promise<void>((go) => late.push(go)); return answersAs('codex') }
   const slow = s.ask()
   w.client.state = state
   await s.ask()
@@ -304,7 +304,7 @@ test('where nobody can answer any more the canvas is idle, and what had arrived 
     'the lines cannot be written': (w) => { const { kept } = w.client; w.client.kept = async (at) => ({ ...await kept(at), closed: 'The disk is full.' }) },
     'the server does not have it': (w) => { w.client.kept = async () => ({ ok: false, code: 'no conversation', error: '' }) },
     'nobody answers': (w) => { w.client.kept = async () => ({ ok: false, code: 'nobody', error: 'Nobody answers.' }) },
-    'another one answers': (w) => { w.client.state = async () => ({ ok: true, provider: 'codex', ready: true }) },
+    'another one answers': (w) => { w.client.state = async () => answersAs('codex') },
   }
   for (const [name, happens] of Object.entries(ways)) {
     const w = world(t), s = await w.visit()
@@ -327,10 +327,10 @@ test('where nobody can answer any more the canvas is idle, and what had arrived 
   await w.say(s, FIRST)
   w.give(3)
   const answers = async (r: Awaited<ReturnType<typeof state>>) => { w.client.state = async () => r; await s.ask(); return [idle(s.now()), standing(s.now().design!).state] }
-  assert.deepEqual(await answers({ ok: true, provider: 'offline', ready: false, why: 'No room until 5.' }), [false, 'arriving'], 'the answer goes on, and can be stopped')
+  assert.deepEqual(await answers(answersAs('offline', { ready: false, why: 'No room until 5.' })), [false, 'arriving'], 'the answer goes on, and can be stopped')
   assert.deepEqual(await answers({ ok: false, code: 'unknown', error: '' }), [false, 'arriving'])
-  assert.deepEqual(await answers({ ok: true, provider: 'codex', ready: true }), [true, 'lost'])
-  assert.deepEqual(await answers({ ok: true, provider: 'offline', ready: true }), [false, 'arriving'], 'back, and still being written')
+  assert.deepEqual(await answers(answersAs('codex')), [true, 'lost'])
+  assert.deepEqual(await answers(answersAs('offline')), [false, 'arriving'], 'back, and still being written')
 })
 
 test('the first piece does not take the map from under a hand, and says that it is there', async (t) => {

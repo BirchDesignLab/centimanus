@@ -2,7 +2,8 @@
 // hold them. `Atlas.tsx`, `Thread.tsx` and `useTalk.ts` ask here.
 import { see } from '../../../../atlas/src/canvas/index.ts'
 import type { Now, Session } from './session.ts'
-import { label, strangers } from './words.ts'
+import { one, strangers } from './who.ts'
+import { label } from './words.ts'
 
 /** `designing`: the design stands in the place of the map. `covered`: the thread has the whole screen. */
 export type Sight = { designing: boolean; covered: boolean }
@@ -20,19 +21,19 @@ export const keyIn = (e: { key: string; shiftKey: boolean; repeat: boolean; keyC
 
 /**
  * Whether the thread is a conversation. Where nobody answers, nothing was said and nothing is typed, it is the local
- * one. With Codex named it is a conversation also while Codex is not ready: Check says there what is missing.
+ * one. With a model named it is a conversation also while that is not ready: Check says there what is missing.
  */
 export const talking = (now: Now): boolean =>
-  !now.who || now.who.ready || now.who.provider === 'codex' || now.current !== null || now.heard.turns.length > 0 || now.shut !== null || now.sending !== null || now.draft.trim() !== ''
+  !now.who || now.who.ready || one(now.list, now.who.provider)?.kind === 'model' || now.current !== null || now.heard.turns.length > 0 || now.shut !== null || now.sending !== null || now.draft.trim() !== ''
 
 /** A message is on its way that the design does not know of. Its line takes this away and tells the design at once. */
 export const held = (now: Pick<Now, 'sending'>): boolean => now.sending !== null
 /**
- * Whether this conversation can have no more answers: it is shut, somebody else answers now, or nobody does. Not while
+ * Whether this conversation can have no more answers: it is shut, only others answer now, or nobody does. Not while
  * a lost connection is asked for again, and not while whoever answers is only out of room.
  */
-export const idle = (now: Pick<Now, 'current' | 'shut' | 'heard' | 'who' | 'link'>): boolean => now.current !== null
-  && (now.shut !== null || !!now.who && (strangers(now.heard.provider, now.who.provider) !== null || now.who.provider === null && now.link === 'none'))
+export const idle = (now: Pick<Now, 'current' | 'shut' | 'heard' | 'who' | 'list' | 'link'>): boolean => now.current !== null
+  && (now.shut !== null || !!now.who && (strangers(now.heard.provider, now.list) !== null || now.who.provider === null && now.link === 'none'))
 
 /** The picked piece, when it is there to be seen. One that was removed or put away is nobody's subject. */
 export const pickedIn = ({ design, picked }: Pick<Now, 'design' | 'picked'>): string | null =>

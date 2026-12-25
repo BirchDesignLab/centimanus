@@ -1,5 +1,6 @@
 // What the thread says, in plain words. Pure.
-import type { Answer, Heard, ProviderName, Took } from './lines.ts'
+import type { Answer, Heard, Took } from './lines.ts'
+import type { Answerer } from './who.ts'
 
 export type Refused = { ok: false; code: string; error: string }
 /** A sentence about something that did not go as asked, and the way on: `another` conversation, or a new `thread` of the provider's. */
@@ -12,6 +13,8 @@ const refusals: Record<string, { says: (error: string) => string; way?: Notice['
   damaged: { says: () => 'The lines of this conversation cannot be read. What is on the canvas is still here. To go on, start another.', way: 'another' },
   nobody: { says: (e) => e || 'Nobody answers here.' },
   'other provider': { says: (e) => e || 'Somebody else answers now. Nothing was sent.', way: 'another' },
+  // The next press is the person's word that they stay out.
+  'unseen turns': { says: (e) => `${e || 'Not all of this conversation was seen by who answers. Nothing was sent.'} Send once more to go on without them. The text will say that they are not in it.` },
   'under way': { says: () => 'An answer is still being written. Wait for it, or stop it.' },
   over: { says: (e) => e || 'This cannot be tried again.' },
   'too long': { says: () => 'This conversation is as long as it may be. Start another.', way: 'another' },
@@ -27,21 +30,6 @@ export function refusal({ code, error }: Refused): Notice {
 }
 /** After these nobody knows whether what was asked was done. After any other it was not. */
 export const unsure = (code: string): boolean => code === 'unknown' || code === 'stopped' || code === 'failed' || !codes.includes(code)
-
-const names: Record<ProviderName, string> = { offline: 'Offline script', codex: 'Codex' }
-export const nameOf = (p: ProviderName): string => names[p]
-/** Who it is, always in the head of the thread. With Codex, whether its thread is new, by its own line and nothing else. */
-export function whoIs(p: ProviderName, thread: Heard['thread']): string {
-  if (p === 'offline') return 'Offline script, no model is called'
-  return thread ? `Codex, ${thread.how === 'new' ? 'a new thread' : 'the same thread, resumed'}` : 'Codex'
-}
-
-/** A conversation is with one provider. Where another answers now, the way on is another conversation. */
-export function strangers(mine: ProviderName | null, now: ProviderName | null): Notice | null {
-  if (!mine || !now || mine === now) return null
-  const called = (p: ProviderName) => (p === 'codex' ? 'Codex' : 'the offline script')
-  return { says: `This conversation is with ${called(mine)}, and now ${called(now)} answers.`, way: 'another' }
-}
 
 /** What the design took of a whole answer. Try again cannot help then, so the way on is to ask anew. */
 const taken: Record<Took, (changes: string) => string> = {
@@ -64,6 +52,11 @@ export function stateWords(a: Answer, took: Took, gone = false): string {
     default: return a.why
   }
 }
+
+/** What an answer is, before the first one. Until it is known who answers, it is what most of them do. */
+export const comesAs = (a: Answerer | undefined): string => (a && !a.can.propose
+  ? `The answer comes here as text. ${a.name} cannot change the design.`
+  : 'The answer comes here as text, and as a design that takes shape beside it. Nothing of it is kept until you keep it.')
 
 /** What goes along with the next message beside what it is about, before it is sent. */
 export const goesAlong = (pieces: number | null, picked: boolean): string =>

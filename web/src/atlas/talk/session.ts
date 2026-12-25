@@ -18,19 +18,20 @@ import { createKeeper } from './keeper.ts'
 import type { Store } from './keeper.ts'
 import type { Named, Sending, View } from './kept.ts'
 import { again, next, nothing, onto, read, readLine, running, takeBack } from './lines.ts'
-import type { At, Heard, Line, ProviderName } from './lines.ts'
+import type { At, Heard, Line, ProviderId } from './lines.ts'
 import { readLook } from './look.ts'
 import type { Look } from './look.ts'
 import { held, idle, pickedIn } from './sight.ts'
+import { one, readListed, strangers, whoFor, without } from './who.ts'
+import type { Listed, Who } from './who.ts'
 import { announced, label, refusal, unfit, UNKNOWN, unsure } from './words.ts'
 import type { Notice, Refused } from './words.ts'
 
-export type Who = { provider: ProviderName | null; ready: boolean; why: string }
 /** What stood where when a text was asked for: with any of it changed, it is not what would go out now. */
 export type Of = { text: string; subject: string; label: string; from: Design | null; picked: string | null }
 export type Now = {
-  /** Who would answer. Null until somebody asked. */
-  who: Who | null
+  /** Who can answer, and who gets the next message of this conversation, by the list and the lines. Null until somebody asked. */
+  list: Listed | null; who: Who | null
   /** Every conversation of this atlas, the newest first. */
   talks: readonly Named[]
   current: string | null
@@ -56,7 +57,7 @@ export type Now = {
   /** Whether a first message can go, asked for by a press. It says how things were then, and is not kept. */
   look: { state: 'asking' | 'left' } | { state: 'said'; said: Look } | { state: 'failed'; why: string } | null
   /** The exact text that would be shared, asked for by a press. */
-  preview: { state: 'asking' } | { state: 'said'; shared: string; to: ProviderName; of: Of } | { state: 'failed'; why: string } | null
+  preview: { state: 'asking' } | { state: 'said'; shared: string; to: ProviderId; of: Of } | { state: 'failed'; why: string } | null
 }
 
 export type Options = {
@@ -107,7 +108,7 @@ export function createSession(o: Options) {
     return is
   }
   let now: Now = {
-    ...opened(kept.talks.find((t) => t.conversation === kept.current)), who: null, talks: kept.talks, draft: kept.draft, sending: kept.sending, warning: keeper.warning(), spoken: null, look: null, preview: null,
+    ...opened(kept.talks.find((t) => t.conversation === kept.current)), list: null, who: null, talks: kept.talks, draft: kept.draft, sending: kept.sending, warning: keeper.warning(), spoken: null, look: null, preview: null,
     post: kept.sending && {
       state: 'unknown', why: kept.sending.conversation === null ? 'This was not sent: the page was closed before.' : 'The page was closed before it was known whether this arrived.',
     },
@@ -115,8 +116,9 @@ export function createSession(o: Options) {
 
   let call: (() => void) | null = null, due = 0
   /** `by`: who changed it, so how soon it is written. False for what is not kept at all. */
-  function set(patch: Partial<Now>, by: 'hand' | 'lines' | false = 'hand'): void {
+  function set(patch: Partial<Omit<Now, 'who'>>, by: 'hand' | 'lines' | false = 'hand'): void {
     now = { ...now, ...patch }
+    if ('list' in patch || 'heard' in patch) now.who = now.list && whoFor(now.list, now.heard.provider)
     const design = stood()
     if (design !== now.design) {
       now = { ...now, design }
@@ -200,7 +202,7 @@ export function createSession(o: Options) {
         stream = null
         const no = refusal(r)
         if (no.way === 'another') return set({ link: 'none', shut: no }, false)
-        if (r.code === 'nobody') return set({ link: 'none', who: { provider: null, ready: false, why: no.says } }, false)
+        if (r.code === 'nobody') return set({ link: 'none', list: without(null, null, no.says) }, false)
         return lost()
       }
       caught = true
@@ -314,7 +316,7 @@ export function createSession(o: Options) {
     if (no.way === 'another' && now.current !== null) {
       cut()
       set({ shut: no, link: 'none', notice: null }, false)
-    } else set({ notice: { ...no, way: no.way === 'another' ? null : no.way }, ...(r.code === 'nobody' ? { who: { provider: now.who?.provider ?? null, ready: false, why: no.says } } : {}) }, false)
+    } else set({ notice: { ...no, way: no.way === 'another' ? null : no.way }, ...(r.code === 'nobody' ? { list: without(now.list, now.who?.provider ?? null, no.says) } : {}) }, false)
   }
   /** Words that go back to where they were typed, before what was typed since. */
   const returned = (text: string): string => [text, now.draft].filter((s) => s.trim()).join('\n\n')
@@ -340,6 +342,19 @@ export function createSession(o: Options) {
     return { look: null, preview: null }
   }
 
+  /** How the thread stood as the person was told that who answers has not seen all of it, and who that was. */
+  let toldOf: { conversation: string; provider: ProviderId; turns: number } | null = null
+  /**
+   * Whether a message goes also where its thread does not have every turn before. The person was told so of this
+   * very message, or they saw it themselves: all of the turns were with this one, and what its thread has not is
+   * what failed in front of them or what they left with a new thread.
+   */
+  function goesWithout(conversation: string | null, provider: ProviderId): boolean {
+    const { turns } = now.heard
+    if (toldOf?.conversation === conversation && toldOf.provider === provider && toldOf.turns === turns.length) return true
+    return turns.length > 0 && now.link === 'open' && one(now.list, provider)?.can.resume === true && turns.every((t) => t.provider === provider)
+  }
+
   async function deliver(): Promise<void> {
     const { client } = o, provider = now.who?.provider
     if (!client || !now.sending || !provider) return
@@ -348,7 +363,7 @@ export function createSession(o: Options) {
     let s = now.sending
     if (s.conversation === null) {
       const r = await client.post({ do: 'start', provider, project, subject: s.subject, label: s.label })
-      if (!r.ok || typeof r.conversation !== 'string') return undelivered(s, r.ok ? { ok: false, code: 'unknown', error: '' } : r)
+      if (!r.ok || typeof r.conversation !== 'string') return undelivered(s, provider, r.ok ? { ok: false, code: 'unknown', error: '' } : r)
       const conversation = r.conversation, design = begin(project, conversation)
       s = { ...s, conversation }
       caught = loaded = false
@@ -359,19 +374,20 @@ export function createSession(o: Options) {
       connect()
     }
     const { message, text, subject, label, base, design, conversation } = s
-    const r = await client.post({ do: 'send', provider, project, conversation, message, subject, label, base, text, ...(design ? { design } : {}) })
-    if (!r.ok) return undelivered(s, r)
+    const r = await client.post({ do: 'send', provider, project, conversation, message, subject, label, base, text, ...(design ? { design } : {}), ...(goesWithout(conversation, provider) ? { include: [] } : {}) })
+    if (!r.ok) return undelivered(s, provider, r)
     // Its line may have come before this did. Then there is nothing left to say.
     if (now.sending?.message === message) set({ post: { state: 'sent' } }, false)
     reached()
   }
-  function undelivered(s: Sending, r: Refused): void {
+  function undelivered(s: Sending, provider: ProviderId, r: Refused): void {
     if (now.sending?.message !== s.message) return
     if (unsure(r.code)) {
       const says = s.conversation === null ? 'This was not sent.' : 'It is not known whether this arrived.'
       return set({ post: { state: 'unknown', why: `${says} ${refusal(r).says}` } })
     }
     set({ sending: null, post: null, draft: returned(s.text) })
+    if (r.code === 'unseen turns' && s.conversation !== null) toldOf = { conversation: s.conversation, provider, turns: now.heard.turns.length }
     refused(r)
   }
 
@@ -382,7 +398,9 @@ export function createSession(o: Options) {
     met = null
     const mine: Out = out = { what, at, before, since, wish: null }
     set({ asking: what, notice: null }, false)
-    const post = (what: 'stop' | 'retry', at: At): Promise<Reply> => client.post({ do: what === 'stop' ? 'cancel' : 'retry', project, conversation, ...at })
+    const post = (what: 'stop' | 'retry', at: At): Promise<Reply> => client.post({
+      ...(what === 'stop' ? { do: 'cancel' } : { do: 'retry', provider: now.heard.turns.find((t) => t.turn === at.turn)?.provider ?? now.who?.provider }), project, conversation, ...at,
+    })
     const r = await post(what, at), { wish } = mine
     // Another conversation is open by now. A stop that was asked for in this one still holds.
     if (out !== mine) return void (wish && (r.ok || unsure(r.code)) && post('stop', wish.at))
@@ -434,13 +452,13 @@ export function createSession(o: Options) {
   /** Asks who answers. The last one asked is the one that counts. */
   let asked = 0
   async function ask(): Promise<void> {
-    if (!o.client) return set({ who: { provider: null, ready: false, why: 'This page was opened as a file, so there is nobody to ask.' } }, false)
+    if (!o.client) return set({ list: without(null, null, 'This page was opened as a file, so there is nobody to ask.') }, false)
     const mine = ++asked, r = await o.client.state()
     if (mine !== asked) return
-    if (!r.ok) return set({ who: { provider: null, ready: false, why: r.code === 'unknown' ? 'Nobody answers here: there is no server to ask.' : refusal(r).says } }, false)
-    const provider = r.provider === 'offline' || r.provider === 'codex' ? r.provider : null
+    if (!r.ok) return set({ list: without(null, null, r.code === 'unknown' ? 'Nobody answers here: there is no server to ask.' : refusal(r).says) }, false)
+    const list = readListed(r), { provider } = whoFor(list, now.heard.provider)
     const { look } = now, other = look?.state === 'said' && look.said.provider !== (provider ?? 'none')
-    set({ who: { provider, ready: provider !== null && r.ready === true, why: typeof r.why === 'string' ? r.why : '' }, ...(other ? { look: null } : {}) }, false)
+    set({ list, ...(other ? { look: null } : {}) }, false)
     reached()
     // A conversation that nobody could read before may be read now.
     connect()
@@ -493,6 +511,8 @@ export function createSession(o: Options) {
       if (!text || now.sending || now.shut || running(now.heard) || !now.who?.ready || justNow(stoppedAt)) return
       const no = unfit(text)
       if (no) return set({ notice: { says: no, way: null } }, false)
+      const gone = strangers(now.heard.provider, now.list)
+      if (gone) return refused({ ok: false, code: 'other provider', error: `${gone.says} Nothing was sent.` })
       set({ ...putAway(), draft: '', sending: { message: o.newId(), ...composed(subject, name), conversation: now.current } })
       await deliver()
     },
@@ -503,7 +523,7 @@ export function createSession(o: Options) {
       const mine = ++shown, of: Of = { text: rest.text, subject, label: rest.label, from: now.design, picked: pickedIn(now) }, no = unfit(rest.text)
       if (no) return set({ preview: { state: 'failed', why: no } }, false)
       set({ preview: { state: 'asking' } }, false)
-      const r = await client.post({ do: 'preview', provider, project, ...rest, ...(design ? { design } : {}) })
+      const r = await client.post({ do: 'preview', provider, project, ...(now.current === null ? {} : { conversation: now.current }), ...rest, ...(design ? { design } : {}) })
       if (mine !== shown) return
       set({ preview: r.ok && typeof r.shared === 'string' ? { state: 'said', shared: r.shared, to: provider, of } : { state: 'failed', why: r.ok ? 'What the server said cannot be read.' : refusal(r).says } }, false)
       if (!r.ok && r.code === 'other provider') void ask()
@@ -524,7 +544,7 @@ export function createSession(o: Options) {
       if (!o.client) return set({ look: { state: 'failed', why: 'This page was opened as a file, so there is nobody to ask.' } }, false)
       const mine = looking = new AbortController()
       set({ look: { state: 'asking' } }, false)
-      const r = await o.client.look(mine.signal)
+      const r = await o.client.look(mine.signal, now.who?.provider ?? undefined)
       if (looking !== mine) return
       looking = null
       checkedAt = o.clock()
@@ -573,7 +593,7 @@ export function createSession(o: Options) {
     /** A new thread of the provider's own, for the same conversation. */
     async rethread(): Promise<void> {
       if (!o.client || now.current === null) return
-      const r = await o.client.post({ do: 'new thread', project, conversation: now.current })
+      const r = await o.client.post({ do: 'new thread', provider: now.heard.provider ?? now.who?.provider, project, conversation: now.current })
       if (r.ok) set({ notice: { says: 'The next message begins a new thread. What was said before is not known there.', way: null } }, false)
       else refused(r)
     },

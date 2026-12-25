@@ -11,7 +11,8 @@ import { next, running, took } from './lines.ts'
 import type { Answer, AnswerState, Said } from './lines.ts'
 import type { Now, Session } from './session.ts'
 import { atItsEnd, idle, keyIn, pickedIn } from './sight.ts'
-import { goesAlong, LONGEST, nameOf, needsThread, stateWords, strangers, whoIs } from './words.ts'
+import { nameOf, one as oneOf, strangers, whoIs } from './who.ts'
+import { goesAlong, LONGEST, needsThread, stateWords } from './words.ts'
 import type { Notice } from './words.ts'
 import './talk.css'
 
@@ -30,7 +31,7 @@ function One({ said, now, gone, children }: { said: Said; now: Now; gone: boolea
       {open && <pre className="tk-shared" tabIndex={0}>{said.shared}</pre>}
     </article>
     <article className="tk-answer" aria-busy={last.state === 'arriving' && !gone}>
-      <div className="at-kicker">{now.heard.provider && nameOf(now.heard.provider)}</div>
+      <div className="at-kicker">{nameOf(now.list, said.provider)}</div>
       {before.length > 0 && <details className="tk-before"><summary>{before.length === 1 ? 'An earlier try' : `${before.length} earlier tries`}</summary>
         {before.map((a) => <div key={a.attempt}>{a.text && <p>{a.text}</p>}<State icon={signs[a.state]} kind="trouble">{a.why}</State></div>)}
       </details>}
@@ -48,11 +49,13 @@ export function Thread({ session, now, subject, label, local, day }: {
   local: ReactNode; day: (at: number) => string
 }) {
   const root = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null)
-  const [listed, list] = useState(false), [removing, askAbout] = useState<string | null>(null), [below, setBelow] = useState(false)
-  const { who, heard, design, sending, post, draft } = now, turns = heard.turns, last = turns.at(-1)?.answers.at(-1)
+  const [listed, unlist] = useState(false), [removing, askAbout] = useState<string | null>(null), [below, setBelow] = useState(false)
+  const { list, who, heard, design, sending, post, draft } = now, turns = heard.turns, last = turns.at(-1)?.answers.at(-1)
   const over = idle(now), going = over ? null : running(heard), stopping = last?.state === 'stopping' || now.asking === 'stop'
   const others = now.talks.filter((t) => t.conversation !== now.current)
-  const shut = now.shut ?? strangers(heard.provider, who?.provider ?? null)
+  const shut = now.shut ?? strangers(heard.provider, list)
+  /** Who had the last message, or gets the first. */
+  const is = oneOf(list, heard.provider ?? who?.provider ?? null)
   /** Nothing was said here yet, so this is where one looks before the first message. */
   const first = !turns.length && !sending && !shut
   const blocked = !who?.ready || !!shut || !!going || !!sending, again = !blocked && !now.asking && next(heard)
@@ -104,23 +107,23 @@ export function Thread({ session, now, subject, label, local, day }: {
     void session.send(subject, label)
   }
   function another() {
-    list(false)
+    unlist(false)
     session.fresh()
     // Not where Enter sends, while there is something to send.
     ;(draft.trim() || sending ? scroll : field).current?.focus({ preventScroll: true })
   }
   const sentence = (n: Notice) => <p>{n.says} {n.way === 'another' && <button type="button" className="at-inline" onClick={another}>Start another conversation</button>}</p>
-  const name = heard.provider ? whoIs(heard.provider, heard.thread) : who?.provider ? whoIs(who.provider, null) : who ? 'Nobody answers' : 'Asking who answers'
+  const name = heard.provider ? whoIs(list, heard.provider, heard.thread) : who?.provider ? whoIs(list, who.provider, null) : who ? 'Nobody answers' : 'Asking who answers'
 
   return <div className="tk" ref={root}>
     <div className="tk-head">
       <span className="tk-who">{name}</span>
-      {others.length > 0 && <button type="button" className="at-inline" aria-expanded={listed} onClick={() => list(!listed)}>Earlier <span className="tk-count">{others.length}</span></button>}
+      {others.length > 0 && <button type="button" className="at-inline" aria-expanded={listed} onClick={() => unlist(!listed)}>Earlier <span className="tk-count">{others.length}</span></button>}
       <ToolButton icon="add" name="New conversation" off={now.current === null || post?.state === 'posting'} onClick={another}/>
     </div>
     {listed && others.length > 0 && <ul className="tk-list" aria-label="Earlier conversations" onClickCapture={(e) => { if (performance.now() - removedAt.current < 600) e.stopPropagation() }}>
       {others.map((t) => <li key={t.conversation}>
-        <button type="button" className="tk-row" disabled={post?.state === 'posting'} onClick={() => { list(false); session.resume(t.conversation) }}><span>{t.about}</span><small>{day(t.at)}</small></button>
+        <button type="button" className="tk-row" disabled={post?.state === 'posting'} onClick={() => { unlist(false); session.resume(t.conversation) }}><span>{t.about}</span><small>{day(t.at)}</small></button>
         <button type="button" className="at-inline" aria-label={`Remove: ${t.about}`} aria-expanded={removing === t.conversation} onClick={() => askAbout(removing === t.conversation ? null : t.conversation)}>Remove</button>
         {removing === t.conversation && <div className="tk-remove">
           <p>Its design goes from this browser, with what you did to it by hand. The inbox still has what was said.</p>
@@ -138,7 +141,7 @@ export function Thread({ session, now, subject, label, local, day }: {
       {turns.map((t, i) => <One key={t.turn} said={t} now={now} gone={over}>
         {again && i === turns.length - 1 && <div className="tk-ways">
           <button type="button" className="at-action" onClick={() => void session.retry()}><Icon name="redo" size={15}/>Try again</button>
-          {needsThread(last?.problem ?? null) && <button type="button" className="at-inline" onClick={() => void session.rethread()}>Begin a new thread of Codex</button>}
+          {needsThread(last?.problem ?? null) && is?.can.resume && <button type="button" className="at-inline" onClick={() => void session.rethread()}>Begin a new thread of {is.name}</button>}
         </div>}
       </One>)}
       {sending && <article className="tk-said">
@@ -160,7 +163,7 @@ export function Thread({ session, now, subject, label, local, day }: {
         {now.warning && <p>{now.warning}</p>}
       </div>
       {now.link === 'lost' && <p className="tk-line">The connection was lost. The page asks for it again by itself.</p>}
-      <p className="tk-line">{going ? stopping ? 'The answer is being stopped.' : 'The answer is being written.' : first && who?.provider === 'codex' && !who.ready ? 'This cannot be sent yet. Check says why.'
+      <p className="tk-line">{going ? stopping ? 'The answer is being stopped.' : 'The answer is being written.' : first && is?.kind === 'model' && !is.ready ? 'This cannot be sent yet. Check says why.'
         : who && !who.ready ? <>{who.why} <button type="button" className="at-inline tk-small" onClick={() => void session.ask()}>Ask again</button></>
         : <><span>Shares: </span><b>{label}</b><span> · {goesAlong(design && see(design).length, pickedIn(now) !== null)}</span></>}</p>
       <div className="at-entry">
@@ -173,7 +176,7 @@ export function Thread({ session, now, subject, label, local, day }: {
             if (does === 'sends') send()
           }}/>
         {/* Both are always there, each in its place, so that neither can come under a finger that meant the other. */}
-        <span className="tk-stop"><ToolButton icon="stop" name="Stop" off={!going || stopping} onClick={stop}/></span>
+        <span className="tk-stop"><ToolButton icon="stop" name="Stop" off={!going || stopping || is?.can.stop === false} onClick={stop}/></span>
         <ToolButton icon="next" name="Send" off={blocked || !draft.trim()} onClick={send}/>
       </div>
     </div>
