@@ -283,6 +283,7 @@ async function main() {
     // Until its program has gone: what it still says and asks is of this scene.
     const pids = wired().slice(lines).flatMap((l) => (l.who === 'start' ? [l.pid] : []))
     for (const last = Date.now() + 8_000; Date.now() < last && pids.some(lives);) await new Promise((resolve) => setTimeout(resolve, 20))
+    await new Promise((resolve) => setTimeout(resolve, 150)) // the small program writes the exit after it
     if (pids.some(lives)) console.log(`  NOT GONE: ${s(pids.filter(lives))}`)
     seen.lines = wired().slice(lines).map((l) => { try { return { ...l, row: JSON.parse(l.row) } } catch { return l } })
     seen.requests = state.asked.slice(from).map(({ url, headers, body }) => ({ url, headers, body }))
