@@ -85,6 +85,30 @@ test('that yes is for one conversation, one who answers and one place', (t) => {
   assert.equal(s.talk.ask({ do: 'preview', ...c.where, provider: 'codex', text: '' }).account, 'not known')
 })
 
+test('nor is it for another place, and neither is it that a message was begun since the start', (t) => {
+  const dir = folder(t), first = puppet('codex', { scope: 'a' }), c = begun(talkOn(dir, first.provider)), say = { do: 'preview', ...c.where, provider: 'codex', text: '' }
+  c.send('one')
+  whole(first)
+  // One run, in which the folder comes to be another one.
+  const run = (scope: string) => {
+    const p = puppet('codex', { scope }), talk = talkOn(dir, p.provider)
+    return { p, talk, send: (over: object = {}) => talk.ask(knowing(talk, { do: 'send', ...c.where, provider: 'codex', ...FIELDS, text: 'x', message: `${scope}${Math.random()}`, include: [], ...over })) }
+  }
+  const one = run('a')
+  one.send({ goOn: true })
+  whole(one.p)
+  one.p.provider.scope = 'b'
+  one.send()
+  assert.deepEqual([one.p.last().ask.thread, one.p.last().ask.goOn], [null, false], 'that yes was for the first place')
+  whole(one.p)
+  // Another run: a message at the first place comes to nothing, and then the folder is the second again, with its thread of before.
+  const two = run('a')
+  two.send()
+  fails(two.p)
+  two.p.provider.scope = 'b'
+  assert.deepEqual([two.talk.ask(say).thread, two.talk.ask(say).account], ['resumed', 'not known'])
+})
+
 test('trying again asks the same, and says what would go', (t) => {
   const w = restarted(t)
   w.send({ goOn: true })

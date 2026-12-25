@@ -192,6 +192,18 @@ for (const id of ['claude', 'codex']) test(`${id}: a thread belongs to where it 
   assert.deepEqual([again.last().ask.thread, again.last().ask.before], [null, []], 'nor is what the old thread there had taken for the new one')
 })
 
+test('a message of before that does not say where it was to go is not tried again by a model', (t) => {
+  for (const id of ['codex', 'offline']) {
+    const dir = folder(t), a = puppet(id), c = begun(talkOn(dir, a.provider)), file = journal(dir, c.where.conversation)
+    c.send('alpha')
+    fails(a)
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/,"scope":"[0-9a-f]{32}"/g, ''))
+    const no = refusal(() => talkOn(dir, puppet(id).provider).ask({ do: 'retry', ...c.where, provider: id, turn: 't1', attempt: 1 }))
+    assert.equal(no?.code, id === 'offline' ? undefined : 'other provider', id)
+    if (no) assert.match(no.message, /was not kept with it\. Send it as a new message/)
+  }
+})
+
 test('one that keeps no thread of its own has seen only what it was told at the same place', (t) => {
   const dir = folder(t), a = puppet('codex', { scope: 'a' }), c = begun(talkOn(dir, a.provider)), ask = { do: 'preview', ...c.where, provider: 'codex', text: '' }
   c.send('alpha')
