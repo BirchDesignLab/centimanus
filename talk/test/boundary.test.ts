@@ -52,17 +52,17 @@ test('what holds for everybody who answers names none of them', () => {
   }
 })
 
-test('three files start programs, each its own, and one names the real Codex and asks for the second yes; none names the real Claude', () => {
+test('three files start programs, each its own, and one names the real programs and asks for the second yes', () => {
   const holding = (what: RegExp): string[] => sources('talk/src').filter((f) => what.test(code(fs.readFileSync(f, 'utf8')))).map((f) => path.basename(f))
   assert.deepEqual(holding(/node:child_process/), ['hold.ts', 'look.ts', 'rpc.ts'])
   // `rpc.ts` starts what the adapter hands it, which is what `settings.ts` found, and nothing else hands it one.
   assert.deepEqual(holding(/\bconnect\(/), ['codex.ts', 'rpc.ts'])
-  // The Claude adapter starts what it is handed as well, by `open`, and `look.ts` runs it for its version. Nothing hands it one.
+  // The Claude adapter starts what it is handed as well, by `open`, and by `runner` for its version.
   assert.deepEqual(holding(/\bopen\(found\.program/), ['claude.ts'])
   assert.deepEqual(holding(/\brunner\(/), ['claude.ts', 'look.ts'])
-  assert.deepEqual(holding(/\bcreateClaude\b/), ['claude.ts'])
-  // The adapter's own id, and whom the engine is asked for room for. Neither is a program.
-  assert.deepEqual(holding(/'claude(?:\.exe)?'/), ['claude.ts', 'hold.ts', 'look-claude.ts', 'look.ts'])
+  assert.deepEqual(holding(/\bcreateClaude\b/), ['claude.ts', 'settings.ts'])
+  assert.deepEqual(holding(/\bcreateCodex\(.* hold: HOLD,/), ['settings.ts'], 'each asks for room of its own vendor')
+  assert.deepEqual(holding(/\bcreateClaude\(.* hold: CLAUDE_HOLD,/), ['settings.ts'])
   assert.deepEqual(holding(/\baskHold\(/), ['claude.ts', 'codex.ts', 'hold.ts'])
   // `hold.ts` has one fixed command for each: Node, with the engine's entry, and nothing a page or a provider said.
   assert.deepEqual(holding(/'engine'/), ['hold.ts', 'look.ts'])
@@ -71,7 +71,7 @@ test('three files start programs, each its own, and one names the real Codex and
   assert.deepEqual(CLAUDE_HOLD, { file: process.execPath, args: [...engine, 'room', '--hold', 'claude'] })
   // A look has two: the engine's free look at the room, and the program that `settings.ts` found, for its version.
   assert.deepEqual(holding(/\bcreateLook\(/), ['look.ts', 'settings.ts'])
-  assert.deepEqual(holding(/\bcreateClaudeLook\(/), ['look-claude.ts'])
+  assert.deepEqual(holding(/\bcreateClaudeLook\(/), ['look-claude.ts', 'settings.ts'])
   // The sign-in is the person's: the command for it is text to read, and the one that would look at it is not run.
   assert.deepEqual(holding(/\bauth\b|'login'/), ['look-claude.ts'])
   assert.deepEqual(ROOM, { file: process.execPath, args: [...engine, 'room', '--json'] })

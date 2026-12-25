@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
 import { test } from 'node:test'
 import { oneLine } from '../src/look.ts'
 import { KNOWN, lookOf, providersOf } from '../src/settings.ts'
@@ -45,7 +46,7 @@ test('a name that nobody has is said, and nobody answers: no other of the list e
     made.length = 0
     const s = talks(talk)
     assert.deepEqual([s.ids, made], [[], []], talk)
-    assert.ok(s.why?.includes(`CENTIMANUS_TALK says ${JSON.stringify(odd)}`) && /"offline", "codex", "third-one"/.test(s.why), s.why ?? '')
+    assert.ok(s.why?.includes(`CENTIMANUS_TALK says ${JSON.stringify(odd)}`) && /"offline", "codex", "claude", "third-one"/.test(s.why), s.why ?? '')
     const look = await lookOf(s.env, 'unused', ALL).look()
     assert.deepEqual([look.provider, look.ready, look.items.map((i) => [i.is, i.words])], ['none', false, [['missing', s.why]]])
   }
@@ -82,6 +83,20 @@ test('a look is of the one that is named, or of the first, and of nobody who is 
   assert.equal(refused(() => looks.look('codex')), 'other provider')
   for (const id of ['', 'none', 7, null, '../x']) assert.equal(refused(() => looks.look(id)), 'bad request', String(id))
   await looks.close()
+})
+
+test('each is looked for by the name of its own program, and by no other', (t) => {
+  const file = (name: string): string => (process.platform === 'win32' ? `${name}.exe` : name)
+  for (const [there, other] of [['codex', 'claude'], ['claude', 'codex']] as const) {
+    const PATH = folder(t)
+    // It is no program, and nothing here starts it.
+    fs.writeFileSync(path.join(PATH, file(there)), '')
+    const { providers } = providersOf({ PATH, CENTIMANUS_TALK: 'codex,claude', CENTIMANUS_TALK_LIVE: 'codex,claude' }, 'unused')
+    const ready = Object.fromEntries(providers.map((p) => [p.id, p.ready()]))
+    assert.deepEqual(ready[there], { ready: true })
+    const no = ready[other]!
+    assert.ok(!no.ready && /was not found/.test(no.why))
+  }
 })
 
 test('to name them starts nothing and makes nothing', (t) => {

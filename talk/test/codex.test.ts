@@ -620,7 +620,7 @@ test('without the second yes there is no Codex to start, whatever else is set', 
     const ready = providersOf(env, 'unused').providers[0]!.ready()
     assert.ok(!ready.ready && /not let through/.test(ready.why))
   }
-  for (const who of [undefined, '', 'Codex', 'claude']) assert.deepEqual(providersOf({ CENTIMANUS_TALK: who }, 'unused').providers, [])
+  for (const who of [undefined, '', 'Codex', 'Claude']) assert.deepEqual(providersOf({ CENTIMANUS_TALK: who }, 'unused').providers, [])
 })
 
 test('no address, secret or place on this machine is left in a text from outside', () => {

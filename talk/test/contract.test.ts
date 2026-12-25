@@ -89,8 +89,8 @@ function world(t: TestContext, id: string) {
 const saysSome = (l: Line): boolean => l.kind === 'event' && l.event.type === 'say'
 const threads = (lines: Line[]) => lines.flatMap((l) => (l.kind === 'thread' ? [[l.how, l.thread.id]] : []))
 
-test('everybody there is has a rig here, and so have one that nobody can turn on yet and one more', () => {
-  assert.deepEqual(Object.keys(rigs), [...KNOWN.map((e) => e.id), 'claude', third.id])
+test('everybody there is has a rig here, and so has one more', () => {
+  assert.deepEqual(Object.keys(rigs), [...KNOWN.map((e) => e.id), third.id])
 })
 
 test('one more is an entry in the list: it is named, let through and looked at like the others', async (t) => {

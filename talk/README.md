@@ -11,14 +11,15 @@ You say what a screen should be, in plain words, and somebody answers with piece
 | not set | Nobody. The page is told so, and no process is started. |
 | `offline` | A script. It asks no model and opens no connection, and `offline` is on every line it makes. It knows two requests and says so to any other. |
 | `codex` | Codex, but only with a second yes in `CENTIMANUS_TALK_LIVE` as well. A message then leaves this machine, goes to OpenAI on your own sign-in, and uses your Codex allowance. |
+| `claude` | Claude, through the installed Claude Code, but only with a second yes in `CENTIMANUS_TALK_LIVE` as well. A message then leaves this machine, goes to Anthropic on a sign-in of its own that you make first ([below](#can-a-conversation-start)), and uses that account's allowance. |
 
-`CENTIMANUS_TALK_LIVE` is the second yes, for each by name: `codex`. `yes` alone means Codex and nobody else, so whoever says it for one has not said it for two. A name that nobody has is said and starts nothing: in the first setting nobody answers then, and in the second nobody is let through. The yes is held for everybody whose messages leave this machine, in `src/settings.ts` and before the adapter is asked, so an adapter that forgets it sends nothing either.
+`CENTIMANUS_TALK_LIVE` is the second yes, for each by name: `codex`, `claude` or `codex,claude`. `yes` alone means Codex and nobody else, so whoever says it for one has not said it for two. A name that nobody has is said and starts nothing: in the first setting nobody answers then, and in the second nobody is let through. The yes is held for everybody whose messages leave this machine, in `src/settings.ts` and before the adapter is asked, so an adapter that forgets it sends nothing either.
 
 `CENTIMANUS_TALK_PACE` is the script's wait between two events, in milliseconds (400).
 
-**No conversation with the real Codex has been had yet.** The adapter was written from the schema of version 0.177.4, tested against a stand-in for the program, and run with the program itself against a made-up model ("What Codex can do", below). It refuses any other version.
+**No conversation with the real Codex or the real Claude has been had yet.** Codex's adapter was written from the schema of version 0.177.4, tested against a stand-in for the program, and run with the program itself against a made-up model ("What Codex can do", below). It refuses any other version.
 
-**An adapter for Claude is there, and nobody can turn it on.** It is held to the same tests, and was run with the installed Claude Code against a made-up model ([below](#what-claude-could-do)). It is not in the list of who answers, so `claude` in either setting is a name that nobody has.
+Claude's is held to the same tests, and was run with the installed Claude Code against a made-up model ([below](#what-claude-can-do)). It refuses any version that was not tested so.
 
 ## Can a conversation start?
 
@@ -87,9 +88,9 @@ These limits hold the model, not the program: `codex` itself runs with your righ
 
 **What was not:** a message to the real model, a signed-in account and its limits, the connection a signed-in Codex opens as a thread starts, and another system than Windows. Whether Codex looks for skills in the person's own `.agents` folder was not settled: the one made up for the test was not found even without our settings. Which tools there are hangs on what Codex knows of the model, which it may renew from its account.
 
-## What Claude could do
+## What Claude can do
 
-This is what the adapter (`src/claude.ts`) does once it is let into the list. Each answer is one start of the installed Claude Code (`claude -p`, with JSON lines both ways), for `claude-haiku-5-5` at `low`, and it is closed when the answer is over.
+The adapter is `src/claude.ts`. Each answer is one start of the installed Claude Code (`claude -p`, with JSON lines both ways), for `claude-haiku-5-5` at `low`, and it is closed when the answer is over.
 
 It can call the same one tool, over the same pipe, with no process of its own for it. Every tool of Claude Code itself is off. No settings, hooks, skills, instructions, tool servers or memory of yours are read, nothing can be approved, and its folder is an empty one. Settings that an organization put on this machine for everybody still hold, their hooks included: nothing here turns those off. What it begins with is held to that: our one tool, our one tool server, no skill, no plugin but the three that are built into the tested version, nothing to be asked for, the version, the model, and that Anthropic serves it. If anything is other than it was given, the program is ended.
 
@@ -150,7 +151,7 @@ A message to Codex is held to the limits you set in the inbox's Room, as every c
 
 **The two sets of figures are kept apart.** Your engine runs use your own sign-in, these conversations one of their own, and the two may be of two accounts; nobody here can tell. So what a conversation shows is kept in a file beside the one of the runs, and no run and no ping goes by it. A message is held to both, each alone, and a no of either is a no. One by the figures of the runs says that it is. If the accounts are two, such a no can be about the other one, and it lasts until that window resets or a run brings newer figures.
 
-Both look at one data folder: the one the conversations are in. The script never asks the engine, and neither does Codex without `CENTIMANUS_TALK_LIVE=yes`.
+Both look at one data folder: the one the conversations are in. The script never asks the engine, and neither does Codex or Claude without its second yes.
 
 ## The lines
 
@@ -161,7 +162,7 @@ Each line has `line` (its place, from 1), `at`, `provider` and `kind`. `provider
 | `conversation` | the project, and what was selected when it began |
 | `message` | what you typed, and `shared`. It begins attempt 0 of a turn. `model` is the one that was asked for, where there is one. `unseen` has the turns that the thread did not have, oldest first, and `included` those of them that went along. Both are only there when there were any unseen |
 | `retry` | the same turn again, with a higher `attempt`. It has `unseen`, `included` and `shared` of its own where that is not what the try before it was given: the last line that says so counts, and the message's own if none does |
-| `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays. For Claude, whose sessions we read ourselves, it is a minute either way, and [more is looked at](#what-claude-could-do) |
+| `thread` | `how`: `new`, or `resumed`. `resumed` is said only when the thread's id, its creation time and our last turn in it all match. Codex's own record may say up to a minute earlier than it did as it made the thread; the first time stays. For Claude, whose sessions we read ourselves, it is a minute either way, and [more is looked at](#what-claude-can-do) |
 | `taken` | the provider has the message |
 | `event` | one event of the answer |
 | `note` | something to know that changes nothing: a refused proposal or request, a late event, a line of a kind that is not known, another model, a call the engine stopped counting, figures of the windows that are old or not there |

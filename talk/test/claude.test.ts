@@ -934,18 +934,30 @@ test("with the engine's own command: old figures are said, what the call shows i
   assert.equal(b.starts().length, starts)
 })
 
-test('nobody can turn it on: it is in no list, by whatever setting, and nothing starts it', async (t) => {
-  assert.deepEqual(KNOWN.map((e) => e.id), ['offline', 'codex'])
+test('nobody can turn it on without both names, and "yes" is not one of them', async (t) => {
   const data = folder(t)
-  // PATH is empty, so that not even a broken rule could find the real one.
-  for (const live of [undefined, 'yes', 'claude', 'codex,claude']) for (const talk of ['claude', 'codex,claude', 'claude,offline']) {
-    const env = { PATH: '', CENTIMANUS_TALK: talk, ...(live ? { CENTIMANUS_TALK_LIVE: live } : {}) }
-    const { providers, why } = providersOf(env, data)
-    assert.ok(!providers.length && /says "claude", and nobody of that name is known/.test(why ?? ''), String(why))
-    assert.equal((await lookOf(env, data).look()).ready, false)
-    assert.ok(!letThrough(env).ids.includes('claude'))
+  // PATH is empty, so that not even a broken rule could find the real one: "not found" says that it was looked for.
+  for (const [talk, live, open] of [
+    ['claude', undefined, false], ['claude', '', false], ['claude', 'yes', false], ['claude', 'codex', false], ['codex,claude', 'yes', false], ['claude', 'Claude', false], ['claude', 'claude,yes', false], ['claude', 'claude,', false],
+    ['claude', 'claude', true], ['codex,claude', 'claude', true], ['claude,offline', 'codex,claude', true],
+  ] as const) {
+    const env = { PATH: '', CENTIMANUS_TALK: talk, ...(live === undefined ? {} : { CENTIMANUS_TALK_LIVE: live }) }, what = `${talk} and ${String(live)}`
+    const it = providersOf(env, data).providers.find((p) => p.id === 'claude')!, is = it.ready()
+    assert.ok(!is.ready && is.why.startsWith(open ? 'Claude Code was not found' : 'Claude is set but not let through'), `${what}: ${JSON.stringify(is)}`)
+    assert.equal(letThrough(env).ids.includes('claude'), open, what)
+    const ends: string[] = []
+    await new Promise<void>((resolve) => void it.send({ name: 'n', subject: 's', text: 't', shared: 't', thread: null, unsure: [], before: [] }, {
+      event: () => ({ ok: true }), thread: () => void ends.push('thread'), taken: () => void ends.push('taken'), note: () => void ends.push('note'), ended(e) { ends.push(e.how === 'failed' ? e.problem : e.how); resolve() },
+    }))
+    assert.deepEqual(ends, [open ? 'not found' : 'closed'], what)
+    await it.close()
+    const look = await lookOf(env, data).look('claude')
+    assert.deepEqual([look.provider, look.ready, look.items[0]!.what, look.items[0]!.is], ['claude', false, 'second yes', open ? 'ready' : 'missing'], what)
+  }
+  for (const live of ['claude', 'codex,claude']) for (const talk of [undefined, 'codex', 'offline', 'Claude']) {
+    const { providers } = providersOf({ PATH: '', CENTIMANUS_TALK: talk, CENTIMANUS_TALK_LIVE: live }, data)
+    assert.ok(!providers.some((p) => p.id === 'claude'), `${String(talk)} does not name it`)
   }
   assert.deepEqual(fs.readdirSync(data), [])
-  const src = path.join(import.meta.dirname, '..', 'src')
-  assert.deepEqual(fs.readdirSync(src).filter((f) => /createClaude|\.\/claude\.ts/.test(fs.readFileSync(path.join(src, f), 'utf8'))), ['claude.ts', 'look-claude.ts'], 'the look only starts it for its version')
+  assert.ok(KNOWN.find((e) => e.id === 'claude')!.live)
 })

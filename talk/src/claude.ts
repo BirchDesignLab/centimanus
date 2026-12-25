@@ -1,8 +1,6 @@
 // Claude, spoken to through the installed Claude Code (`claude -p`, with JSON lines both ways). Written from
 // what one version of it did against a made-up model, and held to a list of versions that were seen so.
 //
-// NOBODY CAN TURN IT ON. It is not in the list of who answers (`settings.ts`).
-//
 // ONE ANSWER, ONE PROCESS. Each attempt starts the program, goes on with the conversation's session or
 // starts one, asks once and closes the program. Two are never at work on one session: Claude Code itself
 // would let them, and lose messages.

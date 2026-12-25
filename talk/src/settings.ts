@@ -11,17 +11,19 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { createClaude } from './claude.ts'
 import { ARGS, createCodex } from './codex.ts'
 import type { CodexOptions } from './codex.ts'
-import { HOLD } from './hold.ts'
+import { CLAUDE_HOLD, HOLD } from './hold.ts'
 import { isProvider } from './lines.ts'
 import type { ProviderId } from './lines.ts'
+import { createClaudeLook } from './look-claude.ts'
 import { createLook, oneLine, ROOM, VERSION_ARGS } from './look.ts'
 import type { Look, Looker } from './look.ts'
 import { createOffline } from './offline.ts'
 import type { Provider } from './provider.ts'
 import { Refusal } from './talk.ts'
-import { called, notThrough, WORDS } from './words.ts'
+import { called, CLAUDE_WORDS, notThrough, WORDS } from './words.ts'
 
 type Env = Record<string, string | undefined>
 
@@ -55,11 +57,20 @@ export type Entry = {
   look(at: At): Looker
 }
 
-/** The real Codex, or why it is not to be started. This file is the only place that names it. */
-export function codexProgram({ env, yes, odd }: Pick<At, 'env' | 'yes' | 'odd'>, args: string[]): ReturnType<CodexOptions['program']> {
-  if (!yes) return { ok: false, problem: 'closed', ...(odd ? { words: `${WORDS.closed} ${odd}` } : {}) }
-  const file = which('codex', env)
+type Given = Pick<At, 'env' | 'yes' | 'odd'>
+type Found = ReturnType<CodexOptions['program']>
+function real(name: string, closed: string, { env, yes, odd }: Given, args: string[]): Found {
+  if (!yes) return { ok: false, problem: 'closed', ...(odd ? { words: `${closed} ${odd}` } : {}) }
+  const file = which(name, env)
   return file ? { ok: true, program: { file, args } } : { ok: false, problem: 'not found' }
+}
+/** The real Codex and the real Claude Code, or why one is not to be started. This file is the only place that names them. */
+export const codexProgram = (at: Given, args: string[]): Found => real('codex', WORDS.closed, at, args)
+export const claudeProgram = (at: Given, args: string[]): Found => real('claude', CLAUDE_WORDS.closed, at, args)
+/** The same for a look, which goes past the second yes: it asks for the version and never more. */
+const forLook = (name: string, env: Env) => () => {
+  const file = which(name, env)
+  return file ? { file, args: VERSION_ARGS } : null
 }
 
 export const KNOWN: readonly Entry[] = [
@@ -74,13 +85,12 @@ export const KNOWN: readonly Entry[] = [
   {
     id: 'codex', live: true,
     make: (at) => createCodex({ program: () => codexProgram(at, ARGS), folder: path.join(at.data, 'talk', 'empty'), data: at.data, hold: HOLD, env: at.env }),
-    look: ({ env, data, yes, odd }) => createLook({
-      yes, odd, data, env, room: ROOM,
-      program() {
-        const file = which('codex', env)
-        return file ? { file, args: VERSION_ARGS } : null
-      },
-    }),
+    look: ({ env, data, yes, odd }) => createLook({ yes, odd, data, env, room: ROOM, program: forLook('codex', env) }),
+  },
+  {
+    id: 'claude', live: true,
+    make: (at) => createClaude({ program: (args) => claudeProgram(at, args), folder: path.join(at.data, 'talk', 'empty'), data: at.data, hold: CLAUDE_HOLD, env: at.env }),
+    look: ({ env, data, yes, odd }) => createClaudeLook({ yes, odd, data, env, room: ROOM, program: forLook('claude', env) }),
   },
 ]
 
@@ -144,7 +154,7 @@ export function lookOf(env: Env, data: string, known: readonly Entry[] = KNOWN):
   const { all, why } = named(env, data, known), made = new Map<ProviderId, Looker>()
   return {
     look(id = all[0]?.entry.id) {
-      if (!all.length) return oneLine('none', { what: 'who answers', is: 'missing', words: why!, fix: 'Start the inbox with CENTIMANUS_TALK=offline for the script, or CENTIMANUS_TALK=codex for Codex.' }).look()
+      if (!all.length) return oneLine('none', { what: 'who answers', is: 'missing', words: why!, fix: 'Start the inbox with CENTIMANUS_TALK=offline for the script, CENTIMANUS_TALK=codex for Codex, or CENTIMANUS_TALK=claude for Claude.' }).look()
       if (!isProvider(id)) throw new Refusal('bad request', 'who to look at is not a name')
       const one = all.find((a) => a.entry.id === id)
       if (!one) throw new Refusal('other provider', `Nobody called "${id}" answers here.`)
