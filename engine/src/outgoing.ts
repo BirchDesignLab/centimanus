@@ -507,6 +507,42 @@ export function seenLine(l: Looked, quiet: boolean): string {
   return `looked through what goes out for your names and paths: ${count(l.commits, 'commit')} ${l.of}, and the branch's name${l.unread ? `. Not read, but for the name: ${count(l.unread, 'file')} with no text in it that can be read${files}` : ''}`
 }
 
+// What is kept of a start of the page's, and of a look, names no repository, folder or base that has a listed name in
+// it: what stands for it is there instead, and where it is told. `text`: one line. `lines`: with that said behind them.
+// Where the list cannot be read none of the three is said.
+export function hushed(repo: string, data: string): { text: (s: string) => string; lines: (all: string[]) => string[] } {
+  const { list, problem } = readList(data)
+  const names = list.names.map((n, i): Want => ({ name: i + 1, says: '', re: nameRe(n.text) }))
+  const listed = (s: string): boolean => problem !== null || hitsIn([s], names).length > 0
+  const said = (args: string[]): string[] => {
+    try {
+      return linesOf(gitIn(repo)(args))
+    } catch {
+      return []
+    }
+  }
+  const exact = (s: string): string => s.replace(/[^\p{L}\p{N}]/gu, '\\$&')
+  const pairs: Array<[RegExp, string]> = []
+  if (listed(repo)) pairs.push([new RegExp(exact(repo), 'gi'), '<the checkout>'])
+  for (const url of new Set([...said(['remote', 'get-url', '--push', '--all', 'origin']), ...said(['remote', 'get-url', 'origin'])])) {
+    const name = repoOf(url) ?? url
+    if (listed(name)) pairs.push([new RegExp(exact(name), 'gi'), '<this repository>'])
+  }
+  const base = said(['symbolic-ref', '--short', `${REMOTE}HEAD`])[0]?.replace(/^origin\//, '')
+  if (base && listed(base)) pairs.push([new RegExp(`(?<=origin/|--base ["']?)${exact(base)}(?![\\w/.-])`, 'g'), '<the base>'])
+  const text = (s: string): string => pairs.reduce((t, [re, as]) => t.replace(re, () => as), s)
+  const where: Array<[string, string]> = [
+    ['<this repository>', `which repository that is: git -C "${text(repo)}" remote get-url --push origin`],
+    ['<the base>', `which branch the base is: git -C "${text(repo)}" symbolic-ref ${REMOTE}HEAD`],
+    ['<the checkout>', '<the checkout> is the folder that this start names as its repo'],
+  ]
+  return { text, lines: (all) => {
+    const out = all.map(text)
+    for (const [as, told] of where) if (out.some((l) => l.includes(as))) out.push(told)
+    return out
+  } }
+}
+
 // Why it does not go out, and each place. Null when it may. `quiet`: with no name.
 export function heldBack(l: Looked, quiet: boolean): { why: string; lines: string[] } | null {
   if (l.is === 'clean' || l.is === 'private') return null
@@ -524,7 +560,7 @@ export function whatThen(l: Looked, quiet: boolean, byHand: (branch: string) => 
   if (!none && (l.is === 'clean' || l.is === 'private')) return []
   const places = l.is === 'found' ? l.places : []
   const again = `${COMMAND} --repo "${l.repo}"`
-  const out = [`the work is done and committed here, and was not sent. This is kept ${quiet ? 'in what this start printed, which the inbox keeps for 14 days, and nowhere else' : 'nowhere but above'}: to see it again, which is free: ${again}`]
+  const out = [`the work is done and committed here, and was not sent. This is kept ${quiet ? 'in what this start printed, which the inbox keeps for 14 days, and nowhere else' : 'nowhere but above'}. To look through the branch as it is by then, which is free and asks origin nothing, so it may say other than this: ${again}`]
   if (l.is === 'not known') out.push('to have it looked through, mend that first')
   out.push(...waysOn(l, quiet), `if it may go out as it is, push it by hand, which is free. In ${l.repo}:`, ...byHand(places.some((p) => p.at === BRANCH) && quiet ? '<the branch>' : l.branch).map((c) => `  ${c}`))
   return out
@@ -564,7 +600,8 @@ function lookHere(repo: string, data: string, then: Then | null): Looked {
 // already could not go out, and the run would be paid for first. It is kept with the look and with the refusal, so no
 // name is in it.
 export function atLaunch(repo: string, data: string, then: Then): string[] {
-  const says = (why: string): string => `--then ${then} would push nothing: ${why}. A start without --then goes`
+  const hush = hushed(repo, data)
+  const says = (why: string): string => hush.lines([`--then ${then} would push nothing: ${why}. A start without --then goes`]).join('. ')
   const none = then === 'pr' ? noBase(repo) : null
   const l = lookHere(repo, data, none ? null : then)
   const held = heldBack(l, true)

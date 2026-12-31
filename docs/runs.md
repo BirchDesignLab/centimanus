@@ -82,7 +82,7 @@ Write a name with its spaces: `bigfish` does not find `Big Fish`. The second loo
 
 It reads text only: no picture and no packed file. A name is found where a comment or a quote is wrapped inside it, but not written another way: `Big+Fish`, `Big&nbsp;Fish`, `**Big** Fish`, `big.fish`, one with an invisible character between its words (a zero width space, a soft hyphen), or one right after a colour code (`\x1b[1m`).
 
-Right before a push the engine asks origin what it has, so a branch that was deleted there, or an address that changed, counts for nothing. The second command asks nobody and goes by your last fetch. What origin's own server adds is not known. The look never says a name where that is kept, only its number. A name in a branch's or a file's own name is where those always were: in the launch's look, in what a run keeps and in what a start prints. The [engine's README](../engine/README.md#outgoing) has the rules.
+Right before a push the engine asks origin what it has, so a branch that was deleted there, or an address that changed, counts for nothing. The second command asks nobody and goes by your last fetch. What origin's own server adds is not known. The look never says a name where that is kept, only its number. A name in a branch's, a file's or the checkout's folder's own name is where those always were: in the launch's look, in what a run keeps and in what a start prints. The [engine's README](../engine/README.md#outgoing) has the rules.
 
 ## Answer a stop
 

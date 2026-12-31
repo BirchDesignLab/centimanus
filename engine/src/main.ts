@@ -256,7 +256,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
-import { atLaunch, heldBack, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
+import { atLaunch, heldBack, hushed, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import type { Git } from './outgoing.ts'
 import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
@@ -514,6 +514,10 @@ const nothingPushed = (why: string, ...more: string[]): number => {
   for (const line of [`nothing was pushed: ${why}`, ...more]) say(line)
   return 3
 }
+// What is said from the look on: to the page with no repository, folder or base that has a listed name (outgoing.ts).
+const toldOf = (repo: string, quiet: boolean): { text: (s: string) => string; lines: (all: string[]) => string[] } =>
+  quiet ? hushed(repo, dataDir()) : { text: (s) => s, lines: (all) => all }
+const endOf = (repo: string, quiet: boolean) => (...all: [string, ...string[]]): number => nothingPushed(...(toldOf(repo, quiet).lines(all) as [string, ...string[]]))
 // What a push of --then is asked right before it goes, whichever command came to it (outgoing.ts).
 // `whole`: is asked for a stop after it, by whoever had this asked.
 const heldIn = (repo: string, then: Then, quiet: boolean, whole: Whole | undefined, onto?: string): Held => (sha, branch) => {
@@ -524,19 +528,21 @@ const heldIn = (repo: string, then: Then, quiet: boolean, whole: Whole | undefin
   whole?.looking(false)
   const held = heldBack(l, quiet)
   if (none || held) return { why: [none, held?.why].filter(Boolean).join('. And '), lines: [...(held?.lines ?? []), ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }), none !== null)] }
-  say(seenLine(l, quiet))
+  say(toldOf(repo, quiet).text(seenLine(l, quiet)))
   return null
 }
 // The push of what nobody reviewed, as an exit code. Its pull request goes into origin's default branch.
 async function goesOutNow(repo: string, then: Then, quiet: boolean, more: { whole: Whole | undefined; what?: string }): Promise<number> {
   const said = git(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
   const onto = then === 'pr' && said.ok ? said.out.replace(/^origin\//, '') : undefined
-  const left = await afterWave({ then, say, run: seams.push ?? runIn(repo), held: heldIn(repo, then, quiet, more.whole, onto), onto, steps: more.whole, ...(more.what ? { what: more.what } : {}) })
+  const told = toldOf(repo, quiet)
+  const left = await afterWave({ then, say: (l) => say(told.text(l)), run: seams.push ?? runIn(repo), held: heldIn(repo, then, quiet, more.whole, onto), onto, steps: more.whole, ...(more.what ? { what: more.what } : {}) })
   if (!left) return 0
   const { why, lines = [] } = left
-  if (left.failed) throw new Error([why, ...lines].join('\n'))
-  if (!left.pushed) return nothingPushed(why, ...lines)
-  for (const line of [why, ...lines]) say(line)
+  if (!left.failed && !left.pushed) return endOf(repo, quiet)(why, ...lines)
+  const all = told.lines([why, ...lines])
+  if (left.failed) throw new Error(all.join('\n'))
+  for (const line of all) say(line)
   return 3
 }
 const AGAIN = '--then is not carried over: name it again in the command that goes on, to have the branch pushed once it is approved'
@@ -554,7 +560,8 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   const review = o.planned?.review
   if (!review) return goesOutNow(p.cwd, o.then, o.quiet, { whole: o.whole })
   const { line } = review
-  const no = (why: string): number => nothingPushed(why, `to review the branch as it is: ${line}`)
+  const ends = endOf(p.cwd, o.quiet)
+  const no = (why: string): number => ends(why, `to review the branch as it is: ${line}`)
   if (o.planned?.changed()) return no("the kit's review script is not the one it was as the wave was launched")
   const place = placeOf(p.cwd)
   const moved = elsewhere(place, review.onto)
@@ -566,7 +573,7 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   const branch = String(a.branch ?? place.branch)
   // Asked here too, since a commit that is rewritten is reviewed anew: the first review would be paid for nothing.
   const held = heldIn(p.cwd, o.then, o.quiet, o.whole, place.onto)(head, branch)
-  if (held) return nothingPushed(held.why, ...held.lines, `once that is settled, to have the branch reviewed and opened, which is paid for: ${line}`)
+  if (held) return ends(held.why, ...held.lines, `once that is settled, to have the branch reviewed and opened, which is paid for: ${line}`)
   if (await o.whole.stopped()) return no('the launch was stopped')
   say('')
   say(`the wave is complete. Before its pull request, the whole branch is reviewed: ${review.why}`)
@@ -592,30 +599,32 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
   if (own) say(own)
   const ok = approvedBy(p)
   const paid = `to review the branch again, which is paid for: ${o.line}`
+  const [told, ends] = [toldOf(o.repo, o.quiet), endOf(o.repo, o.quiet)]
   const stopped = await o.whole?.stopped()
   if ('not' in ok) {
     // Complete by its journal alone: `continue` has nothing to go on with.
-    if (!('refused' in p) && p.next === 'nothing') return nothingPushed(ok.not, paid)
+    if (!('refused' in p) && p.next === 'nothing') return ends(ok.not, paid)
     if (!o.then) return got.code || 3
-    if (!('refused' in p)) return nothingPushed(ok.not, AGAIN)
-    return stopped ? nothingPushed('the launch was stopped', `to review the branch as it is: ${o.line}`) : nothingPushed(ok.not, `once that is mended: ${o.line}`)
+    if (!('refused' in p)) return ends(ok.not, AGAIN)
+    return stopped ? ends('the launch was stopped', `to review the branch as it is: ${o.line}`) : ends(ok.not, `once that is mended: ${o.line}`)
   }
   const free = (pushed: boolean): string[] => freeLines({ repo: o.repo, sha: ok.sha, branch: o.place.branch, onto: o.place.onto, then: o.then, pushed })
   if (!o.then) {
-    for (const line of free(false)) say(line)
+    for (const line of told.lines(free(false))) say(line)
     return 0
   }
   const part = partOf(o.repo, o.place.onto, (p as Prior).args, ok.sha)
-  if (part) return nothingPushed(part, paid)
+  if (part) return ends(part, paid)
   const no = stopped ? 'the launch was stopped' : elsewhere(placeOf(o.repo), o.place.onto)
-  if (no) return nothingPushed(no, ...free(false), paid)
+  if (no) return ends(no, ...free(false), paid)
   const top = git(o.repo, ['rev-parse', '--show-toplevel']).out || o.repo
-  const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say, run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), held: heldIn(o.repo, o.then, o.quiet, o.whole, o.place.onto), steps: o.whole })
+  const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say: (l) => say(told.text(l)), run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), held: heldIn(o.repo, o.then, o.quiet, o.whole, o.place.onto), steps: o.whole })
   if (left) {
     const more = left.pushed ? free(true) : [...(left.lines ?? free(false)), paid]
-    if (left.failed) throw new Error([left.why, ...more].join('\n'))
-    if (!left.pushed) return nothingPushed(left.why, ...more)
-    for (const line of [left.why, ...more]) say(line)
+    if (!left.failed && !left.pushed) return ends(left.why, ...more)
+    const all = told.lines([left.why, ...more])
+    if (left.failed) throw new Error(all.join('\n'))
+    for (const line of all) say(line)
     return 3
   }
   const minor = 'refused' in p ? 0 : Number(p.outcome?.residual ?? 0)

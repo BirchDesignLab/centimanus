@@ -11,6 +11,7 @@ import { readPrior } from '../src/continue.ts'
 import type { Prior } from '../src/continue.ts'
 import { shells } from '../../conductor/test/shells.ts'
 import type { Shell } from '../../conductor/test/shells.ts'
+import { engineChild } from '../../server/src/child.ts'
 import { briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
 import { gitIn } from '../src/outgoing.ts'
 import { stopFile } from '../src/paths.ts'
@@ -243,6 +244,59 @@ test('a pull request that gh does not open, or a push that is refused, leaves th
     seams.push = (cmd, args) => (args[0] === 'push' ? { status: 1, out: 'rejected' } : runIn(t.dir)(cmd, args))
     await assert.rejects(go(t), /was not pushed: rejected\n.*free.*\n {2}git push --no-follow-tags --recurse-submodules=no origin [0-9a-f]{40}:refs\/heads\/lane\n {2}gh pr create --base main --head lane$/)
   }
+})
+
+// As go.ts of the server starts it: a process of its own, whose output is in two files that are kept.
+async function pageStart(s: Setup, env: Record<string, string>, argv: string[]): Promise<{ code: number | null; kept: string }> {
+  const dir = tmp('engine-page-')
+  const files = { out: path.join(dir, 'x.out'), err: path.join(dir, 'x.err') }
+  const own = { PAGE_ORIGIN: s.origin, ...env }
+  Object.assign(process.env, own)
+  try {
+    const got = await engineChild(s.data, path.join(import.meta.dirname, 'fixtures', 'page-start.ts')).start(['brief', ...argv, '--run-id-file', path.join(dir, 'x.id')], files)
+    assert.ok(got.ok)
+    return { code: await got.exited, kept: `${fs.readFileSync(files.out, 'utf8')}\n${fs.readFileSync(files.err, 'utf8')}` }
+  } finally {
+    for (const k of Object.keys(own)) delete process.env[k]
+  }
+}
+
+test("a repository whose own name is on the list is not named in the two files a page's start leaves: at the launch, at the push, or by git", async () => {
+  const s = world()
+  sh(s.dir, 'remote', 'set-url', 'origin', 'https://example.invalid/Owner/big-fish.git')
+  listed(s, { names: [{ text: 'red door' }, { text: NAME }] })
+  const argv = [...briefOf(s), '--then', 'push']
+  // Found right before the push.
+  const held = await pageStart(s, { PAGE_TEXT: 'the red door' }, argv)
+  assert.equal(held.code, 3, held.kept)
+  assert.match(held.kept, /^nothing was pushed: what would go out holds/m)
+  assert.match(held.kept, /^ {2}in <this repository>: npm run engine -- outgoing --add <name 1> --except <this repository>$/m)
+  assert.ok(held.kept.split('\n').includes(`which repository that is: git -C "${s.dir}" remote get-url --push origin`), held.kept)
+  assert.doesNotMatch(held.kept, /big.?fish|red.?door/i)
+  // On the branch already as it is launched, and with no branch to open a pull request into.
+  sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
+  const refused = await pageStart(s, { PAGE_TEXT: 'x' }, [...argv.slice(0, -1), 'pr'])
+  assert.equal(refused.code, 1, refused.kept)
+  assert.match(refused.kept, /--then pr would push nothing: [^]*--then pr would push nothing: /)
+  assert.doesNotMatch(refused.kept, /big.?fish|red.?door/i)
+  // Clean, and git itself says where it could not push.
+  sh(s.dir, 'reset', '-q', '--hard', 'HEAD~1')
+  const failed = await pageStart(s, { PAGE_TEXT: 'x', PAGE_PUSH: "error: failed to push some refs to 'https://example.invalid/Owner/big-fish.git'" }, argv)
+  assert.equal(failed.code, 1, failed.kept)
+  assert.match(failed.kept, /was not pushed: error: failed to push some refs to 'https:\/\/example\.invalid\/<this repository>\.git'/)
+  assert.doesNotMatch(failed.kept, /big.?fish/i)
+  // A repository with none of them in its name is named.
+  sh(s.dir, 'reset', '-q', '--hard', 'HEAD~1')
+  sh(s.dir, 'remote', 'set-url', 'origin', 'https://example.invalid/owner/pond')
+  const plain = await pageStart(s, { PAGE_TEXT: 'the red door' }, argv)
+  assert.match(plain.kept, /^ {2}in owner\/pond: npm run engine -- outgoing --add <name 1> --except owner\/pond$/m)
+  // In a terminal the person is told all of it.
+  sh(s.dir, 'reset', '-q', '--hard', 'HEAD~1')
+  sh(s.dir, 'remote', 'set-url', 'origin', 'https://example.invalid/owner/big-fish')
+  seams.git = (cwd) => (args, input) => gitIn(cwd)(args[0] === 'ls-remote' ? ['ls-remote', '--heads', s.origin] : args, input)
+  s.reply = () => ({ ...builds(s, 'the red door'), output: 'done' })
+  assert.equal(await briefCommand(argv), 3, text(s))
+  assert.match(text(s), /^ {2}in owner\/big-fish: npm run engine -- outgoing --add "red door" --except owner\/big-fish$/m)
 })
 
 // The run's own record has the names of the files it made, as before, and they are in what a brief says it committed.

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
-import { gitIn, heldBack, lookThrough, noteOf, outgoingCommand, pushArgs, readList, repoOf, seenLine, whatThen } from '../src/outgoing.ts'
+import { atLaunch, gitIn, heldBack, hushed, lookThrough, noteOf, outgoingCommand, pushArgs, readList, repoOf, seenLine, whatThen } from '../src/outgoing.ts'
 import type { Looked } from '../src/outgoing.ts'
 import { sh, tmp } from './helpers.ts'
 import { lane } from './review-shape.ts'
@@ -650,7 +650,7 @@ test('at most twenty places are said and how many more, what to do, and the comm
   assert.match(loud?.why ?? '', /in 26 places$/)
   assert.deepEqual([loud?.lines[0], loud?.lines[19], loud?.lines[20]], [`  commit ${c}, a.txt line 1: ${FISH}`, `  commit ${c}, a.txt line 20: ${FISH}`, '  and 6 more'])
   const then = whatThen(l, false, byHand)
-  assert.match(then[0] ?? '', /^the work is done and committed here, and was not sent\. This is kept nowhere but above: to see it again, which is free: npm run engine -- outgoing --repo "/)
+  assert.match(then[0] ?? '', /^the work is done and committed here, and was not sent\. This is kept nowhere but above\. To look through the branch as it is by then, which is free and asks origin nothing, so it may say other than this: npm run engine -- outgoing --repo "/)
   assert.deepEqual(then.slice(3), [
     'where "big fish" may be public:', '  in some/where: npm run engine -- outgoing --add "big fish" --except some/where', '  everywhere: npm run engine -- outgoing --drop "big fish"',
     `if it may go out as it is, push it by hand, which is free. In ${r.dir}:`, '  git push origin x:refs/heads/big-fish',
@@ -664,6 +664,31 @@ test('at most twenty places are said and how many more, what to do, and the comm
   const quiet = [heldBack(q, true)?.why, ...(heldBack(q, true)?.lines ?? []), ...whatThen(q, true, byHand)].join('\n')
   assert.doesNotMatch(quiet, /fish|red|door/i)
   for (const words of ['its message: name 2 of your list', 'the name of a file: name 2 of your list', 'that file line 1: name 1 of your list', "the branch's name: name 2 of your list", '--drop <name 2>', 'refs/heads/<the branch>']) assert.ok(quiet.includes(words), `${words}\n${quiet}`)
+})
+
+test("where the checkout's folder, its address or its base has a listed name, a quiet text has what stands for it, and says where each is told", () => {
+  const r = lane()
+  listed(r, names('red door', 'big fish'))
+  const dir = path.join(tmp('engine-named-'), 'big-fish')
+  sh(r.dir, 'worktree', 'add', '-q', '-b', 'work', dir)
+  const IS = '<the checkout> is the folder that this start names as its repo'
+  assert.deepEqual(hushed(dir, r.data).lines([`free: npm run engine -- outgoing --repo "${dir}"`, `In ${dir}:`]), ['free: npm run engine -- outgoing --repo "<the checkout>"', 'In <the checkout>:', IS])
+  // The launch's refusal is kept too.
+  assert.deepEqual(atLaunch(dir, r.data, 'push'), [])
+  sh(dir, 'commit', '-q', '--allow-empty', '-m', 'the red door')
+  const said = atLaunch(dir, r.data, 'push').join('\n')
+  assert.ok(said.endsWith(`--repo "<the checkout>". A start without --then goes. ${IS}`), said)
+  assert.doesNotMatch(said, /big.?fish|red.?door/i)
+  // Its base, and an address that has no owner/repo.
+  sh(dir, 'update-ref', 'refs/remotes/origin/big-fish', 'HEAD~1')
+  sh(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/big-fish')
+  sh(dir, 'remote', 'set-url', 'origin', '/srv/Big-Fish/x.git')
+  assert.deepEqual(hushed(dir, r.data).lines(['1 commit that origin/big-fish does not have', 'gh pr create --base big-fish --head work', 'to /srv/big-fish/x.git']).slice(0, 3), ['1 commit that origin/<the base> does not have', 'gh pr create --base <the base> --head work', 'to <this repository>'])
+  // Nothing is hidden where no name is in it, and all of it where the list cannot be read.
+  listed(r, names('red door'))
+  assert.deepEqual(hushed(dir, r.data).lines([dir]), [dir])
+  listed(r, '{')
+  assert.equal(hushed(dir, r.data).text(dir), '<the checkout>')
 })
 
 test('a name that is no plain text is not put into a command, and no file name moves the cursor', () => {
