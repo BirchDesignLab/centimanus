@@ -23,10 +23,10 @@ test('what a program says right before it ends is heard, and it has gone only af
 })
 
 test('a program has gone soon after its end, also when something it started keeps its output open', async () => {
-  const left = 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: ["ignore", "inherit", "ignore"], windowsHide: true, detached: true }); setTimeout(() => process.exit(0), 300)'
-  let ended = 0
-  const from = Date.now()
-  const pipe = open(program(left), at, { line() {}, gone: () => { ended = Date.now() } })
+  const left = 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: ["ignore", "inherit", "ignore"], windowsHide: true, detached: true }); setTimeout(() => { console.log("{}"); process.exit(0) }, 300)'
+  let [from, ended] = [0, 0]
+  // From its last word on: how long it took to start is this machine's.
+  const pipe = open(program(left), at, { line: () => { from = Date.now() }, gone: () => { ended = Date.now() } })
   await within('the end of the program', pipe.gone)
-  assert.ok(ended - from < 4_000, `it took ${ended - from} ms`)
+  assert.ok(from && ended - from < 4_000, `it took ${ended - from} ms`)
 })
