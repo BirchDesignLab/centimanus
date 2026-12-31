@@ -68,13 +68,13 @@ export const ENGINE_OPTIONS: readonly EngineOption[] = [
   { key: 'then', flag: '--then', kinds: ['wave', 'session'], shape: ['push', 'pr'] },
 ]
 
-const fits = (shape: OptionShape, v: unknown): boolean =>
+export const fits = (shape: OptionShape, v: unknown): boolean =>
   shape === 'text' ? typeof v === 'string' && v.trim() !== ''
     : shape === 'flag' ? typeof v === 'boolean'
       : shape === 'minutes' ? typeof v === 'number' && Number.isFinite(v) && v > 0
         : typeof v === 'string' && shape.includes(v)
 
-const shapeText = (shape: OptionShape): string =>
+export const shapeText = (shape: OptionShape): string =>
   shape === 'text' ? 'a non-empty string' : shape === 'flag' ? 'true or false' : shape === 'minutes' ? 'a number of minutes above 0' : shape.map((v) => `"${v}"`).join(' or ')
 
 // The flags a step's options print as, in the table's order. A flag set false prints nothing.
@@ -129,7 +129,7 @@ export type Parsed = { ok: true; program: Program } | { ok: false; problems: Pro
 // positive whole number, or letters, digits, dots, dashes and underscores that start and end with a
 // letter or digit, at most 40 characters, with no leading zero. Copied, not imported: the conductor
 // never imports the engine. If the engine's rule changes, change this one.
-const TASK_NAME = /^(?!0)[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9])?$/
+export const TASK_NAME = /^(?!0)[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9])?$/
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const NEED = /^(merged|done|ruled):(\S+)$/
