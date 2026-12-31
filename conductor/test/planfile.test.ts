@@ -206,3 +206,10 @@ test('a task heading inside an HTML comment is marked, since the kit reads it; i
   assert.deepEqual(tasks[0]?.body.map((l) => l.text), ['one', 'two'])
   assert.equal(said(taskFaults([{ line: 9, raw: { id: 'a', tasks: '1,2' } }], tasks)), '9: task 2 is inside an HTML comment, at line 4: nobody sees it on GitHub, and a run would still read it')
 })
+
+test('a row cut off by a blank line is said with no bar in front, and when it is indented as code', () => {
+  for (const row of ['b | 2', 'go | |', '    | b | 2 |', '\t| b |', '      b | 2']) {
+    assert.match(said(stepsTable(table('Step | Tasks', '--- | ---', 'a | 1', '', row)).faults), /^7: this row is not part of the table/, row)
+  }
+  assert.equal(said(stepsTable(table('Step | Tasks', '--- | ---', 'a | 1', '', 'Words with a \\| in them.', '', 'More words.')).faults), '')
+})

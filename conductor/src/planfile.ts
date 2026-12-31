@@ -167,6 +167,8 @@ function cellsOf(line: string): string[] {
   return out.map((x) => x.trim())
 }
 
+const isRow = (line: string): boolean => line.trimStart().startsWith('|') || cellsOf(line).length > 1
+
 const uncoded = (cell: string): string => cell.replace(/(`+)(.+?)\1(?!`)/g, '$2').trim()
 
 // What ends a table besides a blank line: the start of another block.
@@ -268,7 +270,7 @@ export function stepsTable(text: string): Table {
 
   // A row that a blank line or a comment has cut off would be left out without a word.
   for (let i = section.from + 1; i < section.to; i++) {
-    if ((i < table.from || i >= table.to) && /^ {0,3}\|/.test(shown[i] ?? '')) faults.push({ line: i + 1, text: 'this row is not part of the table: a blank line, a comment or another block ends a table' })
+    if ((i < table.from || i >= table.to) && isRow(shown[i] ?? '')) faults.push({ line: i + 1, text: 'this row is not part of the table: a blank line, a comment or another block ends a table (in words that are no row, a bar is written \\|)' })
   }
   return none()
 }
