@@ -128,6 +128,20 @@ test('any field that changes takes the look and Keep away until the next look', 
   }
 })
 
+test('while a look is out no field takes what is typed, so its answer never stands beside other fields', async (t) => {
+  let end = (_: unknown): void => {}
+  const b = await browser(t, () => new Promise((resolve) => void (end = resolve)))
+  b.store.typePlan(FIELDS)
+  const look = b.store.lookAtPlan()
+  assert.equal(b.draw().split('readOnly=""').length - 1, 5)
+  for (const field of ['file', 'program', 'repo', 'base', 'atOnce']) b.store.typePlan({ [field]: 'other' })
+  end(seen(LOOK))
+  await look
+  assert.match(b.draw(), KEEP)
+  assert.doesNotMatch(b.draw(), /value="other"/)
+  assert.match(b.draw(), /value="build "/)
+})
+
 test('Keep is one post with the digest of the look; then the build is opened and the form is empty', async (t) => {
   const b = await browser(t, (p) => (p.url.endsWith('look') ? seen(LOOK) : { ok: true, project: 'harbor', name: 'build' }))
   b.store.typePlan(FIELDS)
