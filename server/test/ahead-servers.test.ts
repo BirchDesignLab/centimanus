@@ -118,6 +118,41 @@ test('two servers told to start in one moment, each with a good ticket: one of t
   }
 })
 
+test('a server that ends between a start and the name of its run: the next one says what was started and starts nothing, and the run is in the inbox', async (t) => {
+  const data = folder(t)
+  const port = await freePort()
+  const first = await server(t, port, data, 'silent')
+  const { ticket } = await first.post('look', { what })
+  assert.ok((await first.post('start', { ticket })).ok)
+  const begun = async (): Promise<boolean> => (await first.read())?.started.length === 1
+  for (const end = performance.now() + 10_000; !(await begun()) && performance.now() < end; ) await new Promise((r) => setTimeout(r, 20))
+  await first.kill()
+  // The engine goes on without it: the run is registered, and named in the file that nobody waits for any more.
+  const late = rig(t, { data })
+  const run = late.begin(700_000_001, 'C:/work/example-b-a')
+  const outs = (): string[] => fs.readdirSync(path.join(data, 'go')).filter((f) => f.endsWith('.out'))
+  const [out] = outs()
+  assert.ok(out)
+  fs.writeFileSync(path.join(data, 'go', out.replace(/out$/, 'id')), `${run}\n`)
+
+  const p = node(t, '../src/main.ts', [], { ...process.env, CENTIMANUS_DATA: data, CENTIMANUS_PORT: String(port), CENTIMANUS_CODEX_DIR: '', CENTIMANUS_DESKTOP_DIR: '' })
+  // It holds files in the folder, so it is ended before that is taken away.
+  try {
+    await once(p.stdout as NodeJS.EventEmitter, 'data')
+    const get = async <T>(at: string): Promise<T> => (await (await fetch(`http://127.0.0.1:${port}${at}`)).json()) as T
+    const { ahead } = await get<{ ahead: Ahead | null }>('/api/ahead')
+    assert.deepEqual([ahead?.live, ahead?.other, ahead?.ended?.how, ahead?.left], [false, null, 'restart', ['a']])
+    assert.deepEqual(ahead?.started.map((r) => [r.step, r.run, r.spent, r.most]), [['a', null, null, 3]])
+    let rows: string[] = []
+    for (const end = performance.now() + 10_000; !rows.includes(run) && performance.now() < end; await new Promise((r) => setTimeout(r, 50))) rows = (await get<{ rows: { id: string }[] }>('/api/inbox')).rows.map((r) => r.id)
+    assert.ok(rows.includes(run), rows.join())
+    assert.deepEqual([outs(), fs.readdirSync(path.join(data, 'engine-runs'))], [[out], [`${run}.json`]])
+  } finally {
+    p.kill()
+    if (p.exitCode === null && p.signalCode === null) await once(p, 'exit')
+  }
+})
+
 test('while another program is at the file nothing is begun, and what one that is live comes to is written right after', async (t) => {
   const r = rig(t, { steps: [step('a')] })
   fs.mkdirSync(path.dirname(r.file), { recursive: true })

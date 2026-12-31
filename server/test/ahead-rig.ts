@@ -33,7 +33,7 @@ type Out = { step: string; run: string; pid: number; args: string[]; exit: (code
 const said = (v: unknown): Ran => ({ started: true, code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '', timedOut: false })
 
 // `data`: the folder of another one, to be a second server over it.
-export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, unknown>[]; atOnce?: number; plan?: string; cap?: number; data?: string; port?: number } = {}) {
+export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, unknown>[]; atOnce?: number; plan?: string; cap?: number; data?: string; port?: number; waitMs?: number } = {}) {
   const data = o.data ?? fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-ahead-'))
   if (o.data === undefined) t.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))
   const briefs = path.join(data, 'briefs')
@@ -148,7 +148,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
       key: async (key) => world.key?.() ?? (key === KEY ? { ok: true } : { ok: false, error: 'that is not the key', key: true }),
       runs: { waits: () => 'no', known: () => true, over: () => true, left: async () => ({ left: '' }), look: () => {} },
       now: () => at,
-      waitMs: 300,
+      waitMs: o.waitMs ?? 300,
     })
     const ahead = createAhead({
       data, port: o.port ?? 7001, engine, work, way: go.way, now: () => at, onChange: () => void seen.notified++,

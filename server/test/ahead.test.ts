@@ -774,6 +774,17 @@ test('after its time nothing is started, what runs is left to finish, and the ti
   assert.deepEqual([r.started(), r.outs.map((x) => x.step), r.state().left], [['a', 'b'], ['b'], ['b', 'c', 'd']])
 })
 
+test('the person ends it, or its time runs out, while the last read before a start is out: that start is not made', async (t) => {
+  for (const [how, meanwhile] of [['you', (r: Rig) => r.ahead.stop({ key: KEY })], ['time', (r: Rig) => r.later(6 * HOUR)]] as const) {
+    const r = rig(t, { steps: [step('b')] })
+    await atTheLast(r, () => meanwhile(r))
+    await r.settled()
+    ended(r, how, /./, null)
+    assert.deepEqual([r.seen.starts, r.state().started], [[], []])
+    assert.deepEqual(r.seen.asks.at(-1)?.at(-1), '--show', 'it was looked at, and no more')
+  }
+})
+
 test('its time can run out between the look at a step and its start: then it is not started', async (t) => {
   const r = rig(t, { steps: [step('a')] })
   r.world.ask = (a) => (a.at(-1) === '--show' && r.later(2 * HOUR), null)

@@ -16,7 +16,7 @@ import './build.css'
 const VENDORS = { claude: 'Claude', codex: 'Codex' }
 const NO_PULL = 'With no pull request there is nothing for you to merge, so it stops once this step is complete.'
 const THEN = { pr: 'Then its branch is pushed and a pull request is opened.', push: `Then its branch is pushed. ${NO_PULL}` }
-const smallCalls = (n: number): string => (n === 0 ? '' : `, and up to ${n} small ${n === 1 ? 'one' : 'ones'} before them`)
+const smallCalls = (n: number): string => (n === 0 ? '' : `, and up to ${n} small Haiku ${n === 1 ? 'call' : 'calls'} before them`)
 const forHours = (n: number): string => `for ${n} ${n === 1 ? 'hour' : 'hours'}`
 
 const Lines = ({ of }: { of: string[] }) => (
@@ -147,10 +147,12 @@ const sureWords = ({ steps, sure, all }: AheadLook): string =>
 function lookLines(look: AheadLook, now: number): [string, string[]][] {
   const rows = look.steps.map((c): [string, string[]] => [c.step, coversWords(c)])
   if (look.left.length > 0) rows.push(['Not one of them', look.left.map((l) => `${l.step}: ${l.why}`)])
+  const small = look.steps.reduce((n, c) => n + c.small, 0)
   rows.push(
-    ['All together', [`At most ${paidCalls(look.cap)}. ${sureWords(look)}`]],
+    ['All together', [`At most ${paidCalls(look.cap)}. ${sureWords(look)}`, ...(small > 0 ? [`Up to ${small} of these ${small === 1 ? 'is a small Haiku call' : 'are small Haiku calls'}, at most one before each run: it reads how full Claude's windows are, where what is known of them is old.`] : [])]],
+    ['Its folder', ['Copied into each folder: what .worktreeinclude in the repository names, a .env among it where it does.', 'Linked there: the folders that worktree.symlinkDirectories names, in .claude/settings.json and .claude/settings.local.json.']],
     ['Until', [`${stamp(look.until, now)}, if you say so now. After that nothing is started, and what runs is left to finish.`]],
-    ['Before each', ["It is looked at once more. Its folder is made, with what the project's own files say goes along. If who would be paid, its cap, its file or the program is not as it is here, or who is paid has no room, it stops, also where the step says to wait."]],
+    ['Before each', ["It is looked at once more. Its folder is made. If who would be paid, its cap, its file or the program is not as it is here, or who is paid has no room, it stops, also where the step says to wait."]],
   )
   return rows
 }

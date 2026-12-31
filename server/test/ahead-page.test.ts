@@ -2,15 +2,17 @@
 // stand-in answers where the server would. No browser, no server, no network, no engine.
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { known } from '../../conductor/src/known.ts'
 import type { Run } from '../../conductor/src/runs.ts'
 import { rowWords, sentence, stopWaits } from '../../web/src/build/words.ts'
+import { pingName } from '../../engine/src/seats/claudeping.ts'
 import { clock } from '../../web/src/time.ts'
 import { aheadInput } from '../src/ahead.ts'
-import type { Ahead, AheadLook, WorkProgramRow, WorkView } from '../src/types.ts'
+import type { Ahead, AheadCovers, AheadLook, WorkProgramRow, WorkView } from '../src/types.ts'
 import { rig } from './ahead-rig.ts'
 import { asking, merged, MIN, NOW, open, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
@@ -189,9 +191,32 @@ test('a look shows each step with who is paid, its cap and what is pushed, the e
   const drawn = await b.draw()
   assert.match(drawn, /<button type="button"[^>]*>Go ahead: at most (<!-- -->)?6 paid calls(<!-- -->)?, (<!-- -->)?for 6 hours<\/button>/)
   const text = drawn.slice(drawn.indexOf('go__confirm')).replace(/<[^>]*>/g, ' ')
-  for (const says of [/b +Codex, at most 3 paid calls\. Then its branch is pushed and a pull request is opened\. +every label: codex &lt;b&gt;/, /c +Claude, at most 4 paid calls, and up to 1 small one before them\./, /g +At most 3 paid calls\. Then nothing is pushed\. .*it stops once this step is complete/, /h +Codex, at most 3 paid calls\. Then its branch is pushed\. With no pull request there is nothing for you to merge, so it stops once this step is complete/, /Not one of them +f: the kit is not there/, /At most 6 paid calls\. They can take 8, so it is enough for 1 of the 4 for certain/, /what runs is left to finish/, /Its folder is made/, /or who is paid has no room, it stops, also where the step says to wait/]) assert.match(text, says)
+  for (const says of [/b +Codex, at most 3 paid calls\. Then its branch is pushed and a pull request is opened\. +every label: codex &lt;b&gt;/, /c +Claude, at most 4 paid calls, and up to 1 small Haiku call before them\./, /g +At most 3 paid calls\. Then nothing is pushed\. .*it stops once this step is complete/, /h +Codex, at most 3 paid calls\. Then its branch is pushed\. With no pull request there is nothing for you to merge, so it stops once this step is complete/, /Not one of them +f: the kit is not there/, /At most 6 paid calls\. They can take 8, so it is enough for 1 of the 4 for certain/, /what runs is left to finish/, /Its folder is made/, /or who is paid has no room, it stops, also where the step says to wait/]) assert.match(text, says)
   assert.ok(text.includes(clock(UNTIL)), text)
   assert.doesNotMatch(drawn, /the-ticket|k{32}/)
+})
+
+test('before the yes it is said what a small call is and how many may come, and what is copied and linked into each folder, with where that is named', async (t) => {
+  const shown = async (...steps: AheadCovers[]): Promise<string> => {
+    const b = await browser(t, { answer: () => ({ ...SEEN, look: { ...LOOK, steps } }) })
+    b.store.typeAhead(ID, FILLED)
+    b.store.openAhead(ID, true)
+    await ask(b)
+    const drawn = await b.draw()
+    return drawn.slice(drawn.indexOf('go__confirm')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+  }
+  const two = await shown(covers('b', { small: 1 }), covers('c', { small: 3 }), covers('d'))
+  assert.ok(two.includes(`Up to 4 of these are small ${pingName()} calls, at most one before each run: it reads how full Claude&#x27;s windows are, where what is known of them is old.`), two)
+  assert.ok((await shown(covers('c', { small: 1 }))).includes(`Up to 1 of these is a small ${pingName()} call`))
+  const none = await shown(covers('b'))
+  assert.doesNotMatch(none, /small/)
+  for (const says of [two, none]) {
+    assert.ok(says.includes('Copied into each folder: what .worktreeinclude in the repository names, a .env among it where it does.'), says)
+    assert.ok(says.includes('Linked there: the folders that worktree.symlinkDirectories names, in .claude/settings.json and .claude/settings.local.json.'), says)
+  }
+  // The names are the engine's own.
+  const bring = fs.readFileSync(path.join(import.meta.dirname, '../../engine/src/bring.ts'), 'utf8')
+  for (const name of ['.worktreeinclude', 'symlinkDirectories', '.claude/settings.json', '.claude/settings.local.json']) assert.ok(bring.includes(name))
 })
 
 test('one click is one yes: the ticket alone is posted, once, and where it stands is read right after', async (t) => {
