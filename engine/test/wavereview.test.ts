@@ -321,7 +321,7 @@ test('a stop between a call that failed and its being made again pays for nothin
     if (/^1 call\(s\) failed in it/.test(l)) process.emit('SIGINT')
   }
   assert.equal(await waveCommand(s.argv), 3, text(s))
-  assert.deepEqual([s.codex.calls.length, s.outward], [1, []])
+  assert.deepEqual([s.codex.calls.length, runs(s).length, s.outward], [1, 2, []])
 })
 
 // ---------- going on keeps the way open ----------
