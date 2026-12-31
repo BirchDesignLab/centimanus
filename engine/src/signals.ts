@@ -17,6 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Line } from './journal.ts'
 import { ROOT, git } from './paths.ts'
+import type { Vendor } from './seats/vendors.ts'
 
 export const SOURCE = 'centimanus/engine'
 export const EMITTER = SOURCE.replace(/\//g, '-')
@@ -24,7 +25,6 @@ export const FEEDBACK_DIR = 'feedback'
 // A call that filled this much of its context is said on the terminal (runtime.ts), and signalled.
 export const CONTEXT_SAID = 0.8
 
-export type Vendor = 'claude' | 'codex'
 export type Tool = 'centimanus' | 'kit'
 export type Detail = Record<string, string | number | boolean>
 export type Draft = { at: string; signature: string; tool?: Tool; vendor?: Vendor; count?: number; text?: string; detail?: Detail; ref?: string }

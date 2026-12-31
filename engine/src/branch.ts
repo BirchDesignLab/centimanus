@@ -17,6 +17,7 @@ import type { RunEnd, SeatMap, SeatRule, Walked } from './runtime.ts'
 import type { Seat } from './seats/types.ts'
 import { claudeEffort, codexEffort } from './seats/effort.ts'
 import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
+import type { Vendor } from './seats/vendors.ts'
 import { catchStrays } from './strays.ts'
 
 // The first line of a call in a journal: reserved and paid for, or replayed from the run before.
@@ -318,7 +319,7 @@ export type BranchOptions = {
   at: string | null // null lists the calls
   showPrompt: boolean
   cap?: number // always there when a branch is asked for
-  on?: 'claude' | 'codex'
+  on?: Vendor
   model?: string
   effort?: string
   prompt?: string // the file

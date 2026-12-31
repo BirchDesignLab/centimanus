@@ -13,9 +13,9 @@
 // null for that step: not known, never a negative. So does a window that a reading does not name (an
 // account may have no five-hour one), which is not a reset.
 
-import type { Vendor } from './budget.ts'
 import type { Limits, Window } from './seats/room.ts'
 import type { Usage } from './seats/types.ts'
+import type { Vendor } from './seats/vendors.ts'
 
 export type Step = { fiveHour: number | null; weekly: number | null }
 export type Points = Step & { overlapped: number }

@@ -35,6 +35,7 @@
     "engine/test/review.test.ts": 15,
     "engine/test/runfolder.test.ts": 25,
     "engine/test/seatcommit.test.ts": 35,
+    "engine/test/vendors.test.ts": 50,
     "scripts/ci/shards.test.mjs": 15,
     "talk/test/claude.test.ts": 75,
     "talk/test/codex.test.ts": 30,

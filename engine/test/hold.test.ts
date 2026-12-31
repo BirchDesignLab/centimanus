@@ -15,7 +15,8 @@ import { heard, holdOne, LOCK } from '../src/hold.ts'
 import type { HoldAnswer } from '../src/hold.ts'
 import { wantsPing } from '../src/seats/claudeping.ts'
 import { claudeLimits, oldFigures } from '../src/seats/room.ts'
-import type { Limits, Vendor } from '../src/seats/room.ts'
+import type { Limits } from '../src/seats/room.ts'
+import type { Vendor } from '../src/seats/vendors.ts'
 import { fixture, limits, tmp } from './helpers.ts'
 
 const NOW = Date.parse('2026-12-14T18:00:00Z')

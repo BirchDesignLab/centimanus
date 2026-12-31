@@ -9,12 +9,13 @@ import type { Finish } from './seatcommit.ts'
 import { noGate, takeGate } from './show.ts'
 import type { Gate } from './show.ts'
 import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
+import type { Vendor } from './seats/vendors.ts'
 import { FLAGS_ALONE } from './wave.ts'
 import type { Then } from './wave.ts'
 
 export type BriefOptions = {
   text: string // the brief
-  on: 'claude' | 'codex'
+  on: Vendor
   repo: string
   cap: number
   model: string

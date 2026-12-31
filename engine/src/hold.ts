@@ -26,7 +26,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { callsOut, keepClaudeLimits, roomDir, tryMark } from './budget.ts'
 import type { Mark } from './budget.ts'
 import { carryOn, claudeHold, claudeLimits, codexMayStart, inForce, limitsFile, readLimits } from './seats/room.ts'
-import type { Limits, Vendor } from './seats/room.ts'
+import type { Limits } from './seats/room.ts'
+import type { Vendor } from './seats/vendors.ts'
 
 export const LOCK = 'hold.lock'
 const LOCK_MS = 10_000

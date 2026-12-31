@@ -8,8 +8,8 @@ import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { runProcess, seatEnv } from './proc.ts'
+import type { Vendor } from './vendors.ts'
 
-export type Vendor = 'claude' | 'codex'
 export type SignInOptions = {
   env: NodeJS.ProcessEnv
   proc: typeof runProcess

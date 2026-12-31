@@ -17,7 +17,8 @@ import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
 import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
-import type { Limits, Room, SignIn, SignInOptions, Vendor } from './seats/room.ts'
+import type { Limits, Room, SignIn, SignInOptions } from './seats/room.ts'
+import type { Vendor } from './seats/vendors.ts'
 import { readClaudeLimits } from './budget.ts'
 import { pingLine, wantsPing } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
@@ -70,7 +71,7 @@ export type Checked = {
   codex: Room | null // null when no rule gives Codex a seat
   claude: Room | null // null when, once settled, no rule gives Claude a seat
   // The vendors whose window refused the launch, with the reset when it is known: one of `reasons` each.
-  roomRefused?: Array<{ vendor: 'codex' | 'claude'; until: number | null }>
+  roomRefused?: Array<{ vendor: Vendor; until: number | null }>
   fallback: boolean // Codex's seats went to the named fallback
   sameVendor: boolean // after settling, every seat is one vendor's
   marks: string[] // folders whose added files are marked at the run's end, relative to the top

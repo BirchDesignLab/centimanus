@@ -5,7 +5,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { callsOut, isVendor, keepClaudeLimits, markOut, readClaudeLimits } from './budget.ts'
+import { callsOut, keepClaudeLimits, markOut, readClaudeLimits } from './budget.ts'
 import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
 import type { Holding, Lock } from './checkout.ts'
 import { JOURNAL_FILE, Journal, hashOf, keyOf } from './journal.ts'
@@ -25,6 +25,8 @@ import type { Beat } from './seats/heartbeat.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
+import { isVendor } from './seats/vendors.ts'
+import type { Vendor } from './seats/vendors.ts'
 import { CONTEXT_SAID, feedbackWriter } from './signals.ts'
 import type { Writer } from './signals.ts'
 
@@ -897,7 +899,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       let holds = 0
       let atOnce = false // whether it was already made again at once, its named reset having passed
       // When this call began to wait on a vendor's window, and which: said as room:held when the wait ends.
-      let heldFrom: { at: number; vendor: 'claude' | 'codex' } | null = null
+      let heldFrom: { at: number; vendor: Vendor } | null = null
       const heldEnds = (at: number): void => {
         if (heldFrom) st.signals?.held({ at: new Date(at).toISOString(), vendor: heldFrom.vendor, minutes: (at - heldFrom.at) / 60_000, refused: false })
         heldFrom = null

@@ -13,6 +13,8 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { mock, test } from 'node:test'
+import { COSTS } from '../../conductor/src/costs.ts'
+import { parseProgram } from '../../conductor/src/program.ts'
 import { changedRule, laterSeat, parseBranch, sameSeat } from '../src/branch.ts'
 import { briefSeatMap, parseBrief, runOptions } from '../src/brief.ts'
 import { keepClaudeLimits, markOut } from '../src/budget.ts'
@@ -27,9 +29,9 @@ import type { Guard } from '../src/preflight.ts'
 import { run } from '../src/runtime.ts'
 import type { RunSpec, SeatMap, SeatRule } from '../src/runtime.ts'
 import { engineCommits } from '../src/seatcommit.ts'
-import { claudeSeat } from '../src/seats/claude.ts'
+import { claudeResult, claudeSeat } from '../src/seats/claude.ts'
 import { pingClaude } from '../src/seats/claudeping.ts'
-import { codexSeat } from '../src/seats/codex.ts'
+import { codexResult, codexSeat, readRollout } from '../src/seats/codex.ts'
 import type { Builds } from '../src/seats/defaults.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply } from '../src/seats/fake.ts'
@@ -37,6 +39,7 @@ import type { ProcResult, runProcess } from '../src/seats/proc.ts'
 import { isUsageWall, signIn, wallUntil } from '../src/seats/room.ts'
 import type { Limits, SignInOptions, Window } from '../src/seats/room.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
+import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor, rowOf } from '../src/seats/vendors.ts'
 import { fixture, guard, limits, repo, signedIn, tmp } from './helpers.ts'
 
 const BOTH = ['claude', 'codex'] as const
@@ -75,6 +78,38 @@ function named(json: string, names: Record<string, string>): string {
 }
 const scrubbed = <T>(v: T, names: Record<string, string>): T => JSON.parse(named(JSON.stringify(v), names)) as T
 const SESSION = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}/
+
+// ---------- the rows ----------
+test("a row for each vendor, and a name that is nobody's is no vendor", () => {
+  assert.deepEqual(VENDOR_NAMES, [...BOTH])
+  assert.ok(isVendor(DEFAULT_VENDOR))
+  for (const no of ['another', '', 'toString', '__proto__', 'constructor', undefined, null, 1]) assert.equal(isVendor(no), false, String(no))
+  assert.deepEqual([rowOf('codex') === VENDORS.codex, rowOf('another'), rowOf('toString')], [true, null, null])
+  for (const v of VENDOR_NAMES) {
+    const { build, review, headCheck, fallback, ping } = VENDORS[v].models
+    assert.deepEqual([build.seat, review.seat, headCheck.seat], [v, v, v], 'its own models are its own')
+    assert.notEqual(fallback?.seat, v, 'and it never falls back on itself')
+    assert.equal(ping !== null, VENDORS[v].budget.pingAfterMin !== undefined, 'an age to ping at goes with a ping')
+  }
+})
+
+test('what a row says that its program reports is what its adapter reads', () => {
+  const ran = (events: unknown[]): ProcResult => ({ code: 0, stdout: events.map((e) => `${JSON.stringify(e)}\n`).join(''), stderr: '', timedOut: false, started: true, ms: 1 })
+  const claude = claudeResult(ran([{ type: 'assistant', message: { usage: { input_tokens: 5 } } }, { type: 'result', result: 'ok', total_cost_usd: 0.1, permission_denials: [{}] }]), { timeoutMs: 1 }, 's')
+  const codex = codexResult(ran([{ type: 'turn.completed', usage: { input_tokens: 5 } }]), 'ok', { timeoutMs: 1 })
+  // Codex's context is in its rollout, not in its stream.
+  const rollout = readRollout(fs.readFileSync(fixture('codex/rollout-token-count.jsonl'), 'utf8'))
+  assert.deepEqual(VENDORS.claude.reports, { dollars: claude.costUsd !== null, refusals: claude.denials !== null, context: Boolean(claude.context) })
+  assert.deepEqual(VENDORS.codex.reports, { dollars: codex.costUsd !== null, refusals: codex.denials !== null, context: rollout.context !== null })
+})
+
+// The conductor may not import the engine, so it has a list of its own.
+test("the conductor's vendors are the engine's", () => {
+  const says = (on: string): string => JSON.stringify(parseProgram(JSON.stringify({ version: 1, name: 'p', project: 'p', steps: [{ id: 'a', kind: 'session', on }] })))
+  for (const v of VENDOR_NAMES) assert.doesNotMatch(says(v), /on must be/, v)
+  assert.ok(says('another').includes(JSON.stringify(`on must be ${VENDOR_NAMES.map((v) => `"${v}"`).join(' or ')}`).slice(1, -1)), says('another'))
+  assert.deepEqual(Object.keys(COSTS.windowPerCall).sort(), [...VENDOR_NAMES].sort())
+})
 
 // ---------- what each program is started with ----------
 const EFFORTS = [undefined, 'low', 'medium', 'high', 'xhigh', 'max']
