@@ -207,11 +207,27 @@ test('nothing is pushed when HEAD is another commit than the approved one, the t
 test('the push is said as it begins, and whether a pull request may still be opened is asked once it is over', async () => {
   for (const may of [true, false]) {
     const p = pushes()
-    const left = await pushApproved({ ...to, run: p.run, steps: { pushing: () => { p.ran.push('pushing') }, opening: async () => { p.ran.push('opening'); return may } } })
+    const left = await pushApproved({ ...to, run: p.run, steps: { stopped: async () => false, pushing: () => { p.ran.push('pushing') }, opening: async () => { p.ran.push('opening'); return may } } })
     const at = (l: string): number => p.ran.findIndex((x) => x.startsWith(l))
     assert.equal(at('pushing') + 1, at('git push'), p.ran.join('\n'))
     assert.ok(at('opening') > at('git push'))
     assert.deepEqual([at('gh pr create'), left?.pushed], may ? [at('opening') + 1, undefined] : [-1, true])
+  }
+})
+
+test('a stop is asked for once HEAD and the tree are read, and nothing comes between its answer and the push', async () => {
+  for (const stop of [true, false]) {
+    const p = pushes()
+    let asked = false
+    const steps = { stopped: async () => { p.ran.push('stopped'); return asked }, pushing: () => { p.ran.push('pushing') }, opening: async () => true }
+    // It comes while the tree is being read.
+    const tree = (): Tree => {
+      p.ran.push('tree')
+      asked = stop
+      return { ok: true, paths: [] }
+    }
+    assert.deepEqual(await pushApproved({ ...to, run: p.run, steps, tree }), stop ? { why: 'the launch was stopped', pushed: false } : null)
+    assert.deepEqual(p.ran.slice(0, 5), ['git rev-parse HEAD', 'tree', 'stopped', ...(stop ? [] : ['pushing', `git push origin ${R1}:refs/heads/lane`])])
   }
 })
 

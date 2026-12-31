@@ -341,6 +341,23 @@ test('a stop during the push: no pull request follows, and both sides say so', a
   }
 })
 
+test('a stop that comes while HEAD and the tree are read right before the push ends it: nothing is pushed', async () => {
+  // The two are read one after the other and nothing is let in between: what comes meanwhile waits to be asked for.
+  for (const how of ['a stop file', 'Ctrl-C']) {
+    const s = setup()
+    outside((_, args) => {
+      if (args[0] !== 'rev-parse') return undefined
+      if (how === 'Ctrl-C') process.emit('SIGINT')
+      else fs.writeFileSync(stopFile(s.data, idOf(s, 1)), '')
+      return undefined
+    })
+    assert.equal(await waveCommand(s.argv), 3, `${how}: ${text(s)}`)
+    assert.deepEqual(s.outward, [], how)
+    inOrder(text(s), ['nothing was pushed: the launch was stopped', PUSH(s), OPEN, AGAIN])
+    assert.ok(!fs.existsSync(pushFile(s.data, idOf(s, 1))), 'the push had not begun')
+  }
+})
+
 test('stop says only what it knows of a launch that is past the push, over, or does not answer', async () => {
   const s = setup()
   assert.equal(await waveCommand(s.argv), 0, text(s))

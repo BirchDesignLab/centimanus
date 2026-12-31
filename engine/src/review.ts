@@ -336,9 +336,9 @@ export const runIn = (cwd: string): Runs => (cmd, args) => {
   return { status: got.status, out: `${got.stdout ?? ''}${got.stderr ?? ''}`.trim() || String(got.error ?? '') }
 }
 
-// What a launch does around the push: `pushing` is told as it begins, and `opening` is asked before the pull
+// What a launch does around the push: `stopped` is asked right before it, `pushing` is told as it begins, and `opening` is asked before the pull
 // request, whether that may still be opened. So a stop knows which of the two it came before (stop.ts).
-export type Steps = { pushing: () => void; opening: () => Promise<boolean> }
+export type Steps = { stopped: () => Promise<boolean>; pushing: () => void; opening: () => Promise<boolean> }
 // What was not done, and whether the commit is pushed all the same. `failed`: git or gh said no.
 export type Left = { why: string; pushed: boolean; failed?: true }
 
@@ -352,6 +352,8 @@ export async function pushApproved(o: { then: Then; branch: string; onto: string
   if (head.status !== 0 || head.out.toLowerCase() !== o.sha) return not(`is at ${head.status === 0 ? head.out.slice(0, 12) : 'a commit that cannot be read'}`)
   const tree = o.tree()
   if (!tree.ok || tree.paths.length) return not(tree.ok ? 'holds changes that are not in it' : 'cannot be read')
+  // Last, since the two above take a while and hear nothing: a stop that came meanwhile is let in here.
+  if (await o.steps?.stopped()) return { why: 'the launch was stopped', pushed: false }
   o.steps?.pushing()
   const pushed = o.run('git', ['push', 'origin', `${o.sha}:refs/heads/${o.branch}`])
   if (pushed.status !== 0) return { why: `the review approves ${o.branch}, and it was not pushed: ${tail(pushed)}`, pushed: false, failed: true }

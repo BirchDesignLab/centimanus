@@ -436,7 +436,7 @@ async function goneOn(first: Launched, retries: number, own: Own): Promise<Launc
 // it came to, how far the launch is lies beside each of its runs (pushFile) from before the push on: `push`,
 // `pr` once a pull request may be opened, `done`. A request made while it says `push` is taken before the pull
 // request; once that is being opened none is taken any more.
-type Whole = Steps & { signal: AbortSignal; over: (runId: string) => void; stopped: () => Promise<boolean> }
+type Whole = Steps & { signal: AbortSignal; over: (runId: string) => void }
 async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) => Promise<number>): Promise<number> {
   if (!then) return work(undefined)
   const c = new AbortController()
