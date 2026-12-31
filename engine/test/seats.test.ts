@@ -10,7 +10,7 @@ import { claudeArgs, claudeResult, claudeSeat } from '../src/seats/claude.ts'
 import { codexArgs, codexResult, codexSeat, dropNulls, readRollout, readWindowsSandbox, strictify, windowsSandboxOf } from '../src/seats/codex.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Beat } from '../src/seats/heartbeat.ts'
-import { makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
+import { hider, makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
 import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 
@@ -705,6 +705,23 @@ test('claude: the seat keeps CLAUDE_CODE_OAUTH_TOKEN and nothing else of the age
   } finally {
     for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDECODE', 'ANTHROPIC_API_KEY']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]
   }
+})
+
+test('a value a process is told to hide is out of its files and its result, whole or in pieces, and all else is as it was', async () => {
+  for (const [chunks, out] of [
+    [['a secret b'], 'a [hidden] b'], [['a sec', 'ret b sec'], 'a [hidden] b sec'], [['s', 'e', 'c', 'r', 'e', 't'], '[hidden]'], [['sesecret', 'secretse'], 'se[hidden][hidden]se'], [['nothing'], 'nothing'],
+  ] as const) {
+    const h = hider('secret')
+    assert.equal(chunks.map(h.text).join('') + h.rest(), out)
+  }
+  assert.equal(hider(undefined).text('secret'), 'secret')
+
+  const dir = tmp()
+  const [outFile, errFile] = [path.join(dir, 'out'), path.join(dir, 'err')]
+  const code = 'for (const s of [process.stdout, process.stderr]) { s.write("a sec"); setTimeout(() => s.write("ret b sec"), 50) }'
+  let streamed = ''
+  const r = await runProcess(process.execPath, ['-e', code], { cwd: dir, env: { ...process.env, HIDDEN: 'secret' }, hide: 'HIDDEN', input: '', timeoutMs: 20_000, outFile, errFile, onStdout: (d) => (streamed += d) })
+  assert.deepEqual([r.stdout, r.stderr, streamed, fs.readFileSync(outFile, 'utf8'), fs.readFileSync(errFile, 'utf8')], Array(5).fill('a [hidden] b sec'))
 })
 
 // Heartbeats (#112): the streams heartbeat.test.ts reads, through each seat and the runtime.
