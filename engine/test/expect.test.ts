@@ -390,6 +390,37 @@ test('a start makes the ping only when its look said that it may: one made long 
   assert.equal(paid(near).length, 1, 'the call alone')
 })
 
+// A wave goes on by itself from a run whose call failed, and that may be long after its look.
+test("a wave's own retry makes no ping when the wave was held to a look, and goes on by the figures there are", async () => {
+  const pings = async (held: boolean): Promise<number> => {
+    const { w, argv } = withKit()
+    const age = (min: number): void => {
+      fs.rmSync(path.join(roomDir(w.r.data), 'claude-limits.json'), { force: true })
+      keepClaudeLimits(w.r.data, limits(Date.now(), 10, 10, min * 60_000))
+    }
+    fs.writeFileSync(path.join(installedKit(w.r.dir) as string, 'sdd-wave.js'), "export const meta = {\n  name: 'sdd-wave',\n}\nif (!(await agent('go', { label: 'gate-0', model: 'sonnet', effort: 'low' }))) throw new Error('no')\nreturn { status: 'complete', tasks: [] }\n")
+    const { proc } = seams
+    let [made, calls] = [0, 0]
+    seams.proc = async (bin, args, p) => {
+      if (/^Reply with the single word/.test(p.input)) made++
+      else if (args.includes('-p') && ++calls === 1) {
+        age(61)
+        return { started: true, timedOut: false, ms: 1, code: 1, stdout: '', stderr: 'broke' }
+      }
+      return (proc as NonNullable<typeof proc>)(bin, args, p)
+    }
+    age(5)
+    const all = [...argv, '--name', 'w1', '--builds', 'claude-only', '--retries', '1']
+    const { notChecked, digest } = await lookAt(w, waveCommand, all)
+    assert.deepEqual(notChecked, [])
+    await waveCommand([...all, ...(held ? ['--expect', digest] : [])])
+    assert.equal(calls, 2, said(w))
+    return made
+  }
+  assert.equal(await pings(true), 0)
+  assert.equal(await pings(false), 1, 'one that nobody looked at first makes it, and says so')
+})
+
 // Before the tiers a kit run kept its models by name. What goes on from it goes by that kept map.
 test("a wave's own retry sends the model and the key that its run kept, not what the default names now", async () => {
   const { w, argv } = withKit()

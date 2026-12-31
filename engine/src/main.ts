@@ -376,7 +376,7 @@ async function waveCommand(argv: string[]): Promise<number> {
     if ('refused' in p || p.failed === 0 || p.how === 'capped' || p.how === 'interrupted' || (p.how === 'returned' && p.next === 'nothing')) break
     say('')
     say(`${p.failed} call(s) failed in run ${got.runId}: going on from it, try ${tries + 1} of ${w.retries}`)
-    got = await goOn(got.runId, [], [], tries + 1)
+    got = await goOn(got.runId, [], [], tries + 1, undefined, w.gate.expect !== undefined)
   }
   const p = readPrior(dataDir(), got.runId)
   const complete = !('refused' in p) && p.how === 'returned' && p.outcome?.what === 'complete'
@@ -468,10 +468,11 @@ async function continueCommand(argv: string[]): Promise<number> {
   return briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, finish, !('refused' in p) && p.outcome?.what === 'stopped').complete ? 0 : 3
 }
 
-// Starts the run that goes on from another.
-async function goOn(runId: string, answers: string[], rest: string[], retry?: number, gate?: Gate): Promise<Launched> {
+// Starts the run that goes on from another. `noPing`: it is a wave's own next try, and the wave was held to a
+// look, which cannot have said what this one would pay beside the cap: the figures there are stand.
+async function goOn(runId: string, answers: string[], rest: string[], retry?: number, gate?: Gate, noPing = false): Promise<Launched> {
   const next = await onFrom(runId, answers, rest, retry)
-  return launch(next.o, next.follows, undefined, gate ? { gate } : {})
+  return launch(next.o, next.follows, undefined, { ...(gate ? { gate } : {}), noPing })
 }
 
 // What the run that goes on from another is launched with. `rest`: run's own options, named again.
@@ -743,8 +744,8 @@ async function branchCommand(argv: string[]): Promise<number> {
 // it), and the row's name in the inbox, when it is not the brief's. `asked`: the limits and seats were
 // just said, by the ask of a branch, and are not said again. `gate`: --show, --expect, --run-id-file.
 // `then` and `options`: what the command does beyond the run itself, for the digest. `pass`: what a
-// start passes as --name to be the launch that was looked at.
-type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string }
+// start passes as --name to be the launch that was looked at. `noPing`: goOn says why.
+type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; noPing?: boolean }
 
 // A launch worked out, with nothing started, said or written: all that a look shows and a start runs.
 async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}) {
@@ -798,7 +799,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}) },
     ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
-    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
+    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() && !own.noPing ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
   }
   return {
     spec, facts, limits, args, named, readOnly, web, gitDir, outside, isBrief, name: rowName,
