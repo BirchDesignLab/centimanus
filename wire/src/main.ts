@@ -19,7 +19,7 @@ import type { Install, Start, Vendor } from './install.ts'
 import { readRows } from './log.ts'
 import type { LogRow } from './log.ts'
 import { serve } from './mcp.ts'
-import { answerFromPage, pageState, pair, pairRefusal, readInput } from './page.ts'
+import { answerFromPage, keyFromPage, pageState, pair, pairRefusal, readInput } from './page.ts'
 import { answer, ask, claim, hear, release, render, renderAsks, renderClaims, renderEnds, say, state as stateOf, who } from './wire.ts'
 import type { Call, Result } from './wire.ts'
 
@@ -39,6 +39,7 @@ const USAGE = `wire: who is on this machine, what each holds, and what they say 
   state [--page]           everything, as JSON; --page: what the inbox page is given
   pair                     a new key for the inbox page, shown once
   answer --page            the inbox page's answer: { key, ask, text } on standard input
+  key --page               whether a browser's key is the right one: { key } on standard input
   mcp                      the MCP server, on standard input and output
   print | status | install | uninstall [--vendor claude|codex]
                            register the MCP server with Claude Code and Codex
@@ -75,6 +76,7 @@ const COMMANDS: Record<string, { shape: string; min: number; max: number; own: s
   log: { shape: '[--since <id>]', min: 0, max: 0, own: ['since'] },
   state: { shape: '[--page]', min: 0, max: 0, own: ['page'] },
   pair: { shape: '', min: 0, max: 0, own: [] },
+  key: { shape: '--page', min: 0, max: 0, own: ['page'] },
   mcp: { shape: '', min: 0, max: 0, own: [] },
   print: { shape: '[--vendor claude|codex]', min: 0, max: 0, own: INSTALL },
   status: { shape: '[--vendor claude|codex]', min: 0, max: 0, own: INSTALL },
@@ -235,10 +237,12 @@ export function run(argv: string[], io: Io): number | Promise<number> {
     if (!shape) return refuse(`unknown command ${command}. Commands: ${Object.keys(COMMANDS).join(', ')}`)
     // The page's answer has its three fields on standard input, and no words here.
     const fromPage = command === 'answer' && p.flag.has('page')
-    const allowed = command === 'mcp' ? ['db', 'data'] : command === 'pair' ? ['data'] : fromPage ? ['page', 'db', 'data'] : INSTALLER.has(command) ? shape.own : [...EVERY, ...shape.own]
+    const allowed = command === 'mcp' ? ['db', 'data'] : command === 'pair' ? ['data'] : command === 'key' ? ['page', 'data'] : fromPage ? ['page', 'db', 'data'] : INSTALLER.has(command) ? shape.own : [...EVERY, ...shape.own]
     for (const key of [...Object.keys(p.value), ...p.flag]) if (!allowed.includes(key)) refuse(`${command} takes no --${key}`)
     const { min, max } = fromPage ? { min: 0, max: 0 } : shape
     if (p.pos.length < min || p.pos.length > max) refuse(`usage: wire ${command} ${fromPage ? '--page' : shape.shape}`.trimEnd())
+
+    if (command === 'key' && !p.flag.has('page')) refuse('usage: wire key --page, with { key } on standard input')
 
     // Everything is checked before the file is opened: a wrong command line makes no file.
     const as = p.value.as ?? 'you'
@@ -265,6 +269,13 @@ export function run(argv: string[], io: Io): number | Promise<number> {
     if (command === 'pair') return paired(p, io)
 
     const { file, data } = places(p, io)
+    if (command === 'key') {
+      return readInput(io.input).then((input) => {
+        const said = keyFromPage(input, data)
+        io.out(`${JSON.stringify(said)}\n`)
+        return said.ok ? 0 : 2
+      })
+    }
     // Nothing is opened here: the key is checked before the records file is.
     if (fromPage) {
       return readInput(io.input).then((input) => {

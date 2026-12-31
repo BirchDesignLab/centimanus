@@ -16,14 +16,15 @@
 // AN ANSWER from the page goes to `wire answer --page`, the key and the words on standard input and
 // in no argument, one at a time, with at most 20 more waiting. This file holds no secret and decides nothing about the key: it
 // passes on what the wire said, and only what the wire said. A child that says nothing readable is
-// refused in this file's words, since its standard error could hold what it was given.
+// refused in this file's words, since its standard error could hold what it was given. A KEY for an act
+// that is not the wire's (go.ts) is checked the same way, by `wire key --page`, in a queue of its own.
 
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ROOT } from './config.ts'
 import { envVar } from './env.ts'
-import type { Wire, WireAnswer, WireAnswerInput, WireAnswerResult } from './types.ts'
+import type { KeyCheck, Wire, WireAnswer, WireAnswerInput, WireAnswerResult } from './types.ts'
 
 // What running the wire came to. `error`: the first line it said on standard error.
 export type WireRun = { ok: boolean; stdout: string; error: string; timedOut: boolean }
@@ -158,19 +159,19 @@ export function answerInput(body: unknown): { input: WireAnswerInput } | { error
   return { input: { key, ask, text } }
 }
 
-// What `answer --page` said. Standard error is never passed on. The key is cut out of its words, but
+// What `answer --page` or `key --page` said. Standard error is never passed on. The key is cut out of its words, but
 // not one too short to be anybody's key, which would only garble them.
-function answeredOf(result: WireRun, key: string): WireAnswerResult {
+function answeredOf(result: WireRun, key: string, late = 'see whether the ask still waits before you send it again', failed = 'the wire could not answer'): WireAnswerResult {
   const no = (error: string): WireAnswerResult => ({ ok: false, error, key: false })
-  if (result.timedOut) return no('the wire did not answer in time: see whether the ask still waits before you send it again')
+  if (result.timedOut) return no(`the wire did not answer in time: ${late}`)
   const j = parsed(result.stdout)
   if (result.ok && j?.ok === true) return { ok: true }
-  if (j?.ok !== false || typeof j.error !== 'string') return no('the wire could not answer')
+  if (j?.ok !== false || typeof j.error !== 'string') return no(failed)
   const error = key.length < SHORTEST_KEY ? j.error : j.error.split(key).join('(the key)')
   return { ok: false, error: error.slice(0, 400), key: j.key === true }
 }
 
-export function createWire(o: { data: string; db: string; run?: WireRunner; now?: () => number; onChange?: () => void }): Wire {
+export function createWire(o: { data: string; db: string; run?: WireRunner; now?: () => number; onChange?: () => void }): Wire & { key: KeyCheck } {
   const run = o.run ?? wireChild()
   const now = o.now ?? (() => Date.now())
   const where = ['--data', o.data, '--db', o.db]
@@ -185,6 +186,8 @@ export function createWire(o: { data: string; db: string; run?: WireRunner; now?
   let queue: Promise<unknown> = Promise.resolve()
   // Answers in the queue, the one that is out included.
   let queued = 0
+  let keys: Promise<unknown> = Promise.resolve()
+  let keysQueued = 0
   // The last read: the look taken before it started, when it ended and how long it took.
   let last: { look: string; end: number; took: number; failed: boolean } | null = null
 
@@ -253,6 +256,16 @@ export function createWire(o: { data: string; db: string; run?: WireRunner; now?
         last = null
         keep(unused(now()))
       } else if (!reading && due(look)) read(look)
+    },
+    // With no wire in use too: a browser can be paired before anything has joined.
+    key(key) {
+      if (keysQueued > WIRE_MAX_WAITING) return Promise.resolve({ ok: false, error: 'too many keys are being checked: try again in a moment', key: false })
+      keysQueued++
+      const next = keys
+        .then(async () => answeredOf(await run(['key', '--page', '--data', o.data], JSON.stringify({ key })).catch(() => notRun), key, 'nothing was started', 'the wire could not check the key: nothing was started'))
+        .finally(() => void keysQueued--)
+      keys = next.catch(() => {})
+      return next
     },
     answer({ key, ask, text }) {
       if (queued > WIRE_MAX_WAITING) return Promise.resolve({ ok: false, error: 'too many answers are waiting: send it again in a moment', key: false })

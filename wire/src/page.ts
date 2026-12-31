@@ -157,6 +157,7 @@ export function pair(data: string, now: number): string {
 
 // `unpaired`: there is no key file, and only that. A file that is there and cannot be read, or holds no
 // hash, says nothing of the key in the browser: it is an `error`, and the page keeps its key.
+// This is the only code that checks a key: `key --page` is how another part of the inbox asks it.
 function keyCheck(data: string, key: string): 'right' | 'wrong' | 'unpaired' | { error: string } {
   let text = ''
   for (let i = 0; ; i++) {
@@ -181,9 +182,37 @@ function keyCheck(data: string, key: string): 'right' | 'wrong' | 'unpaired' | {
   return crypto.timingSafeEqual(sha256(key), Buffer.from(hex, 'hex')) ? 'right' : 'wrong'
 }
 
+type Refused = { ok: false; error: string; key: boolean }
+export type PageKey = { ok: true } | Refused
+
+// Null when the key is the one this machine was last paired with.
+function keyRefused(data: string, key: string): Refused | null {
+  const checked = keyCheck(data, key)
+  if (checked === 'right') return null
+  if (checked === 'unpaired') return { ok: false, error: 'no browser is paired with this machine: run npm run wire -- pair in a terminal', key: true }
+  if (checked === 'wrong') return { ok: false, error: 'that is not the key this machine was last paired with: run npm run wire -- pair in a terminal', key: true }
+  return { ok: false, error: checked.error, key: false }
+}
+
+const parsed = (input: string | null, fields: number): Record<string, unknown> | null => {
+  try {
+    const v: unknown = JSON.parse(input ?? '')
+    return v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === fields ? (v as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether a key is the right one, for an act that is not the wire's. The input is `{ key }` and nothing else. */
+export function keyFromPage(input: string | null, data: string): PageKey {
+  const key = parsed(input, 1)?.key
+  if (typeof key !== 'string') return { ok: false, error: 'the input is not { key }', key: false }
+  return keyRefused(data, key) ?? { ok: true }
+}
+
 // ---------- an answer from the page ----------
 
-export type PageAnswered = { ok: true; ask: number } | { ok: false; error: string; key: boolean }
+export type PageAnswered = { ok: true; ask: number } | Refused
 
 /** All of standard input, or null when it is more than an answer can be or cannot be read. */
 export function readInput(input: Readable): Promise<string | null> {
@@ -203,14 +232,7 @@ export function readInput(input: Readable): Promise<string | null> {
 
 // The input is `{ key, ask, text }` and nothing else. Nothing of it is ever quoted back.
 function threeFields(input: string | null): { key: string; ask: number; text: string } | null {
-  let v: unknown
-  try {
-    v = JSON.parse(input ?? '')
-  } catch {
-    return null
-  }
-  if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length !== 3) return null
-  const { key, ask, text } = v as Record<string, unknown>
+  const { key, ask, text } = parsed(input, 3) ?? {}
   return typeof key === 'string' && typeof ask === 'number' && Number.isSafeInteger(ask) && ask > 0 && typeof text === 'string' ? { key, ask, text } : null
 }
 
@@ -221,13 +243,11 @@ export type PageCaller = { data: string; file: string; home: string; cwd: string
  * the key is the proof. The records file is opened only once the key is right.
  */
 export function answerFromPage(input: string | null, o: PageCaller): PageAnswered {
-  const no = (error: string, key = false): PageAnswered => ({ ok: false, error, key })
+  const no = (error: string): PageAnswered => ({ ok: false, error, key: false })
   const fields = threeFields(input)
   if (!fields) return no('the input is not { key, ask, text }')
-  const checked = keyCheck(o.data, fields.key)
-  if (checked === 'unpaired') return no('no browser is paired with this machine: run npm run wire -- pair in a terminal', true)
-  if (checked === 'wrong') return no('that is not the key this machine was last paired with: run npm run wire -- pair in a terminal', true)
-  if (checked !== 'right') return no(checked.error)
+  const refused = keyRefused(o.data, fields.key)
+  if (refused) return refused
   try {
     const db = open(o.file)
     try {

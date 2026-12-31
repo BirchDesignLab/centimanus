@@ -647,6 +647,9 @@ export interface WireAnswerInput {
 // `key`: it was the pairing key that was refused, so the page forgets the one it keeps.
 export type WireAnswerResult = { ok: true } | { ok: false; error: string; key: boolean }
 
+// Whether a key is the one a browser was paired with, as the wire says.
+export type KeyCheck = (key: string) => Promise<WireAnswerResult>
+
 export interface Wire {
   // Moves when `view` would say something other than it did, times of day aside.
   version(): number
