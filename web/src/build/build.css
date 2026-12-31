@@ -1,0 +1,467 @@
+/* The build page. Colors, type and buttons are the inbox's own (styles.css). No motion. */
+
+/* ---------- in the list ---------- */
+
+.builds__note {
+  margin: 0;
+  padding: 6px 27px 10px;
+  font-size: 14px;
+  font-style: italic;
+  color: var(--clay);
+  overflow-wrap: anywhere;
+}
+
+.line.builds__row::before {
+  content: none;
+}
+
+.line__what.builds__what--warm {
+  color: var(--warm);
+}
+
+.line__what.builds__what--clay {
+  color: var(--clay);
+}
+
+.builds__bar {
+  display: flex;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.builds__seg {
+  flex: 1;
+  height: 3px;
+  background: var(--line);
+}
+
+.builds__seg--done {
+  background: var(--heading);
+}
+
+.builds__seg--running,
+.builds__seg--held {
+  background: var(--ink);
+}
+
+.builds__seg--review,
+.builds__seg--yours {
+  background: var(--warm);
+}
+
+.builds__seg--stopped {
+  background: var(--clay);
+}
+
+/* ---------- the sheet ---------- */
+
+.sheet.build {
+  max-width: 1240px;
+}
+
+.build__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.build__head .sheet__head {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.build__away {
+  margin: 18px 0 0;
+  padding: 10px 0;
+  color: var(--clay);
+  border-top: 1px solid var(--clay);
+  border-bottom: 1px solid var(--clay);
+  overflow-wrap: anywhere;
+}
+
+.build__unread {
+  margin: 24px 0 0;
+  font-style: italic;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.build__lead {
+  margin: 22px 0 2px;
+  font-size: 23px;
+  line-height: 1.32;
+}
+
+.build__lead em {
+  font-style: normal;
+  color: var(--warm);
+}
+
+.build__under {
+  margin: 0;
+  font-style: italic;
+  color: var(--muted);
+}
+
+.build__waiting {
+  margin-top: 22px;
+}
+
+.build__waiting h2,
+.build__unsure p {
+  margin: 0 0 4px;
+}
+
+.build__waiting ul,
+.build__withheld ul,
+.build__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.build__waiting button {
+  all: unset;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.build__waiting button:focus-visible,
+.step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.build__entry {
+  display: block;
+  color: var(--warm);
+}
+
+.build__waiting button[aria-pressed='true'] .build__entry {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.build__sub {
+  display: block;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.build__unsure {
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--clay);
+  overflow-wrap: anywhere;
+}
+
+.build__unsure ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+/* ---------- the drawing ---------- */
+
+/* Wider than its box, it scrolls here; the page never does sideways. */
+.build__scroll {
+  margin-top: 24px;
+  padding-bottom: 6px;
+  overflow-x: auto;
+}
+
+.build__plan {
+  position: relative;
+}
+
+.build__plan > svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.tie {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.2;
+  opacity: 0.6;
+}
+
+.tie--open {
+  stroke-dasharray: 2 5;
+}
+
+.tie.is-on {
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  opacity: 1;
+}
+
+.step {
+  all: unset;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-content: start;
+  gap: 11px;
+  cursor: pointer;
+}
+
+.build__plan .step {
+  position: absolute;
+  overflow: hidden;
+}
+
+/* A focus ring is inside the box here, where nothing cuts it. */
+.build__plan .step:focus-visible {
+  outline-offset: -2px;
+}
+
+.step__mark {
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  background: var(--field);
+}
+
+.step__mark * {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+
+.step__mark .f {
+  stroke: none;
+}
+
+.step--done .step__mark .f {
+  fill: var(--heading);
+}
+
+.step--running .step__mark circle {
+  stroke: var(--line);
+}
+
+.step--running .step__mark .arc {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.step--review .step__mark circle {
+  stroke: var(--warm);
+}
+
+.step--review .step__mark .f,
+.step--yours .step__mark .f {
+  fill: var(--warm);
+}
+
+.step--stopped .step__mark .f {
+  fill: var(--clay);
+}
+
+.step--ready .step__mark circle {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+
+.step--held .step__mark * {
+  stroke: var(--soft);
+}
+
+.step--waits .step__mark circle {
+  stroke-dasharray: 2 2.6;
+}
+
+.step--unknown .step__mark path {
+  stroke: var(--clay);
+}
+
+.step__words {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+
+/* Two lines each, then cut: the layout counts on it. */
+.step__name,
+.step__is {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  background: var(--field);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.step__name {
+  font-size: 16px;
+  line-height: 21px;
+}
+
+.step__is {
+  font-size: 13.5px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.step--waits .step__name {
+  color: var(--muted);
+}
+
+.step--stopped .step__is,
+.step--unknown .step__is {
+  color: var(--clay);
+}
+
+.step--review .step__is,
+.step--yours .step__is {
+  color: var(--warm);
+}
+
+.step--ready .step__is {
+  color: var(--accent);
+}
+
+.step.is-chosen .step__name {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.build__list {
+  margin-top: 24px;
+}
+
+.build__list .step {
+  width: 100%;
+  padding: 10px 0;
+  border-top: 1px solid var(--hair);
+}
+
+/* ---------- the chosen step ---------- */
+
+.build__one {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.build__list .build__one {
+  margin: 0;
+  padding: 4px 0 20px 29px;
+  border-top: 0;
+}
+
+.build__one h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.build__one > .caps {
+  margin: 4px 0 0;
+}
+
+.build__ask {
+  margin: 14px 0 0;
+  font-size: 19px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.build__why,
+.build__text {
+  margin: 8px 0 0;
+  color: var(--soft);
+  white-space: pre-wrap;
+}
+
+.build__note {
+  margin: 10px 0 0;
+  font-size: 14px;
+  font-style: italic;
+  color: var(--muted);
+}
+
+.build__cmd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 10px 10px 14px;
+  background: var(--sunk);
+  border: 1px solid var(--hair);
+  border-radius: 2px;
+}
+
+.build__cmd code {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.build__withheld {
+  margin-top: 14px;
+  font-size: 14.5px;
+  color: var(--soft);
+}
+
+.build__withheld p {
+  margin: 0 0 4px;
+}
+
+.build__facts {
+  margin: 18px 0 0;
+}
+
+.build__facts > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: baseline;
+  padding: 4px 0;
+}
+
+.build__facts dt {
+  font: 400 10.5px/1.5 var(--display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.build__facts dd {
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  color: var(--soft);
+}
+
+.build__facts dd .build__text:first-child {
+  margin-top: 0;
+}
+
+.build__facts a,
+.build__one a {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 699px) {
+  .build__facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
