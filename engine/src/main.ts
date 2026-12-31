@@ -531,10 +531,10 @@ const endOf = (repo: string, quiet: boolean) => (...all: [string, ...string[]]):
 // Whoever has it asked says `looking` before, and asks for a stop after.
 const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held => (sha, branch) => {
   const asks = seams.git?.(repo)
-  const none = then === 'pr' ? noBase(repo, onto, asks) : null
+  const none = then === 'pr' ? noBase(repo, branch, onto, asks) : null
   const l = lookThrough({ repo, sha, branch, then: none ? null : then, onto, data: dataDir(), ask: true, ...(asks ? { git: asks } : {}) })
   const held = heldBack(l, quiet)
-  if (none || held) return { why: [none, held?.why].filter(Boolean).join('. And '), lines: [...(held?.lines ?? []), ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }), none !== null)] }
+  if (none || held) return { why: [none?.why, held?.why].filter(Boolean).join('. And '), lines: [...(held?.lines ?? []), ...whatThen(l, quiet, (b) => byHand({ sha, branch: none?.own ? '<the branch>' : b, onto, then, pushed: false }), none !== null)] }
   say(toldOf(repo, quiet).text(seenLine(l, quiet)))
   return null
 }

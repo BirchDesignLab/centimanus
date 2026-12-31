@@ -123,6 +123,44 @@ for (const [name, place] of Object.entries(ELSEWHERE)) {
   })
 }
 
+const OWN = 'the branch checked out is the one that a pull request would go into\\. Give the work a branch of its own: git -C ".+" switch -c <the branch>'
+for (const brief of [true, false]) {
+  const of = (s: Setup) => brief ? [briefCommand, [...briefOf(s), '--then', 'pr']] as const : [waveCommand, [...s.argv, '--review', 'none']] as const
+  const name = brief ? 'a brief' : 'a wave that nobody reviews'
+  test(`${name}: --then pr on the branch that a pull request would go into is refused at the launch, and not paid for`, async () => {
+    const s = world()
+    listed(s)
+    const [command, argv] = of(s)
+    sh(s.dir, 'branch', '-q', '-f', 'main')
+    sh(s.dir, 'checkout', '-q', 'main')
+    const { problems } = await look(s, command, [...argv])
+    assert.equal(problems.length, 1, problems.join('\n'))
+    assert.match(problems[0] ?? '', new RegExp(`^--then pr would push nothing: ${OWN}\\. A start without --then goes$`))
+    assert.equal(await command([...argv]), 1, text(s))
+    assert.deepEqual([calls(s), s.outward], [0, []])
+    // Whoever names a push means that very branch.
+    if (brief) assert.deepEqual((await look(s, command, [...argv.slice(0, -1), 'push'])).problems, [])
+  })
+
+  test(`${name}: --then pr pushes nothing where that branch was come to while the work was done, and its commands name none`, async () => {
+    const s = world()
+    listed(s)
+    const [command, argv] = of(s)
+    sh(s.dir, 'branch', '-q', '-f', 'main')
+    s.reply = (req) => {
+      if (!brief && !req.label.startsWith('implementer')) return undefined
+      sh(s.dir, 'checkout', '-q', 'main')
+      return { ...builds(s, 'x'), ...(brief ? { output: 'done' } : {}) }
+    }
+    assert.equal(await command([...argv]), 3, text(s))
+    assert.deepEqual([calls(s), s.outward], [1, []], text(s))
+    assert.match(text(s), new RegExp(`^nothing was pushed: ${OWN}`, 'm'))
+    assert.match(text(s), /^ {2}git push \S.* origin \w{40}:refs\/heads\/<the branch>$/m)
+    assert.match(text(s), /^ {2}gh pr create --base main --head <the branch>/m)
+    assert.doesNotMatch(text(s), /refs\/heads\/main/)
+  })
+}
+
 test('where no branch is known to open a pull request into, the text is looked through all the same, and both are said', async () => {
   const s = world()
   listed(s)
