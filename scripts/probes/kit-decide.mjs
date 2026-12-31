@@ -1,15 +1,20 @@
 // Free: runs the installed kit's own task and wave scripts with made-up agents, and prints which calls are made.
 // Asked: do decisions on what a ruler escalated settle the stop, for a task and for a wave's task, with the
-// answers before them kept? And what does a fixer's round that stopped leave in `parked`?
+// answer before them kept? They are what `planOf` makes of --decide, and it ends with an error when the kit did
+// not take them. And what does a fixer's round that stopped leave in `parked`?
 //
-//   node scripts/probes/kit-decide.mjs <the kit's sdd/workflows folder>
+//   node --disable-warning=ExperimentalWarning scripts/probes/kit-decide.mjs <the kit's sdd/workflows folder>
+import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { planOf } from '../../engine/src/continue.ts'
+import { readResult } from '../../engine/src/reader.ts'
 
 const [HEAD, BASE] = ['b'.repeat(40), 'a'.repeat(40)]
 const script = (name) => fs.readFileSync(path.join(process.argv[2], `${name}.js`), 'utf8').replace(/^export /gm, '')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
-const run = (name, args, agent, workflow) => new AsyncFunction('args', 'agent', 'log', 'phase', 'parallel', 'workflow', script(name))(args, agent, () => {}, () => {}, (xs) => Promise.all(xs.map((f) => f())), workflow)
+const logs = []
+const run = (name, args, agent, workflow) => new AsyncFunction('args', 'agent', 'log', 'phase', 'parallel', 'workflow', script(name))(args, agent, (line) => logs.push(line), () => {}, (xs) => Promise.all(xs.map((f) => f())), workflow)
 
 const finding = (id, over = {}) => ({ id, kind: 'spec', severity: 'important', file: 'a', line: '1', summary: `s ${id}`, fix: 'f', planMandated: false, contestsRuling: '', ...over })
 const agents = (findings, calls) => async (prompt, { label }) => {
@@ -26,19 +31,32 @@ const shared = { repoDir: '/r', branch: 'b', base: BASE, scratchRoot: 's', runLa
 const own = { task: 1, title: 't', briefPath: 'p', reportPath: 'p' }
 const tell = (name, r, calls) => console.log(name, JSON.stringify({ status: r.status, at: r.stopped ?? r.stop?.stopped, problem: r.problem ?? r.stop?.problem, escalated: (r.escalated ?? r.stop?.escalated)?.map((x) => x.item ?? x.id), parked: Array.isArray(r.parked) ? r.parked.map((x) => [x.id, x.origin]) : undefined, rulings: (r.rulings ?? r.tasks?.[0]?.rulings)?.map((x) => [x.item, x.decision]), calls }))
 
-async function task(name, findings, answers) {
+async function task(name, findings, args = { ...shared, ...own, workDir: 'w' }) {
   const calls = []
-  tell(name, await run('sdd-task', { ...shared, ...own, workDir: 'w', ...(answers ? { answers } : {}) }, agents(findings, calls), null), calls)
+  const r = await run('sdd-task', args, agents(findings, calls), null)
+  tell(name, r, calls)
+  return { args, result: r }
 }
-async function wave(name, findings, answers) {
+async function wave(name, findings, args = { ...shared, wave: 'w', workDir: 'w', sddTaskPath: '/kit/sdd-task.js', tasks: [own] }) {
   const calls = []
   const agent = agents(findings, calls)
-  tell(name, await run('sdd-wave', { ...shared, wave: 'w', workDir: 'w', sddTaskPath: '/kit/sdd-task.js', tasks: [own], ...(answers ? { answers } : {}) }, agent, (_, args) => run('sdd-task', args, agent, null)), calls)
+  const r = await run('sdd-wave', args, agent, (_, of) => run('sdd-task', of, agent, null))
+  tell(name, r, calls)
+  return { args, result: r }
 }
 const mandated = [finding('S1', { planMandated: true }), finding('S2', { planMandated: true })]
-const decided = [{ at: 'implementer', text: 'before' }, { at: 'ruler-review', decisions: [{ item: 'spec:S1', decision: 'stands', reason: 'why' }, { item: 'spec:S2', decision: 'verified', reason: 'why' }] }]
-await task('task, no answer:', mandated)
-await task('task, decided:', mandated, decided)
-await wave('wave, no answer:', mandated)
-await wave('wave, decided:', mandated, { 1: decided })
+const decisions = [{ item: 'spec:S1', decision: 'stands', reason: 'why one' }, { item: 'spec:S2', decision: 'verified', reason: 'why two' }]
+// One answer given before, alone and in no list, as the kit lets it be.
+const before = { at: 'implementer', text: 'before' }
+for (const [kit, go, answers] of [['sdd-task', task, before], ['sdd-wave', wave, { 1: before }]]) {
+  const { args, result } = await go(`${kit}, no decision:`, mandated)
+  const { outcome, next } = readResult(kit, result)
+  const plan = planOf(kit, { runId: 'en_probe', runDir: '.', how: 'returned', next, outcome, failed: 0, args: { ...args, answers }, result }, { answers: [], decisions, head: null })
+  assert.ok(!('refused' in plan), plan.refused)
+  logs.length = 0
+  const { result: r } = await go(`${kit}, decided:`, mandated, plan.args)
+  assert.equal(r.status, 'complete')
+  assert.deepEqual((r.tasks?.[0] ?? r).rulings.map(({ item, decision, reason, source }) => ({ item, decision, reason, source })), decisions.map((d) => ({ ...d, source: 'controller' })))
+  assert.ok(logs.some((l) => l.startsWith('answers: 2 entries (implementer, ruler-review), 2 controller decision(s)')), 'the answer before them is kept')
+}
 await task('a fixer stopped, one finding older than the wave:', [finding('S1', { origin: 'older' }), finding('S2')])

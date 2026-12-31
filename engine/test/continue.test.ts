@@ -258,6 +258,33 @@ test('decisions on what a ruler escalated go in as the kit has them, for a task 
   assert.deepEqual((wave.args as { answers: unknown }).answers, { '2': [{ at: 'implementer', text: 'of two' }], '3': [{ at: 'implementer', text: 'first' }, { at: 'ruler-review', decisions }] })
 })
 
+test('an answer or a decision is refused for a wave whose result names another task than its journal, or none', () => {
+  const args = { wave: 'w', tasks: [{ task: 3 }, { task: 4 }] }
+  const decisions = [D('spec:S1'), D('quality:CV1')]
+  const ask = (stop: object, o: { answers: string[]; decisions?: typeof decisions }, stopPoint = 'ruler-review') =>
+    planOf('sdd-wave', { ...ruler, args, outcome: { what: 'stopped', stopPoint, task: 3 }, result: { status: 'stopped', stop: { ...escalated, ...stop } } }, { ...o, head: null })
+  for (const o of [{ answers: ['yes'] }, { answers: [], decisions }]) {
+    for (const stop of [{ task: 4 }, {}]) assert.match(refusal(ask(stop, o)), /journal says task 3 stopped, and its result says (task 4|no task)/)
+    assert.deepEqual(Object.keys((planned(ask({ task: 3 }, o)).args as { answers: object }).answers), ['3'])
+  }
+})
+
+test('a finding that comes twice with other words is refused as not clear, and the same one twice is one', () => {
+  const [one, two] = escalated.escalated as [object, object]
+  const ask = (...left: object[]) => planOf('sdd-task', { ...ruler, result: { ...escalated, escalated: left } }, { answers: [], decisions: [D('spec:S1'), D('quality:CV1')], head: null })
+  assert.match(refusal(ask(one, two, { ...one, text: 'another' })), /spec:S1 comes twice, with other words: .*not clear/)
+  assert.ok(planned(ask(one, two, { ...one })).replay)
+})
+
+test("an earlier answer of a wave's task that is one object and no list is kept, as a task's is", () => {
+  const first = { at: 'implementer', text: 'first' }
+  const decisions = [D('spec:S1'), D('quality:CV1')]
+  for (const o of [{ answers: ['yes'] }, { answers: [], decisions }]) {
+    const got = planned(planOf('sdd-wave', { ...ruler, args: { wave: 'w', answers: { '3': first } }, result: { stop: { task: 3, ...escalated } } }, { ...o, head: null }))
+    assert.deepEqual((got.args as { answers: Record<string, unknown[]> }).answers['3']?.slice(0, -1), [first])
+  }
+})
+
 test('a fixer round takes no decision: the kit does not tell what is open in it from what was parked before', () => {
   const p: Prior = { ...ruler, args: { task: 3 }, result: { status: 'stopped', parked: [{ id: 'spec:S1' }, { id: 'gate-0-1' }], escalated: [{ item: 'spec:S1' }] } }
   for (const at of ['fixer-r1', 'fixer-r2', 'fixer-pre', 'gate-0', 'precondition:ruler-review']) {
@@ -303,6 +330,8 @@ test('a wave that left a task parked goes on as a new wave of the tasks not done
   assert.deepEqual(got.args, { wave: 'w', base: 'now1234567890abcdef', tasks: [{ task: 15 }, { task: 16 }], carried: ['- Task 13 carry forward: z'], answers: { '15': [{ at: 'implementer', text: 'y' }] } })
   assert.ok(got.says.some((s) => /task 14 stays parked: rule on it/.test(s)))
   assert.match(refusal(planOf('sdd-wave', p, { answers: ['x'], head: 'h' })), /ruled on, not answered/)
+  // With no list of its tasks, one that is complete would be paid for again.
+  for (const tasks of [undefined, null, {}]) assert.match(refusal(planOf('sdd-wave', { ...p, result: { ...(p.result as object), tasks } }, { answers: [], head: 'h' })), /cannot be read as a wave's/)
   const none: Prior = { ...p, args: { wave: 'w', tasks: [{ task: 13 }, { task: 14 }] } }
   assert.match(refusal(planOf('sdd-wave', none, { answers: [], head: 'h' })), /no task left to run; task 14 stays parked/)
 })
