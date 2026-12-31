@@ -69,11 +69,20 @@ function stepText(s: StepView, at: number): string[] {
   ]
 }
 
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ')
+
+// As `conduct status` has it. "nothing" is said only when all that the queue leans on is known.
+function waitingText({ items, unsure }: View['waiting']): string[] {
+  const out = items.flatMap((i) => [`  - ${oneLine(i.text)}`, ...i.commands.map((c) => `      ${c}`)])
+  if (unsure.length > 0) out.push('  more may wait, since not all is known:', ...unsure.map((r) => `      ${oneLine(reason(r))}`))
+  return ['', 'Waiting on you', ...(out.length === 0 ? ['  nothing'] : out)]
+}
+
 export function workText(view: View): string {
   const clear = view.steps.filter((s) => s.dispatch.answer === 'clear').length
   const out = [`${view.program}  project ${view.project}  at ${when(view.at)}`]
   for (const s of view.sources) out.push(`  ${s.source.padEnd(13)} read ${when(s.at)}${s.cut ? '  cut at its limit' : ''}${s.known ? '' : `  not known: ${s.why ?? ''}`}`)
   for (const p of view.problems) out.push(`  ${reason(p)}`)
   out.push(`${clear} of ${view.steps.length} clear to start${clear > view.room ? `, each by itself: the program has room for ${view.room} now` : ''}`)
-  return `${[...out, ...view.steps.flatMap((s) => stepText(s, view.at))].join('\n')}\n`
+  return `${[...out, ...view.steps.flatMap((s) => stepText(s, view.at)), ...waitingText(view.waiting)].join('\n')}\n`
 }

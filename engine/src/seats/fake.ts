@@ -14,6 +14,7 @@ export type FakeReply = {
   wall?: { until: number | null } // with fail: Claude's usage limit refused it
   failure?: Failure // with fail: the kind of failure, as a real seat would give it
   unstarted?: boolean // the process could not be started
+  signInLost?: true // with unstarted: the run's sign-in is gone
   denials?: number
   write?: { file: string; text: string } // a file the "agent" writes before it answers
   never?: boolean // the call is started and never comes back, unless the engine ends it
@@ -40,7 +41,7 @@ export function fakeSeat(name: string, reply: (req: SeatRequest, nth: number) =>
       const r = reply(req, calls.length)
       const t0 = Date.now()
       const base = { session: r.session ?? null, costUsd: null, denials: r.denials ?? 0 }
-      if (r.unstarted) return { ok: false, output: null, ...base, usage: null, ms: 0, started: false, failure: 'refused-start', error: r.fail ?? 'could not be started' }
+      if (r.unstarted) return { ok: false, output: null, ...base, usage: null, ms: 0, started: false, failure: 'refused-start', error: r.fail ?? 'could not be started', ...(r.signInLost ? { signInLost: true } : {}) }
       req.onStart?.(nextPid++)
       if (r.session) req.onSession?.(r.session)
       // What a real seat leaves as it goes: its output file exists from the start.

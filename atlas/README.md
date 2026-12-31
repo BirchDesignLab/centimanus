@@ -10,6 +10,14 @@ One piece of work, followed from the whole project down to a single result and b
 
 In a key an id is written by `encodeId`: as `encodeURIComponent` does, and the apostrophe as `%27`, as a browser writes it in a query.
 
+## Programs
+
+```
+npm run atlas -- programs [--project <p>] [--db <file>] [--json]
+```
+
+Every current program in the records: its project, name, repo, how many steps it has and when its current version was written. One that cannot be read, or has two current versions, is listed with `trouble`: what it is (`unreadable` or `split`) and why. A dropped one is left out. It reads the records as `work` does (below) and starts no process. A records file that is missing or of another version is not known, with the reason and exit code 2, never an empty list.
+
 ## Work state
 
 ```
@@ -30,7 +38,28 @@ It keeps seven things apart for each step, because none of them stands in for an
 | `freshness` | when each source was read and each statement recorded. One older than 24 hours is marked old and counts all the same | the clock |
 | `process` | an engine run seen live, seen ended, no process seen, or not known | runs registered for those folders. Work outside the engine never shows here, so "no process seen" does not mean that nobody works on it |
 
+Each step also carries what the program says of it, for what draws the steps and the threads between them: `what` (or null), `needs` (each a `kind` of `merged`, `done` or `ruled` and a `name`), and `on` and `cap` (or null).
+
+Beside the steps, `room` is how many of the ready steps the conductor would start now, and `free` is how many places of `atOnce` nothing takes, ready steps or none.
+
 From them comes one answer, `dispatch`. It is `clear` only when the step is ready, nobody is offered it or holds it, and everything that says so is known. Otherwise it is `withheld`, with every reason and its source, and no command. Two people who read `clear` at the same moment can both start, since it takes no claim: write the assignment first, then start.
+
+### What waits on the developer
+
+`waiting` is the conductor's own queue (`queue` in `conductor/src/state.ts`), in its order. The text form ends with it, as `conduct status` has it.
+
+| field of an item | what it holds |
+| --- | --- |
+| `kind` | `merge`, `answer`, `look`, `pull-request`, `you` or `ruling` |
+| `step`, `ruling` | the step, or null for a ruling; the ruling's name, or null |
+| `text` | the line `conduct status` prints |
+| `asks` | a stopped run's questions, else empty |
+| `runId`, `pull` | the run, and the pull request to merge (number and url), or null |
+| `commands` | the lines `conduct status` prints under it |
+
+`items` is what is known to wait and `unsure` is why more may: what is wrong with the program as a whole, and each step that is not known and so is in no queue. Only with both empty does nothing wait.
+
+The commands are the conductor's, which does not see assignments: the line for a stopped step that somebody holds is there too. Read that step's `dispatch` before running it.
 
 These withhold as well, and this is the way out of each:
 

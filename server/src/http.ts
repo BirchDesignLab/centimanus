@@ -19,10 +19,11 @@ import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
 import { noState, talkInput } from './talk.ts'
 import type { Talk, TalkAnswer } from './talk.ts'
-import type { HookEvent, TrailKind, Wire, WireAnswer } from './types.ts'
+import type { HookEvent, TrailKind, Wire, WireAnswer, Work } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 import { answerInput } from './wire.ts'
+import { workName } from './work.ts'
 
 export interface AppOptions {
   store: Store
@@ -46,6 +47,9 @@ export interface AppOptions {
   // The wire on the page: read and answered through its own command as a child process. Absent: none
   // is read and the page draws nothing of it.
   wire?: Wire
+  // A build on the page: the programs and where each stands, read through the atlas as a child process.
+  // Absent: none is read.
+  work?: Work
   // The conversations of the canvas, had by a child process that starts when a page first asks. Absent:
   // nobody answers.
   talk?: Talk
@@ -82,6 +86,10 @@ const NO_WIRE: Wire = {
   tick: () => {},
   answer: async () => ({ ok: false, error: 'this server reads no wire', key: false }),
 }
+
+// The builds when no reader is given: none is read.
+const NOT_READ_WORK = { known: false, at: 0, reason: 'this server reads no work' } as const
+const NO_WORK: Work = { programs: async () => NOT_READ_WORK, program: async () => NOT_READ_WORK }
 
 const TALK_STATUS: Record<string, number> = { 'bad request': 400, 'no conversation': 404, stopped: 503 }
 const talkStatus = (a: TalkAnswer): number => (a.ok ? 200 : (TALK_STATUS[a.code] ?? 422))
@@ -152,6 +160,7 @@ export function createApp(o: AppOptions): App {
   const engine = o.engine
   const room = o.room ?? createRoom({ run: engineRoom(), now })
   const wire = o.wire ?? NO_WIRE
+  const work = o.work ?? NO_WORK
   // The wire's answer can be megabytes and every open page fetches it, on the loop the hooks post to:
   // its text is made once for each answer kept and served from there.
   let wireText: { of: WireAnswer; text: string } | null = null
@@ -372,6 +381,18 @@ export function createApp(o: AppOptions): App {
       if ('error' in asked) return json(res, 400, { error: asked.error })
       const done = await wire.answer(asked.input).catch(() => ({ ok: false as const, error: 'the wire could not answer', key: false }))
       return json(res, done.ok ? 200 : 422, done)
+    }
+    // A build: the programs the records keep, and where each step of one stands, as the atlas says
+    // (work.ts). The names are checked here, before a child sees them. A read that did not work is an
+    // answer, as the room's is.
+    if (p === '/api/work' || p === '/api/work/program') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      if (p === '/api/work') return json(res, 200, await work.programs())
+      const q = new URL(req.url ?? '/', 'http://local').searchParams
+      const project = workName(q.get('project'))
+      const name = workName(q.get('name'))
+      if (project === null || name === null) return json(res, 400, { error: '"project" and "name" are each 1 to 200 characters, with no control characters, and do not start with "-"' })
+      return json(res, 200, await work.program(project, name, q.get('fresh') === '1'))
     }
     if (p === '/api/talk' || p.startsWith('/api/talk/')) return talking(req, res, p)
     if (p === '/api/health' && req.method === 'GET') {

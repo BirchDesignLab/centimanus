@@ -5,8 +5,8 @@ import { claudeEffort } from './effort.ts'
 import { beatReader, claudeTools } from './heartbeat.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
-import { claudeLimits } from './room.ts'
-import type { Limits } from './room.ts'
+import { CLAUDE_TOKEN, claudeLimits, isSignedIn, signInRefusal, readUserToken } from './room.ts'
+import type { Limits, SignIn, SignInOptions } from './room.ts'
 import { readerRefusal } from './types.ts'
 import type { Failure, Seat, SeatRequest, SeatResult, Usage } from './types.ts'
 
@@ -23,7 +23,11 @@ export const WEB_TOOLS = 'WebFetch,WebSearch'
 export const READER_TOOLS = `Read,Glob,Grep,${WEB_TOOLS}`
 
 // `proc`: how the process is run. runProcess unless a test says otherwise.
-export type ClaudeOptions = { bin?: string; lean?: boolean; permissionMode?: string; proc?: typeof runProcess }
+// `signIn`: what the sign-in check said of Claude (room.ts, signIn), asked as each call is made. At `signed
+// in with user token` the call is given the user's token, and when it says that Claude is not signed in the
+// call is not started. When this is absent, the call has only what the engine's own process has.
+// `machine`: a test's stand-in for where that token is read.
+export type ClaudeOptions = { bin?: string; lean?: boolean; permissionMode?: string; proc?: typeof runProcess; signIn?: () => SignIn | Promise<SignIn>; machine?: SignInOptions }
 
 export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string): string[] {
   const model = req.model ?? 'sonnet'
@@ -179,11 +183,26 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
       const args = claudeArgs(req, o, session)
       fs.mkdirSync(req.outDir, { recursive: true })
       fs.writeFileSync(path.join(req.outDir, 'argv.json'), JSON.stringify([bin, ...args], null, 2))
+      // Claude's sign-in for unattended jobs (`claude setup-token`) is the one agent variable a seat keeps.
+      const env = seatEnv([CLAUDE_TOKEN])
+      const unstarted = (error: string): SeatResult => ({ ok: false, output: null, session: null, usage: null, costUsd: null, ms: 0, denials: null, started: false, failure: 'refused-start', error })
+      const state = await o.signIn?.()
+      if (state && !isSignedIn(state)) return unstarted(signInRefusal('claude', state, ', so the call was not started'))
+      const ofUser = state === 'signed in with user token'
+      if (ofUser) {
+        // Read as late as can be, into this one child's environment and nowhere else.
+        const got = readUserToken(o.machine)
+        if ('lost' in got) return { ...unstarted(got.lost), signInLost: true }
+        // Not with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: the shell of 2.1.331 has no token without it either, and
+        // with it the permission mode is `default` in place of `auto` (scripts/probes/claude-env-scrub.mjs).
+        env[CLAUDE_TOKEN] = got.token
+      }
       req.onSession?.(session)
       const ran = await (o.proc ?? runProcess)(bin, args, {
         cwd: req.cwd,
-        // Claude's sign-in for unattended jobs (`claude setup-token`) is the one agent variable a seat keeps.
-        env: seatEnv(['CLAUDE_CODE_OAUTH_TOKEN']),
+        env,
+        // A seat that prints its environment does not leave the token in what the engine keeps.
+        ...(ofUser ? { hide: CLAUDE_TOKEN } : {}),
         input: req.prompt,
         timeoutMs: req.timeoutMs,
         outFile: path.join(req.outDir, 'events.jsonl'),

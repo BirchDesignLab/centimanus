@@ -64,6 +64,18 @@ test('a run that continues another answers that run\'s calls from its journal an
   assert.equal(second.lines[0]?.follows, first.id)
 })
 
+// #108. The same with the real seat, and a run that goes on from it: usertoken.test.ts.
+test('a sign-in lost in the middle of a run ends it there: the call is not tried again, one still out is ended, and one that waits its turn is never reserved', async () => {
+  const r = repo()
+  const why = 'the sign-in is gone, so the call was not started'
+  const got = await launch(r, ['a', 'b', 'c'], (req) => (req.label === 'b' ? { unstarted: true, signInLost: true, fail: why } : { never: true }), { script: fixture('fan.js'), maxAtOnce: 2 })
+  assert.deepEqual(got.end, { how: 'interrupted', reason: why })
+  assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.attempt]), [['a', 1], ['b', 1]])
+  assert.deepEqual(got.of('agent_end').map((l) => l.error).sort(), ['ended by the engine', why])
+  assert.equal(got.lines.at(-1)?.reason, why)
+  assert.equal(prior(r, got.id).paid, 2)
+})
+
 test('the first call the run before did not make ends the replay: every call after it runs, though it was made before', async () => {
   const r = repo()
   const first = await launch(r, ['a', 'b'], ok)

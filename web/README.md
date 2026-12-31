@@ -149,9 +149,9 @@ An engine run has its own row. When tasks run in parallel, each task ends with i
 
 **Demo** uses fixed examples. The server rejects setting changes. **Live** reads the engine and can update the shared limits file. [Understand a hold](../docs/runs.md#check-before-spending) before editing anything.
 
-At the top of the list, under the "since you looked" strip, a part called Room. Folded (the start), it says in one line where each vendor stands: ready, held, signed out, sign-in needed, or sign-in not known, with a count when a sign-in needs the developer. Open, it has a block for each vendor:
+At the top of the list, under the "since you looked" strip, a part called Room. Folded (the start), it says in one line where each vendor stands: ready, held, signed out, or sign-in not known, with a count when a sign-in needs the developer. Open, it has a block for each vendor:
 
-- Its sign-in and the exact step it needs, in the engine's words: "run claude auth login in a terminal", or the message `room` gives when a token is set for the user but not in this process. The browser starts no login. The server asks the engine to perform account checks. It never receives or shows a token.
+- Its sign-in and the exact step it needs, in the engine's words: "run claude auth login in a terminal". A Claude that runs with the token set for your user is signed in and needs none; the block says which it is. The browser starts no login. The server asks the engine to perform account checks. It never receives or shows a token.
 - The five-hour and weekly windows with their figures and reset times, how old the figures are, and how many paid calls are out.
 - Whether one more call may start, and the refusal sentence when not.
 - The four settings, each with its figure and where it came from (the default, set here in `limits.json`, or a run's seat map): a number field with Set, and Default, which takes the setting away. A run's own seat map still wins for that run.
@@ -173,6 +173,16 @@ Drawn only when a session on this machine has joined [the wire](../wire/README.m
 A strip at the top of the list: what happened while the page was not in front. Closed it is one line, "Since 09:40", then errors, stops and turns ended (or sessions started and ended, when none of those happened), and the count of projects when it is more than one. "show" opens a line to a project, and a project opens to its sessions, eight at first. A session in it opens its sheet. "Clear" says all of it was seen.
 
 It is a record of the time away. It is fetched when the page loads and when it comes back to the front, not on every change. Leaving after five seconds or more in front says it was looked at. A shorter glance does not.
+
+## Builds
+
+The list has a group "Builds": a row for each program the records keep (name, project, what waits on you), and each opens a sheet at `#/build/<project>/<name>`. It only reads. Nothing on it starts, answers or writes anything: a command is there to be copied into a terminal. With no programs, or no records file, the group is not drawn.
+
+- **The sheet:** what is not known, a sentence with what waits and what may start, what waits on you as a list, the steps drawn by what they need, and the chosen step. In a window under 700 px the drawing is a list, and the chosen step opens under its row.
+- **A start** is offered only where the atlas says `dispatch` is clear, and never from an older reading. Else why is said. A step somebody else says they hold has no command.
+- **Not known** is drawn as that, never as done, ready or waiting: GitHub away, runs that cannot be read, a program that cannot be read or is in two versions, a reading that failed beside an older one, the inbox not answering.
+- **When it reads,** only while the page is in front: the list each minute; each row's program once and then every 5 minutes, for the 8 written last (it asks GitHub); the open one when opened and each minute, and at "Read again".
+- `src/build/words.ts` (the words and rules) and `src/build/plan.ts` (the layout: one column width, a wide drawing scrolls in its box, threads may cross) have no React in them and are tested by `server/test/build-*.test.ts`.
 
 ## The look
 

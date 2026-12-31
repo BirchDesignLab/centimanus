@@ -149,7 +149,7 @@ test("the windows and one more call are the engine's to say; old figures are sai
   assert.match(r.call.words, /^By the figures of your engine runs, which may be of another account, Claude's .* at 95 percent/)
 
   // The engine looks at the sign-in of its runs, which is not the one of these conversations: it says nothing here.
-  for (const state of ['signed out', 'signed out with user token', 'failed', 'timed out'] as const) {
+  for (const state of ['signed out', 'signed in with user token', 'failed', 'timed out'] as const) {
     assert.deepEqual((await of(room({ state }))).is, ['ready', 'ready'], state)
     r = await of(room({ state, five: 95 }))
     assert.equal(r.is[1], 'missing', state)

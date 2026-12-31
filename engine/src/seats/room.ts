@@ -14,27 +14,62 @@ export type SignInOptions = {
   env: NodeJS.ProcessEnv
   proc: typeof runProcess
   platform?: NodeJS.Platform
-  query?: (bin: string, args: string[], options: SpawnSyncOptions) => { status: number | null }
+  query?: (bin: string, args: string[], options: SpawnSyncOptions) => { status: number | null; stdout?: unknown }
 }
-export type SignIn = 'signed in' | 'signed out' | 'signed out with user token' | 'failed' | 'timed out'
+// `signed in with user token`: neither this process nor the CLI's own login signs Claude in, and a token
+// that a call can use is set for the user. A Claude call is then given it as it starts (seats/claude.ts,
+// `readUserToken`).
+export type SignIn = 'signed in' | 'signed in with user token' | 'signed out' | 'failed' | 'timed out'
+export const isSignedIn = (s: SignIn): boolean => s === 'signed in' || s === 'signed in with user token'
 export const login = { claude: 'claude auth login', codex: 'codex login' }
-export const userTokenMessage = `signed out: a token is set for your user but not in this process; open a new terminal (or restart the app that started this one). Run ${login.claude}`
-const CLAUDE_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN'
+// Why a vendor's calls cannot be made, and what to do. `so`: what came of it, for one call.
+export const signInRefusal = (vendor: Vendor, state: SignIn, so = ''): string =>
+  `${vendor === 'claude' ? 'Claude' : 'Codex'} ${state === 'signed out' ? 'is signed out' : `sign-in check ${state}`}${so}. Run ${login[vendor]}`
+export const CLAUDE_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN'
 
-// Only the exit status answers whether the name exists. Never pipe the value into the engine.
-function userHasToken(o?: SignInOptions): boolean {
-  if ((o?.platform ?? process.platform) !== 'win32') return false
-  const query = o ? o.query : spawnSync
+// The one command that asks Windows for the user's token, by its full path, with no shell and nothing of
+// our environment but SystemRoot. Null when there is nobody to ask. It may throw.
+function askUserToken(reading: Pick<SpawnSyncOptions, 'stdio' | 'encoding'>, o?: SignInOptions): { status: number | null; stdout?: unknown } | null {
+  if ((o?.platform ?? process.platform) !== 'win32') return null
+  // Never from a test: Node sets NODE_TEST_CONTEXT for whatever `node --test` starts. A seat made there
+  // with no stand-in once came down to here, and would have had the developer's own token in its hands.
+  const query: SignInOptions['query'] = o ? o.query : process.env.NODE_TEST_CONTEXT ? undefined : spawnSync
   const root = (o?.env ?? process.env).SystemRoot
-  if (!query || !root) return false
+  if (!query || !root) return null
+  return query(path.win32.join(root, 'System32', 'reg.exe'), ['query', 'HKCU\\Environment', '/v', CLAUDE_TOKEN], {
+    shell: false, windowsHide: true, timeout: 2000, env: { SystemRoot: root }, ...reading,
+  })
+}
+
+// Only the exit status answers whether the name exists. One that is there is then read once, by the same
+// rules as for a call, and dropped: an empty or unreadable one is no sign-in, and found out here it costs
+// nothing. Later, the other vendor's calls would have been paid for first.
+function userHasToken(o?: SignInOptions): boolean {
   try {
-    const reg = path.win32.join(root, 'System32', 'reg.exe')
-    return query(reg, ['query', 'HKCU\\Environment', '/v', CLAUDE_TOKEN], {
-      shell: false, stdio: 'ignore', windowsHide: true, timeout: 2000, env: { SystemRoot: root },
-    }).status === 0
+    return askUserToken({ stdio: 'ignore' }, o)?.status === 0 && 'token' in readUserToken(o)
   } catch {
     return false
   }
+}
+
+// The user's token, read right before the one Claude call it is for. The caller hands it to that child
+// and keeps it nowhere. `lost` is a fixed sentence: nothing that was read or thrown is ever in it.
+// The form is reg.exe's own (seen on another name, 12-30-26): the key on a line, then the name, its type
+// and the value. All of it has to match, so a value over two lines is not cut to its first. A token is
+// printable ASCII with no space, and a % would be a reference that nobody filled in. A " or a \ is refused
+// too: JSON writes both another way, and `hide` (proc.ts) looks for the value as it is.
+export function readUserToken(o?: SignInOptions): { token: string } | { lost: string } {
+  const lost = (how: string) => ({ lost: `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run ${login.claude}, then go again` })
+  try {
+    const r = askUserToken({ stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }, o)
+    if (r?.status === 1) return lost('is gone')
+    const m = r?.status === 0 && typeof r.stdout === 'string' ? /^\s*HKEY_[^\r\n]*\r?\n[ \t]+CLAUDE_CODE_OAUTH_TOKEN[ \t]+REG_(?:EXPAND_)?SZ(?:[ \t]+([\s\S]*?))?\s*$/i.exec(r.stdout) : null
+    if (m && !m[1]) return lost('is empty')
+    if (m?.[1] && /^[!#$&-[\]-~]+$/.test(m[1])) return { token: m[1] }
+  } catch {
+    // What was thrown may hold what was read: nothing of it is said.
+  }
+  return lost('could not be read')
 }
 
 // scripts/probes/signin-status.mjs, 12-17-26. Both CLIs document exit 0 for signed in.
@@ -42,6 +77,8 @@ function userHasToken(o?: SignInOptions): boolean {
 // No CLI output or exception text goes into a reason, the journal or a room line.
 export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?: SignInOptions): Promise<SignIn> {
   const from = o?.env ?? process.env
+  // The order: this process's own token, the CLI's own login, and the user's token only when that says
+  // signed out. A login is never overridden by it, since that could be another account.
   if (vendor === 'claude' && CLAUDE_TOKEN in from) return 'signed in'
   if (!bin) return 'failed'
   try {
@@ -53,7 +90,7 @@ export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?
     if (vendor === 'claude') {
       const status = JSON.parse(r.stdout)
       if (r.code === 0 && status?.loggedIn === true) return 'signed in'
-      if (r.code === 1 && status?.loggedIn === false) return userHasToken(o) ? 'signed out with user token' : 'signed out'
+      if (r.code === 1 && status?.loggedIn === false) return userHasToken(o) ? 'signed in with user token' : 'signed out'
     } else {
       if (r.code === 0) return 'signed in'
       if (r.code === 1 && /^Not logged in\r?$/m.test(r.stderr)) return 'signed out'
@@ -365,12 +402,12 @@ export const sourceText = (l: Limits): string => (l.source === 'live' ? ', live 
 export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
   const a = admit(who, limits, out, now, b, origin)
   const parts: string[] = []
-  if (origin?.signIn === 'signed out with user token') parts.push(userTokenMessage)
+  if (origin?.signIn === 'signed in with user token') parts.push('signed in with the token set for your user')
   else if (origin?.signIn === 'signed out') parts.push(`signed out (run ${login[origin.vendor]})`)
   else if (origin?.signIn === 'signed in') parts.push('signed in')
   else if (origin?.signIn) parts.push('sign-in not known')
   if (!a.ok) parts.push(`not now: ${refusal(a)}`)
-  else if (!origin?.signIn || origin.signIn === 'signed in') parts.push('one more call may start')
+  else if (!origin?.signIn || isSignedIn(origin.signIn)) parts.push('one more call may start')
   const may = parts.join('; ')
   if (!limits) return `${who}: nothing known of its windows yet; ${out} call(s) out; ${may}`
   const show = (v: number | null): string => (v === null ? 'not known' : `${v} percent`)
@@ -622,9 +659,8 @@ export type RoomReport = {
 
 // The plain step a sign-in state needs, or null when it needs none.
 export function signInStep(vendor: Vendor, state: SignIn): string | null {
-  if (state === 'signed in') return null
+  if (isSignedIn(state)) return null
   if (state === 'signed out') return `run ${login[vendor]} in a terminal`
-  if (state === 'signed out with user token') return userTokenMessage
   return `the sign-in check did not answer; run ${vendor === 'claude' ? 'claude auth status' : 'codex login status'} in a terminal to see`
 }
 
@@ -644,8 +680,8 @@ export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, o
   const a = admit(who, limits, out, now, f.budget, { vendor, from: f.from })
   const hold = vendor === 'claude' ? claudeHold(own, limits, out, now, f) : null
   const step = signInStep(vendor, state)
-  const notSignedIn = state === 'signed out' ? `${who} is signed out: ${step}` : state === 'signed out with user token' ? `${step}` : `${who}'s sign-in is not known: ${step}`
-  const mayStart = !a.ok ? { ok: false, refusal: refusal(a) } : state !== 'signed in' ? { ok: false, refusal: notSignedIn } : { ok: true, refusal: null }
+  const notSignedIn = state === 'signed out' ? `${who} is signed out: ${step}` : `${who}'s sign-in is not known: ${step}`
+  const mayStart = !a.ok ? { ok: false, refusal: refusal(a) } : !isSignedIn(state) ? { ok: false, refusal: notSignedIn } : { ok: true, refusal: null }
   return {
     name: who,
     signIn: { state, step },

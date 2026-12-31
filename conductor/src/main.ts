@@ -412,6 +412,18 @@ const openNew = (file: string): DatabaseSync => openFile(file)
 
 const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - s.length))
 
+/** The lines `status` prints under one thing that waits on the developer: what to run for it, if anything. */
+export function waitingLines(item: QueueItem, program: Program): string[] {
+  if (item.kind === 'answer') {
+    const step = program.steps.find((x) => x.id === item.step)
+    return continueLines(item, step === undefined ? '<the wave command>' : commandFor(step, program))
+  }
+  if (item.kind === 'look') return [`npm run engine -- wait ${item.runId}   (reads its result again; if it approved, a pull request is to be opened)`]
+  if (item.kind === 'you') return [`npm run conduct -- done ${program.name} ${item.step}`]
+  if (item.kind === 'ruling') return [`npm run conduct -- rule ${program.name} ${quote(item.ruling)} --text <words>`]
+  return []
+}
+
 export function statusText(program: Program, states: StepState[], env: Pick<Env, 'exists'>): string {
   const out: string[] = []
   const wide = Math.max(...program.steps.map((s) => s.id.length))
@@ -426,13 +438,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   if (waiting.length === 0) out.push('  nothing')
   for (const item of waiting) {
     out.push(`  - ${item.text}`)
-    if (item.kind === 'answer') {
-      const step = program.steps.find((x) => x.id === item.step)
-      for (const l of continueLines(item, step === undefined ? '<the wave command>' : commandFor(step, program))) out.push(`      ${l}`)
-    }
-    if (item.kind === 'look') out.push(`      npm run engine -- wait ${item.runId}   (reads its result again; if it approved, a pull request is to be opened)`)
-    if (item.kind === 'you') out.push(`      npm run conduct -- done ${program.name} ${item.step}`)
-    if (item.kind === 'ruling') out.push(`      npm run conduct -- rule ${program.name} ${quote(item.ruling)} --text <words>`)
+    for (const l of waitingLines(item, program)) out.push(`      ${l}`)
   }
 
   const start = mayStart(states, program)

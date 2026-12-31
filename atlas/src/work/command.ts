@@ -16,6 +16,7 @@ import type { Parsed } from '../../../records/src/main.ts'
 import { get, history, list } from '../../../records/src/records.ts'
 import { ASSIGNMENT_KIND, statementOf } from './assignments.ts'
 import type { Statement } from './assignments.ts'
+import { splitText } from './programs.ts'
 import { readRecords } from './readonly.ts'
 import { workText } from './text.ts'
 import { viewOf } from './view.ts'
@@ -62,7 +63,7 @@ function keptIn(file: string, name: string, only: string | undefined): Kept | st
       const { project, program } = findProgram(db, name, only)
       const kept = get(db, { project, kind: PROGRAM_KIND, name })
       const split = kept?.form === 'versioned' && kept.split
-      return { project, program, problem: split ? `program ${name} has more than one current version, and one of them was read: put the right one again with conduct put` : null, statements: statementsIn(db, project, program), rulings: rulings(known(db), project), done: saidDone(known(db), project, program) }
+      return { project, program, problem: split ? splitText(name) : null, statements: statementsIn(db, project, program), rulings: rulings(known(db), project), done: saidDone(known(db), project, program) }
     } catch (e) {
       if (e instanceof Usage) return e.message
       throw e

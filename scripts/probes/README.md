@@ -564,3 +564,15 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 - **npm's PowerShell script reads the typed line again**, so quote marks decide what arrives. `1,2` arrives whole and `1.0,2.0` arrives as `1,2`; `-x.y` arrives as two words; a `"` inside quotes is lost.
 - **Git Bash rewrites a word that starts with a slash** (`/foo` arrives as `C:/Program Files/Git/foo`), quoted or not.
 
+## claude-env-scrub.mjs (#108), 12-30-26
+
+`node --disable-warning=ExperimentalWarning scripts/probes/claude-env-scrub.mjs --go`. Asked: does `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` keep `CLAUDE_CODE_OAUTH_TOKEN` from the shell of a Claude call? It starts the installed Claude Code twice, without the variable and with it, with the engine's own arguments for a seat, a made-up token and a made-up model on 127.0.0.1. It pays for nothing, and does nothing without `--go`. Claude Code 2.1.331 on Windows:
+
+| | the shell said | permission mode in `init` |
+| --- | --- | --- |
+| without it | `PROBE_CONTROL yes`, `CLAUDE_CODE_OAUTH_TOKEN no` | `auto` |
+| with it | `PROBE_CONTROL yes`, `CLAUDE_CODE_OAUTH_TOKEN no` | `default` |
+
+- **It makes no difference for this name.** The shell has no token either way. Every request to the model did carry it.
+- **It takes the permission mode away.** `--permission-mode auto` was asked for in both. A seat at `default` has nobody to ask, so the engine does not set it.
+- **Not looked at:** hooks, tool servers, other credentials, other versions, macOS and Linux.

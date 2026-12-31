@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { figureOf, figuresAge, needs, pingText, summary, typed, vendorWord, windowText } from '../../web/src/roomWords.ts'
+import { figureOf, figuresAge, needs, pingText, signInText, summary, typed, vendorWord, windowText } from '../../web/src/roomWords.ts'
 import type { RoomReport, VendorRoom } from '../src/types.ts'
 
 const fig = (value: number, source: 'default' | 'limits.json' | 'seat map' = 'default') => ({ value, source })
@@ -78,7 +78,10 @@ test('the closed heading says each vendor in a word, and counts the sign-ins tha
   assert.equal(vendorWord(out), 'signed out')
   assert.equal(vendorWord(held), 'held')
   assert.equal(vendorWord(vendor('x')), 'ready')
-  assert.equal(vendorWord(vendor('x', { signIn: { state: 'signed out with user token', step: 's' } })), 'sign-in needed')
+  const ofUser = vendor('Claude', { signIn: { state: 'signed in with user token', step: null } })
+  assert.equal(vendorWord(ofUser), 'ready')
+  assert.equal(needs(report(ofUser, held)), 0)
+  assert.deepEqual([ofUser, vendor('x'), out].map(signInText), ['Signed in with the token set for your user', 'Signed in', 'Signed out'])
   assert.equal(vendorWord(vendor('x', { signIn: { state: 'timed out', step: 's' } })), 'sign-in not known')
   assert.equal(summary(report(out, held)), 'Claude: signed out · Codex: held')
   assert.equal(needs(report(out, held)), 1)

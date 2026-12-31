@@ -6,7 +6,7 @@
       "title": "Money",
       "why": "A wrong ask spends without consent; a preflight that passes what the kit then refuses throws paid calls away; the cap and reserve-before-start bound the spend.",
       "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/codexlive.ts", "engine/src/seats/claudeping.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts", "engine/src/wave.ts", "engine/src/budget.ts", "engine/src/hold.ts", "engine/src/brief.ts", "engine/src/branch.ts"],
-      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/codexlive.test.ts", "engine/test/claudeping.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts", "engine/test/budget.test.ts", "engine/test/hold.test.ts", "engine/test/brief.test.ts", "engine/test/branch.test.ts"]
+      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/codexlive.test.ts", "engine/test/claudeping.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts", "engine/test/budget.test.ts", "engine/test/hold.test.ts", "engine/test/brief.test.ts", "engine/test/branch.test.ts", "engine/test/usertoken.test.ts"]
     },
     {
       "id": "S2",
@@ -19,8 +19,8 @@
       "id": "S3",
       "title": "The hook address and the server's loop",
       "why": "Hooks are installed at user scope: a slow or hung inbox delays every hook in every session on the machine, and a bad settings write breaks every session.",
-      "files": ["server/src/http.ts", "server/src/store.ts", "server/src/engine-runs.ts", "server/src/tail.ts", "server/src/desktop.ts", "server/src/codex-lanes.ts", "server/src/codex.ts", "server/src/room.ts", "server/src/wire.ts", "server/src/talk.ts", "server/src/main.ts", "scripts/hooks.mjs"],
-      "proofs": ["server/test/http.test.ts", "server/test/http-engine.test.ts", "server/test/tail.test.ts", "server/test/desktop.test.ts", "server/test/codex.test.ts", "server/test/codex-threads.test.ts", "server/test/gather.test.ts", "server/test/wire.test.ts", "server/test/talk.test.ts"]
+      "files": ["server/src/http.ts", "server/src/store.ts", "server/src/engine-runs.ts", "server/src/tail.ts", "server/src/desktop.ts", "server/src/codex-lanes.ts", "server/src/codex.ts", "server/src/room.ts", "server/src/wire.ts", "server/src/talk.ts", "server/src/work.ts", "server/src/main.ts", "scripts/hooks.mjs"],
+      "proofs": ["server/test/http.test.ts", "server/test/http-engine.test.ts", "server/test/tail.test.ts", "server/test/desktop.test.ts", "server/test/codex.test.ts", "server/test/codex-threads.test.ts", "server/test/gather.test.ts", "server/test/wire.test.ts", "server/test/talk.test.ts", "server/test/work.test.ts"]
     },
     {
       "id": "S4",
@@ -103,7 +103,7 @@
     "wire/src/main.ts",
     "compare/src/main.ts", "compare/src/recipe.ts", "compare/src/where.ts",
     "atlas/src/ids.ts", "atlas/src/main.ts",
-    "atlas/src/work/assignments.ts", "atlas/src/work/command.ts", "atlas/src/work/readonly.ts", "atlas/src/work/text.ts", "atlas/src/work/view.ts",
+    "atlas/src/work/assignments.ts", "atlas/src/work/command.ts", "atlas/src/work/programs.ts", "atlas/src/work/readonly.ts", "atlas/src/work/text.ts", "atlas/src/work/view.ts",
     "atlas/src/nav/history.ts", "atlas/src/nav/index.ts", "atlas/src/nav/listing.ts", "atlas/src/nav/place.ts", "atlas/src/nav/text.ts", "talk/src/offline.ts", "talk/src/provider.ts", "talk/src/rows.ts",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs", "scripts/ci/weigh.mjs"
   ],

@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Detail, Digest, Group, Inbox, Row, WireAnswer } from '../../server/src/types.ts'
 import { act, getDetail, getInbox, getSince, getWire, postLooked } from './api.ts'
 import type { Action } from './api.ts'
+import { BuildRows } from './build/BuildRows.tsx'
+import { BuildSheet } from './build/BuildSheet.tsx'
+import { useBuilds } from './build/useBuilds.ts'
+import { buildHash, buildKey, buildRoute } from './build/words.ts'
 import { gather } from './gather.ts'
 import { Room } from './Room.tsx'
 import { Sheet } from './Sheet.tsx'
@@ -44,7 +48,7 @@ function keep(key: string, value: string): void {
 const cx = (...names: Array<string | false | null | undefined>): string => names.filter(Boolean).join(' ')
 
 // What the address opens. It never carries a pairing key: that is pasted into the page.
-const fromHash = (): string | null => routeOf(location.hash)
+const fromHash = (): string | null => routeOf(location.hash) ?? (buildRoute(location.hash.slice(2)) ? location.hash.slice(2) : null)
 
 // The tab icon: three ruled lines, and a dot when something is unseen (warm for a stopped agent).
 function icon(dot: 'stop' | 'move' | null): string {
@@ -208,9 +212,11 @@ export function App() {
   }, [])
 
   const rows = useMemo(() => inbox?.rows ?? [], [inbox])
-  // The wire's sheet, or else a session's.
+  // The wire's sheet, a build's, or else a session's.
   const onWire = wireRoute(selected)
-  const session = onWire ? null : selected
+  const onBuild = buildRoute(selected)
+  const session = onWire || onBuild ? null : selected
+  const builds = useBuilds(onBuild)
   const rowsNow = useRef<Row[]>(rows)
   rowsNow.current = rows
   const current = useMemo(() => rows.find((r) => r.id === selected) ?? null, [rows, selected])
@@ -393,6 +399,7 @@ export function App() {
             onFold={foldAsks}
             onSelect={(ask) => select(`wire/${ask}`)}
           />
+          <BuildRows list={builds.list} listAway={builds.listAway} held={builds.held} now={now} open={onBuild} onOpen={(b) => select(buildHash(b.project, b.name))} />
           {inbox && rows.length === 0 && <p className="ledger__blank">No session has reported yet.</p>}
           {GROUPS.map((g) => {
             const list = rows.filter((r) => r.group === g.key)
@@ -418,7 +425,19 @@ export function App() {
         </nav>
 
         <div className="reading">
-          {onWire ? (
+          {onBuild ? (
+            <BuildSheet
+              key={buildKey(onBuild)}
+              build={onBuild}
+              row={builds.list?.known ? (builds.list.programs.find((p) => buildKey(p) === buildKey(onBuild)) ?? null) : null}
+              held={builds.held[buildKey(onBuild)]}
+              reading={builds.reading.has(buildKey(onBuild))}
+              now={now}
+              rows={new Set(rows.map((r) => r.id))}
+              onRead={() => builds.read(onBuild, true)}
+              onBack={() => select(null)}
+            />
+          ) : onWire ? (
             <WireSheet answer={wire} rows={rows} now={now} serverNow={serverNow} ask={onWire.ask} onBack={() => select(null)} onSent={() => void loadWire()} />
           ) : detail ? (
             <Sheet
