@@ -88,6 +88,19 @@ It reads only when a page asks, since `work` asks GitHub through `gh`:
 
 Every answer has `at`, when its read began. A read that fails keeps the last good answer, with `failed: { at, reason }` beside it. With none it is `{ known: false, at, reason }`, with a 200.
 
+## Start from the page
+
+A paired browser may start a step of a build, answer a stopped run, stop a run, say a step done and rule. It is the only thing in the page that spends money. `go.ts` holds the rules, `child.ts` starts the processes.
+
+- **The key first.** Every one of these asks the wire whether the key is right (`wire key --page`, on standard input) before anything else is run. With a wrong key, or no browser paired, that is all that is said. The key is in no argument, log line, file or answer.
+- **A look, which pays for nothing.** For a step the atlas is asked anew and the start must be clear. The command is the step's own arguments (`dispatch.launch`), never text from the page; the page adds only the vendor and the cap where the step leaves them out, and `--then pr` when it names no `--then`. The step's worktree is made (`engine folder`), then `--show` says what the launch would be. For a run, it must be one that waits for an answer. A look with no problem gives a ticket.
+- **One go.** A ticket is good once, for ten minutes, for what was looked at, and gone when the server is. The step or run is asked about once more, and the engine starts with the digest of the look (`--expect`), so it starts that launch or refuses. Nothing here ever starts one again by itself.
+- **A run outlives the server.** The engine is its own detached process, with its output in `<data>/go/`, named by the ticket's hash and removed after 14 days. The server waits up to 60 seconds for the run's id. With none it says what is known: not started, ended with the engine's words, or not known yet. It never says that nothing was paid.
+- **One at a time.** One look, one go and one other act; another is told to wait. What was started from here and has no end yet is not looked at or started again.
+- **No test and no demo starts the real engine.** In a test `child.ts` refuses any engine but a stand-in. The demo's stand-in is `scripts/demo-go.mjs`.
+
+A brief named by a relative path is looked for in this checkout, as with the printed command.
+
 ## The reducer
 
 `reduce(prev, event, at)` in `server/src/reduce.ts` is pure: the same journal always gives the same state. It reads no clock, file or network. It is handed the time.
@@ -132,6 +145,11 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 | POST | `/api/room/set` | Changes one limit or reserve. JSON only (415 otherwise). Body `{ "vendor": "claude" or "codex", "key": "five-hour", "weekly", "reserve" or "weekly-reserve", "value": a whole number 0 to 100, or "default" }`, each checked against that list (400 otherwise, and no child is started); the server builds the spec `<vendor>.<key>=<value>` itself and runs `room --set <spec>`. Answers `{ ok: true, line }` with the engine's result line, or 422 `{ ok: false, error }` with its words (the engine decides the rest, such as a limit of 0). Drops the cached room. Changes go one at a time. |
 | GET | `/api/wire` | What is kept of [the wire](#the-wire), at once, never waiting for a child: `{ known: true, used, at, hands, claims, refusals, asks, answered, messages, more }`, or `{ known: false, reason }`. `used` is false when nothing has joined the wire. The shapes are in `types.ts`. |
 | POST | `/api/wire/answer` | Answers one open ask. JSON only (415), and `Sec-Fetch-Site: same-origin` has to be there, not only not wrong (403). Body `{ "key", "ask", "text" }`: the pairing key, the ask's number, your words (413 over 64 KB, 400 when a field is missing or of another kind; extra fields are dropped). No child is started for any of those. The three go to `wire answer --page` on its standard input, never in an argument or a log line, one answer at a time. At most 20 wait behind the one that is out: past that a post is refused at once (422, `key: false`) and nothing of it is queued. Answers `{ ok: true }`, or 422 `{ ok: false, error, key }` with the wire's words, `key: true` when it was the key that was refused. A good answer brings a read at once. |
+| POST | `/api/go/look` | [What a start would be](#start-from-the-page). Body `{ "key", "what" }`, `what` being `{ "step": { "project", "program", "id" }, "on"?, "cap"?, "push"? }` or `{ "run", "answer", "cap"? }`. This and the four below are held to the checks of `/api/wire/answer`, in the same order and by the same code, but a field that is not known is refused (400). 200 `{ ok: true, look, ticket }`, `ticket` null when the look has problems. Else 422 `{ ok: false, error, key }`. |
+| POST | `/api/go/start` | Starts what was looked at. Body `{ "key", "ticket" }`. 200 `{ ok: true, run }`, else 422 with `began` beside the error: `no`, `ended` or `not known`. |
+| POST | `/api/go/stop` | `engine stop` for a run the inbox knows. Body `{ "key", "run" }`. 200 `{ ok: true, line }` or 422. |
+| POST | `/api/work/done` | `conduct done`, said to come from the page. Body `{ "key", "project", "program", "step" }`. |
+| POST | `/api/work/rule` | `conduct rule`, the same. Body `{ "key", "project", "program", "ruling", "text" }`. |
 | GET | `/api/work` | [The builds](#a-build): `{ known: true, at, programs, failed }`, each program with its project, name, repo, how many steps, when it was written, and `trouble` when it cannot be read or is split. Or `{ known: false, at, reason }`, such as with no records file. GET only (405). |
 | GET | `/api/work/program` | One program: `{ known: true, at, view, failed }`, with what `atlas work --json` prints as `view`, or `{ known: false, at, reason }`. Query: `project`, `name`, each 1 to 200 characters with no control characters and no leading `-` (400, and no child is started), and `fresh=1`. GET only (405). |
 | POST | `/api/talk` | Something to do in [a conversation](../talk/README.md#the-pages-side) on the canvas: `{ "do": "start", "preview", "send", "cancel", "retry", "new thread" or "direct", ... }`. Held to the same as an answer on the wire (415, 403, 413, 400), and cut down to the fields a page may name. 422 when it is refused, 404 when there is no such conversation in that project, 503 when the process that has the conversations is not there. |
@@ -179,6 +197,8 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 - **An answer is posted only by the page itself, as far as a browser can say so, and the key and your words reach the child on standard input alone.** `server/test/http.test.ts`, and the whole way through the real wire in `server/test/wire.test.ts`.
 - **With `CENTIMANUS_TALK` not set no process is started for a conversation, and a hook post is answered while that process hangs or a look is out.** `server/test/talk.test.ts`.
 - **A build is read only when a page asks, by at most two children at once, and a hook post is answered while they hang.** `server/test/work.test.ts`.
+- **A start is of what was looked at, once, by a paired browser, and no refusal starts anything.** `server/test/go.test.ts`, `server/test/http-go.test.ts` and, for the page, `server/test/go-page.test.ts`.
+- **A run started from the page goes on when the server ends, and no test starts the real engine.** `server/test/child.test.ts`.
 - **`server/src` imports nothing from `wire/`, `engine/`, `records/`, `conductor/`, `talk/` or `atlas/`.** `server/test/boundary.test.ts`.
 - **A burst of notices reaches an open page as one message.** `server/test/http.test.ts`, and `server/test/gather.test.ts` for the page's own batching.
 - **The engine's address answers an empty 200 to a wrong id, a path, a wrong token, a wrong method and an oversized body, and changes nothing.** `server/test/http-engine.test.ts`.
@@ -197,7 +217,7 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 
 ## Scope
 
-The inbox observes recent `codex exec` lanes and Codex desktop app threads, from their rollouts alone. Terminal sessions, approval waits, lane token evidence and links back to Codex are tracked in [#104](https://github.com/BirchDesignLab/centimanus/issues/104). Desktop alerts already run in [the browser](../web/README.md#the-masthead). The demo injects a read-only Room fixture so that polling it cannot reach real accounts or change shared limits. It answers `/api/work` with four made-up programs (`scripts/demo-work.mjs`), with no `gh`, records or child; with `CENTIMANUS_DEMO_GITHUB=away` GitHub answers none of them.
+The inbox observes recent `codex exec` lanes and Codex desktop app threads, from their rollouts alone. Terminal sessions, approval waits, lane token evidence and links back to Codex are tracked in [#104](https://github.com/BirchDesignLab/centimanus/issues/104). Desktop alerts already run in [the browser](../web/README.md#the-masthead). The demo injects a read-only Room fixture so that polling it cannot reach real accounts or change shared limits. It answers `/api/work` with four made-up programs (`scripts/demo-work.mjs`), with no `gh`, records or child; with `CENTIMANUS_DEMO_GITHUB=away` GitHub answers none of them. What its page starts is a stand-in (`scripts/demo-go.mjs`) that writes a made-up run of 25 seconds; a done or a ruling is kept in memory.
 
 ## Code map
 
@@ -209,8 +229,10 @@ All in `server/src/`.
 | `config.ts` | The port, the data folder (and why it is that one), the hook token and the hook address. |
 | `http.ts` | The hook address, the engine's address, the `/api/` routes, the event stream and the static page. |
 | `room.ts` | Runs the engine's `room --json` and `room --set` as a child process, keeps the answer 30 seconds, and checks a change against the fixed list. It copies none of the engine's rules. |
-| `wire.ts` | Runs the wire's `state --page` as a child process, looks for when to run it again and keeps the answer, and passes an answer from the page to `answer --page`. It copies none of the wire's rules. |
+| `wire.ts` | Runs the wire's `state --page` as a child process, looks for when to run it again and keeps the answer, passes an answer from the page to `answer --page` and checks a key with `key --page`. It copies none of the wire's rules. |
 | `work.ts` | Runs the atlas's `programs` and `work` as child processes when a page asks, keeps each answer 60 seconds and bounds how many run and wait. It copies none of their rules. |
+| `go.ts` | Starting a step, answering, stopping, done and ruled from a paired browser: the key, the look, the ticket and the one go. |
+| `child.ts` | The one place that starts the engine for `go.ts`, detached for a start, and the conductor's `done` and `rule`. Refuses the real engine in a test. |
 | `store.ts` | The SQLite journal: appends events, keeps each session's state, replays on a reducer version change, prunes at 30 days. |
 | `reduce.ts` | The pure reducer, `REDUCER_VERSION`, and the rules for hook events, the developer's marks, engine runs, Codex lanes and Codex threads. |
 | `types.ts` | The shapes: a hook event, a need, a session's state, rows, details, trail items, runs. |
