@@ -262,11 +262,10 @@ test('add: a name or a branch that would break the printed command is refused', 
   const tries: [string[], RegExp][] = [
     ...['a&b', 'a;b', 'a|b', 'a$b', 'a`b', '-a', 'a..b', 'a/', 'a b', 'a(1)', 'x.lock'].map((b): [string[], RegExp] => [['--branch', b], /branch/]),
     [['--branch', 'ok', '--name', 'say "hi"'], /--name/],
-    [['--branch', 'ok', '--name', 'cost $HOME'], /--name/],
-    [['--branch', 'ok', '--name', '<a b>'], /--name/],
-    [['--branch', 'ok', '--model', 'a;b'], /--model/],
+    [['--branch', 'ok', '--name', "it's $HOME"], /--name/],
+    [['--branch', 'ok', '--model', 'a"b'], /--model/],
     [['--branch', 'ok', '--effort', 'a\nb'], /--effort/],
-    [['--branch', 'ok', '--needs', 'ruled:a&b'], /ruled:/],
+    [['--branch', 'ok', '--needs', 'ruled:a"b'], /ruled:/],
   ]
   for (const [args, why] of tries) {
     const s = w.cli(['add', 'build', file, '--id', 'A', '--new', '--repo', w.repo, ...args.map((a) => (a.startsWith('-a') ? `--branch=${a}` : a)).filter((a, i, all) => !(a === '--branch' && all[i + 1]?.startsWith('--branch=')))])
@@ -278,10 +277,18 @@ test('add: a name or a branch that would break the printed command is refused', 
     assert.equal(s.code, 2, name)
     assert.match(s.err, /program name/)
   }
-  const amp = w.brief('a&b.md')
+  const amp = w.brief("it's $x.md")
   assert.match(w.first(amp).err, /brief path/)
   assert.equal(w.cli(['add', 'build', file, '--id', 'A', '--branch', 'ok', '--new', '--repo', w.repo, '--base', 'a;b']).code, 2)
   assert.equal(fs.existsSync(w.records), false)
+})
+
+test('add: what the quoting rule can write is taken, and printed by that rule', () => {
+  const w = world()
+  const s = w.first(w.brief('a&b.md'), '--on', 'claude', '--cap', '1', '--name', 'cost $HOME', '--model', 'a;b', '--effort', '@x', '--needs', 'ruled:a&b')
+  assert.equal(s.code, 0, s.err)
+  assert.ok(s.out.includes(`brief "${slash(w.root)}/a&b.md" --on claude`), s.out)
+  assert.ok(s.out.includes(`--model "a;b" --effort "@x" --name 'cost $HOME'\n`), s.out)
 })
 
 test('add: a plain name with a space is quoted and taken', () => {

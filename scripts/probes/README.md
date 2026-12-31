@@ -555,3 +555,12 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 - **Now they do.** A connection that has held the file 40 ms in writes close together stays away about two ticks of the clock before its next one. The same six: 295 to 299 turns for 300 rows and a longest wait of 1.2 to 2.2 seconds in three trials on a quiet machine. Eight writers: 2.7 to 3.8 seconds.
 - **The longest wait has no bound.** SQLite keeps no queue, so who gets in is chance. On a busy machine one trial reached 9.2 of the ten seconds. Nobody gave up in any trial.
 - **What it costs.** One writer alone with 500 rows in a loop takes 2.0 to 2.6 seconds, against 1.3 to 1.5 before. A command that writes once pays nothing.
+
+## conduct-quoting.mjs
+
+`node scripts/probes/conduct-quoting.mjs <before | after> <powershell | bash>`. Asked on 12-30-26 before a page starts a step: what a program gets when a command the conductor prints is pasted into a shell. Each word of `conductor/test/nasty.ts` goes through the real `npm run` with a script that prints its arguments, so nothing is started. Output in `sandbox/quoting/`.
+
+- **Run on Windows PowerShell 5.1.26100, Git Bash and npm 11.19.1.** PowerShell 7 was not on the machine.
+- **npm's PowerShell script reads the typed line again**, so quote marks decide what arrives. `1,2` arrives whole and `1.0,2.0` arrives as `1,2`; `-x.y` arrives as two words; a `"` inside quotes is lost.
+- **Git Bash rewrites a word that starts with a slash** (`/foo` arrives as `C:/Program Files/Git/foo`), quoted or not.
+

@@ -4,7 +4,8 @@
 // for the developer or a session to run. Every write goes through the records' own `put`.
 //
 // The step is held to parseProgram with the rest of the program, and what goes into the printed
-// command is held to `breaks` below. Every problem is said at once, and then nothing is written.
+// command must have a form both shells read (shellForm in main.ts). Every problem is said at once, and
+// then nothing is written.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,7 +16,7 @@ import { MAX_BODY_BYTES, cleanName, get, list, put } from '../../records/src/rec
 import type { Meta, Row, Written } from '../../records/src/records.ts'
 import { branchOf, projectOf } from '../../records/src/where.ts'
 import { openRecords } from './facts.ts'
-import { PROGRAM_KIND, commandFor, projectFor, stepFolder } from './main.ts'
+import { PROGRAM_KIND, commandFor, projectFor, quote, shellForm, stepFolder } from './main.ts'
 import type { Io } from './main.ts'
 import { ENGINE_OPTIONS, parseProgram } from './program.ts'
 import type { Program, Step } from './program.ts'
@@ -89,24 +90,16 @@ function stepOf(a: Args, brief: string): Record<string, unknown> {
 
 // ---------- what may go into a printed command ----------
 
-// The command is one line for a person to paste into a shell, and main.ts quotes a word only for a
-// space or a quote. So: nothing a shell reads inside double quotes, and, in a word that gets none,
-// nothing it reads outside them.
-function breaks(v: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f"`$%\u2018-\u201f]/.test(v) || v.endsWith('\\') || /^<[^<>]*>$/.test(v)) return true
-  return !/[\s']/.test(v) && /[&|;<>(){},^]|^[#@]/.test(v)
-}
+// A word the printed command cannot say: it would be left as a placeholder.
+const breaks = (v: string): boolean => shellForm(v) === null
 
-const unfit = (what: string, v: string): string => `${what} ${JSON.stringify(v)} would break the printed command: no quote marks, $, %, backtick or line break, and no shell signs in a word without a space`
+const unfit = (what: string, v: string): string => `${what} ${JSON.stringify(v)} would break the printed command: PowerShell and Bash have no one form for it. Take out double quotes and line breaks, and do not mix a ' with $, !, \\ or a backtick`
 
 // A branch name git takes and a shell reads as one word.
 const branchName = (v: string): boolean => /^[\p{L}\p{N}_][\p{L}\p{N}._/+-]*$/u.test(v) && !/\.\.|\/\/|\/\.|[./]$|\.lock(\/|$)/.test(v)
 
 // A new program's name. It is typed into commands and is the front of its records' names.
 const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-
-const quoted = (s: string): string => (/[\s']/.test(s) ? `"${s}"` : s)
 
 // ---------- the brief ----------
 
@@ -154,7 +147,7 @@ function reading<T>(records: string, none: T, f: (db: DatabaseSync) => T): T | {
 
 function splitRefusal(name: string, project: string, heads: Row[]): string {
   const ids = heads.map((h) => h.id).sort((a, b) => a - b)
-  const at = `${quoted(name)} --project ${quoted(project)}`
+  const at = `${quote(name, 'the program name')} --project ${quote(project, '--project')}`
   return [
     `program ${name} in ${project} is split: two writers wrote over the same version. Settle it first: read each version,`,
     ...ids.map((id) => `    npm run records -- get program ${at} --id ${id}`),
@@ -339,9 +332,9 @@ function say(p: Plan, a: Args, records: string, io: Io): void {
   // --project only where the name alone would not find it.
   const names = reading(records, [], (db) => keptIn(db, p.name))
   const elsewhere = Array.isArray(names) && names.some((x) => x !== p.project)
-  const project = a.value.has('project') || elsewhere ? ` --project ${quoted(p.project)}` : ''
-  const db = a.value.has('db') ? ` --db ${quoted(records.replace(/\\/g, '/'))}` : ''
-  io.out(`\nwhere it stands\n  npm run conduct -- status ${quoted(p.name)}${project}${db}\n`)
+  const project = a.value.has('project') || elsewhere ? ` --project ${quote(p.project, '--project')}` : ''
+  const db = a.value.has('db') ? ` --db ${quote(records.replace(/\\/g, '/'), '--db')}` : ''
+  io.out(`\nwhere it stands\n  npm run conduct -- status ${quote(p.name, 'the program name')}${project}${db}\n`)
 }
 
 /** Runs `conduct add`. Returns the exit code: 0 done, 2 refused or wrong usage, 3 landed and split. */

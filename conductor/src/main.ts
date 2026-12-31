@@ -86,8 +86,34 @@ export function stepFolder(step: Pick<Step, 'id' | 'branch'>, program: Pick<Prog
   return `${parent}${base}-${(step.branch ?? step.id).replace(/[\\/]+/g, '-')}`
 }
 
-// An argument as a shell reads it back as one word: quoted when it has a space, a quote or nothing.
-const quote = (s: string): string => (s === '' || /[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s)
+// ---------- one word of a printed command ----------
+
+// No shell touches these: letters, digits and a few signs, some of them only after the first. A comma is
+// not one (PowerShell makes a list of `1,2`, and writes `1.0,2.0` as `1,2`), nor is a `-` at the front
+// (PowerShell cuts `-x.y` in two). The only words with one are our own flags.
+const BARE = /^(?:[\p{L}\p{N}_./:+][\p{L}\p{M}\p{N}_./:+=@~#-]*|--[a-z][a-z-]*|--)$/u
+
+// What neither pair of quotes can carry to the program: a line break or another control character, a
+// `"` (Windows PowerShell drops it on the way), nothing at all (the same), `--%` (the same), and a `\` at
+// the end of a word with a space (the same). On Windows, Git Bash also rewrites a word that starts with a
+// slash or has one after `=`, `@` or a one-letter flag into a Windows path, quoted or not.
+const lost = (v: string): boolean =>
+  v === '' || v === '--%' || /[\p{Cc}\u2028\u2029"]/u.test(v) || (/\s/.test(v) && v.endsWith('\\')) || (process.platform === 'win32' && /^\/(?!\/[^/]+\/)|=\/|^-[A-Za-z]\/|^@\//.test(v))
+
+/**
+ * A word as PowerShell and Bash both read it back: bare when no shell touches it, else in double quotes
+ * when nothing in it is special there, else in single quotes. PowerShell takes the curly quote marks for
+ * straight ones. Null where there is no such form.
+ */
+export function shellForm(value: string): string | null {
+  if (lost(value)) return null
+  if (BARE.test(value)) return value
+  if (!/[$`\\!\u201c-\u201e]/.test(value)) return `"${value}"`
+  return /['\u2018-\u201b]/.test(value) ? null : `'${value}'`
+}
+
+// The one rule, for a printed line: where there is no form, a placeholder names the field.
+export const quote = (value: string, field = 'the value'): string => shellForm(value) ?? `<write ${field} by hand>`
 
 // The plan as the engine's wave command will find it: it resolves --plan against the folder it is run
 // in (path.resolve in engine/src/wave.ts), which is not the repository's, so a relative plan is
@@ -165,7 +191,7 @@ export function engineArgs(step: Step, program: Program): { args: string[]; miss
 }
 
 // The same command as one line to paste: the holes stand where a value is missing.
-const printed = (items: Item[]): string => ['npm', 'run', 'engine', '--', ...items.flatMap(({ flag, value, hole }) => [...(flag === undefined ? [] : [flag]), value === undefined ? (hole as string) : quote(value)])].join(' ')
+const printed = (items: Item[]): string => ['npm', 'run', 'engine', '--', ...items.flatMap(({ flag, value, hole }) => [...(flag === undefined ? [] : [flag]), value === undefined ? (hole as string) : quote(value, flag ?? 'the brief file')])].join(' ')
 
 export const waveCommand = (step: Step, program: Program): string => printed(waveItems(step, program))
 export const sessionCommand = (step: Step, program: Program): string => printed(sessionItems(step, program))

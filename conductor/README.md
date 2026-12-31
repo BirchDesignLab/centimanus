@@ -46,12 +46,18 @@ Makes a brief file a `session` step at the end of a program, without writing JSO
 - The brief must be there, be UTF-8 with no NUL and not be empty. The step's `brief` is its full path with forward slashes, since the printed command may be run from another folder. A path given to `add` is read from the folder `add` runs in.
 - The words are kept too, as a record of kind `brief` named `<program>/<step>`, so what was asked for can be read after the file has changed or gone. The brief is written first. If the program is then refused, it says that the brief was kept and the program was not changed.
 - The whole new program is held to `check`. Every problem is printed at once, and then nothing is written.
-- A name, branch, path or option value that would break the printed command is refused: quote marks, `$`, `%`, backticks and line breaks, and shell signs in a word without a space.
+- A name, path or option value the printed command could not say is refused (see Printed commands below). A branch is held to the letters git and a shell both take.
 - It writes over the version it read. If somebody wrote meanwhile, both land, the program is split and it exits 3. A program that is split already is refused, with the commands that settle it.
 - `--new` makes the program with this as its first step (`base` is `main` unless named) and is refused when the program is kept already. Its name is letters, digits, dots, dashes and underscores.
 - `--show` does all of it but the writes.
 
 It prints the step, the version written, the engine command, the worktree to make first if it is missing, and the `status` command. It starts nothing, asks GitHub nothing and pays for nothing.
+
+### Printed commands
+
+A step's engine command is a list of arguments first (`engineArgs` in `src/main.ts`: from `brief` or `wave` on, with what the step does not name listed beside it), and the printed line is made from that list. A program that starts a step with no shell takes the list.
+
+The line means the same in PowerShell and in Bash. A word is left bare when no shell touches it, else put in double quotes when nothing in it is special there, else in single quotes. Some words have no such form: one with a double quote, a line break or another control character, one with a `'` beside `$`, `!`, `\` or a backtick, `--%`, one with a space that ends in `\`, and on Windows one that starts with a single slash or has one after `=`, since Git Bash rewrites it. The line then has `<write --name by hand>`, naming the field, and is not one to paste as it is. `scripts/probes/conduct-quoting.mjs` shows what each shell gives a program.
 
 ```
 npm run conduct -- status <name> [--project <p>]
@@ -288,6 +294,7 @@ A pull request from the step's branch into another base is not looked at, as in 
 - Reading runs writes nothing, and a run that cannot be read is never taken for no run. Proved in `conductor/test/runs.test.ts`.
 - `gh` is the only process started, and by `facts.ts` alone; the conductor imports `records/` and never `engine/` or `server/`. Proved in `conductor/test/main.test.ts`.
 - `status` prints the engine command with only the flags the step names, a plan path resolved against the repo, and a continue command that matches what the engine accepts. Proved in `conductor/test/main.test.ts`.
+- A printed engine command read back by PowerShell and by Git Bash gives the arguments of `engineArgs`, and every word with a form arrives whole. Proved in `conductor/test/command.test.ts`, where each shell is there.
 - Every forecast figure carries its source, and a costs table with a figure that has none is refused. Proved in `conductor/test/forecast.test.ts`.
 - What `whatif` says would open opens in every world its facts allow, and what it says is shut is shut in every one. Made-up programs with holes in their facts are held to every way of filling the holes, further on as well. Proved in `conductor/test/whatif-worlds.test.ts`.
 - `whatif` prints no command, changes nothing it is given, and does its work in a process that may not write, start a process or read the records. Proved in `conductor/test/whatif.test.ts` and `conductor/test/whatif-command.test.ts`.
