@@ -430,20 +430,20 @@ export function createAhead(o: AheadOptions): AheadGo {
       },
     })
     if (got.ok) r.run = got.run
-    if (began[0]) void over(g, r, began[0], l.look.notChecked.length > 0 ? covers.small : 0)
+    if (began[0]) void over(g, r, began[0])
     if (got.ok) return changed(s), true
     if (!its()) return apply(s, seen.turn), false
     return stop(got.began === 'ended' ? `the engine ended before it named a run: ${got.error}` : got.began === 'not known' ? 'the engine was started, and which run it is at is not known' : got.error)
   }
 
-  // Once the engine of a start has ended. `small`: so many small calls at most came beside its runs, one before
-  // each, and none is in a journal.
-  async function over(g: Live, r: AheadStarted, e: { pid: number; exited: Promise<number | null> }, small: number): Promise<void> {
+  // Once the engine of a start has ended. A small call before a run is in no journal, and no look can say that none
+  // came: the setting for it may have changed since. So the most that the yes had counts, one for each run.
+  async function over(g: Live, r: AheadStarted, e: { pid: number; exited: Promise<number | null> }): Promise<void> {
     const { s } = g
     const code = await e.exited
     const paid = r.run === null ? null : await paidBy(o.data, { pid: e.pid, at: r.at, run: r.run })
     Object.assign(r, { out: false, ended: now() })
-    if (paid) r.spent = paid.calls + Math.min(small, paid.runs)
+    if (paid) r.spent = paid.calls + Math.min(coversIn(s, r.step).small, paid.runs)
     changed(s)
     if (code === 0) void tick(g)
     else end(s, 'stop', `${r.step}: ${r.run === null ? 'its engine' : `run ${r.run}`} did not come to complete`, r.step)

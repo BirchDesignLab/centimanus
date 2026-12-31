@@ -525,6 +525,17 @@ test('a small call that may have come before a run counts as one, in the cap and
   assert.equal(r.state().started[0]?.spent, 4, 'and no more than the engine said may come')
 })
 
+test('a small call that no look named may have come all the same: the most of them counts, one for each run', async (t) => {
+  // No pings at the look, and on again before the review: nothing but the yes knows of those.
+  const r = rig(t, { steps: [{ id: 'w', kind: 'wave', tasks: '1', branch: 'b-w', cap: 4, then: 'pr' }, step('b', ['w'])], plan: 'p' })
+  await r.yes({ cap: 7 })
+  await r.finish('w', { calls: 2, runs: [1] })
+  assert.equal(r.state().started[0]?.spent, 5)
+  r.merge('w')
+  await r.minute()
+  ended(r, 'stop', /^b is next and can take 3 paid calls, and 2 of the 7 are left$/, 'b')
+})
+
 test('how many small calls may come is the engine\'s to say: a step on Codex with a fallback on Claude has one, and a step it does not say it of is in no look', async (t) => {
   const r = rig(t, { steps: [step('a', [], { fallback: true })] })
   const { look } = await r.looked({ cap: 4 })
