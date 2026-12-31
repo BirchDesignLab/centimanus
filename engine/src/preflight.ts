@@ -18,7 +18,7 @@ import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
 import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
 import type { Limits, Room, SignIn, SignInOptions } from './seats/room.ts'
-import { TIERS, isTier } from './seats/tiers.ts'
+import { MODEL_TIERS, isModelTier } from './seats/tiers.ts'
 import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { readClaudeLimits } from './budget.ts'
@@ -163,16 +163,16 @@ export const fallbackOf = (map: SeatMap, vendor: Vendor): SeatRule | undefined =
 export function tierReason(r: SeatRule): string | null {
   if (r.tier === undefined) return null
   if (r.model !== undefined) return `names a model ("${r.model}") and a tier ("${r.tier}"): name one of them`
-  if (r.tier !== 'role' && !isTier(r.tier)) return `names a tier that does not exist: "${String(r.tier)}". It is ${TIERS.slice(0, -1).join(', ')} or ${TIERS.at(-1)}, or role for the role's own`
+  if (r.tier !== 'role' && !isModelTier(r.tier)) return `names a tier that does not exist: "${String(r.tier)}". It is ${MODEL_TIERS.slice(0, -1).join(', ')} or ${MODEL_TIERS.at(-1)}, or role for the role's own`
   return rowOf(r.seat) ? null : `names a tier, and "${r.seat}" is no vendor that has models for one`
 }
-// The same for every rule of a map, a fallback's too: a run may come to that one only in its middle.
+// Every rule of a map and its fallbacks too, which a run may come to only in its middle.
+export const everyRule = (map: SeatMap): Array<[string, SeatRule]> => [...rulesOf(map), ...VENDOR_NAMES.flatMap((v): Array<[string, SeatRule]> => {
+  const to = fallbackOf(map, v)
+  return to ? [[`${v}.fallback`, to]] : []
+})]
 export function tierReasons(map: SeatMap): string[] {
-  const falls = VENDOR_NAMES.flatMap((v): Array<[string, SeatRule]> => {
-    const to = fallbackOf(map, v)
-    return to ? [[`${v}.fallback`, to]] : []
-  })
-  return [...rulesOf(map), ...falls].flatMap(([name, r]) => {
+  return everyRule(map).flatMap(([name, r]) => {
     const why = tierReason(r)
     return why ? [`the seat map's rule "${name}" ${why}`] : []
   })

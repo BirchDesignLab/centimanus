@@ -5,15 +5,17 @@
 import type { SeatRule } from '../runtime.ts'
 
 // ---------- the tiers ----------
-// A tier is a job, named by the size of model it wants, and each vendor says which of its models fills
+// A model tier is a job, named by the size of model it wants, and each vendor says which of its models fills
 // each (ruled 12-31-26, #124). `probe`: head checks and pings. `small`: gates, checkers, the committer.
 // `build`: implement, fix, look again. `top`: review and rule.
-export const TIERS = ['probe', 'small', 'build', 'top'] as const
-export type TierName = (typeof TIERS)[number]
-export const isTier = (v: unknown): v is TierName => (TIERS as readonly unknown[]).includes(v)
+// It is not the kit's risk tier (`tier` in a task's args, `tiers` in a profile), which says how much care a
+// task gets and may raise what its roles ask for.
+export const MODEL_TIERS = ['probe', 'small', 'build', 'top'] as const
+export type ModelTier = (typeof MODEL_TIERS)[number]
+export const isModelTier = (v: unknown): v is ModelTier => (MODEL_TIERS as readonly unknown[]).includes(v)
 // All four, for every vendor. `effort`: the tier's own, sent only where neither the rule nor the call
 // names one.
-export type TierModels = Record<TierName, { model: string; effort?: string }>
+export type TierModels = Record<ModelTier, { model: string; effort?: string }>
 
 export const CLAUDE_TIERS: TierModels = { probe: { model: 'haiku' }, small: { model: 'haiku' }, build: { model: 'sonnet' }, top: { model: 'opus' } }
 

@@ -9,7 +9,7 @@
 // `reviewer*`: Codex high); every other call takes the effort the kit asks for its role (implementer,
 // fixer, re-review medium, ruler and gate low on lean, raised by the kit's own risk tiers).
 // Amended 12-31-26 (issue #124): on Codex each of those calls takes the model of the tier the kit asks
-// for its role (tiers.ts; tierOf in kit.ts), where all had run on one. The reviewers stay pinned: top, high.
+// for its role (tiers.ts; modelTierOf in kit.ts), where all had run on one. The reviewers stay pinned: top, high.
 // The labels are the ones the kit's scripts give their calls (read in .claude/sdd-kit, kit 0.2.1, and
 // the same in every kit version in kit.ts's KIT_VERSIONS):
 //   sdd-task       implementer, implementer-retry, implementer-continue; fixer-pre, fixer-r<r>;

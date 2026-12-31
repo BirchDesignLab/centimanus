@@ -10,14 +10,14 @@ import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
 import type { Holding, Lock } from './checkout.ts'
 import { JOURNAL_FILE, Journal, hashOf, keyOf } from './journal.ts'
 import { keepRun } from './keep.ts'
-import { tierOf } from './kit.ts'
-import type { Ask } from './kit.ts'
+import { modelTierOf } from './kit.ts'
+import type { Ask, Dispatched } from './kit.ts'
 import { loadWorkflow } from './load.ts'
 import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats, tierReasons } from './preflight.ts'
+import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, everyRule, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats, tierReasons } from './preflight.ts'
 import type { Checked, Claim, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -26,8 +26,8 @@ import { beatLine } from './seats/heartbeat.ts'
 import type { Beat } from './seats/heartbeat.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
-import { isTier } from './seats/tiers.ts'
-import type { TierName } from './seats/tiers.ts'
+import { isModelTier } from './seats/tiers.ts'
+import type { ModelTier } from './seats/tiers.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
 import { DEFAULT_VENDOR, VENDORS, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
@@ -38,8 +38,8 @@ import type { Writer } from './signals.ts'
 // the longest `prefix*` that fits, then the default. A rule may also replace the model or effort
 // the script asked for; a seat that is not Claude ignores the script's Claude model. In place of a
 // model it may name a tier (seats/tiers.ts), or `role`: the tier the call's own ask comes to (kit.ts,
-// tierOf). Never both (preflight.ts, tierReasons).
-export type SeatRule = { seat: string; model?: string; tier?: TierName | 'role'; effort?: string }
+// modelTierOf). Never both (preflight.ts, tierReasons).
+export type SeatRule = { seat: string; model?: string; tier?: ModelTier | 'role'; effort?: string }
 // `codex`: what counts as room for Codex, and the rule its seats fall back to, for the whole run,
 // when it has none.
 // `claude`, and the same names under `codex`: how far each vendor's windows may be filled and what
@@ -209,10 +209,17 @@ export function sentOf(rule: SeatRule, ask: Ask): { model?: string; effort?: str
   const row = rowOf(rule.seat)
   // A Claude seat with no model of its own goes by the script; one asked in tiers alone is sent its tier.
   const own = row?.scriptModel && !rule.model && !ask.model ? ask.tier : undefined
-  const tier = rule.tier === 'role' ? tierOf(ask) : (rule.tier ?? own)
-  const fills = isTier(tier) ? row?.tiers[tier] : undefined
+  const tier = rule.tier === 'role' ? modelTierOf(ask) : (rule.tier ?? own)
+  const fills = isModelTier(tier) ? row?.tiers[tier] : undefined
   return { model: fills?.model ?? rule.model ?? (row?.scriptModel ? ask.model : undefined), effort: rule.effort ?? ask.effort ?? fills?.effort }
 }
+
+// The models a launch would really send, for its digest (show.ts): each call the kit says it makes, and
+// for each rule that names a tier what fills it now, since a map that names one keeps no model.
+export const modelsOf = (map: SeatMap, dispatched: Dispatched | null): unknown => ({
+  calls: (dispatched ?? []).flatMap((p) => p.roles.flatMap((d) => d.labels.map((label) => [label, sentOf(ruleFor(map, label), d)]))),
+  tiers: everyRule(map).flatMap(([name, r]) => (r.tier === undefined ? [] : [[name, r.tier === 'role' ? rowOf(r.seat)?.tiers : rowOf(r.seat)?.tiers[r.tier]]])),
+})
 
 // What is wrong with a launch itself, when no guard checks the rest.
 export function launchReasons(o: Pick<RunSpec, 'seats' | 'seatMap' | 'cap' | 'script'>): string[] {

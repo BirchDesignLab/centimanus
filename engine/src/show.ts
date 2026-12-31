@@ -10,6 +10,7 @@ import { kitName, stampedProfile, waveTaskScript } from './kit.ts'
 import type { RunOptions } from './launch.ts'
 import { git, realOf } from './paths.ts'
 import { pathsOf } from './preflight.ts'
+import { modelsOf } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
 
 // ---------- the three options ----------
@@ -42,7 +43,7 @@ export type Facts = {
   script: Array<string | null>
   args: unknown
   files: Array<[string, string | null]>
-  seats: { map: SeatMap; dispatched: Dispatched | null }
+  seats: { map: SeatMap; dispatched: Dispatched | null; models: unknown }
   cap: number
   repo: string
   branch: string | null
@@ -106,7 +107,7 @@ export function factsNow(o: { script: string; args: unknown; map: SeatMap; dispa
   const inputs = [...new Set(pathsOf(o.args, stampedProfile(task ?? o.script), kitName(o.script)).inputs.map((f) => path.resolve(o.cwd, f)))].sort()
   return {
     script: [fileHash(o.script), ...(task ? [fileHash(task)] : [])],
-    args: o.args, files: inputs.map((f) => [f, fileHash(f)]), seats: { map: o.map, dispatched: o.dispatched }, cap: o.cap,
+    args: o.args, files: inputs.map((f) => [f, fileHash(f)]), seats: { map: o.map, dispatched: o.dispatched, models: modelsOf(o.map, o.dispatched) }, cap: o.cap,
     repo: realOf(o.cwd), branch: said(['branch', '--show-current']), head: said(['rev-parse', 'HEAD']),
     follows: o.follows, then: o.then, options: o.options,
   }

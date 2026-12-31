@@ -12,8 +12,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isTier } from './seats/tiers.ts'
-import type { TierName } from './seats/tiers.ts'
+import { isModelTier } from './seats/tiers.ts'
+import type { ModelTier } from './seats/tiers.ts'
 
 export const KIT_SCRIPTS = ['sdd-task', 'sdd-wave', 'branch-review']
 export const MANIFEST = 'sdd-kit.json'
@@ -180,13 +180,14 @@ export function waveTaskScript(wave: string, args: unknown): { path: string | nu
 
 // ---------- the roles a kit workflow dispatches ----------
 
-// What a call asks for: a model and an effort in Claude's names, or a tier (seats/tiers.ts).
+// What a call asks for: a model and an effort in Claude's names, or a model tier
+// (seats/tiers.ts). `tier` in a task's args and `tiers` in a profile are the kit's risk tiers, another thing.
 export type Ask = { model?: string; effort?: string; tier?: string }
 
-// The tier an ask comes to, for every seat that goes by the role's. One it names is taken as it is. A
+// The model tier an ask comes to, for every seat that goes by the role's. One it names is taken as it is. A
 // model that is not known, or none, is build: a call never becomes cheaper because nobody knew it.
-export function tierOf(ask: Ask): TierName {
-  if (isTier(ask.tier)) return ask.tier
+export function modelTierOf(ask: Ask): ModelTier {
+  if (isModelTier(ask.tier)) return ask.tier
   const is = (name: string): boolean => new RegExp(`\\b${name}\\b`, 'i').test(ask.model ?? '')
   if (is('opus')) return 'top'
   if (is('haiku')) return 'probe'

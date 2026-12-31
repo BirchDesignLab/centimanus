@@ -6,30 +6,30 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { changedRule, laterSeat } from '../src/branch.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
-import { DISPATCH_FILE, declaredDispatch, tierOf } from '../src/kit.ts'
+import { DISPATCH_FILE, declaredDispatch, modelTierOf } from '../src/kit.ts'
 import { describeSeats } from '../src/launch.ts'
 import { preflight } from '../src/preflight.ts'
 import { launchReasons, run, sentOf } from '../src/runtime.ts'
 import type { SeatMap, SeatRule } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
-import { CLAUDE_FALLBACK, CLAUDE_TIERS, CODEX_TIERS, PING_MODEL, TIERS, isTier } from '../src/seats/tiers.ts'
+import { CLAUDE_FALLBACK, CLAUDE_TIERS, CODEX_TIERS, PING_MODEL, MODEL_TIERS, isModelTier } from '../src/seats/tiers.ts'
 import type { TierModels } from '../src/seats/tiers.ts'
 import { VENDORS, VENDOR_NAMES } from '../src/seats/vendors.ts'
 import { fixture, guard, limits, repo, tmp } from './helpers.ts'
 
 // ---------- the table ----------
 test('each vendor fills all four tiers, with the models ruled on 12-31', () => {
-  assert.deepEqual([...TIERS], ['probe', 'small', 'build', 'top'])
-  const models = (v: 'claude' | 'codex') => TIERS.map((t) => VENDORS[v].tiers[t].model)
+  assert.deepEqual([...MODEL_TIERS], ['probe', 'small', 'build', 'top'])
+  const models = (v: 'claude' | 'codex') => MODEL_TIERS.map((t) => VENDORS[v].tiers[t].model)
   assert.deepEqual(models('claude'), ['haiku', 'haiku', 'sonnet', 'opus'])
   assert.deepEqual(models('codex'), ['gpt-6-luna', 'gpt-6-luna', 'gpt-6.3-astra', 'gpt-6.3-astra'])
-  assert.deepEqual(TIERS.map((t) => VENDORS.codex.tiers[t].effort), ['low', 'low', undefined, 'high'])
-  assert.deepEqual(TIERS.map((t) => VENDORS.claude.tiers[t].effort), [undefined, undefined, undefined, undefined])
-  for (const v of VENDOR_NAMES) assert.deepEqual(Object.keys(VENDORS[v].tiers), [...TIERS], v)
+  assert.deepEqual(MODEL_TIERS.map((t) => VENDORS.codex.tiers[t].effort), ['low', 'low', undefined, 'high'])
+  assert.deepEqual(MODEL_TIERS.map((t) => VENDORS.claude.tiers[t].effort), [undefined, undefined, undefined, undefined])
+  for (const v of VENDOR_NAMES) assert.deepEqual(Object.keys(VENDORS[v].tiers), [...MODEL_TIERS], v)
   // @ts-expect-error a vendor that leaves a tier out is no row
   const three: TierModels = { probe: { model: 'm' }, small: { model: 'm' }, build: { model: 'm' } }
   assert.equal(Object.keys(three).length, 3)
-  for (const no of ['role', 'huge', '', 'toString', undefined, null, 1]) assert.equal(isTier(no), false, String(no))
+  for (const no of ['role', 'huge', '', 'toString', undefined, null, 1]) assert.equal(isModelTier(no), false, String(no))
 })
 
 test('what the engine names by itself is read from the table: the ping, the fallback, the brief, the build seat', () => {
@@ -42,8 +42,8 @@ test('what the engine names by itself is read from the table: the ping, the fall
 
 // ---------- the kit's ask ----------
 test("the kit's model and effort come to a tier in one place, and what is not known is build", () => {
-  const is = (tier: string, asks: Array<Parameters<typeof tierOf>[0]>): void => {
-    for (const a of asks) assert.equal(tierOf(a), tier, JSON.stringify(a))
+  const is = (tier: string, asks: Array<Parameters<typeof modelTierOf>[0]>): void => {
+    for (const a of asks) assert.equal(modelTierOf(a), tier, JSON.stringify(a))
   }
   is('probe', [{ model: 'haiku' }, { model: 'haiku', effort: 'high' }, { model: 'claude-haiku-4-5' }])
   is('small', [{ model: 'sonnet', effort: 'low' }, { model: 'claude-sonnet-5', effort: 'low' }])
@@ -54,9 +54,9 @@ test("the kit's model and effort come to a tier in one place, and what is not kn
 })
 
 test('a kit that speaks tiers is taken at its word, over the model beside it; a tier nobody has counts for nothing', () => {
-  for (const tier of TIERS) assert.equal(tierOf({ tier, model: 'opus', effort: 'low' }), tier)
-  assert.equal(tierOf({ tier: 'huge' }), 'build')
-  assert.equal(tierOf({ tier: 'role', model: 'opus' }), 'top')
+  for (const tier of MODEL_TIERS) assert.equal(modelTierOf({ tier, model: 'opus', effort: 'low' }), tier)
+  assert.equal(modelTierOf({ tier: 'huge' }), 'build')
+  assert.equal(modelTierOf({ tier: 'role', model: 'opus' }), 'top')
 })
 
 // ---------- a rule that names a tier ----------

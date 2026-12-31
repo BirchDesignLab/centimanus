@@ -10,6 +10,9 @@ import type { Holding } from '../src/checkout.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import type { RunOptions } from '../src/launch.ts'
+import { modelsOf } from '../src/runtime.ts'
+import type { SeatMap } from '../src/runtime.ts'
+import { CODEX_TIERS } from '../src/seats/tiers.ts'
 import { briefCommand, continueCommand, runCommand, seams, waveCommand } from '../src/main.ts'
 import { runsDir } from '../src/paths.ts'
 import { differs, launchDigest, optionsOf } from '../src/show.ts'
@@ -266,11 +269,64 @@ test('a commit made while the start is being checked refuses it: before the ping
 })
 
 test('differs names more than one field, and a digest covers each', () => {
-  const f: Facts = { script: ['a'], args: { a: 1, b: 2 }, files: [], seats: { map: {}, dispatched: null }, cap: 1, repo: 'r', branch: 'b', head: 'h', follows: null, then: null, options: { wait: false } }
+  const f: Facts = { script: ['a'], args: { a: 1, b: 2 }, files: [], seats: { map: {}, dispatched: null, models: null }, cap: 1, repo: 'r', branch: 'b', head: 'h', follows: null, then: null, options: { wait: false } }
   const d = launchDigest(f)
   assert.equal(differs(d, { ...f, args: { b: 2, a: 1 } }), null, 'the order of keys is no difference')
   assert.match(differs(d, { ...f, cap: 2, head: 'i' }) ?? '', /: the cap, HEAD differ\. Nothing/)
   for (const k of Object.keys(f) as Array<keyof Facts>) assert.notEqual(launchDigest({ ...f, [k]: 'another' }).slice(0, 64), d.slice(0, 64), k)
+})
+
+// A map that names a tier keeps no model, so what fills it is in the digest too (#124).
+test('a tier filled with another model since the look refuses the start, for a kit script and a seat map file', async () => {
+  const other = async (tier: 'small' | 'build', work: () => Promise<void>): Promise<void> => {
+    const was = CODEX_TIERS[tier].model
+    CODEX_TIERS[tier].model = 'gpt-another'
+    try {
+      await work()
+    } finally {
+      CODEX_TIERS[tier].model = was
+    }
+  }
+  const { w, argv } = withKit()
+  const all = [...argv, '--name', 'w1', '--builds', 'codex-only']
+  const { digest } = await lookAt(w, waveCommand, all)
+  await other('small', () => refused(w, waveCommand, [...all, '--expect', digest], 'the seat map (vendor, model, effort)', 'gpt-another'))
+  // The default builds send Codex nothing that small fills but by a role: the wave's own map says so.
+  const f = (map: SeatMap, dispatched: Facts['seats']['dispatched'] = null): string => JSON.stringify(modelsOf(map, dispatched))
+  const roles = [{ who: 'x', roles: [{ role: 'gate', labels: ['gate-0'], model: 'sonnet', effort: 'low' }] }]
+  const by: SeatMap = { default: { seat: 'codex', tier: 'role' } }
+  assert.deepEqual((modelsOf(by, roles) as { calls: unknown }).calls, [['gate-0', { model: 'gpt-6-luna', effort: 'low' }]])
+  const named = f({ default: { seat: 'claude' }, codex: { fallback: { seat: 'codex', tier: 'build' } } })
+  const plain = f({ default: { seat: 'codex', model: 'gpt-6.3-astra' } }, roles)
+  await other('build', async () => {
+    assert.notEqual(f({ default: { seat: 'claude' }, codex: { fallback: { seat: 'codex', tier: 'build' } } }), named, "a fallback's tier")
+    assert.equal(f({ default: { seat: 'codex', model: 'gpt-6.3-astra' } }, roles), plain, 'a map that names its models goes by them alone')
+  })
+})
+
+// Before the tiers a kit run kept its models by name. What goes on from it goes by that kept map.
+test("a wave's own retry sends the model and the key that its run kept, not what the default names now", async () => {
+  const { w, argv } = withKit()
+  const script = path.join(installedKit(w.r.dir) as string, 'sdd-wave.js')
+  const OLD: SeatMap = { default: { seat: 'codex', model: 'gpt-6.3-astra' }, rules: { 'verify-head*': { seat: 'codex', model: 'gpt-6.3-astra', effort: 'low' } } }
+  fs.writeFileSync(script, "export const meta = {\n  name: 'sdd-wave',\n}\nif (!(await agent('go', { label: 'verify-head-t1', model: 'haiku' }))) throw new Error('no')\nif (!(await agent('go', { label: 'gate-0', model: 'sonnet', effort: 'low' }))) throw new Error('no')\nreturn { status: 'complete', tasks: [] }\n")
+  const { proc } = seams
+  let gates = 0
+  seams.proc = async (bin, args, p) => {
+    if (bin === '/bin/codex' && args.includes('exec') && ++gates === 2) {
+      const [id] = runIds(w.r)
+      const at = (JSON.parse(fs.readFileSync(path.join(runsDir(w.r.data), `${id}.json`), 'utf8')) as { runDir: string }).runDir
+      fs.writeFileSync(path.join(at, 'seats.json'), JSON.stringify(OLD))
+      return { started: true, timedOut: false, ms: 1, code: 1, stdout: '', stderr: 'broke' }
+    }
+    return (proc as NonNullable<typeof proc>)(bin, args, p)
+  }
+  await waveCommand([...argv, '--builds', 'codex-only', '--retries', '1'])
+  const sent = runIds(w.r).map((id) => journalOf(w.r, id).filter((l) => l.type === 'agent_reserved').map((l) => [l.label, l.model, l.effort, l.key]))
+  assert.equal(sent.length, 2, said(w))
+  const [head, gate] = sent[0] as unknown[][]
+  assert.deepEqual([head?.slice(0, 3), gate?.slice(0, 3)], [['verify-head-t1', 'gpt-6-luna', 'low'], ['gate-0', 'gpt-6-luna', 'low']])
+  assert.deepEqual(sent[1], [['gate-0', 'gpt-6.3-astra', 'low', gate?.[3]]], 'the head check is answered free, and the gate goes by the kept map')
 })
 
 // ---------- --run-id-file ----------

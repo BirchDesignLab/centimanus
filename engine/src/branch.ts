@@ -14,7 +14,7 @@ import { git } from './paths.ts'
 import { rulesOf, runFolder } from './preflight.ts'
 import { run, sentOf } from './runtime.ts'
 import type { RunEnd, SeatMap, SeatRule, Walked } from './runtime.ts'
-import { TIERS } from './seats/tiers.ts'
+import { MODEL_TIERS } from './seats/tiers.ts'
 import type { Seat } from './seats/types.ts'
 import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor, rowOf, tiersText } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
@@ -427,7 +427,7 @@ export function laterSeat(rule: SeatRule, was: SeatRule): string {
   // The role's own tier is known only from the call: the model it ran on stands while a tier still has it.
   const byRole = rule.tier === 'role' && row !== null
   const model = byRole ? undefined : sentOf(rule, {}).model
-  const same = byRole ? TIERS.some((t) => row.tiers[t].model === was.model) : model === undefined || model === was.model
+  const same = byRole ? MODEL_TIERS.some((t) => row.tiers[t].model === was.model) : model === undefined || model === was.model
   if (rule.seat === was.seat && same && (rule.effort === undefined || rule.effort === was.effort)) return seatName(was)
   const left = [...(byRole ? [`model of the tier (${tiersText(row, 'model')})`] : model || !row?.scriptModel ? [] : ['model']), ...(rule.effort ? [] : ['effort'])]
   return `${seatName({ ...rule, model })}${left.length ? `, the ${left.join(' and ')} the script asks for` : ''}, was ${seatName(was)}`
