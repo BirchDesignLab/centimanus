@@ -1,12 +1,12 @@
-// What goes along into a step's folder besides what git tracks, and taking its links off. Git is the real
-// one, in temporary folders. On Windows a link is a junction, elsewhere a symlink.
+// What goes along into a step's folder besides what git tracks. Git is the real one, in temporary folders.
+// A link that `folder` makes is a true symlink; the junctions here are made by hand.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { LINKS_FILE, MAX_BYTES, MAX_FILES } from '../src/bring.ts'
-import type { Brought, Unlinked } from '../src/bring.ts'
+import { MAX_BYTES, MAX_FILES } from '../src/bring.ts'
+import type { Brought } from '../src/bring.ts'
 import { folderCommand } from '../src/folder.ts'
 import type { Folder } from '../src/folder.ts'
 import { sh, tmp } from './helpers.ts'
@@ -18,7 +18,19 @@ const write = (root: string, files: Record<string, string>): void => {
     fs.writeFileSync(path.join(root, name), text)
   }
 }
-const link = (to: string, at: string): void => fs.symlinkSync(to, at, 'junction')
+// A junction on Windows, a symlink elsewhere.
+const junction = (to: string, at: string): void => fs.symlinkSync(to, at, 'junction')
+const WINDOWS = process.platform === 'win32'
+// Why a test that needs a symlink to be made is left out; false: they can be made here.
+const noLinks = ((): string | false => {
+  const at = tmp('engine-can-')
+  try {
+    fs.symlinkSync(at, path.join(at, 'link'), 'dir')
+    return false
+  } catch (e) {
+    return `no symlink can be made here: ${(e as NodeJS.ErrnoException).code}`
+  }
+})()
 const dirs = (...names: string[]): string => JSON.stringify({ worktree: { symlinkDirectories: names } })
 const read = (...at: string[]): string => fs.readFileSync(path.join(...at), 'utf8')
 const isLink = (...at: string[]): boolean => fs.lstatSync(path.join(...at)).isSymbolicLink()
@@ -36,19 +48,18 @@ function place(tracked: Record<string, string>, loose: Record<string, string>): 
   write(repo, loose)
   return { dir, repo, step: path.join(dir, 'app-step') }
 }
-function folder(p: Place): Folder {
+type Symlink = NonNullable<Parameters<typeof folderCommand>[1]['symlink']>
+function folder(p: Place, symlink?: Symlink): Folder {
   const out: string[] = []
-  assert.equal(folderCommand(['--repo', p.repo, '--branch', 'step', '--base', 'main', '--at', p.step], { print: (l) => out.push(l), err: () => {} }), 0)
+  assert.equal(folderCommand(['--repo', p.repo, '--branch', 'step', '--base', 'main', '--at', p.step], { print: (l) => out.push(l), err: () => {}, ...(symlink ? { symlink } : {}) }), 0)
   return JSON.parse(out.join('\n')) as Folder
 }
 const bring = (p: Place): Brought => folder(p).brought
-function unlink(at: string): Unlinked & { code: number } {
-  const out: string[] = []
-  const code = folderCommand(['--unlink', at], { print: (l) => out.push(l), err: () => {} })
-  return { ...(JSON.parse(out.join('\n')) as Unlinked), code }
-}
 const status = (at: string): string => sh(at, 'status', '--porcelain')
 const noted = (b: { notes: string[] }, re: RegExp): void => assert.equal(b.notes.filter((n) => re.test(n)).length, 1, `${re} once in ${JSON.stringify(b.notes, null, 1)}`)
+// On Windows a junction and a symlink look alike, so every link that was there already is warned of.
+const warned = (...rels: string[]): string[] => (WINDOWS ? rels.map((rel) => `${rel} is a link that was there already, and whether it is a junction cannot be told: if it is one, git worktree remove deletes what is behind it, so take it off first`) : [])
+const excluded = (repo: string): string[] => read(repo, '.git', 'info', 'exclude').split(/\r?\n/)
 
 test('a project that names nothing gets what git tracks, and nothing is said', () => {
   const p = place({}, {})
@@ -101,8 +112,8 @@ test('a file that the branch tracks and somebody took out is not brought back', 
 test('no link among the files is followed, in the main checkout or in the step\'s folder', () => {
   const p = place({ '.gitignore': 'cache/\nout\nkeep/\n' }, { '.worktreeinclude': 'cache/\nout\nkeep/\n', 'cache/a': 'a', 'keep/k': 'k' })
   write(p.dir, { 'away/secret': 's', 'else/e': 'e' })
-  link(path.join(p.dir, 'away'), path.join(p.repo, 'cache', 'j'))
-  link(path.join(p.repo, 'keep'), path.join(p.repo, 'out'))
+  junction(path.join(p.dir, 'away'), path.join(p.repo, 'cache', 'j'))
+  junction(path.join(p.repo, 'keep'), path.join(p.repo, 'out'))
   const b = bring(p)
   assert.deepEqual([...b.copied].sort(), ['cache/a', 'keep/k'])
   noted(b, /^cache\/j is a link that leads outside the main checkout: it is not followed/)
@@ -110,7 +121,7 @@ test('no link among the files is followed, in the main checkout or in the step\'
   assert.ok(!fs.existsSync(path.join(p.step, 'cache', 'j')) && !fs.existsSync(path.join(p.step, 'out')))
   // A link in the step's folder: nothing is written through it.
   fs.rmSync(path.join(p.step, 'keep'), { recursive: true })
-  link(path.join(p.dir, 'else'), path.join(p.step, 'keep'))
+  junction(path.join(p.dir, 'else'), path.join(p.step, 'keep'))
   const again = bring(p)
   noted(again, /^keep\/k is not copied: keep is a link in the step's folder/)
   assert.deepEqual(fs.readdirSync(path.join(p.dir, 'else')), ['e'])
@@ -160,7 +171,7 @@ test('over the limit of files or of bytes nothing is copied, and it says to link
   assert.ok(!fs.existsSync(path.join(p.step, 'big')))
 })
 
-test('the folders that both settings files name are linked, and nothing under one is copied', () => {
+test('the folders that both settings files name are linked, and nothing under one is copied', { skip: noLinks }, () => {
   const p = place({ '.gitignore': 'node_modules/\n.cache/\nsub/data/\n.claude/settings.local.json\n', '.claude/settings.json': dirs('node_modules', './sub/data/', 'node_modules/p') }, { '.claude/settings.local.json': dirs('.cache', 'node_modules'), '.worktreeinclude': 'node_modules/\n', 'node_modules/p/i.js': 'i', '.cache/c': 'c', 'sub/data/d': 'd' })
   const b = bring(p)
   assert.deepEqual([b.copied, [...b.linked].sort(), b.left], [[], ['.cache', 'node_modules', 'sub/data'], []])
@@ -168,17 +179,22 @@ test('the folders that both settings files name are linked, and nothing under on
     assert.ok(isLink(p.step, rel), rel)
     assert.equal(fs.realpathSync(path.join(p.step, rel)), fs.realpathSync(path.join(p.repo, rel)))
   }
+  // A rule for a folder does not match a symlink, so each exact path is excluded.
+  for (const rel of ['node_modules', '.cache', 'sub/data']) {
+    noted(b, new RegExp(`^added /${rel.replace('.', '\\.')} to git's info/exclude`))
+    assert.ok(excluded(p.repo).includes(`/${rel}`), rel)
+  }
   assert.equal(status(p.step), '')
-  // Its own links are left without a word, however often it is asked.
   const again = bring(p)
-  assert.deepEqual([again.linked, [...again.left].sort(), again.notes], [[], ['.cache', 'node_modules', 'sub/data'], []])
+  assert.deepEqual([again.linked, [...again.left].sort()], [[], ['.cache', 'node_modules', 'sub/data']])
+  assert.deepEqual([...again.notes].sort(), warned('.cache', 'node_modules', 'sub/data'))
 })
 
 test('a folder is linked only when it is there, is one, is ignored and is inside the main checkout', () => {
   const away = tmp('engine-away-')
   const p = place({ '.gitignore': 'file\nj\nup/\n.claude/\n', 'src/a': 'a' }, { file: 'f', 'up/u': 'u', '.claude/settings.json': dirs('gone', 'file', 'src', '../app-other', 'up/../../x', away, 'j', 'j/in', '.', '') })
   fs.mkdirSync(path.join(away, 'in'))
-  link(away, path.join(p.repo, 'j'))
+  junction(away, path.join(p.repo, 'j'))
   const b = bring(p)
   assert.deepEqual(b.linked, [])
   noted(b, /^gone is not linked: it is not in the main checkout/)
@@ -199,15 +215,31 @@ test('something else in a link\'s place is left and said, and no link is made th
   write(p.repo, { '.claude/settings.json': dirs('cache', 'sub/data') })
   write(p.step, { 'cache/own': 'o' })
   write(p.dir, { 'else/e': 'e' })
-  link(path.join(p.dir, 'else'), path.join(p.step, 'sub'))
+  junction(path.join(p.dir, 'else'), path.join(p.step, 'sub'))
   const b = bring(p)
   assert.deepEqual([b.linked, b.left], [[], ['cache']])
-  noted(b, /^cache was in the step's folder already and is no link of this command's/)
+  noted(b, /^cache was in the step's folder already and is no link to it: it is left as it is$/)
   noted(b, /^sub\/data is not linked: sub is a link in the step's folder/)
   assert.deepEqual([fs.readdirSync(path.join(p.step, 'cache')), fs.readdirSync(path.join(p.dir, 'else'))], [['own'], ['e']])
 })
 
-test('a link this branch has no rule for goes into info/exclude; one that would show all the same is taken off', () => {
+test('a link that is there already is left, whatever made it, and one to somewhere else is said', { skip: noLinks }, () => {
+  const p = place({ '.gitignore': 'one\ntwo\nthree\n.claude/\n' }, { 'one/1': '1', 'two/2': '2', 'three/3': '3' })
+  folder(p)
+  write(p.repo, { '.claude/settings.json': dirs('one', 'two', 'three') })
+  write(p.dir, { 'else/e': 'e' })
+  junction(path.join(p.repo, 'one'), path.join(p.step, 'one'))
+  fs.symlinkSync(path.join(p.repo, 'two'), path.join(p.step, 'two'), 'dir')
+  junction(path.join(p.dir, 'else'), path.join(p.step, 'three'))
+  const b = bring(p)
+  assert.deepEqual([b.linked, [...b.left].sort()], [[], ['one', 'three', 'two']])
+  const elsewhere = "three was in the step's folder already and is no link to it: it is left as it is"
+  assert.deepEqual([...b.notes].sort(), [...warned('one', 'three', 'two'), elsewhere].sort())
+  for (const rel of ['one', 'two', 'three']) assert.ok(isLink(p.step, rel), rel)
+  assert.deepEqual([read(p.step, 'one', '1'), read(p.step, 'two', '2'), read(p.step, 'three', 'e')], ['1', '2', 'e'])
+})
+
+test('a link this branch has no rule for goes into info/exclude; one that would show all the same is taken off', { skip: noLinks }, () => {
   const p = place({ '.gitignore': '!deny\n' }, { '.gitignore': 'cache[1]/\ncache1/\ndeny/\n', 'cache1/c': 'c', 'deny/d': 'd', '.claude/settings.json': dirs('cache1', 'deny') })
   const b = bring(p)
   assert.deepEqual(b.linked, ['cache1'])
@@ -246,7 +278,7 @@ test('settings and an include file that cannot be read are said, never what is i
   // Settings reached through a link could be the home folder's.
   fs.rmSync(path.join(p.repo, '.claude'), { recursive: true })
   write(p.dir, { 'home/settings.json': dirs('cache') })
-  link(path.join(p.dir, 'home'), path.join(p.repo, '.claude'))
+  junction(path.join(p.dir, 'home'), path.join(p.repo, '.claude'))
   noted(bring(p), /^\.claude\/settings\.json is not read: \.claude is a link/)
 })
 
@@ -260,52 +292,40 @@ test('rules that git ignores and that are not in the folder are said, each with 
   assert.deepEqual(bring(place({ 'CLAUDE.md': 'c' }, { 'AGENTS.md': 'new' })).notes, [])
 })
 
-test('--unlink takes off the links this command made and no other, and what is behind them stays', () => {
-  const p = place({ '.gitignore': 'one/\ntwo/\nthree/\nhand\n' }, { 'one/1': '1', 'two/2': '2', 'three/3': '3', '.claude/settings.json': dirs('one', 'two', 'three') })
-  assert.deepEqual(bring(p).linked.sort(), ['one', 'three', 'two'])
-  write(p.dir, { 'else/e': 'e' })
-  link(path.join(p.dir, 'else'), path.join(p.step, 'hand'))
-  // One was put in another's place by hand, as a folder and as a link to somewhere else.
-  fs.unlinkSync(path.join(p.step, 'two'))
-  write(p.step, { 'two/own': 'o' })
-  fs.unlinkSync(path.join(p.step, 'three'))
-  link(path.join(p.dir, 'else'), path.join(p.step, 'three'))
-  const got = unlink(p.step)
-  assert.equal(got.code, 0)
-  assert.deepEqual([got.folder, got.unlinked, got.left.sort()], [p.step, ['one'], ['three', 'two']])
-  assert.ok(!fs.existsSync(path.join(p.step, 'one')))
-  assert.ok(isLink(p.step, 'hand') && isLink(p.step, 'three'))
-  assert.equal(read(p.step, 'two', 'own'), 'o')
-  assert.deepEqual([read(p.repo, 'one', '1'), read(p.repo, 'two', '2'), read(p.repo, 'three', '3'), read(p.dir, 'else', 'e')], ['1', '2', '3', 'e'])
-  assert.equal(read(p.step, 'a.txt'), 'one\n')
-  assert.deepEqual([unlink(p.step).unlinked, unlink(p.step).left], [[], []], 'asked again there is nothing to do')
-  assert.throws(() => unlink(path.join(p.dir, 'nowhere')), /is not there/)
-  assert.throws(() => unlink(p.dir), /is not the top folder of a checkout/)
-  assert.throws(() => folderCommand(['--unlink', p.step, '--at', 'x'], { print: () => {}, err: () => {} }), /usage/)
+test('git worktree remove takes a folder with links away and leaves what is behind them', { skip: noLinks }, () => {
+  const p = place({ '.gitignore': 'node_modules/\nsub/data/\n.claude/\n' }, { 'node_modules/p/i.js': 'i', 'sub/data/d': 'd', '.claude/settings.json': dirs('node_modules', 'sub/data') })
+  assert.deepEqual(bring(p).linked.sort(), ['node_modules', 'sub/data'])
+  // Plain, so it also shows that the links leave nothing in the folder that git would stop at.
+  sh(p.repo, 'worktree', 'remove', p.step)
+  assert.ok(!fs.existsSync(p.step))
+  assert.deepEqual([read(p.repo, 'node_modules', 'p', 'i.js'), read(p.repo, 'sub', 'data', 'd')], ['i', 'd'])
 })
 
-test('after --unlink the worktree is removed and the main checkout keeps its folder', () => {
-  const p = place({ '.gitignore': 'node_modules/\n.claude/\n' }, { 'node_modules/p/i.js': 'i', '.claude/settings.json': dirs('node_modules') })
-  const b = bring(p)
-  if (process.platform === 'win32') noted(b, /--unlink/)
-  assert.equal(unlink(p.step).code, 0)
-  sh(p.repo, 'worktree', 'remove', '--force', p.step)
-  assert.equal(read(p.repo, 'node_modules', 'p', 'i.js'), 'i')
+test('every link is asked for as a symlink to a folder, and no code makes a junction', () => {
+  const p = place({ '.gitignore': 'one/\ntwo/\n.claude/\n' }, { 'one/1': '1', 'two/2': '2', '.claude/settings.json': dirs('one', 'two') })
+  const asked: unknown[] = []
+  // Nothing is made: what was asked for is the point.
+  folder(p, (target, dest, type) => asked.push([target, dest, type]))
+  assert.deepEqual(asked, ['one', 'two'].map((rel) => [path.join(fs.realpathSync.native(p.repo), rel), path.join(fs.realpathSync.native(p.step), rel), 'dir']))
+  const src = path.join(import.meta.dirname, '..', 'src')
+  for (const file of fs.readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'))) {
+    assert.doesNotMatch(read(src, file), /['"`]junction['"`]/, file)
+  }
 })
 
-test('a list of links that leads out of the folder, or cannot be read, takes nothing off', () => {
-  const p = place({ '.gitignore': 'one/\n.claude/\n' }, { 'one/1': '1', '.claude/settings.json': dirs('one') })
-  bring(p)
-  const list = path.join(sh(p.step, 'rev-parse', '--absolute-git-dir'), LINKS_FILE)
-  write(p.dir, { 'else/e': 'e' })
-  link(path.join(p.dir, 'else'), path.join(p.dir, 'outside'))
-  fs.writeFileSync(list, JSON.stringify([{ path: '../outside', target: path.join(p.dir, 'else') }]))
-  assert.throws(() => unlink(p.step), /the list of links cannot be read/)
-  assert.ok(isLink(p.dir, 'outside') && isLink(p.step, 'one'))
-  // And no link is made that could not be written down.
-  fs.unlinkSync(path.join(p.step, 'one'))
-  noted(bring(p), /^one is not linked: the list of links cannot be read/)
-  assert.ok(!fs.existsSync(path.join(p.step, 'one')))
+test('where Windows lets no symlink be made nothing is linked, and one note says why', { skip: !WINDOWS && 'the words are about Windows' }, () => {
+  const p = place({ '.gitignore': 'one/\ntwo/\n.env\n.claude/\n' }, { 'one/1': '1', 'two/2': '2', '.env': 'e', '.worktreeinclude': '.env\n', '.claude/settings.json': dirs('one', 'two') })
+  const b = folder(p, () => {
+    throw Object.assign(new Error('EPERM: operation not permitted, symlink'), { code: 'EPERM' })
+  }).brought
+  assert.deepEqual([b.copied, b.linked, b.left], [['.env'], [], []])
+  assert.deepEqual(b.notes, ['one, two not linked: Windows makes links only with Developer Mode on (Settings, System, For developers) or as administrator. A junction is not made in its place, because git deletes what is behind one when it removes a worktree'])
+  assert.deepEqual(fs.readdirSync(p.step).filter((f) => f === 'one' || f === 'two'), [])
+  assert.ok(!excluded(p.repo).some((l) => l === '/one' || l === '/two'))
+})
+
+test('there is no --unlink', () => {
+  assert.throws(() => folderCommand(['--unlink', 'x'], { print: () => {}, err: () => {} }), /unknown option --unlink/)
 })
 
 test('a repository with no main checkout says so, and its folder is made', () => {

@@ -1,12 +1,8 @@
-// What goes along into a step's folder besides what git tracks (#52, #53), and taking its links off again.
-// A project says it in Claude Code's own two places, and it holds for Codex alike: `.worktreeinclude` names
-// what is copied, `worktree.symlinkDirectories` in `.claude/settings.json` and `.claude/settings.local.json`
-// names the folders that are linked. Both are read in the main checkout and nowhere else.
-//
-// Nothing here is worth the folder: what could not be brought is a note. Nothing that is there is written
-// over, nothing outside the two folders is read or written, and no link is gone through on either side.
-// Git goes through a junction on Windows as if it were a folder, in a listing and in `git worktree remove`,
-// so each path is looked at here, and each link made is written down in the worktree's own git folder.
+// What goes along into a step's folder besides what git tracks (#52, #53), named in Claude Code's own two
+// places in the main checkout: `.worktreeinclude` (copied) and `worktree.symlinkDirectories` (linked).
+// What could not be brought is a note. Nothing that is there is written over, and no link is gone through.
+// A link made here is a true symlink, never a junction: `git worktree remove` deletes what is behind a
+// junction (scripts/probes/worktree-links.mjs).
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -16,14 +12,13 @@ import { excludeRun } from './preflight.ts'
 
 // Paths are from the top, with forward slashes. `left`: named, and there already.
 export type Brought = { copied: string[]; linked: string[]; left: string[]; notes: string[] }
-export type Unlinked = { folder: string; unlinked: string[]; left: string[]; notes: string[] }
+// The call that makes a link; a test puts its own in its place.
+export type Symlink = (target: string, path: string, type: 'dir') => void
 
 export const MAX_FILES = 2000
 export const MAX_BYTES = 200 * 1024 * 1024
 export const LISTED = 50
 export const INCLUDE_FILE = '.worktreeinclude'
-// In the worktree's own git folder, which is in no tree and goes when the worktree does.
-export const LINKS_FILE = 'centimanus-links.json'
 const SETTINGS = ['.claude/settings.json', '.claude/settings.local.json']
 const RULES = ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md']
 const OWN_WORKTREES = '.claude/worktrees'
@@ -77,39 +72,6 @@ function ignoredOf(git: Git, top: string, paths: string[]): string[] {
 }
 const trackedIn = (git: Git, at: string): string[] => nul(answer(git(at, ['ls-files', '-z']), 'what it tracks'))
 
-// ---------- the links this command made ----------
-
-type Link = { path: string; target: string }
-const linksFile = (git: Git, at: string): string => path.join(answer(git(at, ['rev-parse', '--absolute-git-dir']), 'where its folder is').trim(), LINKS_FILE)
-
-function readLinks(file: string): Link[] {
-  if (!there(file)) return []
-  let said: unknown = null
-  try {
-    said = JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    // Said below.
-  }
-  const good = (l: unknown): l is Link => {
-    const { path: p, target } = (l ?? {}) as Partial<Link>
-    return typeof p === 'string' && typeof target === 'string' && p !== '' && !path.isAbsolute(p) && !p.split(/[\\/]/).includes('..')
-  }
-  if (!Array.isArray(said) || !said.every(good)) throw new Error(`the list of links cannot be read: ${file}`)
-  return said
-}
-function writeLinks(file: string, links: Link[]): void {
-  fs.writeFileSync(`${file}.new`, `${JSON.stringify(links, null, 2)}\n`)
-  fs.renameSync(`${file}.new`, file)
-}
-
-// Windows can give a link's target in its long form, and with a slash at the end.
-const bare = (target: string): string => fold(path.resolve(target.replace(/^\\\\\?\\(?=[a-z]:)/i, '')))
-// Still the link that was made: a link, in a real folder, to that very place.
-function isOurs(at: string, link: Link): boolean {
-  const file = path.join(at, link.path)
-  return linkOn(at, upOf(link.path)) === null && (there(file)?.isSymbolicLink() ?? false) && bare(fs.readlinkSync(file)) === bare(link.target)
-}
-
 // ---------- what the project says ----------
 
 // A file of the main checkout's as text; null when it is not there. One that is reached through a link is
@@ -146,7 +108,7 @@ function namedLinks(main: string, notes: string[]): string[] {
 // ---------- bringing ----------
 
 // `inner`: the repository's worktrees that are inside the main checkout, from its top.
-type Place = { main: string; at: string; inner: string[]; git: Git }
+type Place = { main: string; at: string; inner: string[]; git: Git; symlink: Symlink }
 
 // A named folder as the disk spells it, from the main checkout's top. It throws with why it is not linked.
 function linkable({ main, inner, git }: Place, name: string): string {
@@ -167,28 +129,24 @@ function linkable({ main, inner, git }: Place, name: string): string {
   return rel
 }
 
-function makeLink({ main, at, git }: Place, rel: string, out: Brought): void {
+function makeLink({ main, at, git, symlink }: Place, rel: string, out: Brought): void {
   const [target, dest] = [path.join(main, rel), path.join(at, rel)]
   const link = linkOn(at, upOf(rel))
   if (link !== null) throw new Error(`${link} is a link in the step's folder`)
-  const file = linksFile(git, at)
-  const links = readLinks(file)
-  const mine = links.find((l) => fold(l.path) === fold(rel))
-  if (there(dest)) {
+  const found = there(dest)
+  if (found) {
     out.left.push(rel)
-    if (!mine || !isOurs(at, mine)) out.notes.push(`${rel} was in the step's folder already and is no link of this command's: it is left as it is`)
+    const isLink = found.isSymbolicLink()
+    if (!isLink || fold(realOf(dest)) !== fold(realOf(target))) out.notes.push(`${rel} was in the step's folder already and is no link to it: it is left as it is`)
+    // Node shows a junction and a symlink alike.
+    if (isLink && WINDOWS) out.notes.push(`${rel} is a link that was there already, and whether it is a junction cannot be told: if it is one, git worktree remove deletes what is behind it, so take it off first`)
     return
   }
   if (trackedIn(git, at).some((f) => under(rel, f))) throw new Error("git tracks files in it on this branch, and they were taken out of the step's folder")
   fs.mkdirSync(path.dirname(dest), { recursive: true })
-  // Written down first: a link that nobody knows of would never be taken off.
-  const others = links.filter((l) => l !== mine)
-  writeLinks(file, [...others, { path: rel, target }])
-  let made = false
+  symlink(target, dest, 'dir')
   try {
-    fs.symlinkSync(target, dest, WINDOWS ? 'junction' : 'dir')
-    made = true
-    // Where git takes a link for a file, a rule for a folder (`cache/`) does not match it, and this branch
+    // Git takes a symlink for a file, so a rule for a folder (`cache/`) does not match it, and this branch
     // may have no rule for it at all.
     const ignored = (): boolean => ignoredOf(git, at, [rel]).length > 0
     if (!ignored()) {
@@ -197,8 +155,7 @@ function makeLink({ main, at, git }: Place, rel: string, out: Brought): void {
       if (entry) out.notes.push(`added ${entry} to git's info/exclude, so that the link does not show as a change`)
     }
   } catch (e) {
-    if (made) fs.unlinkSync(dest)
-    writeLinks(file, others)
+    fs.unlinkSync(dest)
     throw e
   }
   out.linked.push(rel)
@@ -280,7 +237,7 @@ function short(out: Brought): Brought {
 }
 
 /** Brings what the project names from its main checkout into a worktree of it. It never throws. */
-export function bring(o: { main: string; at: string; worktrees: string[]; env: NodeJS.ProcessEnv }): Brought {
+export function bring(o: { main: string; at: string; worktrees: string[]; env: NodeJS.ProcessEnv; symlink?: Symlink }): Brought {
   const out: Brought = { copied: [], linked: [], left: [], notes: [] }
   const attempt = (what: string, act: () => void): void => {
     try {
@@ -291,7 +248,7 @@ export function bring(o: { main: string; at: string; worktrees: string[]; env: N
   }
   const [main, at] = [realOf(o.main), realOf(o.at)]
   const inner = o.worktrees.map(realOf).filter((w) => fold(w) !== fold(main) && within(main, w)).map((w) => slashes(path.relative(main, w)))
-  const p: Place = { main, at, inner, git: asker(o.env) }
+  const p: Place = { main, at, inner, git: asker(o.env), symlink: o.symlink ?? fs.symlinkSync }
   if (p.git(main, ['rev-parse', '--is-inside-work-tree']).out.trim() !== 'true') return { ...out, notes: ['the repository has no main checkout, so nothing but what git tracks is in the folder'] }
 
   const links: string[] = []
@@ -303,47 +260,24 @@ export function bring(o: { main: string; at: string; worktrees: string[]; env: N
   }
   // The outer one first: what is in it comes with it.
   links.sort((a, b) => a.length - b.length)
+  // Without Developer Mode or an administrator's rights Windows refuses every link: that is said once.
+  const refused: string[] = []
   for (const [i, rel] of links.entries()) {
-    if (!links.slice(0, i).some((l) => under(l, rel))) attempt(`${rel} is not linked`, () => makeLink(p, rel, out))
+    if (links.slice(0, i).some((l) => under(l, rel))) continue
+    attempt(`${rel} is not linked`, () => {
+      try {
+        makeLink(p, rel, out)
+      } catch (e) {
+        if (!WINDOWS || (e as NodeJS.ErrnoException).code !== 'EPERM') throw e
+        refused.push(rel)
+      }
+    })
   }
-  if (WINDOWS && out.linked.length) out.notes.push('before the folder is removed, take its links off with "engine folder --unlink": git worktree remove deletes what is behind them')
+  if (refused.length) out.notes.push(`${refused.join(', ')} not linked: Windows makes links only with Developer Mode on (Settings, System, For developers) or as administrator. A junction is not made in its place, because git deletes what is behind one when it removes a worktree`)
   attempt('nothing more was copied', () => copyFiles(p, links, out))
   attempt("whether the project's rules are in the folder is not known", () => {
     const gone = RULES.filter((f) => linkOn(main, upOf(f)) === null && there(path.join(main, f)) && !fs.existsSync(path.join(at, f)))
     for (const f of ignoredOf(p.git, main, gone)) out.notes.push(`${f} is ignored by git and is not in the step's folder, so the agent works without it. ${INCLUDE_FILE} at the top of the main checkout names what is copied`)
   })
   return short(out)
-}
-
-// ---------- taking the links off ----------
-
-/** Takes off the links that `bring` made in this folder, and touches nothing else. */
-export function unlink(folder: string, env: NodeJS.ProcessEnv): { answer: Unlinked; ok: boolean } {
-  const git = asker(env)
-  if (!there(folder)) throw new Error(`the folder is not there: ${folder}`)
-  const at = realOf(folder)
-  const top = git(at, ['rev-parse', '--show-toplevel'])
-  if (!top.ok || fold(realOf(top.out.trim())) !== fold(at)) throw new Error(`it is not the top folder of a checkout: ${folder}`)
-  const file = linksFile(git, at)
-  const links = readLinks(file)
-  const out: Unlinked = { folder, unlinked: [], left: [], notes: [] }
-  const kept: Link[] = []
-  for (const l of links) {
-    try {
-      if (isOurs(at, l)) {
-        // Takes the link alone, a junction too, and fails on a real folder.
-        fs.unlinkSync(path.join(at, l.path))
-        out.unlinked.push(l.path)
-      } else if (there(path.join(at, l.path))) {
-        out.left.push(l.path)
-        out.notes.push(`${l.path} is no longer the link that was made: it is left as it is`)
-      }
-    } catch (e) {
-      kept.push(l)
-      out.left.push(l.path)
-      out.notes.push(`${l.path} is still linked: ${message(e)}. Do not remove the folder yet`)
-    }
-  }
-  if (links.length) writeLinks(file, kept)
-  return { answer: out, ok: kept.length === 0 }
 }

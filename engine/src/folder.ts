@@ -1,16 +1,16 @@
 // `folder`: the worktree a step is worked in, made beside its repository, for nothing. One that is there
 // on the right branch is left as it is; anything else in its place is refused. It never removes, resets,
 // moves or cleans anything, and it never waits for a prompt. What the project says goes along besides what
-// git tracks is brought by bring.ts, and `--unlink` takes the links of that off again.
+// git tracks is brought by bring.ts.
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { bring, unlink } from './bring.ts'
-import type { Brought } from './bring.ts'
+import { bring } from './bring.ts'
+import type { Brought, Symlink } from './bring.ts'
 import { landing, realOf } from './paths.ts'
 
-export const FOLDER_USAGE = 'usage: npm run engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>\n       npm run engine -- folder --unlink <folder>'
+export const FOLDER_USAGE = 'usage: npm run engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>'
 
 export type FolderOptions = { repo: string; branch: string; base: string; at: string }
 // `from`: what the folder was started from: `origin/<base>`, the local base of a repository with no
@@ -70,14 +70,7 @@ function whatIs(git: Git, at: string): string {
   return git(at, ['rev-parse', '--git-dir']).ok ? 'a checkout of another repository' : 'a folder that is not a checkout'
 }
 
-export function folderCommand(argv: string[], d: { print: (line: string) => void; err: (line: string) => void; timeoutMs?: number }): number {
-  if (argv.includes('--unlink')) {
-    if (argv.length !== 2 || argv[0] !== '--unlink' || !argv[1]?.trim()) throw new Error(FOLDER_USAGE)
-    const at = path.resolve(argv[1])
-    const got = unlink(at, env(process.cwd()))
-    d.print(JSON.stringify(got.answer, null, 2))
-    return got.ok ? 0 : 1
-  }
+export function folderCommand(argv: string[], d: { print: (line: string) => void; err: (line: string) => void; timeoutMs?: number; symlink?: Symlink }): number {
   const o = parseFolder(argv)
   if (!fs.existsSync(o.repo)) throw new Error(`--repo is not there: ${o.repo}`)
   const vars = env(o.repo)
@@ -95,7 +88,7 @@ export function folderCommand(argv: string[], d: { print: (line: string) => void
   const done = (made: boolean, from: string | null): number => {
     const head = git(o.at, ['rev-parse', 'HEAD'])
     if (!head.ok) throw new Error(`${o.at} is there and its HEAD cannot be read: ${head.out}`)
-    const out: Folder = { folder: o.at, made, branch: o.branch, head: head.out, from, brought: bring({ main, at: o.at, worktrees: all.map((w) => w.dir), env: vars }) }
+    const out: Folder = { folder: o.at, made, branch: o.branch, head: head.out, from, brought: bring({ main, at: o.at, worktrees: all.map((w) => w.dir), env: vars, ...(d.symlink ? { symlink: d.symlink } : {}) }) }
     d.print(JSON.stringify(out, null, 2))
     return 0
   }

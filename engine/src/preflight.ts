@@ -187,7 +187,7 @@ const FIX_INSIDE = "the work folder is the args' workDir (sdd-args.mjs build --w
 const FIX_IGNORED = 'git-ignore it, for example /sandbox/ in .gitignore or .git/info/exclude; that one rule covers the run folders (sandbox/engine/<run id>) and a work folder under sandbox/ (sandbox/sdd/...)'
 
 // Only the run folder and a link in a step's folder (bring.ts) get a local rule. Git shares info/exclude
-// across linked worktrees. A link's rule has no slash at its end, since git can take a link for a file.
+// across linked worktrees. A link's rule has no slash at its end: git takes a symlink for a file.
 export function excludeRun(top: string, relative: string, kind: 'folder' | 'link' = 'folder'): string | null {
   const common = git(top, ['rev-parse', '--git-common-dir'])
   if (!common.ok || !common.out) throw new Error(common.out || 'git did not name its common folder')
