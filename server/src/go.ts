@@ -18,6 +18,10 @@
 // looked at or refuses. Whatever comes of it, nothing here starts it again. A ticket posted a second time,
 // its engine's output under its name, is answered with that run, or that the inbox is the place to look.
 //
+// A START WITHOUT A CLICK is ahead.ts, by one yes for several steps. It has no way of its own to the engine: it is
+// given `GoWay`, the very look and go above, and what it asks beside them can only refuse. It waits for a look or
+// a go of a person's, and they are told to wait for one of it.
+//
 // A START THAT IS OUT is also written down, in `<data>/go/<hash>.on`: what it is for and the engine's process
 // id. A server started anew has nothing in memory, and the engine may still be checking, with no run yet. A
 // look and a go for that target refuse while such a file names a live process, has no `<hash>.id` beside it
@@ -268,7 +272,20 @@ const refused = (error: string): GoRefused => ({ ok: false, error, key: false })
 const WAIT = 'another one is on its way: wait until it is over, then try again'
 const ON_ITS_WAY = 'a start of this is still on its way or at work: look at the inbox'
 
-export function createGo(o: GoOptions): Go {
+// What ahead.ts asks of the atlas's answer that a look or a go is about to go by: null, or why not. And who it
+// tells of the engine it started.
+type Beside = { ask?: (a: WorkProgramAnswer) => string | null; out?: (s: Extract<Started, { ok: true }>) => void }
+export interface GoWay {
+  // The key first, then one of its kind at a time.
+  held<T>(kind: string, key: string, act: () => Promise<T>): Promise<T | GoRefused>
+  // Once no look and no go is on its way, and with both kept away meanwhile.
+  turn<T>(act: () => Promise<T>): Promise<T>
+  filled(launch: WorkLaunch, w: Pick<Extract<GoWhat, { step: unknown }>, 'on' | 'cap' | 'push'>): { args: string[] } | { error: string }
+  lookAt(what: GoWhat, beside?: Beside): Promise<GoLookAnswer>
+  startOf(ticket: string, beside?: Beside): Promise<GoStartAnswer>
+}
+
+export function createGo(o: GoOptions): Go & { way: GoWay } {
   const now = o.now ?? (() => Date.now())
   const dir = path.join(o.data, 'go')
   const tickets = new Map<string, Ticket>()
@@ -276,6 +293,12 @@ export function createGo(o: GoOptions): Go {
   const out = new Set<string>()
   // What is on its way: a look, a start, an act, and each stop by its run, so that nothing keeps a live run from being stopped.
   const busy = new Set<string>()
+  // Whoever waits for its turn, told each time one of those is over.
+  const waiting: (() => void)[] = []
+  const over = (...kinds: string[]): void => {
+    for (const k of kinds) busy.delete(k)
+    for (const go of waiting.splice(0)) go()
+  }
   // The dead runs whose leavings were shown, and when: each is good for one release.
   const shown = new Map<string, number>()
 
@@ -328,13 +351,24 @@ export function createGo(o: GoOptions): Go {
       // Never the error's own words: they could hold what was posted.
       return refused('the inbox failed at this. Look at the inbox before you try again')
     } finally {
-      busy.delete(kind)
+      over(kind)
+    }
+  }
+  async function turn<T>(act: () => Promise<T>): Promise<T> {
+    while (busy.has('look') || busy.has('start')) await new Promise<void>((resolve) => waiting.push(resolve))
+    busy.add('look').add('start')
+    try {
+      return await act()
+    } finally {
+      over('look', 'start')
     }
   }
 
   // The step's launch, when its start is clear now, or when nothing but `after`, its dead newest run, is against it.
-  async function clearNow({ step, after }: Extract<GoWhat, { step: unknown }>): Promise<{ launch: WorkLaunch } | { error: string }> {
+  async function clearNow({ step, after }: Extract<GoWhat, { step: unknown }>, ask?: Beside['ask']): Promise<{ launch: WorkLaunch } | { error: string }> {
     const a = await o.work.anew(step.project, step.program)
+    const no = ask?.(a) ?? null
+    if (no !== null) return { error: no }
     if (!a.known) return { error: `where this step stands is not known: ${a.reason}` }
     if (a.failed) return { error: `where this step stands could not be read just now: ${a.failed.reason}` }
     const s = a.view.steps.find((x) => x.step === step.id)
@@ -346,7 +380,7 @@ export function createGo(o: GoOptions): Go {
   }
 
   // The step's own arguments with what the page fills in, or why they do not make a start.
-  function filled(launch: WorkLaunch, w: Extract<GoWhat, { step: unknown }>): { args: string[] } | { error: string } {
+  function filled(launch: WorkLaunch, w: Pick<Extract<GoWhat, { step: unknown }>, 'on' | 'cap' | 'push'>): { args: string[] } | { error: string } {
     const left = new Set(launch.missing.map((m) => m.what))
     const args = [...launch.args]
     for (const [flag, value, name] of [['--on', w.on, 'vendor'], ['--cap', w.cap === undefined ? undefined : String(w.cap), 'cap']] as const) {
@@ -363,7 +397,7 @@ export function createGo(o: GoOptions): Go {
     return { args }
   }
 
-  async function lookAt(what: GoWhat): Promise<GoLookAnswer> {
+  async function lookAt(what: GoWhat, { ask }: Beside = {}): Promise<GoLookAnswer> {
     const target = targetOf(what)
     if (out.has(target) || onItsWay(target)) return refused(ON_ITS_WAY)
     let args: string[]
@@ -379,7 +413,7 @@ export function createGo(o: GoOptions): Go {
       const said = 'answer' in what ? ['--answer', what.answer] : 'decisions' in what ? what.decisions.flatMap((d) => ['--decide', `${d.item}=${d.decision}:${d.reason}`]) : []
       args = ['continue', what.run, ...said, ...(what.cap === undefined ? [] : ['--cap', String(what.cap)])]
     } else {
-      const clear = await clearNow(what)
+      const clear = await clearNow(what, ask)
       if ('error' in clear) return refused(clear.error)
       const got = filled(clear.launch, what)
       if ('error' in got) return refused(got.error)
@@ -435,7 +469,7 @@ export function createGo(o: GoOptions): Go {
     return run !== null ? { ok: true, run } : { ...refused('this was started once already: look at the inbox'), began: 'not known' }
   }
 
-  async function startOf(given: string): Promise<GoStartAnswer> {
+  async function startOf(given: string, beside: Beside = {}): Promise<GoStartAnswer> {
     const not = (error: string): GoStartAnswer => ({ ...refused(error), began: 'no' })
     const hash = hashOf(given)
     const t = tickets.get(hash)
@@ -450,7 +484,7 @@ export function createGo(o: GoOptions): Go {
       const why = o.runs.waits(t.what)
       if (why !== null) return not(why)
     } else {
-      const clear = await clearNow(t.what)
+      const clear = await clearNow(t.what, beside.ask)
       if ('error' in clear) return not(clear.error)
       if (JSON.stringify(clear.launch) !== t.own) return not('the step was changed since it was looked at. Look once more')
     }
@@ -459,6 +493,7 @@ export function createGo(o: GoOptions): Go {
     const file = (kind: string): string => path.join(dir, `${hash}.${kind}`)
     const s = await o.engine.start([...t.args, '--expect', t.digest, '--run-id-file', file('id')], { out: file('out'), err: file('err') })
     if (!s.ok) return not(`the engine could not be started: ${plain(s.error)}`)
+    beside.out?.(s)
     try {
       fs.writeFileSync(file('on'), JSON.stringify({ target: t.target, pid: s.pid, at: now() }))
     } catch {
@@ -514,6 +549,7 @@ export function createGo(o: GoOptions): Go {
   const inIt = (i: InProgram): string[] => ['--project', i.project, '--db', o.db, '--who', WHO]
 
   return {
+    way: { held, turn, filled, lookAt, startOf },
     look: ({ key, what }) => held('look', key, () => lookAt(what)),
     async start({ key, ticket }) {
       const got = await held('start', key, () => startOf(ticket), () => usedBefore(ticket))

@@ -361,6 +361,58 @@ test('each step says the start it would have, and nothing is started from that: 
   assert.equal(b.calls().length, had)
 })
 
+// ---------- the way in for a start without a click (ahead.ts) ----------
+
+test('what is asked beside the look and the go can only refuse them, on the very answer they go by, and before anything is run', async (t) => {
+  const b = bench(t)
+  const { way } = b.go
+  const asked: WorkProgramAnswer[] = []
+  no(await way.lookAt(WHAT, { ask: (a) => (asked.push(a), 'not now') }), /^not now$/)
+  assert.deepEqual([asked.length, b.seen.reads, b.calls()], [1, 1, []])
+  const l = await way.lookAt(WHAT, { ask: () => null })
+  assert.ok(l.ok && l.ticket)
+  let told = 0
+  no(await way.startOf(l.ticket, { ask: () => 'not now', out: () => void told++ }), /^not now$/)
+  assert.deepEqual([b.starts().length, told], [0, 0])
+  no(await way.startOf(l.ticket), /no longer/)
+  // A yes of it takes nothing away from what is asked anyway.
+  b.build({ ...STEPS, held: { a: 'lane two' } })
+  no(await way.lookAt(WHAT, { ask: () => null }), /lane two says they hold it/)
+  b.build(STEPS)
+  const again = await way.lookAt(WHAT)
+  assert.ok(again.ok && again.ticket)
+  const out: number[] = []
+  assert.deepEqual(await way.startOf(again.ticket, { out: (s) => void out.push(s.pid) }), { ok: true, run: RUN })
+  assert.equal(out.length, 1)
+})
+
+test('it waits for a look and a go of a person\'s, and they are told to wait for it', async (t) => {
+  const b = bench(t)
+  const { way } = b.go
+  const said: string[] = []
+  const person = b.look()
+  await new Promise((r) => setTimeout(r, 0))
+  let done = (): void => {}
+  const first = way.turn(async () => {
+    said.push('the first')
+    await new Promise<void>((r) => (done = r))
+  })
+  const second = way.turn(async () => void said.push('the second'))
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(said, [], 'the look of a person is on its way')
+  const l = await person
+  assert.ok(l.ok && l.ticket)
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(said, ['the first'])
+  no(await b.look(), /another one is on its way/)
+  no(await b.start(l.ticket), /another one is on its way/)
+  assert.ok((await b.go.stop({ key: KEY, run: RUN })).ok, 'a stop waits for nothing')
+  done()
+  await Promise.all([first, second])
+  assert.deepEqual(said, ['the first', 'the second'])
+  assert.ok((await b.start(l.ticket)).ok, 'and their ticket is still good')
+})
+
 // ---------- every way through, held to the same ----------
 
 const dead: With = { ...STEPS, runs: { a: [run(RUN, { ownerAlive: known(false) })] } }
