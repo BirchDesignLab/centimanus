@@ -25,7 +25,7 @@
 //   npm run engine -- stop <run id>
 //   npm run engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>
 //   npm run engine -- outgoing [--add <text> [--except owner/repo]... | --drop <text> | --private owner/repo
-//                         | --not-private owner/repo | --repo <dir>]
+//                         | --not-private owner/repo | --folder-ok owner/repo | --not-folder-ok owner/repo | --repo <dir>]
 //   wave, review, brief and continue also take [--show | --expect <digest>] [--run-id-file <file>]
 //
 // run

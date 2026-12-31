@@ -409,6 +409,28 @@ test('a name is not looked for in a repository it is excepted in, and nothing in
   assert.equal(look(r).is, 'not known')
 })
 
+test("the checkout's own folder may be named where the person says so, and nothing else is let through by it", () => {
+  const r = world()
+  sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/some/where')
+  commit(r, { 'a.txt': `${r.dir}\n` })
+  const l = look(r)
+  assert.deepEqual(places(l).map((p) => p.replace(/^commit \w+, /, '')), ["a.txt line 1: the path of this checkout's main folder"])
+  for (const quiet of [false, true]) assert.match(whatThen(l, quiet, () => []).join('\n'), /^where this checkout's folder may be named:\n {2}in some\/where: npm run engine -- outgoing --folder-ok some\/where$/m)
+  const go = (...argv: string[]): number => outgoingCommand(argv, r.data, () => {})
+  assert.equal(go('--folder-ok', 'Some/Where'), 0)
+  assert.equal(look(r).is, 'clean')
+  assert.match(noteOf(r.data, r.dir), /for 1 name of your list and the path of your home folder:/)
+  const c = commit(r, { 'b.txt': `${HOME}\nbig fish\n${r.dir}\n` })
+  assert.deepEqual(places(look(r)), [`commit ${c}, b.txt line 2: ${FISH}`, `commit ${c}, b.txt line 1: the path of your home folder`])
+  assert.doesNotMatch(whatThen(look(r), false, () => []).join('\n'), /folder-ok/, 'the home folder has none')
+  // Of that repository alone, and until it is taken back.
+  sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/some/other')
+  assert.equal(places(look(r)).length, 4)
+  sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/some/where')
+  assert.equal(go('--not-folder-ok', 'some/where'), 0)
+  assert.equal(places(look(r)).length, 4)
+})
+
 test('pushed to another place than it is read from, or to two, nothing is known of what is there: the whole history is looked through', () => {
   const r = world()
   sh(r.dir, 'checkout', '-q', 'main')
@@ -437,8 +459,8 @@ test('pushed to another place than it is read from, or to two, nothing is known 
 // ---------- the list ----------
 test('a list that is damaged is said to be, without a word of what is in it; a text that would be found everywhere is damage', () => {
   const data = tmp('engine-list-')
-  assert.deepEqual(readList(data), { file: path.join(data, 'outgoing.json'), exists: false, list: { names: [], private: [] }, problem: null })
-  for (const bad of ['big fish', '{"names":[{"text":"big fish"}', '[]', '"big fish"', '{"name":[{"text":"big fish"}]}', '{"names":["big fish"]}', '{"names":{"text":"big fish"}}', '{"names":[{"text":""}]}', '{"names":[{"text":" - "}]}', '{"names":[{"text":"big fish","except":"a/b"}]}', '{"names":[{"text":"big fish","except":["big fish"]}]}', '{"names":[{"text":"big fish","but":[]}]}', '{"private":"a/b"}', '{"private":["big fish"]}', '{"names":null}']) {
+  assert.deepEqual(readList(data), { file: path.join(data, 'outgoing.json'), exists: false, list: { names: [], private: [], folder: [] }, problem: null })
+  for (const bad of ['big fish', '{"names":[{"text":"big fish"}', '[]', '"big fish"', '{"name":[{"text":"big fish"}]}', '{"names":["big fish"]}', '{"names":{"text":"big fish"}}', '{"names":[{"text":""}]}', '{"names":[{"text":" - "}]}', '{"names":[{"text":"big fish","except":"a/b"}]}', '{"names":[{"text":"big fish","except":["big fish"]}]}', '{"names":[{"text":"big fish","but":[]}]}', '{"private":"a/b"}', '{"private":["big fish"]}', '{"folder":["big fish"]}', '{"folder":"a/b"}', '{"names":null}']) {
     listed({ data }, bad)
     const { problem } = readList(data)
     assert.match(problem ?? '', /^the list of what may not go out cannot be read, so nothing is pushed: /, bad)
@@ -458,14 +480,16 @@ test('the command adds, excepts, drops and hides, whole or not at all, and lists
   assert.equal(go('--add', 'red door', '--except', 'a/b', '--except', 'c/d'), 0)
   assert.equal(go('--add', 'Big-Fish', '--except', 'a/b'), 0)
   assert.equal(go('--private', 'e/f'), 0)
-  assert.deepEqual(file(), { names: [{ text: 'big fish', except: ['a/b'] }, { text: 'red door', except: ['a/b', 'c/d'] }], private: ['e/f'] })
+  assert.equal(go('--folder-ok', 'g/h'), 0)
+  assert.deepEqual(file(), { names: [{ text: 'big fish', except: ['a/b'] }, { text: 'red door', except: ['a/b', 'c/d'] }], private: ['e/f'], folder: ['g/h'] })
   said.length = 0
   assert.equal(go(), 0)
-  assert.match(said.join('\n'), /name 1: "big fish", but not in a\/b\n {2}name 2: "red door", but not in a\/b, c\/d\n {2}the path of your home folder: C:\\Users\\mira\n[^]*private .*: e\/f\n/)
+  assert.match(said.join('\n'), /name 1: "big fish", but not in a\/b\n {2}name 2: "red door", but not in a\/b, c\/d\n {2}the path of your home folder: C:\\Users\\mira\n[^]*private .*: e\/f\n.*own folder may be named: g\/h\n/)
   assert.equal(go('--drop', 'BIG FISH'), 0)
   assert.equal(go('--not-private', 'E/F'), 0)
-  assert.deepEqual(file(), { names: [{ text: 'red door', except: ['a/b', 'c/d'] }], private: [] })
-  for (const [argv, why] of [[['--drop', 'big fish'], /not on the list/], [['--add', ''], /needs a value/], [['--add', '--'], /a letter or a digit/], [['--add'], /needs a value/], [['--private', 'e'], /owner\/repo/], [['--except', 'a/b'], /goes with --add/], [['--add', 'x', '--except', 'b'], /owner\/repo/], [['--add', 'x', '--drop', 'red door'], /one thing at a time/], [['x', 'y'], /unexpected argument/]] as Array<[string[], RegExp]>) assert.throws(() => go(...argv), why)
+  assert.equal(go('--not-folder-ok', 'G/H'), 0)
+  assert.deepEqual(file(), { names: [{ text: 'red door', except: ['a/b', 'c/d'] }], private: [], folder: [] })
+  for (const [argv, why] of [[['--drop', 'big fish'], /not on the list/], [['--add', ''], /needs a value/], [['--add', '--'], /a letter or a digit/], [['--add'], /needs a value/], [['--private', 'e'], /owner\/repo/], [['--folder-ok', 'e'], /owner\/repo/], [['--except', 'a/b'], /goes with --add/], [['--add', 'x', '--except', 'b'], /owner\/repo/], [['--add', 'x', '--drop', 'red door'], /one thing at a time/], [['x', 'y'], /unexpected argument/]] as Array<[string[], RegExp]>) assert.throws(() => go(...argv), why)
   assert.deepEqual(fs.readdirSync(data), ['outgoing.json'])
   // What cannot be read is left as it is.
   listed({ data }, '{"names":')

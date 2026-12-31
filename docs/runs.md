@@ -78,7 +78,7 @@ npm run engine -- outgoing --add "big fish"
 npm run engine -- outgoing --repo .
 ```
 
-The second looks through the branch as it is now, for nothing. The list stays in your data folder. It reads text only: no picture and no packed file. A name is found where a comment or a quote is wrapped inside it, but not written another way: `Big+Fish`, `Big&nbsp;Fish`, `**Big** Fish`, `big.fish`, one with an invisible character between its words (a zero width space, a soft hyphen), or one right after a colour code (`\x1b[1m`). Right before a push the engine asks origin what it has, so a branch that was deleted there, or an address that changed, counts for nothing. The second command asks nobody and goes by your last fetch. What origin's own server adds is not known. The [engine's README](../engine/README.md#outgoing) has the rules.
+The second looks through the branch as it is now, for nothing. The list stays in your data folder. Where the path of the checkout itself may be public, say so for that repository: `--folder-ok owner/repo`. The path of your home folder has no such exception. It reads text only: no picture and no packed file. A name is found where a comment or a quote is wrapped inside it, but not written another way: `Big+Fish`, `Big&nbsp;Fish`, `**Big** Fish`, `big.fish`, one with an invisible character between its words (a zero width space, a soft hyphen), or one right after a colour code (`\x1b[1m`). Right before a push the engine asks origin what it has, so a branch that was deleted there, or an address that changed, counts for nothing. The second command asks nobody and goes by your last fetch. What origin's own server adds is not known. The [engine's README](../engine/README.md#outgoing) has the rules.
 
 ## Answer a stop
 

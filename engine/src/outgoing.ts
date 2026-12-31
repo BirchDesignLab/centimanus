@@ -16,11 +16,12 @@ import { landing, realOf, within } from './paths.ts'
 import type { Then } from './wave.ts'
 
 export const OUTGOING_FILE = 'outgoing.json'
-export const OUTGOING_USAGE = 'usage: npm run engine -- outgoing [--add <text> [--except owner/repo]... | --drop <text> | --private owner/repo | --not-private owner/repo | --repo <dir>]'
+export const OUTGOING_USAGE = 'usage: npm run engine -- outgoing [--add <text> [--except owner/repo]... | --drop <text> | --private owner/repo | --not-private owner/repo | --folder-ok owner/repo | --not-folder-ok owner/repo | --repo <dir>]'
 const COMMAND = 'npm run engine -- outgoing'
 
 // ---------- the person's own list ----------
-export type Listed = { names: Array<{ text: string; except: string[] }>; private: string[] }
+// `private`: repositories that are looked through for nothing. `folder`: those where the checkout's own folder may be named.
+export type Listed = { names: Array<{ text: string; except: string[] }>; private: string[]; folder: string[] }
 export type ListRead = { file: string; exists: boolean; list: Listed; problem: string | null }
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -32,8 +33,11 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
 // misspelled one would hold names that nobody looks for.
 function wrong(v: unknown): string | null {
   if (!isObject(v)) return 'it is not an object'
-  if (Object.keys(v).some((k) => k !== 'names' && k !== 'private')) return 'it has a key that is neither names nor private'
-  if (v.private !== undefined && !(Array.isArray(v.private) && v.private.every(isRepo))) return 'private is not a list of repositories as owner/repo'
+  if (Object.keys(v).some((k) => !['names', 'private', 'folder'].includes(k))) return 'it has a key that is not names, private or folder'
+  for (const k of ['private', 'folder']) {
+    const all = v[k]
+    if (all !== undefined && !(Array.isArray(all) && all.every(isRepo))) return `${k} is not a list of repositories as owner/repo`
+  }
   if (v.names === undefined) return null
   if (!Array.isArray(v.names)) return 'names is not a list'
   for (const [i, n] of (v.names as unknown[]).entries()) {
@@ -46,7 +50,7 @@ function wrong(v: unknown): string | null {
 
 export function readList(data: string): ListRead {
   const file = path.join(data, OUTGOING_FILE)
-  const none: Listed = { names: [], private: [] }
+  const none: Listed = { names: [], private: [], folder: [] }
   const damaged = (why: string): ListRead => ({ file, exists: true, list: none, problem: `the list of what may not go out cannot be read, so nothing is pushed: ${why}. Mend ${file}` })
   let text: string
   try {
@@ -64,13 +68,15 @@ export function readList(data: string): ListRead {
   }
   const why = wrong(json)
   if (why) return damaged(why)
-  const { names = [], private: hidden = [] } = json as { names?: Array<{ text: string; except?: string[] }>; private?: string[] }
-  return { file, exists: true, list: { names: names.map((n) => ({ text: n.text, except: n.except ?? [] })), private: hidden }, problem: null }
+  const { names = [], private: hidden = [], folder = [] } = json as { names?: Array<{ text: string; except?: string[] }>; private?: string[]; folder?: string[] }
+  return { file, exists: true, list: { names: names.map((n) => ({ text: n.text, except: n.except ?? [] })), private: hidden, folder }, problem: null }
 }
 
 // ---------- how a name and a path are found ----------
-// `name`: its number in the list, null for a path. `says`: what it is, as a terminal prints it.
+// `name`: its number in the list, null for a path. `says`: what it is, as a terminal prints it. The home folder's path
+// is let through nowhere.
 type Want = { name: number | null; says: string; re: RegExp }
+const [HOME, MAIN] = ['the path of your home folder', "the path of this checkout's main folder"]
 
 const escaped = (s: string): string => s.replace(/[^\p{L}\p{N}\p{M}]/gu, (c) => `\\u{${(c.codePointAt(0) as number).toString(16)}}`)
 
@@ -375,8 +381,9 @@ function wantsOf(git: Git, list: Listed, origin: string | null): Want[] {
   const main = linesOf(git(['worktree', 'list', '--porcelain']))[0]?.replace(/^worktree /, '')
   if (!main) throw new NotKnown('the main folder of this checkout cannot be told')
   const home = os.homedir()
-  const folders: Array<[string, string]> = [['the path of your home folder', home]]
-  if (!within(home, main) && !within(realOf(home), realOf(main))) folders.push(["the path of this checkout's main folder", main])
+  const folders: Array<[string, string]> = [[HOME, home]]
+  const named = origin !== null && list.folder.some((f) => same(f, origin))
+  if (!named && !within(home, main) && !within(realOf(home), realOf(main))) folders.push([MAIN, main])
   return [...names, ...folders.flatMap(([says, dir]): Want[] => {
     const re = pathRe([...new Set([dir, realOf(dir)])])
     return re ? [{ name: null, says, re }] : []
@@ -493,6 +500,7 @@ function waysOn(l: Looked, quiet: boolean): string[] {
     out.push(`where ${wantSays(w, quiet)} may be public:`, ...(l.origin ? [`  in ${l.origin}: ${COMMAND} --add ${text} --except ${l.origin}`] : []), `  everywhere: ${COMMAND} --drop ${text}`)
   }
   if (quiet && names.size) out.push(`which name that is: ${COMMAND}`)
+  if (l.origin && places.some((p) => p.want.says === MAIN)) out.push("where this checkout's folder may be named:", `  in ${l.origin}: ${COMMAND} --folder-ok ${l.origin}`)
   return out
 }
 
@@ -537,7 +545,8 @@ export function noteOf(data: string, repo: string): string {
   if (here(list.private)) return 'what goes out is not looked through before it is pushed: this repository is on your private list'
   const n = list.names.filter((x) => !here(x.except)).length
   const [names, none] = list.names.length ? [`${count(n, 'name')} of your list and `, ''] : ['', `. You have no list of names, so only these paths are looked for: ${COMMAND} --add <text>`]
-  return `what goes out is looked through before it is pushed, for ${names}the paths of your home folder and of this checkout's main folder: with one found, nothing is pushed. What is on the branch now is looked through already. There ${NOT_ASKED}${none}`
+  const paths = here(list.folder) ? HOME : "the paths of your home folder and of this checkout's main folder"
+  return `what goes out is looked through before it is pushed, for ${names}${paths}: with one found, nothing is pushed. What is on the branch now is looked through already. There ${NOT_ASKED}${none}`
 }
 
 // The push of one commit and nothing beside it: no tag and no submodule goes along that nobody looked
@@ -545,16 +554,21 @@ export function noteOf(data: string, repo: string): string {
 export const pushArgs = (sha: string, branch: string): string[] => ['push', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${sha}:refs/heads/${branch}`]
 
 // ---------- the command ----------
-type Asked = { do: 'list' } | { do: 'add'; text: string; except: string[] } | { do: 'drop'; text: string } | { do: 'private' | 'not-private'; repo: string } | { do: 'look'; repo: string }
+type Asked = { do: 'list' } | { do: 'add'; text: string; except: string[] } | { do: 'drop'; text: string } | { do: 'repos'; of: 'private' | 'folder'; on: boolean; repo: string } | { do: 'look'; repo: string }
+
+const REPOS: Record<string, { of: 'private' | 'folder'; on: boolean }> = {
+  '--private': { of: 'private', on: true }, '--not-private': { of: 'private', on: false }, '--folder-ok': { of: 'folder', on: true }, '--not-folder-ok': { of: 'folder', on: false },
+}
 
 function parseOutgoing(argv: string[]): Asked {
   let what: Asked | null = null
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
-    if (!['--add', '--except', '--drop', '--private', '--not-private', '--repo'].includes(a)) throw new Error(`${a.startsWith('--') ? 'unknown option' : 'unexpected argument'} ${a}; ${OUTGOING_USAGE}`)
+    const repos = REPOS[a]
+    if (!repos && !['--add', '--except', '--drop', '--repo'].includes(a)) throw new Error(`${a.startsWith('--') ? 'unknown option' : 'unexpected argument'} ${a}; ${OUTGOING_USAGE}`)
     const v = argv[++i]
     if (v === undefined || !v.trim()) throw new Error(`${a} needs a value`)
-    if (['--except', '--private', '--not-private'].includes(a) && !isRepo(v)) throw new Error(`${a} takes a repository as owner/repo`)
+    if ((repos || a === '--except') && !isRepo(v)) throw new Error(`${a} takes a repository as owner/repo`)
     if (a === '--except') {
       if (what?.do !== 'add') throw new Error('--except goes with --add, after its text')
       what.except.push(v)
@@ -562,10 +576,10 @@ function parseOutgoing(argv: string[]): Asked {
     }
     if (what) throw new Error(`one thing at a time; ${OUTGOING_USAGE}`)
     if (a === '--add' && !isName(v)) throw new Error('--add takes a text with a letter or a digit in it: any other would be found everywhere')
-    if (a === '--add') what = { do: 'add', text: v, except: [] }
+    if (repos) what = { do: 'repos', ...repos, repo: v }
+    else if (a === '--add') what = { do: 'add', text: v, except: [] }
     else if (a === '--drop') what = { do: 'drop', text: v }
-    else if (a === '--repo') what = { do: 'look', repo: path.resolve(v) }
-    else what = { do: a === '--private' ? 'private' : 'not-private', repo: v }
+    else what = { do: 'look', repo: path.resolve(v) }
   }
   return what ?? { do: 'list' }
 }
@@ -602,6 +616,7 @@ export function outgoingCommand(argv: string[], data: string, say: (line: string
     say(`  the path of your home folder: ${os.homedir()}`)
     say('  the path of the main folder of the checkout that is pushed from')
     say(`private repositories, looked through for nothing: ${list.private.join(', ') || 'none'}`)
+    say(`repositories where the checkout's own folder may be named: ${list.folder.join(', ') || 'none'}`)
     say(`list: ${file}${exists ? '' : ' (not made yet)'}`)
     say(OUTGOING_USAGE)
     return 0
@@ -621,8 +636,8 @@ export function outgoingCommand(argv: string[], data: string, say: (line: string
     list.names = left
     line = `no longer looked for: ${JSON.stringify(plain(o.text))}`
   } else {
-    list.private = [...without(list.private, o.repo), ...(o.do === 'private' ? [o.repo] : [])]
-    line = o.do === 'private' ? `private: ${o.repo}. What goes out to it is looked through for nothing` : `not on the private list: ${o.repo}. What goes out to it is looked through`
+    list[o.of] = [...without(list[o.of], o.repo), ...(o.on ? [o.repo] : [])]
+    line = o.of === 'folder' ? `the checkout's own folder may ${o.on ? '' : 'not '}be named in ${o.repo}` : o.on ? `private: ${o.repo}. What goes out to it is looked through for nothing` : `not on the private list: ${o.repo}. What goes out to it is looked through`
   }
   const tmp = `${file}.${process.pid}.tmp`
   staysHere([file, tmp])
