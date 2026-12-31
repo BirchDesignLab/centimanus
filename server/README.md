@@ -113,7 +113,7 @@ One yes to several steps of a build: at most so many paid calls in all, for so m
 - **The cap** counts what was really paid, read from the journal of every run the start made: its review, and one that went on by itself. A run that is out, or cannot be read, counts with the most it can take, and a small call before a run counts as one. When the next step does not fit into what is left, it stops.
 - **It waits** for a merge, a step of your own, a ruling, a run that is out, somebody who holds the step, or a free place. While it cannot be read where a named step stands, nothing is started, and since when is said.
 - **It stops for good** at anything else: a run that did not come to complete, a review that did not approve, no pull request, a look with a problem, an engine that named no run. What runs is left to finish. It never merges, answers, decides, clears, starts a step again or changes a limit.
-- **When it looks:** once a minute while it is live, and when a run of it ends. Each look asks GitHub once.
+- **When it looks:** once a minute while it is live, and when a run of it ends. Each look is one read of the build, which asks GitHub.
 - **It ends with the server.** It is in memory, one for the whole inbox. `<data>/go/ahead.json` says what the yes was and what came of it, for the page. A server started anew says that it ended, and never goes on. The file has no key and no ticket.
 
 ## The reducer
