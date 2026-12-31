@@ -800,7 +800,8 @@ export interface WorkStep {
   evidence: { pulls: WorkKnown<WorkPull[]>; runs: WorkKnown<WorkEngineRun[]> }
   process: WorkProcess
   freshness: { records: number; pulls: number; runs: number; statements: WorkTold[] }
-  dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[] }
+  // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
+  dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[]; again?: { run: string; launch: WorkLaunch } }
 }
 // One thing that waits on the developer. `commands` are the lines `conduct status` prints for it.
 export interface WorkWaiting {

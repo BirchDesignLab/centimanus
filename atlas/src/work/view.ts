@@ -72,7 +72,8 @@ export type StepView = {
   evidence: { pulls: Known<PullEvidence[]>; runs: Known<RunEvidence[]> }
   process: Process
   freshness: { records: number; pulls: number; runs: number; statements: Told[] }
-  dispatch: { answer: 'clear'; reasons: []; command: string; launch: Launch } | { answer: 'withheld'; reasons: Reason[] }
+  // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
+  dispatch: { answer: 'clear'; reasons: []; command: string; launch: Launch } | { answer: 'withheld'; reasons: Reason[]; again?: { run: string; launch: Launch } }
 }
 
 export type Read = { source: 'records' | 'pull requests' | 'engine runs'; at: number; known: boolean; cut: boolean; why?: string }
@@ -331,6 +332,8 @@ export function viewOf(i: Input): View {
   const room = mayStart(working, program).length
   const busy = working.filter((s) => s.kind === 'running' || (s.kind === 'not known' && s.holdsSlot)).map((s) => s.step)
 
+  const free = Math.max(0, program.atOnce - busy.length)
+
   const views = program.steps.map((step): StepView => {
     const state = stateBy.get(step.id) as StepState
     const mine = step.branch === undefined ? known([]) : pullsOf(step.branch, facts, program.base)
@@ -365,6 +368,11 @@ export function viewOf(i: Input): View {
       reasons.push(...problems)
     }
 
+    // Died, with nothing else against it, a place free, and ready if its runs are left out.
+    const again = state.kind === 'stopped' && state.died && reasons.length === 1 && free > 0 && stateOf(program, { ...facts, runs: new Map([...facts.runs].filter(([id]) => id !== step.id)) }).find((s) => s.step === step.id)?.kind === 'ready'
+      ? { again: { run: state.runId, launch: launchOf(step, program) } }
+      : {}
+
     return {
       step: step.id,
       kind: step.kind,
@@ -380,7 +388,7 @@ export function viewOf(i: Input): View {
       evidence: { pulls, runs },
       process: processOf(folder === null ? [] : [folder, ...named.folders], runs),
       freshness: { ...i.read, statements: told },
-      dispatch: reasons.length === 0 ? { answer: 'clear', reasons: [], command: commandFor(step, program), launch: launchOf(step, program) } : { answer: 'withheld', reasons },
+      dispatch: reasons.length === 0 ? { answer: 'clear', reasons: [], command: commandFor(step, program), launch: launchOf(step, program) } : { answer: 'withheld', reasons, ...again },
     }
   })
 
@@ -392,7 +400,7 @@ export function viewOf(i: Input): View {
     { source: 'engine runs', at: i.read.runs, known: unseen === undefined, cut: false, ...(unseen === undefined ? {} : { why: `${unseen.step}: ${unseen.process.text}` }) },
   ]
   const waiting: Queue = { items: queue(states, program).map((i) => waitingOf(i, program)), unsure: [...problems, ...unseenBy(states)] }
-  return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free: Math.max(0, program.atOnce - busy.length), steps: views, waiting }
+  return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
 }
 
 // ---------- for the navigation ----------
