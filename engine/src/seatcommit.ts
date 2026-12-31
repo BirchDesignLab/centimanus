@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { git } from './paths.ts'
+import { rowOf } from './seats/vendors.ts'
 
 // The bundled brief workflow: the one script whose args may name the engine's own commit mode or a
 // read-only seat. It lives here, not in brief.ts, so the runtime can tell it without importing the
@@ -81,7 +82,7 @@ export function readOnlyCall(args: unknown, brief: boolean, label: string): bool
 export function engineCommits(o: { seatCommits: boolean; vendor: string; label: string; args: unknown; brief: boolean }): boolean {
   const mode = commitModeOf(o.args, o.brief)
   if (mode === 'engine') return BUILD_LABEL.test(o.label)
-  if (!o.seatCommits || o.vendor !== 'codex') return false
+  if (!o.seatCommits || rowOf(o.vendor)?.commitsInWorktree !== false) return false
   if (mode === 'controller') return COMMITTER_LABEL.test(o.label)
   return mode === 'implementer' && BUILD_LABEL.test(o.label)
 }
@@ -215,7 +216,8 @@ export function commitForSeat(cwd: string, o: CommitOptions): Committed {
   } catch {
     // The seat left none.
   }
-  if (!message) message = `${o.label}: changes made by a ${o.vendor === 'claude' ? 'Claude' : 'Codex'} seat, committed by the engine`
+  const who = o.vendor ?? 'codex'
+  if (!message) message = `${o.label}: changes made by a ${rowOf(who)?.name ?? who} seat, committed by the engine`
   if (o.trailer && !message.includes(o.trailer.trim())) message = `${message}\n\n${o.trailer.trim()}`
   const file = path.join(path.dirname(o.messageFile), 'commit-message.used.txt')
   fs.writeFileSync(file, `${message}\n`)
