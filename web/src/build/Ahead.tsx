@@ -150,7 +150,7 @@ function lookLines(look: AheadLook, now: number): [string, string[]][] {
   const small = look.steps.reduce((n, c) => n + c.small, 0)
   rows.push(
     ['All together', [`At most ${paidCalls(look.cap)}. ${sureWords(look)}`, ...(small > 0 ? [`Up to ${small} of these ${small === 1 ? 'is a small Haiku call' : 'are small Haiku calls'}, at most one before each run: it reads how full Claude's windows are, where what is known of them is old.`] : [])]],
-    ['Its folder', ['Copied into each folder: what .worktreeinclude in the repository names, a .env among it where it does.', 'Linked there: the folders that worktree.symlinkDirectories names, in .claude/settings.json and .claude/settings.local.json.']],
+    ['Its folder', ['Copied into each folder: what .worktreeinclude in the repository names, also a .env if it is named there.', 'Linked there: the folders that worktree.symlinkDirectories names, in .claude/settings.json and .claude/settings.local.json.']],
     ['Until', [`${stamp(look.until, now)}, if you say so now. After that nothing is started, and what runs is left to finish.`]],
     ['Before each', ["It is looked at once more. Its folder is made. If who would be paid, its cap, its file or the program is not as it is here, or who is paid has no room, it stops, also where the step says to wait."]],
   )

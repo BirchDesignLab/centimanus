@@ -212,7 +212,7 @@ test('before the yes it is said what a small call is and how many may come, and 
   const none = await shown(covers('b'))
   assert.doesNotMatch(none, /small/)
   for (const says of [two, none]) {
-    assert.ok(says.includes('Copied into each folder: what .worktreeinclude in the repository names, a .env among it where it does.'), says)
+    assert.ok(says.includes('Copied into each folder: what .worktreeinclude in the repository names, also a .env if it is named there.'), says)
     assert.ok(says.includes('Linked there: the folders that worktree.symlinkDirectories names, in .claude/settings.json and .claude/settings.local.json.'), says)
   }
   // The names are the engine's own.
