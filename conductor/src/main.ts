@@ -122,6 +122,10 @@ export function shellForm(value: string): string | null {
 // The one rule, for a printed line: where there is no form, a placeholder names the field.
 export const quote = (value: string, field = 'the value'): string => shellForm(value) ?? `<write ${field} by hand>`
 
+// Words from a run, a brief or a program on the one line they are printed in: a line break is a space,
+// and other control characters, the ones that turn the reading direction among them, are left out.
+const oneLine = (s: string): string => s.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, ' ').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '')
+
 // The plan as the engine's wave command will find it: it resolves --plan against the folder it is run
 // in (path.resolve in engine/src/wave.ts), which is not the repository's, so a relative plan is
 // printed resolved against the program's repo. Slashes forward, as stepFolder.
@@ -407,10 +411,6 @@ function openOrMake(io: Io): Known<DatabaseSync> {
 const openNew = (file: string): DatabaseSync => openFile(file)
 
 const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - s.length))
-
-// Words from a run, a brief or a program on the one line they are printed in: a line break is a space,
-// and other control characters, the ones that turn the reading direction among them, are left out.
-const oneLine = (s: string): string => s.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, ' ').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '')
 
 export function statusText(program: Program, states: StepState[], env: Pick<Env, 'exists'>): string {
   const out: string[] = []
