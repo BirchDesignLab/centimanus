@@ -57,6 +57,16 @@ test('a word nobody knows is not known, never passed; so are a check with no nam
   assert.equal(checksOf(many.slice(1)).is, 'passed')
 })
 
+test('a word nobody knows is seen in the newest try of every run, not only in the newest of all', () => {
+  const at = (run: number, conclusion: string, second: number) => check('test', conclusion, { detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/${second + 1}`, startedAt: `2026-12-31T10:00:0${second}Z` })
+  for (const turn of [(l: unknown[]) => l, (l: unknown[]) => [...l].reverse()]) {
+    assert.deepEqual(checksOf(turn([at(100, 'GLORIOUS', 0), at(101, 'SUCCESS', 2)])), { is: 'not known', why: '"GLORIOUS", which GitHub says of test, is not a word this reader knows' })
+    // Within one run a later try is what the run came to.
+    assert.equal(checksOf(turn([at(100, 'GLORIOUS', 0), at(100, 'SUCCESS', 1), at(101, 'SUCCESS', 2)])).is, 'passed')
+    assert.equal(checksOf(turn([at(100, 'GLORIOUS', 0), at(101, 'FAILURE', 2)])).is, 'failed')
+  }
+})
+
 test('none is said only where gh says that there are none', () => {
   assert.deepEqual(checksOf(null), { is: 'none' })
   assert.deepEqual(checksOf([]), { is: 'none' })

@@ -75,7 +75,7 @@ export function checksOf(rollup: unknown): Checks {
     if (newer(c, ofRun.get(inRun))) ofRun.set(inRun, c)
   }
   const all = [...newest.values()]
-  const unread = all.find((c) => !MEANS.has(c.word))
+  const unread = [...ofRun.values()].find((c) => !MEANS.has(c.word))
   if (unread !== undefined) odd ??= `"${unread.word}", which GitHub says of ${unread.name}, is not a word this reader knows`
   const named = (which: (c: One) => boolean): string => [...new Set(all.filter(which).map((c) => c.name))].join(', ')
   const waits = named((c) => MEANS.get(c.word) === 'waiting')
