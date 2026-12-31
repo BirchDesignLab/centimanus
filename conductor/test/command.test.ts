@@ -2,8 +2,10 @@
 // back by the real shells, with a script of this test's own in the engine's place (shells.ts).
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { test } from 'node:test'
-import { commandFor, engineArgs, quote } from '../src/main.ts'
+import { commandFor, engineArgs, quote, stepFolder } from '../src/main.ts'
 import { parseProgram } from '../src/program.ts'
 import type { Program, Step } from '../src/program.ts'
 import { received, shells } from './shells.ts'
@@ -74,6 +76,30 @@ test('a value with no form in both shells is a placeholder in the text and stays
   assert.deepEqual(engineArgs(step, program).args.slice(-2), ['--name', 'say "hi"'])
   const [other, at] = one({ id: 'S', kind: 'session', branch: 's', brief: 'a\nb.md', on: 'claude', cap: 1 })
   assert.ok(commandFor(other, at).startsWith('npm run engine -- brief <write the brief file by hand> --on claude '), commandFor(other, at))
+})
+
+test("a relative repo is taken from the folder the conductor runs in, as gh and the plan's path take it", () => {
+  const here = process.cwd().replace(/\\/g, '/')
+  const step = { id: 'S', branch: 'docs/release-notes' }
+  assert.equal(stepFolder(step, { repo: '.' }), `${here}-docs-release-notes`)
+  assert.equal(stepFolder(step, { repo: './' }), `${here}-docs-release-notes`)
+  assert.equal(stepFolder(step, { repo: '..' }), `${path.posix.dirname(here)}-docs-release-notes`)
+  assert.equal(stepFolder(step, { repo: 'sub/app' }), `${here}/sub/app-docs-release-notes`)
+  const release = parseProgram(fs.readFileSync(path.join(import.meta.dirname, '../../docs/examples/release.json'), 'utf8'))
+  assert.ok(release.ok)
+  const notes = release.program.steps[1] as Step
+  assert.equal(engineArgs(notes, release.program).args[5], `${here}-docs-release-notes`)
+  const [wave, program] = one({ id: 'W', kind: 'wave', tasks: '1', branch: 'w', cap: 1 }, { repo: '.', plan: 'docs/plan.md' })
+  assert.equal(engineArgs(wave, program).args[2], `${here}/docs/plan.md`)
+})
+
+test('an absolute repo and plan are left as written, a Windows one on every system', () => {
+  const step = { id: 'S', branch: 'b' }
+  for (const [repo, folder] of [['C:/git/app', 'C:/git/app-b'], ['C:\\git\\app\\', 'C:/git/app-b'], ['/home/x/app', '/home/x/app-b'], ['//server/share/app', '//server/share/app-b']] as [string, string][]) assert.equal(stepFolder(step, { repo }), folder, repo)
+  const [wave, program] = one({ id: 'W', kind: 'wave', tasks: '1', branch: 'w', cap: 1 }, { repo: 'C:/git/app', plan: 'docs/plan.md' })
+  assert.equal(engineArgs(wave, program).args[2], 'C:/git/app/docs/plan.md')
+  const [other, at] = one({ id: 'W', kind: 'wave', tasks: '1', branch: 'w', cap: 1 }, { repo: '.', plan: 'C:/plans/plan.md' })
+  assert.equal(engineArgs(other, at).args[2], 'C:/plans/plan.md')
 })
 
 for (const f of SHELLS) {

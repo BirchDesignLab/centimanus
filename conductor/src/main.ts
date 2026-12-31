@@ -73,13 +73,20 @@ add, done and rule take --who <text>, kept with the record as the records' own w
 
 // ---------- what a step runs in, and the commands printed for it ----------
 
+// A path that is absolute on either kind of system: C:/x is so on Linux too.
+const absolute = (p: string): boolean => path.posix.isAbsolute(p) || path.win32.isAbsolute(p)
+
+// The program's repo, slashes forward and none at the end. A relative one is taken from the folder the
+// conductor runs in, which is where gh is pointed at it and where planPath and projectOf take it from.
+const repoFolder = (repo: string): string => (absolute(repo) ? repo : path.resolve(repo)).replace(/\\/g, '/').replace(/\/+$/, '')
+
 /**
  * The folder a step's branch is worked in: a worktree beside the repository, named
  * `<repo folder>-<branch>` (a `/` in the branch is a `-`), as the registrations of real runs are
  * (C:/git/mardiGras-sweep-tour). Slashes forward, no trailing slash. One function so it can change.
  */
 export function stepFolder(step: Pick<Step, 'id' | 'branch'>, program: Pick<Program, 'repo'>): string {
-  const repo = program.repo.replace(/\\/g, '/').replace(/\/+$/, '')
+  const repo = repoFolder(program.repo)
   const at = repo.lastIndexOf('/')
   const parent = at < 0 ? '' : repo.slice(0, at + 1)
   const base = at < 0 ? repo : repo.slice(at + 1)
@@ -120,7 +127,10 @@ export const quote = (value: string, field = 'the value'): string => shellForm(v
 // printed resolved against the program's repo. Slashes forward, as stepFolder.
 const planPath = (program: Pick<Program, 'repo' | 'plan'>): string | undefined => {
   if (program.plan === undefined) return undefined
-  return path.isAbsolute(program.plan) ? program.plan : path.resolve(program.repo, program.plan).replace(/\\/g, '/')
+  if (absolute(program.plan)) return program.plan
+  const repo = repoFolder(program.repo)
+  // A Windows repo on another system is not one path.resolve can take.
+  return path.isAbsolute(repo) ? path.resolve(repo, program.plan).replace(/\\/g, '/') : path.posix.join(repo, program.plan.replace(/\\/g, '/'))
 }
 
 // ---------- a step's engine command: the arguments first, then the text ----------
