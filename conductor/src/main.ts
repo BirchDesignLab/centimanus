@@ -3,6 +3,7 @@
 //
 //   check <file>                         every problem (exit 2), or the order and the longest chain
 //   put <file>                           check, then write the program to records over its current version
+//   add <name> <brief file> ...          a brief becomes a session step at the end of a program (add.ts)
 //   status <name> [--project <p>]        each step's state, what waits on the developer, what may start
 //   dry <name> [--project <p>]           what is left, rough: calls, minutes, window points, sittings, earliest finish
 //   done <name> <step> [--text <note>]   the developer says a you step is done
@@ -31,6 +32,7 @@ import type { Parsed } from '../../records/src/main.ts'
 import { get, list, put } from '../../records/src/records.ts'
 import type { Meta, Row } from '../../records/src/records.ts'
 import { branchOf, dataDir, projectOf, recordsFile } from '../../records/src/where.ts'
+import { add } from './add.ts'
 import { COSTS } from './costs.ts'
 import type { Costs } from './costs.ts'
 import { forecast, minutesText, rangeText } from './forecast.ts'
@@ -56,6 +58,7 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
 
   check <file>
   put <file>
+  add <name> <brief file> --id <step> --branch <branch> [...]   (add --help for the rest)
   status <name> [--project <p>]
   dry <name> [--project <p>]
   done <name> <step> [--text <note>]
@@ -64,9 +67,9 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
 
 whatif reads the three files it is given and nothing else: what the change would unlock, supposed.
 dry is a rough figure from few runs, every figure with its source; it pays for nothing.
-put, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
+put, add, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
 machine's). A program is found by its name; --project <p> says which when two projects have one.
-done and rule take --who <text>, kept with the record as the records' own writes keep it.`
+add, done and rule take --who <text>, kept with the record as the records' own writes keep it.`
 
 // ---------- what a step runs in, and the commands printed for it ----------
 
@@ -517,6 +520,8 @@ export function whatif(argv: string[], io: Pick<Io, 'cwd' | 'out' | 'err'>): num
 export function run(argv: string[], io: Io): number {
   // Before anything else is looked at: it has options of its own, and no use for the records file.
   if (argv[0] === 'whatif') return whatif(argv.slice(1), io)
+  // It takes the engine's options, which the parser below does not know.
+  if (argv[0] === 'add') return add(argv.slice(1), io)
   const parsed = parseArgs(argv)
   if (!parsed.ok) {
     io.err(`${parsed.error}\n`)
@@ -558,7 +563,7 @@ export function run(argv: string[], io: Io): number {
         arity(2, '<name> <ruling> --text <words>')
         return rule(here, p, a, b)
     }
-    return refuse(`unknown command ${p.command}. Commands: check, put, status, dry, done, rule, whatif`)
+    return refuse(`unknown command ${p.command}. Commands: check, put, add, status, dry, done, rule, whatif`)
   } catch (e) {
     if (e instanceof Usage) {
       io.err(`${e.message}\n`)
