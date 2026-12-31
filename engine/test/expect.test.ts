@@ -5,18 +5,23 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
+import { keepClaudeLimits, roomDir } from '../src/budget.ts'
 import { release, take } from '../src/checkout.ts'
 import type { Holding } from '../src/checkout.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import type { RunOptions } from '../src/launch.ts'
+import { modelsOf } from '../src/runtime.ts'
+import type { SeatMap } from '../src/runtime.ts'
+import { CLAUDE_TIERS, CODEX_TIERS } from '../src/seats/tiers.ts'
+import { VENDORS } from '../src/seats/vendors.ts'
 import { briefCommand, continueCommand, runCommand, seams, waveCommand } from '../src/main.ts'
 import { runsDir } from '../src/paths.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import { differs, launchDigest, optionsOf } from '../src/show.ts'
 import type { Facts } from '../src/show.ts'
 import { installedKit } from '../src/wave.ts'
-import { FIXTURES, KIT_INSTALLED, fixture, repo, sh, tmp } from './helpers.ts'
+import { FIXTURES, KIT_INSTALLED, fixture, limits, repo, sh, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 import { flags, lookAt, paid, world } from './show-world.ts'
 import type { World } from './show-world.ts'
@@ -57,6 +62,10 @@ test('the digest is what decides: the sixty-four characters alone hold a start a
   const w = world()
   const { digest } = await lookAt(w, briefCommand, flags(w))
   const bare = digest.slice(0, 64)
+  // What is behind it is gone, also that a ping may come first: it starts what needs none.
+  assert.equal(await briefCommand(flags(w, '--expect', bare)), 1)
+  assert.match(said(w), /the digest given does not name one/)
+  keepClaudeLimits(w.r.data, limits(Date.now(), 10, 10))
   assert.equal(await briefCommand(flags(w, '--expect', bare)), 0, said(w))
   assert.equal(await briefCommand([...flags(w, '--expect', bare), '--model', 'opus']), 1)
   assert.match(said(w), /not the launch that was looked at: what differs cannot be told/)
@@ -217,7 +226,7 @@ const DIR = tmp('engine-dir-')
 const CHANGED: Record<string, { how: string[]; field: string }> = {
   '--timeout-min': { how: ['31'], field: 'options' }, '--at-once': { how: ['2'], field: 'options' }, '--hold-max-min': { how: ['10'], field: 'options' }, '--permission-mode': { how: ['plan'], field: 'options' },
   '--default-context': { how: [], field: 'options' }, '--wait': { how: [], field: 'options' }, '--add-dir': { how: [DIR], field: 'options' }, '--run-dir': { how: ['sandbox/engine/mine'], field: 'options' },
-  '--cap': { how: ['4'], field: 'cap' }, '--on': { how: ['codex'], field: 'seats' }, '--model': { how: ['opus'], field: 'seats' }, '--effort': { how: ['low'], field: 'seats' }, '--fallback': { how: [], field: 'seats' },
+  '--cap': { how: ['4'], field: 'cap' }, '--on': { how: ['codex'], field: 'seats' }, '--model': { how: ['opus'], field: 'seats' }, '--tier': { how: ['small'], field: 'seats' }, '--effort': { how: ['low'], field: 'seats' }, '--fallback': { how: [], field: 'seats' },
   '--name': { how: ['another'], field: 'args' }, '--read-only': { how: [], field: 'args' }, '--web': { how: [], field: 'args' }, '--then': { how: ['pr'], field: 'then' }, '--repo': { how: ['<twin>'], field: 'repo' },
   '--retries': { how: ['3'], field: 'options' }, '--plan': { how: ['<plan>'], field: 'args' }, '--task': { how: ['2'], field: 'args' }, '--budget': { how: ['lean'], field: 'args' }, '--carries': { how: ['mind lib/'], field: 'args' }, '--commit': { how: ['controller'], field: 'options' },
   '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' }, '--decide': { how: ['spec:S1=fix:why'], field: 'args' },
@@ -261,6 +270,9 @@ test('each option of a brief, changed, changes the digest in its own field', asy
     const how = (CHANGED[option] as { how: string[] }).how.map((v) => (v === '<twin>' ? twin : v))
     lands(option, digest, (await lookAt(w, briefCommand, [...base, option, ...(option === '--on' ? ['claude'] : how)])).digest)
   }
+  // In place of --model.
+  const free = base.filter((a) => a !== '--model' && a !== 'm')
+  lands('--tier', (await lookAt(w, briefCommand, free)).digest, (await lookAt(w, briefCommand, [...free, '--tier', 'small'])).digest)
 })
 
 // ---------- a wave ----------
@@ -344,11 +356,172 @@ test('a commit made while the start is being checked refuses it: before the ping
 })
 
 test('differs names more than one field, and a digest covers each', () => {
-  const f: Facts = { script: ['a'], args: { a: 1, b: 2 }, files: [], seats: { map: {}, dispatched: null }, cap: 1, repo: 'r', branch: 'b', head: 'h', follows: null, then: null, options: { wait: false } }
+  const f: Facts = { script: ['a'], args: { a: 1, b: 2 }, files: [], seats: { map: {}, dispatched: null, models: null }, cap: 1, repo: 'r', branch: 'b', head: 'h', follows: null, then: null, options: { wait: false } }
   const d = launchDigest(f)
   assert.equal(differs(d, { ...f, args: { b: 2, a: 1 } }), null, 'the order of keys is no difference')
   assert.match(differs(d, { ...f, cap: 2, head: 'i' }) ?? '', /: the cap, HEAD differ\. Nothing/)
   for (const k of Object.keys(f) as Array<keyof Facts>) assert.notEqual(launchDigest({ ...f, [k]: 'another' }).slice(0, 64), d.slice(0, 64), k)
+})
+
+// A map that names a tier keeps no model, so what fills it is in the digest too (#124).
+test('a tier filled with another model since the look refuses the start, for a kit script and a seat map file', async () => {
+  const other = async (tier: 'small' | 'build', work: () => Promise<void>): Promise<void> => {
+    const was = CODEX_TIERS[tier].model
+    CODEX_TIERS[tier].model = 'gpt-another'
+    try {
+      await work()
+    } finally {
+      CODEX_TIERS[tier].model = was
+    }
+  }
+  const { w, argv } = withKit()
+  const all = [...argv, '--name', 'w1', '--builds', 'codex-only']
+  const { digest } = await lookAt(w, waveCommand, all)
+  await other('small', () => refused(w, waveCommand, [...all, '--expect', digest], 'the seat map (vendor, model, effort)', 'gpt-another'))
+  // The default builds send Codex nothing that small fills but by a role: the wave's own map says so.
+  const f = (map: SeatMap, dispatched: Facts['seats']['dispatched'] = null): string => JSON.stringify(modelsOf(map, dispatched))
+  const roles = [{ who: 'x', roles: [{ role: 'gate', labels: ['gate-0'], model: 'sonnet', effort: 'low' }] }]
+  const by: SeatMap = { default: { seat: 'codex', tier: 'role' } }
+  assert.deepEqual((modelsOf(by, roles) as { calls: unknown }).calls, [['gate-0', { model: 'gpt-6-luna', effort: 'low' }]])
+  const named = f({ default: { seat: 'claude' }, codex: { fallback: { seat: 'codex', tier: 'build' } } })
+  const plain = f({ default: { seat: 'codex', model: 'gpt-6.3-astra' } }, roles)
+  await other('build', async () => {
+    assert.notEqual(f({ default: { seat: 'claude' }, codex: { fallback: { seat: 'codex', tier: 'build' } } }), named, "a fallback's tier")
+    assert.equal(f({ default: { seat: 'codex', model: 'gpt-6.3-astra' } }, roles), plain, 'a map that names its models goes by them alone')
+  })
+})
+
+// What a launch pays for beside its rules: the ping for Claude's figures, and a script that asks a Claude
+// seat for a tier and names no model.
+test('another model for the ping, or for a tier that a script may ask Claude for, refuses the start before the ping', async () => {
+  const w = world()
+  const { digest, notChecked } = await lookAt(w, briefCommand, flags(w))
+  assert.match(notChecked.join(), /one small paid Haiku call/)
+  const { models } = VENDORS.claude
+  const was = models.ping
+  models.ping = 'sonnet'
+  try {
+    await refused(w, briefCommand, flags(w, '--expect', digest), 'the seat map (vendor, model, effort)', 'sonnet')
+    assert.match((await lookAt(w, briefCommand, flags(w))).notChecked.join(), /one small paid Sonnet call/, 'and a new look names it')
+  } finally {
+    models.ping = was
+  }
+  // A script whose calls nobody knows, gone on from: it asks for a tier, and the look could not say so.
+  const script = path.join(tmp('engine-tierask-'), 'ask.js')
+  fs.writeFileSync(script, "export const meta = { name: 'ask' }\nawait agent('one', { label: 'a', tier: 'top' })\nawait agent('two', { label: 'b', tier: 'top' })\n")
+  const asks = world()
+  await runCommand([script, '--cwd', asks.r.dir, '--cap', '1'])
+  const on = [runIds(asks.r)[0] as string, '--cap', '1']
+  const seen = await lookAt(asks, continueCommand, on)
+  const f = (map: SeatMap): string => JSON.stringify(modelsOf(map, null))
+  const [open, named] = [{ default: { seat: 'claude' } }, { default: { seat: 'claude', model: 'opus' } }]
+  const before = [f(open), f(named)]
+  const model = CLAUDE_TIERS.top.model
+  CLAUDE_TIERS.top.model = 'another'
+  try {
+    await refused(asks, continueCommand, [...on, '--expect', seen.digest], 'the seat map (vendor, model, effort)', 'another')
+    assert.notEqual(f(open), before[0], 'a rule with no model')
+    assert.equal(f(named), before[1], 'a rule that names its model goes by it alone')
+  } finally {
+    CLAUDE_TIERS.top.model = model
+  }
+})
+
+// The fallback may bring a Claude seat, and with it the ping, into a start that the look had none for.
+test('a look at a launch on Codex says that its fallback may first pay for a ping, and no other does', async () => {
+  let used = 10
+  const w = world({ codex: () => limits(Date.now(), used, 10) })
+  const argv = [w.brief, '--repo', w.r.dir, '--cap', '3', '--on', 'codex', '--read-only']
+  assert.deepEqual((await lookAt(w, briefCommand, argv)).notChecked, [], 'with no fallback there is none')
+  const { digest, notChecked } = await lookAt(w, briefCommand, [...argv, '--fallback'])
+  assert.match(notChecked.join('\n'), /^Nothing is known of Claude's windows: a start whose seats go to the fallback may make one small paid Haiku call first, for newer ones, not counted in the cap/)
+  used = 99
+  await briefCommand([...argv, '--fallback', '--expect', digest])
+  assert.equal(paid(w)[0]?.[0], '/bin/claude', 'and that is what the start then does')
+})
+
+// A look has no end of its own in a terminal, and figures grow old.
+test('a start makes the ping only when its look said that it may: one made long after is refused, and pays for nothing', async () => {
+  const MIN = 60_000
+  const aged = async (min: number, w = world()): Promise<World> => {
+    keepClaudeLimits(w.r.data, limits(Date.now(), 10, 10, min * MIN))
+    return w
+  }
+  const w = await aged(5)
+  const fresh = await lookAt(w, briefCommand, flags(w))
+  assert.deepEqual([fresh.notChecked, fresh.digest.endsWith('.ping')], [[], false])
+  fs.rmSync(path.join(roomDir(w.r.data), 'claude-limits.json'))
+  await aged(61, w)
+  const before = paid(w).length
+  w.err.length = 0
+  assert.equal(await briefCommand(flags(w, '--expect', fresh.digest)), 1, said(w))
+  assert.match(w.err.join('\n'), /Claude's figures are 61 min old, so this start would first make one small paid Haiku call, and the digest given does not name one\. Nothing was started\. Look again with --show/)
+  assert.equal(paid(w).length, before)
+  // Looked at again it says so, and is started; one that said it and needs none makes none.
+  const again = await lookAt(w, briefCommand, flags(w))
+  assert.ok(again.digest.endsWith('.ping'))
+  assert.equal(await briefCommand(flags(w, '--expect', again.digest)), 0, said(w))
+  assert.equal(paid(w).length, before + 2, 'the ping and the call')
+  const near = await aged(55)
+  const may = await lookAt(near, briefCommand, flags(near))
+  assert.equal(await briefCommand(flags(near, '--expect', may.digest)), 0, said(near))
+  assert.equal(paid(near).length, 1, 'the call alone')
+})
+
+// A wave goes on by itself from a run whose call failed, and that may be long after its look.
+test("a wave's own retry makes no ping when the wave was held to a look, and goes on by the figures there are", async () => {
+  const pings = async (held: boolean): Promise<number> => {
+    const { w, argv } = withKit()
+    const age = (min: number): void => {
+      fs.rmSync(path.join(roomDir(w.r.data), 'claude-limits.json'), { force: true })
+      keepClaudeLimits(w.r.data, limits(Date.now(), 10, 10, min * 60_000))
+    }
+    fs.writeFileSync(path.join(installedKit(w.r.dir) as string, 'sdd-wave.js'), "export const meta = {\n  name: 'sdd-wave',\n}\nif (!(await agent('go', { label: 'gate-0', model: 'sonnet', effort: 'low' }))) throw new Error('no')\nreturn { status: 'complete', tasks: [] }\n")
+    const { proc } = seams
+    let [made, calls] = [0, 0]
+    seams.proc = async (bin, args, p) => {
+      if (/^Reply with the single word/.test(p.input)) made++
+      else if (args.includes('-p') && ++calls === 1) {
+        age(61)
+        return { started: true, timedOut: false, ms: 1, code: 1, stdout: '', stderr: 'broke' }
+      }
+      return (proc as NonNullable<typeof proc>)(bin, args, p)
+    }
+    age(5)
+    const all = [...argv, '--name', 'w1', '--builds', 'claude-only', '--retries', '1']
+    const { notChecked, digest } = await lookAt(w, waveCommand, all)
+    assert.deepEqual(notChecked, [])
+    await waveCommand([...all, ...(held ? ['--expect', digest] : [])])
+    assert.equal(calls, 2, said(w))
+    return made
+  }
+  assert.equal(await pings(true), 0)
+  assert.equal(await pings(false), 1, 'one that nobody looked at first makes it, and says so')
+})
+
+// Before the tiers a kit run kept its models by name. What goes on from it goes by that kept map.
+test("a wave's own retry sends the model and the key that its run kept, not what the default names now", async () => {
+  const { w, argv } = withKit()
+  const script = path.join(installedKit(w.r.dir) as string, 'sdd-wave.js')
+  const OLD: SeatMap = { default: { seat: 'codex', model: 'gpt-6.3-astra' }, rules: { 'verify-head*': { seat: 'codex', model: 'gpt-6.3-astra', effort: 'low' } } }
+  fs.writeFileSync(script, "export const meta = {\n  name: 'sdd-wave',\n}\nif (!(await agent('go', { label: 'verify-head-t1', model: 'haiku' }))) throw new Error('no')\nif (!(await agent('go', { label: 'gate-0', model: 'sonnet', effort: 'low' }))) throw new Error('no')\nreturn { status: 'complete', tasks: [] }\n")
+  const { proc } = seams
+  let gates = 0
+  seams.proc = async (bin, args, p) => {
+    if (bin === '/bin/codex' && args.includes('exec') && ++gates === 2) {
+      const [id] = runIds(w.r)
+      const at = (JSON.parse(fs.readFileSync(path.join(runsDir(w.r.data), `${id}.json`), 'utf8')) as { runDir: string }).runDir
+      fs.writeFileSync(path.join(at, 'seats.json'), JSON.stringify(OLD))
+      return { started: true, timedOut: false, ms: 1, code: 1, stdout: '', stderr: 'broke' }
+    }
+    return (proc as NonNullable<typeof proc>)(bin, args, p)
+  }
+  await waveCommand([...argv, '--builds', 'codex-only', '--retries', '1'])
+  const sent = runIds(w.r).map((id) => journalOf(w.r, id).filter((l) => l.type === 'agent_reserved').map((l) => [l.label, l.model, l.effort, l.key]))
+  assert.equal(sent.length, 2, said(w))
+  const [head, gate] = sent[0] as unknown[][]
+  assert.deepEqual([head?.slice(0, 3), gate?.slice(0, 3)], [['verify-head-t1', 'gpt-6-luna', 'low'], ['gate-0', 'gpt-6-luna', 'low']])
+  assert.deepEqual(sent[1], [['gate-0', 'gpt-6.3-astra', 'low', gate?.[3]]], 'the head check is answered free, and the gate goes by the kept map')
 })
 
 // ---------- --run-id-file ----------

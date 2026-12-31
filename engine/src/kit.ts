@@ -12,6 +12,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isModelTier } from './seats/tiers.ts'
+import type { ModelTier } from './seats/tiers.ts'
 
 export const KIT_SCRIPTS = ['sdd-task', 'sdd-wave', 'branch-review']
 export const MANIFEST = 'sdd-kit.json'
@@ -178,16 +180,29 @@ export function waveTaskScript(wave: string, args: unknown): { path: string | nu
 
 // ---------- the roles a kit workflow dispatches ----------
 
-export type Tier = { model?: string; effort?: string }
-// One role, the labels it is called under, and the model and effort the kit hands agent() for it.
-export type Dispatch = { role: string; labels: string[] } & Tier
+// What a call asks for: a model and an effort in Claude's names, or a model tier
+// (seats/tiers.ts). `tier` in a task's args and `tiers` in a profile are the kit's risk tiers, another thing.
+export type Ask = { model?: string; effort?: string; tier?: string }
+
+// The model tier an ask comes to, for every seat that goes by the role's. One it names is taken as it is. A
+// model that is not known, or none, is build: a call never becomes cheaper because nobody knew it.
+export function modelTierOf(ask: Ask): ModelTier {
+  if (isModelTier(ask.tier)) return ask.tier
+  const is = (name: string): boolean => new RegExp(`\\b${name}\\b`, 'i').test(ask.model ?? '')
+  if (is('opus')) return 'top'
+  if (is('haiku')) return 'probe'
+  return is('sonnet') && ask.effort === 'low' ? 'small' : 'build'
+}
+
+// One role, the labels it is called under, and what the kit asks agent() for it.
+export type Dispatch = { role: string; labels: string[] } & Ask
 // The roles of one workflow, or of each part of a wave: `who` names the part. `unknown`: why the
 // part's roles are not known; `roles` is then empty and nothing is said of its seats or costs.
 export type Dispatched = Array<{ who: string; roles: Dispatch[]; unknown?: string }>
 
-type Roles = Record<string, Tier>
+type Roles = Record<string, Ask>
 
-const roleOf = (r: Tier): Tier => (r.model === 'haiku' ? { model: 'haiku' } : { ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}) })
+const roleOf = (r: Ask): Ask => (r.model === 'haiku' ? { model: 'haiku' } : { ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}) })
 const rolesIn = (v: unknown): Roles => obj(v) as Roles
 const withRetry = (labels: string[]): string[] => labels.flatMap((l) => [l, `${l}-retry`])
 const range = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
@@ -220,7 +235,7 @@ const TASK_COMMON: Roles = {
   // Kit 1.7.0, commit "controller" only: stages the implementer's files and commits them.
   committer: { model: 'sonnet', effort: 'low' },
 }
-const LADDER: Record<string, Tier> = {
+const LADDER: Record<string, Ask> = {
   'haiku/': { model: 'sonnet', effort: 'medium' },
   'sonnet/low': { model: 'sonnet', effort: 'medium' },
   'sonnet/medium': { model: 'sonnet', effort: 'high' },
@@ -241,8 +256,8 @@ export function taskDispatch(profile: Record<string, unknown>, args: unknown, o:
   const preset = TASK_PRESETS[budget] ?? (TASK_PRESETS.standard as (typeof TASK_PRESETS)['standard'])
   const R = capArg(a.maxRounds, preset.maxRounds, 1, 8)
   const layers = [preset.roles, profile.roles, tierCfg.roles, a.roles].map(rolesIn)
-  const layered = (name: string): Tier => layers.reduce<Tier>((acc, l) => (l[name] ? Object.assign(acc, l[name]) : acc), {})
-  const resolve = (name: string): Tier => {
+  const layered = (name: string): Ask => layers.reduce<Ask>((acc, l) => (l[name] ? Object.assign(acc, l[name]) : acc), {})
+  const resolve = (name: string): Ask => {
     if (name === 'fixer') return { ...resolve('implementer'), ...layered('fixer') }
     if (name === 'escalatedFixer') {
       const f = resolve('fixer')
@@ -303,7 +318,7 @@ export function reviewDispatch(profile: Record<string, unknown>, args: unknown):
   const fast = Number.isInteger(a.reviewedLines) && (a.reviewedLines as number) >= 0 && (a.reviewedLines as number) <= fastMax
   const own = rolesIn(review.roles)
   const over = rolesIn(a.roles)
-  const role = (name: string): Tier => roleOf({ ...preset[name], ...own[name], ...over[name] })
+  const role = (name: string): Ask => roleOf({ ...preset[name], ...own[name], ...over[name] })
   const out: Dispatch[] = []
   if (slices.length && !fast) {
     for (const s of slices) {
@@ -361,8 +376,8 @@ function dispatchedOf(v: unknown): Dispatched | null {
     const roles: Dispatch[] = []
     for (const r of part.roles) {
       if (!isObj(r) || !str(r.role) || !Array.isArray(r.labels) || !r.labels.every(str)) return null
-      if ((r.model !== undefined && !str(r.model)) || (r.effort !== undefined && !str(r.effort))) return null
-      roles.push({ role: r.role, labels: r.labels as string[], ...(str(r.model) ? { model: r.model } : {}), ...(str(r.effort) ? { effort: r.effort } : {}) })
+      if ((r.model !== undefined && !str(r.model)) || (r.effort !== undefined && !str(r.effort)) || (r.tier !== undefined && !str(r.tier))) return null
+      roles.push({ role: r.role, labels: r.labels as string[], ...(str(r.model) ? { model: r.model } : {}), ...(str(r.effort) ? { effort: r.effort } : {}), ...(str(r.tier) ? { tier: r.tier } : {}) })
     }
     out.push({ who: part.who, roles, ...(str(part.unknown) ? { unknown: part.unknown } : {}) })
   }

@@ -694,6 +694,42 @@ test('a branch in the middle: the calls before are free and listed, the ones aft
   assert.deepEqual([w.codex.calls.length, w.claude.calls.at(-2)?.effort], [1, 'low'])
 })
 
+// A run of before the tiers: its kept map names models, and what comes after it goes by that map (#124).
+test('a kept map that names models: continue and a branch send the same models, efforts and keys as before', async () => {
+  let broke = true
+  const w = world(() => ({ output: 'ok' }), (req) => (req.label === 'gate-0' && broke ? { fail: 'broke' } : { output: 'ok' }))
+  const OLD: SeatMap = { default: { seat: 'codex', model: 'gpt-6.3-astra' }, rules: { 'verify-head*': { seat: 'codex', model: 'gpt-6.3-astra', effort: 'low' } } }
+  const labels = ['verify-head-t1', 'gate-0', 'x']
+  const f = await first(w.r as unknown as Repo, labels, ok, { seats: { claude: w.claude, codex: w.codex }, seatMap: OLD, guard: guard(w.r.data, { codexLimits: () => limits(Date.now(), 10, 10) }) })
+  const sent = (dir: string) => journalOf(dir).filter((l) => l.type === 'agent_reserved').map((l) => [l.label, l.seat, l.model, l.effort, l.key])
+  const [head, gate, x] = sent(f.dir)
+  assert.deepEqual([head, gate, x], [['verify-head-t1', 'codex', 'gpt-6.3-astra', 'low', said('verify-head-t1')], ['gate-0', 'codex', 'gpt-6.3-astra', 'high', said('gate-0')], ['x', 'codex', 'gpt-6.3-astra', 'high', said('x')]])
+  broke = false
+  await continueCommand([f.id])
+  const c = ran(w)
+  assert.deepEqual(journalOf(c.dir).filter((l) => l.type === 'agent_replayed').map((l) => l.key), [head?.[4]], why(w))
+  assert.deepEqual(sent(c.dir).slice(0, 2), [gate, x])
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(c.dir, 'seats.json'), 'utf8')), OLD)
+  w.quiet()
+  assert.equal(await branchCommand([c.id, '--at', 'gate-0', '--effort', 'low', '--cap', '9', '--go']), 0, why(w))
+  assert.deepEqual(sent(ran(w).dir).slice(0, 2), [['gate-0', 'codex', 'gpt-6.3-astra', 'low', said('gate-0')], x])
+})
+
+test("a branch of a run by tiers: a named model takes the tier's place for that call alone, and an effort leaves its model", async () => {
+  const w = world(() => ({ output: 'ok' }), () => ({ output: 'ok' }))
+  const f = await first(w.r as unknown as Repo, ['a', 'b', 'c'], ok, { seats: { claude: w.claude, codex: w.codex }, seatMap: { default: { seat: 'codex', tier: 'small', effort: 'medium' }, rules: { c: { seat: 'codex', tier: 'role' } } }, guard: guard(w.r.data, { codexLimits: () => limits(Date.now(), 10, 10) }) })
+  const go = async (...how: string[]): Promise<unknown[]> => {
+    w.quiet()
+    assert.equal(await branchCommand([f.id, '--at', 'b', ...how, '--cap', '9', '--go']), 0, why(w))
+    return journalOf(ran(w).dir).filter((l) => l.type === 'agent_reserved').slice(0, 2).map((l) => `${l.label} ${l.model}/${l.effort}`)
+  }
+  assert.deepEqual(await go('--model', 'gpt-x'), ['b gpt-x/medium', 'c gpt-6.3-astra/high'])
+  assert.match(w.text(), /2 b +was codex gpt-6-luna\/medium\n +now codex gpt-x\/medium, sandbox/)
+  assert.match(w.text(), /3 c +codex gpt-6\.3-astra\/high$/m)
+  assert.deepEqual(await go('--effort', 'high'), ['b gpt-6-luna/high', 'c gpt-6.3-astra/high'])
+  await assert.rejects(branchCommand([f.id, '--at', 'b', '--model', 'gpt-6-luna', '--cap', '9']), /nothing is changed/)
+})
+
 test('a run that answered a stop is branched at the call it paid for, with other args for that call', async () => {
   const w = world(() => ({ output: 'x' }), (req, nth) => ({ ...writes(`n${nth}.txt`, nth === 1 ? 'Which?\nSTOP: which?' : 'done\nLEFT: nothing')(req, nth) }))
   const f = await briefRun(w).catch(() => null)
