@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { GONE_MS, LOOK_MS } from '../src/ahead.ts'
@@ -36,8 +37,8 @@ const node = (t: TestContext, file: string, args: string[], env: NodeJS.ProcessE
   return p
 }
 type Said = { ok: boolean; error?: string; ticket?: string }
-async function server(t: TestContext, port: number, data: string) {
-  const p = node(t, 'ahead-server.ts', [String(port), data])
+async function server(t: TestContext, port: number, data: string, ...how: string[]) {
+  const p = node(t, 'ahead-server.ts', [String(port), data, ...how])
   let said = ''
   p.stderr?.on('data', (d) => void (said += String(d)))
   await Promise.race([once(p.stdout as NodeJS.EventEmitter, 'data'), once(p, 'exit').then(() => assert.fail(said))])
@@ -101,6 +102,63 @@ test('two servers over one folder: what is live in one is shown as its own by th
   assert.ok((await two.post('start', { ticket: next.ticket })).ok, JSON.stringify(next))
   const again = await server(t, one.port, data)
   assert.deepEqual([(await again.read())?.other, (await two.read())?.other], [{ port: two.port }, null])
+})
+
+test('two servers told to start in one moment, each with a good ticket: one of them does, each time', async (t) => {
+  const data = folder(t)
+  const two = [await server(t, await freePort(), data, 'together'), await server(t, await freePort(), data, 'together')]
+  for (let i = 0; i < 40; i++) {
+    const tickets = await Promise.all(two.map(async (s) => (await s.post('look', { what })).ticket))
+    const got = await Promise.all(two.map((s, n) => s.post('start', { ticket: tickets[n] })))
+    const won = two[got.findIndex((g) => g.ok)]
+    assert.ok(won && got.filter((g) => g.ok).length === 1, `${i}: ${JSON.stringify(got)}`)
+    assert.match(got.find((g) => !g.ok)?.error ?? '', new RegExp(`^a go-ahead is live in another inbox on this machine, on port ${won.port}, `))
+    assert.deepEqual(await Promise.all(two.map(async (s) => ((a) => [a?.live, a?.other])(await s.read()))), two.map((s) => [true, s === won ? null : { port: won.port }]))
+    assert.ok((await won.post('stop', {})).ok)
+  }
+})
+
+test('while another program is at the file nothing is begun, and what one that is live comes to is written right after', async (t) => {
+  const r = rig(t, { steps: [step('a')] })
+  fs.mkdirSync(path.dirname(r.file), { recursive: true })
+  const hold = (): (() => void) => {
+    const db = new DatabaseSync(`${r.file}.hold`)
+    try {
+      db.exec('begin immediate')
+    } catch (e) {
+      db.close()
+      throw e
+    }
+    return () => db.close()
+  }
+  const { ticket } = await r.looked()
+  let free = hold()
+  const got = await r.ahead.start({ key: KEY, ticket })
+  assert.match(got.ok ? '' : got.error, /^another inbox on this machine is at its go-ahead just now, so nothing was begun: look once more$/)
+  assert.deepEqual([fs.existsSync(r.file), r.ahead.read(), r.seen.starts.length], [false, null, 0])
+  free()
+  await r.yes()
+  free = hold()
+  const live = (): boolean => (JSON.parse(fs.readFileSync(r.file, 'utf8')) as Ahead).live
+  assert.ok((await r.ahead.stop({ key: KEY })).ok)
+  assert.deepEqual([r.state().live, live()], [false, true])
+  free()
+  await r.until('its end was not written', () => !live())
+  // One whose process was killed with the hold leaves nothing behind.
+  const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', `const db = new (require('node:sqlite').DatabaseSync)(${JSON.stringify(`${r.file}.hold`)}); db.exec('begin immediate'); console.log('held'); setInterval(() => {}, 1000)`], { stdio: ['ignore', 'pipe', 'inherit'] })
+  await once(p.stdout, 'data')
+  assert.throws(hold, /locked/)
+  p.kill()
+  await once(p, 'exit')
+  hold()()
+})
+
+test("one that is live in another inbox is shown before this one's own that is over, whichever time each says", async (t) => {
+  const r = rig(t, { steps: [step('a')] })
+  await r.yes()
+  assert.ok((await r.ahead.stop({ key: KEY })).ok)
+  leave(r, {}, { live: true, ended: null, program: 'other' })
+  assert.deepEqual([r.ahead.read()?.program, r.ahead.read()?.other], ['other', { port: 7717 }])
 })
 
 // The file as another server left it: a process that is there, or is not, and when it was last at work.

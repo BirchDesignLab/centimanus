@@ -30,12 +30,13 @@
 //
 // ONE FOR ALL SERVERS OVER A DATA FOLDER. The file names the server that has it and when that was last at work, at
 // least once a minute. While its process is there and that is under three minutes ago, any other server shows it as
-// that one's, and neither looks, begins nor writes. Reading the file writes nothing: a server may read it and then
+// that one's, and neither looks, begins nor writes. The look at the file and the write of it are one, for all of them. Reading the file writes nothing: a server may read it and then
 // find its port taken.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Engine, Started } from './child.ts'
 import { ROOT } from './config.ts'
 import { ENGINE_RUN_ID, readEngineJournal, readRegistration } from './engine.ts'
@@ -48,6 +49,11 @@ export const LOOK_MS = 60_000
 // How long a pull request may take to show once the launch that was to open it has ended well, and how soon it
 // looks again meanwhile: the last of these over and over.
 export const GRACE_MS = 2 * 60_000
+// How long a go tries to be alone with the file, and how a later write that could not be made is made again.
+const ALONE_MS = 2000
+const AGAIN_MS = 100
+const AGAIN = 50
+const SQLITE_BUSY = 5
 const SOON_MS = [10_000, 20_000, 30_000]
 // How long a server that says nothing is still taken to be at work.
 export const GONE_MS = 3 * LOOK_MS
@@ -292,19 +298,43 @@ export function createAhead(o: AheadOptions): AheadGo {
   const isOther = (k: Kept): boolean => k.live && k.server.pid !== process.pid && lives(k.server.pid) && now() - k.server.at < GONE_MS
   // Whether the file is another server's by now: one is live there, or was given after this one.
   const isTheirs = (k: Kept | null, s: Ahead): boolean => k !== null && k.server.pid !== process.pid && (isOther(k) || k.at > s.at)
-  const write = (s: Ahead): boolean => {
+  // Does this while no other server is between its look at the file and its write of it. Null: another one is. The hold
+  // is an open transaction of SQLite on a file of its own, so the system lets go of it when its process dies, and
+  // none is ever judged dead. That file stays empty, and nothing removes it or opens it another way.
+  function alone<T>(act: () => T): { did: T } | null {
+    let db: DatabaseSync | null = null
     try {
-      if (isTheirs(kept(), s)) return false
-      const k: Kept = { ...s, server: { pid: process.pid, port: o.port, at: now() } }
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify(k, null, 2), { mode: 0o600 })
-      fs.renameSync(`${file}.tmp`, file)
-      return true
-    } catch {
-      return false
+      db = new DatabaseSync(`${file}.hold`, { timeout: 0 })
+      db.exec('pragma journal_mode = memory')
+      db.exec('begin immediate')
+    } catch (e) {
+      db?.close()
+      if (((e as { errcode?: number }).errcode ?? 0) % 256 === SQLITE_BUSY) return null
+      throw e
+    }
+    try {
+      return { did: act() }
+    } finally {
+      db.close()
     }
   }
-
+  const put = (s: Ahead): void => {
+    const k: Kept = { ...s, server: { pid: process.pid, port: o.port, at: now() } }
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(k, null, 2), { mode: 0o600 })
+    fs.renameSync(`${file}.tmp`, file)
+  }
+  // Every write but the first. One that cannot be made just now is made a moment later, as it is by then.
+  let again: NodeJS.Timeout | undefined
+  const write = (s: Ahead, tries = AGAIN): void => {
+    clearTimeout(again)
+    try {
+      if (alone(() => isTheirs(kept(), s) || put(s))) return
+    } catch {
+      // Held by another program, or there is no room on the disk.
+    }
+    if (tries > 0) again = setTimeout(() => s === state && write(s, tries - 1), AGAIN_MS).unref()
+  }
   const keptOrNull = (): Kept | null => {
     try {
       return kept()
@@ -320,7 +350,7 @@ export function createAhead(o: AheadOptions): AheadGo {
   function read(): Ahead | null {
     if (state?.live) return state
     const k = keptOrNull()
-    if (!k || (state && state.at >= k.at)) return state
+    if (!k || (state && state.at >= k.at && !isOther(k))) return state
     const { server, ...s } = k
     if (!s.live) return s
     if (isOther(k)) return { ...s, other: { port: server.port } }
@@ -566,16 +596,30 @@ export function createAhead(o: AheadOptions): AheadGo {
     return { ok: true, look, ticket }
   }
 
-  function goNow(key: string, ticket: string): GoActAnswer {
+  async function goNow(key: string, ticket: string): Promise<GoActAnswer> {
     const t = tickets.get(hashOf(ticket))
     tickets.delete(hashOf(ticket))
     if (!t || now() - t.at >= TICKET_MS) return refused('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
-    const not = taken()
-    if (not !== null) return refused(not)
     const { project, program } = t.what
     const steps = t.look.steps.map((x) => x.step)
-    const s: Ahead = { project, program, asked: t.what.steps.filter((x) => steps.includes(x.id)), look: { ...t.look, until: now() + t.what.hours * HOUR }, at: now(), live: true, started: [], waits: [], unknown: null, ended: null, left: steps, other: null }
-    if (!write(s)) return refused('what your yes is to could not be written down, so nothing was begun')
+    const make = (): Ahead => ({ project, program, asked: t.what.steps.filter((x) => steps.includes(x.id)), look: { ...t.look, until: now() + t.what.hours * HOUR }, at: now(), live: true, started: [], waits: [], unknown: null, ended: null, left: steps, other: null })
+    // Whether one is live is looked at, and this one is written, with no other server in between.
+    const begin = (): { not: string } | { s: Ahead } => {
+      const not = taken()
+      if (not !== null) return { not }
+      const s = make()
+      put(s)
+      return { s }
+    }
+    let got: { did: ReturnType<typeof begin> } | null = null
+    try {
+      for (const end = performance.now() + ALONE_MS; !(got = alone(begin)) && performance.now() < end; ) await new Promise((r) => setTimeout(r, 20))
+    } catch {
+      return refused('what your yes is to could not be written down, so nothing was begun')
+    }
+    if (!got) return refused('another inbox on this machine is at its go-ahead just now, so nothing was begun: look once more')
+    if ('not' in got.did) return refused(got.did.not)
+    const { s } = got.did
     state = s
     yesKey = hashOf(key)
     beat = setInterval(() => void write(s), LOOK_MS).unref()

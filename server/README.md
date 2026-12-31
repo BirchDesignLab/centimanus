@@ -118,7 +118,7 @@ One yes to several steps of a build: at most so many paid calls in all, for so m
 - **To end it** is let through with the key its yes was given with while the wire does not answer. A key that the wire calls wrong is refused, and nothing else is let through.
 - **When it looks:** once a minute while it is live, sooner for a pull request that is not seen yet, and when a run of it ends. Each look is one read of the build, which asks GitHub.
 - **It ends with the server.** It is in memory. `<data>/go/ahead.json` says what the yes was and what came of it, for the page. A server started anew says that it ended, and never goes on. The file has no key and no ticket, and one of another form is taken for none.
-- **One for all inboxes over a data folder.** The file names the server that has it, its port, and when it was last at work, at least once a minute. While that process is there and that is under three minutes ago, another inbox shows it as that one's, writes nothing over it, and refuses a look, a go and an end.
+- **One for all inboxes over a data folder.** The file names the server that has it, its port, and when it was last at work, at least once a minute. While that process is there and that is under three minutes ago, another inbox shows it as that one's, writes nothing over it, and refuses a look, a go and an end. A look at the file and the write after it are one act, held by an open transaction on `ahead.json.hold`, so of two that are told to start in one moment one does.
 
 ## The reducer
 
