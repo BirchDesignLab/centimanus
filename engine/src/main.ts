@@ -229,7 +229,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, realOf, within } from './paths.ts'
-import { pathsOf, vendorsIn } from './preflight.ts'
+import { fallbackOf, pathsOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
@@ -817,6 +817,7 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const had = readClaudeLimits(p.spec.guard.data)
   const a = (p.args !== null && typeof p.args === 'object' ? p.args : {}) as { wave?: unknown; tasks?: unknown }
   const wave = typeof a.wave === 'string' && Array.isArray(a.tasks) ? `wave ${a.wave}: task ${a.tasks.map((t) => String((t as { task?: unknown } | null)?.task)).join(', ')}` : null
+  const falls = vendorsIn(p.spec.seatMap).some((v) => rowOf(fallbackOf(p.spec.seatMap, v)?.seat ?? '')?.models.ping)
   const out: Look = {
     digest: launchDigest(facts), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
     repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap,
@@ -824,7 +825,7 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
     seats: p.seats, problems: c.reasons,
     notes: [...(follows?.says ?? []), ...c.notes, ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
     // By the time the start may be made, not only by now: what was not said here is not to be paid there.
-    notChecked: p.spec.guard.ping && c.claude && wantsPing(had, now + LOOK_GOOD_MS, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, p.limits.claude.budget.pingAfterMin))] : [],
+    notChecked: p.spec.guard.ping && (c.claude || falls) && wantsPing(had, now + LOOK_GOOD_MS, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, p.limits.claude.budget.pingAfterMin), !c.claude)] : [],
   }
   print(JSON.stringify(out, null, 2))
   return 0

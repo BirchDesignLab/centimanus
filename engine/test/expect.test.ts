@@ -19,7 +19,7 @@ import { runsDir } from '../src/paths.ts'
 import { differs, launchDigest, optionsOf } from '../src/show.ts'
 import type { Facts } from '../src/show.ts'
 import { installedKit } from '../src/wave.ts'
-import { FIXTURES, KIT_INSTALLED, fixture, repo, sh, tmp } from './helpers.ts'
+import { FIXTURES, KIT_INSTALLED, fixture, limits, repo, sh, tmp } from './helpers.ts'
 import type { Repo } from './helpers.ts'
 import { flags, lookAt, paid, world } from './show-world.ts'
 import type { World } from './show-world.ts'
@@ -323,17 +323,38 @@ test('another model for the ping, or for a tier that a script may ask Claude for
   } finally {
     models.ping = was
   }
+  // A script whose calls nobody knows, gone on from: it asks for a tier, and the look could not say so.
+  const script = path.join(tmp('engine-tierask-'), 'ask.js')
+  fs.writeFileSync(script, "export const meta = { name: 'ask' }\nawait agent('one', { label: 'a', tier: 'top' })\nawait agent('two', { label: 'b', tier: 'top' })\n")
+  const asks = world()
+  await runCommand([script, '--cwd', asks.r.dir, '--cap', '1'])
+  const on = [runIds(asks.r)[0] as string, '--cap', '1']
+  const seen = await lookAt(asks, continueCommand, on)
   const f = (map: SeatMap): string => JSON.stringify(modelsOf(map, null))
   const [open, named] = [{ default: { seat: 'claude' } }, { default: { seat: 'claude', model: 'opus' } }]
   const before = [f(open), f(named)]
   const model = CLAUDE_TIERS.top.model
   CLAUDE_TIERS.top.model = 'another'
   try {
+    await refused(asks, continueCommand, [...on, '--expect', seen.digest], 'the seat map (vendor, model, effort)', 'another')
     assert.notEqual(f(open), before[0], 'a rule with no model')
     assert.equal(f(named), before[1], 'a rule that names its model goes by it alone')
   } finally {
     CLAUDE_TIERS.top.model = model
   }
+})
+
+// The fallback may bring a Claude seat, and with it the ping, into a start that the look had none for.
+test('a look at a launch on Codex says that its fallback may first pay for a ping, and no other does', async () => {
+  let used = 10
+  const w = world({ codex: () => limits(Date.now(), used, 10) })
+  const argv = [w.brief, '--repo', w.r.dir, '--cap', '3', '--on', 'codex', '--read-only']
+  assert.deepEqual((await lookAt(w, briefCommand, argv)).notChecked, [], 'with no fallback there is none')
+  const { digest, notChecked } = await lookAt(w, briefCommand, [...argv, '--fallback'])
+  assert.match(notChecked.join('\n'), /^Nothing is known of Claude's windows: a start whose seats go to the fallback may make one small paid Haiku call first, for newer ones, not counted in the cap/)
+  used = 99
+  await briefCommand([...argv, '--fallback', '--expect', digest])
+  assert.equal(paid(w)[0]?.[0], '/bin/claude', 'and that is what the start then does')
 })
 
 // Before the tiers a kit run kept its models by name. What goes on from it goes by that kept map.

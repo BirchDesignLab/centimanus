@@ -140,5 +140,6 @@ export const LOOK_GOOD_MS = 10 * 60_000
 
 // What Claude's figures leave to the start, since a look makes no ping. `ageMin`: null when there are none.
 // `now`: they are too old as the look is made; else they will be within the time the look is good for.
-export const pingNote = (ageMin: number | null, now: boolean): string =>
-  `${ageMin === null ? "Nothing is known of Claude's windows" : `Claude's figures are ${ageMin} min old`}: the start ${now ? `first makes one small paid ${pingName()} call` : `may make one small paid ${pingName()} call first,`} for newer ones, not counted in the cap, and goes by what they show`
+// `falls`: Claude has no seat yet, and has one if the seats go to the fallback at the start.
+export const pingNote = (ageMin: number | null, now: boolean, falls = false): string =>
+  `${ageMin === null ? "Nothing is known of Claude's windows" : `Claude's figures are ${ageMin} min old`}: ${falls ? 'a start whose seats go to the fallback' : 'the start'} ${now && !falls ? `first makes one small paid ${pingName()} call` : `may make one small paid ${pingName()} call first,`} for newer ones, not counted in the cap, and goes by what they show`
