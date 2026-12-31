@@ -114,7 +114,7 @@ test('reading changes no byte, makes no file, and starts nothing but gh pr list'
   const json = w.work('site', '--json')
   assert.deepEqual([text.code, json.code], [0, 0])
   assert.deepEqual(all(w.root), before)
-  assert.equal(w.calls.length, 2)
+  assert.equal(w.calls.length, 4)
   for (const c of w.calls) assert.deepEqual(c.slice(0, 2), ['pr', 'list'])
   const view = JSON.parse(json.out) as View
   assert.deepEqual(view.steps[0]?.revision, { known: true, value: { id: HEAD, pull: 4, state: 'OPEN', url: 'https://example.test/pull/4' } })

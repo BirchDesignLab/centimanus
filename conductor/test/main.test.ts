@@ -378,7 +378,7 @@ test('only facts.ts starts a process, and it starts gh alone', () => {
 test('the conductor imports records/ and never engine/ or server/', () => {
   for (const s of sources()) {
     const imports = [...code(s.text).matchAll(/^\s*(?:import|export)\b[^'"\n]*from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1] as string)
-    assert.ok(imports.length > 0 || s.file === 'known.ts' || s.file === 'costs.ts' || s.file === 'program.ts', `${s.file} has imports`)
+    assert.ok(imports.length > 0 || s.file === 'known.ts' || s.file === 'checks.ts' || s.file === 'costs.ts' || s.file === 'program.ts', `${s.file} has imports`)
     for (const spec of imports) {
       assert.ok(!/(^|\/)(engine|server)(\/|$)/.test(spec), `${s.file} imports ${spec}`)
       assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../../records/src/'), `${s.file} imports ${spec}`)
