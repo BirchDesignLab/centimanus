@@ -1,5 +1,6 @@
 // The atlas's command line: `npm run atlas -- <command>`. It reads and prints; it writes nothing.
 //
+//   programs                every current program in the records
 //   work <program>          where each step stands, who says they have it, and whether it may be started
 //   evidence <owner/repo>   what GitHub Actions has about one change at one commit; it alone asks for that
 //   since                   what changed between two readings that were kept, and the way back
@@ -12,15 +13,20 @@ import { parseArgs } from '../../records/src/main.ts'
 import { dataDir, recordsFile } from '../../records/src/where.ts'
 import { evidence } from './evidence/command.ts'
 import { since } from './since/command.ts'
+import { programs } from './work/programs.ts'
 import { work } from './work/command.ts'
 import type { Io } from './work/command.ts'
 
 const USAGE = `atlas: what is known of one piece of work. It starts nothing and writes nothing.
 
+  programs [--project <p>] [--db <file>] [--json]
   work <program> [--project <p>] [--db <file>] [--json]
   evidence <owner/repo> --project <p> --change <c> --revision <full sha>
            [--run <id> [--attempt <n>] [--job <id>]] [--recorded <file>] [--json]
   since --before <file> --after <file> [--nav <file>] [--json]
+
+programs lists what the records keep: each program's project, name, repo, steps and when it was
+written. It starts no process.
 
 work reads the program, the assignments, the pull requests and the engine's runs, and says of each
 step whether a start is clear or withheld, and why. The records file is the machine's, or --db <file>.
@@ -49,7 +55,8 @@ export function run(argv: string[], io: Io): number {
   if (p.command === null) return refuse(USAGE)
   const odd = [...Object.keys(p.value), ...p.flag].find((k) => !TAKES.has(k))
   if (odd !== undefined) return refuse(`atlas takes no --${odd}`)
-  return p.command === 'work' ? work(io, p) : refuse(`unknown command ${p.command}. Commands: work, evidence, since`)
+  if (p.command === 'programs') return programs(io, p)
+  return p.command === 'work' ? work(io, p) : refuse(`unknown command ${p.command}. Commands: programs, work, evidence, since`)
 }
 
 if (import.meta.main) {

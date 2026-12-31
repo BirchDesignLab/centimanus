@@ -174,6 +174,16 @@ A strip at the top of the list: what happened while the page was not in front. C
 
 It is a record of the time away. It is fetched when the page loads and when it comes back to the front, not on every change. Leaving after five seconds or more in front says it was looked at. A shorter glance does not.
 
+## Builds
+
+The list has a group "Builds": a row for each program the records keep (name, project, what waits on you), and each opens a sheet at `#/build/<project>/<name>`. It only reads. Nothing on it starts, answers or writes anything: a command is there to be copied into a terminal. With no programs, or no records file, the group is not drawn.
+
+- **The sheet:** what is not known, a sentence with what waits and what may start, what waits on you as a list, the steps drawn by what they need, and the chosen step. In a window under 700 px the drawing is a list, and the chosen step opens under its row.
+- **A start** is offered only where the atlas says `dispatch` is clear, and never from an older reading. Else why is said. A step somebody else says they hold has no command.
+- **Not known** is drawn as that, never as done, ready or waiting: GitHub away, runs that cannot be read, a program that cannot be read or is in two versions, a reading that failed beside an older one, the inbox not answering.
+- **When it reads,** only while the page is in front: the list each minute; each row's program once and then every 5 minutes, for the 8 written last (it asks GitHub); the open one when opened and each minute, and at "Read again".
+- `src/build/words.ts` (the words and rules) and `src/build/plan.ts` (the layout: one column width, a wide drawing scrolls in its box, threads may cross) have no React in them and are tested by `server/test/build-*.test.ts`.
+
 ## The look
 
 Birch Design Lab's palette and typefaces, nothing else. The tokens are at the top of `src/styles.css`, as CSS variables on `html[data-face='night']` and `html[data-face='day']`. Night is the default.

@@ -256,3 +256,15 @@ test('refused with 2 and nothing made: no file, no such program, another project
   assert.equal(fs.existsSync(path.dirname(none)), false)
   assert.deepEqual(w.calls, [], 'gh is not asked for a program that was not found')
 })
+
+test('what waits, as --json has it, is what conduct status prints', () => {
+  const steps = [{ id: 'A', kind: 'session', branch: 'site-a' }, { id: 'try', kind: 'you' }, { id: 'B', kind: 'session', branch: 'site-b', needs: ['ruled:look'] }]
+  const w = world({ program: { steps }, gh: [pr(4, 'site-a')] })
+  const got = w.work('site', '--json')
+  assert.equal(got.code, 0, got.err)
+  const items = (JSON.parse(got.out) as View).waiting.items
+  assert.deepEqual(items.map((i) => i.kind), ['merge', 'you', 'ruling'])
+  const printed = w.status().out
+  const block = printed.slice(printed.indexOf('Waiting on you\n'), printed.indexOf('\nMay start now'))
+  assert.equal(block, `Waiting on you\n${items.map((i) => [`  - ${i.text}`, ...i.commands.map((c) => `      ${c}`)].join('\n')).join('\n')}\n`)
+})

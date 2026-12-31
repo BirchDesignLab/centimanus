@@ -1,6 +1,6 @@
 // The boundary, by reading the source: nothing under server/src imports anything but node's own
-// modules and server/src itself. Never engine/, records/, conductor/, wire/ or talk/: the server
-// reads the engine's and the wire's files, or starts their commands.
+// modules and server/src itself. Never engine/, records/, conductor/, wire/, talk/ or atlas/: the
+// server reads the engine's and the wire's files, or starts their commands.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -40,8 +40,17 @@ test('server/src imports only node and itself', () => {
 
 test('and the check would catch one', () => {
   const file = path.join(SRC, 'x.ts')
-  for (const source of ["import { a } from '../../wire/src/wire.ts'", "import type { R } from '../../records/src/records.ts'", "export * from '../../engine/src/paths.ts'", "await import('../../conductor/src/state.ts')", "import type { Line } from '../../talk/src/lines.ts'", "import 'left-pad'"]) {
+  for (const source of ["import { a } from '../../wire/src/wire.ts'", "import type { R } from '../../records/src/records.ts'", "export * from '../../engine/src/paths.ts'", "await import('../../conductor/src/state.ts')", "import type { Line } from '../../talk/src/lines.ts'", "import type { View } from '../../atlas/src/work/view.ts'", "import 'left-pad'"]) {
     const [spec] = specs(source)
     assert.ok(spec !== undefined && !allowed(file, spec), source)
+  }
+})
+
+test('the wire, the conversations and the atlas are started as processes', () => {
+  for (const [file, part] of [['wire.ts', 'wire'], ['talk.ts', 'talk'], ['work.ts', 'atlas']] as const) {
+    const source = code(fs.readFileSync(path.join(SRC, file), 'utf8'))
+    assert.match(source, /from 'node:child_process'/, file)
+    assert.match(source, new RegExp(`'${part}', 'src', 'main\\.ts'`), file)
+    assert.doesNotMatch(source, /shell:\s*true|\bexec\(|\bexecSync\(/, file)
   }
 })

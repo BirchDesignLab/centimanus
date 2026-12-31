@@ -656,3 +656,189 @@ export interface Wire {
   tick(): void
   answer(input: WireAnswerInput): Promise<WireAnswerResult>
 }
+
+// ---------- a build: where a program stands ----------
+// What `atlas programs --json` and `atlas work --json` print (atlas/src/work), written out here because
+// the server imports nothing of the atlas. A test holds the two to each other. Every time is in
+// milliseconds since 1970.
+
+export type WorkKnown<T> = { known: true; value: T } | { known: false; why: string }
+
+export interface WorkProgramRow {
+  project: string
+  name: string
+  // null when the program cannot be read.
+  repo: string | null
+  steps: number | null
+  // When its current version was written.
+  written: number
+  trouble: { is: 'unreadable' | 'split'; why: string } | null
+}
+export interface WorkPrograms {
+  at: number
+  programs: WorkProgramRow[]
+}
+
+export interface WorkPrRef {
+  number: number
+  url: string
+}
+// Who a need that does not hold waits on: `merge` another step's pull request, `ruling` or `developer`
+// the developer, `pull-request` the step's own finished run, which has none.
+export interface WorkBlocker {
+  on: 'merge' | 'ruling' | 'developer' | 'pull-request'
+  need: string
+  text: string
+  step?: string
+  ruling?: string
+  pr?: WorkPrRef
+  runId?: string
+}
+export interface WorkReview {
+  why: string
+  args: 'same' | 'new' | 'either'
+  head: string | null
+}
+// The conductor's state of a step. `reason` says it in words.
+export type WorkEligibility = { step: string; reason: string } & (
+  | { kind: 'done'; by: 'merge' | 'said'; pr?: WorkPrRef }
+  | { kind: 'waits'; blockers: WorkBlocker[] }
+  | { kind: 'ready'; owner: 'conductor' | 'developer' }
+  | { kind: 'running'; runId: string }
+  | { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: WorkReview }
+  | { kind: 'in review'; pr: WorkPrRef; note?: string }
+  | { kind: 'not known'; because: string[]; holdsSlot: boolean; ended?: string }
+)
+
+export interface WorkHolding {
+  request: string
+  branch: string | null
+  worktree: string | null
+  // The ids of the records that say it, when it was recorded, and their free words.
+  records: number[]
+  at: number
+  words: string
+}
+// Who says they have a step. It is what somebody said, never proof that anything runs.
+export interface WorkOwnership {
+  holders: (WorkHolding & { who: string; revisions: string[] })[]
+  offers: (WorkHolding & { to: string; by: string; revision: string | null })[]
+  trouble: { text: string; records: number[] }[]
+  named: { what: 'branch' | 'worktree'; name: string; request: string; open: boolean; records: number[] }[]
+  requests: string[]
+  released: string[]
+  voided: number[]
+  notes: string[]
+}
+export interface WorkPull {
+  branch: string
+  number: number
+  url: string
+  state: 'OPEN' | 'CLOSED' | 'MERGED'
+  base: string
+  head: string | null
+  mergedAt: string | null
+}
+export interface WorkEngineRun {
+  run: string
+  folder: string
+  is: 'live' | 'ended' | 'died' | 'never began' | 'not known'
+  how: string | null
+  cameTo: string | null
+  why?: string
+  review?: { next: 'adjudicate' | 'fresh-review'; why: string | null }
+}
+export interface WorkProcess {
+  seen: 'live' | 'ended' | 'none' | 'not known'
+  runs: string[]
+  lookedIn: string[]
+  text: string
+}
+export interface WorkTold {
+  who: string
+  request: string
+  says: 'offer' | 'accept'
+  records: number[]
+  recorded: number
+  old: boolean
+  about: 'this head' | 'another revision' | 'no revision said' | 'head not known'
+}
+export interface WorkReason {
+  source: 'conductor' | 'pull requests' | 'engine runs' | 'assignments' | 'program'
+  text: string
+  records?: number[]
+}
+// `merged` and `done` name a step, `ruled` a ruling.
+export interface WorkNeed {
+  kind: 'merged' | 'done' | 'ruled'
+  name: string
+}
+export interface WorkStep {
+  step: string
+  kind: 'wave' | 'session' | 'you'
+  change: { kind: 'change'; project: string; change: string; revision?: string }
+  // As the program has them: what the step is, what it needs, the vendor of a session and the cap.
+  what: string | null
+  needs: WorkNeed[]
+  on: 'claude' | 'codex' | null
+  cap: number | null
+  branch: string | null
+  // The newest head known of its branch.
+  revision: WorkKnown<{ id: string; pull: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; url: string }>
+  eligibility: WorkEligibility
+  ownership: WorkKnown<WorkOwnership>
+  evidence: { pulls: WorkKnown<WorkPull[]>; runs: WorkKnown<WorkEngineRun[]> }
+  process: WorkProcess
+  freshness: { records: number; pulls: number; runs: number; statements: WorkTold[] }
+  dispatch: { answer: 'clear'; reasons: []; command: string } | { answer: 'withheld'; reasons: WorkReason[] }
+}
+// One thing that waits on the developer. `commands` are the lines `conduct status` prints for it.
+export interface WorkWaiting {
+  kind: 'merge' | 'answer' | 'look' | 'pull-request' | 'you' | 'ruling'
+  step: string | null
+  ruling: string | null
+  text: string
+  asks: string[]
+  runId: string | null
+  pull: WorkPrRef | null
+  commands: string[]
+}
+export interface WorkSource {
+  source: 'records' | 'pull requests' | 'engine runs'
+  at: number
+  known: boolean
+  cut: boolean
+  why?: string
+}
+export interface WorkView {
+  project: string
+  program: string
+  at: number
+  // A statement older than this is marked old.
+  oldAfter: number
+  sources: WorkSource[]
+  // What is wrong with the program as a whole.
+  problems: WorkReason[]
+  atOnce: number
+  room: number
+  // The places of `atOnce` that nothing takes, ready steps or none.
+  free: number
+  // In the program's own order.
+  steps: WorkStep[]
+  // In the conductor's order. `unsure`: why more may wait. Only with both empty does nothing wait.
+  waiting: { items: WorkWaiting[]; unsure: WorkReason[] }
+}
+
+// What the server answers. `at`: when the facts were read, by this server, as the read began. `failed`:
+// a later read that did not work, beside the last answer that did.
+export interface WorkFailed {
+  at: number
+  reason: string
+}
+export type WorkProgramsAnswer = { known: true; at: number; programs: WorkProgramRow[]; failed: WorkFailed | null } | { known: false; at: number; reason: string }
+export type WorkProgramAnswer = { known: true; at: number; view: WorkView; failed: WorkFailed | null } | { known: false; at: number; reason: string }
+
+export interface Work {
+  programs(): Promise<WorkProgramsAnswer>
+  program(project: string, name: string, fresh: boolean): Promise<WorkProgramAnswer>
+}

@@ -1,4 +1,4 @@
-import type { Detail, Digest, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage, WireAnswer } from '../../server/src/types.ts'
+import type { Detail, Digest, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
 import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
@@ -84,6 +84,22 @@ export async function getWire(signal?: AbortSignal): Promise<WireAnswer> {
   const res = await fetch('/api/wire', { signal })
   if (!res.ok) throw new Error(`wire ${res.status}`)
   return (await res.json()) as WireAnswer
+}
+
+// The programs the records keep. Read only, as the program's view below: nothing is started by either.
+export async function getBuilds(signal?: AbortSignal): Promise<WorkProgramsAnswer> {
+  const res = await fetch('/api/work', { signal })
+  if (!res.ok) throw new Error(`work ${res.status}`)
+  return (await res.json()) as WorkProgramsAnswer
+}
+
+// Where each step of one program stands. `fresh` asks the server to read again now.
+export async function getBuild(b: { project: string; name: string }, fresh: boolean, signal?: AbortSignal): Promise<WorkProgramAnswer> {
+  const q = new URLSearchParams({ project: b.project, name: b.name })
+  if (fresh) q.set('fresh', '1')
+  const res = await fetch(`/api/work/program?${q}`, { signal })
+  if (!res.ok) throw new Error(`build ${res.status}`)
+  return (await res.json()) as WorkProgramAnswer
 }
 
 // ---------- the pairing key ----------

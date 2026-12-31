@@ -10,15 +10,15 @@
 // be read withholds, and every reason names where it comes from.
 
 import path from 'node:path'
-import { commandFor, stepFolder } from '../../../conductor/src/main.ts'
+import { commandFor, stepFolder, waitingLines } from '../../../conductor/src/main.ts'
 import { doneName, mergedInto } from '../../../conductor/src/facts.ts'
 import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
-import type { Program, Step } from '../../../conductor/src/program.ts'
+import type { Need, Program, Step } from '../../../conductor/src/program.ts'
 import type { Run } from '../../../conductor/src/runs.ts'
-import { mayStart, stateOf } from '../../../conductor/src/state.ts'
-import type { Facts, StepState } from '../../../conductor/src/state.ts'
+import { mayStart, queue, stateOf } from '../../../conductor/src/state.ts'
+import type { Facts, PrRef, QueueItem, StepState } from '../../../conductor/src/state.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { ChangeRef } from '../ids.ts'
 import type { Listing } from '../nav/index.ts'
@@ -49,6 +49,12 @@ export type StepView = {
   step: string
   kind: Step['kind']
   change: ChangeRef
+  // As the program has them: what the step is, what it needs, the vendor of a session and the cap of its
+  // paid call. What draws the steps' threads.
+  what: string | null
+  needs: Need[]
+  on: 'claude' | 'codex' | null
+  cap: number | null
   branch: string | null
   revision: Known<Revision>
   eligibility: StepState
@@ -61,6 +67,21 @@ export type StepView = {
 
 export type Read = { source: 'records' | 'pull requests' | 'engine runs'; at: number; known: boolean; cut: boolean; why?: string }
 
+// One thing that waits on the developer, as the conductor's queue has it: `text` and `commands` are what
+// `conduct status` prints for it. `asks` is a stopped run's questions.
+export type Waiting = {
+  kind: QueueItem['kind']
+  step: string | null
+  ruling: string | null
+  text: string
+  asks: string[]
+  runId: string | null
+  pull: PrRef | null
+  commands: string[]
+}
+// `unsure`: why more may wait than the items. With none of either, nothing waits.
+export type Queue = { items: Waiting[]; unsure: Reason[] }
+
 export type View = {
   project: string
   program: string
@@ -72,7 +93,10 @@ export type View = {
   // How many of the ready steps the conductor would start now: every clear step is clear by itself.
   atOnce: number
   room: number
+  // The places of `atOnce` that nothing takes, ready steps or none.
+  free: number
   steps: StepView[]
+  waiting: Queue
 }
 
 export type Input = {
@@ -219,6 +243,25 @@ function placesOf(named: Named[], step: Step, folder: string, i: Input): Places 
   return out
 }
 
+// ---------- what waits ----------
+
+function waitingOf(item: QueueItem, program: Program): Waiting {
+  return {
+    kind: item.kind,
+    step: item.kind === 'ruling' ? null : item.step,
+    ruling: item.kind === 'ruling' ? item.ruling : null,
+    text: item.text,
+    asks: item.kind === 'answer' ? item.asks : [],
+    runId: 'runId' in item && item.runId !== '' ? item.runId : null,
+    pull: item.kind === 'merge' ? item.pr : null,
+    commands: waitingLines(item, program),
+  }
+}
+
+// A step that is not known is in no queue, though something may wait on it: but for one whose run
+// ended, which is there to be looked at.
+const unseenBy = (states: StepState[]): Reason[] => states.flatMap((s): Reason[] => (s.kind === 'not known' && s.ended === undefined ? [{ source: 'conductor', text: `${s.step}: ${s.reason}` }] : []))
+
 // ---------- the view ----------
 
 export function viewOf(i: Input): View {
@@ -310,6 +353,10 @@ export function viewOf(i: Input): View {
       step: step.id,
       kind: step.kind,
       change: { kind: 'change', project, change: doneName(program, step.id) },
+      what: step.what ?? null,
+      needs: step.needs,
+      on: step.on ?? null,
+      cap: step.cap ?? null,
       branch: step.branch ?? null,
       revision,
       eligibility: state,
@@ -328,7 +375,8 @@ export function viewOf(i: Input): View {
     { source: 'pull requests', at: i.read.pulls, known: facts.prs.known, cut: facts.prs.known && facts.prs.value.truncated, ...(facts.prs.known ? {} : { why: facts.prs.why }) },
     { source: 'engine runs', at: i.read.runs, known: unseen === undefined, cut: false, ...(unseen === undefined ? {} : { why: `${unseen.step}: ${unseen.process.text}` }) },
   ]
-  return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, steps: views }
+  const waiting: Queue = { items: queue(states, program).map((i) => waitingOf(i, program)), unsure: [...problems, ...unseenBy(states)] }
+  return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free: Math.max(0, program.atOnce - busy.length), steps: views, waiting }
 }
 
 // ---------- for the navigation ----------

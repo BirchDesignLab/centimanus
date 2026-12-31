@@ -1,0 +1,203 @@
+// The chosen step, or the chosen ruling, in full. What somebody else wrote is set as text, never as
+// markup, and only an https address becomes a link. Nothing here starts or answers anything: a command
+// is copied to be run in a terminal.
+
+import { useState } from 'react'
+import type { ReactNode } from 'react'
+import type { WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
+import { commandLine, itemKey, itemTargets, itemTitle, linkOf, needsWords, offerOf, readWords, stepName, thenWords, waitingCommands, whoLines, withheld } from './words.ts'
+import type { Stale } from './words.ts'
+
+function Command({ text }: { text: string }) {
+  const [said, setSaid] = useState<string | null>(null)
+  const copy = (): void => {
+    const done = (word: string): void => {
+      setSaid(word)
+      setTimeout(() => setSaid(null), 1500)
+    }
+    if (!navigator.clipboard) done('Select it')
+    else
+      navigator.clipboard.writeText(text).then(
+        () => done('Copied'),
+        () => done('Select it'),
+      )
+  }
+  return (
+    <div className="build__cmd">
+      <code>{text}</code>
+      <button type="button" className="btn btn--bare" onClick={copy}>
+        {said ?? 'Copy'}
+      </button>
+    </div>
+  )
+}
+
+// The commands of one thing that waits, or why none is offered.
+function Waits({ view, w, stale }: { view: WorkView; w: WorkWaiting; stale: Stale | null }) {
+  const { commands, why } = waitingCommands(view, w, stale)
+  return (
+    <div>
+      {why && <p className="build__note">{why}</p>}
+      {commands.map((line, i) => {
+        const { command, note } = commandLine(line)
+        return (
+          <div key={i}>
+            {note && <p className="build__note">{note}</p>}
+            <Command text={command} />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+const Link = ({ url, children }: { url: string; children: ReactNode }) => {
+  const href = linkOf(url)
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  ) : (
+    <span>
+      {children} {url}
+    </span>
+  )
+}
+
+const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
+  <dl className="build__facts">
+    {rows.map(([name, value]) => (
+      <div key={name}>
+        <dt>{name}</dt>
+        <dd>{value}</dd>
+      </div>
+    ))}
+  </dl>
+)
+
+type Props = { view: WorkView; pick: string; stale: Stale | null; now: number; rows: ReadonlySet<string> }
+
+export function BuildDetail({ view, pick, stale, now, rows }: Props) {
+  const step = view.steps.find((s) => `step:${s.step}` === pick)
+  if (step) return <OneStep view={view} s={step} stale={stale} now={now} rows={rows} />
+  const w = view.waiting.items.find((x) => `item:${itemKey(x)}` === pick)
+  if (!w) return null
+  const needing = itemTargets(view, w).flatMap((id) => view.steps.find((s) => s.step === id) ?? [])
+  return (
+    <section className="build__one" aria-label="The chosen entry">
+      <h2>{itemTitle(view, w)}</h2>
+      <p className="build__why">{w.text}</p>
+      <Waits view={view} w={w} stale={stale} />
+      <Facts rows={[['Needed by', needing.map(stepName).join(', ') || 'no step']]} />
+    </section>
+  )
+}
+
+function OneStep({ view, s, stale, now, rows }: { view: WorkView; s: WorkStep; stale: Stale | null; now: number; rows: ReadonlySet<string> }) {
+  const e = s.eligibility
+  const waits = view.waiting.items.filter((w) => itemTargets(view, w).includes(s.step))
+  const offer = offerOf(view, s, stale)
+  const why = withheld(s)
+  const pulls = s.evidence.pulls.known ? s.evidence.pulls.value : null
+  const runs = s.evidence.runs.known ? s.evidence.runs.value : null
+  const run = (id: string): ReactNode => (rows.has(id) ? <a href={`#/${id}`}>{id}</a> : id)
+
+  const facts: [string, ReactNode][] = [
+    [
+      'Who has it',
+      <>
+        {whoLines(view, s, now).map((line, i) => (
+          <p key={i} className="build__text">
+            {line}
+          </p>
+        ))}
+        {s.ownership.known && s.ownership.value.holders.length > 0 && <p className="build__note">It is what they said, not proof that anything runs.</p>}
+      </>,
+    ],
+  ]
+  if (s.on !== null) facts.push(['Works on', s.on])
+  if (s.cap !== null) facts.push(['At most', `${s.cap} ${s.cap === 1 ? 'call' : 'calls'}`])
+  if (s.kind !== 'you') {
+    facts.push([
+      'Pull request',
+      pulls === null ? (
+        `Not known: ${s.evidence.pulls.known ? '' : s.evidence.pulls.why}`
+      ) : pulls.length === 0 ? (
+        'none'
+      ) : (
+        <>
+          {pulls.map((p) => (
+            <p key={p.number} className="build__text">
+              <Link url={p.url}>#{p.number}</Link> {p.state.toLowerCase()} into {p.base}
+            </p>
+          ))}
+        </>
+      ),
+    ])
+    facts.push([
+      'Runs',
+      runs === null ? (
+        `Not known: ${s.evidence.runs.known ? '' : s.evidence.runs.why}`
+      ) : runs.length === 0 ? (
+        'none'
+      ) : (
+        <>
+          {runs.map((r) => (
+            <p key={r.run} className="build__text">
+              {run(r.run)} {r.is}
+              {r.how ? `, ${r.how}` : ''}
+              {r.cameTo ? `, reported ${r.cameTo}` : ''}
+              {r.why ? `: ${r.why}` : ''}
+            </p>
+          ))}
+        </>
+      ),
+    ])
+    facts.push(['Seen', s.process.text])
+  }
+  facts.push(['Needs', needsWords(view, s)], ['Then', thenWords(view, s)], ['Read', readWords(view, now)])
+
+  return (
+    <section className="build__one" aria-label="The chosen step">
+      <h2>{s.what ?? s.step}</h2>
+      {s.what !== null && <p className="caps">{s.step}</p>}
+      {e.kind === 'stopped' &&
+        e.asks.map((ask, i) => (
+          <p key={i} className="build__ask">
+            {ask}
+          </p>
+        ))}
+      <p className="build__why">{e.reason}</p>
+      {e.kind === 'in review' && linkOf(e.pr.url) && (
+        <p>
+          <Link url={e.pr.url}>Open pull request #{e.pr.number}</Link>. You merge it on GitHub.
+        </p>
+      )}
+      {waits.map((w) => (
+        <Waits key={itemKey(w)} view={view} w={w} stale={stale} />
+      ))}
+      {offer && (
+        <>
+          <Command text={offer.command} />
+          {offer.folder && (
+            <p className="build__note">
+              It runs in the worktree {offer.folder} on branch {offer.branch}. Make that first if it is not there.
+            </p>
+          )}
+        </>
+      )}
+      {stale && s.dispatch.answer === 'clear' && <p className="build__note">No start is offered from an older reading.</p>}
+      {why.length > 0 && (
+        <div className="build__withheld">
+          <p className="caps">Not offered to start</p>
+          <ul>
+            {why.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <Facts rows={facts} />
+    </section>
+  )
+}
