@@ -8,6 +8,7 @@ import path from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
 import { stopFile } from '../src/paths.ts'
+import { runIn } from '../src/review.ts'
 import type { Runs } from '../src/review.ts'
 import type { Look } from '../src/show.ts'
 import { sh, tmp } from './helpers.ts'
@@ -20,6 +21,17 @@ beforeEach(() => {
 
 const NAME = 'big fish'
 const listed = (s: Setup, list: unknown = { names: [{ text: 'red door' }, { text: NAME }] }): void => fs.writeFileSync(path.join(s.data, 'outgoing.json'), typeof list === 'string' ? list : JSON.stringify(list))
+// The rig, but what is pushed goes to its own bare origin all the same. `gh`: what it answers to a pull request.
+function world(gh?: { status: number; out: string }): Setup {
+  const s = setup()
+  const was = seams.push as Runs
+  seams.push = (cmd, args) => {
+    const got = was(cmd, args)
+    return cmd === 'git' && args[0] === 'push' ? runIn(s.dir)(cmd, args) : cmd === 'gh' && args[1] === 'create' && gh ? gh : got
+  }
+  return s
+}
+const onOrigin = (s: Setup): string[] => sh(s.origin, 'for-each-ref', '--format=%(refname:short) %(objectname)').split('\n')
 const calls = (s: Setup): number => s.claude.calls.length + s.codex.calls.length
 const idOf = (s: Setup, n = 0): string => [...text(s).matchAll(/^run (en_\w+)$/gm)][n]?.[1] as string
 const without = (argv: string[], ...flags: string[]): string[] => argv.filter((_, i) => !flags.includes(argv[i] as string) && !flags.includes(argv[i - 1] as string))
@@ -81,31 +93,33 @@ const WAYS: Record<string, Way> = {
 
 for (const [name, way] of Object.entries(WAYS)) {
   test(`${name}: with a name in it nothing is pushed or opened, exit 3, and it is said where and what to do; without, it goes out`, async () => {
-    const s = setup()
+    const s = world()
     listed(s)
-    // A stop is asked for last: the look comes before it.
     assert.equal(await way.go(s, () => builds(s, `of the ${NAME}`)), 3, text(s))
-    assert.deepEqual([s.outward, s.codex.calls.length], [[], way.reviews], text(s))
+    assert.deepEqual([s.outward, s.codex.calls.length, onOrigin(s)], [[], way.reviews, [`main ${s.base}`]], text(s))
     const said = text(s)
     assert.match(said, /^nothing was pushed: what would go out holds what is not to leave this machine, in 1 place$/m)
     assert.match(said, /^ {2}commit \w{12}, a\.txt line 2: "big fish"$/m)
     assert.match(said, /^to take it out, rewrite the commits/m)
     assert.ok(said.split('\n').includes(`  git push origin ${head(s)}:refs/heads/lane`), said)
     assert.match(said, /^ {2}everywhere: npm run engine -- outgoing --drop "big fish"$/m)
+    assert.match(said, /^the work is done and committed here, and was not sent\. This is kept nowhere but above/m)
     if (way.reviews) assert.match(said, /^to review the branch again, which is paid for: /m)
 
-    const t = setup()
+    const t = world()
     listed(t)
     assert.equal(await way.go(t, () => builds(t, 'nothing of note')), 0, text(t))
+    assert.deepEqual(onOrigin(t), [`lane ${head(t)}`, `main ${t.base}`])
     assert.equal(t.outward[0], pushed(t)[0])
-    assert.match(text(t), /^looked through what goes out for your names and paths: \d commits that origin does not have/m)
+    assert.match(text(t), /^looked through what goes out for your names and paths: \d commits that origin(\/main)? does not have/m)
   })
 
   test(`${name}: started from the page, what is said has the place and the number of the name, and nothing that is kept has the name`, async () => {
-    const s = setup()
+    const s = world()
     listed(s)
     const idFile = path.join(tmp('engine-id-'), 'id')
     assert.equal(await way.go(s, () => builds(s, `of the ${NAME}`), ['--run-id-file', idFile]), 3, text(s))
+    assert.match(text(s), /kept in what this start printed, which the inbox keeps for 14 days/)
     assert.match(text(s), /^ {2}commit \w{12}, a\.txt line 2: name 2 of your list$/m)
     assert.doesNotMatch(text(s), /big fish|red door/i)
     assert.deepEqual(s.outward, [])
@@ -136,20 +150,59 @@ test('it is asked again right before the push: a name that came with a fix, or a
 })
 
 test('what is looked through is the commit that is pushed: one made after the look stays here, and no pull request takes its words', async () => {
-  const s = setup()
-  listed(s)
-  const real = seams.push as Runs
-  let sha = ''
-  seams.push = (cmd, args) => {
-    if (args[0] === 'push') {
-      sha = head(s)
-      sh(s.dir, 'commit', '-q', '--allow-empty', '-m', `late, of the ${NAME}`)
+  for (const more of [[], ['--review', 'none'], ['--then', 'push']]) {
+    const s = world()
+    listed(s)
+    const real = seams.push as Runs
+    let sha = ''
+    seams.push = (cmd, args) => {
+      if (args[0] === 'push') {
+        sha = head(s)
+        sh(s.dir, 'commit', '-q', '--allow-empty', '-m', `late, of the ${NAME}`)
+        sh(s.dir, 'tag', '-a', 'late', '-m', NAME)
+        sh(s.dir, 'config', 'push.followTags', 'true')
+      }
+      return real(cmd, args)
     }
-    return real(cmd, args)
+    const push = more.includes('push')
+    assert.equal(await waveCommand([...s.argv, ...more]), push ? 0 : 3, text(s))
+    assert.deepEqual(s.outward, [`git push --no-follow-tags --recurse-submodules=no origin ${sha}:refs/heads/lane`])
+    assert.deepEqual(onOrigin(s), [`lane ${sha}`, `main ${s.base}`])
+    if (!push) assert.match(text(s), /^lane is pushed, and no pull request was opened: it has moved on here since[^\n]*\n[^\n]*free[^\n]*\n {2}gh pr create .*--head lane$/m)
   }
-  assert.equal(await waveCommand([...s.argv, '--review', 'none']), 3, text(s))
-  assert.deepEqual(s.outward, [`git push --no-follow-tags --recurse-submodules=no origin ${sha}:refs/heads/lane`])
-  assert.match(text(s), /^lane is pushed, and no pull request was opened: it has moved on here since/m)
+})
+
+test('a pull request that gh does not open, or a push that is refused, leaves the free command for what is left', async () => {
+  for (const brief of [false, true]) {
+    const s = world({ status: 1, out: 'signed out' })
+    if (brief) s.reply = () => ({ ...builds(s, 'x'), output: 'done' })
+    const go = (r: Setup): Promise<number> => (brief ? briefCommand([...briefOf(r), '--then', 'pr']) : waveCommand([...r.argv, '--review', 'none']))
+    await assert.rejects(go(s), /^Error: lane is pushed, and no pull request was opened: signed out\n.*free.*\n {2}gh pr create --head lane$/)
+    assert.equal(onOrigin(s).length, 2)
+    const t = setup()
+    if (brief) t.reply = () => ({ ...builds(t, 'x'), output: 'done' })
+    seams.push = (cmd, args) => (args[0] === 'push' ? { status: 1, out: 'rejected' } : runIn(t.dir)(cmd, args))
+    await assert.rejects(go(t), /was not pushed: rejected\n.*free.*\n {2}git push origin [0-9a-f]{40}:refs\/heads\/lane\n {2}gh pr create --head lane$/)
+  }
+})
+
+// The run's own record has the names of the files it made, as before, and they are in what a brief says it committed.
+test('a name in the name of a file, in a message or in the branch is not said to the page either', async () => {
+  const s = world()
+  listed(s)
+  sh(s.dir, 'branch', '-m', 'big-fish')
+  s.reply = (req) => {
+    if (!req.label.startsWith('implementer')) return undefined
+    const r = builds(s, NAME, 'big_fish.txt')
+    sh(s.dir, 'commit', '-q', '--amend', '-m', `for ${NAME}`)
+    return r
+  }
+  assert.equal(await waveCommand([...s.argv, '--run-id-file', path.join(tmp('engine-id-'), 'id')]), 3, text(s))
+  const said = text(s).slice(text(s).indexOf('nothing was pushed: '))
+  assert.match(said, /in 4 places/)
+  assert.match(said, /^ {2}git push origin [0-9a-f]{40}:refs\/heads\/<the branch>$/m)
+  assert.doesNotMatch(said, /big.?fish/i)
+  assert.deepEqual([s.codex.calls.length, onOrigin(s)], [0, [`main ${s.base}`]])
 })
 
 test('a stop that comes while it is looked through is not lost', async () => {

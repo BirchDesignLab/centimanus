@@ -510,7 +510,7 @@ const nothingPushed = (why: string, ...more: string[]): number => {
 }
 // What a push of --then is asked right before it goes, whichever command came to it (outgoing.ts).
 const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held => (sha, branch) => {
-  const l = lookThrough({ repo, sha, branch, data: dataDir() })
+  const l = lookThrough({ repo, sha, branch, then, onto, data: dataDir() })
   const held = heldBack(l, quiet)
   if (held) return { why: held.why, lines: [...held.lines, ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }))] }
   say(seenLine(l))
@@ -519,9 +519,10 @@ const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held =
 // How a push that nobody reviewed came out, as an exit code.
 function cameOut(left: Left | null): number {
   if (!left) return 0
-  if (left.failed) throw new Error(left.why)
-  if (!left.pushed) return nothingPushed(left.why, ...(left.lines ?? []))
-  say(left.why)
+  const { why, lines = [] } = left
+  if (left.failed) throw new Error([why, ...lines].join('\n'))
+  if (!left.pushed) return nothingPushed(why, ...lines)
+  for (const line of [why, ...lines]) say(line)
   return 3
 }
 const AGAIN = '--then is not carried over: name it again in the command that goes on, to have the branch pushed once it is approved'

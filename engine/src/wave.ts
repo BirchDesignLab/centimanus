@@ -17,7 +17,7 @@ import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
 import { pushArgs } from './outgoing.ts'
-import { againLine, isFile, nothingAsked, openPull, stoppedAtPush, tail, takeReview, thenNamed, track } from './review.ts'
+import { againLine, byHand, isFile, nothingAsked, openPull, stoppedAtPush, tail, takeReview, thenNamed, track } from './review.ts'
 import type { Asked, Held, Left, Runs, Steps } from './review.ts'
 import { noGate, takeGate } from './show.ts'
 import type { Gate } from './show.ts'
@@ -278,12 +278,14 @@ export async function afterWave(o: { then: Then; say: (line: string) => void; ru
   const held = o.held(sha.out, branch.out)
   if (held) return { ...held, pushed: false }
   if (await o.steps?.stopped()) return { why: 'the launch was stopped', pushed: false }
+  const free = (done: boolean): string[] => ['what is left of this is free, by hand in its checkout:', ...byHand({ sha: sha.out, branch: branch.out, then: o.then, pushed: done }).map((c) => `  ${c}`)]
   o.steps?.pushing()
   const pushed = o.run('git', pushArgs(sha.out, branch.out))
-  if (pushed.status !== 0) return { why: `${what} is complete, and its branch ${branch.out} was not pushed: ${tail(pushed)}`, pushed: false, failed: true }
+  if (pushed.status !== 0) return { why: `${what} is complete, and its branch ${branch.out} was not pushed: ${tail(pushed)}`, pushed: false, failed: true, lines: free(false) }
   o.say(`pushed ${branch.out}`)
   track(o.run, branch.out)
   if (o.then !== 'pr') return null
-  if (o.steps && !(await o.steps.opening())) return { why: stoppedAtPush(branch.out), pushed: true }
-  return openPull({ run: o.run, say: o.say, branch: branch.out, sha: sha.out })
+  if (o.steps && !(await o.steps.opening())) return { why: stoppedAtPush(branch.out), pushed: true, lines: free(true) }
+  const left = openPull({ run: o.run, say: o.say, branch: branch.out, sha: sha.out })
+  return left && { ...left, lines: free(true) }
 }

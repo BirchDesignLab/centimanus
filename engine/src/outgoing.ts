@@ -12,7 +12,8 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { realOf, within } from './paths.ts'
+import { landing, realOf, within } from './paths.ts'
+import type { Then } from './wave.ts'
 
 export const OUTGOING_FILE = 'outgoing.json'
 export const OUTGOING_USAGE = 'usage: npm run engine -- outgoing [--add <text> [--except owner/repo]... | --drop <text> | --private owner/repo | --not-private owner/repo | --repo <dir>]'
@@ -150,9 +151,9 @@ class NotKnown extends Error {
   }
 }
 
-type Git = (args: string[], input?: string[]) => Buffer
+export type Git = (args: string[], input?: string[]) => Buffer
 // Objects as they are pushed, whatever `git replace` shows in their place, and none is fetched for the look.
-const gitIn = (cwd: string): Git => (args, input) => {
+export const gitIn = (cwd: string): Git => (args, input) => {
   const got = spawnSync('git', ['--no-replace-objects', ...args], { cwd, input: input ? `${input.join('\n')}\n` : '', env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, maxBuffer: Infinity, timeout: 300_000, windowsHide: true })
   if (got.status !== 0) throw new NotKnown(`git ${args[0]} failed`, String(got.error?.message ?? got.stderr).trim())
   return got.stdout
@@ -160,14 +161,18 @@ const gitIn = (cwd: string): Git => (args, input) => {
 const linesOf = (b: Buffer): string[] => b.toString('utf8').split(/\r?\n/).filter(Boolean)
 const UNREAD = 'what git said of its files cannot be read'
 
-// owner/repo of an https or ssh address, in small letters. Null for any other address.
-export function repoOf(url: string): string | null {
-  const m = /^(?:https?|ssh):\/\/[^/]+\/+(.+)$/i.exec(url) ?? (url.includes('://') ? null : /^[^/\\:]{2,}:\/*(.+)$/.exec(url))
-  const said = m?.[1]?.replace(/\/+$/, '').replace(/\.git$/i, '')
-  return isRepo(said) ? said.toLowerCase() : null
+// The machine and the owner/repo of an https or ssh address, in small letters. Null for any other address.
+function placeIn(url: string): { host: string; repo: string } | null {
+  const m = /^(?:https?|ssh):\/\/(?:[^/@]*@)?([^/:]+)(?::\d+)?\/+(.+)$/i.exec(url) ?? (url.includes('://') ? null : /^(?:[^/@:]*@)?([^/\\:@]{2,}):\/*(.+)$/.exec(url))
+  const [host, repo] = [m?.[1]?.toLowerCase(), m?.[2]?.replace(/\/+$/, '').replace(/\.git$/i, '')]
+  return host && isRepo(repo) ? { host, repo: repo.toLowerCase() } : null
 }
+export const repoOf = (url: string): string | null => placeIn(url)?.repo ?? null
 
-function originOf(git: Git): string | null {
+// Which repository a push of origin's goes to, by the address it is pushed to: null for more than one, or for
+// one that names none, and then nothing is excepted. `read`: that is also where origin is read from, so what is
+// known here of origin is of that place.
+function originOf(git: Git): { origin: string | null; read: boolean } {
   const urls = (how: string[]): string[] => {
     try {
       return linesOf(git(['remote', 'get-url', ...how, 'origin']))
@@ -175,9 +180,33 @@ function originOf(git: Git): string | null {
       throw new NotKnown('there is no remote named origin')
     }
   }
-  const read = urls([])[0] as string
-  if (new Set([read, ...urls(['--push', '--all'])].map((u) => repoOf(u) ?? u)).size !== 1) throw new NotKnown('origin is read from one address and pushed to another, so what is there already cannot be told')
-  return repoOf(read)
+  const [to, ...more] = urls(['--push', '--all'])
+  const from = urls([])[0]
+  if (!to || !from || more.length) return { origin: null, read: false }
+  const key = (url: string): string => {
+    const p = placeIn(url)
+    return p ? `${p.host} ${p.repo}` : url
+  }
+  return { origin: repoOf(to), read: key(to) === key(from) }
+}
+
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+// The commits to look through, and what they are, in words. For a pull request it is each one that is not in its
+// base: gh tells their words, also of those that a push before this one put on origin. With no `then`, that where
+// a base is known. Where nothing is known of the place it is pushed to, it is the whole history.
+function commitsOf(git: Git, o: Going, read: boolean): { commits: string[]; of: string } {
+  const list = (...not: string[]): string[] => {
+    const all = linesOf(git(['rev-list', '--reverse', '--topo-order', o.sha, ...not]))
+    if (!all.every((c) => COMMIT.test(c))) throw new NotKnown(UNREAD)
+    return all
+  }
+  if (!read) return { commits: list(), of: 'of its whole history, since what is there already cannot be told' }
+  const known = linesOf(git(['for-each-ref', '--format=%(refname) %(symref)', 'refs/remotes/origin/'])).map((l) => l.split(' ') as [string, string | undefined])
+  if (!known.length) throw new NotKnown('nothing is known here of what origin has. Ask it first: git fetch origin')
+  const base = o.then === 'push' ? null : o.onto ? `refs/remotes/origin/${o.onto}` : known.find(([name]) => name === 'refs/remotes/origin/HEAD')?.[1] ?? null
+  if (base && known.some(([name]) => name === base)) return { commits: list('--not', base), of: `that ${base.replace('refs/remotes/', '')} does not have` }
+  if (o.then === 'pr') throw new NotKnown('the branch a pull request goes into is not known here. Ask origin: git remote set-head origin --auto')
+  return { commits: list('--not', '--remotes=origin'), of: 'that origin does not have' }
 }
 
 // `blob`: null for a submodule, which holds no text of this repository. `olds`: the file in each parent.
@@ -187,7 +216,9 @@ type Change = { path: string; blob: string | null; olds: string[] }
 // held against the one it was, whose lines are out already or are named with the commit that added them.
 function changesOf(git: Git, commits: string[]): Map<string, Change[]> {
   const all = new Map<string, Change[]>(commits.map((c) => [c, []]))
+  if (!commits.length) return all
   const said = git(['diff-tree', '--stdin', '-r', '-z', '-c', '-M', '--root', '--raw', '--no-abbrev', '--no-relative', '--ignore-submodules=none'], commits).toString('utf8').split('\0')
+  if (said.at(-1) !== '') throw new NotKnown(UNREAD)
   let of: Change[] | undefined
   for (let i = 0; i < said.length - 1; i++) {
     const s = said[i] as string
@@ -283,8 +314,10 @@ function wordsOf(commit: Buffer): string[] {
 // ---------- the look ----------
 // `at`: where it is, as a terminal prints it, and `quiet` with no name in it.
 type Place = { at: string; quiet: string; want: Want }
-export type Going = { repo: string; sha: string; branch: string }
-export type Looked = Going & { origin: string | null; commits: number; unread: number } & (
+// `then`: what the push is for, null for a look alone. `onto`: the branch its pull request goes into, where that is
+// not origin's default.
+export type Going = { repo: string; sha: string; branch: string; then?: Then | null; onto?: string | undefined }
+export type Looked = Going & { origin: string | null; commits: number; of: string; unread: number } & (
   | { is: 'clean' }
   | { is: 'private' }
   | { is: 'found'; places: Place[] }
@@ -308,23 +341,22 @@ function wantsOf(git: Git, list: Listed, origin: string | null): Want[] {
   })]
 }
 
-// Looks through all that a push of `sha` as `branch` would put on origin: each commit that origin is not known
-// here to have, by itself, since one that adds a name and one that takes it out again both go out. Nothing is
-// fetched. It never throws: what cannot be looked through is `not known`.
-export function lookThrough(o: Going & { data: string }): Looked {
-  const got = { repo: o.repo, sha: o.sha, branch: o.branch, origin: null as string | null, commits: 0, unread: 0 }
+// Looks through all that a push of `sha` as `branch` would put on origin, and its pull request with it: each
+// commit by itself, since one that adds a name and one that takes it out again both go out. Nothing is fetched. It
+// never throws: what cannot be looked through is `not known`. `git`: a test's own.
+export function lookThrough(o: Going & { data: string; git?: Git }): Looked {
+  const got = { repo: o.repo, sha: o.sha, branch: o.branch, origin: null as string | null, commits: 0, of: '', unread: 0 }
   try {
-    const git = gitIn(o.repo)
+    const git = o.git ?? gitIn(o.repo)
     const { list, problem } = readList(o.data)
     if (problem) throw new NotKnown(problem)
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(o.sha) || !o.branch) throw new NotKnown('the commit or its branch cannot be read')
-    got.origin = originOf(git)
-    if (list.private.some((p) => got.origin !== null && same(p, got.origin))) return { ...got, is: 'private' }
-    // Its default branch, where that is known here, is one of these too: with none there is nothing to go by.
-    if (!git(['for-each-ref', '--count=1', 'refs/remotes/origin/']).length) throw new NotKnown('nothing is known here of what origin has. Ask it first: git fetch origin')
-    const wants = wantsOf(git, list, got.origin)
-    const commits = linesOf(git(['rev-list', '--reverse', '--topo-order', o.sha, '--not', '--remotes=origin']))
-    got.commits = commits.length
+    if (!COMMIT.test(o.sha) || !o.branch) throw new NotKnown('the commit or its branch cannot be read')
+    const { origin, read: isRead } = originOf(git)
+    got.origin = origin
+    if (list.private.some((p) => origin !== null && same(p, origin))) return { ...got, is: 'private' }
+    const wants = wantsOf(git, list, origin)
+    const { commits, of } = commitsOf(git, o, isRead)
+    Object.assign(got, { commits: commits.length, of })
 
     const words = new Map<string, Hit[]>()
     for (const [sha, b] of objects(git, commits)) {
@@ -378,7 +410,7 @@ const wantSays = (w: Want, quiet: boolean): string => (quiet && w.name !== null 
 
 export function seenLine(l: Looked): string {
   if (l.is === 'private') return 'what goes out was not looked through: this repository is on your private list'
-  return `looked through what goes out for your names and paths: ${count(l.commits, 'commit')} that origin does not have, and the branch's name${l.unread ? `. Not read, but for the name: ${count(l.unread, 'file')} with no text in it that can be read` : ''}`
+  return `looked through what goes out for your names and paths: ${count(l.commits, 'commit')} ${l.of}, and the branch's name${l.unread ? `. Not read, but for the name: ${count(l.unread, 'file')} with no text in it that can be read` : ''}`
 }
 
 // Why it does not go out, and each place. Null when it may. `quiet`: with no name.
@@ -399,8 +431,9 @@ export function whatThen(l: Looked, quiet: boolean, byHand: (branch: string) => 
   const branch = places.some((p) => p.at === BRANCH)
   const names = new Map(places.slice(0, MOST).map((p) => [p.want.name, p.want]))
   names.delete(null)
-  const out: string[] = []
-  if (l.is === 'not known') out.push(`once that is mended, look again, which is free: ${COMMAND} --repo "${l.repo}"`)
+  const again = `${COMMAND} --repo "${l.repo}"`
+  const out = [`the work is done and committed here, and was not sent. This is kept ${quiet ? 'in what this start printed, which the inbox keeps for 14 days, and nowhere else' : 'nowhere but above'}: to see it again, which is free: ${again}`]
+  if (l.is === 'not known') out.push('to have it looked through, mend that first')
   if (places.some((p) => p.at !== BRANCH)) out.push('to take it out, rewrite the commits: each goes out as it is, so one more that removes it does not help')
   if (branch) out.push('to take it out of the branch, give it another name')
   for (const w of names.values()) {
@@ -418,7 +451,7 @@ export function noteOf(data: string, repo: string): string {
   const { list } = readList(data)
   let origin: string | null = null
   try {
-    origin = originOf(gitIn(repo))
+    ;({ origin } = originOf(gitIn(repo)))
   } catch {
     // The push says so.
   }
@@ -457,6 +490,17 @@ function parseOutgoing(argv: string[]): Asked {
     else what = { do: a === '--private' ? 'private' : 'not-private', repo: v }
   }
   return what ?? { do: 'list' }
+}
+
+// Throws where a commit could take one of these files in: they are in a checkout, and git does not ignore them.
+function staysHere(files: string[]): void {
+  for (const file of files.map(landing)) {
+    let at = path.dirname(file)
+    while (!fs.existsSync(path.join(at, '.git')) && path.dirname(at) !== at) at = path.dirname(at)
+    if (!fs.existsSync(path.join(at, '.git'))) continue
+    const got = spawnSync('git', ['check-ignore', '-q', '--', file], { cwd: at, timeout: 60_000, windowsHide: true })
+    if (got.status !== 0) throw new Error(`${files[0]} is in a checkout that does not ignore it, so a commit could take it in: nothing was written. Add it to ${path.join(at, '.gitignore')} (its folder, as /${path.relative(at, path.dirname(file)).replaceAll('\\', '/')}/), or keep the data folder elsewhere (CENTIMANUS_DATA)`)
+  }
 }
 
 // Exits 0, and for --repo 3 when something was found and 2 when it cannot be told.
@@ -508,10 +552,16 @@ export function outgoingCommand(argv: string[], data: string, say: (line: string
     list.private = [...without(list.private, o.repo), ...(o.do === 'private' ? [o.repo] : [])]
     line = o.do === 'private' ? `private: ${o.repo}. What goes out to it is looked through for nothing` : `not on the private list: ${o.repo}. What goes out to it is looked through`
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, `${JSON.stringify(list, null, 2)}\n`)
-  fs.renameSync(tmp, file)
+  staysHere([file, tmp])
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(list, null, 2)}\n`)
+    fs.renameSync(tmp, file)
+  } catch (e) {
+    fs.rmSync(tmp, { force: true, recursive: true })
+    throw e
+  }
   say(line)
   say(`written to ${file}`)
   return 0

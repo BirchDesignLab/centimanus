@@ -345,8 +345,8 @@ export const runIn = (cwd: string): Runs => (cmd, args) => {
 // `opening` is asked before the pull request, whether that may still be opened. So a stop knows which of the
 // two it came before (stop.ts).
 export type Steps = { stopped: () => Promise<boolean>; pushing: () => void; opening: () => Promise<boolean> }
-// What was not done, and whether the commit is pushed all the same. `failed`: git or gh said no. `lines`: the
-// places that hold it back and what to do about them.
+// What was not done, and whether the commit is pushed all the same. `failed`: git or gh said no. `lines`: what
+// is said beside it: the places that hold it back, and what to do.
 export type Left = { why: string; pushed: boolean; failed?: true; lines?: string[] }
 // Asked of a commit and the branch it is to be pushed as: what in it is not to go out (outgoing.ts), or null.
 export type Held = (sha: string, branch: string) => { why: string; lines: string[] } | null

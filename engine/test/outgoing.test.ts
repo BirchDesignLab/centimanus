@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
-import { heldBack, lookThrough, noteOf, outgoingCommand, pushArgs, readList, repoOf, whatThen } from '../src/outgoing.ts'
+import { gitIn, heldBack, lookThrough, noteOf, outgoingCommand, pushArgs, readList, repoOf, seenLine, whatThen } from '../src/outgoing.ts'
 import type { Looked } from '../src/outgoing.ts'
 import { sh, tmp } from './helpers.ts'
 import { lane } from './review-shape.ts'
@@ -37,7 +37,7 @@ function commit(r: Lane, files: Record<string, string | Buffer>, message = 'work
   sh(r.dir, 'commit', '-q', '--allow-empty', '-m', message)
   return sh(r.dir, 'rev-parse', 'HEAD').slice(0, 12)
 }
-const look = (r: Lane, branch = 'lane'): Looked => lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch, data: r.data })
+const look = (r: Lane, branch = 'lane'): Looked => lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch, data: r.data, then: 'push' })
 const places = (l: Looked): string[] => (l.is === 'found' ? l.places.map((p) => `${p.at}: ${p.want.says}`) : [`${l.is}${l.is === 'not known' ? `: ${l.why}` : ''}`])
 const FISH = '"big fish"'
 
@@ -65,6 +65,22 @@ test('what origin is known to have is not looked through again, also on another 
   assert.deepEqual([look(r).is, look(r).commits], ['clean', 3])
   const again = commit(r, { 'b.txt': 'big fish\ny\nbig fish\n' })
   assert.deepEqual(places(look(r)), [`commit ${again}, b.txt line 3: ${FISH}`])
+})
+
+test("of a pull request each commit that is not in its base is looked through, also one that is on origin already: gh tells its words anew", () => {
+  const r = world()
+  const c = commit(r, { 'a.txt': 'x\n' }, 'for big fish')
+  sh(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/lane', 'main:refs/heads/next')
+  const at = (then: 'push' | 'pr' | null, onto?: string): Looked => lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch: 'lane', data: r.data, then, ...(onto ? { onto } : {}) })
+  assert.equal(at('push').is, 'clean')
+  // With no base named it is origin's default branch, and the free look takes that one too.
+  for (const l of [at('pr'), at('pr', 'next'), at(null)]) assert.deepEqual(places(l), [`commit ${c}, its message: ${FISH}`])
+  sh(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/next')
+  assert.equal(at('pr', 'next').is, 'clean')
+  assert.match(places(at('pr', 'gone')).join(), /not known: the branch a pull request goes into is not known here/)
+  sh(r.dir, 'remote', 'set-head', 'origin', '--delete')
+  assert.match(places(at('pr')).join(), /not known: the branch a pull request goes into is not known here\. Ask origin: git remote set-head origin --auto/)
+  assert.equal(at(null).is, 'clean', 'as a push alone')
 })
 
 test('of a merge, what the merge itself adds; the commits it merges are looked through as any', () => {
@@ -157,7 +173,10 @@ test('where it cannot be told what origin has, or git or the list fails, it is n
   const cases: Array<[(r: Lane) => void, RegExp]> = [
     [(r) => { for (const ref of sh(r.dir, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/').split('\n').filter((x) => !x.endsWith('HEAD'))) sh(r.dir, 'update-ref', '-d', ref) }, /nothing is known here of what origin has/],
     [(r) => sh(r.dir, 'remote', 'remove', 'origin'), /no remote named origin/],
-    [(r) => sh(r.dir, 'remote', 'set-url', '--push', 'origin', 'https://example.invalid/some/where.git'), /read from one address and pushed to another/],
+    [(r) => {
+      const gone = sh(r.dir, 'rev-parse', 'HEAD~1')
+      fs.rmSync(path.join(r.dir, '.git', 'objects', gone.slice(0, 2), gone.slice(2)), { force: true })
+    }, /git rev-list failed/],
     [(r) => listed(r, '{'), /the list .* cannot be read, so nothing is pushed: it is not JSON/],
     [(r) => fs.rmSync(path.join(r.dir, '.git', 'objects', sh(r.dir, 'rev-parse', 'HEAD:a.txt').replace(/^(..)/, '$1/')), { force: true }), /not in this checkout/],
   ]
@@ -171,6 +190,23 @@ test('where it cannot be told what origin has, or git or the list fails, it is n
   const r = world()
   assert.equal(lookThrough({ repo: r.dir, sha: '--all', branch: 'lane', data: r.data }).is, 'not known')
   assert.equal(lookThrough({ repo: path.join(r.dir, 'none'), sha: r.head, branch: 'lane', data: r.data }).is, 'not known')
+})
+
+test('what git says that is cut short is never taken for clean', () => {
+  const r = world(names('red door'))
+  commit(r, { 'a.txt': 'x\n', 'b.txt': 'y\n' })
+  const o = { repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch: 'lane', data: r.data }
+  for (const [what, cut] of [['rev-list', 5], ['diff-tree', 1], ['diff-tree', 8], ['--batch-check', 60], ['--batch', 1], ['--batch', 30]] as const) {
+    let ran = 0
+    const l = lookThrough({ ...o, git: (args, input) => {
+      const all = gitIn(r.dir)(args, input)
+      if (!args.includes(what)) return all
+      ran++
+      return all.subarray(0, all.length - cut)
+    } })
+    assert.deepEqual([l.is, ran > 0], ['not known', true], `${what}, ${cut} bytes short`)
+  }
+  assert.equal(lookThrough(o).is, 'clean')
 })
 
 // ---------- what is looked for ----------
@@ -237,9 +273,40 @@ test('a name is not looked for in a repository it is excepted in, and nothing in
   assert.equal(heldBack(look(r), false), null)
   sh(r.dir, 'remote', 'set-url', 'origin', 'git@github.com:some/where-else.git')
   assert.equal(look(r).is, 'found')
+  // It is where it is pushed that counts, and not where it is read from.
+  sh(r.dir, 'remote', 'set-url', '--push', 'origin', 'https://github.com/some/where')
+  assert.equal(look(r).is, 'private')
+  sh(r.dir, 'remote', 'set-url', '--add', '--push', 'origin', 'https://github.com/some/other')
+  assert.equal(look(r).is, 'found', 'with two addresses it is no private one')
+  sh(r.dir, 'remote', 'set-url', '--delete', '--push', 'origin', 'https://github.com/some/.*')
   // A damaged list says of no repository that it is private.
   listed(r, '{ "private": ["some/where-else"], "name": [] }')
   assert.equal(look(r).is, 'not known')
+})
+
+test('pushed to another place than it is read from, or to two, nothing is known of what is there: the whole history is looked through', () => {
+  const r = world()
+  sh(r.dir, 'checkout', '-q', 'main')
+  const old = commit(r, { 'a.txt': 'big fish\n' }, 'long ago')
+  sh(r.dir, 'push', '-q', 'origin', 'main')
+  sh(r.dir, 'checkout', '-q', '-B', 'lane')
+  commit(r, { 'b.txt': 'x\n' })
+  assert.deepEqual(places(look(r)), ['clean'])
+  sh(r.dir, 'remote', 'set-url', '--push', 'origin', 'git@example.invalid:some/where.git')
+  const l = look(r)
+  assert.deepEqual([places(l), l.commits], [[`commit ${old}, a.txt line 1: ${FISH}`], 3])
+  assert.match(seenLine(l), /3 commits of its whole history, since what is there already cannot be told/)
+  listed(r, { names: [{ text: 'big fish', except: ['some/where'] }] })
+  assert.deepEqual(places(look(r)), ['clean'], 'the exception is of the place it goes to')
+  sh(r.dir, 'remote', 'set-url', '--add', '--push', 'origin', 'git@example.invalid:some/where-else.git')
+  assert.equal(look(r).is, 'found')
+  // The same place on another machine is another place.
+  sh(r.dir, 'config', '--unset-all', 'remote.origin.pushurl')
+  sh(r.dir, 'remote', 'set-url', 'origin', 'https://one.invalid/some/where')
+  sh(r.dir, 'remote', 'set-url', '--push', 'origin', 'https://two.invalid/some/where')
+  assert.equal(look(r).commits, 3)
+  sh(r.dir, 'remote', 'set-url', '--push', 'origin', 'git@one.invalid:Some/where.git')
+  assert.equal(look(r).commits, 1)
 })
 
 // ---------- the list ----------
@@ -281,6 +348,29 @@ test('the command adds, excepts, drops and hides, whole or not at all, and lists
   assert.equal(fs.readFileSync(path.join(data, 'outgoing.json'), 'utf8'), '{"names":')
 })
 
+test('the list is not written where git could take it into a commit, and one that cannot be put in its place leaves the old one whole', () => {
+  const r = lane()
+  const go = (data: string, ...argv: string[]): number => outgoingCommand(argv, data, () => {})
+  const data = path.join(r.dir, 'data')
+  assert.throws(() => go(data, '--add', 'big fish'), /is in a checkout that does not ignore it, so a commit could take it in: nothing was written\. Add it to .*\.gitignore/)
+  assert.ok(!fs.existsSync(data))
+  // The file that is written first is ignored too, or neither is written.
+  put(r, '.gitignore', 'sandbox/\ndata/outgoing.json\n')
+  assert.throws(() => go(data, '--private', 'a/b'), /does not ignore it/)
+  put(r, '.gitignore', 'sandbox/\ndata/\n')
+  assert.equal(go(data, '--add', 'big fish'), 0)
+  assert.equal(sh(r.dir, 'status', '--porcelain', '-uall', '--', 'data'), '')
+  // One that git has already is not ignored, whatever .gitignore says.
+  sh(r.dir, 'add', '-f', 'data/outgoing.json')
+  assert.throws(() => go(data, '--add', 'red door'), /does not ignore it/)
+  sh(r.dir, 'rm', '-q', '--cached', 'data/outgoing.json')
+  // Interrupted before it is in its place.
+  const tmpFile = path.join(data, `outgoing.json.${process.pid}.tmp`)
+  fs.mkdirSync(tmpFile)
+  assert.throws(() => go(data, '--add', 'red door'))
+  assert.deepEqual(readList(data).list.names.map((n) => n.text), ['big fish'])
+})
+
 test('--repo looks through the branch that is checked out: 0 when it is clean, 3 when something is found, 2 when it cannot be told', () => {
   const r = world()
   const said: string[] = []
@@ -289,7 +379,7 @@ test('--repo looks through the branch that is checked out: 0 when it is clean, 3
     return outgoingCommand(['--repo', r.dir], r.data, (l) => said.push(l))
   }
   assert.equal(go(), 0)
-  assert.match(said.join('\n'), /1 commit that origin does not have, and the branch's name\nnothing was found$/)
+  assert.match(said.join('\n'), /1 commit that origin\/main does not have, and the branch's name\nnothing was found$/)
   commit(r, { 'a.txt': 'big fish\n' })
   assert.equal(go(), 3)
   assert.match(said.join('\n'), /, a\.txt line 1: "big fish"/)
@@ -313,12 +403,13 @@ test('at most twenty places are said and how many more, what to do, and the comm
   assert.match(loud?.why ?? '', /in 26 places$/)
   assert.deepEqual([loud?.lines[0], loud?.lines[19], loud?.lines[20]], [`  commit ${c}, a.txt line 1: ${FISH}`, `  commit ${c}, a.txt line 20: ${FISH}`, '  and 6 more'])
   const then = whatThen(l, false, byHand)
-  assert.deepEqual(then.slice(2), [
+  assert.match(then[0] ?? '', /^the work is done and committed here, and was not sent\. This is kept nowhere but above: to see it again, which is free: npm run engine -- outgoing --repo "/)
+  assert.deepEqual(then.slice(3), [
     'where "big fish" may be public:', '  in some/where: npm run engine -- outgoing --add "big fish" --except some/where', '  everywhere: npm run engine -- outgoing --drop "big fish"',
     `if it may go out as it is, push it by hand, which is free. In ${r.dir}:`, '  git push origin x:refs/heads/big-fish',
   ])
-  assert.match(then[0] ?? '', /rewrite the commits/)
-  assert.match(then[1] ?? '', /give it another name/)
+  assert.match(then[1] ?? '', /rewrite the commits/)
+  assert.match(then[2] ?? '', /give it another name/)
   // Few enough that each kind of place is said.
   const t = world(names('red door', 'big fish'))
   commit(t, { 'x/big-fish.txt': 'red door\n' }, 'for big fish')
