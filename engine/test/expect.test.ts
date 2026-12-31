@@ -142,7 +142,7 @@ const DIR = tmp('engine-dir-')
 const CHANGED: Record<string, { how: string[]; field: string }> = {
   '--timeout-min': { how: ['31'], field: 'options' }, '--at-once': { how: ['2'], field: 'options' }, '--hold-max-min': { how: ['10'], field: 'options' }, '--permission-mode': { how: ['plan'], field: 'options' },
   '--default-context': { how: [], field: 'options' }, '--wait': { how: [], field: 'options' }, '--add-dir': { how: [DIR], field: 'options' }, '--run-dir': { how: ['sandbox/engine/mine'], field: 'options' },
-  '--cap': { how: ['4'], field: 'cap' }, '--on': { how: ['codex'], field: 'seats' }, '--model': { how: ['opus'], field: 'seats' }, '--effort': { how: ['low'], field: 'seats' }, '--fallback': { how: [], field: 'seats' },
+  '--cap': { how: ['4'], field: 'cap' }, '--on': { how: ['codex'], field: 'seats' }, '--model': { how: ['opus'], field: 'seats' }, '--tier': { how: ['small'], field: 'seats' }, '--effort': { how: ['low'], field: 'seats' }, '--fallback': { how: [], field: 'seats' },
   '--name': { how: ['another'], field: 'args' }, '--read-only': { how: [], field: 'args' }, '--web': { how: [], field: 'args' }, '--then': { how: ['pr'], field: 'then' }, '--repo': { how: ['<twin>'], field: 'repo' },
   '--retries': { how: ['3'], field: 'options' }, '--plan': { how: ['<plan>'], field: 'args' }, '--task': { how: ['2'], field: 'args' }, '--budget': { how: ['lean'], field: 'args' }, '--carries': { how: ['mind lib/'], field: 'args' }, '--commit': { how: ['controller'], field: 'options' },
   '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' },
@@ -186,6 +186,9 @@ test('each option of a brief, changed, changes the digest in its own field', asy
     const how = (CHANGED[option] as { how: string[] }).how.map((v) => (v === '<twin>' ? twin : v))
     lands(option, digest, (await lookAt(w, briefCommand, [...base, option, ...(option === '--on' ? ['claude'] : how)])).digest)
   }
+  // In place of --model.
+  const free = base.filter((a) => a !== '--model' && a !== 'm')
+  lands('--tier', (await lookAt(w, briefCommand, free)).digest, (await lookAt(w, briefCommand, [...free, '--tier', 'small'])).digest)
 })
 
 // ---------- a wave ----------

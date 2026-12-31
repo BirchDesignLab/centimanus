@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { changedRule, laterSeat } from '../src/branch.ts'
+import { briefSeatMap, parseBrief } from '../src/brief.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import { DISPATCH_FILE, declaredDispatch, modelTierOf } from '../src/kit.ts'
 import { describeSeats } from '../src/launch.ts'
@@ -165,4 +166,25 @@ test("a branch: a named model takes the tier's place, and a later call says the 
   assert.equal(laterSeat(ROLE, { seat: 'codex', model: 'gpt-old', effort: 'low' }), `${either}, was codex gpt-old/low`)
   assert.equal(laterSeat({ seat: 'codex', tier: 'top', effort: 'high' }, fell), `codex ${ASTRA}/high, was claude opus/high`)
   assert.equal(laterSeat({ seat: 'codex', tier: 'top', effort: 'high' }, was), `codex ${ASTRA}/high, was codex ${LUNA}/low`)
+})
+
+// ---------- a brief ----------
+test("brief --tier: the tier's model, and --effort, else the tier's own, else the brief's default", () => {
+  const brief = (on: string, ...more: string[]) => parseBrief(['b.md', '--on', on, '--repo', '/repo', '--cap', '2', ...more], { readFile: () => 'the brief', readStdin: () => '' })
+  const got = (on: string, ...more: string[]): string => {
+    const b = brief(on, ...more)
+    return `${b.model}/${b.effort}`
+  }
+  assert.deepEqual(MODEL_TIERS.map((t) => got('codex', '--tier', t)), ['gpt-6-luna/low', 'gpt-6-luna/low', 'gpt-6.3-astra/high', 'gpt-6.3-astra/high'])
+  assert.deepEqual(MODEL_TIERS.map((t) => got('claude', '--tier', t)), ['haiku/high', 'haiku/high', 'sonnet/high', 'opus/high'])
+  assert.equal(got('codex', '--tier', 'small', '--effort', 'medium'), 'gpt-6-luna/medium')
+  assert.deepEqual([got('codex'), got('claude')], ['gpt-6.3-astra/high', 'sonnet/high'], 'without either it stays as it was')
+  assert.throws(() => brief('codex', '--tier', 'small', '--model', 'gpt-x'), /--tier and --model both name the model: give one of them/)
+  for (const no of ['huge', 'role', '']) assert.throws(() => brief('codex', '--tier', no), /--tier must be probe, small, build or top, not/)
+  // The map names the model, so the run, its digest and what goes on from it hold to that one. The reader too.
+  const web = brief('codex', '--tier', 'small', '--web')
+  assert.deepEqual(briefSeatMap(web), { default: { seat: 'codex', model: 'gpt-6-luna', effort: 'low' } })
+  const said = describeSeats(briefSeatMap(web), { cap: 2, lean: true, from: 'brief', web: true })
+  assert.equal(said.filter((l) => /codex gpt-6-luna\/low, sandbox/.test(l)).length, 2, said.join('\n'))
+  assert.match(describeSeats(briefSeatMap(brief('claude', '--tier', 'small')), { cap: 2, lean: true, from: 'brief' }).join('\n'), /claude haiku, no effort/)
 })
