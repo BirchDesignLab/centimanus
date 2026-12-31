@@ -719,13 +719,18 @@ test("claude: a seat takes the user's token only when the sign-in check said so,
   const go = (signIn?: () => SignIn) => claudeSeat({ bin: 'claude', proc, machine, ...(signIn ? { signIn } : {}) }).run(req({ outDir, cwd: outDir }))
   try {
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN
-    for (const state of [undefined, 'signed in', 'signed out', 'failed', 'timed out'] as const) await go(state && (() => state))
+    for (const state of [undefined, 'signed in'] as const) await go(state && (() => state))
+    // On any other answer nothing is started, and what the check said is what the call says.
+    for (const [state, said] of [['signed out', 'is signed out'], ['failed', 'sign-in check failed'], ['timed out', 'sign-in check timed out']] as const) {
+      const res = await go(() => state)
+      assert.deepEqual([res.started, res.signInLost, res.error], [false, undefined, `Claude ${said}, so the call was not started. Run claude auth login`])
+    }
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'of-the-process'
     await go(() => 'signed in')
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN
     assert.equal(reads, 0)
     await go(() => 'signed in with user token')
-    assert.deepEqual(seen, [undefined, undefined, undefined, undefined, undefined, 'of-the-process', 'of-the-user'])
+    assert.deepEqual(seen, [undefined, undefined, 'of-the-process', 'of-the-user'])
     assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined)
     await codexSeat({ bin: 'codex', proc, windowsSandbox: null }).run(req({ outDir, cwd: outDir }))
     assert.deepEqual([seen.at(-1), reads], [undefined, 1])

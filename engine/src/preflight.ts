@@ -16,7 +16,7 @@ import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveC
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
-import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, login, readLimits, signIn } from './seats/room.ts'
+import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
 import type { Limits, Room, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import { readClaudeLimits } from './budget.ts'
 import { pingLine, wantsPing } from './seats/claudeping.ts'
@@ -420,9 +420,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
         if (seat === 'claude') claudeIn = status
         continue
       }
-      const who = seat === 'claude' ? 'Claude' : 'Codex'
-      const why = status === 'signed out' ? 'is signed out' : `sign-in check ${status}`
-      reasons.push(`${who} ${why}. Run ${login[seat]}`)
+      reasons.push(signInRefusal(seat, status))
     }
   }
   const sameVendor = seats.size === 1

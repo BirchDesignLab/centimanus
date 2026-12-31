@@ -22,6 +22,9 @@ export type SignInOptions = {
 export type SignIn = 'signed in' | 'signed in with user token' | 'signed out' | 'failed' | 'timed out'
 export const isSignedIn = (s: SignIn): boolean => s === 'signed in' || s === 'signed in with user token'
 export const login = { claude: 'claude auth login', codex: 'codex login' }
+// Why a vendor's calls cannot be made, and what to do. `so`: what came of it, for one call.
+export const signInRefusal = (vendor: Vendor, state: SignIn, so = ''): string =>
+  `${vendor === 'claude' ? 'Claude' : 'Codex'} ${state === 'signed out' ? 'is signed out' : `sign-in check ${state}`}${so}. Run ${login[vendor]}`
 export const CLAUDE_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN'
 
 // The one command that asks Windows for the user's token, by its full path, with no shell and nothing of

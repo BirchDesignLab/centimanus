@@ -38,7 +38,8 @@ setTimeout(() => {
 }, 50)`
 
 // `value`: what the stand-in for reg.exe comes to when the value itself is asked for, the nth time.
-function world(o: { codexRefuses?: boolean; value?: (nth: number) => { status: number | null; stdout?: unknown } } = {}): World {
+// `auth`: what Claude's status check comes to, the nth time.
+function world(o: { codexRefuses?: boolean; auth?: (nth: number) => Partial<ProcResult>; value?: (nth: number) => { status: number | null; stdout?: unknown } } = {}): World {
   const r = repo()
   const children: Child[] = []
   const out: string[] = []
@@ -46,7 +47,7 @@ function world(o: { codexRefuses?: boolean; value?: (nth: number) => { status: n
   const proc = async (bin: string, args: string[], p: ProcOptions): Promise<ProcResult> => {
     children.push({ bin, args, env: { ...p.env } })
     const said = (code: number, stdout: string, stderr = ''): ProcResult => ({ started: true, timedOut: false, ms: 1, code, stdout, stderr })
-    if (args[0] === 'auth') return said(1, '{"loggedIn":false}')
+    if (args[0] === 'auth') return { ...said(1, '{"loggedIn":false}'), ...o.auth?.(children.filter((c) => c.args[0] === 'auth').length) }
     if (args[0] === 'login') return said(0, '', 'Logged in using ChatGPT\n')
     if (bin === '/bin/codex') {
       if (o.codexRefuses) return said(1, `${JSON.stringify({ type: 'turn.failed', error: { message: "You've hit your usage limit." } })}\n`)
@@ -203,4 +204,27 @@ test("a Claude seat that comes to a run by Codex's fallback is signed in by the 
   assert.equal(w.of('/bin/claude', 'auth').length, 1)
   assert.ok(!(NAME in (w.of('/bin/codex', 'exec')[0] as Child).env))
   nowhere(w)
+})
+
+test("on Codex's fallback only an answer that Claude is signed in is kept: on any other no call is started, it says what the check said, and the next asks again", async () => {
+  const toClaude = { default: { seat: 'codex', model: 'm', effort: 'low' }, codex: { fallback: { seat: 'claude', model: 'haiku' } } }
+  const ends = (w: World): unknown[] => journalOf(w).filter((l) => l.type === 'agent_end').map((l) => l.error ?? null)
+  // One that timed out, and then a sign-out with the user's token there: the next call is signed in.
+  const w = world({ codexRefuses: true, auth: (nth) => (nth === 1 ? { timedOut: true } : {}) })
+  assert.equal(await start(w, ['a', 'b'], toClaude), 0, w.out.join('\n'))
+  assert.deepEqual(ends(w).slice(1), ['Claude sign-in check timed out, so the call was not started. Run claude auth login', null, null])
+  assert.deepEqual(w.of('/bin/claude', '-p').map((c) => c.env[NAME]), [TOKEN, TOKEN], 'no call went out unsigned')
+  assert.equal(w.of('/bin/claude', 'auth').length, 2, 'asked again once, and then kept')
+  nowhere(w)
+
+  // Signed out, with a token that no call could use: every call asks, and none is started.
+  const out = world({ codexRefuses: true, value: () => ({ status: 0, stdout: REG.replace(TOKEN, '') }) })
+  assert.equal(await start(out, ['a'], toClaude), 0, out.out.join('\n'))
+  assert.equal(out.of('/bin/claude', '-p').length, 0)
+  assert.deepEqual([...new Set(ends(out).slice(1))], ['Claude is signed out, so the call was not started. Run claude auth login'])
+  assert.equal(out.of('/bin/claude', 'auth').length, ends(out).length - 1)
+
+  // The ping that `room --refresh` asks for by name is made all the same, with what this process has.
+  await roomCommand(['--refresh'])
+  assert.deepEqual(out.of('/bin/claude', '-p').map((c) => c.env[NAME]), [undefined])
 })

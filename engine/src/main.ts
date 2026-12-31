@@ -225,7 +225,7 @@ import { LIVE_TIMEOUT_MS, codexLimitsNow, readCodexLiveAsync } from './seats/cod
 import { pingClaude, pingLine } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
 import { heard, holdOne } from './hold.ts'
-import { figuresText, inForce, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
+import { figuresText, inForce, isSignedIn, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { writeDied } from './signals.ts'
@@ -689,9 +689,15 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { ru
 
   // How Claude is signed in for this launch: what the check before it said, which its seat goes by. A
   // launch where Claude had no seat then asked nothing of it. If a seat comes to it later (Codex's
-  // fallback), the same check is made once, as its first call is.
+  // fallback), the same check is made as its first call is, and a signed-in answer is kept. On any other
+  // that call is not started, and the next one asks again.
   let claudeIs: Promise<SignIn> | null = null
-  const claudeSignIn = (): Promise<SignIn> => (claudeIs ??= signIn('claude', found('claude'), cwd, seams.signIn))
+  const claudeSignIn = async (): Promise<SignIn> => {
+    const asked = (claudeIs ??= signIn('claude', found('claude'), cwd, seams.signIn))
+    const state = await asked
+    if (!isSignedIn(state) && claudeIs === asked) claudeIs = null
+    return state
+  }
   const seats: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode, ...stoodIn('claude'), signIn: claudeSignIn, machine: seams.signIn }), codex: codexSeat({ lean: o.lean, ...stoodIn('codex') }) }
   const stopper = new AbortController()
   const onInt = () => stopper.abort()
@@ -778,9 +784,10 @@ const codexAfterNow = (): (() => Promise<Limits | null>) | undefined =>
   })
 
 // The ping a launch and `room --refresh` make: the real one, unless a test put seats or a ping of
-// its own in place; a test's seats never make a paid call. It is signed in as the check before it said.
+// its own in place; a test's seats never make a paid call. It is signed in as the check before it said;
+// where that said no, it is made with what this process has, since only `--refresh` asks for it then.
 const pingNow = (): ((signedIn: SignIn) => Promise<Ping>) | undefined =>
-  seams.ping ?? (seams.seats ? undefined : (signedIn) => pingClaude(dataDir(), claudeSeat({ ...stoodIn('claude'), signIn: () => signedIn, machine: seams.signIn })))
+  seams.ping ?? (seams.seats ? undefined : (signedIn) => pingClaude(dataDir(), claudeSeat({ ...stoodIn('claude'), ...(isSignedIn(signedIn) ? { signIn: () => signedIn } : {}), machine: seams.signIn })))
 
 // A test's process in place of a vendor's program.
 const stoodIn = (seat: Vendor) => (seams.proc ? { bin: `/bin/${seat}`, proc: seams.proc } : {})
