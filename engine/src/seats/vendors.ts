@@ -8,7 +8,7 @@ import type { SeatRule } from '../runtime.ts'
 import { claudeEffort, codexEffort } from './effort.ts'
 import type { ProcResult } from './proc.ts'
 import type { Budget, Refusal } from './room.ts'
-import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CLAUDE_MODEL, CLAUDE_SEAT, CLAUDE_TIERS, CODEX_EFFORT, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_SEAT, CODEX_TIERS, PING_MODEL, MODEL_TIERS } from './tiers.ts'
+import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CLAUDE_MODEL, CLAUDE_SEAT, CLAUDE_TIERS, CODEX_BUILD, CODEX_EFFORT, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_TIERS, PING_MODEL, MODEL_TIERS } from './tiers.ts'
 import type { TierModels, ModelTier } from './tiers.ts'
 
 export type VendorRow = {
@@ -138,7 +138,7 @@ const ROWS = {
     },
     reports: { dollars: false, refusals: false, context: true },
     tiers: CODEX_TIERS,
-    models: { build: CODEX_SEAT, review: CODEX_REVIEW_SEAT, headCheck: CODEX_HEAD_SEAT, brief: { model: CODEX_MODEL, effort: CODEX_EFFORT }, fallback: CLAUDE_FALLBACK, ping: null },
+    models: { build: CODEX_BUILD, review: CODEX_REVIEW_SEAT, headCheck: CODEX_HEAD_SEAT, brief: { model: CODEX_MODEL, effort: CODEX_EFFORT }, fallback: CLAUDE_FALLBACK, ping: null },
   },
 } satisfies Record<string, VendorRow>
 

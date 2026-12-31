@@ -138,6 +138,34 @@ for (const [what, script, args, table] of LAUNCHES) test(`every role is sent, an
   }
 })
 
+// A profile or the args may ask a builder at a small model (a hand-written table again). The builders are
+// pinned on Codex, as Claude's are to Sonnet, at the kit's effort. A re-review and a ruler are pinned nowhere.
+const BUILDERS = 'implementer implementer-retry implementer-continue fixer-pre fixer-r1 fixer-r2 fixer fixer-retry'
+const SMALL_ASKS: Array<[ask: Ask, rows: Array<[labels: string, ...sent: [string, string, string, string]]>]> = [
+  [{ model: 'sonnet', effort: 'low' }, [
+    [BUILDERS, 'claude sonnet/low', 'claude sonnet/low', ASTRA_LOW, ASTRA_LOW],
+    ['fixer-r3 fixer-r4', ...three('claude sonnet/low'), ASTRA_LOW],
+    ['re-review-r1 re-reviewer', 'claude sonnet/low', LUNA_LOW, LUNA_LOW, LUNA_LOW],
+    ['ruler-r1 ruler gate-0 committer', ...three('claude sonnet/low'), LUNA_LOW],
+  ]],
+  [{ model: 'haiku' }, [
+    [BUILDERS, 'claude haiku', 'claude sonnet', 'codex gpt-6.3-astra', 'codex gpt-6.3-astra'],
+    ['fixer-r3 fixer-r4', ...three('claude haiku'), 'codex gpt-6.3-astra'],
+    ['re-review-r1 re-reviewer', 'claude haiku', LUNA_LOW, LUNA_LOW, LUNA_LOW],
+    ['ruler-r1 ruler verify-head-t1', ...three('claude haiku'), LUNA_LOW],
+  ]],
+]
+test('a builder asked at a small model stays on the build model of its vendor, every fixer round too, with every --builds', async () => {
+  for (const [ask, rows] of SMALL_ASKS) for (const [i, builds] of BUILDS.entries()) {
+    const { map, from } = seatsFor('sdd-task', null, false, builds)
+    const labels = rows.flatMap(([l]) => l.split(' '))
+    const sent = await started(map, labels.map((label) => ({ label, ...ask })))
+    assert.deepEqual(labels.map((l, n) => `${l}: ${sent[n]}`), rows.flatMap(([l, ...by]) => l.split(' ').map((label) => `${label}: ${by[i]}`)), `${builds}, asked ${ask.model}`)
+    const shown = describeSeats(map, { cap: 9, lean: true, from, dispatched: [{ who: 'k', roles: labels.map((label) => ({ role: 'role', labels: [label], ...ask })) }] })
+    for (const [n, label] of labels.entries()) assert.ok(shown.some((l) => l.startsWith(`  role (${label}): ${sent[n]}`)), `${builds}, ${label}: sent ${sent[n]}`)
+  }
+})
+
 test('an effort: the rule, then the call, then the tier, as each program is given it', async () => {
   const map: SeatMap = {
     default: { seat: 'codex', tier: 'role' },

@@ -60,6 +60,9 @@ export const CLAUDE_FALLBACK: SeatRule = { seat: 'claude', model: CLAUDE_TIERS.t
 // Codex seats: the tier the kit asks for the role, and its effort. The head checks are asked on Haiku
 // with no effort, so they go at the probe tier's own.
 export const CODEX_SEAT: SeatRule = { seat: 'codex', tier: 'role' }
+// Build and fix work is pinned to the build tier, as Claude's is to Sonnet: a small ask never makes a
+// small model write the code. The effort is the kit's per role.
+export const CODEX_BUILD: SeatRule = { seat: 'codex', tier: 'build' }
 export const CODEX_HEAD_SEAT: SeatRule = CODEX_SEAT
 // The one reviewer is pinned, whatever the kit asks.
 export const CODEX_REVIEW_SEAT: SeatRule = { seat: 'codex', tier: 'top', effort: CODEX_REVIEW_EFFORT }

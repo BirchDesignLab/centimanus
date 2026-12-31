@@ -17,7 +17,8 @@ import { claudeArgs } from '../src/seats/claude.ts'
 import { codexArgs } from '../src/seats/codex.ts'
 import { CODEX_MODEL, KIT_FALLBACK, KIT_SEATS, kitSeats } from '../src/seats/defaults.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
-import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_HEAD_SEAT, CODEX_REVIEW_SEAT, CODEX_SEAT, CODEX_TIERS } from '../src/seats/tiers.ts'
+import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_BUILD, CODEX_HEAD_SEAT, CODEX_REVIEW_SEAT, CODEX_SEAT, CODEX_TIERS } from '../src/seats/tiers.ts'
+import { VENDORS } from '../src/seats/vendors.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import { fixture, guard, limits, repo } from './helpers.ts'
 
@@ -58,6 +59,7 @@ const claude = (model?: string, effort?: string) => ({ seat: 'claude', ...(model
 const codex: SeatRule = { seat: 'codex', tier: 'role' }
 // The review labels stay pinned on Codex: top, high.
 const codexReview: SeatRule = { seat: 'codex', tier: 'top', effort: 'high' }
+const codexBuild: SeatRule = { seat: 'codex', tier: 'build' }
 const LUNA = CODEX_TIERS.probe.model
 
 test("the kit's default: build and fix seats are Claude Sonnet at the kit's effort, review seats Codex high, and every other seat keeps the kit's own choice", () => {
@@ -82,7 +84,7 @@ test("the kit's default: build and fix seats are Claude Sonnet at the kit's effo
 
 test('--builds codex puts the build and fix seats on Codex too, in the kit default only; the others stay as they were', () => {
   const map = kitSeats('sdd-task', { builds: 'codex' }) as NonNullable<ReturnType<typeof kitSeats>>
-  for (const label of ['implementer', 'implementer-retry', 'implementer-continue', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['implementer', 'implementer-retry', 'implementer-continue', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']) assert.deepEqual(ruleFor(map, label), codexBuild, label)
   for (const label of ['review', 'reviewer', 'reviewer-retry']) assert.deepEqual(ruleFor(map, label), codexReview, label)
   for (const label of ['re-review-r1', 're-reviewer']) assert.deepEqual(ruleFor(map, label), codex, label)
   // The head checks are not Codex's under --builds codex: they stay the kit's Haiku.
@@ -101,7 +103,8 @@ test('--builds codex puts the build and fix seats on Codex too, in the kit defau
 
 test('--builds codex-only puts every seat on Codex, including the committer and head checks', () => {
   const map = kitSeats('sdd-wave', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>
-  for (const label of ['implementer', 'fixer-r1', 'fixer-r3', 'gate-0', 'ruler-review', 'checker', 'progress-pre', 're-review-r1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['implementer', 'fixer-pre', 'fixer-r1', 'fixer-r3', 'fixer-r4', 'fixer', 'fixer-retry']) assert.deepEqual(ruleFor(map, label), codexBuild, label)
+  for (const label of ['gate-0', 'ruler-review', 'checker', 'progress-pre', 're-review-r1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
   for (const label of ['review', 'reviewer', 'reviewer-gate']) assert.deepEqual(ruleFor(map, label), codexReview, label)
   for (const label of ['verify-head-t1', 'verify-head-impl', 'verify-head-r2']) assert.deepEqual(ruleFor(map, label), codex, label)
   for (const label of ['committer', 'committer-pre', 'committer-r1', 'committer-r2']) assert.deepEqual(ruleFor(map, label), codex, label)
@@ -124,6 +127,8 @@ test('--builds codex-only checks Codex room without reading or refreshing a Clau
 
 test("the models the default names are the ones in tiers.ts, and nowhere else in the engine's source", () => {
   assert.deepEqual(codex, CODEX_SEAT)
+  assert.deepEqual(codexBuild, CODEX_BUILD)
+  assert.deepEqual(VENDORS.codex.models.build, CODEX_BUILD, 'the pinned seat is the one the row gives out')
   assert.deepEqual(codexReview, CODEX_REVIEW_SEAT)
   assert.deepEqual(codex, CODEX_HEAD_SEAT)
   assert.deepEqual(ruleFor(KIT_SEATS, 'implementer'), CLAUDE_BUILD)
