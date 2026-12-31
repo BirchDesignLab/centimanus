@@ -1,4 +1,4 @@
-// The demo's builds: three made-up programs kept in memory, answered in the shape the server's own
+// The demo's builds: four made-up programs kept in memory, answered in the shape the server's own
 // reader gives the page (server/src/types.ts, `Work`). No records file, no gh, no child process and
 // nothing read from this machine. What each step's state, what waits and the command lines come to is
 // worked out by the atlas and the conductor's own functions from made-up facts, so they say what the
@@ -8,11 +8,14 @@
 //                          session that is waiting to push release/checkout-3
 //   field-notes/api-docs   quiet and nearly done: its wave is the demo's engine run, up for a merge
 //   atlas/search-index     a program that cannot be read, with why
+//   field-kit/long-plan    a long one: 22 steps, 11 deep, five lanes that part and join again
+//
+// CENTIMANUS_DEMO_GITHUB=away: GitHub does not answer in any of them, to look at that.
 
 import { statementOf } from '../atlas/src/work/assignments.ts'
 import { rowOf } from '../atlas/src/work/programs.ts'
 import { viewOf } from '../atlas/src/work/view.ts'
-import { known } from '../conductor/src/known.ts'
+import { known, notKnown as notKnownFact } from '../conductor/src/known.ts'
 import { parseProgram } from '../conductor/src/program.ts'
 
 const MIN = 60_000
@@ -67,13 +70,39 @@ const BROKEN = {
   ],
 }
 
+const LANES = [['maps', 'maps'], ['sync', 'sync'], ['voice', 'voice notes'], ['photos', 'photos'], ['offline', 'working offline']]
+const session = (id, what, needs) => ({ id, kind: 'session', branch: `kit-${id}`, on: 'codex', cap: 6, needs: needs.map((n) => `merged:${n}`), what })
+const KIT = {
+  version: 1,
+  name: 'long-plan',
+  repo: 'C:/work/field-kit',
+  base: 'main',
+  atOnce: 3,
+  steps: [
+    session('store', 'the store', []),
+    session('commands', 'the commands', ['store']),
+    session('pages', 'the pages', ['commands']),
+    ...LANES.map(([k, n]) => session(`${k}-1`, `${n}, first part`, ['pages'])),
+    ...LANES.map(([k, n]) => session(`${k}-2`, `${n}, second part`, [`${k}-1`])),
+    session('case', 'the case and its parts', ['maps-2', 'sync-2']),
+    session('sound', 'sound and light', ['voice-2', 'photos-2']),
+    session('origin', 'where each file came from', ['offline-2']),
+    session('case-built', 'the case, assembled', ['case']),
+    session('tuned', 'sound, tuned', ['sound', 'origin']),
+    session('join', 'everything together', ['case-built', 'tuned']),
+    { id: 'device', kind: 'you', needs: ['merged:join'], what: 'try it on the device' },
+    { id: 'show', kind: 'session', branch: 'kit-show', on: 'claude', needs: ['done:device'], what: 'the page that shows it' },
+    session('film', 'a short film of it', ['show']),
+  ],
+}
+
 const sha = (n) => n.toString(16).padStart(2, '0').repeat(20)
 const pr = (project, number, branch, state, mergedAt = null) => ({ number, state, headRefName: branch, baseRefName: 'main', mergedAt, url: `https://example.test/${project}/pull/${number}`, headRefOid: sha(number) })
 
 // An engine run as the conductor reads one.
 const run = (runId, over) => ({ runId, ended: known(true), how: known('returned'), what: known('complete'), asks: known([]), ownerAlive: known(false), next: known('nothing'), stopPoint: known(null), ...over })
 
-export function createDemoWork({ start = Date.now() } = {}) {
+export function createDemoWork({ start = Date.now(), away = process.env.CENTIMANUS_DEMO_GITHUB === 'away' } = {}) {
   const merged = (days) => new Date(start - days * DAY).toISOString()
   let id = 100
   const said = (program, step, who, minutesAgo, body) => statementOf({ id: ++id, at: start - minutesAgo * MIN, project: 'harbor-site', name: `${program}/${step}`, how: 'add', body, meta: { who } })
@@ -81,6 +110,20 @@ export function createDemoWork({ start = Date.now() } = {}) {
   // In the order the records list them: by project, then name.
   const kept = [
     { project: 'atlas', written: start - 6 * DAY, program: BROKEN },
+    {
+      project: 'field-kit',
+      written: start - 5 * DAY,
+      program: KIT,
+      prs: [
+        ...['store', 'commands', 'pages', 'maps-1', 'sync-1'].map((s, i) => pr('field-kit', 3 + i, `kit-${s}`, 'MERGED', merged(4))),
+        pr('field-kit', 11, 'kit-photos-1', 'OPEN'),
+      ],
+      runs: {
+        'maps-2': [run('en_demomaps2', { ended: known(false), how: known(null), what: known(null), next: known(null), ownerAlive: known(true) })],
+        'voice-1': [run('en_demovoic1', { ended: known(false), how: known(null), what: known(null), next: known(null), ownerAlive: known(true) })],
+      },
+      statements: [],
+    },
     {
       project: 'field-notes',
       written: start - 4 * DAY,
@@ -116,7 +159,7 @@ export function createDemoWork({ start = Date.now() } = {}) {
       program,
       problem: null,
       facts: {
-        prs: known({ byBranch, truncated: false, complete: new Set() }),
+        prs: away ? notKnownFact('gh did not answer: could not connect to github.com') : known({ byBranch, truncated: false, complete: new Set() }),
         rulings: known([]),
         done: known([]),
         runs: new Map(program.steps.map((s) => [s.id, known(k.runs[s.id] ?? [])])),

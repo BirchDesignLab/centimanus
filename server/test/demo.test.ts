@@ -88,7 +88,12 @@ async function builds(port: number): Promise<void> {
 
   const list = await get<WorkProgramsAnswer>('/api/work')
   assert.ok(list.known)
-  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 9, null]])
+  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-kit', 'long-plan', 22, null], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 9, null]])
+
+  const kit = await viewOf('field-kit', 'long-plan')
+  assert.equal(kit.steps.length, 22)
+  assert.deepEqual([...new Set(kit.steps.map((s) => s.eligibility.kind))].sort(), ['done', 'in review', 'ready', 'running', 'waits'])
+  assert.deepEqual(kit.waiting.items.map((i) => [i.kind, i.step]), [['merge', 'photos-1']])
 
   const checkout = await viewOf('harbor-site', 'checkout')
   assert.deepEqual(states(checkout), ['totals: done, withheld', 'address: running, withheld', 'summary: ready, withheld', 'images: in review, withheld', 'tax: stopped, withheld', 'emails: ready, clear', 'try-it: ready, withheld', 'launch: waits, withheld', 'gift-cards: waits, withheld'])

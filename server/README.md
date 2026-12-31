@@ -77,7 +77,7 @@ A read that fails, hangs past 10 seconds, prints something unreadable or prints 
 
 ## A build
 
-The server can say [where each step of a build stands](../atlas/README.md#work-state): who has it, what waits on you, what may start. `work.ts` runs the atlas's own commands (`atlas programs --json`, `atlas work --json`) as child processes and keeps what they print. The server imports nothing of the atlas, and the shapes in `types.ts` are held to what it prints by `server/test/work-types.test.ts`. No page draws it yet.
+The server can say [where each step of a build stands](../atlas/README.md#work-state): who has it, what waits on you, what may start. `work.ts` runs the atlas's own commands (`atlas programs --json`, `atlas work --json`) as child processes and keeps what they print. The server imports nothing of the atlas, and the shapes in `types.ts` are held to what it prints by `server/test/work-types.test.ts`. The inbox page draws it ([web](../web/README.md#builds)).
 
 It reads only when a page asks, since `work` asks GitHub through `gh`:
 
@@ -197,7 +197,7 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 
 ## Scope
 
-The inbox observes recent `codex exec` lanes and Codex desktop app threads, from their rollouts alone. Terminal sessions, approval waits, lane token evidence and links back to Codex are tracked in [#104](https://github.com/BirchDesignLab/centimanus/issues/104). Desktop alerts already run in [the browser](../web/README.md#the-masthead). The demo injects a read-only Room fixture so that polling it cannot reach real accounts or change shared limits. It answers `/api/work` with three made-up programs (`scripts/demo-work.mjs`), with no `gh`, records or child.
+The inbox observes recent `codex exec` lanes and Codex desktop app threads, from their rollouts alone. Terminal sessions, approval waits, lane token evidence and links back to Codex are tracked in [#104](https://github.com/BirchDesignLab/centimanus/issues/104). Desktop alerts already run in [the browser](../web/README.md#the-masthead). The demo injects a read-only Room fixture so that polling it cannot reach real accounts or change shared limits. It answers `/api/work` with four made-up programs (`scripts/demo-work.mjs`), with no `gh`, records or child; with `CENTIMANUS_DEMO_GITHUB=away` GitHub answers none of them.
 
 ## Code map
 

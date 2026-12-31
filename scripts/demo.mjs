@@ -11,7 +11,7 @@
 // then again, and one a minute old that moves at the pace it really ran. One more is an engine run,
 // made up and written to disk under the demo's data folder as the engine writes one, then read by
 // the engine's own loop (scripts/demo-engine.mjs). The sessions are on a made-up wire too, kept in
-// memory (scripts/demo-wire.mjs): claims, messages and one question to answer. Three made-up programs
+// memory (scripts/demo-wire.mjs): claims, messages and one question to answer. Four made-up programs
 // stand behind /api/work (scripts/demo-work.mjs), kept in memory too. Nothing here reads Claude Code's
 // settings or the desktop app's records.
 
