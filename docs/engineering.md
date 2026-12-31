@@ -34,6 +34,7 @@ The [sensitive path map](../scripts/ci/sensitive.json) is authoritative. Each ro
 | S12 · Edits by hand on the canvas | An answer writes over what the person set | [Design](../atlas/test/canvas-design.test.ts) |
 | S13 · What is shared with a vendor | A message sent again counts as a second one | [Talk](../talk/test/talk.test.ts) |
 | S14 · Start from the page | A confirm starts another launch than the one shown | [Go](../server/test/go.test.ts) |
+| S16 · What the engine pushes | A listed name goes out with `--then` | [Outgoing](../engine/test/outgoing.test.ts) |
 
 The [rules check](../scripts/ci/rules.mjs) requires coverage for newly watched files and rejects stale patterns. A change in an area needs a proof test in that area or a specific explanation in the PR body. See [contributing](../CONTRIBUTING.md#sensitive-paths).
 
