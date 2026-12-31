@@ -40,6 +40,14 @@ test('a step is what each window moved; a reset, a fall, or a window not named i
   assert.deepEqual(stepOf(reading(0, 10, 5), { at: T0 + 1000, windows: [{ usedPercent: 12, windowMinutes: 300, resetsAt: FIVE_RESET }] }), { fiveHour: 2, weekly: null })
 })
 
+test('a window that the account does not have is not known and is not a reset', () => {
+  const weeklyAlone = (n: number, weekly: number): Limits => ({ at: T0 + n * 1000, source: 'live', windows: [{ usedPercent: weekly, windowMinutes: 10080, resetsAt: WEEK_RESET }] })
+  const m = new Meter(() => T0)
+  m.look('codex', weeklyAlone(0, 11))
+  assert.deepEqual(m.finish(m.begin('codex'), { started: true, usage: null }, weeklyAlone(1, 12)), { fiveHour: null, weekly: 1, overlapped: 0 })
+  assert.deepEqual(m.totals().codex, { calls: 1, usageUnknown: 1, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, readings: 2, fiveHour: null, weekly: 1, reset: { fiveHour: false, weekly: false } })
+})
+
 test("the meter: a call's points are from the reading before it, and a room check's reading counts only while none of the vendor's calls is out", () => {
   const m = new Meter(() => T0)
   m.look('codex', reading(0, 10, 5))

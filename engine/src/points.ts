@@ -10,7 +10,8 @@
 // developer's own use, land in whichever call's span they fall in.
 //
 // A window that reset between two readings (its reset time moved, or its used percent fell) gives
-// null for that step: not known, never a negative.
+// null for that step: not known, never a negative. So does a window that a reading does not name (an
+// account may have no five-hour one), which is not a reset.
 
 import type { Vendor } from './budget.ts'
 import type { Limits, Window } from './seats/room.ts'
@@ -90,12 +91,14 @@ export class Meter {
     const t = this.v[vendor]
     const step = t.last ? stepOf(t.last, l) : null
     if (step) {
-      if (step.fiveHour === null) t.reset5 = true
+      // A reset is said only of a window that both readings name.
+      const named = (long: boolean): boolean => Boolean(windowOf(t.last as Limits, long) && windowOf(l, long))
+      if (step.fiveHour === null) t.reset5 ||= named(false)
       else {
         t.fiveHour += step.fiveHour
         t.any5 = true
       }
-      if (step.weekly === null) t.resetW = true
+      if (step.weekly === null) t.resetW ||= named(true)
       else {
         t.weekly += step.weekly
         t.anyW = true
