@@ -224,14 +224,26 @@ Free. Asks a live run to end as Ctrl+C in its terminal does, for a run that has 
 
 ```
 npm run -s engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>
+npm run -s engine -- folder --unlink <folder>
 ```
 
-Free. Makes the worktree a step is worked in, and prints `{ folder, made, branch, head, from }`. `--at` must be beside the repository: in the folder its own checkout is in, and not inside another repository.
+Free. Makes the worktree a step is worked in, and prints `{ folder, made, branch, head, from, brought }`. `--at` must be beside the repository: in the folder its own checkout is in, and not inside another repository.
 
 - **The folder is there.** It must be a worktree of that repository on that branch. Then it is left as it is, with `made: false` and `from: null`. Anything else there is refused with what it is.
 - **It is not there.** The base is fetched from `origin`, with a limit of a minute and with nothing that could ask a question. The folder is made on a new branch from `origin/<base>` that tracks nothing. A local branch of that name is used as it is. One that is only on `origin` is refused, with the command that brings it. A fetch that fails refuses, since an old base may lack what the step needs. A repository with no remote starts from its local base, and that is said on standard error.
 
 It never removes, resets, moves or cleans anything. The fetch moves the remembered `origin/<base>`, never a branch of yours. The repository's own `post-checkout` hook runs when the worktree is made.
+
+**What goes along.** Git brings only what it tracks. A project names the rest in Claude Code's own two places, read in the main checkout, and it holds for Codex and Claude alike:
+
+- **Copied:** the files that `.worktreeinclude` names, in `.gitignore` syntax, and that git ignores. A tracked file is never copied. Over 2,000 files or 200 MB nothing is copied, and it says to link the folder.
+- **Linked:** the folders in `worktree.symlinkDirectories`, in `.claude/settings.json` and `.claude/settings.local.json`. A junction on Windows, a symlink elsewhere. The folder must be in the main checkout and ignored by git.
+
+It brings what is missing each time it is asked, and writes over nothing. It follows no link, and never brings git's own folder or another worktree. The step's tree stays clean: a link that would show gets a line in git's shared `info/exclude`, which stays there, and a copied file that would show is taken away again. What could not be brought costs nothing but a note. A `CLAUDE.md`, `AGENTS.md` or `.claude/CLAUDE.md` that git ignores and that is not in the folder is said, since the agent then works without it. `brought` is `{ copied, linked, left, notes }`: `left` is what was there already, and a list holds 50 at most.
+
+- **A copied file can be read by the agent, and may be sent to its vendor.** Think of that before you name a `.env`.
+- **What an agent writes through a link lands in the main checkout.** Where it may add packages, install `node_modules` in the folder and do not link it.
+- **Take the links off before you remove the folder.** On Windows `git worktree remove`, with `--force` or without, deletes what is behind a junction ([seen](../scripts/probes/README.md#worktree-linksmjs-12-31-26)). `folder --unlink <folder>` takes off the links that this command made there and no other, and prints `{ folder, unlinked, left, notes }`. It removes no file, no folder and no worktree. It ends with 1 when one of its links is still there.
 
 ## How a run goes
 
@@ -308,6 +320,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **Whoever starts a run can know which it became.** Its id is written before its first call, never over a file, and a run whose id cannot be written makes no call. Proved by `expect.test.ts`.
 - **`stop` ends a live run as Ctrl+C does, and changes nothing else.** Proved by `stop.test.ts`.
 - **`folder` never touches what is there.** Proved by `folder.test.ts`, on real git with a bare `origin`.
+- **What goes along into a step's folder comes from the main checkout alone, through no link, and leaves the tree clean.** Taking a link off leaves what is behind it. Proved by `bring.test.ts`, on real git with real links.
 - **Run folders and declared checkout outputs are checked for containment.** The run folder and every output must land inside the worked repo and be ignored by git, through links and junctions, and a refused launch writes nothing in the folder. Proved by `runfolder.test.ts`, `shortpath.test.ts`, `preflight.test.ts` and `guarded.test.ts`.
 - **One checkout has one owner.** A second run on a checkout is refused while the first runs. A run that died leaves its record until `clear --release`, and a live run is never released. Proved by `guarded.test.ts`, `lifecycle.test.ts` and `checkout.test.ts`.
 - **The journal is append only and survives a torn write.** Lines are numbered from 1 with no gaps, and a write cut short is mended on open. Proved by `journal.test.ts`.
@@ -428,6 +441,7 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 | `show.ts` | `--show`, `--expect` and `--run-id-file`: what a look prints, and the digest that holds a start to it. |
 | `stop.ts` | `stop`: leaves the request beside the run's registration and says what became of it. |
 | `folder.ts` | `folder`: the worktree a step is worked in. |
+| `bring.ts` | What goes along into it besides what git tracks, and `--unlink`. |
 | `continue.ts` | Works out how to go on from a run that ended, from what it left. |
 | `branch.ts` | A run paid for again from one of its calls: the journal's calls, the replay, the commit, the refusals, the ask, the free walk and the worktree. |
 | `keep.ts` | Keeps a finished run's folder in the data folder, and says where a run's records are read from now. |

@@ -587,3 +587,12 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 - **A wave, with `--kit <the kit's folder> --profile <name>`:** the real sdd-kit (1.7.26) was put in the step's folder and a wave of one task looked at in 3 s, every seat named. The folder's tree stayed clean, and a second look said the same launch. No wave was started.
 - **A start that goes through, with `--paid codex` and `--paid claude`, 12-31-26, Windows 11:** both work under an engine that is its own process with no console. Each brief was read-only with a cap of 1. The go named the run after 2 s (Codex, gpt-6-luna at low effort) and 3.5 s (Claude, Haiku, with the small Haiku call before it that the look had told of), the same ticket posted again was answered with that run, and both runs ended complete with the answer asked for and a clean tree.
 - **Not looked at:** a real wave from the page, a writable brief, a start while the server is restarted, macOS and Linux.
+
+## worktree-links.mjs, 12-31-26
+
+`node scripts/probes/worktree-links.mjs`. Asked: how does git take a link to a folder in a worktree (#53)? In throwaway repositories under `sandbox/`, each with an ignored `node_modules` and a worktree with a link to it. It pays for nothing. Windows 11, git 2.53.0.windows.2, the link a junction:
+
+- **Removing the worktree deletes what is behind the link.** `git worktree remove` did it without `--force` too, said nothing and ended with 0. With the link taken off first, the main checkout kept its folder.
+- **`git clean -fdx` in the worktree** left what is behind the link alone.
+- **Git goes through a junction as through a folder.** `ls-files --others` lists the files behind it, so what is listed is not known to be in the checkout. A rule `node_modules/` matches the junction, and the tree is clean. With no rule it shows as `?? node_modules/`.
+- **Not looked at:** macOS and Linux, where git takes a symlink for a file and that rule does not match it, a true symlink on Windows, other git versions.
