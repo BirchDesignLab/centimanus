@@ -54,8 +54,8 @@ test('for every end of a run the page offers the one way on that the server take
     assert.match(stop.says, says, name)
     const mine = !offers(stop, left ?? null) ? null : stop.kind === 'gone' ? 'see' : stop.kind === 'answer' ? 'answer' : stop.kind === 'decide' ? 'decisions' : 'as it is'
     assert.equal(mine, way, name)
-    // The server takes no other way, and refuses this one only for what the run left (left.ts).
-    for (const [w, what] of Object.entries(asks)) if (w !== way && !(stop.kind === 'decide' && w === 'decisions') && !(stop.kind === 'review' && w === 'as it is')) assert.notEqual(runWaits([s], what), null, `${name}: ${w}`)
+    // The server takes no other way, and refuses this one only for what the run left (left.ts; a wave's, the engine).
+    for (const [w, what] of Object.entries(asks)) if (w !== way && !(stop.kind === 'on' && left?.known === false && w === 'as it is') && !(stop.kind === 'decide' && w === 'decisions') && !(stop.kind === 'review' && w === 'as it is')) assert.notEqual(runWaits([s], what), null, `${name}: ${w}`)
     if (way !== null && way !== 'see') assert.equal(runWaits([s], asks[way] as GoRun), null, name)
     // Which of the two it was is not known here, so no words claim it.
     if (name === 'broke' || name === 'unkept' || name === 'threw') assert.doesNotMatch(stop.says, /threw|broke|fail/i)

@@ -112,7 +112,8 @@ export const ENDINGS: Ending[] = [
   { name: 'a question', script: 'brief.js', end: stopped('brief'), way: 'answer', says: /waits for your answer/ },
   { name: 'a stop with no point', script: 'sdd-task.js', end: stopped(undefined), way: null, says: /does not say where/ },
   { name: 'a wave with a task parked', script: 'sdd-wave.js', end: { how: 'returned', next: 'new-wave', outcome: { what: 'parked', task: 2, parked: 1 } }, left: left({ others: [finding] }), way: 'as it is', says: /left a task parked/ },
-  { name: 'a wave whose child failed', script: 'sdd-wave.js', end: stopped(undefined, 'new-wave', { task: 2 }), left: UNREAD, way: 'as it is', says: /failed before it gave a result/ },
+  { name: 'a wave whose child failed', script: 'sdd-wave.js', end: stopped(undefined, 'new-wave', { task: 2 }), left: left({ problem: 'the child threw' }), way: 'as it is', says: /failed before it gave a result/ },
+  { name: 'a wave, its result not to be read', script: 'sdd-wave.js', end: stopped(undefined, 'new-wave', { task: 2 }), left: UNREAD, way: null, says: /failed before it gave a result/ },
   { name: "a wave's own head check", script: 'sdd-wave.js', end: stopped('precondition:verifyHead', 'new-wave', { task: 2 }), left: left({ problem: 'another head' }), way: 'as it is', says: /own check of the head/ },
   { name: 'a ruler that escalated', script: 'sdd-wave.js', end: stopped('ruler-review', 'answer', { task: 2 }), left: left({ decide: [finding] }), way: 'decisions', says: /for you to decide on/ },
   { name: 'a ruler, its result not to be read', script: 'sdd-task.js', end: stopped('ruler-concerns'), left: UNREAD, way: null, says: /for you to decide on/ },
@@ -124,4 +125,5 @@ export const ENDINGS: Ending[] = [
   { name: "a review's question", script: 'branch-review.js', end: stopped('fixer'), way: null, says: /takes its answer in a file/ },
   { name: 'a script with no reader, or a run of before', script: 'own.js', end: { how: 'returned' }, way: null, says: /not known here/ },
   { name: 'no end', script: 'sdd-task.js', end: null, way: 'see', says: /named no end/ },
+  { name: 'a review with no end', script: 'branch-review.js', end: null, way: 'see', says: /named no end.*A review is made again in a terminal/ },
 ]

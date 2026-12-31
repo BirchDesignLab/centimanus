@@ -2,12 +2,17 @@
 // what they post. A stand-in answers where the server would. No browser, no server, no network, no engine.
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { known, notKnown } from '../../conductor/src/known.ts'
+import { runsFor } from '../../conductor/src/runs.ts'
+import type { Run } from '../../conductor/src/runs.ts'
 import type { GoLook, RoomReport, RowEngine, RunLeft, SessionState, WorkView } from '../src/types.ts'
 import { buildDetail, toRow } from '../src/view.ts'
+import { itemKey } from '../../web/src/build/words.ts'
 import { asking, ENDINGS, MIN, NOW, ranTo, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
@@ -185,8 +190,23 @@ test('a key that is refused is forgotten, why is said over the field, and typed 
 // What of it can be done, as it is drawn.
 const acts = (d: string): Record<string, boolean> => ({ look: />Look first</.test(d), answer: /placeholder="your answer"/.test(d), decide: /Your decision on spec:S1/.test(d), see: />See what it left</.test(d), again: />Start the step again/.test(d) })
 
+// The run as the conductor reads it from its own folder: the same end as the inbox's row has.
+function readByConductor(t: TestContext, { script, end, left }: (typeof ENDINGS)[number]): Run {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-ends-'))
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }))
+  const [runDir, repo] = [path.join(data, 'run'), path.join(data, 'repo')]
+  for (const d of [runDir, repo, path.join(data, 'engine-runs')]) fs.mkdirSync(d)
+  fs.writeFileSync(path.join(data, 'engine-runs', `${RUN}.json`), JSON.stringify({ runId: RUN, runDir, repo }))
+  const lines = [{ type: 'run_start', runId: RUN, script: `C:\\kit\\${script}`, pid: 1 }, ...(end ? [{ type: 'run_end', ...end }] : [])]
+  fs.writeFileSync(path.join(runDir, 'journal.jsonl'), lines.map((l, i) => `${JSON.stringify({ seq: i + 1, ...l })}\n`).join(''))
+  if (left?.known !== false) fs.writeFileSync(path.join(runDir, 'result.json'), '{}')
+  const runs = runsFor(repo, { data, isAlive: () => false })
+  return (runs.known && runs.value[0]) || assert.fail(JSON.stringify(runs))
+}
+
 test("for every end of a run, its step, what waits and its own sheet say the same and offer the same", async (t) => {
-  for (const { name, script, end, left, way, says } of ENDINGS) {
+  for (const ending of ENDINGS) {
+    const { name, script, end, left, way, says } = ending
     const s = ranTo(RUN, script, end)
     const at = NOW + 3_600_000
     const engine = toRow(s, { now: at, desktop: () => null, desktopKnown: true, engineTouch: () => NOW - 5 * MIN })?.engine ?? null
@@ -196,14 +216,16 @@ test("for every end of a run, its step, what waits and its own sheet say the sam
     const how = end?.how as string | undefined
     const drawn = [await b.sheet(s, at)]
     if (how !== 'precondition') {
-      const w: With = { steps: [step('a')], runs: { a: [end ? { ...asking(RUN), how: known(how ?? null), next: known((end.next as string) ?? null) } as ReturnType<typeof asking> : run(RUN, { ownerAlive: known(false) })] } }
-      const view = viewWith(w)
+      const view = viewWith({ steps: [step('a')], runs: { a: [readByConductor(t, ending)] } })
       const item = view.waiting.items.find((i) => i.runId === RUN)
-      drawn.push(await b.detail(view, 'step:a', null, new Map([[RUN, engine]])))
-      if (item?.kind === 'answer') assert.match(drawn[1] ?? '', says, name)
+      // What the conductor cannot read is not known: the step says so, and there is nothing in the list to act on.
+      assert.equal(item === undefined, left?.known === false || script === 'own.js', name)
+      for (const pick of ['step:a', ...(item ? [`item:${itemKey(item)}`] : [])]) drawn.push(await b.detail(view, pick, null, new Map([[RUN, engine]])))
     }
-    assert.match(drawn[0] ?? '', says, name)
-    for (const d of drawn) {
+    const words = drawn.map((d) => /<div class="go"><p class="build__text">([^<]*)/.exec(d)?.[1] ?? 'no words')
+    if (way !== 'see') assert.deepEqual(words, words.map(() => words[0]), `${name}: the same words`)
+    for (const [i, d] of drawn.entries()) {
+      assert.match(i === 0 ? d : (words[i] as string), way === 'see' && i > 0 ? script === 'branch-review.js' ? /The review died.*made again in a terminal/ : /The run died/ : says, name)
       const { again, ...a } = acts(d)
       assert.deepEqual(a, { look: way === 'as it is' || way === 'answer' || way === 'decisions' || again === true, answer: way === 'answer', decide: way === 'decisions', see: way === 'see' }, name)
       if (left?.known && left.others[0]) assert.match(d, /no test for it/, name)

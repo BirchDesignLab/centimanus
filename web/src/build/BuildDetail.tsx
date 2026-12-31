@@ -139,6 +139,10 @@ function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: 
 
   const lefts = useLefts()
   const acts = waits.map((w) => actOn(view, w, stale, rows, lefts, onChanged)).filter((a) => a !== null)
+  // A run that ended, of which the conductor could not read what it came to, is in no list of what waits: its
+  // stop is said here as on its own sheet, where nothing is to be done about it.
+  const newest = !stale && e.kind === 'not known' && pulls !== null ? runs?.[0]?.run : undefined
+  const unread = newest === undefined ? null : stopOf(newest, rows.get(newest))
   const live = stale ? [] : (runs ?? []).filter((r) => r.is === 'live')
   const again = !stale && s.dispatch.answer === 'withheld' ? (s.dispatch.again ?? null) : null
   const start = offer || again ? fillOf(s) : null
@@ -220,6 +224,7 @@ function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: 
       {waits.map((w) => (
         <SaidOn key={itemKey(w)} view={view} w={w} stale={stale} rows={rows} />
       ))}
+      {newest !== undefined && unread && !offers(unread, lefts.get(newest) ?? null) && <StopSaid run={newest} stop={unread} terminal row={rows.get(newest)} view={view} />}
       {(acts.length > 0 || live.length > 0 || starts) && (
         <Own to="To do it here">
           {acts}

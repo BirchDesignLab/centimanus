@@ -66,8 +66,8 @@ export function stopOf(run: string, e: RowEngine | null | undefined): Stop | nul
   return e.next === 'nothing' ? null : none('It returned, and what it came to is not known here.', `wait ${run}`)
 }
 
-/** Whether there is something to do about it here, as far as what it left is known. */
-export const offers = (stop: Stop, left: RunLeft | null): boolean => (stop.kind === 'decide' ? left?.known === true && left.decide.length > 0 : stop.kind === 'review' ? left?.known === true && left.asIs === true : stop.kind !== 'none')
+/** Whether there is something to do about it here, as far as what it left is known. A wave whose result cannot be read is not gone on from: the engine refuses it. */
+export const offers = (stop: Stop, left: RunLeft | null): boolean => (stop.kind === 'decide' ? left?.known === true && left.decide.length > 0 : stop.kind === 'review' ? left?.known === true && left.asIs === true : stop.kind !== 'none' && !(stop.show && left?.known === false))
 
 export const isLive = (e: RowEngine | null): boolean => e !== null && e.how === null && !e.notRunning
 

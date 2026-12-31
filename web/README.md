@@ -186,7 +186,8 @@ The list has a group "Builds": a row for each program the records keep (name, pr
   - A wave stopped: the page says which it was (a parked task, one that failed, or the wave's own check of the head), and **Go on** runs the tasks that are not done.
   - It asks: **Answer and go on**. A ruler left findings: each with its words, your decision (fix it, stands, verified) and your reason, then **Decide and go on**.
   - A review wants to be made again and its args are good for it: **Review again**.
-  - Anything else (a round of fixes, a review with findings, a parked task) says why it is not settled here, what it left, and the command.
+  - Anything else (a round of fixes, a review with findings, a parked task) says why it is not settled here, what it left, and the command. What it left and could not be read is asked for again when the run's row or the build is next read.
+  - A step, what waits and the run's own sheet say and offer the same (`server/test/go-page.test.ts`, one table of ends).
 - **A run that died** has **See what it left** and, only under that, **Give its folder back**. A step whose newest run died can also be started again, but not when that run was a review, or when an earlier run is complete or may be: the page says which.
 - **Stop** a live run, **Done** on a step that is yours, **Rule** on what waits for a ruling. After each the build is read again.
 - Not paired, the pairing field stands in place of these. A start that gave no run says what is known of it, and never that nothing was paid.
