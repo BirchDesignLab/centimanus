@@ -7,6 +7,7 @@
 // A log and a check's name are somebody else's words. They go into the brief inside a fence that is longer
 // than any in them, and into no command: of an address only the digits of the run and the job are used.
 
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { open } from '../../records/src/db.ts'
@@ -190,10 +191,16 @@ export function fix(argv: string[], io: Io): number {
     to.close()
   }
   if (!kept.ok) return wrong(`${kept.refused}\nNo brief was made.`)
-  // Named by its version, so that a later brief never takes the place of one whose command was printed.
-  const file = path.join(io.env.data, 'briefs', `${kept.id}-${`${program.name}-${step.id}`.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80)}-fix.md`)
+  // Named by its version and its own words, so that a later brief never takes the place of one whose command
+  // was printed: a version is one database's, and two of them may keep their briefs in this folder.
+  const file = path.join(io.env.data, 'briefs', `${kept.id}-${`${program.name}-${step.id}`.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80)}-${createHash('sha256').update(body).digest('hex').slice(0, 12)}-fix.md`)
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, body)
+  try {
+    fs.writeFileSync(file, body, { flag: 'wx' })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    if (fs.readFileSync(file, 'utf8') !== body) return wrong(`${file.replace(/\\/g, '/')} is there with other words. It was left as it is, and no command is printed: move it away and ask again`)
+  }
 
   io.out(`brief ${record}: version ${kept.id} (project ${project})\n  ${file.replace(/\\/g, '/')}\n`)
   if (standing.checks.is === 'failed' && logs.length === 0) io.out('  no log is in it: none of these checks names a job of this repository\n')

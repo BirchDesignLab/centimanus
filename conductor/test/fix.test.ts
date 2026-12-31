@@ -29,12 +29,12 @@ const RUN = 'en_aaaaaaaaaaaaaaaa'
 // A line of a failed job's log as `gh run view --log-failed` prints it.
 const line = (words: string): string => `Tests\tRun the tests\t2026-12-31T19:06:07.1234567Z ${words}\n`
 
-type Given = { rollup?: unknown; mergeable?: string; logs?: (job: string) => string | null; step?: Record<string, unknown>; name?: string; open?: boolean; head?: string; repo?: string }
+type Given = { rollup?: unknown; mergeable?: string; logs?: (job: string) => string | null; step?: Record<string, unknown>; name?: string; open?: boolean; head?: string; repo?: string; data?: string }
 
 function world(g: Given = {}) {
   const root = tmp('conductor-fix')
-  const data = path.join(root, 'data')
-  fs.mkdirSync(data)
+  const data = g.data ?? path.join(root, 'data')
+  fs.mkdirSync(data, { recursive: true })
   const calls: string[][] = []
   const gh: Io['env']['gh'] = (args) => {
     calls.push(args)
@@ -212,7 +212,7 @@ test('fix: keeps the brief, writes it to a file, and prints the command of a ses
   db.close()
   assert.ok(kept?.form === 'versioned')
   assert.deepEqual([kept.heads[0]?.body, kept.heads[0]?.meta.who], [w.brief(), 'dev'])
-  const file = `${slash(w.data)}/briefs/${kept.heads[0]?.id}-site-A-fix.md`
+  const file = `${slash(w.data)}/briefs/${w.briefs()[0]}`
   const command = `npm run engine -- brief ${file} --on codex --repo ${w.folder} --cap 1 --then push`
   assert.equal(got.out.trimEnd().split('\n').at(-1), `  ${command}`)
   const o = parseBrief(command.split(' ').slice(5), { readFile: (f) => fs.readFileSync(f, 'utf8'), readStdin: () => assert.fail('stdin') })
@@ -226,6 +226,32 @@ test('fix: another brief is another version and another file, so a command print
   const files = [1, 2].map(() => /brief (\S+) --on claude /.exec(w.cli('fix', 'site', 'A', '--on', 'claude').out)?.[1] ?? assert.fail('no command'))
   assert.equal(new Set(files).size, 2)
   assert.deepEqual(files.map((f) => /try \d/.exec(fs.readFileSync(f, 'utf8'))?.[0]), ['try 1', 'try 3'])
+})
+
+test('fix: two databases with one data folder keep two briefs, and each printed command reads its own', () => {
+  const data = path.join(tmp('conductor-shared'), "it's data & more")
+  const made = ['one', 'two'].map((said) => {
+    const w = world({ data, repo: `my ${said}`, logs: () => line(`${said} broke`) })
+    const args = words(w.cli('fix', 'site', 'A').out.trimEnd().split('\n').at(-1) as string).slice(1)
+    return { w, said, o: parseBrief(args, { readFile: (f) => fs.readFileSync(f, 'utf8'), readStdin: () => assert.fail('stdin') }), args }
+  })
+  assert.equal(new Set(made.map((m) => m.args[0])).size, 2)
+  for (const { w, said, o, args } of made) {
+    assert.match(path.basename(args[0] as string), /^2-site-A-[0-9a-f]{12}-fix\.md$/, 'both are version 2')
+    assert.match(o.text, new RegExp(`${said} broke`))
+    assert.equal(args[args.indexOf('--repo') + 1], w.folder)
+  }
+})
+
+test('fix: a file that is there with other words is refused and stays as it is; with the same words it is the same brief', () => {
+  const w = world()
+  const first = w.cli('fix', 'site', 'A')
+  const file = path.join(w.data, 'briefs', w.briefs()[0] as string)
+  assert.equal(w.cli('fix', 'site', 'A').out, first.out)
+  fs.writeFileSync(file, 'other words')
+  const got = w.cli('fix', 'site', 'A')
+  assert.deepEqual([got.code, got.out, fs.readFileSync(file, 'utf8')], [2, '', 'other words'])
+  assert.match(got.err, /-fix\.md is there with other words\. It was left as it is, and no command is printed/)
 })
 
 test('fix: the brief says which pull request, branch and base, what failed, the end of each log, and what to do', () => {

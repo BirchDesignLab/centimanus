@@ -14,7 +14,7 @@ A green run, a merged PR and a human decision mean different things. The conduct
 | The program | JSON, kept in the records as kind `program` (see `records/`) |
 | The developer's words | records of kind `ruling` and `done` |
 | A step's brief, as it was asked | records of kind `brief`, named `<program>/<step>` |
-| The brief that mends a step's pull request | records of kind `brief`, named `<program>/<step>/fix`, and a file under `briefs/` in the data folder |
+| The brief that mends a step's pull request | records of kind `brief`, named `<program>/<step>/fix`, and a file under `briefs/` in the data folder, named by the version and a part of the words' digest, and never written over |
 | A plan, as it was when the program was made from it | records of kind `plan`, named after the program |
 | Pull requests | one `gh pr list` call, and one more for the checks of those that are open. `gh` is the only process it starts |
 | Runs | the engine's registrations and journals under the data folder, read only |
