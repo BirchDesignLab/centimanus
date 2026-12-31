@@ -306,6 +306,23 @@ test('no more at once than the program runs, also between two runs of one start,
   assert.deepEqual(r.started(), ['a', 'b'], 'its end is looked at at once')
 })
 
+test('a launch whose first run stopped, and that went on by itself and ended well while the build was read, is judged as at work', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b', ['a'])] })
+  await r.yes()
+  // The read has the first run alone. The second one, its end and its pull request come before the answer.
+  r.world.runs.a = [other('en_first0000001', { what: known('stopped'), next: known('answer') })]
+  let end: Promise<unknown> | null = null
+  r.world.read = async () => {
+    r.world.read = null
+    end = r.finish('a')
+    await r.until('the end was not seen', () => r.state().started[0]?.out === false)
+  }
+  await r.minute()
+  await end
+  assert.equal(r.state().live, true)
+  assert.match(r.state().waits[0] as string, /^a: pull request #\d+ is open/)
+})
+
 // ---------- a pull request that GitHub shows late ----------
 
 const LATE = /^a: its pull request is not seen yet$/
