@@ -284,7 +284,7 @@ export function createAhead(o: AheadOptions): AheadGo {
       const step = l.step ?? a.view.steps.find(({ evidence: { runs } }) => runs.known && runs.value.some((r) => r.run === l.run))?.step
       return step === undefined ? [] : [{ ...l, step }]
     })
-    const young = all.filter((l) => l.opens !== null && now() >= l.opens && now() < l.opens + GRACE_MS && noPull(a.view, l.step))
+    const young = all.filter((l) => steps.includes(l.step) && l.opens !== null && now() >= l.opens && now() < l.opens + GRACE_MS && noPull(a.view, l.step))
     if (young.length > 0) {
       const end = Math.max(...young.map((l) => l.opens as number))
       g.late = was?.end === end ? was : { end, tries: 0 }
