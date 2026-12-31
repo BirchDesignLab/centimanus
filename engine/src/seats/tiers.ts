@@ -22,8 +22,8 @@ export const CLAUDE_TIERS: TierModels = { probe: { model: 'haiku' }, small: { mo
 // Checked 12-14-26 on a ChatGPT login, Codex CLI 0.177.4: gpt-6.3-astra works; 6.3 sol, luna and terra
 // are rejected. Effort high and xhigh are known good; max and ultra were accepted without an error but
 // are unproven.
-// gpt-6-luna (no .3) ran in plain codex exec on 12-16-26 and has not run in the engine: unproven here
-// until the developer pays for that probe.
+// gpt-6-luna (no .3) ran in plain codex exec on 12-16-26, and one read-only brief in the engine on
+// 12-31-26 (scripts/probes/README.md). No kit role has run on it yet.
 export const CODEX_TIERS: TierModels = {
   probe: { model: 'gpt-6-luna', effort: 'low' }, small: { model: 'gpt-6-luna', effort: 'low' },
   build: { model: 'gpt-6.3-astra' }, top: { model: 'gpt-6.3-astra', effort: 'high' },
