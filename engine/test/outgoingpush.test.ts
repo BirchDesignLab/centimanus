@@ -3,12 +3,14 @@
 // pushed, opened or paid for. The name is made up.
 
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { readPrior } from '../src/continue.ts'
 import type { Prior } from '../src/continue.ts'
+import { shells } from '../../conductor/test/shells.ts'
+import type { Shell } from '../../conductor/test/shells.ts'
 import { briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
 import { gitIn } from '../src/outgoing.ts'
 import { stopFile } from '../src/paths.ts'
@@ -104,7 +106,7 @@ for (const [name, way] of Object.entries(WAYS)) {
     assert.match(said, /^nothing was pushed: what would go out holds what is not to leave this machine, in 1 place$/m)
     assert.match(said, /^ {2}commit \w{12}, a\.txt line 2: "big fish"$/m)
     assert.match(said, /^to take it out, rewrite the commits/m)
-    assert.ok(said.split('\n').includes(`  git push origin ${head(s)}:refs/heads/lane`), said)
+    assert.ok(said.split('\n').includes(`  ${pushed(s)[0]}`), said)
     assert.match(said, /^ {2}everywhere: npm run engine -- outgoing --drop "big fish"$/m)
     assert.match(said, /^the work is done and committed here, and was not sent\. This is kept nowhere but above/m)
     if (way.reviews) assert.match(said, /^to review the branch again, which is paid for: /m)
@@ -189,6 +191,46 @@ test('what is looked through is the commit that is pushed: one made after the lo
   }
 })
 
+// Pasted as it is printed, in each shell there is here.
+function pasted(shell: Shell, line: string, cwd: string): void {
+  const got = shell.kind === 'powershell' ? spawnSync(shell.file, ['-NoProfile', '-NonInteractive', '-Command', '-'], { cwd, input: `${line}\n`, encoding: 'utf8', timeout: 50_000 }) : spawnSync(shell.file, ['-s'], { cwd, input: line, encoding: 'utf8', timeout: 50_000 })
+  assert.equal(got.error, undefined, shell.name)
+}
+const byHandIn = (s: Setup): string[] => text(s).split('\n').filter((l) => /^ {2}(git push|gh pr create) /.test(l)).map((l) => l.trim())
+
+test('what is printed to push by hand pushes as the engine does, in each shell: that commit and no tag, whatever git is set to', async () => {
+  const there = shells().flatMap((f) => ('shell' in f ? [f.shell] : []))
+  assert.ok(there.length, 'no shell was found to paste into')
+  // A wave, a review that approves (its own line and that of a refusal), and a branch whose name a shell would read.
+  for (const [branch, review] of [['lane', false], ['lane', true], ["fix/a,b&c'd", false], ['fix/$x;(y)', false]] as const) {
+    const s = world()
+    sh(s.dir, 'branch', '-m', branch)
+    sh(s.dir, 'config', 'push.followTags', 'true')
+    s.reply = (req) => {
+      if (req.label.startsWith('implementer')) return builds(s, 'x')
+      sh(s.dir, 'tag', '-f', '-a', 'noted', '-m', `for ${NAME}`)
+      return undefined
+    }
+    if (review) assert.equal(await reviewCommand(['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex']), 0, text(s))
+    else {
+      listed(s)
+      s.reply = () => {
+        const r = builds(s, NAME)
+        sh(s.dir, 'tag', '-f', '-a', 'noted', '-m', `for ${NAME}`)
+        return r
+      }
+      assert.equal(await waveCommand([...s.argv, '--review', 'none']), 3, text(s))
+    }
+    const line = byHandIn(s).find((l) => l.startsWith('git push')) as string
+    assert.ok(line, text(s))
+    for (const shell of there) {
+      pasted(shell, line, s.dir)
+      assert.deepEqual(sh(s.origin, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').sort(), [`refs/heads/${branch} ${head(s)}`, `refs/heads/main ${s.base}`].sort(), `${shell.name}: ${line}`)
+      sh(s.origin, 'update-ref', '-d', `refs/heads/${branch}`)
+    }
+  }
+})
+
 test('a pull request that gh does not open, or a push that is refused, leaves the free command for what is left', async () => {
   for (const brief of [false, true]) {
     const s = world({ status: 1, out: 'signed out' })
@@ -199,7 +241,7 @@ test('a pull request that gh does not open, or a push that is refused, leaves th
     const t = setup()
     if (brief) t.reply = () => ({ ...builds(t, 'x'), output: 'done' })
     seams.push = (cmd, args) => (args[0] === 'push' ? { status: 1, out: 'rejected' } : runIn(t.dir)(cmd, args))
-    await assert.rejects(go(t), /was not pushed: rejected\n.*free.*\n {2}git push origin [0-9a-f]{40}:refs\/heads\/lane\n {2}gh pr create --base main --head lane$/)
+    await assert.rejects(go(t), /was not pushed: rejected\n.*free.*\n {2}git push --no-follow-tags --recurse-submodules=no origin [0-9a-f]{40}:refs\/heads\/lane\n {2}gh pr create --base main --head lane$/)
   }
 })
 
@@ -217,7 +259,7 @@ test('a name in the name of a file, in a message or in the branch is not said to
   assert.equal(await waveCommand([...s.argv, '--run-id-file', path.join(tmp('engine-id-'), 'id')]), 3, text(s))
   const said = text(s).slice(text(s).indexOf('nothing was pushed: '))
   assert.match(said, /in 4 places/)
-  assert.match(said, /^ {2}git push origin [0-9a-f]{40}:refs\/heads\/<the branch>$/m)
+  assert.match(said, /^ {2}git push --no-follow-tags --recurse-submodules=no origin [0-9a-f]{40}:refs\/heads\/<the branch>$/m)
   assert.doesNotMatch(said, /big.?fish/i)
   assert.deepEqual([s.codex.calls.length, onOrigin(s)], [0, [`main ${s.base}`]])
 })

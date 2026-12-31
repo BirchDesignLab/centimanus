@@ -407,12 +407,21 @@ function openOf(said: Ran): string | null {
   }
 }
 
-// The commands that push a commit and open its pull request, for a person to run. With no `onto` gh takes the
-// default branch.
+// A word of a printed command as PowerShell and bash both read it back. A branch that neither pair of quotes can carry
+// is left to be written by hand, and so is one that is not to be said (no branch has a space in its name).
+const BY_HAND = '<the branch>'
+function word(v: string): string {
+  if (v.endsWith(BY_HAND) || /^[\p{L}\p{N}_./:-][\p{L}\p{M}\p{N}_./:+=@#-]*$/u.test(v)) return v
+  if (!/[$`\\!"\u201c-\u201e]/.test(v)) return `"${v}"`
+  return /['"\u2018-\u201b]/.test(v) ? v.replace(/^(.*:refs\/heads\/)?.*$/, `$1${BY_HAND}`) : `'${v}'`
+}
+
+// The commands that push a commit as the engine itself does, and open its pull request, for a person to run. With no
+// `onto` gh takes the default branch.
 export const byHand = (o: { sha: string; branch: string; onto?: string | undefined; then: Then | null; pushed: boolean }): string[] => [
-  ...(o.pushed ? [] : [`git push origin ${o.sha}:refs/heads/${o.branch}`]),
-  ...(o.then === 'push' ? [] : [`gh pr create${o.onto ? ` --base ${o.onto}` : ''} --head ${o.branch}`]),
-]
+  ...(o.pushed ? [] : [['git', ...pushArgs(o.sha, o.branch)]]),
+  ...(o.then === 'push' ? [] : [['gh', 'pr', 'create', ...(o.onto ? ['--base', o.onto] : []), '--head', o.branch]]),
+].map((words) => words.map(word).join(' '))
 
 // What is left to do with a commit that was approved and is not out, or has no pull request. It is free, so
 // it is said before any command that pays for the review again.

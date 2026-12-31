@@ -59,7 +59,7 @@ function outside(over: (cmd: string, args: string[]) => ReturnType<Runs> | undef
   seams.push = (cmd, args) => over(cmd, args) ?? was(cmd, args)
 }
 // What costs nothing with a commit that was approved, and what is paid for again.
-const PUSH = (s: Setup): string => `git push origin ${head(s)}:refs/heads/lane`
+const PUSH = (s: Setup): string => `${pushed(s)[0]}`
 const OPEN = 'gh pr create --base main --head lane'
 const AGAIN = 'to review the branch again, which is paid for: npm run engine -- review --repo '
 // Each of the words is there, after the one before it.
