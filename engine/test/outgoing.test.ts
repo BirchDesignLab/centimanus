@@ -219,6 +219,77 @@ test('where nothing is known here of what origin has, as before a first push, th
   assert.match(places(pr).join(), /^not known: no branch of origin is known here to open a pull request into\. Ask origin: git fetch origin\. Where it has none yet, push the one it is to go into first$/)
 })
 
+// What origin has is asked for right before a push. Another hand's changes there are made with a clone.
+const asked = (r: Lane, then: 'push' | 'pr' = 'push'): Looked => lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch: 'lane', data: r.data, then, ask: true })
+const refs = (r: Lane): string => sh(r.dir, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/remotes/origin/')
+function moveOn(r: Lane, ...how: string[]): string {
+  const other = path.join(tmp('engine-other-'), 'c')
+  sh(r.dir, 'clone', '-q', r.origin, other)
+  sh(other, 'commit', '-q', '--allow-empty', ...how)
+  sh(other, 'push', '-q', '-f', 'origin', 'main')
+  return sh(other, 'rev-parse', 'HEAD')
+}
+
+test('asked, a branch that is known here counts only where origin has it at that commit: not at another address, and not where it was deleted', () => {
+  for (const spoil of [
+    (r: Lane) => sh(r.origin, 'update-ref', '-d', 'refs/heads/old'),
+    (r: Lane) => {
+      const to = path.join(tmp('engine-pub-'), 'pub.git')
+      sh(r.dir, 'init', '-q', '--bare', '-b', 'main', to)
+      sh(r.dir, 'remote', 'set-url', 'origin', to)
+    },
+  ]) {
+    const r = world()
+    const c = commit(r, { 'a.txt': 'big fish\n' })
+    sh(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/old')
+    sh(r.dir, 'config', 'fetch.prune', 'true')
+    assert.deepEqual([asked(r).is, asked(r).commits], ['clean', 0])
+    const was = refs(r)
+    spoil(r)
+    assert.equal(look(r).is, 'clean', 'by what is known here')
+    assert.deepEqual(places(asked(r)), [`commit ${c}, a.txt line 1: ${FISH}`])
+    assert.equal(refs(r), was, 'nothing here is taken away')
+  }
+})
+
+test('asked, a branch that has moved on there is fetched once, and none that is known here is taken away or written over', () => {
+  const r = world()
+  sh(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/old')
+  sh(r.origin, 'update-ref', '-d', 'refs/heads/old')
+  sh(r.dir, 'config', 'fetch.prune', 'true')
+  const now = moveOn(r, '-m', 'theirs')
+  commit(r, { 'b.txt': 'x\n' })
+  const ran: string[] = []
+  const l = lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch: 'lane', data: r.data, then: 'push', ask: true, git: (args, input) => (ran.push(args[0] as string), gitIn(r.dir)(args, input)) })
+  assert.deepEqual([l.is, l.commits, l.of, ran.filter((x) => x === 'fetch').length], ['clean', 2, 'that origin does not have', 1])
+  assert.equal(sh(r.dir, 'rev-parse', 'refs/remotes/origin/main'), now)
+  assert.match(refs(r), /^origin\/old /m)
+  assert.deepEqual([asked(r, 'pr').is, asked(r, 'pr').commits], ['clean', 2])
+  // Written anew there: what was there before may be nowhere else, so it stays here, and does not count.
+  const was = refs(r)
+  moveOn(r, '--amend', '-m', 'another')
+  assert.deepEqual([asked(r).is, asked(r).commits], ['clean', 3])
+  assert.match(places(asked(r, 'pr')).join(), /^not known: the branch a pull request goes into is not known here as origin has it now/)
+  assert.equal(refs(r), was)
+})
+
+test('where origin does not answer, more is looked through, and what a pull request holds is not known', () => {
+  const r = world()
+  sh(r.dir, 'checkout', '-q', 'main')
+  const old = commit(r, { 'a.txt': 'big fish\n' })
+  sh(r.dir, 'push', '-q', 'origin', 'main')
+  sh(r.dir, 'checkout', '-q', '-B', 'lane')
+  commit(r, { 'b.txt': 'x\n' })
+  assert.deepEqual([asked(r).is, asked(r, 'pr').is], ['clean', 'clean'])
+  sh(r.origin, 'update-ref', '-d', 'refs/heads/main')
+  assert.match(places(asked(r, 'pr')).join(), /^not known: the branch a pull request goes into is not known here as origin has it now/)
+  fs.rmSync(r.origin, { recursive: true, force: true })
+  assert.deepEqual(places(asked(r)), [`commit ${old}, a.txt line 1: ${FISH}`])
+  const pr = asked(r, 'pr')
+  assert.match(places(pr).join(), /^not known: origin did not say what it has now, so what a pull request would hold is not known/)
+  assert.ok(pr.is === 'not known' && pr.detail, 'with what git said of it')
+})
+
 test('what git says that is cut short is never taken for clean', () => {
   const r = world(names('red door'))
   commit(r, { 'a.txt': 'x\n', 'b.txt': 'y\n' })
@@ -433,7 +504,7 @@ test('--repo looks through the branch that is checked out: 0 when it is clean, 3
     return outgoingCommand(['--repo', r.dir], r.data, (l) => said.push(l))
   }
   assert.equal(go(), 0)
-  assert.match(said.join('\n'), /1 commit that origin\/main does not have, and the branch's name\nnothing was found$/)
+  assert.match(said.join('\n'), /1 commit that origin\/main does not have, and the branch's name\nnothing was found\norigin was not asked: this goes by what is known here of it/)
   commit(r, { 'a.txt': 'big fish\n' })
   assert.equal(go(), 3)
   assert.match(said.join('\n'), /, a\.txt line 1: "big fish"/)
@@ -482,7 +553,7 @@ test('a name that is no plain text is not put into a command, and no file name m
 
 test('the note of a look counts the names and gives none', () => {
   const r = world({ names: [{ text: 'big fish', except: ['some/where'] }, { text: 'red door' }] })
-  assert.match(noteOf(r.data, r.dir), /for 2 names of your list and the paths of your home folder and of this checkout's main folder/)
+  assert.match(noteOf(r.data, r.dir), /for 2 names of your list and the paths of your home folder and of this checkout's main folder.*There origin was not asked: this goes by what is known here of it/)
   sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/some/where')
   assert.match(noteOf(r.data, r.dir), /for 1 name of your list and/)
   assert.doesNotMatch(noteOf(r.data, r.dir), /fish|door/)

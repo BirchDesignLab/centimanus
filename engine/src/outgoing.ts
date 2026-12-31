@@ -199,18 +199,55 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 // base: gh tells their words, also of those that a push before this one put on origin. With no `then`, that where
 // a base is known. Where nothing is known of the place it is pushed to, it is the whole history.
 function commitsOf(git: Git, o: Going, read: boolean): { commits: string[]; of: string } {
-  const list = (...not: string[]): string[] => linesOf(git(['rev-list', '--reverse', '--topo-order', o.sha, ...not]))
+  const list = (...not: Ref[]): string[] => linesOf(git(['rev-list', '--reverse', '--topo-order', '--stdin'], [o.sha, ...not.map((r) => `^${r.id}`)]))
   const whole = (): { commits: string[]; of: string } => ({ commits: list(), of: 'of its whole history, since what is there already cannot be told' })
   if (!read) return whole()
-  const known = linesOf(git(['for-each-ref', '--format=%(refname) %(symref)', 'refs/remotes/origin/'])).map((l) => l.split(' ') as [string, string | undefined])
+  const known = refsOf(git)
   if (!known.length) {
     if (o.then === 'pr') throw new NotKnown('no branch of origin is known here to open a pull request into. Ask origin: git fetch origin. Where it has none yet, push the one it is to go into first')
     return whole()
   }
-  const base = o.then === 'push' ? null : o.onto ? `refs/remotes/origin/${o.onto}` : known.find(([name]) => name === 'refs/remotes/origin/HEAD')?.[1] ?? null
-  if (base && known.some(([name]) => name === base)) return { commits: list('--not', base), of: `that ${base.replace('refs/remotes/', '')} does not have` }
-  if (o.then === 'pr') throw new NotKnown('the branch a pull request goes into is not known here. Ask origin: git remote set-head origin --auto')
-  return { commits: list('--not', '--remotes=origin'), of: 'that origin does not have' }
+  const into = o.then === 'push' ? null : o.onto ? `${REMOTE}${o.onto}` : known.find((r) => r.name === `${REMOTE}HEAD`)?.to
+  const base = known.find((r) => r.name === into)
+  if (!base && o.then === 'pr') throw new NotKnown('the branch a pull request goes into is not known here. Ask origin: git remote set-head origin --auto')
+  const have = o.ask ? stillThere(git, base ? [base] : known, base !== undefined) : base ? [base] : known
+  if (!base) return have.length ? { commits: list(...have), of: 'that origin does not have' } : whole()
+  if (!have.length) throw new NotKnown('the branch a pull request goes into is not known here as origin has it now. Ask origin: git fetch origin')
+  return { commits: list(...have), of: `that ${base.name.replace('refs/remotes/', '')} does not have` }
+}
+
+// A branch of origin as it is known here. `to`: the one that origin's HEAD stands for.
+type Ref = { id: string; name: string; to: string | undefined }
+const REMOTE = 'refs/remotes/origin/'
+const refsOf = (git: Git): Ref[] =>
+  linesOf(git(['for-each-ref', '--format=%(objectname) %(refname) %(symref)', REMOTE])).map((l) => {
+    const [id, name, to] = l.split(' ') as [string, string, string | undefined]
+    return { id, name, to }
+  })
+
+// Those of `refs` that origin has now, at that very commit. One that has only moved on there is fetched, once. What is
+// known here may be the last that holds somebody's work, so none is taken away, or written over by a branch that
+// does not follow it. With no answer none counts, and with `must` it cannot be told.
+function stillThere(git: Git, refs: Ref[], must: boolean): Ref[] {
+  const there = (): Map<string, string> => new Map(linesOf(git(['ls-remote', '--heads', 'origin'])).map((l) => {
+    const [id, name] = l.split('\t') as [string, string | undefined]
+    return [String(name).replace('refs/heads/', REMOTE), id]
+  }))
+  try {
+    const now = there()
+    const moved = refs.filter((r) => now.has(r.name) && now.get(r.name) !== r.id).map((r) => `${r.name.replace(REMOTE, 'refs/heads/')}:${r.name}`)
+    if (!moved.length) return refs.filter((r) => now.get(r.name) === r.id)
+    try {
+      git(['fetch', '--quiet', '--stdin', '--refmap=', '--no-tags', '--no-prune', '--no-recurse-submodules', '--no-auto-maintenance', '--no-write-fetch-head', 'origin'], moved)
+    } catch {
+      // So it ends too where one of them was not brought and the others were.
+    }
+    const then = there()
+    return refsOf(git).filter((r) => refs.some((x) => x.name === r.name) && then.get(r.name) === r.id)
+  } catch (e) {
+    if (must) throw new NotKnown('origin did not say what it has now, so what a pull request would hold is not known', e instanceof NotKnown ? e.detail : '')
+    return []
+  }
 }
 
 // `blob`: null for a submodule, which holds no text of this repository. `olds`: the file in each parent.
@@ -319,8 +356,8 @@ function wordsOf(commit: Buffer): string[] {
 // `at`: where it is, as a terminal prints it, and `quiet` with no name in it.
 type Place = { at: string; quiet: string; want: Want }
 // `then`: what the push is for, null for a look alone. `onto`: the branch its pull request goes into, where that is
-// not origin's default.
-export type Going = { repo: string; sha: string; branch: string; then?: Then | null; onto?: string | undefined }
+// not origin's default. `ask`: right before a push, which needs origin anyway: what it has now is asked for.
+export type Going = { repo: string; sha: string; branch: string; then?: Then | null; onto?: string | undefined; ask?: boolean }
 export type Looked = Going & { origin: string | null; commits: number; of: string; unread: number } & (
   | { is: 'clean' }
   | { is: 'private' }
@@ -346,7 +383,7 @@ function wantsOf(git: Git, list: Listed, origin: string | null): Want[] {
 }
 
 // Looks through all that a push of `sha` as `branch` would put on origin, and its pull request with it: each
-// commit by itself, since one that adds a name and one that takes it out again both go out. Nothing is fetched. It
+// commit by itself, since one that adds a name and one that takes it out again both go out. It
 // never throws: what cannot be looked through is `not known`. `git`: a test's own.
 export function lookThrough(o: Going & { data: string; git?: Git }): Looked {
   const got = { repo: o.repo, sha: o.sha, branch: o.branch, origin: null as string | null, commits: 0, of: '', unread: 0 }
@@ -410,6 +447,8 @@ export function lookThrough(o: Going & { data: string; git?: Git }): Looked {
 // ---------- what is said of it ----------
 const MOST = 20
 const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
+// Of a look that is not right before a push.
+const NOT_ASKED = 'origin was not asked: this goes by what is known here of it, which git fetch origin brings up to date'
 const wantSays = (w: Want, quiet: boolean): string => (quiet && w.name !== null ? `name ${w.name} of your list` : w.says)
 
 export function seenLine(l: Looked): string {
@@ -463,7 +502,7 @@ export function noteOf(data: string, repo: string): string {
   if (here(list.private)) return 'what goes out is not looked through before it is pushed: this repository is on your private list'
   const n = list.names.filter((x) => !here(x.except)).length
   const [names, none] = list.names.length ? [`${count(n, 'name')} of your list and `, ''] : ['', `. You have no list of names, so only these paths are looked for: ${COMMAND} --add <text>`]
-  return `what goes out is looked through before it is pushed, for ${names}the paths of your home folder and of this checkout's main folder: with one found, nothing is pushed${none}`
+  return `what goes out is looked through before it is pushed, for ${names}the paths of your home folder and of this checkout's main folder: with one found, nothing is pushed. What is on the branch now is looked through already. There ${NOT_ASKED}${none}`
 }
 
 // The push of one commit and nothing beside it: no tag and no submodule goes along that nobody looked
@@ -521,6 +560,7 @@ export function outgoingCommand(argv: string[], data: string, say: (line: string
     const l = lookThrough({ repo: o.repo, sha: said(['rev-parse', '--verify', 'HEAD^{commit}']), branch: said(['branch', '--show-current']), data })
     const held = heldBack(l, false)
     for (const line of held ? [held.why, ...held.lines] : [seenLine(l), ...(l.is === 'clean' ? ['nothing was found'] : [])]) say(line)
+    if (l.is !== 'private') say(NOT_ASKED)
     return l.is === 'found' ? 3 : l.is === 'not known' ? 2 : 0
   }
   const { file, list, exists, problem } = readList(data)

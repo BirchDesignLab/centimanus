@@ -149,6 +149,20 @@ test('it is asked again right before the push: a name that came with a fix, or a
   }
 })
 
+test('origin is asked right before the push: what it no longer has goes out anew, and is looked through', async () => {
+  const s = world()
+  listed(s)
+  fs.writeFileSync(path.join(s.dir, 'old.txt'), `${NAME}\n`)
+  sh(s.dir, 'add', '-A')
+  sh(s.dir, 'commit', '-q', '-m', 'earlier')
+  sh(s.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/old')
+  sh(s.origin, 'update-ref', '-d', 'refs/heads/old')
+  s.reply = () => ({ ...builds(s, 'x'), output: 'done' })
+  assert.equal(await briefCommand([...briefOf(s), '--then', 'push']), 3, text(s))
+  assert.match(text(s), /old\.txt line 1: "big fish"/)
+  assert.deepEqual([s.outward, onOrigin(s)], [[], [`main ${s.base}`]])
+})
+
 test('what is looked through is the commit that is pushed: one made after the look stays here, and no pull request takes its words', async () => {
   for (const more of [[], ['--review', 'none'], ['--then', 'push']]) {
     const s = world()

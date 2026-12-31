@@ -510,7 +510,7 @@ const nothingPushed = (why: string, ...more: string[]): number => {
 }
 // What a push of --then is asked right before it goes, whichever command came to it (outgoing.ts).
 const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held => (sha, branch) => {
-  const l = lookThrough({ repo, sha, branch, then, onto, data: dataDir() })
+  const l = lookThrough({ repo, sha, branch, then, onto, data: dataDir(), ask: true })
   const held = heldBack(l, quiet)
   if (held) return { why: held.why, lines: [...held.lines, ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }))] }
   say(seenLine(l))
