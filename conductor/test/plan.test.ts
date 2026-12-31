@@ -440,7 +440,7 @@ test('plan --draft: a Steps section for the plan, a row for each task, needs rea
   assert.ok(s.out.indexOf('read from the text') < s.out.indexOf('## Steps'), s.out)
   assert.match(s.out, /look at them/)
   assert.match(s.out, /from a line of its section: F3 \(line 15\), 4 \(lines 19, 20\)\n/)
-  assert.match(s.out, /no line says, so the step before it: 1, 2\n/)
+  assert.match(s.out, /no need read from a line, so the step before it: 1, 2\n/)
   assert.equal(fs.existsSync(w.records), false)
   assert.deepEqual(fs.readdirSync(path.join(w.repo, 'docs')), ['plan.md'])
 
@@ -498,4 +498,15 @@ test('plan: a you step with other words is said, since a done said for it still 
   const s = w.plan()
   assert.equal(s.code, 0, s.err)
   assert.match(s.out, /note: step go: its what changed: if you said it is done, that still counts\n/)
+})
+
+test('plan --draft: what is left of a needs line after the last task it names is said, not read', () => {
+  const w = world()
+  const needs = ['Depends on tasks 1 to 3.', 'Depends on tasks 1-3.', 'Depends on: nothing.', 'Depends on task 1 (the store), `2`.', 'Needs 1 and 2']
+  w.write(`## Task 1: a\n\n## Task 2: b\n\n## Task 3: c\n\n${needs.map((n, i) => `## Task ${i + 4}: x\n\n${n}\n`).join('\n')}`)
+  const s = w.plan('--draft')
+  assert.equal(s.code, 0, s.err)
+  assert.match(s.out, /\n  not understood, so look at each: line 9 \("to 3\."\), line 13 \("1-3\."\), line 17 \("nothing\."\)\n/)
+  assert.match(s.out, /from a line of its section: 4 \(line 9\), 7 \(line 21\), 8 \(line 25\)\n/)
+  assert.match(s.out, /no need read from a line, so the step before it: 1, 2, 3, 5, 6\n/)
 })

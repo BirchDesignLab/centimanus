@@ -356,22 +356,23 @@ export function rowSteps(table: Table, kept: readonly { id: string; kind: StepKi
 // A line that says what a task needs, and what follows the word: `Depends on tasks 1, 2 and 4.`
 const NEEDS_LINE = /^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?(?:depends on|needs)(?![\p{L}\p{N}])[ \t]*:?(?:\*\*|__)?[ \t]*:?(.*)$/iu
 
-// The tasks of the plan such a line names, up to the first word that is none.
-function needsIn(said: string, names: ReadonlySet<string>): string[] {
+// The tasks of the plan such a line names, up to the first word that is none, and the words left over.
+function needsIn(said: string, names: ReadonlySet<string>): { found: string[]; left: string } {
   const found: string[] = []
+  const got = (): { found: string[]; left: string } => ({ found, left: /[\p{L}\p{N}]/u.test(rest) ? rest.trim() : '' })
   let rest = said.trim().replace(/^tasks?\b[ \t]*/i, '')
   for (;;) {
     const m = /^[`*]*(?:tasks?[ \t]+)?([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)[`*]*/.exec(rest)
-    if (!m || !names.has(m[1] as string)) return found
+    if (!m || !names.has(m[1] as string)) return got()
     found.push(m[1] as string)
     rest = rest.slice(m[0].length).replace(/^[ \t]*\([^()]*\)/, '')
     const between = /^[ \t]*(?:,[ \t]*(?:and\b|&)?|and\b|&)[ \t]*/.exec(rest)
-    if (!between) return found
+    if (!between) return got()
     rest = rest.slice(between[0].length)
   }
 }
 
-export type Draft = { table: string; read: { step: string; lines: number[] }[]; supposed: string[] }
+export type Draft = { table: string; read: { step: string; lines: number[] }[]; supposed: string[]; unread: Line[] }
 
 /**
  * A table for a plan's tasks, one row each in the plan's order, id and branch made from the task's
@@ -393,12 +394,16 @@ export function draftSteps(all: readonly Task[], program: string): Draft | { fau
   const names = new Set(tasks.map((t) => t.name))
   const read: Draft['read'] = []
   const supposed: string[] = []
+  const unread: Line[] = []
   const rows = tasks.map((task, i) => {
     const needs = new Set<string>()
     const lines: number[] = []
     for (const line of task.body) {
       const said = NEEDS_LINE.exec(line.text)?.[1]
-      const found = said === undefined ? [] : needsIn(said, names).filter((n) => n !== task.name)
+      if (said === undefined) continue
+      const got = needsIn(said, names)
+      if (got.left !== '') unread.push({ n: line.n, text: got.left })
+      const found = got.found.filter((n) => n !== task.name)
       for (const n of found) needs.add(n)
       if (found.length > 0) lines.push(line.n)
     }
@@ -410,7 +415,7 @@ export function draftSteps(all: readonly Task[], program: string): Draft | { fau
     }
     return `| ${task.name} | ${task.name} | ${[...needs].join(', ')} |  | ${program}-${task.name} |\n`
   })
-  return { table: `| Step | Tasks | Needs | Cap | Branch |\n|---|---|---|---|---|\n${rows.join('')}`, read, supposed }
+  return { table: `| Step | Tasks | Needs | Cap | Branch |\n|---|---|---|---|---|\n${rows.join('')}`, read, supposed, unread }
 }
 
 // ---------- the tasks a step names ----------
