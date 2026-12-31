@@ -359,6 +359,15 @@ test('a name is found where a comment is wrapped inside it, and right after an e
   assert.ok(Date.now() - from < 15_000)
 })
 
+test("a folder's path is found as Claude Code names the folder it keeps for it", () => {
+  for (const [home, at] of [[HOME, 'C--Users-mira-site'], ['C:\\Users\\mira.of the\\big_x', 'c--Users-mira-of-the-big-x']] as const) {
+    process.env.USERPROFILE = process.env.HOME = home
+    const r = lane()
+    const c = commit(r, { 'a.txt': `~/.claude/projects/${at}/a.jsonl\nC--Users-miranda\nC-Users-mira\n` })
+    assert.deepEqual(places(look(r)), [`commit ${c}, a.txt line 1: the path of your home folder`])
+  }
+})
+
 test("the home folder's path is found after an escape", () => {
   const r = lane()
   const c = commit(r, { 'a.txt': "'x\\nc:/users/mira'\n" })

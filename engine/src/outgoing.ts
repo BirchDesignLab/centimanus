@@ -87,7 +87,8 @@ const wordsIn = (text: string): string[] => text.normalize('NFC').split(/[\s_\p{
 const BETWEEN = '(?:[^\\S\\n]|[_\\p{Pd}]|%20|\\n(?:[ \\t]*[>*#/;])*)*'
 const nameRe = (text: string): RegExp => new RegExp(wordsIn(text).map(escaped).join(BETWEEN), 'giu')
 
-// A folder's path in each way it is written: either slash, doubled or not, a drive as `C:`, `/c` or `c%3A`.
+// A folder's path in each way it is written: either slash, doubled or not, a drive as `C:`, `/c` or `c%3A`. And as
+// Claude Code names the folder it keeps for it: the drive, two dashes, and a dash for all but letters and digits.
 // Null for one that is a root alone, which is in every path.
 function pathRe(dirs: string[]): RegExp | null {
   const SLASH = '(?:[\\\\/]|%5c|%2f)+'
@@ -95,7 +96,8 @@ function pathRe(dirs: string[]): RegExp | null {
     const parts = dir.normalize('NFC').split(/[\\/]+/).filter(Boolean)
     const drive = /^([a-z]):$/i.exec(parts[0] ?? '')?.[1]
     const rest = parts.slice(drive ? 1 : 0).map((p) => escaped(p).replaceAll('\\u{20}', '(?: |%20)')).join(SLASH)
-    return rest ? [`${drive ? `${drive}(?::|%3a)?` : ''}${SLASH}${rest}`] : []
+    const dashed = parts.slice(1).map((p) => p.replace(/[^a-z0-9]/giu, (c) => `(?:${escaped(c)}|-)`)).join('-')
+    return rest ? [`${drive ? `${drive}(?::|%3a)?` : ''}${SLASH}${rest}`, ...(drive ? [`${drive}--${dashed}`] : [])] : []
   })
   return ways.length ? new RegExp(ways.join('|'), 'giu') : null
 }
