@@ -441,6 +441,25 @@ test('a named step that the person started by hand is waited for between two run
   }
 })
 
+test('one that ends badly while the last read before another start is out: that start is not made, and it is read once more', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b')] })
+  const l = await r.go.look({ key: KEY, what: { step: { project: 'example', program: 'site', id: 'a' } } })
+  assert.ok(l.ok && l.ticket)
+  // Looked at before it was begun by hand, so that it is one of the two.
+  const { ticket } = await r.looked()
+  assert.ok((await r.go.start({ key: KEY, ticket: l.ticket })).ok)
+  await atTheLast(r, async () => {
+    const [a] = r.outs
+    assert.ok(a)
+    r.world.runs.a = [other(a.run, { what: known('stopped'), asks: known(['Which one?']), next: known('answer'), stopPoint: known('brief') })]
+    a.exit(3)
+    await new Promise((res) => setImmediate(res))
+  }, ticket)
+  await r.settled()
+  ended(r, 'stop', /^a: /, 'a')
+  assert.equal(r.seen.starts.length, 1)
+})
+
 test('one for a step of the same name in another build is nothing to it', async (t) => {
   const r = rig(t, { steps: [step('a')] })
   const l = await r.go.look({ key: KEY, what: { step: { project: 'example', program: 'other', id: 'a' } } })
@@ -646,6 +665,48 @@ test('what a start paid is read from every run of its process, and from no other
 })
 
 // ---------- the end ----------
+
+// The very last read of the atlas before the start of b is held open: what comes meanwhile, and then the answer.
+async function atTheLast(r: Rig, meanwhile: () => unknown, given?: string): Promise<void> {
+  let go = (): void => {}
+  let there = false
+  const last = (args?: string[]): boolean => args?.at(-1) === '--show' && args.some((x) => x.endsWith('example-b-b'))
+  r.world.read = () => {
+    if (there || !last(r.seen.asks.at(-1))) return
+    there = true
+    return new Promise((res) => (go = res))
+  }
+  const ticket = given ?? (await r.looked()).ticket
+  assert.ok((await r.ahead.start({ key: KEY, ticket })).ok)
+  await r.until('no last read', () => there)
+  await meanwhile()
+  go()
+  await new Promise((res) => setTimeout(res, 50))
+  r.world.read = null
+}
+
+test('a run that did not come to complete ends it before what that paid is read: no start whose last read is out goes on', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b')] })
+  const real = fs.promises.readFile
+  let read = (): void => {}
+  const held = new Promise<void>((res) => (read = res))
+  await atTheLast(r, async () => {
+    const [a] = r.outs
+    assert.ok(a)
+    r.pay(a.run, 2)
+    t.mock.method(fs.promises, 'readFile', async (...args: Parameters<typeof real>) => (await held, real(...args)))
+    a.exit(1)
+    await new Promise((res) => setImmediate(res))
+    ended(r, 'stop', /^a: run en_\w+ did not come to complete$/, 'a')
+    assert.deepEqual([r.state().started[0]?.out, r.state().started[0]?.spent], [true, null], 'what it paid is not read yet, so it counts whole')
+  })
+  assert.deepEqual([r.started(), r.seen.starts.length], [['a'], 1])
+  read()
+  await r.until('what it paid was not put in', () => r.state().started[0]?.out === false)
+  assert.equal(r.state().started[0]?.spent, 2)
+  assert.equal(JSON.parse(fs.readFileSync(r.file, 'utf8')).started[0].spent, 2)
+  ended(r, 'stop', /did not come to complete$/, 'a')
+})
 
 test('after its time nothing is started, what runs is left to finish, and the time is by the clock at the go', async (t) => {
   const r = rig(t)

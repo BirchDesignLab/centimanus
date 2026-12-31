@@ -209,7 +209,7 @@ export interface AheadGo {
 // and the runs that its start comes to.
 type Yes = { version: number; files: Map<string, { digest: string; must: Omit<Must, 'well'> }> }
 type Ticket = Yes & { at: number; what: AheadWhat; look: AheadLook }
-type Launched = { step: string | null; run: string | null; out: boolean; opens: number | null }
+type Launched = { step: string | null; run: string | null; out: boolean; opens: number | null; failed: boolean }
 // A go-ahead at work. `again`: something happened while it looked, so it looks once more. `late`: a pull request is not
 // seen yet, by when the last engine that was to open one ended, and how often it has looked again for it.
 type Live = { s: Ahead; yes: Yes; looking: boolean; again: boolean; late: { end: number; tries: number } | null }
@@ -358,8 +358,8 @@ export function createAhead(o: AheadOptions): AheadGo {
   // The launches for a step of this build: its own, and for any other step those the person began here by hand. `opens`: since when its
   // engine has ended well, where it was to open a pull request. A run gone on from is a step's by the atlas alone.
   const launches = (s: Ahead): Launched[] => [
-    ...s.started.map((r) => ({ step: r.step, run: r.run, out: r.out, opens: coversIn(s, r.step).then === 'pr' ? r.ended : null })),
-    ...o.way.begun().flatMap((b) => (b.step && (b.step.project !== s.project || b.step.program !== s.program || s.started.some((r) => r.step === b.step?.id)) ? [] : [{ step: b.step?.id ?? null, run: b.run, out: b.ended === null, opens: b.then === 'pr' && b.ended?.code === 0 ? b.ended.at : null }])),
+    ...s.started.map((r) => ({ step: r.step, run: r.run, out: r.out, opens: coversIn(s, r.step).then === 'pr' ? r.ended : null, failed: false })),
+    ...o.way.begun().flatMap((b) => (b.step && (b.step.project !== s.project || b.step.program !== s.program || s.started.some((r) => r.step === b.step?.id)) ? [] : [{ step: b.step?.id ?? null, run: b.run, out: b.ended === null, opens: b.then === 'pr' && b.ended?.code === 0 ? b.ended.at : null, failed: b.ended !== null && b.ended.code !== 0 }])),
   ]
   // `before`: the launches as this read of the atlas began. One that ended while it was read counts as out for it:
   // the runs are read first and GitHub is asked after, so the two halves need not go together.
@@ -371,6 +371,9 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (isTheirs(keptOrNull(), s)) return { is: 'stop', step: null, why: 'another inbox on this machine has begun a go-ahead since' }
     if (a.view.version !== yes.version) return { is: 'stop', step: null, why: 'the program was written anew since your yes' }
     const steps = s.look.steps.map((x) => x.step)
+    // One begun by hand that ended badly while this was read: what it came to is not in it, so it is read once more.
+    const failed = launches(s).find((l) => l.failed && l.step !== null && steps.includes(l.step) && before.some((b) => b.out && b.step === l.step && b.run === l.run))
+    if (failed) return (g.again = true), { is: 'not known', why: `${failed.step}: its run ended as this was read` }
     s.left = steps.filter((id) => a.view.steps.find((x) => x.step === id)?.eligibility.kind !== 'done')
     const all = [...before, ...launches(s)].flatMap((l) => {
       const step = l.step ?? a.view.steps.find(({ evidence: { runs } }) => runs.known && runs.value.some((r) => r.run === l.run))?.step
@@ -446,17 +449,18 @@ export function createAhead(o: AheadOptions): AheadGo {
     return stop(got.began === 'ended' ? `the engine ended before it named a run: ${got.error}` : got.began === 'not known' ? 'the engine was started, and which run it is at is not known' : got.error)
   }
 
-  // Once the engine of a start has ended. A small call before a run is in no journal, and no look can say that none
+  // Once the engine of a start has ended. A bad end is the end of all of it, before what was paid is even read: a
+  // start whose last look is out is not to go on meanwhile. A small call before a run is in no journal, and no look can say that none
   // came: the setting for it may have changed since. So the most that the yes had counts, one for each run.
   async function over(g: Live, r: AheadStarted, e: { pid: number; exited: Promise<number | null> }): Promise<void> {
     const { s, yes } = g
     const code = await e.exited
+    if (code !== 0) end(s, 'stop', `${r.step}: ${r.run === null ? 'its engine' : `run ${r.run}`} did not come to complete`, r.step)
     const paid = r.run === null ? null : await paidBy(o.data, { pid: e.pid, at: r.at, run: r.run }, { ...(yes.files.get(r.step) as { must: Omit<Must, 'well'> }).must, well: code === 0 })
     Object.assign(r, { out: false, ended: now() })
     if (paid) r.spent = paid.calls + Math.min(coversIn(s, r.step).small, paid.runs)
     changed(s)
     if (code === 0) void tick(g)
-    else end(s, 'stop', `${r.step}: ${r.run === null ? 'its engine' : `run ${r.run}`} did not come to complete`, r.step)
   }
 
   // A look at where it stands, and what may start. One at a time: one asked for meanwhile comes right after.
