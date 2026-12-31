@@ -63,7 +63,7 @@ const excluded = (repo: string): string[] => read(repo, '.git', 'info', 'exclude
 
 test('a project that names nothing gets what git tracks, and nothing is said', () => {
   const p = place({}, {})
-  assert.deepEqual(bring(p), { copied: [], linked: [], left: [], notes: [] })
+  assert.deepEqual(bring(p), { copied: [], linked: [], left: [], leftLinks: [], notes: [] })
 })
 
 test('what .worktreeinclude names and git ignores is copied, bytes and all; a tracked or an unignored file is not', () => {
@@ -85,6 +85,21 @@ test('what .worktreeinclude names and git ignores is copied, bytes and all; a tr
   assert.ok(!JSON.stringify(b).includes('A=1'), 'what is in a file is never printed')
 })
 
+test('a folder named as a whole that brings more than five files is one line; a file is never cut from a list, whatever the count', () => {
+  const loose: Record<string, string> = { '.worktreeinclude': '.cache/\nfive/\n.env\nkeys/*.key\nall/*\n', '.env': 'e' }
+  for (let i = 0; i < 60; i++) loose[`.cache/${i % 2 ? 'sub/' : ''}${i}`] = 'x'
+  for (let i = 0; i < 5; i++) loose[`five/${i}`] = 'x'
+  // Named by their kind, not by their folder, though they are all it holds.
+  const keys = Array.from({ length: 55 }, (_, i) => `keys/${100 + i}.key`)
+  for (const k of [...keys, ...[1, 2, 3, 4, 5, 6].map((i) => `all/${i}`)]) loose[k] = 'k'
+  const p = place({ '.gitignore': '.cache/\nfive/\n.env\n*.key\nall/\n' }, loose)
+  const every = ['.cache/ (60 files)', '.env', ...[1, 2, 3, 4, 5, 6].map((i) => `all/${i}`), ...[0, 1, 2, 3, 4].map((i) => `five/${i}`), ...keys].sort()
+  const b = bring(p)
+  assert.deepEqual([[...b.copied].sort(), b.notes], [every, []])
+  const again = bring(p)
+  assert.deepEqual([again.copied, [...again.left].sort(), again.leftLinks, again.notes], [[], every, [], []])
+})
+
 test('what is there is never written over; in a folder that was there what is missing is brought', () => {
   const p = place({ '.gitignore': '.env\nk/\n' }, { '.worktreeinclude': '.env\nk/\n', '.env': 'first', 'k/1': '1' })
   assert.deepEqual(bring(p).copied, ['.env', 'k/1'])
@@ -92,7 +107,7 @@ test('what is there is never written over; in a folder that was there what is mi
   write(p.repo, { '.env': 'second', 'k/2': '2' })
   const again = folder(p)
   assert.equal(again.made, false)
-  assert.deepEqual(again.brought, { copied: ['k/2'], linked: [], left: ['.env', 'k/1'], notes: [] })
+  assert.deepEqual(again.brought, { copied: ['k/2'], linked: [], left: ['.env', 'k/1'], leftLinks: [], notes: [] })
   assert.equal(read(p.step, '.env'), 'the agent changed it')
 })
 
@@ -156,11 +171,9 @@ test('over the limit of files or of bytes nothing is copied, and it says to link
   assert.deepEqual(many.copied, [])
   noted(many, /^nothing was copied: \.worktreeinclude names 2,001 files, .*2,000 files and 200 MB.*worktree\.symlinkDirectories/)
   assert.ok(!fs.existsSync(path.join(p.step, 'cache')))
-  // One less is in it, and the lists stay short.
+  // One less is in it, and the folder is one line.
   fs.rmSync(path.join(p.repo, 'cache', '0'))
-  const all = bring(p)
-  assert.equal(all.copied.length, 50)
-  noted(all, /^copied: 2,000 in all, and 50 are listed/)
+  assert.deepEqual(bring(p).copied, ['cache/ (2000 files)'])
   assert.equal(fs.readdirSync(path.join(p.step, 'cache')).length, MAX_FILES)
   // Empty as far as the disk goes, and long enough.
   write(p.repo, { '.worktreeinclude': 'big\n', big: '' })
@@ -174,7 +187,7 @@ test('over the limit of files or of bytes nothing is copied, and it says to link
 test('the folders that both settings files name are linked, and nothing under one is copied', { skip: noLinks }, () => {
   const p = place({ '.gitignore': 'node_modules/\n.cache/\nsub/data/\n.claude/settings.local.json\n', '.claude/settings.json': dirs('node_modules', './sub/data/', 'node_modules/p') }, { '.claude/settings.local.json': dirs('.cache', 'node_modules'), '.worktreeinclude': 'node_modules/\n', 'node_modules/p/i.js': 'i', '.cache/c': 'c', 'sub/data/d': 'd' })
   const b = bring(p)
-  assert.deepEqual([b.copied, [...b.linked].sort(), b.left], [[], ['.cache', 'node_modules', 'sub/data'], []])
+  assert.deepEqual([b.copied, [...b.linked].sort(), b.left, b.leftLinks], [[], ['.cache', 'node_modules', 'sub/data'], [], []])
   for (const rel of ['node_modules', '.cache', 'sub/data']) {
     assert.ok(isLink(p.step, rel), rel)
     assert.equal(fs.realpathSync(path.join(p.step, rel)), fs.realpathSync(path.join(p.repo, rel)))
@@ -186,7 +199,7 @@ test('the folders that both settings files name are linked, and nothing under on
   }
   assert.equal(status(p.step), '')
   const again = bring(p)
-  assert.deepEqual([again.linked, [...again.left].sort()], [[], ['.cache', 'node_modules', 'sub/data']])
+  assert.deepEqual([again.linked, again.left, [...again.leftLinks].sort()], [[], [], ['.cache', 'node_modules', 'sub/data']])
   assert.deepEqual([...again.notes].sort(), warned('.cache', 'node_modules', 'sub/data'))
 })
 
@@ -217,7 +230,7 @@ test('something else in a link\'s place is left and said, and no link is made th
   write(p.dir, { 'else/e': 'e' })
   junction(path.join(p.dir, 'else'), path.join(p.step, 'sub'))
   const b = bring(p)
-  assert.deepEqual([b.linked, b.left], [[], ['cache']])
+  assert.deepEqual([b.linked, b.left, b.leftLinks], [[], [], ['cache']])
   noted(b, /^cache was in the step's folder already and is no link to it: it is left as it is$/)
   noted(b, /^sub\/data is not linked: sub is a link in the step's folder/)
   assert.deepEqual([fs.readdirSync(path.join(p.step, 'cache')), fs.readdirSync(path.join(p.dir, 'else'))], [['own'], ['e']])
@@ -232,7 +245,7 @@ test('a link that is there already is left, whatever made it, and one to somewhe
   fs.symlinkSync(path.join(p.repo, 'two'), path.join(p.step, 'two'), 'dir')
   junction(path.join(p.dir, 'else'), path.join(p.step, 'three'))
   const b = bring(p)
-  assert.deepEqual([b.linked, [...b.left].sort()], [[], ['one', 'three', 'two']])
+  assert.deepEqual([b.linked, b.left, [...b.leftLinks].sort()], [[], [], ['one', 'three', 'two']])
   const elsewhere = "three was in the step's folder already and is no link to it: it is left as it is"
   assert.deepEqual([...b.notes].sort(), [...warned('one', 'three', 'two'), elsewhere].sort())
   for (const rel of ['one', 'two', 'three']) assert.ok(isLink(p.step, rel), rel)
@@ -287,7 +300,7 @@ test('rules that git ignores and that are not in the folder are said, each with 
   const b = bring(p)
   for (const f of ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md']) assert.equal(b.notes.filter((n) => n.startsWith(`${f} is ignored by git and is not in the step's folder`) && n.includes('.worktreeinclude')).length, 1, f)
   write(p.repo, { '.worktreeinclude': 'CLAUDE.md\nAGENTS.md\n' })
-  assert.deepEqual(bring(p), { copied: ['.claude/CLAUDE.md', 'AGENTS.md', 'CLAUDE.md'], linked: [], left: [], notes: [] })
+  assert.deepEqual(bring(p), { copied: ['.claude/CLAUDE.md', 'AGENTS.md', 'CLAUDE.md'], linked: [], left: [], leftLinks: [], notes: [] })
   // Tracked, or known to git as not ignored: nothing is said.
   assert.deepEqual(bring(place({ 'CLAUDE.md': 'c' }, { 'AGENTS.md': 'new' })).notes, [])
 })

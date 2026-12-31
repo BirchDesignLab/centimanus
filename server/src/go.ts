@@ -129,9 +129,10 @@ export function runWaits(states: Iterable<SessionState>, run: string): string | 
 
 // ---------- the engine's words ----------
 
-// As plain text: line breaks stay, every other control character goes, and of a long text the end is kept.
+// As plain text: line breaks stay, every other control character goes. Of a long text `plain` keeps the end.
 // eslint-disable-next-line no-control-regex
-const plain = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(-2000)
+const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').trim()
+const plain = (text: string): string => clean(text).slice(-2000)
 
 // Why a question to the engine gave no answer, in its own words when it had any.
 const wordsOf = (r: Ran, what: string): string => (r.timedOut ? `${what} took too long and was ended` : plain(r.stderr) || plain(r.stdout) || `${what} ended with ${r.code === null ? 'no code' : `code ${r.code}`} and said nothing`)
@@ -159,22 +160,26 @@ function readLook(stdout: string): { look: Omit<GoLook, 'folder'>; digest: strin
 }
 
 // What the engine brought into the step's folder besides what git tracks, as notes of the look: a copied
-// `.env` is seen before the yes, also when an earlier look brought it. No list is longer than fifty; a full
-// one is not counted here, and the engine's own note has the number. An engine from before says nothing of it.
+// `.env` is seen before the yes, also when an earlier look brought it. No name of a file is cut, here or in
+// the engine; a line that stands for a folder says how many files it is. A list of links holds fifty at
+// most, and the engine's own note has the number then. An engine from before says nothing of it.
 const LISTED = 50
 function broughtNotes(v: unknown): string[] {
   if (v === undefined) return []
-  const b = fields(v, ['copied', 'linked', 'left', 'notes'])
+  const b = fields(v, ['copied', 'linked', 'left', 'leftLinks', 'notes'])
   if (!b || !Object.values(b).every((l) => Array.isArray(l) && l.every((s) => typeof s === 'string'))) return ['what was brought into the folder could not be read']
-  const { copied, linked, left, notes } = b as Record<string, string[]> as { copied: string[]; linked: string[]; left: string[]; notes: string[] }
-  const count = (all: string[]): string => `${all.length}${all.length >= LISTED ? ' or more' : ''} ${all.length === 1 ? 'file' : 'files'}`
-  const names = (all: string[]): string => `${all.slice(0, 5).join(', ')}${all.length > 5 ? ' and others' : ''}`
+  const { copied, linked, left, leftLinks, notes } = b as Record<string, string[]> as { copied: string[]; linked: string[]; left: string[]; leftLinks: string[]; notes: string[] }
+  const files = (all: string[]): string => {
+    const n = all.reduce((sum, line) => sum + Number(/\/ \((\d+) files\)$/.exec(line)?.[1] ?? 1), 0)
+    return `${n} ${n === 1 ? 'file' : 'files'}: ${all.join(', ')}`
+  }
   const own = [
-    ...(copied.length ? [`copied into the folder: ${count(copied)}: ${names(copied)}`] : []),
+    ...(copied.length ? [`copied into the folder: ${files(copied)}`] : []),
     ...(linked.length ? [`linked into the folder: ${linked.join(', ')}`] : []),
-    ...(left.length ? [`named to go along and in the folder already: ${names(left)}`] : []),
+    ...(left.length ? [`named to go along and in the folder already: ${files(left)}`] : []),
+    ...(leftLinks.length ? [`named to be linked and in the folder already: ${leftLinks.length}${leftLinks.length >= LISTED ? ' or more' : ''}: ${leftLinks.join(', ')}`] : []),
   ]
-  return [...own, ...notes].map((n) => plain(n).replace(/\n/g, ' '))
+  return [...own.map(clean), ...notes.map(plain)].map((n) => n.replace(/\n/g, ' '))
 }
 
 // Whether a process of this id is there now. One that is not ours to signal is there too.

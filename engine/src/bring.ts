@@ -10,14 +10,17 @@ import path from 'node:path'
 import { realOf, within } from './paths.ts'
 import { excludeRun } from './preflight.ts'
 
-// Paths are from the top, with forward slashes. `left`: named, and there already.
-export type Brought = { copied: string[]; linked: string[]; left: string[]; notes: string[] }
+// Paths are from the top, with forward slashes. `left`: files named to be copied that are there already;
+// `leftLinks`: the same of folders named to be linked. In `copied` and `left` one line can stand for a
+// folder: `cache/ (60 files)`.
+export type Brought = { copied: string[]; linked: string[]; left: string[]; leftLinks: string[]; notes: string[] }
 // The call that makes a link; a test puts its own in its place.
 export type Symlink = (target: string, path: string, type: 'dir') => void
 
 export const MAX_FILES = 2000
 export const MAX_BYTES = 200 * 1024 * 1024
 export const LISTED = 50
+export const FOLD = 5
 export const INCLUDE_FILE = '.worktreeinclude'
 const SETTINGS = ['.claude/settings.json', '.claude/settings.local.json']
 const RULES = ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md']
@@ -135,7 +138,7 @@ function makeLink({ main, at, git, symlink }: Place, rel: string, out: Brought):
   if (link !== null) throw new Error(`${link} is a link in the step's folder`)
   const found = there(dest)
   if (found) {
-    out.left.push(rel)
+    out.leftLinks.push(rel)
     const isLink = found.isSymbolicLink()
     if (!isLink || fold(realOf(dest)) !== fold(realOf(target))) out.notes.push(`${rel} was in the step's folder already and is no link to it: it is left as it is`)
     // Node shows a junction and a symlink alike.
@@ -161,11 +164,34 @@ function makeLink({ main, at, git, symlink }: Place, rel: string, out: Brought):
   out.linked.push(rel)
 }
 
+// Git reads the patterns: what is not tracked and matches this file alone.
+const NAMED = ['ls-files', '-z', '--others', '--ignored', `--exclude-from=${INCLUDE_FILE}`]
+
+// More than FOLD files of one folder that is named as a whole are one line with their number. Every other
+// file keeps its own, so that a secret that went along is said by name. With `--directory` git gives a
+// folder that is named as a whole with nothing under it, and one whose files are named by a pattern with
+// them. When git cannot say, every file is listed.
+function folded({ main, git }: Place, files: string[]): string[] {
+  if (files.length <= FOLD) return files
+  const got = git(main, [...NAMED, '--directory'])
+  if (!got.ok) return files
+  const all = nul(got.out).sort()
+  const whole = all.filter((d, i) => d.endsWith('/') && !all[i + 1]?.startsWith(d))
+  const groups = new Map<string, string[]>()
+  for (const f of files) {
+    const key = whole.find((d) => f.startsWith(d)) ?? f
+    const group = groups.get(key)
+    if (group) group.push(f)
+    else groups.set(key, [f])
+  }
+  return [...groups].flatMap(([key, group]) => (group.length > FOLD ? [`${key} (${group.length} files)`] : group))
+}
+
 function copyFiles({ main, at, inner, git }: Place, links: string[], out: Brought): void {
   if (own(main, INCLUDE_FILE, out.notes) === null) return
-  // Git reads the patterns: first what is not tracked and matches this file alone, then which of those its
-  // own rules ignore. One question cannot ask for both, since two sets of excludes add up.
-  const listed = nul(answer(git(main, ['ls-files', '-z', '--others', '--ignored', `--exclude-from=${INCLUDE_FILE}`]), `what ${INCLUDE_FILE} names`))
+  // First what the file names, then which of those git's own rules ignore. One question cannot ask for
+  // both, since two sets of excludes add up.
+  const listed = nul(answer(git(main, NAMED), `what ${INCLUDE_FILE} names`))
   const found = ignoredOf(git, main, listed.filter((f) => !isGit(f) && !links.some((l) => under(l, f))))
   const known = new Map<string, boolean>()
   const saidLinks = new Set<string>()
@@ -228,17 +254,18 @@ function copyFiles({ main, at, inner, git }: Place, links: string[], out: Brough
   out.copied.push(...copied)
 }
 
-// No list is longer than LISTED; what was left out of one is counted in a note.
+// The lists of links and the notes are no longer than LISTED, and what was left out is counted in a note.
+// A list of files is never cut.
 function short(out: Brought): Brought {
-  const counts = (['copied', 'linked', 'left'] as const).filter((k) => out[k].length > LISTED).map((k) => `${k}: ${out[k].length.toLocaleString('en-US')} in all, and ${LISTED} are listed`)
+  const counts = (['linked', 'leftLinks'] as const).filter((k) => out[k].length > LISTED).map((k) => `${k === 'linked' ? k : 'links there already'}: ${out[k].length.toLocaleString('en-US')} in all, and ${LISTED} are listed`)
   const notes = [...counts, ...out.notes]
   const cut = notes.length > LISTED ? [...notes.slice(0, LISTED - 1), `${notes.length - LISTED + 1} more notes are not listed`] : notes
-  return { copied: out.copied.slice(0, LISTED), linked: out.linked.slice(0, LISTED), left: out.left.slice(0, LISTED), notes: cut }
+  return { ...out, linked: out.linked.slice(0, LISTED), leftLinks: out.leftLinks.slice(0, LISTED), notes: cut }
 }
 
 /** Brings what the project names from its main checkout into a worktree of it. It never throws. */
 export function bring(o: { main: string; at: string; worktrees: string[]; env: NodeJS.ProcessEnv; symlink?: Symlink }): Brought {
-  const out: Brought = { copied: [], linked: [], left: [], notes: [] }
+  const out: Brought = { copied: [], linked: [], left: [], leftLinks: [], notes: [] }
   const attempt = (what: string, act: () => void): void => {
     try {
       act()
@@ -275,6 +302,7 @@ export function bring(o: { main: string; at: string; worktrees: string[]; env: N
   }
   if (refused.length) out.notes.push(`${refused.join(', ')} not linked: Windows makes links only with Developer Mode on (Settings, System, For developers) or as administrator. A junction is not made in its place, because git deletes what is behind one when it removes a worktree`)
   attempt('nothing more was copied', () => copyFiles(p, links, out))
+  ;[out.copied, out.left] = [folded(p, out.copied), folded(p, out.left)]
   attempt("whether the project's rules are in the folder is not known", () => {
     const gone = RULES.filter((f) => linkOn(main, upOf(f)) === null && there(path.join(main, f)) && !fs.existsSync(path.join(at, f)))
     for (const f of ignoredOf(p.git, main, gone)) out.notes.push(`${f} is ignored by git and is not in the step's folder, so the agent works without it. ${INCLUDE_FILE} at the top of the main checkout names what is copied`)

@@ -51,7 +51,7 @@ function folder(p: Place, more: { branch?: string; base?: string; at?: string; t
   return { got: JSON.parse(out[0] as string) as Folder, why: '', err: err.join('\n') }
 }
 // What goes along besides what git tracks is bring.test.ts's.
-const NOTHING = { copied: [], linked: [], left: [], notes: [] }
+const NOTHING = { copied: [], linked: [], left: [], leftLinks: [], notes: [] }
 const refs = (repo: string): string => sh(repo, 'for-each-ref', '--format=%(refname) %(objectname)')
 
 test('it is not there: a new branch from what origin has now, tracking nothing; asked again it is left as it is', () => {
