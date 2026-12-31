@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { JOURNAL_FILE } from '../src/journal.ts'
 import { runsDir } from '../src/paths.ts'
 import { REVIEW_CAP, approvedBy, builderTold, buildersOf, nothingAsked, ownWork, parseReview, placeOf, pushApproved, reviewArgs, reviewSeats, takeReview, whoReviews } from '../src/review.ts'
+import type { Tree } from '../src/preflight.ts'
 import type { Runs } from '../src/review.ts'
 import { ruleFor } from '../src/runtime.ts'
 import { KIT_SEATS, KIT_SEATS_CLAUDE_ONLY, KIT_SEATS_CODEX_BUILDS, KIT_SEATS_CODEX_ONLY } from '../src/seats/defaults.ts'
@@ -91,11 +92,12 @@ test("where origin's default branch is not known it is not guessed: the command 
 })
 
 test("a review's args: its own folder beside the wave's, the wave's plan and profile, and no file of it in the repo", () => {
-  const like = { trailer: 'T', budget: 'strict', tasks: [1], answers: { 1: [] }, profile: { verify: { all: 'x' }, review: { artifactDir: 'docs/reviews', fastPathMaxLines: 5 } } }
+  const like = { trailer: 'T', budget: 'strict', tasks: [{ task: 1 }, { task: '2b' }], answers: { 1: [] }, profile: { verify: { all: 'x' }, review: { artifactDir: 'docs/reviews', fastPathMaxLines: 5 } } }
   const a = reviewArgs({ repo: 'R', plan: 'P', branch: 'lane', onto: 'main', base: 'b', head: R1, folder: path.join('sandbox', 'w1'), like })
   const work = path.join('sandbox', 'w1-review-11111111')
   assert.deepEqual(a, {
     trailer: 'T', budget: 'strict', base: 'b', head: R1, repoDir: 'R', branch: 'lane', workDir: work, scratchRoot: path.join(work, 'scratch'), runLabel: 'review-11111111', planPath: 'P',
+    questions: ["The wave before this review ran task 1, 2b of the plan: is all they ask for in this range? What the plan's other tasks ask for is no missing work, and no finding."],
     profile: { verify: { all: 'x' }, review: { artifactDir: null, fastPathMaxLines: 5 } },
   })
   assert.deepEqual(reviewArgs({ repo: 'R', plan: 'P', branch: 'lane', onto: 'main', base: 'b', head: R1, folder: 'f' }).profile, { review: { artifactDir: null } })
@@ -159,32 +161,46 @@ const pushes = (over: Record<string, { status: number; out: string }> = {}): { r
     },
   }
 }
-const to = { then: 'pr', branch: 'lane', onto: 'main', sha: R1, say: () => {} } as const
+const to = { then: 'pr', branch: 'lane', onto: 'main', sha: R1, say: () => {}, tree: (): Tree => ({ ok: true, paths: [] }) } as const
+const LIST = 'gh pr list --head lane --base main --state open --json url,isCrossRepository'
 
-test('the approved commit itself is pushed, by its sha, and the pull request names its base and its head', () => {
+test('the approved commit itself is pushed, by its sha, and the pull request names its base and its head', async () => {
   const said: string[] = []
   const p = pushes()
-  assert.equal(pushApproved({ ...to, say: (l) => said.push(l), run: p.run }), null)
-  assert.deepEqual(p.ran, ['git rev-parse HEAD', 'git status --porcelain', `git push origin ${R1}:refs/heads/lane`, 'git branch --set-upstream-to=origin/lane lane', 'gh pr create --fill --base main --head lane'])
+  assert.equal(await pushApproved({ ...to, say: (l) => said.push(l), run: p.run }), null)
+  assert.deepEqual(p.ran, ['git rev-parse HEAD', `git push origin ${R1}:refs/heads/lane`, 'git branch --set-upstream-to=origin/lane lane', LIST, 'gh pr create --fill --base main --head lane'])
   assert.deepEqual(said, ['pushed lane at 111111111111, the commit the review approves', 'opened https://example.invalid/pull/7'])
   const only = pushes()
-  pushApproved({ ...to, then: 'push', run: only.run })
+  await pushApproved({ ...to, then: 'push', run: only.run })
   assert.ok(!only.ran.some((l) => l.startsWith('gh')))
 })
 
-test('nothing is pushed when HEAD is another commit than the approved one, the tree is not clean, or either cannot be read', () => {
+test('nothing is pushed when HEAD is another commit than the approved one, the tree is not clean, or either cannot be read', async () => {
   for (const [over, why] of [
-    [{ 'git rev-parse': { status: 0, out: '2'.repeat(40) } }, /approves 111111111111, and the checkout is at 222222222222/],
-    [{ 'git rev-parse': { status: 128, out: 'fatal' } }, /a commit that cannot be read/],
-    [{ 'git status': { status: 0, out: '?? stray.txt' } }, /holds changes that are not in it/],
-    [{ 'git status': { status: 128, out: 'fatal' } }, /cannot be read/],
-  ] as const) {
-    const p = pushes(over)
-    assert.match(pushApproved({ ...to, run: p.run }) ?? '', why)
+    [{ head: { status: 0, out: '2'.repeat(40) } }, /approves 111111111111, and the checkout is at 222222222222/],
+    [{ head: { status: 128, out: 'fatal' } }, /a commit that cannot be read/],
+    [{ tree: { ok: true, paths: ['stray.txt'] } as Tree }, /holds changes that are not in it/],
+    [{ tree: { ok: false, out: 'fatal' } as Tree }, /cannot be read/],
+  ] as Array<[{ head?: { status: number; out: string }; tree?: Tree }, RegExp]>) {
+    const p = pushes(over.head ? { 'git rev-parse': over.head } : {})
+    const left = await pushApproved({ ...to, run: p.run, ...(over.tree ? { tree: () => over.tree as Tree } : {}) })
+    assert.match(left?.why ?? '', why)
+    assert.deepEqual([left?.pushed, left?.failed], [false, undefined])
     assert.ok(!p.ran.some((l) => /push|^gh/.test(l)), p.ran.join('\n'))
   }
-  assert.throws(() => pushApproved({ ...to, run: pushes({ 'git push': { status: 1, out: 'rejected' } }).run }), /was not pushed: rejected/)
-  assert.throws(() => pushApproved({ ...to, run: pushes({ gh: { status: 1, out: 'no' } }).run }), /lane is pushed, and no pull request was opened: no/)
+  assert.deepEqual(await pushApproved({ ...to, run: pushes({ 'git push': { status: 1, out: 'rejected' } }).run }), { why: 'the review approves lane, and it was not pushed: rejected', pushed: false, failed: true })
+  assert.deepEqual(await pushApproved({ ...to, run: pushes({ 'gh pr create': { status: 1, out: 'no' } }).run }), { why: 'lane is pushed, and no pull request was opened: no', pushed: true, failed: true })
+})
+
+test('the push is said as it begins, and whether a pull request may still be opened is asked once it is over', async () => {
+  for (const may of [true, false]) {
+    const p = pushes()
+    const left = await pushApproved({ ...to, run: p.run, steps: { pushing: () => { p.ran.push('pushing') }, opening: async () => { p.ran.push('opening'); return may } } })
+    const at = (l: string): number => p.ran.findIndex((x) => x.startsWith(l))
+    assert.equal(at('pushing') + 1, at('git push'), p.ran.join('\n'))
+    assert.ok(at('opening') > at('git push'))
+    assert.deepEqual([at('gh pr create'), left?.pushed], may ? [at('opening') + 1, undefined] : [-1, true])
+  }
 })
 
 // ---------- the way on that is printed ----------

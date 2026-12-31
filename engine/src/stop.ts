@@ -2,12 +2,13 @@
 // asks through a file beside the run's registration, which the run looks for every second (runtime.ts)
 // and takes away. No process is ended from here. Whatever is not running is left as it is.
 //
-// Exit codes: 0 the run has taken the request and is ending, or what its launch does after it is, 1 it was over or its process is gone, 2 wrong
-// usage or no such run, 5 it is running and has not taken the request yet.
+// Exit codes: 0 the run has taken the request and is ending, or what its launch does after it is, 1 it was
+// over or its process is gone, or its launch was past stopping or did not answer, 2 wrong usage or no such run,
+// 5 it is running and has not taken the request yet.
 
 import fs from 'node:fs'
 import { readPrior } from './continue.ts'
-import { stopFile } from './paths.ts'
+import { pushFile, stopFile } from './paths.ts'
 import { seenOf } from './wait.ts'
 import type { Owner } from './wait.ts'
 
@@ -24,20 +25,48 @@ const LOOKS = 24 // six seconds: the run looks every second, and may be busy for
 
 export async function stopRun(runId: string, data: string, d: { owner: (runId: string) => Promise<Owner>; sleep: (ms: number) => Promise<void>; say: (line: string) => void }): Promise<number> {
   const file = stopFile(data, runId)
-  const over = async (): Promise<number> => {
-    // Its launch may have more to do, a review and a push: that is stopped by the same request, which the
-    // launch looks for once the run is over (wholeLaunch in main.ts).
-    const p = readPrior(data, runId)
-    if (!('refused' in p) && p.launch?.goesOn === true) {
-      fs.writeFileSync(file, '')
-      for (let n = 0; n < LOOKS && fs.existsSync(file); n++) await d.sleep(LOOK_MS)
-      if (!fs.existsSync(file)) {
-        d.say(`run ${runId} is over, and what its launch had still to do is stopped: nothing more is started, and nothing is pushed`)
-        return 0
-      }
-      fs.rmSync(file, { force: true })
+  const pushing = (): string | null => {
+    try {
+      return fs.readFileSync(pushFile(data, runId), 'utf8')
+    } catch {
+      return null
     }
-    d.say(`run ${runId} is over. Nothing was changed. What it came to: npm run engine -- wait ${runId}`)
+  }
+  // Its launch may have more to do, a review and a push: that is stopped by the same request, which the launch
+  // looks for once the run is over (wholeLaunch in main.ts). `asked`: the request was made while it still ran.
+  const over = async (asked = false): Promise<number> => {
+    const p = readPrior(data, runId)
+    if ('refused' in p || p.launch?.goesOn !== true) {
+      fs.rmSync(file, { force: true })
+      d.say(`run ${runId} is over. Nothing was changed. What it came to: npm run engine -- wait ${runId}`)
+      return 1
+    }
+    if (!asked) fs.writeFileSync(file, '')
+    for (let n = 0; n < LOOKS && fs.existsSync(file) && !['push', 'done'].includes(pushing() ?? ''); n++) await d.sleep(LOOK_MS)
+    let at = pushing()
+    let taken = !fs.existsSync(file)
+    // At the push it hears nothing, and looks for the request before anything that follows: it is left there.
+    if (!taken && at !== 'push') {
+      try {
+        fs.unlinkSync(file)
+      } catch {
+        taken = true // just now
+      }
+    }
+    if (taken) at = pushing()
+    if (taken ? at : at === 'push') {
+      d.say(`run ${runId} is over, and its launch was at the push: the branch may be pushed already, and no pull request follows`)
+      return 0
+    }
+    if (taken) {
+      d.say(`run ${runId} is over, and what its launch had still to do is stopped: nothing more is started, and nothing is pushed`)
+      return 0
+    }
+    d.say(
+      at === 'pr' ? `run ${runId} is over, and the request came too late: its launch has pushed the branch and is opening the pull request`
+        : at === 'done' ? `run ${runId} is over, and so is its launch, which had come to the push. Nothing was changed`
+        : `run ${runId} is over, and its launch did not take the request in time: it is over too, or it is busy and may still push. The request is taken back: ask again while it goes on. What the run came to: npm run engine -- wait ${runId}`,
+    )
     return 1
   }
   const seen = seenOf(data, runId)
@@ -57,16 +86,13 @@ export async function stopRun(runId: string, data: string, d: { owner: (runId: s
   for (let n = 0; n < LOOKS; n++) {
     await d.sleep(LOOK_MS)
     if (!fs.existsSync(file)) {
-      // Taken, or removed as the run came to an end of its own.
+      // Taken, by the run or by its launch, or removed as the run came to an end of its own.
       const p = readPrior(data, runId)
-      if (!('refused' in p) && p.how !== 'interrupted') return over()
+      if (!('refused' in p) && p.how !== 'interrupted') return over(true)
       d.say(`run ${runId} has taken the request: the calls that are out are ended first. When it is over: npm run engine -- wait ${runId}. To go on from it: npm run engine -- continue ${runId}`)
       return 0
     }
-    if (seenOf(data, runId).is === 'ended') {
-      fs.rmSync(file, { force: true })
-      return over()
-    }
+    if (seenOf(data, runId).is === 'ended') return over(true)
   }
   d.say(`run ${runId} has not taken the request yet: it may be stalled, or run by an engine from before stop. It stays, and the run ends when it looks`)
   return 5

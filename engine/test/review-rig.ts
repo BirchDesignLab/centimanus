@@ -19,18 +19,21 @@ import { lane, reviewOf } from './review-shape.ts'
 
 const PLAN = '# The plan\n\n### Task 1: Add the widget\n\nDo it.\n'
 const WAVE = "export const meta = {\n  name: 'sdd-wave',\n}\nconst said = await agent('build it', { label: 'implementer', model: 'sonnet' })\nreturn said === null ? { status: 'stopped', stop: { task: 1, stopPoint: 'implementer' }, tasks: [] } : JSON.parse(said)\n"
-// One reviewer, whose answer is the result as it wrote it; none, and the kit stops for an answer.
+// One reviewer, whose answer is the result as it wrote it; none, and the kit stops for an answer. Its prompt
+// has the controller's questions as branch-review.js of tare 1.7.26 puts them there (read 12-31-26).
 const ONE = `export const meta = {
   name: 'branch-review',
 }
-const said = await agent(\`Review \${args.base}..\${args.head}\`, { label: 'reviewer' })
+const asked = args.questions?.length ? 'Controller questions (answer each in answers, with file:line evidence):\\n' + args.questions.map((q, i) => (i + 1) + '. ' + q).join('\\n') : 'No controller questions.'
+const said = await agent(\`Review \${args.base}..\${args.head}\\n\${asked}\`, { label: 'reviewer' })
 return said === null ? ${JSON.stringify(reviewOf({ stopped: 'reviewer', reviewedSha: null, findings: [], residual: [] }))} : JSON.parse(said)
 `
 const COMPLETE = JSON.stringify({ status: 'complete', tasks: [] })
 
 export type Setup = Repo & {
   base: string; origin: string; plan: string; argv: string[]; said: string[]; claude: FakeSeat; codex: FakeSeat
-  outward: string[] // each `git push` and `gh`, as it would have run
+  outward: string[] // each `git push` and `gh`, as it would have run, but for the question below
+  open: string // what `gh pr list` answers, asked which pull requests are open
   reply: (req: SeatRequest, on: string) => FakeReply | undefined
 }
 // `script`: the stand-in of the kit's review, one reviewer unless named. `linked`: the checkout is a linked
@@ -48,7 +51,7 @@ export function setup(script = ONE, linked = false): Setup {
   const plan = path.join(r.dir, 'sandbox', 'plan.md')
   fs.mkdirSync(path.dirname(plan), { recursive: true })
   fs.writeFileSync(plan, PLAN)
-  const s: Setup = { ...r, plan, argv: ['--plan', plan, '--task', '1', '--repo', r.dir, '--cap', '5', '--kit', path.join(FIXTURES, 'kit'), '--name', 'w1', '--then', 'pr'], said: [], outward: [], reply: () => undefined } as unknown as Setup
+  const s: Setup = { ...r, plan, argv: ['--plan', plan, '--task', '1', '--repo', r.dir, '--cap', '5', '--kit', path.join(FIXTURES, 'kit'), '--name', 'w1', '--then', 'pr'], said: [], outward: [], open: '[]', reply: () => undefined } as unknown as Setup
   const seat = (name: string): FakeSeat => fakeSeat(name, (req) => s.reply(req, name) ?? (req.label.startsWith('implementer') ? build(s) : { output: JSON.stringify(reviewOf({ verdict: 'approve', reviewedSha: head(s) })) }))
   s.claude = seat('claude')
   s.codex = seat('codex')
@@ -60,6 +63,7 @@ export function setup(script = ONE, linked = false): Setup {
     say: (l: string) => s.said.push(l), err: (l: string) => s.said.push(l),
     push: (cmd: string, args: string[]) => {
       if (cmd !== 'gh' && args[0] !== 'push') return real(cmd, args)
+      if (args[1] === 'list') return { status: 0, out: s.open }
       s.outward.push([cmd, ...args].join(' '))
       return { status: 0, out: cmd === 'gh' ? 'https://example.invalid/pull/7' : '' }
     },

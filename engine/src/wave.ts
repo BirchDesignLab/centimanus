@@ -266,13 +266,20 @@ export function whatNow(p: Prior): string[] {
 // throws saying what was not.
 // `what` names the run in what is said of it: a wave, or a brief.
 export function afterWave(then: Then, repo: string, say: (line: string) => void, run: Runs = runIn(repo), what = 'the wave'): void {
+  const branch = pushWave(say, run, what)
+  if (then === 'pr') openWave(branch, say, run)
+}
+// The two parts of it, for a launch that looks in between whether it was stopped.
+export function pushWave(say: (line: string) => void, run: Runs, what = 'the wave'): string {
   const branch = run('git', ['branch', '--show-current'])
   if (branch.status !== 0 || !branch.out) throw new Error(`${what} is complete, and its branch cannot be read, so nothing was pushed`)
   const pushed = run('git', ['push', '-u', 'origin', branch.out])
   if (pushed.status !== 0) throw new Error(`${what} is complete, and its branch ${branch.out} was not pushed: ${pushed.out.split('\n').slice(-2).join(' ')}`)
   say(`pushed ${branch.out}`)
-  if (then !== 'pr') return
-  const pr = run('gh', ['pr', 'create', '--fill', '--head', branch.out])
-  if (pr.status !== 0) throw new Error(`${branch.out} is pushed, and no pull request was opened: ${pr.out.split('\n').slice(-2).join(' ')}`)
+  return branch.out
+}
+export function openWave(branch: string, say: (line: string) => void, run: Runs): void {
+  const pr = run('gh', ['pr', 'create', '--fill', '--head', branch])
+  if (pr.status !== 0) throw new Error(`${branch} is pushed, and no pull request was opened: ${pr.out.split('\n').slice(-2).join(' ')}`)
   say(`opened ${pr.out.split('\n').at(-1) ?? 'a pull request'}`)
 }

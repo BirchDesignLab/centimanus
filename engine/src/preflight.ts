@@ -357,6 +357,9 @@ function dirtyPaths(top: string, byContent: boolean, look = false): { ok: true; 
   }
   return { ok: true, paths: [...found] }
 }
+// The same as the script's own kit judges it: what is clean for a run is clean for the push after it (review.ts).
+export type Tree = ReturnType<typeof dirtyPaths>
+export const treeOf = (top: string, script: string, look?: boolean): Tree => dirtyPaths(top, kitName(script) !== null && hasContentClean(script), look)
 
 // A vendor with no room at launch, as one line in one shape for both (#101): with --wait and its reset
 // within the longest wait, the note that the run starts and its first call waits (`waits`); else the
@@ -463,7 +466,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (top) {
     const held = await heldReason(g.data, top)
     if (held) reasons.push(held)
-    const tree = dirtyPaths(top, kitName(o.script) !== null && hasContentClean(o.script), o.look)
+    const tree = treeOf(top, o.script, o.look)
     if (!tree.ok) reasons.push(`git status failed: ${tree.out}`)
     else if (tree.paths.length) {
       const dirty = `the tree is not clean: ${tree.paths.length} path(s) changed or untracked, the first "${tree.paths[0]}"`

@@ -519,7 +519,8 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       // `stop` can find the run from here: its request is taken away, and the run ends as by Ctrl+C.
       const request = stopFile(g.data, o.runId)
       asked = setInterval(() => {
-        if (!fs.existsSync(request)) return
+        // One that comes as the run ends by itself is its launch's to take, when that goes on after it.
+        if (!fs.existsSync(request) || (st.closing && o.launch?.goesOn)) return
         clearInterval(asked as NodeJS.Timeout)
         removeRequest(request)
         interrupt(null)
@@ -661,8 +662,8 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     o.signal?.removeEventListener('abort', onSignal)
     if (asked && g) {
       clearInterval(asked)
-      // One that came as the run ended by itself: nobody will look for it any more.
-      removeRequest(stopFile(g.data, o.runId))
+      // One that came as the run ended by itself: nobody will look for it any more, but for a launch that goes on.
+      if (!o.launch?.goesOn) removeRequest(stopFile(g.data, o.runId))
     }
     await giveBack()
   }

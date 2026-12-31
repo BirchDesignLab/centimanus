@@ -13,7 +13,8 @@ import { runFolderNow } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName } from './kit.ts'
 import { describeSeats } from './launch.ts'
 import { git, runsDir } from './paths.ts'
-import { vendorsIn } from './preflight.ts'
+import { fallbackOf, vendorsIn } from './preflight.ts'
+import type { Tree } from './preflight.ts'
 import { REVIEW } from './reader.ts'
 import { ruleFor } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
@@ -143,6 +144,15 @@ export function placeOf(cwd: string): Place | { problem: string } {
   return { branch, onto: said.out.replace(/^origin\//, ''), base: base.out }
 }
 
+// Why a review from `base` on is of a part of the branch only: a pull request into `onto` holds every commit
+// since the two part, so it must read from there, or from before. Null when it reads them all. `head`: a
+// commit of the branch.
+export function partOf(cwd: string, onto: string, base: unknown, head = 'HEAD'): string | null {
+  const from = git(cwd, ['merge-base', `refs/remotes/origin/${onto}`, head]).out
+  if (typeof base === 'string' && base && git(cwd, ['merge-base', '--is-ancestor', base, from]).ok) return null
+  return `the review reads from ${String(base).slice(0, 12)} on, and the branch parts from ${onto} at ${from.slice(0, 12)}: it is of a part of what a pull request would hold. Review all of it with "engine -- review"`
+}
+
 // The kit's own script, beside the wave's or in the kit installed in the repo.
 export function scriptIn(kit: string): { script: string; problem: string | null } {
   const script = path.join(kit, `${REVIEW}.js`)
@@ -151,14 +161,17 @@ export function scriptIn(kit: string): { script: string; problem: string | null 
 
 // The args of one review. Its folder is its own, by the head it reads. No file of it is written in the
 // repo: a review's file would be a change after the commit it approves. `like`: the args of the wave
-// before it, for what they say of the project.
+// before it, for what they say of the project and for the tasks it ran: the kit tells its reviewer that the
+// range delivers the plan, and a wave is often a part of one.
 export function reviewArgs(o: Place & { repo: string; plan: string; head: string; folder: string; like?: unknown }): Record<string, unknown> {
   const like = (o.like !== null && typeof o.like === 'object' ? o.like : {}) as Record<string, unknown>
   const of = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
   const workDir = `${o.folder}-review-${o.head.slice(0, 8)}`
+  const tasks = Array.isArray(like.tasks) ? like.tasks.map((t) => String(of(t).task)).join(', ') : null
   return {
     ...Object.fromEntries(['trailer', 'budget', 'tier'].filter((k) => like[k] !== undefined).map((k) => [k, like[k]])),
     base: o.base, head: o.head, repoDir: o.repo, branch: o.branch, workDir, scratchRoot: path.join(workDir, 'scratch'), runLabel: `review-${o.head.slice(0, 8)}`, planPath: o.plan,
+    questions: [tasks ? `The wave before this review ran task ${tasks} of the plan: is all they ask for in this range? What the plan's other tasks ask for is no missing work, and no finding.` : 'This branch may be one part of the plan: which of its tasks are in this range?'],
     // A null takes the key out of the profile the kit was stamped with.
     profile: { ...of(like.profile), review: { ...of(of(like.profile).review), artifactDir: null } },
   }
@@ -166,8 +179,8 @@ export function reviewArgs(o: Place & { repo: string; plan: string; head: string
 
 // ---------- the review of a wave, worked out as the wave is launched ----------
 export type Planned = {
-  // Null when nobody reviews, or when it cannot be told who would.
-  review: (Who & { cap: number; script: string; plan: string; seatMap: SeatMap; onto: string }) | null
+  // Null when nobody reviews, or when it cannot be told who would. `line`: the command that makes it by itself.
+  review: (Who & { cap: number; script: string; plan: string; seatMap: SeatMap; onto: string; line: string }) | null
   reasons: string[] // what would stop it later, and so stops the launch now
   notes: string[]
   lines: string[] // its seats, as a look and a start print them
@@ -196,8 +209,9 @@ export async function planReview(o: {
 
   const seatMap = reviewSeats(who.by, who.builder)
   const notes: string[] = []
-  // A vendor the wave has a seat for is checked with the wave.
-  const own = vendorsIn(seatMap).filter((v) => !vendorsIn(o.map).includes(v))
+  // A vendor the wave has a seat for is checked with the wave, but for one whose seats may go to a fallback:
+  // the wave then does without it, and its review does not.
+  const own = vendorsIn(seatMap).filter((v) => !vendorsIn(o.map).includes(v) || fallbackOf(o.map, v))
   for (const v of own) {
     const state = await o.signIn(v)
     if (!isSignedIn(state)) problems.push(signInRefusal(v, state))
@@ -215,8 +229,9 @@ export async function planReview(o: {
   const hash = (file: string | null): string | null => (file && fs.existsSync(file) ? hashOf(fs.readFileSync(file)) : null)
   const onto = 'problem' in place ? null : place.onto
   const was = hash(script)
-  const facts = (): unknown => ({ by: who.by, builder: who.builder, onto, script: hash(script), plan: [o.plan, hash(o.plan)], seats: { map: seatMap, dispatched }, cap, options: o.options })
-  return { review: o.plan === null || onto === null ? null : { ...who, cap, script, plan: o.plan, seatMap, onto }, reasons: said(), notes, lines, facts, changed: () => hash(script) !== was }
+  // With the vendors' rows: a map may leave the model to them.
+  const facts = (): unknown => ({ by: who.by, builder: who.builder, onto, script: hash(script), plan: [o.plan, hash(o.plan)], seats: { map: seatMap, dispatched, rows: vendorsIn(seatMap).map((v) => VENDORS[v]) }, cap, options: o.options })
+  return { review: o.plan === null || onto === null ? null : { ...who, cap, script, plan: o.plan, seatMap, onto, line: reviewLine({ repo: o.repo, plan: o.plan, on: who.by, then: 'pr' }) }, reasons: said(), notes, lines, facts, changed: () => hash(script) !== was }
 }
 
 // ---------- who built, by what the runs left ----------
@@ -286,23 +301,60 @@ export const runIn = (cwd: string): Runs => (cmd, args) => {
   return { status: got.status, out: `${got.stdout ?? ''}${got.stderr ?? ''}`.trim() || String(got.error ?? '') }
 }
 
-// Pushes the approved commit as `branch`, and with `pr` opens a pull request. HEAD and the tree are read
-// once more first, and the commit is named in the push itself: what is committed after the approval does
-// not go out, whenever it comes. Returns why nothing was pushed; throws when the push or `gh` failed.
-export function pushApproved(o: { then: Then; branch: string; onto: string; sha: string; say: (line: string) => void; run: Runs }): string | null {
+// What a launch does around the push: `pushing` is told as it begins, and `opening` is asked before the pull
+// request, whether that may still be opened. So a stop knows which of the two it came before (stop.ts).
+export type Steps = { pushing: () => void; opening: () => Promise<boolean> }
+// What was not done, and whether the commit is pushed all the same. `failed`: git or gh said no.
+export type Left = { why: string; pushed: boolean; failed?: true }
+
+// Pushes the approved commit as `branch`, and with `pr` opens a pull request, unless one is open: then the
+// push updated it. HEAD and the tree are read once more first, and the commit is named in the push itself:
+// what is committed after the approval does not go out, whenever it comes. Null when all of it is done.
+export async function pushApproved(o: { then: Then; branch: string; onto: string; sha: string; say: (line: string) => void; run: Runs; tree: () => Tree; steps?: Steps | undefined }): Promise<Left | null> {
   const tail = (r: Ran): string => r.out.split('\n').slice(-2).join(' ')
+  const not = (what: string): Left => ({ why: `the review approves ${o.sha.slice(0, 12)}, and the checkout ${what}`, pushed: false })
   const head = o.run('git', ['rev-parse', 'HEAD'])
-  if (head.status !== 0 || head.out.toLowerCase() !== o.sha) return `the review approves ${o.sha.slice(0, 12)}, and the checkout is at ${head.status === 0 ? head.out.slice(0, 12) : 'a commit that cannot be read'}`
-  const tree = o.run('git', ['status', '--porcelain'])
-  if (tree.status !== 0 || tree.out) return `the review approves ${o.sha.slice(0, 12)}, and the checkout ${tree.status === 0 ? 'holds changes that are not in it' : 'cannot be read'}`
+  if (head.status !== 0 || head.out.toLowerCase() !== o.sha) return not(`is at ${head.status === 0 ? head.out.slice(0, 12) : 'a commit that cannot be read'}`)
+  const tree = o.tree()
+  if (!tree.ok || tree.paths.length) return not(tree.ok ? 'holds changes that are not in it' : 'cannot be read')
+  o.steps?.pushing()
   const pushed = o.run('git', ['push', 'origin', `${o.sha}:refs/heads/${o.branch}`])
-  if (pushed.status !== 0) throw new Error(`the review approves ${o.branch}, and it was not pushed: ${tail(pushed)}`)
+  if (pushed.status !== 0) return { why: `the review approves ${o.branch}, and it was not pushed: ${tail(pushed)}`, pushed: false, failed: true }
   o.say(`pushed ${o.branch} at ${o.sha.slice(0, 12)}, the commit the review approves`)
   // As `git push -u` leaves it. Nothing hangs on it.
   o.run('git', ['branch', `--set-upstream-to=origin/${o.branch}`, o.branch])
   if (o.then !== 'pr') return null
+  const open = openOf(o.run('gh', ['pr', 'list', '--head', o.branch, '--base', o.onto, '--state', 'open', '--json', 'url,isCrossRepository']))
+  if (open) {
+    o.say(`updated ${open}, which was open already`)
+    return null
+  }
+  if (o.steps && !(await o.steps.opening())) return { why: stoppedAtPush(o.branch), pushed: true }
   const pr = o.run('gh', ['pr', 'create', '--fill', '--base', o.onto, '--head', o.branch])
-  if (pr.status !== 0) throw new Error(`${o.branch} is pushed, and no pull request was opened: ${tail(pr)}`)
+  if (pr.status !== 0) return { why: `${o.branch} is pushed, and no pull request was opened: ${tail(pr)}`, pushed: true, failed: true }
   o.say(`opened ${pr.out.split('\n').at(-1) ?? 'a pull request'}`)
   return null
+}
+export const stoppedAtPush = (branch: string): string => `the launch was stopped: ${branch} is pushed, and no pull request was opened`
+
+// The address of the pull request that is open from this repository's own branch. Null where there is none,
+// or where it cannot be told: it is then opened, and gh says no to a second one.
+function openOf(said: Ran): string | null {
+  try {
+    const all = JSON.parse(said.out) as Array<{ url?: unknown; isCrossRepository?: unknown }>
+    const url = said.status === 0 ? all.find((p) => p.isCrossRepository === false)?.url : null
+    return typeof url === 'string' ? url : null
+  } catch {
+    return null
+  }
+}
+
+// What is left to do with a commit that was approved and is not out, or has no pull request. It is free, so
+// it is said before any command that pays for the review again.
+export function freeLines(o: { repo: string; sha: string; branch: string; onto: string; then: Then | null; pushed: boolean }): string[] {
+  return [
+    `the commit is approved, so what is left of this is free. In ${o.repo}:`,
+    ...(o.pushed ? [] : [`  git push origin ${o.sha}:refs/heads/${o.branch}`]),
+    ...(o.then === 'push' ? [] : [`  gh pr create --base ${o.onto} --head ${o.branch}`]),
+  ]
 }
