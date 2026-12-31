@@ -3,22 +3,19 @@
 // pushed, opened or paid for. The name is made up.
 
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
-import { readPrior } from '../src/continue.ts'
-import type { Prior } from '../src/continue.ts'
 import { shells } from '../../conductor/test/shells.ts'
 import type { Shell } from '../../conductor/test/shells.ts'
 import { engineChild } from '../../server/src/child.ts'
 import { briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
 import { gitIn } from '../src/outgoing.ts'
-import { stopFile } from '../src/paths.ts'
 import { runIn } from '../src/review.ts'
 import type { Runs } from '../src/review.ts'
-import type { Look } from '../src/show.ts'
 import { sh, tmp } from './helpers.ts'
+import { NAME, briefOf, builds, idOf, listed, onOrigin, without, world } from './outgoing-rig.ts'
 import { build, head, pushed, setup, text } from './review-rig.ts'
 import type { Setup } from './review-rig.ts'
 
@@ -26,42 +23,8 @@ beforeEach(() => {
   for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
 })
 
-const NAME = 'big fish'
-const listed = (s: Setup, list: unknown = { names: [{ text: 'red door' }, { text: NAME }] }): void => fs.writeFileSync(path.join(s.data, 'outgoing.json'), typeof list === 'string' ? list : JSON.stringify(list))
-// The rig, but what is pushed goes to its own bare origin all the same. `gh`: what it answers to a pull request.
-function world(gh?: { status: number; out: string }): Setup {
-  const s = setup()
-  const was = seams.push as Runs
-  seams.push = (cmd, args) => {
-    const got = was(cmd, args)
-    return cmd === 'git' && args[0] === 'push' ? runIn(s.dir)(cmd, args) : cmd === 'gh' && args[1] === 'create' && gh ? gh : got
-  }
-  return s
-}
-const onOrigin = (s: Setup): string[] => sh(s.origin, 'for-each-ref', '--format=%(refname:short) %(objectname)').split('\n')
-const calls = (s: Setup): number => s.claude.calls.length + s.codex.calls.length
-const idOf = (s: Setup, n = 0): string => [...text(s).matchAll(/^run (en_\w+)$/gm)][n]?.[1] as string
-const without = (argv: string[], ...flags: string[]): string[] => argv.filter((_, i) => !flags.includes(argv[i] as string) && !flags.includes(argv[i - 1] as string))
-// The build, with a file that holds what is given.
-const builds = (s: Setup, what: string, file = 'a.txt') => {
-  fs.writeFileSync(path.join(s.dir, file), `one\n${what}\n`)
-  sh(s.dir, 'add', '-A')
-  return build(s)
-}
-const briefOf = (s: Setup): string[] => {
-  const file = path.join(tmp('engine-brief-'), 'b.md')
-  fs.writeFileSync(file, '# Do it\n\nAll of it.\n')
-  return [file, '--repo', s.dir, '--cap', '3', '--on', 'claude']
-}
-async function look(s: Setup, command: (argv: string[]) => Promise<number>, argv: string[]): Promise<Look> {
-  s.said.length = 0
-  assert.equal(await command([...argv, '--show']), 0, text(s))
-  const line = s.said.find((l) => l.startsWith('{')) as string
-  s.said.length = 0
-  return JSON.parse(line) as Look
-}
-
-// Each way, up to its push, with the build it is given, which comes while it runs: what is there before stops the launch. `reviews`: how many calls the review made by then.
+// Each way, up to its push, with the build it is given, which comes while it runs: what is there before stops the
+// launch. `reviews`: how many calls the review made by then.
 type Way = { reviews: number; go: (s: Setup, builds: () => ReturnType<typeof build>, more?: string[]) => Promise<number> }
 const wave = (over: (argv: string[]) => string[]) => async (s: Setup, does: () => ReturnType<typeof build>, more: string[] = []): Promise<number> => {
   s.reply = (req) => (req.label.startsWith('implementer') ? does() : undefined)
@@ -331,264 +294,4 @@ test('a name in the name of a file, in a message or in the branch is not said to
   assert.match(said, /^ {2}git push --no-follow-tags --recurse-submodules=no origin [0-9a-f]{40}:refs\/heads\/<the branch>$/m)
   assert.doesNotMatch(said, /big.?fish/i)
   assert.deepEqual([s.codex.calls.length, onOrigin(s)], [0, [`main ${s.base}`]])
-})
-
-test('a stop that comes while it is looked through is not lost', async () => {
-  for (const more of [[], ['--review', 'none']]) {
-    const s = setup()
-    listed(s)
-    const was = seams.say as (l: string) => void
-    let looks = 0
-    seams.say = (l) => {
-      was(l)
-      if (l.startsWith('looked through') && ++looks === (more.length ? 1 : 2)) fs.writeFileSync(stopFile(s.data, idOf(s)), '')
-    }
-    assert.equal(await waveCommand([...s.argv, ...more]), 3, text(s))
-    assert.deepEqual(s.outward, [])
-    assert.match(text(s), /^nothing was pushed: the launch was stopped$/m)
-  }
-})
-
-// The real `stop`, in a process of its own, while git is waited for in the look: `slow` for longer than it waits
-// for an answer (stop.ts), or only until its request is there. `nth`: which look, `run`: which run is asked.
-// `late`: not in the look but as its line is said, when git has been waited for and the launch hears nothing yet.
-async function stoppedInLook(s: Setup, go: () => Promise<number>, slow: boolean, nth = 1, run = nth - 1, late = false): Promise<{ code: number; stop: number | null; out: string }> {
-  let looks = 0
-  let asked: Promise<number | null> | null = null
-  const out = path.join(tmp('engine-stop-'), 'out')
-  const wait = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-  const ask = (): void => {
-    if (++looks === nth) {
-      const file = fs.openSync(out, 'w')
-      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(import.meta.dirname, '..', 'src', 'main.ts'), 'stop', idOf(s, run)], { env: { ...process.env, CENTIMANUS_DATA: s.data }, stdio: ['ignore', file, file], windowsHide: true })
-      fs.closeSync(file)
-      asked = new Promise((done) => child.on('exit', done))
-      const until = Date.now() + 25_000
-      while (Date.now() < until && !(slow ? fs.readFileSync(out, 'utf8').includes('is over') : fs.existsSync(stopFile(s.data, idOf(s, run))))) wait(50)
-    }
-  }
-  const was = seams.say as (l: string) => void
-  if (late) seams.say = (l) => {
-    was(l)
-    if (l.startsWith('looked through')) ask()
-  }
-  else seams.git = (cwd) => (args, input) => {
-    if (args.includes('--parents')) ask()
-    return gitIn(cwd)(args, input)
-  }
-  const code = await go()
-  assert.ok(asked, text(s))
-  return { code, stop: await (asked as Promise<number | null>), out: fs.readFileSync(out, 'utf8') }
-}
-const STOPS: Record<string, { nth: number; run?: number; reviews: number; go: (s: Setup) => Promise<number> }> = {
-  'a brief': { nth: 1, reviews: 0, go: (s) => {
-    s.reply = () => ({ ...builds(s, 'x'), output: 'done' })
-    return briefCommand([...briefOf(s), '--then', 'push'])
-  } },
-  'a wave, before its review': { nth: 1, reviews: 0, go: (s) => waveCommand(s.argv) },
-  'a wave, before its push': { nth: 2, reviews: 1, go: (s) => waveCommand(s.argv) },
-  'a wave whose review is over, asked by its own run': { nth: 2, run: 0, reviews: 1, go: (s) => waveCommand(s.argv) },
-  'a wave that nobody reviews': { nth: 1, reviews: 0, go: (s) => waveCommand([...s.argv, '--review', 'none']) },
-  'a review': { nth: 1, reviews: 1, go: (s) => reviewCommand(['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex', '--then', 'pr']) },
-}
-for (const [name, { nth, run, reviews, go }] of Object.entries(STOPS)) for (const slow of [true, false]) {
-  test(`${name}: a stop during a ${slow ? 'slow' : 'quick'} look is heard before anything is pushed or started`, async () => {
-    const s = world()
-    const got = await stoppedInLook(s, () => go(s), slow, nth, run)
-    assert.deepEqual([got.code, got.stop, s.codex.calls.length, s.outward, onOrigin(s)], [3, 0, reviews, [], [`main ${s.base}`]], `${got.out}\n${text(s)}`)
-    assert.match(text(s), /^nothing was pushed: the launch was stopped$/m)
-    assert.match(got.out, slow ? /is over, and its launch was looking through what would go out, and hears nothing meanwhile\. The request stays: if it still goes on, it hears it before anything is pushed or started/ : /is over, and what its launch had still to do is stopped: nothing more is started, and nothing is pushed/)
-    assert.deepEqual(fs.readdirSync(path.join(s.data, 'engine-runs')).filter((f) => /\.(stop|push)$/.test(f)), [], 'nothing of it is left')
-  })
-}
-
-for (const [name, nth, argv] of [['a wave that nobody reviews', 1, ['--review', 'none']], ['a wave whose review approved', 2, []]] as const) {
-  test(`${name}: a stop that waits its six seconds out between the look and the push is heard as well`, async () => {
-    const s = world()
-    const got = await stoppedInLook(s, () => waveCommand([...s.argv, ...argv]), true, nth, nth - 1, true)
-    assert.deepEqual([got.code, got.stop, s.outward, onOrigin(s)], [3, 0, [], [`main ${s.base}`]], `${got.out}\n${text(s)}`)
-    assert.match(text(s), /^nothing was pushed: the launch was stopped$/m)
-    assert.deepEqual(fs.readdirSync(path.join(s.data, 'engine-runs')).filter((f) => /\.(stop|push)$/.test(f)), [], 'nothing of it is left')
-  })
-}
-
-test('a stop of a brief whose look finds something, or of one that is asked before the look, is taken too; without --then a brief is as it was', async () => {
-  const s = world()
-  listed(s)
-  const got = await stoppedInLook(s, () => {
-    s.reply = () => ({ ...builds(s, NAME), output: 'done' })
-    return briefCommand([...briefOf(s), '--then', 'push'])
-  }, true)
-  assert.deepEqual([got.code, got.stop, s.outward], [3, 0, []])
-  assert.match(text(s), /^nothing was pushed: what would go out holds/m)
-  assert.ok(!fs.existsSync(stopFile(s.data, idOf(s))))
-
-  const t = world()
-  t.reply = () => ({ ...builds(t, 'x'), output: 'done' })
-  const was = seams.say as (l: string) => void
-  seams.say = (l) => {
-    was(l)
-    if (l.startsWith('full result')) fs.writeFileSync(stopFile(t.data, idOf(t)), '')
-  }
-  assert.equal(await briefCommand([...briefOf(t), '--then', 'push']), 3, text(t))
-  assert.match(text(t), /^nothing was pushed: the launch was stopped$/m)
-  assert.deepEqual([t.outward, text(t).includes('looked through')], [[], false])
-
-  const goesOn = (u: Setup): unknown => (readPrior(u.data, idOf(u)) as Prior).launch?.goesOn
-  const u = world()
-  u.reply = () => ({ ...builds(u, 'x'), output: 'done' })
-  assert.equal(await briefCommand(briefOf(u)), 0, text(u))
-  assert.deepEqual([goesOn(t), goesOn(u)], [true, undefined])
-})
-
-// ---------- the look at a launch ----------
-// Each command that takes --then, on a branch with a commit past its base.
-const LAUNCHES: Record<string, (s: Setup) => Promise<[(argv: string[]) => Promise<number>, string[]]>> = {
-  'a wave': async (s) => [waveCommand, without(s.argv, '--then')],
-  'a wave that nobody reviews': async (s) => [waveCommand, [...without(s.argv, '--then'), '--review', 'none']],
-  'a review': async (s) => [reviewCommand, ['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex']],
-  'a brief': async (s) => [briefCommand, briefOf(s)],
-  'a wave gone on from': async (s) => {
-    s.reply = (req) => (req.label.startsWith('implementer') && s.claude.calls.length === 1 ? { fail: 'it broke' } : undefined)
-    await waveCommand([...without(s.argv, '--then'), '--retries', '0'])
-    return [continueCommand, [idOf(s)]]
-  },
-}
-const emptyOrigin = (s: Setup): void => {
-  const to = path.join(tmp('engine-new-'), 'new.git')
-  sh(s.dir, 'init', '-q', '--bare', '-b', 'main', to)
-  sh(s.dir, 'remote', 'remove', 'origin')
-  sh(s.dir, 'remote', 'add', 'origin', to)
-}
-
-for (const [name, of] of Object.entries(LAUNCHES)) {
-  test(`${name}: a name that is on its branch already refuses --then before anything is paid for, by its number, and a start without it goes`, async () => {
-    for (const then of ['push', 'pr']) {
-      const s = world()
-      listed(s)
-      builds(s, `of the ${NAME}`, 'old.txt')
-      const [command, argv] = await of(s)
-      const before = calls(s)
-      const seen = await look(s, command, [...argv, '--then', then])
-      const mine = seen.problems.filter((p) => p.startsWith('--then'))
-      assert.equal(mine.length, 1, seen.problems.join('\n'))
-      assert.match(mine[0] ?? '', new RegExp(`^--then ${then} would push nothing: what is on the branch already holds what is not to leave this machine, in 1 place \\(commit \\w{12}, old\\.txt line 2: name 2 of your list\\)\\. By what is known here of origin, which was not asked\\. .*engine -- outgoing --repo ".*A start without --then goes$`))
-      assert.notEqual(await command([...argv, '--then', then]), 0, text(s))
-      assert.match(text(s), /--then \w+ would push nothing: /)
-      assert.doesNotMatch(text(s) + JSON.stringify(seen), /big fish/i)
-      assert.deepEqual([calls(s) - before, s.outward], [0, []], 'nothing is paid for')
-      if (then === 'pr') continue
-      const plain = await look(s, command, argv)
-      assert.deepEqual(plain.problems, [])
-      await command(argv)
-      assert.ok(calls(s) > before, 'without --then it goes')
-    }
-  })
-}
-
-test('what a push cannot be told is said at the launch, and is not paid for: no branch to open it into, no base known, no branch checked out', async () => {
-  const cases: Array<[string, (s: Setup) => void, RegExp]> = [
-    ['pr', (s) => sh(s.dir, 'remote', 'set-head', 'origin', '--delete'), /^--then pr would push nothing: the branch a pull request goes into is not known here\. Ask origin: git -C ".+" remote set-head origin --auto\. A start without --then goes/],
-    ['pr', emptyOrigin, /^--then pr would push nothing: no branch of origin is known here to open a pull request into/],
-    ['push', (s) => sh(s.dir, 'remote', 'remove', 'origin'), /could not be looked through: there is no remote named origin/],
-    ['push', (s) => sh(s.dir, 'checkout', '-q', '--detach'), /could not be looked through: the commit or its branch cannot be read/],
-  ]
-  for (const [then, spoil, why] of cases) for (const none of [true, false]) {
-    const s = world()
-    listed(s)
-    const [command, argv] = none ? [waveCommand, [...without(s.argv, '--then'), '--review', 'none', '--then', then]] : [briefCommand, [...briefOf(s), '--then', then]]
-    spoil(s)
-    const seen = await look(s, command, argv).catch(() => null)
-    if (seen) assert.match(seen.problems.join('\n'), why)
-    else assert.match(String(then), /push/)
-    assert.notEqual(await command(argv).catch(() => 1), 0)
-    assert.deepEqual([calls(s), s.outward], [0, []], text(s))
-  }
-})
-
-// Neither looks through anything against a base: a private one is looked through for nothing, and what is pushed
-// elsewhere than it is read from is looked through whole. A pull request needs a branch to go into all the same.
-const ELSEWHERE: Record<string, (s: Setup) => void> = {
-  'on the private list': (s) => {
-    listed(s, { private: ['some/where'] })
-    sh(s.dir, 'remote', 'set-url', 'origin', 'https://example.invalid/some/where')
-  },
-  'pushed to another address': (s) => {
-    listed(s)
-    sh(s.dir, 'remote', 'set-url', '--push', 'origin', 'https://example.invalid/some/where')
-  },
-}
-for (const [name, place] of Object.entries(ELSEWHERE)) {
-  test(`${name}: with no branch known to open a pull request into, --then pr is refused at the launch and stopped at the push`, async () => {
-    for (const brief of [true, false]) {
-      const s = world()
-      place(s)
-      const [command, argv] = brief ? [briefCommand, [...briefOf(s), '--then', 'pr']] as const : [waveCommand, [...s.argv, '--review', 'none']] as const
-      sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
-      const seen = await look(s, command, [...argv])
-      assert.equal(seen.problems.length, 1, seen.problems.join('\n'))
-      assert.match(seen.problems[0] ?? '', /^--then pr would push nothing: the branch a pull request goes into is not known here\. Ask origin: git -C ".+" remote set-head origin --auto\. A start without --then goes$/)
-      assert.equal(await command([...argv]), 1, text(s))
-      assert.deepEqual([calls(s), s.outward], [0, []])
-      // What is pushed alone needs none.
-      if (brief) assert.deepEqual((await look(s, command, [...argv.slice(0, -1), 'push'])).problems, [])
-
-      // Known as it is launched, and gone by the push.
-      sh(s.dir, 'remote', 'set-head', 'origin', 'main')
-      assert.deepEqual((await look(s, command, [...argv])).problems, [])
-      s.reply = (req) => {
-        if (!brief && !req.label.startsWith('implementer')) return undefined
-        sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
-        return { ...builds(s, 'x'), ...(brief ? { output: 'done' } : {}) }
-      }
-      assert.equal(await command([...argv]), 3, text(s))
-      assert.deepEqual([calls(s), s.outward], [1, []], text(s))
-      assert.match(text(s), /^nothing was pushed: the branch a pull request goes into is not known here\. Ask origin: git -C /m)
-      assert.match(text(s), /^the work is done and committed here, and was not sent/m)
-    }
-  })
-}
-
-test('where no branch is known to open a pull request into, the text is looked through all the same, and both are said', async () => {
-  const s = world()
-  listed(s)
-  builds(s, NAME, 'old.txt')
-  sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
-  const { problems } = await look(s, briefCommand, [...briefOf(s), '--then', 'pr'])
-  assert.equal(problems.length, 2, problems.join('\n'))
-  assert.match(problems.join('\n'), /is not known here[^]*in 1 place \(commit \w{12}, old\.txt line 2: name 2 of your list\)/)
-})
-
-test('a first push to an origin with nothing in it is looked through whole and goes', async () => {
-  const s = world()
-  listed(s)
-  emptyOrigin(s)
-  s.reply = () => ({ ...builds(s, 'x'), output: 'done' })
-  assert.equal(await briefCommand([...briefOf(s), '--then', 'push']), 0, text(s))
-  assert.match(text(s), /commits of its whole history, since what is there already cannot be told/)
-  assert.match(s.outward.join(), /^git push /)
-})
-
-test('a look with --then says how many names are looked for and never which; its digest is not of the list; a damaged list is a problem', async () => {
-  const s = setup()
-  const ways: Array<[(argv: string[]) => Promise<number>, string[]]> = [[waveCommand, s.argv], [briefCommand, [...briefOf(s), '--then', 'push']], [reviewCommand, ['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex', '--then', 'pr']]]
-  for (const [command, argv] of ways) {
-    fs.rmSync(path.join(s.data, 'outgoing.json'), { force: true })
-    const none = await look(s, command, argv)
-    assert.ok(none.notes.some((n) => /^what goes out is looked through before it is pushed, for the paths of .*You have no list of names/.test(n)), none.notes.join('\n'))
-    listed(s)
-    const two = await look(s, command, argv)
-    assert.ok(two.notes.some((n) => /for 2 names of your list and the paths/.test(n)), two.notes.join('\n'))
-    assert.doesNotMatch(JSON.stringify(two), /big fish|red door/i)
-    assert.deepEqual([two.digest, two.problems], [none.digest, []])
-    listed(s, `{ "names": ["${NAME}"] }`)
-    const bad = await look(s, command, argv)
-    assert.match(bad.problems.join('\n'), /^--then \w+ would push nothing: what would go out could not be looked through: the list of what may not go out cannot be read, so nothing is pushed: name 1 has no text/)
-    assert.doesNotMatch(JSON.stringify(bad), /big fish/i)
-    assert.notEqual(await command(argv), 0, text(s))
-    assert.equal(calls(s), 0, 'nothing is paid for')
-    // Nothing goes out without --then, so nothing is said or asked.
-    const quiet = await look(s, command, without(argv, '--then'))
-    assert.deepEqual([quiet.problems, quiet.notes.filter((n) => n.includes('goes out'))], [[], []])
-  }
 })
