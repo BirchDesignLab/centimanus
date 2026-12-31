@@ -289,6 +289,11 @@ test('a step in review says what is left open beside its pull request, and no ot
   assert.deepEqual(of({ prs: [pr(1, 'site-a')], runs: { A: known([asks]) } }), ['its newest run en_1 ended without finishing (stopped), and asks: which?', null, null])
   assert.deepEqual(of({ prs: [pr(1, 'site-a')] }), [null, null, null])
   assert.deepEqual(of({ prs: [], runs: { A: known([asks]) } }), [null, null, null], 'its state says it')
+  const torn = run('en_1', { ended: known(true), how: known('returned'), what: notKnown('torn'), next: known('nothing'), isReview: true, ownerAlive: known(false) })
+  const unsure = (w: With): (string | null)[] => ['A', 'B', 'C'].map((s) => step(look(w), s).unsure)
+  assert.deepEqual(unsure({ prs: [pr(1, 'site-a')], runs: { A: known([torn]) } }), ['whether its newest review approved it is not known', null, null])
+  assert.deepEqual(unsure({ prs: [pr(1, 'site-a')] }), [null, null, null])
+  assert.deepEqual(unsure({ prs: [], runs: { A: known([torn]) } }), [null, null, null])
 })
 
 test('a step whose newest run died has the launch it would have, and says which run; not when anything else holds it back', () => {

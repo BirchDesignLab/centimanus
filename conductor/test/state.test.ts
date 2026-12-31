@@ -589,7 +589,7 @@ test('an open pull request says when its newest review is not approved, or not k
 })
 
 test('what is left open beside a pull request is told apart from the words: a review that did not approve or did not finish, and a newest run that did not come to complete', () => {
-  const is = (...runs: Run[]): string | null => unsettled(known(runs))
+  const is = (...runs: Run[]): string | null => unsettled(known(runs)).left
   const over = { isReview: true as const }
   const left = { next: known('adjudicate'), review: { why: '2 finding(s) left', args: 'same' as const, head: null } }
   assert.equal(is(run('en_1', { ...over, ...left })), 'its newest review is not approved: 2 finding(s) left')
@@ -599,10 +599,25 @@ test('what is left open beside a pull request is told apart from the words: a re
   assert.equal(is(asking('en_1', ['which?', 'and when?'])), 'its newest run en_1 ended without finishing (stopped), and asks: which? | and when?')
   assert.equal(is(run('en_1', { how: known('capped') })), 'its newest run en_1 ended without finishing (capped)')
   assert.equal(is(died('en_1')), 'its newest run en_1 died without finishing')
-  // One that never began is no run of it, and what is not known is not called open.
-  const none = [[], [run('en_1')], [run('en_2', { how: known('precondition') }), run('en_1')], [run('en_2', { ...over, next: known('nothing') }), run('en_1', { ...over, ...left })], [run('en_2'), asking('en_1', ['q'])], [run('en_1', { what: notKnown('torn') })], [run('en_1', { ...over, what: notKnown('old') })], [live('en_1')]]
+  // One that never began is no run of it.
+  const none = [[], [run('en_1')], [run('en_2', { how: known('precondition') }), run('en_1')], [run('en_2', { ...over, next: known('nothing') }), run('en_1', { ...over, ...left })], [run('en_2'), asking('en_1', ['q'])], [live('en_1')]]
   for (const runs of none) assert.equal(is(...runs), null, JSON.stringify(runs))
-  assert.deepEqual([unsettled(undefined), unsettled(notKnown('x'))], [null, null])
+  assert.deepEqual([unsettled(undefined), unsettled(notKnown('x'))], [{ left: null, unsure: null }, { left: null, unsure: null }])
+})
+
+test('what is not known of a review, or of a newest run, is said as that, and never as nothing left open', () => {
+  const over = { isReview: true as const }
+  const is = (...runs: Run[]) => unsettled(known(runs))
+  const review = { left: null, unsure: 'whether its newest review approved it is not known' }
+  assert.deepEqual(is(run('en_1', { ...over, what: notKnown('old') })), review)
+  assert.deepEqual(is(run('en_1', { ...over, next: notKnown('old') })), review)
+  assert.deepEqual(is(run('en_1', { ...over, how: notKnown('torn') })), review)
+  assert.deepEqual(is(run('en_1', { ...over, ended: notKnown('torn') })), review)
+  assert.deepEqual(is(run('en_2'), run('en_1', { ...over, what: notKnown('old') })), review, 'whatever run came after')
+  assert.deepEqual(is(run('en_1', { what: notKnown('torn') })), { left: null, unsure: 'run en_1: what it came to is not known: torn' })
+  assert.deepEqual(is(run('en_2', { what: notKnown('torn') }), run('en_1', over)), { left: null, unsure: 'run en_2: what it came to is not known: torn' })
+  // What is known to be left open is not hidden by it.
+  assert.deepEqual(is(asking('en_2', ['q']), run('en_1', { ...over, what: notKnown('old') })), { left: 'its newest run en_2 ended without finishing (stopped), and asks: q', unsure: review.unsure })
 })
 
 // What is said beside the merge that is asked for, or with none open beside the pull request that is.

@@ -19,7 +19,8 @@
 // that a new kind stops it. A merge beside which the step's runs left something open (`unsettled`: a review that did
 // not approve, a run that asks) stops it too. While it is one of those, a run that is out or somebody who holds the
 // step, it waits, and so for two minutes for a pull request that a launch was to open and that does not show yet.
-// What is not known starts nothing and is asked again. It never merges, answers, decides, clears a run, starts a step
+// What is not known starts nothing and is asked again, as
+// what a review beside a merge came to (`unsure`). It never merges, answers, decides, clears a run, starts a step
 // again or changes a limit.
 //
 // IT IS IN MEMORY, one at a time, and written to `<data>/go/ahead.json` for what the yes was and what came of
@@ -112,7 +113,8 @@ export function turnOf(v: WorkView, steps: string[], out: ReadonlySet<string>, u
     const item = v.waiting.items.find((i) => i.step === step && !THEIRS.has(i.kind) && !(i.kind === 'pull-request' && unseen.has(step)))
     if (item) return { is: 'stop', step, why: item.text }
     if (e.kind === 'in review' && s.unsettled !== null) return { is: 'stop', step, why: `${step}: pull request #${e.pr.number} is open, and ${s.unsettled}` }
-    if (e.kind === 'not known' || !s.ownership.known) {
+    if (e.kind === 'in review' && s.unsure !== null) unknown ??= `${step}: pull request #${e.pr.number} is open, and ${s.unsure}`
+    else if (e.kind === 'not known' || !s.ownership.known) {
       unknown ??= `${step}: ${s.ownership.known ? e.reason : `who holds it is not known: ${s.ownership.why}`}`
     } else if (!WAITS.has(e.kind)) return { is: 'stop', step, why: `${step}: ${e.reason}` }
     else if (noPull(v, step)) waits.push(`${step}: its pull request is not seen yet`)

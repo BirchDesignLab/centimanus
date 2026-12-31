@@ -93,6 +93,7 @@
      "reason": "pull request #1 is merged into main"
     },
     "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -210,6 +211,7 @@
      "reason": "pull request #2 is open: https://example.test/example/lab/pull/2"
     },
     "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -360,6 +362,7 @@
      "reason": "its needs hold and it has not been started"
     },
     "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -483,6 +486,7 @@
      "reason": "it needs nothing and has not been started"
     },
     "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -584,6 +588,7 @@
      "reason": "its needs hold; the developer is to do it"
     },
     "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -693,6 +698,7 @@
      "reason": "waits: the ruling \"one-format\" has not been made"
     },
     "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {

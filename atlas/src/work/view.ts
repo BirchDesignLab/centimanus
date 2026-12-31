@@ -72,8 +72,10 @@ export type StepView = {
   revision: Known<Revision>
   eligibility: StepState
   // Of a step in review: what its runs left open beside the pull request, a review that did not approve or a run
-  // that asks. Null where nothing is known to be, and for a step in any other state, which says it itself.
+  // that asks. `unsure`: that it is not known whether one of them did. Each null where there is none, and for a step
+  // in any other state, which says it itself.
   unsettled: string | null
+  unsure: string | null
   ownership: Known<Ownership>
   evidence: { pulls: Known<PullEvidence[]>; runs: Known<RunEvidence[]> }
   process: Process
@@ -382,6 +384,7 @@ export function viewOf(i: Input): View {
     const again = state.kind === 'stopped' && state.died && !state.isReview && !state.before && reasons.length === 1 && free > 0 && stateOf(program, { ...facts, runs: new Map([...facts.runs].filter(([id]) => id !== step.id)) }).find((s) => s.step === step.id)?.kind === 'ready'
       ? { again: { run: state.runId, launch: launchOf(step, program) } }
       : {}
+    const open = state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : { left: null, unsure: null }
 
     return {
       step: step.id,
@@ -395,7 +398,8 @@ export function viewOf(i: Input): View {
       launch: step.kind === 'you' ? null : launchOf(step, program),
       revision,
       eligibility: state,
-      unsettled: state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : null,
+      unsettled: open.left,
+      unsure: open.unsure,
       ownership,
       evidence: { pulls, runs },
       process: processOf(folder === null ? [] : [folder, ...named.folders], runs),

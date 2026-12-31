@@ -280,17 +280,19 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
 }
 
 /**
- * What a step's runs left open, for whoever would take its open pull request for one that only waits to be merged:
- * its newest review did not approve or did not finish, or its newest run did not come to complete. Null when
- * neither is known to be so. It is a field of its own, so that nobody reads it out of the words beside a merge.
+ * What a step's runs left open, for whoever would take its open pull request for one that only waits to be merged.
+ * `left`: its newest review did not approve or did not finish, or its newest run did not come to complete.
+ * `unsure`: that this is not known of one of them, and why. Fields of their own, so that nobody reads either out of
+ * the words beside a merge.
  */
-export function unsettled(runs: Known<Run[]> | undefined): string | null {
+export function unsettled(runs: Known<Run[]> | undefined): { left: string | null; unsure: string | null } {
   const review = runs?.known ? runs.value.filter(began).find(isReviewRun) : undefined
   const got = review && cameTo(review)
-  if (got?.is === 'not approved') return `its newest review is not approved: ${got.text}`
-  if (got?.is === 'unfinished') return `its newest review did not finish ${got.text}`
-  const v = verdictOf(runs)
-  return v.is === 'stopped' ? `its newest run ${v.runId} ${v.died ? 'died without finishing' : `ended without finishing (${v.how})`}${v.asks.length > 0 ? `, and asks: ${v.asks.join(' | ')}` : ''}` : null
+  const v = runs?.known ? verdictOf(runs) : undefined
+  const unsure = got?.is === 'not known' ? 'whether its newest review approved it is not known' : v?.is === 'unknown' ? v.why : null
+  if (got?.is === 'not approved') return { left: `its newest review is not approved: ${got.text}`, unsure }
+  if (got?.is === 'unfinished') return { left: `its newest review did not finish ${got.text}`, unsure }
+  return { left: v?.is === 'stopped' ? `its newest run ${v.runId} ${v.died ? 'died without finishing' : `ended without finishing (${v.how})`}${v.asks.length > 0 ? `, and asks: ${v.asks.join(' | ')}` : ''}` : null, unsure }
 }
 
 const NK = (step: string, because: string[], holdsSlot: boolean, ended?: string): StepState => {

@@ -408,6 +408,25 @@ test('a pull request whose newest review did not approve or finish, or whose new
   }
 })
 
+test('where it is not known what the review beside a pull request came to, or the newest run, nothing starts until it is, and since when is said', async (t) => {
+  for (const over of [{ isReview: true as const }, {}]) {
+    const r = rig(t, { steps: [step('a'), step('b')] })
+    const { ticket } = await r.looked()
+    const is = (what: Run['what']): void => void (r.world.runs = { a: [other('en_revw00000001', { ...over, what })] })
+    r.world.prs = [open(9, 'b-a')]
+    is({ known: false, why: 'its result is torn' })
+    assert.ok((await r.ahead.start({ key: KEY, ticket })).ok)
+    await r.settled()
+    const since = r.clock()
+    const { unknown } = await r.minute()
+    assert.deepEqual([r.state().live, r.seen.starts.length, unknown?.since], [true, 0, since])
+    assert.match(unknown?.why ?? '', over.isReview ? /^a: pull request #9 is open, and whether its newest review approved it is not known$/ : /^a: pull request #9 is open, and run en_revw00000001: what it came to is not known: its result is torn$/)
+    is(known('complete'))
+    await r.minute()
+    assert.deepEqual([r.started(), r.state().unknown], [['b'], null])
+  }
+})
+
 // ---------- what the person starts by hand meanwhile ----------
 
 test('a named step that the person started by hand is waited for between two runs of its launch, and until its pull request shows', async (t) => {
