@@ -5,29 +5,29 @@
       "id": "S1",
       "title": "Money",
       "why": "A wrong ask spends without consent; a preflight that passes what the kit then refuses throws paid calls away; the cap and reserve-before-start bound the spend.",
-      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/codexlive.ts", "engine/src/seats/claudeping.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts", "engine/src/wave.ts", "engine/src/budget.ts", "engine/src/hold.ts", "engine/src/brief.ts", "engine/src/branch.ts"],
-      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/codexlive.test.ts", "engine/test/claudeping.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts", "engine/test/budget.test.ts", "engine/test/hold.test.ts", "engine/test/brief.test.ts", "engine/test/branch.test.ts", "engine/test/usertoken.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/kit.ts", "engine/src/launch.ts", "engine/src/main.ts", "engine/src/runtime.ts", "engine/src/seats/defaults.ts", "engine/src/seats/tiers.ts", "engine/src/seatcommit.ts", "engine/src/seats/room.ts", "engine/src/seats/codexlive.ts", "engine/src/seats/claudeping.ts", "engine/src/seats/claude.ts", "engine/src/seats/codex.ts", "engine/src/seats/effort.ts", "engine/src/continue.ts", "engine/src/wave.ts", "engine/src/budget.ts", "engine/src/hold.ts", "engine/src/brief.ts", "engine/src/branch.ts", "engine/src/show.ts"],
+      "proofs": ["engine/test/preflight.test.ts", "engine/test/preview.test.ts", "engine/test/kit.test.ts", "engine/test/launch.test.ts", "engine/test/room.test.ts", "engine/test/codexlive.test.ts", "engine/test/claudeping.test.ts", "engine/test/runtime.test.ts", "engine/test/guarded.test.ts", "engine/test/checks.test.ts", "engine/test/seats.test.ts", "engine/test/seatcommit.test.ts", "engine/test/continue.test.ts", "engine/test/wave.test.ts", "engine/test/budget.test.ts", "engine/test/hold.test.ts", "engine/test/brief.test.ts", "engine/test/branch.test.ts", "engine/test/usertoken.test.ts", "engine/test/show.test.ts", "engine/test/expect.test.ts"]
     },
     {
       "id": "S2",
       "title": "Where runs and agents write",
       "why": "A run must not write outside the worked checkout, through a link, a junction or a subfolder; and a run's scratch is evidence another run must not share or remove.",
-      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/env.ts", "engine/src/main.ts", "engine/src/wave.ts", "engine/src/keep.ts", "engine/src/branch.ts"],
-      "proofs": ["engine/test/runfolder.test.ts", "engine/test/env.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts", "engine/test/wave.test.ts", "engine/test/branch.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/env.ts", "engine/src/main.ts", "engine/src/wave.ts", "engine/src/keep.ts", "engine/src/branch.ts", "engine/src/folder.ts"],
+      "proofs": ["engine/test/runfolder.test.ts", "engine/test/env.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts", "engine/test/wave.test.ts", "engine/test/branch.test.ts", "engine/test/folder.test.ts"]
     },
     {
       "id": "S3",
       "title": "The hook address and the server's loop",
       "why": "Hooks are installed at user scope: a slow or hung inbox delays every hook in every session on the machine, and a bad settings write breaks every session.",
       "files": ["server/src/http.ts", "server/src/store.ts", "server/src/engine-runs.ts", "server/src/tail.ts", "server/src/desktop.ts", "server/src/codex-lanes.ts", "server/src/codex.ts", "server/src/room.ts", "server/src/wire.ts", "server/src/talk.ts", "server/src/work.ts", "server/src/main.ts", "scripts/hooks.mjs"],
-      "proofs": ["server/test/http.test.ts", "server/test/http-engine.test.ts", "server/test/tail.test.ts", "server/test/desktop.test.ts", "server/test/codex.test.ts", "server/test/codex-threads.test.ts", "server/test/gather.test.ts", "server/test/wire.test.ts", "server/test/talk.test.ts", "server/test/work.test.ts"]
+      "proofs": ["server/test/http.test.ts", "server/test/http-engine.test.ts", "server/test/tail.test.ts", "server/test/desktop.test.ts", "server/test/codex.test.ts", "server/test/codex-threads.test.ts", "server/test/gather.test.ts", "server/test/wire.test.ts", "server/test/talk.test.ts", "server/test/work.test.ts", "server/test/http-go.test.ts"]
     },
     {
       "id": "S4",
       "title": "A run's record",
       "why": "A record lost hides a paid call; one pinned on the wrong run sends the developer to the wrong process; a misread outcome makes the controller act wrongly; a feedback signal that carries a path, a branch or a prompt leaves the machine in a public issue. The area that kept finding real bugs.",
-      "files": ["engine/src/journal.ts", "engine/src/runtime.ts", "engine/src/checkout.ts", "engine/src/reader.ts", "engine/src/post.ts", "engine/src/continue.ts", "engine/src/points.ts", "engine/src/keep.ts", "engine/src/signals.ts", "engine/src/branch.ts", "server/src/engine.ts", "server/src/engine-runs.ts", "server/src/store.ts"],
-      "proofs": ["engine/test/seatcommit.test.ts", "engine/test/checkout.test.ts", "engine/test/journal.test.ts", "engine/test/lifecycle.test.ts", "engine/test/runfolder.test.ts", "engine/test/reader.test.ts", "engine/test/guarded.test.ts", "engine/test/continue.test.ts", "engine/test/points.test.ts", "engine/test/signals.test.ts", "engine/test/branch.test.ts", "server/test/engine.test.ts", "server/test/http-engine.test.ts", "server/test/reduce-engine.test.ts", "server/test/view-engine.test.ts"]
+      "files": ["engine/src/journal.ts", "engine/src/runtime.ts", "engine/src/checkout.ts", "engine/src/reader.ts", "engine/src/post.ts", "engine/src/continue.ts", "engine/src/points.ts", "engine/src/keep.ts", "engine/src/signals.ts", "engine/src/branch.ts", "engine/src/stop.ts", "server/src/engine.ts", "server/src/engine-runs.ts", "server/src/store.ts"],
+      "proofs": ["engine/test/seatcommit.test.ts", "engine/test/checkout.test.ts", "engine/test/journal.test.ts", "engine/test/lifecycle.test.ts", "engine/test/runfolder.test.ts", "engine/test/reader.test.ts", "engine/test/guarded.test.ts", "engine/test/continue.test.ts", "engine/test/points.test.ts", "engine/test/signals.test.ts", "engine/test/branch.test.ts", "engine/test/stop.test.ts", "server/test/engine.test.ts", "server/test/http-engine.test.ts", "server/test/reduce-engine.test.ts", "server/test/view-engine.test.ts"]
     },
     {
       "id": "S5",
@@ -91,6 +91,13 @@
       "why": "A message to Codex or Claude leaves the machine and is paid for: one sent without the developer's second yes, twice, to the wrong project's thread or with more in it than was shown cannot be taken back. One sent past the developer's limits, or not counted while it is out, spends what was kept back. An adapter that lets the model run, read or approve anything gives it the machine, and a thread called resumed that is another one, or a stopped answer let in, is believed.",
       "files": ["talk/src/settings.ts", "talk/src/codex.ts", "talk/src/claude.ts", "talk/src/design.ts", "talk/src/voice.ts", "talk/src/hold.ts", "talk/src/look.ts", "talk/src/look-claude.ts", "talk/src/rpc.ts", "talk/src/words.ts", "talk/src/talk.ts", "talk/src/shared.ts", "talk/src/book.ts", "talk/src/lines.ts", "talk/src/scope.ts", "talk/src/main.ts"],
       "proofs": ["talk/test/talk.test.ts", "talk/test/shared.test.ts", "talk/test/scope.test.ts", "talk/test/account.test.ts", "talk/test/kept.test.ts", "talk/test/codex.test.ts", "talk/test/claude.test.ts", "talk/test/hold.test.ts", "talk/test/look.test.ts", "talk/test/look-claude.test.ts", "talk/test/rpc.test.ts", "talk/test/serve.test.ts", "talk/test/boundary.test.ts"]
+    },
+    {
+      "id": "S14",
+      "title": "Start and answer from the page",
+      "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back.",
+      "files": ["server/src/child.ts", "server/src/go.ts", "web/src/build/goStore.ts"],
+      "proofs": ["server/test/child.test.ts", "server/test/go.test.ts", "server/test/http-go.test.ts", "server/test/go-page.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],

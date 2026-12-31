@@ -1,0 +1,440 @@
+// Starting a step of a build and answering a stopped run, from the page: a look first, then one go. It is
+// the only thing in the page that spends money, and it is held to that.
+//
+// THE KEY is asked of the wire before anything else, on every one of these acts. With a wrong one, or no
+// browser paired, nothing is run and nothing is said of the program.
+//
+// A LOOK pays for nothing. For a step the atlas is asked anew, and its start must be clear; the command is
+// the step's own list of arguments, never text from the page, and the page fills in only what the step
+// leaves out. The step's folder is made (`engine folder`), then the engine says what the launch would be
+// (`--show`). For a run, it must be one that waits for an answer. With no problem the page gets a ticket.
+//
+// A GO takes the ticket and nothing else. The arguments and the engine's digest that belong to it stay
+// here, in memory: it is good once, for ten minutes, and gone when the server is. The step or the run is
+// asked about once more, and the engine is started with that digest (`--expect`), so that it starts what was
+// looked at or refuses. Whatever comes of it, nothing here starts it again. A ticket posted a second time,
+// its engine's output under its name, is answered with that run, or that the inbox is the place to look.
+//
+// A START THAT IS OUT is also written down, in `<data>/go/<hash>.on`: what it is for and the engine's process
+// id. A server started anew has nothing in memory, and the engine may still be checking, with no run yet. A
+// look and a go for that target refuse while such a file names a live process, has no `<hash>.id` beside it
+// (with one the run is registered, and the checks of the step or the run see it) and is under an hour old. A
+// process id that somebody else has by now can only make a look or a go wait, never start one, and for an
+// hour at most.
+//
+// What the engine says goes to files under `<data>/go`, named by the ticket's hash and kept 14 days. The page
+// is given the engine's own words only for a refusal, as plain text. Nothing here throws, and no key, ticket
+// or answer is in a log line or an error.
+
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Engine, Ran, Started } from './child.ts'
+import { ENGINE_RUN_ID } from './engine.ts'
+import type { Go, GoActAnswer, GoLook, GoLookAnswer, GoRefused, GoStartAnswer, GoWhat, KeyCheck, SessionState, WorkLaunch, WorkProgramAnswer } from './types.ts'
+import { followedBy } from './view.ts'
+import { workName } from './work.ts'
+
+export const TICKET_MS = 10 * 60_000
+export const GO_KEPT_MS = 14 * 24 * 60 * 60_000
+export const GO_WAIT_MS = 60_000
+// How long a written down start can hold back another one.
+export const ON_MS = 60 * 60_000
+// `engine folder` gives a fetch and a question to origin a minute each and the checkout five; ended sooner, it
+// would leave half a folder.
+const FOLDER_MS = 8 * 60_000
+const SHOW_MS = 3 * 60_000
+const STOP_MS = 30_000
+const MAX_TICKETS = 50
+const LONGEST_TEXT = 8000
+const WHO = 'you, on the inbox page'
+
+// ---------- what a page may post ----------
+
+type Input<T> = { input: T } | { error: string }
+type Json = Record<string, unknown>
+
+// The object with these fields and no other, else null.
+function fields(v: unknown, must: string[], may: string[] = []): Json | null {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
+  const keys = Object.keys(v)
+  return must.every((k) => keys.includes(k)) && keys.every((k) => must.includes(k) || may.includes(k)) ? (v as Json) : null
+}
+const word = (v: unknown, longest = 200): v is string => typeof v === 'string' && v !== '' && v.length <= longest
+const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= LONGEST_TEXT && !v.includes('\0')
+const isCap = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 1)
+const isRun = (v: unknown): v is string => typeof v === 'string' && ENGINE_RUN_ID.test(v)
+
+const NAMES = 'names are 1 to 200 characters, with no control characters, and do not start with "-"'
+const TEXT = `the words are 1 to ${LONGEST_TEXT.toLocaleString('en-US')} characters`
+
+export function lookInput(body: unknown): Input<{ key: string; what: GoWhat }> {
+  const b = fields(body, ['key', 'what'])
+  if (!b || !word(b.key)) return { error: 'the body is { "key", "what" }' }
+  const own = { key: b.key }
+  const s = fields(b.what, ['step'], ['on', 'cap', 'push'])
+  const r = fields(b.what, ['run', 'answer'], ['cap'])
+  if (!s && !r) return { error: '"what" is { "step", "on"?, "cap"?, "push"? } or { "run", "answer", "cap"? }' }
+  if (!isCap((s ?? r)?.cap)) return { error: '"cap" is a whole number of 1 or more' }
+  if (r) {
+    if (!isRun(r.run)) return { error: '"run" is the id of an engine run' }
+    if (!words(r.answer)) return { error: `"answer": ${TEXT}` }
+    return { input: { ...own, what: r as GoWhat } }
+  }
+  const step = fields(s?.step, ['project', 'program', 'id'])
+  if (!step || [step.project, step.program, step.id].some((n) => workName(n) === null)) return { error: `"step" is { "project", "program", "id" }: ${NAMES}` }
+  if (s?.on !== undefined && s.on !== 'claude' && s.on !== 'codex') return { error: '"on" is claude or codex' }
+  if (s?.push !== undefined && typeof s.push !== 'boolean') return { error: '"push" is true or false' }
+  return { input: { ...own, what: s as GoWhat } }
+}
+
+export function startInput(body: unknown): Input<{ key: string; ticket: string }> {
+  const b = fields(body, ['key', 'ticket'])
+  return b && word(b.key) && word(b.ticket) ? { input: { key: b.key, ticket: b.ticket } } : { error: 'the body is { "key", "ticket" }' }
+}
+
+type InProgram = { key: string; project: string; program: string }
+const inProgram = (body: unknown, more: string[]): Json | null => {
+  const b = fields(body, ['key', 'project', 'program', ...more])
+  return b && word(b.key) && workName(b.project) !== null && workName(b.program) !== null && workName(b[more[0] as string]) !== null ? b : null
+}
+export const actInput = {
+  stop(body: unknown): Input<{ key: string; run: string }> {
+    const b = fields(body, ['key', 'run'])
+    return b && word(b.key) && isRun(b.run) ? { input: { key: b.key, run: b.run } } : { error: 'the body is { "key", "run" }' }
+  },
+  done(body: unknown): Input<InProgram & { step: string }> {
+    const b = inProgram(body, ['step'])
+    return b ? { input: b as InProgram & { step: string } } : { error: `the body is { "key", "project", "program", "step" }: ${NAMES}` }
+  },
+  rule(body: unknown): Input<InProgram & { ruling: string; text: string }> {
+    const b = inProgram(body, ['ruling', 'text'])
+    if (!b) return { error: `the body is { "key", "project", "program", "ruling", "text" }: ${NAMES}` }
+    return words(b.text) ? { input: b as InProgram & { ruling: string; text: string } } : { error: `"text": ${TEXT}` }
+  },
+}
+
+// ---------- which runs wait for an answer ----------
+
+/** Null when this run waits for an answer, else why it takes none. */
+export function runWaits(states: Iterable<SessionState>, run: string): string | null {
+  const all = [...states]
+  const s = all.find((x) => x.id === run && x.engine)
+  if (!s?.engine) return `no engine run ${run} is known here`
+  if (!s.ended) return `run ${run} has not ended`
+  if (s.engine.how !== 'returned' || s.engine.next !== 'answer') return `run ${run} does not wait for an answer`
+  if (followedBy(all).has(run)) return `a later run has gone on in the checkout of run ${run}`
+  return null
+}
+
+// ---------- the engine's words ----------
+
+// As plain text: line breaks stay, every other control character goes, and of a long text the end is kept.
+// eslint-disable-next-line no-control-regex
+const plain = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(-2000)
+
+// Why a question to the engine gave no answer, in its own words when it had any.
+const wordsOf = (r: Ran, what: string): string => (r.timedOut ? `${what} took too long and was ended` : plain(r.stderr) || plain(r.stdout) || `${what} ended with ${r.code === null ? 'no code' : `code ${r.code}`} and said nothing`)
+
+const parsed = (text: string): Json | null => {
+  try {
+    const v: unknown = JSON.parse(text)
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null
+  } catch {
+    return null
+  }
+}
+
+function readLook(stdout: string): { look: Omit<GoLook, 'folder'>; digest: string; name: string | null } | null {
+  const j = parsed(stdout)
+  if (!j) return null
+  const text = (v: unknown): v is string => typeof v === 'string'
+  const orNull = (v: unknown): v is string | null => v === null || text(v)
+  const lines = (v: unknown): v is string[] => Array.isArray(v) && v.every(text)
+  const follows = j.follows === null ? null : fields(j.follows, ['run', 'answered'])
+  if (!word(j.digest) || !text(j.title) || !orNull(j.name) || !text(j.repo) || !orNull(j.branch) || !orNull(j.head) || typeof j.cap !== 'number' || !orNull(j.then) || typeof j.wait !== 'boolean') return null
+  if (!lines(j.seats) || !lines(j.problems) || !lines(j.notes) || !lines(j.notChecked) || (j.follows !== null && !(follows && text(follows.run) && typeof follows.answered === 'number'))) return null
+  const { title, repo, branch, head, cap, then, wait, seats, problems, notes, notChecked } = j as unknown as GoLook
+  return { look: { title, repo, branch, head, cap, follows: follows as GoLook['follows'], then, wait, seats, problems, notes, notChecked }, digest: j.digest, name: j.name }
+}
+
+// Whether a process of this id is there now. One that is not ours to signal is there too.
+function lives(pid: unknown): boolean {
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+// ---------- the rules ----------
+
+export interface GoOptions {
+  // The data folder: the files of each start are kept under it, and the engine is told it.
+  data: string
+  db: string
+  engine: Engine
+  // The conductor's `done` and `rule`.
+  conduct: (args: string[]) => Promise<Ran>
+  key: KeyCheck
+  work: { anew(project: string, name: string): Promise<WorkProgramAnswer>; forget(): void }
+  // `waits`: null when the run waits for an answer, else why not. `look`: a run was started, read it now.
+  runs: { waits(run: string): string | null; known(run: string): boolean; look(run: string): void }
+  now?: () => number
+  // How long a go waits for the run's id.
+  waitMs?: number
+}
+
+// What a ticket stands for. `own`: the step's launch as the atlas gave it, to be the same at the go.
+type Ticket = { at: number; target: string; what: GoWhat; own: string | null; args: string[]; digest: string }
+
+const targetOf = (w: GoWhat): string => JSON.stringify('run' in w ? ['run', w.run] : ['step', w.step.project, w.step.program, w.step.id])
+const hashOf = (ticket: string): string => crypto.createHash('sha256').update(ticket, 'utf8').digest('hex').slice(0, 32)
+const refused = (error: string): GoRefused => ({ ok: false, error, key: false })
+const WAIT = 'another one is on its way: wait until it is over, then try again'
+const ON_ITS_WAY = 'a start of this is still on its way or at work: look at the inbox'
+
+export function createGo(o: GoOptions): Go {
+  const now = o.now ?? (() => Date.now())
+  const dir = path.join(o.data, 'go')
+  const tickets = new Map<string, Ticket>()
+  // The engines started from here that have not ended, by what they were started for.
+  const out = new Set<string>()
+  const busy = { look: false, start: false, act: false }
+
+  // Only files of this one's own making, by their names.
+  const prune = (): void => {
+    try {
+      for (const name of fs.readdirSync(dir)) {
+        if (!/^[0-9a-f]{32}\.(?:out|err|id|on)$/.test(name)) continue
+        const file = path.join(dir, name)
+        if (now() - fs.statSync(file).mtimeMs > GO_KEPT_MS) fs.rmSync(file, { force: true })
+      }
+    } catch {
+      // No folder yet, or a file that is held: the next start looks again.
+    }
+  }
+  prune()
+
+  // Whether a start of this target is written down and still out.
+  const onItsWay = (target: string): boolean => {
+    let names: string[]
+    try {
+      names = fs.readdirSync(dir)
+    } catch {
+      return false
+    }
+    return names.some((name) => {
+      const hash = /^([0-9a-f]{32})\.on$/.exec(name)?.[1]
+      if (!hash || fs.existsSync(path.join(dir, `${hash}.id`))) return false
+      try {
+        const on = parsed(fs.readFileSync(path.join(dir, name), 'utf8'))
+        return on?.target === target && typeof on.at === 'number' && now() - on.at < ON_MS && lives(on.pid)
+      } catch {
+        return false
+      }
+    })
+  }
+
+  // The key, then one of its kind at a time. Another one is told to wait, and nothing is queued.
+  // `already`: what is answered whatever else is out, since it does nothing.
+  async function held<T>(kind: keyof typeof busy, key: string, act: () => Promise<T>, already?: () => T | null): Promise<T | GoRefused> {
+    const checked = await o.key(key).catch(() => refused('the key could not be checked: nothing was started'))
+    if (!checked.ok) return { ok: false, error: checked.error, key: checked.key }
+    const had = already?.() ?? null
+    if (had !== null) return had
+    if (busy[kind]) return refused(WAIT)
+    busy[kind] = true
+    try {
+      return await act()
+    } catch {
+      // Never the error's own words: they could hold what was posted.
+      return refused('the inbox failed at this. Look at the inbox before you try again')
+    } finally {
+      busy[kind] = false
+    }
+  }
+
+  // The step's launch, when its start is clear now.
+  async function clearNow({ step }: Extract<GoWhat, { step: unknown }>): Promise<{ launch: WorkLaunch } | { error: string }> {
+    const a = await o.work.anew(step.project, step.program)
+    if (!a.known) return { error: `where this step stands is not known: ${a.reason}` }
+    if (a.failed) return { error: `where this step stands could not be read just now: ${a.failed.reason}` }
+    const s = a.view.steps.find((x) => x.step === step.id)
+    if (!s) return { error: `the program has no step ${step.id}` }
+    return s.dispatch.answer === 'clear' ? { launch: s.dispatch.launch } : { error: `this step is not clear to start: ${s.dispatch.reasons.map((r) => `${r.source}: ${r.text}`).join('; ')}` }
+  }
+
+  // The step's own arguments with what the page fills in, or why they do not make a start.
+  function filled(launch: WorkLaunch, w: Extract<GoWhat, { step: unknown }>): { args: string[] } | { error: string } {
+    const left = new Set(launch.missing.map((m) => m.what))
+    const args = [...launch.args]
+    for (const [flag, value, name] of [['--on', w.on, 'vendor'], ['--cap', w.cap === undefined ? undefined : String(w.cap), 'cap']] as const) {
+      if (left.delete(flag)) {
+        if (value === undefined) return { error: `the step names no ${name}: say which` }
+        args.push(flag, value)
+      } else if (value !== undefined) return { error: `the step names its own ${name}` }
+    }
+    if (left.size > 0) return { error: `the step leaves out ${[...left].join(' and ')}: write it into the program first` }
+    if (w.push) {
+      if (launch.then !== null) return { error: 'the step names its own --then' }
+      args.push('--then', 'pr')
+    }
+    return { args }
+  }
+
+  async function lookAt(what: GoWhat): Promise<GoLookAnswer> {
+    const target = targetOf(what)
+    if (out.has(target) || onItsWay(target)) return refused(ON_ITS_WAY)
+    let args: string[]
+    let folder: GoLook['folder'] = null
+    let own: string | null = null
+    if ('run' in what) {
+      const why = o.runs.waits(what.run)
+      if (why !== null) return refused(why)
+      args = ['continue', what.run, '--answer', what.answer, ...(what.cap === undefined ? [] : ['--cap', String(what.cap)])]
+    } else {
+      const clear = await clearNow(what)
+      if ('error' in clear) return refused(clear.error)
+      const got = filled(clear.launch, what)
+      if ('error' in got) return refused(got.error)
+      args = got.args
+      own = JSON.stringify(clear.launch)
+      const { repo, branch, base, at } = clear.launch.place
+      const made = await o.engine.ask(['folder', '--repo', repo, '--branch', branch, '--base', base, '--at', at], FOLDER_MS)
+      if (made.code !== 0) return refused(wordsOf(made, 'making the folder'))
+      const f = parsed(made.stdout)
+      if (!f || typeof f.made !== 'boolean') return refused("the engine's answer about the folder could not be read")
+      folder = { made: f.made, from: typeof f.from === 'string' ? f.from : null }
+    }
+    const shown = await o.engine.ask([...args, '--show'], SHOW_MS)
+    if (shown.code !== 0) return refused(wordsOf(shown, 'the look'))
+    const got = readLook(shown.stdout)
+    if (!got) return refused("the engine's look could not be read")
+    const look: GoLook = { ...got.look, folder }
+    if (look.problems.length > 0) return { ok: true, look, ticket: null }
+    // A wave has the time in the name it is given when the step names none: under another it is another launch.
+    if (args[0] === 'wave' && got.name !== null) args = [...args, '--name', got.name]
+    const ticket = crypto.randomBytes(24).toString('base64url')
+    tickets.set(hashOf(ticket), { at: now(), target, what, own, args, digest: got.digest })
+    for (const k of tickets.keys()) {
+      if (tickets.size <= MAX_TICKETS) break
+      tickets.delete(k)
+    }
+    return { ok: true, look, ticket }
+  }
+
+  const idIn = (file: string): string | null => {
+    try {
+      const m = /^(\S+)\r?\n/.exec(fs.readFileSync(file, 'utf8'))
+      return m && ENGINE_RUN_ID.test(m[1] as string) ? (m[1] as string) : null
+    } catch {
+      return null
+    }
+  }
+  const textIn = (file: string): string => {
+    try {
+      return plain(fs.readFileSync(file, 'utf8'))
+    } catch {
+      return ''
+    }
+  }
+
+  // A ticket whose start left an engine's output under its name was used, by this server or one before it.
+  // It starts nothing again, and it is not told that nothing was started.
+  function usedBefore(given: string): GoStartAnswer | null {
+    const hash = hashOf(given)
+    if (!fs.existsSync(path.join(dir, `${hash}.out`))) return null
+    const run = idIn(path.join(dir, `${hash}.id`))
+    return run !== null ? { ok: true, run } : { ...refused('this was started once already: look at the inbox'), began: 'not known' }
+  }
+
+  async function startOf(given: string): Promise<GoStartAnswer> {
+    const not = (error: string): GoStartAnswer => ({ ...refused(error), began: 'no' })
+    const hash = hashOf(given)
+    const t = tickets.get(hash)
+    // Used from here on, whatever comes of it.
+    tickets.delete(hash)
+    if (!t || now() - t.at >= TICKET_MS) return not('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
+    if (out.has(t.target) || onItsWay(t.target)) return not(ON_ITS_WAY)
+    if ('run' in t.what) {
+      const why = o.runs.waits(t.what.run)
+      if (why !== null) return not(why)
+    } else {
+      const clear = await clearNow(t.what)
+      if ('error' in clear) return not(clear.error)
+      if (JSON.stringify(clear.launch) !== t.own) return not('the step was changed since it was looked at. Look once more')
+    }
+    prune()
+    fs.mkdirSync(dir, { recursive: true })
+    const file = (kind: string): string => path.join(dir, `${hash}.${kind}`)
+    const s = await o.engine.start([...t.args, '--expect', t.digest, '--run-id-file', file('id')], { out: file('out'), err: file('err') })
+    if (!s.ok) return not(`the engine could not be started: ${plain(s.error)}`)
+    try {
+      fs.writeFileSync(file('on'), JSON.stringify({ target: t.target, pid: s.pid, at: now() }))
+    } catch {
+      // The engine is out either way, and what is in memory holds it while this server is there.
+    }
+    try {
+      return await waitFor(s, t, file)
+    } catch {
+      return { ...refused('not known: the inbox failed after it started the engine. Look at the inbox before you try again'), began: 'not known' }
+    }
+  }
+
+  // The engine was started. Its run, or what is known.
+  async function waitFor(s: Extract<Started, { ok: true }>, t: Ticket, file: (kind: string) => string): Promise<GoStartAnswer> {
+    // Any other look at the same thing was of how it stood before this.
+    for (const [k, other] of tickets) if (other.target === t.target) tickets.delete(k)
+    out.add(t.target)
+    let ended: { code: number | null } | null = null
+    void s.exited.then((code) => {
+      ended = { code }
+      out.delete(t.target)
+      try {
+        fs.rmSync(file('on'), { force: true })
+      } catch {
+        // Held by something: with its process gone it says nothing, and prune takes it.
+      }
+      o.work.forget()
+    })
+    const until = performance.now() + (o.waitMs ?? GO_WAIT_MS)
+    for (;;) {
+      // Asked before the file is read, so that an id written right before the end is seen.
+      const over = ended as { code: number | null } | null
+      const run = idIn(file('id'))
+      if (run !== null) {
+        o.runs.look(run)
+        return { ok: true, run }
+      }
+      if (over) return { ...refused(textIn(file('err')) || `the engine ended with ${over.code === null ? 'no code' : `code ${over.code}`} before it named a run, and said nothing`), began: 'ended' }
+      if (performance.now() >= until) return { ...refused('not known yet: look at the inbox'), began: 'not known' }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
+
+  const said = (r: Ran, what: string): GoActAnswer => (r.code === 0 ? { ok: true, line: plain(r.stdout) } : refused(wordsOf(r, what)))
+  const conduct = async (args: string[]): Promise<GoActAnswer> => said(await o.conduct(args), 'the conductor')
+  const act = async (key: string, fn: () => Promise<GoActAnswer>): Promise<GoActAnswer> => {
+    try {
+      return await held('act', key, fn)
+    } finally {
+      o.work.forget()
+    }
+  }
+  const inIt = (i: InProgram): string[] => ['--project', i.project, '--db', o.db, '--who', WHO]
+
+  return {
+    look: ({ key, what }) => held('look', key, () => lookAt(what)),
+    async start({ key, ticket }) {
+      const got = await held('start', key, () => startOf(ticket), () => usedBefore(ticket))
+      o.work.forget()
+      return got.ok || 'began' in got ? got : { ...got, began: 'no' }
+    },
+    stop: ({ key, run }) => act(key, async () => (o.runs.known(run) ? said(await o.engine.ask(['stop', run], STOP_MS), 'the stop') : refused(`no engine run ${run} is known here`))),
+    done: (i) => act(i.key, () => conduct(['done', i.program, i.step, ...inIt(i)])),
+    rule: (i) => act(i.key, () => conduct(['rule', i.program, i.ruling, ...inIt(i), '--text', i.text])),
+  }
+}

@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { ROOT } from '../src/config.ts'
-import type { WorkProgramAnswer, WorkProgramsAnswer, WorkView } from '../src/types.ts'
+import type { GoLook, WorkProgramAnswer, WorkProgramsAnswer, WorkView } from '../src/types.ts'
 
 /** Every file under a folder whose path has this in it, with what it says. */
 const files = (dir: string, of: RegExp): Record<string, string> => Object.fromEntries(
@@ -72,7 +72,39 @@ test('two demos of one checkout leave each other\'s data alone, and one whose po
   await still('another demo beside it')
   assert.equal(await runs(two), had)
   assert.equal(await has(two), false, 'it has conversations of its own')
+  await controls(two)
 })
+
+// The page's controls in the demo, with its stand-in for the engine (scripts/demo-go.mjs). Nothing real starts.
+async function controls(port: number): Promise<void> {
+  const key = 'demo'.repeat(8)
+  const post = async (url: string, body: object) => (await fetch(`http://127.0.0.1:${port}${url}`, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ key, ...body }) })).json() as Promise<{ ok: boolean; error?: string; run?: string; ticket?: string | null; look?: GoLook; line?: string }>
+  const view = async (project: string, name: string): Promise<WorkView> => {
+    const got = (await (await fetch(`http://127.0.0.1:${port}/api/work/program?${new URLSearchParams({ project, name, fresh: '1' })}`)).json()) as WorkProgramAnswer
+    return got.known ? got.view : assert.fail(got.reason)
+  }
+  const at = { project: 'harbor-site', program: 'checkout' }, kit = { project: 'field-kit', program: 'long-plan' }
+  const is = async (step: string) => (await view('harbor-site', 'checkout')).steps.find((s) => s.step === step)?.eligibility.kind
+  assert.match((await post('/api/go/look', { key: 'x', what: { step: { ...at, id: 'emails' } } })).error ?? '', /not the key/)
+  const bad = await post('/api/go/look', { what: { step: { ...kit, id: 'sync-2' } } })
+  assert.deepEqual([bad.ok, bad.ticket, bad.look?.problems.length], [true, null, 1], JSON.stringify(bad))
+  assert.match((await post('/api/go/look', { what: { step: { ...kit, id: 'offline-1' } } })).error ?? '', /names no vendor/)
+  assert.ok((await post('/api/go/look', { what: { step: { ...kit, id: 'offline-1' }, on: 'claude', cap: 2 } })).ticket)
+
+  for (const [what, step] of [[{ step: { ...at, id: 'emails' }, push: true }, 'emails'], [{ run: 'en_demotax01', answer: 'Charge none.' }, 'tax']] as const) {
+    const look = await post('/api/go/look', { what })
+    assert.ok(look.ticket, JSON.stringify(look))
+    const begun = await post('/api/go/start', { ticket: look.ticket })
+    assert.ok(begun.run, JSON.stringify(begun))
+    assert.equal(await is(step), 'running')
+    const stopped = await post('/api/go/stop', { run: begun.run })
+    assert.match(stopped.line ?? '', /has taken the request/, JSON.stringify(stopped))
+  }
+  assert.ok((await post('/api/work/done', { ...at, step: 'try-it' })).ok)
+  assert.ok((await post('/api/work/rule', { ...at, ruling: 'gift-card-refunds', text: 'back to the card' })).ok)
+  const left = (await view('harbor-site', 'checkout')).waiting.items.map((i) => i.step ?? i.ruling)
+  assert.ok(!left.includes('try-it') && !left.includes('gift-card-refunds'), left.join())
+}
 
 // The demo's made-up builds (scripts/demo-work.mjs), as the page would ask for them.
 async function builds(port: number): Promise<void> {

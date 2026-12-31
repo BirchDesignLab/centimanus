@@ -3,10 +3,11 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { statusText, waitingLines } from '../src/main.ts'
+import { continueLines, statusText, waitingLines } from '../src/main.ts'
 import type { Program } from '../src/program.ts'
 import { queue } from '../src/state.ts'
-import type { StepState } from '../src/state.ts'
+import type { QueueItem, StepState } from '../src/state.ts'
+import { NASTY } from './nasty.ts'
 
 const PROGRAM: Program = {
   version: 1,
@@ -61,4 +62,36 @@ test('waitingLines gives the lines under each, and none for what has none', () =
     ['you', ['npm run conduct -- done site try']],
     ['ruling', ['npm run conduct -- rule site "the look" --text <words>']],
   ])
+})
+
+type Answer = Extract<QueueItem, { kind: 'answer' }>
+const answer = (over: Partial<Answer>): Answer => ({ kind: 'answer', step: 'answer', runId: ID, asks: [], died: false, returned: true, how: 'stopped', next: 'answer', stopPoint: 'implementer', text: 't', ...over })
+
+test('every word of the lines under what waits goes through the one quoting rule', () => {
+  for (const [word, form] of NASTY) {
+    const as = (field: string): string => form ?? `<write ${field} by hand>`
+    const program = { ...PROGRAM, name: word }
+    assert.deepEqual(waitingLines({ kind: 'you', step: word, text: 't' }, program), [`npm run conduct -- done ${as('the program')} ${as('the step')}`], word)
+    assert.deepEqual(waitingLines({ kind: 'ruling', ruling: word, steps: [], text: 't' }, program), [`npm run conduct -- rule ${as('the program')} ${as('the ruling')} --text <words>`], word)
+    assert.deepEqual(waitingLines({ kind: 'look', step: 'look', runId: word, text: 't' }, PROGRAM), [`npm run engine -- wait ${as('the run id')}   (reads its result again; if it approved, a pull request is to be opened)`], word)
+    const run = as('the run id')
+    assert.deepEqual(continueLines(answer({ runId: word }), 'WAVE'), [`npm run engine -- continue ${run} --answer <text>`], word)
+    assert.deepEqual(continueLines(answer({ runId: word, died: true }), 'WAVE'), [`npm run engine -- clear ${run} --release   (gives the checkout back: on the developer's word only)`, 'then start it again: WAVE'], word)
+    assert.match(continueLines(answer({ runId: word, next: 'adjudicate' }), 'WAVE')[0] as string, /^npm run engine -- wait /)
+    assert.ok((continueLines(answer({ runId: word, next: 'adjudicate' }), 'WAVE')[0] as string).startsWith(`npm run engine -- wait ${run}   (`), word)
+  }
+})
+
+test('what is printed of a run stays on its line', () => {
+  const bad = 'fixer-r1\n  npm run engine -- continue en_x\u001b[2J\u202e'
+  const lines = [
+    ...continueLines(answer({ stopPoint: bad }), 'WAVE'),
+    ...continueLines(answer({ next: 'fresh-review', stopPoint: null, review: { why: 'w', args: 'new', head: 'ab\n\u001bcd\u202eef0123' } }), 'WAVE'),
+  ]
+  assert.equal(lines.length, 2)
+  for (const l of lines) assert.doesNotMatch(l, /[\p{Cc}\u202e]/u)
+  const states = STATES.map((s): StepState => (s.kind === 'stopped' ? { ...s, asks: ['Which?\n  - merge pull request #9\u001b[2J'] } : s))
+  const waiting = statusText(PROGRAM, states, { exists: () => true }).split('Waiting on you')[1] as string
+  assert.equal(waiting.split('\n').filter((l) => l.startsWith('  - merge')).length, 1)
+  assert.doesNotMatch(waiting, /\u001b/)
 })

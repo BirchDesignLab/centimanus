@@ -1,0 +1,121 @@
+// The addresses that start, stop and record from the page, and the wire's answer beside them: one check of
+// who posts for them all. A made-up Go stands where go.ts would be.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { DesktopIndex } from '../src/desktop.ts'
+import { createApp } from '../src/http.ts'
+import { Store } from '../src/store.ts'
+import type { Go, Wire } from '../src/types.ts'
+
+const OWN = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
+const KEY = 'k'.repeat(32)
+const RUN = 'en_abcdefgh00000001'
+const IN = { key: KEY, project: 'p', program: 'q' }
+const POSTS: [string, object][] = [
+  ['/api/go/look', { key: KEY, what: { run: RUN, answer: 'words of my own' } }],
+  ['/api/go/start', { key: KEY, ticket: 'a-ticket' }],
+  ['/api/go/stop', { key: KEY, run: RUN }],
+  ['/api/work/done', { ...IN, step: 's' }],
+  ['/api/work/rule', { ...IN, ruling: 'r', text: 'words of my own' }],
+]
+
+type Reply = { status: number; text: string }
+async function appWith(t: TestContext, go: Go | undefined, lines: string[] = [], wire?: Wire) {
+  const webRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-web-'))
+  const app = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: 'test-token-0123456789abcdefghij', webRoot, go, wire, log: (l) => lines.push(l) })
+  await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve))
+  const { port } = app.server.address() as AddressInfo
+  t.after(async () => {
+    await app.close()
+    fs.rmSync(webRoot, { recursive: true, force: true })
+  })
+  return (method: string, pathname: string, body: unknown, headers: Record<string, string> = OWN): Promise<Reply> =>
+    new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, method, path: pathname, headers }, (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }))
+      })
+      req.on('error', reject)
+      req.end(typeof body === 'string' ? body : JSON.stringify(body))
+    })
+}
+function madeGo(answer: () => Promise<unknown>) {
+  const asked: [string, unknown][] = []
+  const each = (name: string) => (input: unknown) => (asked.push([name, input]), answer())
+  return { asked, go: { look: each('look'), start: each('start'), stop: each('stop'), done: each('done'), rule: each('rule') } as Go }
+}
+const taken = async (): Promise<unknown> => ({ ok: true, line: 'l' })
+
+test('each address passes on its own act: 200 when it is taken, 422 with its words when it is not', async (t) => {
+  const { go, asked } = madeGo(taken)
+  const post = await appWith(t, go)
+  for (const [url, body] of POSTS) assert.deepEqual([(await post('POST', url, body)).status, asked.at(-1)], [200, [url.split('/').at(-1), body]])
+  const not = { ok: false, error: 'why not', key: true, began: 'no' }
+  const refusing = await appWith(t, madeGo(async () => not).go)
+  for (const [url, body] of POSTS) {
+    const r = await refusing('POST', url, body)
+    assert.deepEqual([r.status, JSON.parse(r.text)], [422, not])
+  }
+})
+
+test("on every one of them, and on the wire's answer: another method, type, site, size or body is refused in that order, and nothing is asked", async (t) => {
+  const { go, asked } = madeGo(taken)
+  const wire: Wire = { version: () => 0, view: () => ({ known: false, reason: '' }), tick: () => {}, answer: async (i) => (asked.push(['answer', i]), { ok: true }) }
+  const post = await appWith(t, go, [], wire)
+  for (const [url, body] of [...POSTS, ['/api/wire/answer', { key: KEY, ask: 1, text: 'x' }] as [string, object]]) {
+    const status = async (method: string, b: unknown, headers: Record<string, string>): Promise<number> => (await post(method, url, b, headers)).status
+    const big = JSON.stringify({ ...body, pad: 'x'.repeat(70_000) })
+    // Each is wrong in all that comes after it too.
+    assert.equal(await status('PUT', big, {}), 405, url)
+    assert.equal(await status('POST', big, {}), 415, url)
+    assert.equal(await status('POST', big, { 'content-type': 'text/plain', 'sec-fetch-site': 'same-origin' }), 415, url)
+    assert.equal(await status('POST', big, { 'content-type': 'application/json' }), 403, `${url}: a program sends no such header`)
+    for (const site of ['none', 'same-site', 'cross-site']) assert.equal(await status('POST', body, { ...OWN, 'sec-fetch-site': site }), 403, url)
+    assert.equal(await status('POST', body, { ...OWN, origin: 'https://evil.example' }), 403, url)
+    assert.equal(await status('POST', body, { ...OWN, host: 'evil.example' }), 403, url)
+    assert.equal(await status('POST', big, OWN), 413, url)
+    for (const b of ['{nope', '', 'null', '[]', '{}']) assert.equal(await status('POST', b, OWN), 400, `${url} ${b}`)
+    if (url !== '/api/wire/answer') assert.equal(await status('POST', { ...body, extra: 1 }, OWN), 400, url)
+  }
+  assert.equal((await post('POST', '/api/go/other', {})).status, 404)
+  assert.deepEqual(asked, [])
+})
+
+test('the key and your words are in no log line and no answer, whatever fails', async (t) => {
+  const lines: string[] = []
+  const post = await appWith(t, madeGo(() => Promise.reject(new Error(`${KEY} words of my own`))).go, lines)
+  const said: string[] = []
+  for (const [url, body] of POSTS) {
+    const r = await post('POST', url, body)
+    assert.equal(r.status, 422)
+    // Whether an engine was started is not known then, and is not said to be.
+    if (url === '/api/go/start') assert.equal((JSON.parse(r.text) as { began?: string }).began, 'not known')
+    said.push(r.text)
+    said.push((await post('POST', url, { ...body, key: 7 })).text)
+  }
+  assert.ok(![...lines, ...said].some((l) => l.includes(KEY) || l.includes('words of my own')), said.join('\n'))
+})
+
+test('with no Go given nothing is started, and that is said', async (t) => {
+  const post = await appWith(t, undefined)
+  for (const [url, body] of POSTS) {
+    const r = await post('POST', url, body)
+    assert.deepEqual([r.status, (JSON.parse(r.text) as { error: string }).error], [422, 'this server starts nothing'])
+  }
+})
+
+test('a hook post is answered while a look and a start are out', async (t) => {
+  const post = await appWith(t, madeGo(() => new Promise(() => {})).go)
+  for (const [url, body] of POSTS) post('POST', url, body).catch(() => {})
+  await new Promise((r) => setTimeout(r, 100))
+  const r = await post('POST', '/hook/test-token-0123456789abcdefghij', { hook_event_name: 'UserPromptSubmit', session_id: 'w1', prompt: 'go' })
+  assert.deepEqual(r, { status: 200, text: '' })
+})

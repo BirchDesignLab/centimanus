@@ -19,7 +19,8 @@ import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
 import { noState, talkInput } from './talk.ts'
 import type { Talk, TalkAnswer } from './talk.ts'
-import type { HookEvent, TrailKind, Wire, WireAnswer, Work } from './types.ts'
+import { actInput, lookInput, startInput } from './go.ts'
+import type { Go, HookEvent, TrailKind, Wire, WireAnswer, Work } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 import { answerInput } from './wire.ts'
@@ -50,6 +51,8 @@ export interface AppOptions {
   // A build on the page: the programs and where each stands, read through the atlas as a child process.
   // Absent: none is read.
   work?: Work
+  // What starts a step, answers a run and records your word, from a paired browser. Absent: nothing does.
+  go?: Go
   // The conversations of the canvas, had by a child process that starts when a page first asks. Absent:
   // nobody answers.
   talk?: Talk
@@ -90,6 +93,10 @@ const NO_WIRE: Wire = {
 // The builds when no reader is given: none is read.
 const NOT_READ_WORK = { known: false, at: 0, reason: 'this server reads no work' } as const
 const NO_WORK: Work = { programs: async () => NOT_READ_WORK, program: async () => NOT_READ_WORK }
+
+const GO_FAILED = 'the inbox failed at this. Look at the inbox before you try again'
+const none = async () => ({ ok: false, error: 'this server starts nothing', key: false, began: 'no' }) as const
+const NO_GO: Go = { look: none, start: none, stop: none, done: none, rule: none }
 
 const TALK_STATUS: Record<string, number> = { 'bad request': 400, 'no conversation': 404, stopped: 503 }
 const talkStatus = (a: TalkAnswer): number => (a.ok ? 200 : (TALK_STATUS[a.code] ?? 422))
@@ -161,6 +168,7 @@ export function createApp(o: AppOptions): App {
   const room = o.room ?? createRoom({ run: engineRoom(), now })
   const wire = o.wire ?? NO_WIRE
   const work = o.work ?? NO_WORK
+  const go = o.go ?? NO_GO
   // The wire's answer can be megabytes and every open page fetches it, on the loop the hooks post to:
   // its text is made once for each answer kept and served from there.
   let wireText: { of: WireAnswer; text: string } | null = null
@@ -362,26 +370,14 @@ export function createApp(o: AppOptions): App {
       if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
       return jsonText(res, 200, textOfWire())
     }
-    // One open ask answered from the page. The browser has to say the page itself sent it: a header
-    // that is missing is refused too, not only a wrong one. That stops no program, which types what it
-    // likes: the pairing key does, and the wire checks it. Nothing of the body is logged.
-    if (p === '/api/wire/answer') {
-      if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
-      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
-      if (req.headers['sec-fetch-site'] !== 'same-origin') return json(res, 403, { error: 'only the page itself answers' })
-      const raw = await readBody(req, MAX_API_BYTES)
-      if (raw === null) return json(res, 413, { error: 'too large' })
-      let body: unknown
-      try {
-        body = JSON.parse(raw)
-      } catch {
-        return json(res, 400, { error: 'unreadable json' })
-      }
-      const asked = answerInput(body)
-      if ('error' in asked) return json(res, 400, { error: asked.error })
-      const done = await wire.answer(asked.input).catch(() => ({ ok: false as const, error: 'the wire could not answer', key: false }))
-      return json(res, done.ok ? 200 : 422, done)
-    }
+    // What a paired browser may do: answer an ask on the wire, look at a start and make it, stop a run,
+    // and record a done or a ruling. All of them are held to the same (theirs), and each checks the key.
+    if (p === '/api/wire/answer') return theirs(req, res, answerInput, (i) => wire.answer(i), { error: 'the wire could not answer' })
+    if (p === '/api/go/look') return theirs(req, res, lookInput, (i) => go.look(i))
+    if (p === '/api/go/start') return theirs(req, res, startInput, (i) => go.start(i), { error: GO_FAILED, began: 'not known' })
+    if (p === '/api/go/stop') return theirs(req, res, actInput.stop, (i) => go.stop(i))
+    if (p === '/api/work/done') return theirs(req, res, actInput.done, (i) => go.done(i))
+    if (p === '/api/work/rule') return theirs(req, res, actInput.rule, (i) => go.rule(i))
     // A build: the programs the records keep, and where each step of one stands, as the atlas says
     // (work.ts). The names are checked here, before a child sees them. A read that did not work is an
     // answer, as the room's is.
@@ -472,6 +468,27 @@ export function createApp(o: AppOptions): App {
     }
     notify()
     json(res, 200, { ok: true })
+  }
+
+  // A post that is somebody's own word, by the pairing key in its body. The browser has to say that the page
+  // itself sent it: a header that is missing is refused too, not only a wrong one. That stops no program,
+  // which types what it likes: the key does, and the wire checks it. Nothing of the body is logged.
+  async function theirs<T>(req: http.IncomingMessage, res: http.ServerResponse, read: (body: unknown) => { input: T } | { error: string }, act: (input: T) => Promise<{ ok: boolean }>, broke: object = { error: GO_FAILED }): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
+    if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
+    if (req.headers['sec-fetch-site'] !== 'same-origin') return json(res, 403, { error: 'only the page itself does this' })
+    const raw = await readBody(req, MAX_API_BYTES)
+    if (raw === null) return json(res, 413, { error: 'too large' })
+    let body: unknown
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      return json(res, 400, { error: 'unreadable json' })
+    }
+    const asked = read(body)
+    if ('error' in asked) return json(res, 400, { error: asked.error })
+    const done = await act(asked.input).catch(() => ({ ok: false, key: false, ...broke }))
+    return json(res, done.ok ? 200 : 422, done)
   }
 
   // A conversation with whoever answers on the canvas. A post is held to the same as an answer on the

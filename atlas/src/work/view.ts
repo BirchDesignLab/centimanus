@@ -10,7 +10,7 @@
 // be read withholds, and every reason names where it comes from.
 
 import path from 'node:path'
-import { commandFor, stepFolder, waitingLines } from '../../../conductor/src/main.ts'
+import { commandFor, engineArgs, stepFolder, waitingLines } from '../../../conductor/src/main.ts'
 import { doneName, mergedInto } from '../../../conductor/src/facts.ts'
 import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
@@ -45,6 +45,16 @@ export type Process = { seen: 'live' | 'ended' | 'none' | 'not known'; runs: str
 export type About = 'this head' | 'another revision' | 'no revision said' | 'head not known'
 export type Told = { who: string; request: string; says: 'offer' | 'accept'; records: number[]; recorded: number; old: boolean; about: About }
 
+// The start as a program takes it, with no shell between: the engine's arguments from `brief` or `wave` on,
+// what the step leaves for the developer to say, whether it names what follows a complete run, and the
+// folder it is worked in (`engine folder` makes it from these four).
+export type Launch = {
+  args: string[]
+  missing: { what: string; hole: string }[]
+  then: 'push' | 'pr' | null
+  place: { repo: string; branch: string; base: string; at: string }
+}
+
 export type StepView = {
   step: string
   kind: Step['kind']
@@ -62,7 +72,7 @@ export type StepView = {
   evidence: { pulls: Known<PullEvidence[]>; runs: Known<RunEvidence[]> }
   process: Process
   freshness: { records: number; pulls: number; runs: number; statements: Told[] }
-  dispatch: { answer: 'clear'; reasons: []; command: string } | { answer: 'withheld'; reasons: Reason[] }
+  dispatch: { answer: 'clear'; reasons: []; command: string; launch: Launch } | { answer: 'withheld'; reasons: Reason[] }
 }
 
 export type Read = { source: 'records' | 'pull requests' | 'engine runs'; at: number; known: boolean; cut: boolean; why?: string }
@@ -262,6 +272,12 @@ function waitingOf(item: QueueItem, program: Program): Waiting {
 // ended, which is there to be looked at.
 const unseenBy = (states: StepState[]): Reason[] => states.flatMap((s): Reason[] => (s.kind === 'not known' && s.ended === undefined ? [{ source: 'conductor', text: `${s.step}: ${s.reason}` }] : []))
 
+const launchOf = (step: Step, program: Program): Launch => ({
+  ...engineArgs(step, program),
+  then: step.then ?? null,
+  place: { repo: program.repo, branch: step.branch ?? step.id, base: program.base, at: stepFolder(step, program) },
+})
+
 // ---------- the view ----------
 
 export function viewOf(i: Input): View {
@@ -364,7 +380,7 @@ export function viewOf(i: Input): View {
       evidence: { pulls, runs },
       process: processOf(folder === null ? [] : [folder, ...named.folders], runs),
       freshness: { ...i.read, statements: told },
-      dispatch: reasons.length === 0 ? { answer: 'clear', reasons: [], command: commandFor(step, program) } : { answer: 'withheld', reasons },
+      dispatch: reasons.length === 0 ? { answer: 'clear', reasons: [], command: commandFor(step, program), launch: launchOf(step, program) } : { answer: 'withheld', reasons },
     }
   })
 

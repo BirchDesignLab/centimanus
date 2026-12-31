@@ -218,3 +218,25 @@ test('a run that another came after in the same checkout leaves "Needs you"; the
   // Alone, the same run still needs the developer.
   assert.equal(toRow(first, ctx(now))?.group, 'needs')
 })
+
+test('a launch that was refused never ran, so the run before it in that checkout stays under "Needs you"', () => {
+  const cwd = 'C:\\src\\lab'
+  const at = (id: string, t: number, ...steps: Step[]): SessionState => {
+    let s: SessionState | undefined
+    for (const [type, data] of [['run_start', { runId: id, script: 'C:\\kit\\sdd-wave.js', cwd, cap: 12 }] as Step, ...steps]) s = reduce(s, { hook_event_name: `Engine.${type}`, session_id: id, ...(data ?? {}) } as HookEvent, (t += 1000))
+    assert.ok(s)
+    return s
+  }
+  const stopped: Step = ['run_end', { how: 'returned', outcome: { what: 'stopped', stopPoint: 'implementer', task: 3, questions: 1, escalated: 0, parked: 0 }, next: 'answer' }]
+  const refusal: Step[] = [['preflight_failed', { reasons: ['the tree is not clean: 1 path(s)'] }], ['run_end', { how: 'precondition' }]]
+  const first = at('en_1', T0, stopped)
+  const refused = at('en_2', T0 + HOUR, ...refusal)
+  const groups = (states: SessionState[]) => Object.fromEntries(buildInbox(states, ctx(T0 + 4 * HOUR), 1).rows.map((r) => [r.id, r.group]))
+  assert.deepEqual([...followedBy([first, refused])], [])
+  assert.equal(groups([first, refused]).en_1, 'needs')
+  // A run that really went on still counts, with a refused one after it.
+  const later = at('en_3', T0 + 2 * HOUR, stopped)
+  const again = at('en_4', T0 + 3 * HOUR, ...refusal)
+  assert.deepEqual([...followedBy([first, refused, later, again])].sort(), ['en_1', 'en_2'])
+  assert.equal(groups([first, refused, later, again]).en_1, 'recent')
+})

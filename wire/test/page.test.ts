@@ -342,6 +342,39 @@ test('answer --page with the right key answers once, as the developer', async ()
   assert.equal(w.events().filter((e) => e.t === 'answer').length, 1)
 })
 
+// `key --page` with `input` on standard input.
+async function keyIs(w: World, input: string, data = w.data) {
+  const stdin = new PassThrough()
+  const out: string[] = []
+  const err: string[] = []
+  const ran = run(['key', '--page', '--data', data], io(w, { out, err, input: stdin, tty: false }))
+  stdin.end(input)
+  return { code: await ran, said: JSON.parse(out.join('')) as unknown, all: out.join('') + err.join('') }
+}
+
+test('key --page says whether a key is the one paired with, and does nothing else', async () => {
+  const w = world()
+  const data = path.join(w.dir, 'other')
+  const unpaired = await keyIs(w, JSON.stringify({ key: 'a'.repeat(32) }), data)
+  assert.deepEqual([unpaired.code, (unpaired.said as { key: boolean }).key], [2, true])
+  assert.match((unpaired.said as { error: string }).error, /no browser is paired.*npm run wire -- pair/)
+  assert.equal(fs.existsSync(data), false, 'no folder is made')
+
+  const key = keyIn((await pairIn(w, data)).out)
+  assert.deepEqual(await keyIs(w, JSON.stringify({ key }), data), { code: 0, said: { ok: true }, all: '{"ok":true}\n' })
+  const wrong = await keyIs(w, JSON.stringify({ key: `${key}x` }), data)
+  assert.deepEqual([wrong.code, (wrong.said as { ok: boolean }).ok, (wrong.said as { key: boolean }).key], [2, false, true])
+  assert.ok(!wrong.all.includes(key))
+  for (const input of ['', 'null', '[]', '{', JSON.stringify(key), JSON.stringify({}), JSON.stringify({ key: 7 }), JSON.stringify({ key, ask: 1 }), JSON.stringify({ key: 'x'.repeat(2_000_000) })]) {
+    const r = await keyIs(w, input, data)
+    assert.deepEqual([r.code, (r.said as { ok: boolean }).ok, (r.said as { key: boolean }).key], [2, false, false], input.slice(0, 40))
+    assert.ok(!r.all.includes(key))
+  }
+  assert.deepEqual(fs.readdirSync(data), ['page-key.json'], 'no records file and no hand')
+  const err: string[] = []
+  for (const argv of [['key', '--data', data], ['key', '--page', key, '--data', data], ['key', '--page', '--db', w.file, '--data', data], ['key', '--page', '--json', '--data', data]]) assert.equal(run(argv, io(w, { out: [], err, tty: false })), 2, argv.join(' '))
+})
+
 const MAIN = path.join(import.meta.dirname, '..', 'src', 'main.ts')
 
 // `answer --page` as processes of their own, each given its input only once all of them have started.

@@ -74,12 +74,13 @@ The log as it was written, and everything the wire knows as one JSON object (wit
 ```
 npm run wire -- pair
 npm run wire -- answer --page
+npm run wire -- key --page
 ```
 Yours, and the inbox page's. See [The inbox page](#the-inbox-page).
 
 `--as <name>` says which person you are (default `you`). `--json` prints a result as JSON. `--db <file>` names the records file and `--data <dir>` the data folder; without them `CENTIMANUS_RECORDS` and `CENTIMANUS_DATA`, else the machine's own. `--data` takes the records file with it unless one is named. Words that start with `--` go after a bare `--`.
 
-`say`, `answer` and `release --force` speak as you, so they are refused unless standard input and standard output are both terminals. `pair` is refused the same way, and in a Claude Code session's shell too, and then wants the word `pair` typed. `answer --page` asks for the pairing key instead of a terminal.
+`say`, `answer` and `release --force` speak as you, so they are refused unless standard input and standard output are both terminals. `pair` is refused the same way, and in a Claude Code session's shell too, and then wants the word `pair` typed. `answer --page` asks for the pairing key instead of a terminal, and `key --page` only checks one.
 
 Exit codes: 0 done, 2 refused or wrong usage (the reason on standard error), 3 held.
 
@@ -103,11 +104,13 @@ The inbox server starts the wire as a process to read it and to answer an ask. I
 { "sha256": "<hex>", "made": 1797940800000 }
 ```
 
-That shape is fixed, so another part can check the same pairing for an act of its own. Pairing again ends the key before.
+Only the wire checks a key: another part of the inbox asks it with `key --page`. Pairing again ends the key before.
 
 It is refused unless both ends are terminals, and in a Claude Code session's shell. It then says that the key in use ends and asks you to type `pair`; any other line changes nothing. Those are the installer's guards that apply here, not its whole check (`install` is refused from a linked worktree too, `pair` is not). This stops the plain case: a session that just runs the command, in a pseudo-terminal or not, gets no key. It does not stop an agent with a real terminal that types the word.
 
 **`answer --page`** reads `{ "key", "ask", "text" }` and nothing else from standard input, so neither the key nor your words are in an argument. The key is compared in constant time before the records file is opened. A right key answers the ask as `human:you`, as `answer` does, but it takes no mail: nothing waiting for you is marked heard, since the page would not show it, and your next `hear` returns it. It prints `{ "ok": true, "ask": 412 }`, or `{ "ok": false, "error": "...", "key": true or false }` with exit 2, where `key` says it was the key that was refused: a wrong one, or no `page-key.json` at all. A key file that is there and cannot be read (a passing refusal is tried again), or holds no hash, is an error with `key: false`, so the page keeps its key.
+
+**`key --page`** reads `{ "key" }` and nothing else from standard input, and says only whether it is the right one: `{ "ok": true }`, or the same refusals as `answer --page` with exit 2. It opens no records file and makes no hand. The inbox server asks it before it starts, stops or records anything on a browser's word ([Start from the page](../server/README.md#start-from-the-page)).
 
 ## Install
 
@@ -272,7 +275,7 @@ A message from a `human:` hand whose command had no terminal on both ends is hea
 - The command line's exit codes hold, and a wrong command line makes no file. Proved in `wire/test/main.test.ts`.
 - `wire/src` imports only Node's own modules, `records/` and itself. Proved in `wire/test/boundary.test.ts`.
 - The page is given no more than its bounds, unsettled messages before settled ones, how many were left out, and nothing is marked by reading it. Proved in `wire/test/page.test.ts`.
-- `pair` is refused without a terminal on both ends, in a Claude Code session's shell, or without `pair` typed, and then writes nothing; its file holds no key; a second `pair` ends the first key. `answer --page` with no key file, a wrong key or other input writes no row and opens no records file, and with the right key answers once and takes no mail. Proved in `wire/test/page.test.ts`.
+- `pair` is refused without a terminal on both ends, in a Claude Code session's shell, or without `pair` typed, and then writes nothing; its file holds no key; a second `pair` ends the first key. `answer --page` with no key file, a wrong key or other input writes no row and opens no records file, and with the right key answers once and takes no mail. `key --page` checks a key by the same code, and makes nothing. Proved in `wire/test/page.test.ts`.
 - `print` writes and starts nothing; `install` and `uninstall` are refused without a terminal on both ends, in a Claude Code session's shell, and without their own word typed, and `install` from a linked worktree. Proved in `wire/test/install.test.ts`.
 - A config file is copied before it is changed, and replaced by a flushed file renamed over it; a failed write, a shape not understood, or a file seen to have changed meanwhile leaves it as it is. Proved in `wire/test/install.test.ts`.
 - Installing twice leaves one server, one entry and one table; `uninstall` takes out only those, and gives a `config.toml` back byte for byte. Proved in `wire/test/install.test.ts`, on temp files with a stand-in for `claude`.

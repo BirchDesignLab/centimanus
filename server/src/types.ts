@@ -647,6 +647,9 @@ export interface WireAnswerInput {
 // `key`: it was the pairing key that was refused, so the page forgets the one it keeps.
 export type WireAnswerResult = { ok: true } | { ok: false; error: string; key: boolean }
 
+// Whether a key is the one a browser was paired with, as the wire says.
+export type KeyCheck = (key: string) => Promise<WireAnswerResult>
+
 export interface Wire {
   // Moves when `view` would say something other than it did, times of day aside.
   version(): number
@@ -773,6 +776,13 @@ export interface WorkNeed {
   kind: 'merged' | 'done' | 'ruled'
   name: string
 }
+// A start as a list of arguments, what the step leaves out, and the folder it is worked in.
+export interface WorkLaunch {
+  args: string[]
+  missing: { what: string; hole: string }[]
+  then: 'push' | 'pr' | null
+  place: { repo: string; branch: string; base: string; at: string }
+}
 export interface WorkStep {
   step: string
   kind: 'wave' | 'session' | 'you'
@@ -790,7 +800,7 @@ export interface WorkStep {
   evidence: { pulls: WorkKnown<WorkPull[]>; runs: WorkKnown<WorkEngineRun[]> }
   process: WorkProcess
   freshness: { records: number; pulls: number; runs: number; statements: WorkTold[] }
-  dispatch: { answer: 'clear'; reasons: []; command: string } | { answer: 'withheld'; reasons: WorkReason[] }
+  dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[] }
 }
 // One thing that waits on the developer. `commands` are the lines `conduct status` prints for it.
 export interface WorkWaiting {
@@ -841,4 +851,47 @@ export type WorkProgramAnswer = { known: true; at: number; view: WorkView; faile
 export interface Work {
   programs(): Promise<WorkProgramsAnswer>
   program(project: string, name: string, fresh: boolean): Promise<WorkProgramAnswer>
+}
+
+// ---------- start, answer, stop, done and rule, from the page ----------
+
+// What is to be looked at: a step to start, or the answer to a run that waits for one. `on` and `cap` only
+// where the step names none; `push`: when it is complete, push it and open a pull request.
+export type GoWhat =
+  | { step: { project: string; program: string; id: string }; on?: 'claude' | 'codex'; cap?: number; push?: boolean }
+  | { run: string; answer: string; cap?: number }
+
+// The launch as the engine would make it, in the engine's words. `folder`: whether the step's folder was
+// made for it, and from what; null for a run, which goes on where it was.
+export interface GoLook {
+  title: string
+  repo: string
+  branch: string | null
+  head: string | null
+  cap: number
+  follows: { run: string; answered: number } | null
+  then: string | null
+  wait: boolean
+  seats: string[]
+  problems: string[]
+  notes: string[]
+  notChecked: string[]
+  folder: { made: boolean; from: string | null } | null
+}
+
+// `key`: it was the pairing key that was refused.
+export type GoRefused = { ok: false; error: string; key: boolean }
+// `ticket`: what starts this very launch, once, within ten minutes. Null when there is a problem.
+export type GoLookAnswer = { ok: true; look: GoLook; ticket: string | null } | GoRefused
+// `began`: what is known of the engine when there is no run to name. 'no': it was not started. 'ended': it
+// was, and ended with no run, `error` having its own words. 'not known': it is still on its way.
+export type GoStartAnswer = { ok: true; run: string } | (GoRefused & { began: 'no' | 'ended' | 'not known' })
+export type GoActAnswer = { ok: true; line: string } | GoRefused
+
+export interface Go {
+  look(input: { key: string; what: GoWhat }): Promise<GoLookAnswer>
+  start(input: { key: string; ticket: string }): Promise<GoStartAnswer>
+  stop(input: { key: string; run: string }): Promise<GoActAnswer>
+  done(input: { key: string; project: string; program: string; step: string }): Promise<GoActAnswer>
+  rule(input: { key: string; project: string; program: string; ruling: string; text: string }): Promise<GoActAnswer>
 }

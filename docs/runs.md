@@ -37,6 +37,8 @@ For a first inspection, substitute your own checkout for `../example-app`. In Po
 
 Codex uses its read-only sandbox. Claude's `--read-only` removes Edit and Write but keeps Bash. A shell can still modify files. Neither mode asks the engine to commit.
 
+To see exactly what a launch would be before it starts, add `--show` to `brief`, `wave` or `continue`. It is free: it prints every seat's model, effort and permission mode, the cap, the branch and commit, and what would refuse the launch, as one JSON object. The same command with `--expect` and the digest it printed starts that very launch, or none if anything has changed since. [What it prints and what the digest covers](../engine/README.md#look-first-then-start-that-very-launch---show---expect---run-id-file).
+
 For a writable example, read [the sample brief](examples/notes.md) first. This command targets the current checkout. Use a disposable branch because the engine can create a commit.
 
 ```sh
@@ -64,6 +66,10 @@ npm run engine -- continue RUN_ID --answer "Keep the existing draft and report t
 ```
 
 This is a **new paid launch**. Matching successful calls replay from the journal. Failed calls need another attempt. Once a call differs, subsequent calls run again. An omitted cap uses the remaining allowance. A new cap grants a new allowance. `--then` does not carry over.
+
+## Stop a run
+
+Press Ctrl+C in its terminal, or, for a run that has none, `npm run engine -- stop RUN_ID`. The calls that are out are ended, and `continue` goes on from there. A session does this only when you say so.
 
 ## Try one call another way
 

@@ -1,0 +1,333 @@
+// `--expect`: a start is held to the launch that was looked at, field by field, and nothing is paid for
+// another one. `--run-id-file`: which run it became. The same stand-ins as show.test.ts.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { beforeEach, test } from 'node:test'
+import { release, take } from '../src/checkout.ts'
+import type { Holding } from '../src/checkout.ts'
+import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
+import type { Line } from '../src/journal.ts'
+import type { RunOptions } from '../src/launch.ts'
+import { briefCommand, continueCommand, runCommand, seams, waveCommand } from '../src/main.ts'
+import { runsDir } from '../src/paths.ts'
+import { differs, launchDigest, optionsOf } from '../src/show.ts'
+import type { Facts } from '../src/show.ts'
+import { installedKit } from '../src/wave.ts'
+import { FIXTURES, KIT_INSTALLED, fixture, repo, sh, tmp } from './helpers.ts'
+import type { Repo } from './helpers.ts'
+import { flags, lookAt, paid, world } from './show-world.ts'
+import type { World } from './show-world.ts'
+
+beforeEach(() => {
+  for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
+})
+
+type Command = (argv: string[]) => Promise<number>
+const said = (w: World): string => [...w.out, ...w.err].join('\n')
+const runIds = (r: Repo): string[] => (fs.existsSync(runsDir(r.data)) ? fs.readdirSync(runsDir(r.data)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort() : [])
+const journalOf = (r: Repo, id: string): Line[] => readJournal(fs.readFileSync(path.join((JSON.parse(fs.readFileSync(path.join(runsDir(r.data), `${id}.json`), 'utf8')) as { runDir: string }).runDir, JOURNAL_FILE), 'utf8'))
+
+// A start that is refused for what differs: `words`, and nothing paid for, the ping included.
+async function refused(w: World, command: Command, argv: string[], words: string, value = '\0'): Promise<void> {
+  const before = paid(w).length
+  w.out.length = w.err.length = 0
+  assert.equal(await command(argv), 1, said(w))
+  const line = w.err.join('\n').split('\n').find((l) => l.includes('this is not the launch that was looked at')) ?? ''
+  assert.ok(line.includes(`: ${words} differ${words.includes(', a file') ? '' : 's'}. Nothing was started.`), `${words}: ${said(w)}`)
+  assert.ok(!line.includes(value), 'a field is named, its value is not')
+  assert.equal(paid(w).length, before, 'no seat and no ping')
+}
+
+// ---------- the start that was seen ----------
+test('the launch that was looked at starts, on either vendor, and without --expect nothing is asked', async () => {
+  for (const on of ['claude', 'codex']) {
+    const w = world()
+    const argv = [w.brief, '--repo', w.r.dir, '--cap', '2', '--on', on]
+    const { digest } = await lookAt(w, briefCommand, argv)
+    assert.equal(await briefCommand([...argv, '--expect', digest]), 0, said(w))
+    assert.equal(paid(w).filter((c) => c[1] === (on === 'claude' ? '-p' : 'exec')).length, on === 'claude' ? 2 : 1, 'the ping and the call; the call')
+    assert.equal(await briefCommand(argv), 0, said(w))
+  }
+})
+
+test('the digest is what decides: the sixty-four characters alone hold a start as well, and then only that something differs can be said', async () => {
+  const w = world()
+  const { digest } = await lookAt(w, briefCommand, flags(w))
+  const bare = digest.slice(0, 64)
+  assert.equal(await briefCommand(flags(w, '--expect', bare)), 0, said(w))
+  assert.equal(await briefCommand([...flags(w, '--expect', bare), '--model', 'opus']), 1)
+  assert.match(said(w), /not the launch that was looked at: what differs cannot be told/)
+})
+
+// ---------- each field, changed between the look and the start ----------
+test('a brief: its text, model, cap, checkout, branch, HEAD and --then, each changed after the look, refuses the start and is named', async () => {
+  const at = async (): Promise<{ w: World; argv: string[]; go: string[] }> => {
+    const w = world()
+    const argv = [w.brief, '--repo', w.r.dir, '--cap', '3', '--on', 'claude']
+    return { w, argv, go: [...argv, '--expect', (await lookAt(w, briefCommand, argv)).digest] }
+  }
+  const text = await at()
+  fs.writeFileSync(text.w.brief, '# Fix the parser\n\nIt drops the first token.\n')
+  await refused(text.w, briefCommand, text.go, "the args (a brief's text and name, a wave's tasks, the answers)", 'first token')
+
+  const one = await at()
+  await refused(one.w, briefCommand, [...one.go, '--model', 'opus'], 'the seat map (vendor, model, effort)', 'opus')
+  await refused(one.w, briefCommand, [...one.go, '--cap', '4'], 'the cap', '4')
+  await refused(one.w, briefCommand, [...one.go, '--then', 'push'], '--then', 'push')
+  const twin = path.join(tmp('engine-twin-'), 'twin')
+  sh(one.w.r.dir, 'clone', '-q', one.w.r.dir, twin)
+  await refused(one.w, briefCommand, [...one.go, '--repo', twin], 'the repo', twin)
+
+  sh(one.w.r.dir, 'switch', '-q', '-c', 'other')
+  await refused(one.w, briefCommand, one.go, 'the branch', 'other')
+
+  const head = await at()
+  sh(head.w.r.dir, 'commit', '-q', '--allow-empty', '-m', 'somebody else')
+  await refused(head.w, briefCommand, head.go, 'HEAD', sh(head.w.r.dir, 'rev-parse', 'HEAD').slice(0, 7))
+  // It is a refusal as any other: a row that needs the developer, and no attempt reserved.
+  const lines = journalOf(head.w.r, runIds(head.w.r)[0] as string)
+  assert.deepEqual(lines.map((l) => l.type), ['run_start', 'preflight_failed', 'run_end'])
+})
+
+test('a run gone on from: its script, a file its args name, the run it follows and the answer, each changed after the look, refuses the start', async () => {
+  const w = world({ answer: 'STOP: which one?' })
+  const script = path.join(tmp('engine-script-'), 'labels.js')
+  fs.copyFileSync(fixture('labels.js'), script)
+  const notes = path.join(tmp('engine-notes-'), 'notes.md')
+  fs.writeFileSync(notes, 'one\n')
+  const args = path.join(path.dirname(script), 'args.json')
+  fs.writeFileSync(args, JSON.stringify({ repoDir: w.r.dir, labels: ['a', 'b'], briefPath: notes }))
+  // A capped run is gone on from as it is.
+  assert.equal(await runCommand([script, '--args', args, '--cap', '1']), 1, said(w))
+  const [first] = runIds(w.r) as [string]
+  const argv = [first, '--cap', '5']
+  const look = await lookAt(w, continueCommand, argv)
+  assert.deepEqual(look.follows, { run: first, answered: 1 })
+  assert.equal(look.title, 'labels.js')
+  assert.match(look.notes.join('\n'), new RegExp(`^continues run ${first}, which ended capped`))
+  const go = [...argv, '--expect', look.digest]
+  fs.writeFileSync(notes, 'two\n')
+  await refused(w, continueCommand, go, 'a file the args name', notes)
+  fs.writeFileSync(notes, 'one\n')
+  const was = fs.readFileSync(script, 'utf8')
+  fs.writeFileSync(script, `${was}\n// edited\n`)
+  await refused(w, continueCommand, go, 'the script', 'edited')
+  fs.writeFileSync(script, was)
+  // The same launch in all else, of a run that came to the same.
+  w.out.length = 0
+  assert.equal(await runCommand([script, '--args', args, '--cap', '1']), 1, said(w))
+  const second = /^run (en_\w+)$/m.exec(w.out.join('\n'))?.[1] as string
+  await refused(w, continueCommand, [second, ...go.slice(1)], 'the run it goes on from', second)
+  assert.equal(await continueCommand(go), 0, said(w))
+
+  const b = world({ answer: 'STOP: which one?' })
+  assert.equal(await briefCommand(flags(b)), 3, said(b))
+  const [asked] = runIds(b.r) as [string]
+  const answer = [asked, '--answer', '--show']
+  const seen = await lookAt(b, continueCommand, answer)
+  assert.deepEqual([seen.title, seen.follows, seen.cap], ['Fix the parser', { run: asked, answered: 1 }, 2])
+  await refused(b, continueCommand, [asked, '--answer', 'the second', '--expect', seen.digest], "the args (a brief's text and name, a wave's tasks, the answers)", 'the second')
+  assert.equal(await continueCommand([...answer, '--expect', seen.digest]), 3, said(b))
+})
+
+// ---------- every option ----------
+// Each option of the three commands, and a launch in which it is changed. `field`: where it lands in the
+// digest. An option with no line here fails the test after this one.
+const DIR = tmp('engine-dir-')
+const CHANGED: Record<string, { how: string[]; field: string }> = {
+  '--timeout-min': { how: ['31'], field: 'options' }, '--at-once': { how: ['2'], field: 'options' }, '--hold-max-min': { how: ['10'], field: 'options' }, '--permission-mode': { how: ['plan'], field: 'options' },
+  '--default-context': { how: [], field: 'options' }, '--wait': { how: [], field: 'options' }, '--add-dir': { how: [DIR], field: 'options' }, '--run-dir': { how: ['sandbox/engine/mine'], field: 'options' },
+  '--cap': { how: ['4'], field: 'cap' }, '--on': { how: ['codex'], field: 'seats' }, '--model': { how: ['opus'], field: 'seats' }, '--effort': { how: ['low'], field: 'seats' }, '--fallback': { how: [], field: 'seats' },
+  '--name': { how: ['another'], field: 'args' }, '--read-only': { how: [], field: 'args' }, '--web': { how: [], field: 'args' }, '--then': { how: ['pr'], field: 'then' }, '--repo': { how: ['<twin>'], field: 'repo' },
+  '--retries': { how: ['3'], field: 'options' }, '--plan': { how: ['<plan>'], field: 'args' }, '--task': { how: ['2'], field: 'args' }, '--budget': { how: ['lean'], field: 'args' }, '--carries': { how: ['mind lib/'], field: 'args' }, '--commit': { how: ['controller'], field: 'options' },
+  '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' },
+}
+// Not here: the three of the look itself; and the files and the folder whose content is a field of its own.
+const NOT = ['--show', '--expect', '--run-id-file', '--args', '--seats', '--cwd']
+
+test('no option of a launch is without a place in the digest: one that is new in a parser fails here until it has a changed launch above', () => {
+  const src = path.join(import.meta.dirname, '..', 'src')
+  const named = new Set<string>()
+  for (const f of ['launch.ts', 'brief.ts', 'wave.ts', 'show.ts']) for (const m of fs.readFileSync(path.join(src, f), 'utf8').matchAll(/\ba === '(--[a-z-]+)'/g)) named.add(m[1] as string)
+  const main = fs.readFileSync(path.join(src, 'main.ts'), 'utf8')
+  const at = main.indexOf('async function continueCommand')
+  for (const m of main.slice(at, main.indexOf('\n}\n', at)).matchAll(/\ba === '(--[a-z-]+)'/g)) named.add(m[1] as string)
+  // brief's --fallback is read out of run's own options.
+  assert.ok(named.size >= 25, [...named].join(' '))
+  assert.deepEqual([...named].filter((o) => !(o in CHANGED) && !NOT.includes(o)), [], 'without a place')
+  // The parsed options themselves: all of them are in, whatever is added, but for the five that have a field.
+  const all: Required<RunOptions> = { script: 's', args: 'a', seats: 'm', cwd: 'c', cap: 1, runDir: 'r', addDirs: ['d'], timeoutMin: 1, atOnce: 1, lean: true, permissionMode: 'p', fallback: true, builds: 'codex', holdMaxMin: 1, wait: true }
+  const kept = optionsOf({ ...all, isNew: 1 } as RunOptions)
+  assert.deepEqual(Object.keys(all).filter((k) => !(k in kept)).sort(), ['args', 'cap', 'cwd', 'script', 'seats'])
+  assert.equal(kept.isNew, 1)
+})
+
+const FIELD_NAMES: Record<string, string> = { options: "the launch's options", cap: 'the cap', seats: 'the seat map (vendor, model, effort)', args: "the args (a brief's text and name, a wave's tasks, the answers)", then: '--then', repo: 'the repo' }
+// The digest of a launch changed by one option, against the one before it.
+const lands = (option: string, was: string, now: string): void => {
+  assert.notEqual(now.slice(0, 64), was.slice(0, 64), option)
+  const field = (CHANGED[option] as { field: string }).field
+  const order = ['script', 'args', 'files', 'seats', 'cap', 'repo', 'branch', 'head', 'follows', 'then', 'options'].indexOf(field)
+  assert.notEqual(was.slice(65 + order * 4, 69 + order * 4), now.slice(65 + order * 4, 69 + order * 4), `${option}: ${FIELD_NAMES[field]}`)
+}
+
+test('each option of a brief, changed, changes the digest in its own field', async () => {
+  const w = world()
+  const base = [w.brief, '--repo', w.r.dir, '--cap', '3', '--on', 'codex', '--model', 'm', '--effort', 'high']
+  const { digest } = await lookAt(w, briefCommand, base)
+  const twin = path.join(tmp('engine-twin-'), 'twin')
+  sh(w.r.dir, 'clone', '-q', w.r.dir, twin)
+  for (const option of ['--timeout-min', '--at-once', '--hold-max-min', '--permission-mode', '--default-context', '--wait', '--add-dir', '--run-dir', '--cap', '--on', '--model', '--effort', '--fallback', '--name', '--read-only', '--web', '--then', '--repo']) {
+    const how = (CHANGED[option] as { how: string[] }).how.map((v) => (v === '<twin>' ? twin : v))
+    lands(option, digest, (await lookAt(w, briefCommand, [...base, option, ...(option === '--on' ? ['claude'] : how)])).digest)
+  }
+})
+
+// ---------- a wave ----------
+const PLAN = '# The plan\n\n### Task 1: Add the widget\n\nDo it.\n\n### Task 2: Wire the widget\n\nThen this.\n'
+// A checkout with the fixture kit installed as install.mjs leaves it, and a wave script that makes one call.
+function withKit(): { w: World; plan: string; argv: string[] } {
+  const r = repo()
+  const kit = installedKit(r.dir)
+  fs.cpSync(KIT_INSTALLED, kit, { recursive: true })
+  const manifest = path.join(kit, 'sdd-kit.json')
+  fs.writeFileSync(path.join(kit, 'sdd-wave.js'), "export const meta = { name: 'sdd-wave' }\nawait agent('go', { label: 'implementer', model: 'sonnet' })\nreturn { status: 'complete', tasks: [] }\n")
+  fs.writeFileSync(manifest, JSON.stringify({ ...(JSON.parse(fs.readFileSync(manifest, 'utf8')) as object), scriptPaths: { 'sdd-wave': path.join(kit, 'sdd-wave.js'), 'sdd-task': path.join(kit, 'sdd-task.js') } }))
+  fs.writeFileSync(path.join(r.dir, '.gitignore'), 'sandbox/\n.claude/\n')
+  sh(r.dir, 'commit', '-q', '-am', 'the kit is ignored')
+  const plan = path.join(r.dir, 'sandbox', 'plan.md')
+  fs.writeFileSync(plan, PLAN)
+  return { w: world({}, r), plan, argv: ['--plan', plan, '--task', '1', '--repo', r.dir, '--cap', '9', '--kit', path.join(FIXTURES, 'kit')] }
+}
+
+test('a wave: the look gives the name back that has the time in it, and with it the start is the same launch', async () => {
+  const { w, argv } = withKit()
+  const look = await lookAt(w, waveCommand, argv)
+  assert.match(look.name ?? '', /^w[0-9a-z]+$/)
+  assert.equal(look.title, `wave ${look.name}: task 1`)
+  assert.deepEqual(look.problems, [])
+  assert.equal(paid(w).length, 0)
+  assert.deepEqual(runIds(w.r), [])
+  // The args are built, as the launch does it; the folder they name for the agents is the start's to make.
+  const work = path.join(w.r.dir, 'sandbox', 'sdd', `plan-${look.name}`)
+  assert.ok(fs.existsSync(work) && !fs.existsSync(path.join(work, 'scratch')))
+  await refused(w, waveCommand, [...argv, '--name', 'another', '--expect', look.digest], "the args (a brief's text and name, a wave's tasks, the answers), a file the args name, the launch's options")
+  w.out.length = w.err.length = 0
+  await waveCommand([...argv, '--name', look.name as string, '--expect', look.digest])
+  assert.ok(paid(w).some((c) => c[0] === '/bin/claude'), said(w))
+  assert.doesNotMatch(said(w), /not the launch that was looked at/)
+})
+
+test('a wave: each of its options changes the digest, and so does a word of the plan that only its task brief holds', async () => {
+  const { w, plan, argv } = withKit()
+  const named = [...argv, '--name', 'w1']
+  const { digest } = await lookAt(w, waveCommand, named)
+  const other = path.join(path.dirname(plan), 'other.md')
+  fs.writeFileSync(other, PLAN)
+  const kit = path.join(tmp('engine-kit-'), 'kit')
+  fs.cpSync(path.join(FIXTURES, 'kit'), kit, { recursive: true })
+  for (const option of ['--retries', '--task', '--budget', '--carries', '--commit', '--builds', '--plan', '--kit']) {
+    // The kit's builder refuses to write other args over a wave's: what the look before it built is removed.
+    fs.rmSync(path.join(w.r.dir, 'sandbox', 'sdd'), { recursive: true })
+    const how = (CHANGED[option] as { how: string[] }).how.map((v) => (v === '<plan>' ? other : v === '<kit>' ? kit : v))
+    lands(option, digest, (await lookAt(w, waveCommand, [...named, option, ...how])).digest)
+  }
+  fs.rmSync(path.join(w.r.dir, 'sandbox', 'sdd'), { recursive: true })
+  assert.equal((await lookAt(w, waveCommand, named)).digest, digest, 'and as it was, it is the same again')
+  fs.writeFileSync(plan, PLAN.replace('Do it.', 'Do something else.'))
+  await refused(w, waveCommand, [...named, '--expect', digest], 'a file the args name', 'something else')
+})
+
+// ---------- what happens meanwhile ----------
+test('a commit made while the start is being checked refuses it: before the ping, and again once the run has the checkout', async () => {
+  let once = true
+  const commit = (r: Repo) => (): void => {
+    if (once) sh(r.dir, 'commit', '-q', '--allow-empty', '-m', 'meanwhile')
+    once = false
+  }
+  const r = repo()
+  let moves = false
+  const w = world({ onCheck: () => { if (moves) commit(r)() } }, r)
+  const { digest } = await lookAt(w, briefCommand, flags(w))
+  moves = true
+  await refused(w, briefCommand, flags(w, '--expect', digest), 'HEAD')
+
+  once = true
+  const p = repo()
+  const late = world({ onPing: () => commit(p)() }, p)
+  const seen = await lookAt(late, briefCommand, flags(late))
+  assert.equal(await briefCommand(flags(late, '--expect', seen.digest)), 1)
+  assert.match(said(late), /not the launch that was looked at: HEAD differs/)
+  assert.equal(paid(late).length, 1, 'the ping, and no call')
+  // The checkout is given back.
+  assert.equal(await briefCommand(flags(late)), 0, said(late))
+})
+
+test('differs names more than one field, and a digest covers each', () => {
+  const f: Facts = { script: ['a'], args: { a: 1, b: 2 }, files: [], seats: { map: {}, dispatched: null }, cap: 1, repo: 'r', branch: 'b', head: 'h', follows: null, then: null, options: { wait: false } }
+  const d = launchDigest(f)
+  assert.equal(differs(d, { ...f, args: { b: 2, a: 1 } }), null, 'the order of keys is no difference')
+  assert.match(differs(d, { ...f, cap: 2, head: 'i' }) ?? '', /: the cap, HEAD differ\. Nothing/)
+  for (const k of Object.keys(f) as Array<keyof Facts>) assert.notEqual(launchDigest({ ...f, [k]: 'another' }).slice(0, 64), d.slice(0, 64), k)
+})
+
+// ---------- --run-id-file ----------
+test('the id of the run is written to a new file once the run is registered, and a launch that is refused writes none', async () => {
+  const w = world()
+  const file = path.join(tmp('engine-idfile-'), 'id')
+  assert.equal(await briefCommand(flags(w, '--run-id-file', file)), 0, said(w))
+  assert.deepEqual(runIds(w.r), [fs.readFileSync(file, 'utf8').trim()])
+  assert.match(fs.readFileSync(file, 'utf8'), /^en_\w+\n$/)
+  // Never over one that is there, and nothing is started for it.
+  const before = paid(w).length
+  await assert.rejects(briefCommand(flags(w, '--run-id-file', file)), /--run-id-file: .* is there already/)
+  await assert.rejects(briefCommand(flags(w, '--run-id-file', path.join(path.dirname(file), 'none', 'id'))), /--run-id-file: there is no folder/)
+  assert.deepEqual([paid(w).length, runIds(w.r).length], [before, 1])
+  // Refused by a check, and refused by whoever holds the checkout.
+  const second = path.join(path.dirname(file), 'second')
+  fs.writeFileSync(path.join(w.r.dir, 'stray.txt'), 'x\n')
+  assert.equal(await briefCommand(flags(w, '--run-id-file', second)), 1)
+  fs.rmSync(path.join(w.r.dir, 'stray.txt'))
+  const now = new Date().toISOString()
+  const held = await take(w.r.data, { runId: 'en_other', repo: w.r.dir, runDir: path.join(w.r.dir, 'sandbox', 'x'), pid: process.pid, startedAt: now, touchedAt: now })
+  try {
+    assert.equal(await briefCommand(flags(w, '--run-id-file', second)), 1)
+  } finally {
+    await release(held as Holding)
+  }
+  assert.ok(!fs.existsSync(second))
+})
+
+test('the file is there before the first call, and a run whose id cannot be written makes no call', async () => {
+  const r = repo()
+  const dir = tmp('engine-idfile-')
+  const file = path.join(dir, 'id')
+  const w = world({}, r)
+  const proc = seams.proc as NonNullable<typeof seams.proc>
+  let there: boolean | null = null
+  seams.proc = async (bin, args, p) => {
+    if (args[0] === '-p' && !/^Reply with the single word/.test(p.input)) there = fs.existsSync(file)
+    return proc(bin, args, p)
+  }
+  assert.equal(await briefCommand(flags(w, '--run-id-file', file)), 0, said(w))
+  assert.equal(there, true)
+  // Taken by somebody else after the launch was checked: nobody would know of the run.
+  const taken = path.join(dir, 'taken')
+  const late = world({ onCheck: () => fs.writeFileSync(taken, 'mine') }, repo())
+  assert.equal(await briefCommand(flags(late, '--run-id-file', taken)), 1)
+  assert.match(said(late), /the run's id could not be written to .*, so the run is ended before its first call/)
+  assert.equal(fs.readFileSync(taken, 'utf8'), 'mine')
+  assert.equal(paid(late).length, 1, 'the ping alone')
+})
+
+test('a continued run writes its own id', async () => {
+  const w = world({ answer: 'STOP: which one?' })
+  assert.equal(await briefCommand(flags(w)), 3)
+  const [first] = runIds(w.r) as [string]
+  const file = path.join(tmp('engine-idfile-'), 'id')
+  await continueCommand([first, '--answer', 'this', '--run-id-file', file])
+  const id = fs.readFileSync(file, 'utf8').trim()
+  assert.ok(id !== first && runIds(w.r).includes(id))
+})

@@ -350,6 +350,34 @@ test('answers go one at a time, the key and the words on standard input only', a
   assert.ok(!not.ok && not.key && !not.error.includes(INPUT.key))
 })
 
+test('the key is checked by the wire alone, on standard input, one at a time and also with no wire in use', async (t) => {
+  const b = bench(t, { hands: false })
+  const right = b.wire.key(INPUT.key)
+  const second = b.wire.key('another-key-of-some-length')
+  await settle()
+  assert.deepEqual(b.calls.map((c) => [c.args, c.input]), [[['key', '--page', '--data', b.data], JSON.stringify({ key: INPUT.key })]])
+  b.calls[0]?.done(ran('{"ok":true}'))
+  assert.deepEqual(await right, { ok: true })
+  await settle()
+  b.calls[1]?.done(failed({ stdout: JSON.stringify({ ok: false, error: 'not another-key-of-some-length', key: true }) }))
+  assert.deepEqual(await second, { ok: false, error: 'not (the key)', key: true })
+
+  // Anything but a plain yes is a no, in the server's words.
+  for (const result of [failed({ error: INPUT.key }), failed({ timedOut: true }), ran('nonsense'), ran('{"ok":"yes"}'), failed({ stdout: '{"ok":true}' })]) {
+    const c = bench(t)
+    const asked = c.wire.key(INPUT.key)
+    await settle()
+    c.calls[0]?.done(result)
+    const said = await asked
+    assert.ok(!said.ok && !said.key && !said.error.includes(INPUT.key), JSON.stringify(said))
+  }
+  const many = bench(t)
+  const all = Array.from({ length: 30 }, () => many.wire.key(INPUT.key))
+  const over = await all[29]
+  assert.ok(over && !over.ok && /too many/.test(over.error))
+  assert.equal(many.calls.length, 1)
+})
+
 test('a short wrong key is not cut out of the words of a refusal; one of 20 characters or more is', async (t) => {
   const error = 'that is not the key this machine was last paired with'
   for (const [key, said] of [['a', error], ['that is not the key', error], ['that is not the key ', '(the key)this machine was last paired with']] as const) {

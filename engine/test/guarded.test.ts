@@ -10,7 +10,7 @@ import type { Lock } from '../src/checkout.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import { buildEngineRun } from '../../server/src/engine-run.ts'
-import { runsDir } from '../src/paths.ts'
+import { runsDir, stopFile } from '../src/paths.ts'
 import { lookNow, spaced } from '../src/post.ts'
 import type { Guard } from '../src/preflight.ts'
 import { run } from '../src/runtime.ts'
@@ -394,6 +394,23 @@ test('a checked run asks the inbox to look: only after it is registered, and at 
   assert.ok(posts.length < got.lines.length)
   assert.ok(posts.every((p) => p.id === 'en_g1' && p.registered))
   assert.equal(posts.at(-1)?.ended, true, 'the last post comes after the last line is on disk')
+})
+
+test('a request to stop that comes as the run ends by itself is taken away with it: nobody will look for it any more', async () => {
+  const r = repo()
+  const request = stopFile(r.data, 'en_g1')
+  let came = false
+  // The last post comes right after the run's last line, so the request comes when no look is left.
+  const got = await guarded(r, 'labels.js', () => ({ output: 'ok' }), { args: { ...r.args, labels: ['a'] } }, {
+    post: () => {
+      if (!read(r.runDir).some((l) => l.type === 'run_end')) return
+      fs.writeFileSync(request, '')
+      came = true
+    },
+  })
+  assert.equal(got.end.how, 'returned')
+  assert.ok(came)
+  assert.ok(!fs.existsSync(request))
 })
 
 test('a run that fails preflight posts nothing: the inbox was never told of it', async () => {

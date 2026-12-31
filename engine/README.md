@@ -25,6 +25,7 @@ Run a single brief or a workflow with roles assigned to Claude Code and Codex. T
 | A run paid for again from one of its calls | `engine/src/branch.ts` |
 | One brief on either vendor | `engine/src/brief.ts`, `engine/workflows/brief.js` |
 | A wave of a plan's tasks | `engine/src/wave.ts`, `engine/src/kit.ts` |
+| A launch looked at first, and held to what was seen | `engine/src/show.ts` |
 | Commits made for a seat | `engine/src/seatcommit.ts` |
 | Telling the inbox to look | `engine/src/post.ts` |
 | Where the engine keeps its files | `engine/src/paths.ts` |
@@ -94,6 +95,36 @@ A branch review that returned goes on by what it came to:
 - **It is approved**: `continue` is refused, and `--args` starts a new review with nothing replayed.
 
 What is said of the artifact is what the result reports. The engine opens no file, so it cannot say that an artifact is there. The commit checked out is read by the engine itself.
+
+### Look first, then start that very launch: --show, --expect, --run-id-file
+
+```
+npm run -s engine -- brief|wave|continue <its options> --show
+npm run -s engine -- brief|wave|continue <the same options> --expect <digest> [--run-id-file <file>]
+```
+
+For a person or a program that wants to see a launch before it is paid for. `-s` keeps npm's own lines off standard output; a program starts `node engine/src/main.ts`.
+
+**`--show` is free.** It goes the launch's own way up to where the run would start, and stops there. It starts no seat, makes no ping, takes no lock, makes no run folder and posts nothing. It asks what a launch asks for nothing: each vendor's sign-in and Codex's account limits. For a wave it installs the kit when it is not there and builds the args, as the launch does. It prints one JSON object on standard output, and everything said on the way goes to standard error:
+
+| Field | What it is |
+| --- | --- |
+| `digest` | What `--expect` takes, whole. |
+| `title` | The run's name: a brief's, `wave <name>: task 1, 2`, or the script's file. |
+| `name` | What the start passes as `--name`. A wave's name has the time in it when none is given, so without it the start is another launch. Null for `continue`. |
+| `repo`, `branch`, `head` | Where it would work. |
+| `cap`, `then`, `wait` | As given; `then` is null when nothing is pushed. |
+| `follows` | `{ run, answered }`: the run it goes on from, and at most how many of its calls are answered for nothing (up to the first that differs). Null for a first launch. |
+| `seats` | The lines a launch prints: every seat's vendor, model, effort and permission mode, the limits and the cap. |
+| `problems` | All that is known to refuse the launch: a tree that is not clean, a checkout somebody holds, a vendor signed out or with no room by the figures there are. Empty when nothing is. |
+| `notes` | What is said and refuses nothing: seats that go to the fallback, a first call that waits for a reset, how a run is gone on from. |
+| `notChecked` | What only the start does: Claude's figures when they are old, or will be within the ten minutes a look is good for, since a look makes no ping. **The start then makes, or may make, a paid one first.** |
+
+It exits 0 when it could say what the launch would be, problems or not. A launch that cannot be made out (an option missing, a run that is complete, args of a wave that were built otherwise under the same name) prints no object, says why on standard error and exits 2.
+
+**`--expect <digest>` starts that launch or none.** The digest is worked out again right before anything is paid for, the ping included, and once more when the run has its checkout. Another one refuses the launch as any other check does, and says which fields differ, never what is in them. The first 64 characters are the sha-256 of one form of: the content of the script (and of a wave's task script), the args, the content of each file the args name for the agents, the seat map with the roles the kit will call, the cap, the repo, the branch, HEAD, the run it follows, `--then` and every other option. What follows the dot is four characters of each field's own, so that a refusal can name it; it decides nothing. The time, the run's id, the usage windows and their limits are not in it. A wave goes on by itself from calls that failed (`--retries`): that is part of what was looked at, and is not asked again.
+
+**`--run-id-file <file>`** writes the run's id and a line end to a new file as soon as the run is registered, before its first call. A file that is there is never written over, and the launch is refused for it. A launch that is refused writes none.
 
 ### branch (paid with --go)
 
@@ -181,6 +212,27 @@ npm run engine -- wait <run id> [--timeout-min <n>]
 
 Free. Returns when a run ends, and says what it came to as the command that launched it would (#111). It reads the run's journal, and asks the pipe its owner holds whether it still lives; it starts, ends and pays for nothing. Exit codes: 0 the run ended complete; 3 it ended needing the developer (stopped, parked, capped, a failed call, a precondition stop); 4 it died, with no end in its journal and no process holding its checkout, or its folder is gone and no copy of it is kept; 5 it was still running at `--timeout-min`. A session that launched a run in the background waits on it with this instead of polling.
 
+### stop
+
+```
+npm run engine -- stop <run id>
+```
+
+Free. Asks a live run to end as Ctrl+C in its terminal does, for a run that has none: the calls that are out are ended, the journal is closed, the checkout is given back, and `continue` goes on from it. **A session uses it only on the developer's word.** It asks through a file beside the run's registration (`engine-runs/<run id>.stop`), which the run looks for every second and takes away; it never ends a process itself. Exit codes: 0 the run has taken the request, 1 it was over or its process is gone (nothing is changed), 2 no such run, 5 it is running and has not taken the request within six seconds. The request then stays for a run that is stalled. One that an older engine runs never looks.
+
+### folder
+
+```
+npm run -s engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>
+```
+
+Free. Makes the worktree a step is worked in, and prints `{ folder, made, branch, head, from }`. `--at` must be beside the repository: in the folder its own checkout is in, and not inside another repository.
+
+- **The folder is there.** It must be a worktree of that repository on that branch. Then it is left as it is, with `made: false` and `from: null`. Anything else there is refused with what it is.
+- **It is not there.** The base is fetched from `origin`, with a limit of a minute and with nothing that could ask a question. The folder is made on a new branch from `origin/<base>` that tracks nothing. A local branch of that name is used as it is. One that is only on `origin` is refused, with the command that brings it. A fetch that fails refuses, since an old base may lack what the step needs. A repository with no remote starts from its local base, and that is said on standard error.
+
+It never removes, resets, moves or cleans anything. The fetch moves the remembered `origin/<base>`, never a branch of yours. The repository's own `post-checkout` hook runs when the worktree is made.
+
 ## How a run goes
 
 [Follow a launch from the engine to the inbox](../docs/architecture.md#what-happens-when-you-launch-work).
@@ -251,6 +303,11 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **A call let through for a program that is not a run is counted like any other.** It is marked as out before the last count, for as long as `room --hold` lives, and of two at once only as many pass as there is room for. A mark that cannot be written, or figures that are not known, let nothing through. Proved by `hold.test.ts`.
 - **A refusal names the knob that changes it.** It says the window, the limit, where the limit came from (default, `limits.json` or the run's seat map) and the command that changes it. A refusal a per-call reserve causes does the same for the reserve, with the largest figure that lets the call past. Proved by `budget.test.ts` and `room.test.ts`.
 - **Launch checks precede the optional paid ping.** The tree must be clean, on the branch and HEAD the args name, with each seat's program found and Codex and Claude with room, or `--wait` and a reset within the longest hold. A continued run takes the tree as the run before left it. Proved by `preflight.test.ts` and `continue.test.ts`.
+- **A look pays for nothing and writes nothing.** With `--show` the sign-in check is the only process of a vendor's that is started: no seat, no ping, no post, and not a byte changes in the checkout, its git folder or the data folder. Proved by `show.test.ts`.
+- **A start is the launch that was looked at, or it is refused before anything is paid for.** Each field of the digest, changed between the look and the start, refuses it and is named; so is a commit made while the start is being checked. An option added to a parser fails a test until it has a place. Proved by `expect.test.ts`.
+- **Whoever starts a run can know which it became.** Its id is written before its first call, never over a file, and a run whose id cannot be written makes no call. Proved by `expect.test.ts`.
+- **`stop` ends a live run as Ctrl+C does, and changes nothing else.** Proved by `stop.test.ts`.
+- **`folder` never touches what is there.** Proved by `folder.test.ts`, on real git with a bare `origin`.
 - **Run folders and declared checkout outputs are checked for containment.** The run folder and every output must land inside the worked repo and be ignored by git, through links and junctions, and a refused launch writes nothing in the folder. Proved by `runfolder.test.ts`, `shortpath.test.ts`, `preflight.test.ts` and `guarded.test.ts`.
 - **One checkout has one owner.** A second run on a checkout is refused while the first runs. A run that died leaves its record until `clear --release`, and a live run is never released. Proved by `guarded.test.ts`, `lifecycle.test.ts` and `checkout.test.ts`.
 - **The journal is append only and survives a torn write.** Lines are numbered from 1 with no gaps, and a write cut short is mended on open. Proved by `journal.test.ts`.
@@ -299,6 +356,7 @@ Under the data folder the engine keeps what the inbox and other runs share. The 
 <data>/
   engine-runs/<run id>.json     makes a run known to the inbox: its folder and repo
   engine-runs/<run id>/         the run folder's files, kept when the run ended (or at clear of one that died)
+  engine-runs/<run id>.stop     a request that the run end, until the run takes it away
   engine-locks/<key>.json       one lock per checkout a run owns
   engine-refused/<run id>/      a launch refused for its run folder, with its journal
   engine-room/                  Claude's last-known windows, one file per paid call out, and the lock of `room --hold`
@@ -360,13 +418,16 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 
 | File | What it does |
 | --- | --- |
-| `main.ts` | The command line: `run`, `continue`, `branch`, `wave`, `brief`, `seats`, `room`, `clear`. Launches a run and says what it came to. |
+| `main.ts` | The command line: `run`, `continue`, `branch`, `wave`, `brief`, `seats`, `room`, `clear`, `wait`, `stop`, `folder`. Launches a run and says what it came to. |
 | `launch.ts` | Parses a launch's options, picks the seat map, and describes the seats before anything is paid for. |
 | `preflight.ts` | The free checks before the first paid call, and the run folder's claim and checks. |
 | `runtime.ts` | Runs a script: `agent`, `parallel`, `pipeline`, `phase`, `log`, `workflow`. Reserves, calls, journals, caps, ends. |
 | `journal.ts` | The append-only journal, its reader, and the keys that identify a call. |
 | `checkout.ts` | One owner per checkout: the pipe, the lock, the marker, and `clear`. |
 | `wait.ts` | `wait`: polls a run's journal and its owner until it ends, then says what it came to. |
+| `show.ts` | `--show`, `--expect` and `--run-id-file`: what a look prints, and the digest that holds a start to it. |
+| `stop.ts` | `stop`: leaves the request beside the run's registration and says what became of it. |
+| `folder.ts` | `folder`: the worktree a step is worked in. |
 | `continue.ts` | Works out how to go on from a run that ended, from what it left. |
 | `branch.ts` | A run paid for again from one of its calls: the journal's calls, the replay, the commit, the refusals, the ask, the free walk and the worktree. |
 | `keep.ts` | Keeps a finished run's folder in the data folder, and says where a run's records are read from now. |

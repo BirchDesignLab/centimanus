@@ -5,6 +5,8 @@ import { DesktopIndex } from './desktop.ts'
 import { createEngineRuns } from './engine-runs.ts'
 import { createApp } from './http.ts'
 import { Store } from './store.ts'
+import { conductorChild, engineChild } from './child.ts'
+import { createGo, runWaits } from './go.ts'
 import { createTalk } from './talk.ts'
 import { createWire, recordsFile } from './wire.ts'
 import { createWork } from './work.ts'
@@ -27,7 +29,17 @@ const wire = createWire({ data: dataDir(), db: recordsFile(dataDir()), onChange:
 const talk = createTalk({ data: dataDir() })
 // A build's state is read through the atlas's own command, only when a page asks.
 const work = createWork({ data: dataDir(), db: recordsFile(dataDir()) })
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, work, talk })
+// Starting, answering and stopping from a paired browser: the one thing here that can spend money.
+const go = createGo({
+  data: dataDir(),
+  db: recordsFile(dataDir()),
+  engine: engineChild(dataDir()),
+  conduct: conductorChild(dataDir()),
+  key: wire.key,
+  work,
+  runs: { waits: (run) => runWaits(store.all(), run), known: (run) => Boolean(store.get(run)?.engine), look: (run) => void engine.look(run) },
+})
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, work, go, talk })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)

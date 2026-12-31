@@ -1,4 +1,4 @@
-import type { Detail, Digest, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
+import type { Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
 import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
@@ -104,8 +104,8 @@ export async function getBuild(b: { project: string; name: string }, fresh: bool
 
 // ---------- the pairing key ----------
 
-// The key this browser was paired with. It is kept here, sent only in the body of an answer, and
-// never shown. Where storage is blocked it lasts for the visit.
+// The key this browser was paired with. It is kept here, sent only in the body of what a paired browser
+// may do (withKey), and never shown. Where storage is blocked it lasts for the visit.
 const PAIRING = 'inbox.pairing'
 let visitKey: string | null = null
 const listeners = new Set<() => void>()
@@ -153,18 +153,39 @@ export function onPairing(changed: () => void): () => void {
   }
 }
 
-// Answers an ask with the kept key. A refused key is forgotten.
-export async function answerAsk(ask: number, text: string): Promise<{ ok: true } | { ok: false; error: string }> {
+// Posts with the kept key what only a paired browser may do. A refused key is forgotten. Throws only when
+// the inbox was not reached, or was lost before it answered.
+async function withKey<A extends { ok: true }, N extends { ok: false; error: string; key: boolean }>(url: string, body: object, more: Omit<N, 'ok' | 'error' | 'key'>): Promise<A | N> {
+  const not = (error: string, refused = false): N => ({ ...more, ok: false, error, key: refused }) as unknown as N
   const key = pairedKey()
-  if (!key) return { ok: false, error: 'this browser is not paired' }
-  const res = await fetch('/api/wire/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, ask, text }) })
+  if (!key) return not('this browser is not paired', true)
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, ...body }) })
+  let said: { ok?: unknown; error?: unknown; key?: unknown }
   try {
-    const body = (await res.json()) as { ok?: unknown; error?: unknown; key?: unknown }
-    if (body.ok === true) return { ok: true }
-    // Unless another tab has paired again since this was sent.
-    if (body.key === true && pairedKey() === key) keepKey(null)
-    return { ok: false, error: typeof body.error === 'string' ? body.error : `the inbox answered ${res.status}` }
+    said = (await res.json()) as typeof said
   } catch {
-    return { ok: false, error: `the inbox answered ${res.status}` }
+    return not(`the inbox answered ${res.status}`)
   }
+  if (said.ok === true) return said as A
+  // Unless another tab has paired again since this was sent.
+  if (said.key === true && pairedKey() === key) keepKey(null)
+  return { ...not(`the inbox answered ${res.status}`), ...said, ...(typeof said.error === 'string' ? {} : { error: `the inbox answered ${res.status}` }) } as N
 }
+
+// Answers an ask with the kept key.
+export async function answerAsk(ask: number, text: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const a = await withKey<{ ok: true }, { ok: false; error: string; key: boolean }>('/api/wire/answer', { ask, text }, {})
+  return a.ok ? { ok: true } : { ok: false, error: a.error }
+}
+
+type Of<T, Ok extends boolean> = Extract<T, { ok: Ok }>
+// What a start or an answer would be. It pays for nothing.
+export const goLook = (what: GoWhat): Promise<GoLookAnswer> => withKey<Of<GoLookAnswer, true>, Of<GoLookAnswer, false>>('/api/go/look', { what }, {})
+// Starts what was looked at. It is paid for. An answer that cannot be read leaves it not known whether it runs.
+export const goStart = async (ticket: string): Promise<GoStartAnswer> =>
+  !isPaired() ? { ok: false, error: 'this browser is not paired', key: true, began: 'no' } : withKey<Of<GoStartAnswer, true>, Of<GoStartAnswer, false>>('/api/go/start', { ticket }, { began: 'not known' })
+const own = (url: string, body: object): Promise<GoActAnswer> => withKey<Of<GoActAnswer, true>, Of<GoActAnswer, false>>(url, body, {})
+export const goStop = (run: string): Promise<GoActAnswer> => own('/api/go/stop', { run })
+type InProgram = { project: string; program: string }
+export const sayDone = (at: InProgram, step: string): Promise<GoActAnswer> => own('/api/work/done', { ...at, step })
+export const sayRule = (at: InProgram, ruling: string, text: string): Promise<GoActAnswer> => own('/api/work/rule', { ...at, ruling, text })

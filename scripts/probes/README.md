@@ -576,3 +576,14 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 - **It makes no difference for this name.** The shell has no token either way. Every request to the model did carry it.
 - **It takes the permission mode away.** `--permission-mode auto` was asked for in both. A seat at `default` has nobody to ask, so the engine does not set it.
 - **Not looked at:** hooks, tool servers, other credentials, other versions, macOS and Linux.
+
+## go-real-engine.mjs, 12-30-26
+
+`node --disable-warning=ExperimentalWarning scripts/probes/go-real-engine.mjs --go`. Asked: do the server's look and go (`server/src/go.ts`) work with the real engine? The tests use a stand-in for it. In a throwaway repository with a bare one as its origin, and a data folder of its own, the real `engine folder` makes a step's folder, the real `brief --show` on Codex gives a look and a ticket, and the go starts the real engine, which is made to refuse: the brief is changed and the tree is left unclean first. It pays for nothing, asks Codex for its sign-in and its windows, and does nothing without `--go`.
+
+- **The look did not work when this was first run.** A started engine printed the look's object on standard error, so the server could not read it. No test saw it, since each took what the engine said through a seam. Fixed: a test now starts the engine as a process.
+- **With that fixed in a throwaway copy, the rest held:** the folder was made from `origin/main`, the look gave a ticket, the changed brief was refused by `--expect` in the detached process, the ticket was good once, and a stop of a run that is not there was refused. Nothing was paid.
+- **Run again with the fix committed:** the look gave its ticket in 2 s, the changed brief and the unclean tree were refused in the detached process, and the same ticket posted again was answered "this was started once already".
+- **A wave, with `--kit <the kit's folder> --profile <name>`:** the real sdd-kit (1.7.26) was put in the step's folder and a wave of one task looked at in 3 s, every seat named. The folder's tree stayed clean, and a second look said the same launch. No wave was started.
+- **A start that goes through, with `--paid codex` and `--paid claude`, 12-31-26, Windows 11:** both work under an engine that is its own process with no console. Each brief was read-only with a cap of 1. The go named the run after 2 s (Codex, gpt-6-luna at low effort) and 3.5 s (Claude, Haiku, with the small Haiku call before it that the look had told of), the same ticket posted again was answered with that run, and both runs ended complete with the answer asked for and a clean tree.
+- **Not looked at:** a real wave from the page, a writable brief, a start while the server is restarted, macOS and Linux.

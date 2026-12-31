@@ -202,6 +202,49 @@ test('fresh reads again, no sooner than 5 seconds after the last read ended', as
   assert.deepEqual([again.started, good(again.answer).at, good(again.answer).view.room], [1, b.now(), 2])
 })
 
+test('anew reads again whatever is kept, and never joins a read that began before it', async () => {
+  const b = bench()
+  await b.read()
+  const first = b.work.anew('p', 'n')
+  await settle()
+  assert.equal(b.calls.length, 2, 'what was just read is not taken')
+  const second = b.work.anew('p', 'n')
+  const page = b.work.program('p', 'n', false)
+  await settle()
+  assert.equal(b.calls.length, 2, 'one at a time')
+  b.calls[1]?.done(ran(view({ room: 1 })))
+  assert.equal(good(await first).view.room, 1)
+  await settle()
+  assert.equal(b.calls.length, 3, 'the read that was out began before the second was asked')
+  b.calls[2]?.done(ran(view({ room: 2 })))
+  assert.deepEqual([good(await second).view.room, good(await page).view.room], [2, 2])
+  assert.equal((await b.read()).started, 0, 'and what it read is kept for the page')
+  const failing = b.work.anew('p', 'n')
+  await settle()
+  b.calls[3]?.done(failed())
+  assert.equal(good(await failing).failed?.reason, 'boom', 'a read that failed says so beside what is older')
+})
+
+test('forget: the next ask reads again, and one that is out is not taken for it', async () => {
+  const b = bench()
+  await b.read()
+  b.work.forget()
+  assert.equal((await b.read()).started, 1)
+  assert.equal((await b.read()).started, 0)
+  const out = b.work.program('p', 'n', true)
+  b.later(WORK_FRESH_MS)
+  const before = b.work.program('p', 'n', true)
+  await settle()
+  b.work.forget()
+  const after = b.work.program('p', 'n', false)
+  b.calls.at(-1)?.done(ran(view({ room: 5 })))
+  await out
+  assert.equal(good(await before).view.room, 5)
+  await settle()
+  b.calls.at(-1)?.done(ran(view({ room: 6 })))
+  assert.equal(good(await after).view.room, 6)
+})
+
 const BAD: [string, AtlasRun, RegExp][] = [
   ['fails', failed({ error: 'no program n in p' }), /no program n in p/],
   ['fails without a word', failed({ error: '' }), /the atlas failed/],

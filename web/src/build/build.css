@@ -467,6 +467,100 @@
   text-underline-offset: 3px;
 }
 
+/* ---------- start, answer, stop ---------- */
+
+.go {
+  margin-top: 14px;
+}
+
+.go__fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 18px;
+  margin: 10px 0;
+}
+
+.go__field {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.go__cap {
+  width: 7em;
+}
+
+.go__text {
+  display: block;
+  width: 100%;
+}
+
+.go__text ~ .btn {
+  margin-top: 10px;
+}
+
+.go__check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 0;
+  font-size: 15px;
+  color: var(--soft);
+}
+
+.go__confirm {
+  margin-top: 14px;
+  padding: 14px;
+  background: var(--sunk);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+
+.go__confirm h3 {
+  margin: 0;
+  font: 500 17px/1.4 var(--serif);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.go__confirm .build__facts {
+  margin: 8px 0 12px;
+}
+
+.go__confirm dd,
+.go__error {
+  overflow-wrap: anywhere;
+}
+
+.go__error {
+  margin: 12px 0 0;
+  font-size: 15px;
+  color: var(--clay);
+}
+
+.go__error pre {
+  margin: 6px 0 0;
+  font: 400 13px/1.5 var(--mono);
+  white-space: pre-wrap;
+}
+
+.go__error ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.go__done {
+  margin: 12px 0 0;
+  color: var(--soft);
+}
+
+.go__done a {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+
 @media (max-width: 699px) {
   .build__facts > div {
     grid-template-columns: minmax(0, 1fr);

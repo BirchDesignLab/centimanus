@@ -8,6 +8,8 @@
 // An answer is kept 60 seconds from the end of its read, one that did not work too, and `fresh` reads
 // again no sooner than 5 seconds after that end. At most two children run at once, at most 8 reads
 // wait for a turn, and past that an ask is answered without one. At most 100 answers are kept.
+// `anew` is for a start (go.ts): it never takes what is kept, nor a read that began before it was asked.
+// `forget`: something was started or recorded, so what is kept is read again when a page next asks.
 //
 // The child is `process.execPath` with the atlas's entry, started with `execFile` (never a shell), a
 // timeout and a bound on what it may print, and told this server's data folder. A read that fails
@@ -123,11 +125,12 @@ type Entry<V> = {
   answer: Answer<V> | null
   ended: number
   good: { at: number; value: V } | null
-  // The read that is out or waits for its turn.
+  // The read that is out or waits for its turn. `old`: it may have begun before what is asked for now.
   out: Promise<Answer<V>> | null
+  old: boolean
 }
 
-export function createWork(o: { data: string; db: string; run?: AtlasRunner; now?: () => number }): Work {
+export function createWork(o: { data: string; db: string; run?: AtlasRunner; now?: () => number }): Work & { anew(project: string, name: string): Promise<WorkProgramAnswer>; forget(): void } {
   const run = o.run ?? atlasChild(o.data)
   const now = o.now ?? (() => Date.now())
 
@@ -162,8 +165,8 @@ export function createWork(o: { data: string; db: string; run?: AtlasRunner; now
   const failedOf = <V>(e: Entry<V> | undefined, at: number, reason: string): Answer<V> => (e?.good ? { known: true, at: e.good.at, ...e.good.value, failed: { at, reason } } : { known: false, at, reason })
 
   function read<V extends object>(key: string, args: string[], shape: (j: Json) => V | null, fresh: boolean): Promise<Answer<V>> {
-    const e = (entries.get(key) as Entry<V> | undefined) ?? { answer: null, ended: 0, good: null, out: null }
-    if (e.out) return e.out
+    const e = (entries.get(key) as Entry<V> | undefined) ?? { answer: null, ended: 0, good: null, out: null, old: false }
+    if (e.out) return e.old ? e.out.then(() => read(key, args, shape, fresh)) : e.out
     if (e.answer && now() < e.ended + (fresh ? WORK_FRESH_MS : WORK_KEPT_MS)) return Promise.resolve(e.answer)
     const mine = turn()
     // Said to this ask alone and not kept: the next one may find room.
@@ -175,11 +178,12 @@ export function createWork(o: { data: string; db: string; run?: AtlasRunner; now
         const got = readOf(await run(args).catch(() => notRun), shape)
         if ('value' in got) e.good = { at, value: got.value }
         e.answer = 'value' in got ? { known: true, at, ...got.value, failed: null } : failedOf(e, at, got.reason)
-        e.ended = now()
+        e.ended = e.old ? -Infinity : now()
         keep(key, e as Entry<object>)
         return e.answer
       } finally {
         e.out = null
+        e.old = false
         end()
       }
     })
@@ -187,8 +191,21 @@ export function createWork(o: { data: string; db: string; run?: AtlasRunner; now
     return out
   }
 
+  const age = (e: Entry<object> | undefined): void => {
+    if (!e) return
+    e.ended = -Infinity
+    e.old = e.out !== null
+  }
+  const keyOf = (project: string, name: string): string => JSON.stringify([project, name])
+  const program = (project: string, name: string, fresh: boolean): Promise<WorkProgramAnswer> => read(keyOf(project, name), ['work', name, '--project', project, '--db', o.db, '--json'], viewedOf, fresh)
+
   return {
     programs: () => read('', ['programs', '--db', o.db, '--json'], listedOf, false),
-    program: (project, name, fresh) => read(JSON.stringify([project, name]), ['work', name, '--project', project, '--db', o.db, '--json'], viewedOf, fresh),
+    program,
+    anew(project, name) {
+      age(entries.get(keyOf(project, name)))
+      return program(project, name, true)
+    },
+    forget: () => entries.forEach(age),
   }
 }

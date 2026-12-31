@@ -6,6 +6,8 @@ import path from 'node:path'
 import type { SeatMap } from './runtime.ts'
 import { BRIEF_SCRIPT } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
+import { noGate, takeGate } from './show.ts'
+import type { Gate } from './show.ts'
 import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
 import { FLAGS_ALONE } from './wave.ts'
 import type { Then } from './wave.ts'
@@ -21,13 +23,14 @@ export type BriefOptions = {
   readOnly: boolean
   web: boolean // a reader seat reads the web first (Claude's WebFetch and WebSearch, Codex's live web search), with no shell and no writes; the writer after it has no web (#113)
   then: Then | null
+  gate: Gate // --show, --expect, --run-id-file (show.ts)
   rest: string[] // run's own options, passed on as they are
 }
 
 // Where the brief comes from, injected so a test reads nothing of this machine.
 export type BriefIO = { readFile: (file: string) => string; readStdin: () => string }
 
-export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [run\'s options]'
+export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
 
 // The most characters of a brief's first heading or line taken as its name.
 const NAME_MAX = 80
@@ -44,6 +47,7 @@ const NOT_TAKEN = ['--cwd', '--args', '--seats']
 
 export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   const o: { file?: string; on?: string; repo?: string; cap?: string; model?: string; effort?: string; name?: string; readOnly: boolean; web: boolean; then: Then | null; rest: string[] } = { readOnly: false, web: false, then: null, rest: [] }
+  const gate = noGate()
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     const next = (): string => {
@@ -63,7 +67,8 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
       const v = next()
       if (v !== 'push' && v !== 'pr') throw new Error(`--then must be push or pr, not "${v}"`)
       o.then = v
-    } else if (NOT_TAKEN.includes(a)) throw new Error(`${a} is not taken: a brief works in --repo, on the args and seats it builds from its flags`)
+    } else if (takeGate(gate, a, next)) continue
+    else if (NOT_TAKEN.includes(a)) throw new Error(`${a} is not taken: a brief works in --repo, on the args and seats it builds from its flags`)
     else if (a.startsWith('--')) {
       o.rest.push(a)
       if (!FLAGS_ALONE.has(a) && i + 1 < argv.length) o.rest.push(argv[++i] as string)
@@ -88,7 +93,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   return {
     text, on: o.on, repo: path.resolve(o.repo), cap,
     model: o.model ?? (dflt.model as string), effort: o.effort ?? (dflt.effort as string),
-    name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, rest: o.rest,
+    name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, gate, rest: o.rest,
   }
 }
 

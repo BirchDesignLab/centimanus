@@ -13,10 +13,10 @@ import { keepRun } from './keep.ts'
 import { loadWorkflow } from './load.ts'
 import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
-import { refusedDir, runsDir } from './paths.ts'
+import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapCodex } from './preflight.ts'
-import type { Checked, Claim, Guard } from './preflight.ts'
+import type { Checked, Claim, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
@@ -123,6 +123,13 @@ export type RunSpec = {
   // --wait: a launch with no Codex or Claude room starts when the reset is within holdMaxMs, and its
   // first call on that vendor waits for it (#55, #101).
   wait?: boolean
+  // Why this is not the launch that was looked at (show.ts, --expect), asked before anything is paid for
+  // and once more when the run has its checkout, from where nobody else's run can change it. A reason
+  // refuses the launch.
+  confirm?: () => string[]
+  // Told that the run is registered, before its first call (--run-id-file). One that throws ends the run
+  // there: whoever started it could not know which run it became.
+  registered?: { file: string; write: () => void }
   // How long past the reset a held call waits. A minute unless a test says otherwise.
   holdSpareMs?: number
   // How often a call that may not start yet looks at the windows again. LOOK_MS unless a test says otherwise.
@@ -139,6 +146,9 @@ const LOOK_MS = 20_000
 // A room check takes the vendor's last reading instead of reading again while it is this fresh: the
 // read at a Codex call's end is the one the next call's check would make (#91).
 export const REUSE_MS = 30_000
+
+// How often a run looks whether it was asked to end (stop.ts).
+const STOP_LOOK_MS = 1000
 
 // Five and a half hours: Codex's short window, and a little.
 export const HOLD_MAX_MS = 5.5 * 3_600_000
@@ -274,6 +284,27 @@ function keepAtEnd(data: string, o: RunSpec): void {
   }
 }
 
+// A request to end, taken away. One that cannot be removed (held open for a moment) changes nothing for the run.
+function removeRequest(file: string): void {
+  try {
+    fs.rmSync(file, { force: true })
+  } catch {
+    // Left: it is tried again as the run ends.
+  }
+}
+
+// What the checks before the first paid call are asked.
+const checksOf = (o: RunSpec): Launch => ({
+  script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh,
+  ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
+})
+
+// The checks of a run and nothing of the run: no ping, no post, no run folder, no lock and no record.
+export async function look(o: RunSpec & { guard: Guard }): Promise<Checked> {
+  const { ping: _ping, post: _post, ...free } = o.guard
+  return preflight({ ...checksOf(o), look: true }, free)
+}
+
 async function runOnce(o: RunSpec): Promise<RunEnd> {
   const g = o.guard
   const scriptHash = fs.existsSync(o.script) ? hashOf(fs.readFileSync(o.script)) : null
@@ -362,7 +393,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       meter.look('codex', l)
       return l
     } }
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh, ...(o.branch ? { at: o.branch.commit } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
+    checked = await preflight(checksOf(o), seen)
     if (checked.reasons.length) {
       // A vendor's window that refused the launch is signalled before the refusal's own lines.
       const at = now()
@@ -373,6 +404,12 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
     const got = await take(g.data, lock)
     if ('refused' in got) return stop([got.refused])
+    // The last look at what was seen, now that no other run can work here.
+    const moved = o.confirm?.() ?? []
+    if (moved.length) {
+      const back = await release(got)
+      return stop([...moved, ...(back.how === 'failed' ? [`the checkout is not given back: ${back.error}. See it with "npm run engine -- clear ${o.runId}"`] : [])], checked.top)
+    }
     holding = got
   } else {
     const reasons = launchReasons(o)
@@ -384,6 +421,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   // may still be running or the lock is no longer this run's.
   const held = holding
   let beat: NodeJS.Timeout | null = null
+  let asked: NodeJS.Timeout | null = null
   let lost = false
   let ended!: () => void
   const engineEnd = new Promise<void>((done) => (ended = done))
@@ -471,6 +509,19 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
 
     if (held && checked && g) {
       register(g.data, o.runId, o.runDir, held.lock.repo, held.file)
+      try {
+        o.registered?.write()
+      } catch (e) {
+        interrupt(`the run's id could not be written to ${o.registered?.file} (${message(e)}), so the run is ended before its first call`)
+      }
+      // `stop` can find the run from here: its request is taken away, and the run ends as by Ctrl+C.
+      const request = stopFile(g.data, o.runId)
+      asked = setInterval(() => {
+        if (!fs.existsSync(request)) return
+        clearInterval(asked as NodeJS.Timeout)
+        removeRequest(request)
+        interrupt(null)
+      }, STOP_LOOK_MS)
       // From here the inbox can find the run. Each line after this asks it to look, a burst as one.
       const post = g.post
       if (post) {
@@ -606,6 +657,11 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   } finally {
     st.closing = true
     o.signal?.removeEventListener('abort', onSignal)
+    if (asked && g) {
+      clearInterval(asked)
+      // One that came as the run ended by itself: nobody will look for it any more.
+      removeRequest(stopFile(g.data, o.runId))
+    }
     await giveBack()
   }
 }

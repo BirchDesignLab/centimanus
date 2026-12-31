@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { WorkProgramRow, WorkView } from '../../../server/src/types.ts'
 import { clock } from '../time.ts'
 import { BuildDetail } from './BuildDetail.tsx'
+import type { Rows } from './BuildDetail.tsx'
 import { lay } from './plan.ts'
 import { doneWords, freeWords, itemKey, itemTitle, looksOf, notes, pickOf, sentence, sinceWords, staleOf, stepName, unsureWords } from './words.ts'
 import type { BuildName, Held, Is, Look, Stale } from './words.ts'
@@ -69,8 +70,8 @@ type Props = {
   held: Held | undefined
   reading: boolean
   now: number
-  // The ids of the inbox's rows, to link a run that is one of them.
-  rows: ReadonlySet<string>
+  // The inbox's rows, to link a run that is one of them and to say what is left of its cap.
+  rows: Rows
   onRead: () => void
   onBack: () => void
 }
@@ -95,7 +96,7 @@ export function BuildSheet({ build, row, held, reading, now, rows, onRead, onBac
         </button>
       </header>
       {answer?.known ? (
-        <Read view={answer.view} stale={staleOf(held as Held)} now={now} rows={rows} />
+        <Read view={answer.view} stale={staleOf(held as Held)} now={now} rows={rows} onChanged={onRead} />
       ) : (
         <>
           {row?.trouble && !answer && <p className="build__away">{row.trouble.why}</p>}
@@ -113,7 +114,7 @@ export function BuildSheet({ build, row, held, reading, now, rows, onRead, onBac
   )
 }
 
-function Read({ view, stale, now, rows }: { view: WorkView; stale: Stale | null; now: number; rows: ReadonlySet<string> }) {
+function Read({ view, stale, now, rows, onChanged }: { view: WorkView; stale: Stale | null; now: number; rows: Rows; onChanged: () => void }) {
   const [chosen, setChosen] = useState<string | null>(null)
   const pick = pickOf(view, chosen)
   // What is shown as chosen stays chosen over the next reading.
@@ -128,7 +129,12 @@ function Read({ view, stale, now, rows }: { view: WorkView; stale: Stale | null;
   useEffect(() => {
     if (!goTo.current) return
     goTo.current = false
-    detail.current?.scrollIntoView({ block: 'nearest' })
+    const part = detail.current
+    if (!part) return
+    part.scrollIntoView({ block: 'nearest' })
+    // One longer than the pane that lies over both its edges is near enough for that: show its beginning.
+    const pane = part.closest('.reading')
+    if (part.getBoundingClientRect().top < (pane?.getBoundingClientRect().top ?? 0)) part.scrollIntoView({ block: 'start' })
   })
   const choose = (next: string): void => {
     goTo.current = true
@@ -136,7 +142,7 @@ function Read({ view, stale, now, rows }: { view: WorkView; stale: Stale | null;
   }
   const one = pick === null ? null : (
     <div ref={detail}>
-      <BuildDetail view={view} pick={pick} stale={stale} now={now} rows={rows} />
+      <BuildDetail view={view} pick={pick} stale={stale} now={now} rows={rows} onChanged={onChanged} />
     </div>
   )
 
@@ -192,7 +198,7 @@ function Read({ view, stale, now, rows }: { view: WorkView; stale: Stale | null;
           <ol className="build__list">
             {view.steps.map((s) => (
               <li key={s.step}>
-                <StepButton look={looks.get(s.step) as Look} chosen={pick === `step:${s.step}`} onPick={() => setChosen(`step:${s.step}`)} />
+                <StepButton look={looks.get(s.step) as Look} chosen={pick === `step:${s.step}`} onPick={() => choose(`step:${s.step}`)} />
                 {pick === `step:${s.step}` && one}
               </li>
             ))}
@@ -200,7 +206,7 @@ function Read({ view, stale, now, rows }: { view: WorkView; stale: Stale | null;
         </>
       ) : (
         <>
-          <Drawing view={view} looks={looks} pick={pick} onPick={setChosen} />
+          <Drawing view={view} looks={looks} pick={pick} onPick={choose} />
           {one}
         </>
       )}
