@@ -16,7 +16,7 @@ import { branchMoved } from './continue.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
-import { againLine, nothingAsked, runIn, takeReview, thenNamed } from './review.ts'
+import { againLine, isFile, nothingAsked, runIn, takeReview, thenNamed } from './review.ts'
 import type { Asked, Runs } from './review.ts'
 import { noGate, takeGate } from './show.ts'
 import type { Gate } from './show.ts'
@@ -164,7 +164,7 @@ export async function buildWave(o: WaveOptions, say: (line: string) => void): Pr
   if (!o.kit) throw new Error("the wave's args are built by the kit's own builder: name the kit's folder with --kit <dir> or CENTIMANUS_KIT")
   const builder = path.join(o.kit, 'scripts', 'sdd-args.mjs')
   if (!fs.existsSync(builder)) throw new Error(`${o.kit} is not the kit's folder: it has no scripts/sdd-args.mjs`)
-  if (!fs.existsSync(o.plan)) throw new Error(`the plan does not exist: ${o.plan}`)
+  if (!isFile(o.plan)) throw new Error(`the plan does not exist, or is no file: ${o.plan}`)
   const mod = (await import(pathToFileURL(builder).href)) as { build?: (o: Record<string, unknown>) => Built }
   if (typeof mod.build !== 'function') throw new Error(`${builder} exports no build(): this kit is not one the wave command knows how to ask`)
   const workDir = path.join(o.repo, 'sandbox', 'sdd', `${path.basename(o.plan, path.extname(o.plan))}-${o.name}`)

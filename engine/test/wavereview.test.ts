@@ -12,6 +12,7 @@ import type { Prior } from '../src/continue.ts'
 import { JOURNAL_FILE } from '../src/journal.ts'
 import { briefCommand, continueCommand, ownerOf, reviewCommand, seams, waveCommand } from '../src/main.ts'
 import { runsDir } from '../src/paths.ts'
+import { KEPT_PLAN } from '../src/preflight.ts'
 import type { FakeReply } from '../src/seats/fake.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import type { Look } from '../src/show.ts'
@@ -46,7 +47,7 @@ test('a complete wave is reviewed by the vendor that did not build, and the comm
   assert.equal(fs.readFileSync(idFile, 'utf8').trim(), wave?.p.runId)
   assert.deepEqual([wave?.p.cap, review?.p.cap], [5, 8])
   const a = review?.p.args as Record<string, unknown>
-  assert.deepEqual([a.base, a.head, a.branch, a.planPath], [s.base, head(s), 'lane', s.plan])
+  assert.deepEqual([a.base, a.head, a.branch, a.planPath], [s.base, head(s), 'lane', path.join(String(wave?.p.runDir), KEPT_PLAN)])
   assert.ok(String(a.workDir).endsWith(`plan-w1-review-${head(s).slice(0, 8)}`), String(a.workDir))
   assert.deepEqual((a.profile as { review: unknown }).review, { artifactDir: null })
   assert.ok(fs.existsSync(path.join(runsDir(s.data), String(review?.p.runId), JOURNAL_FILE)), 'its record is kept as any run\'s')

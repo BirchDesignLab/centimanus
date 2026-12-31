@@ -13,7 +13,7 @@ import { runFolderNow } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName } from './kit.ts'
 import { describeSeats } from './launch.ts'
 import { git, runsDir } from './paths.ts'
-import { fallbackOf, vendorsIn } from './preflight.ts'
+import { KEPT_PLAN, fallbackOf, vendorsIn } from './preflight.ts'
 import type { Tree } from './preflight.ts'
 import { REVIEW } from './reader.ts'
 import { ruleFor } from './runtime.ts'
@@ -95,11 +95,23 @@ export function parseReview(argv: string[], alone: ReadonlySet<string>): ReviewO
 export const reviewLine = (o: { repo: string; plan: string; on: string | null; then?: Then | null }): string =>
   `npm run engine -- review --repo "${o.repo}" --plan "${o.plan}" --cap <n>${o.on ? ` --on ${o.on}` : ''}${o.then ? ` --then ${o.then}` : ''}`
 
+export const isFile = (file: string): boolean => fs.statSync(file, { throwIfNoEntry: false })?.isFile() === true
+export const noPlan = (plan: string): string => `the plan is not there, or is no file: ${plan}`
+
+// The plan a review is of, as a person knows it: its args name it, but after a wave they name the copy that was
+// kept in the wave's run folder, and its launch names the plan itself.
+export function planOfReview(p: Pick<Prior, 'args' | 'launch'>): string | null {
+  const [at, plan] = [(p.args as { planPath?: unknown } | null)?.planPath, p.launch?.plan]
+  if (typeof at !== 'string') return null
+  return path.basename(at) === KEPT_PLAN && typeof plan === 'string' ? plan : at
+}
+
 // The same for a review that ended, from what its own run kept. Null for one that names no plan or repo.
-export function againLine(p: Pick<Prior, 'args' | 'seatMap'>): string | null {
-  const a = (p.args ?? {}) as Record<string, unknown>
+export function againLine(p: Pick<Prior, 'args' | 'seatMap' | 'launch'>): string | null {
+  const repo = (p.args as { repoDir?: unknown } | null)?.repoDir
+  const plan = planOfReview(p)
   const on = p.seatMap ? ruleFor(p.seatMap, 'reviewer').seat : null
-  return typeof a.planPath === 'string' && typeof a.repoDir === 'string' ? reviewLine({ repo: a.repoDir, plan: a.planPath, on: isVendor(on) ? on : null }) : null
+  return plan !== null && typeof repo === 'string' ? reviewLine({ repo, plan, on: isVendor(on) ? on : null }) : null
 }
 
 // ---------- who ----------
@@ -197,17 +209,18 @@ export function reviewArgs(o: Place & { repo: string; plan: string; head: string
 // ---------- the review of a wave, worked out as the wave is launched ----------
 export type Planned = {
   // Null when nobody reviews, or when it cannot be told who would. `line`: the command that makes it by itself.
-  review: (Who & { cap: number; script: string; plan: string; seatMap: SeatMap; onto: string; line: string }) | null
+  // `text`: the plan as it was read for this launch, and `copy`: where the wave's run keeps it for the review.
+  review: (Who & { cap: number; script: string; plan: string; text: Buffer; copy: string; seatMap: SeatMap; onto: string; line: string }) | null
   reasons: string[] // what would stop it later, and so stops the launch now
   notes: string[]
   lines: string[] // its seats, as a look and a start print them
-  facts: () => unknown // for the digest; the script and the plan are read anew each time
+  facts: () => unknown // for the digest; the script is read anew each time
   changed: () => boolean // the kit's script is another one than as the wave was launched: it lies in the repo the wave works in
 }
 
-// `map`, `script`, `args`: the wave's own. `options`: the run's options the review is started with too.
+// `map`, `script`, `args`, `runDir`: the wave's own. `options`: the run's options the review is started with too.
 export async function planReview(o: {
-  asked: Asked; map: SeatMap; script: string; args: unknown; plan: string | null; repo: string; options: Record<string, unknown>
+  asked: Asked; map: SeatMap; script: string; args: unknown; plan: string | null; runDir: string; repo: string; options: Record<string, unknown>
   signIn: (v: Vendor) => Promise<SignIn>; noRoom: (v: Vendor) => string | null
   shown: { lean: boolean; permissionMode?: string; limits: LimitsRead }
 }): Promise<Planned> {
@@ -221,6 +234,9 @@ export async function planReview(o: {
   const { script, problem } = scriptIn(path.dirname(o.script))
   if (problem) problems.push(problem)
   if (o.plan === null) problems.push('the run before kept no plan, which a review reads: name it with --plan <plan.md>')
+  // Read once: what the digest is of is what is kept.
+  const text = o.plan !== null && isFile(o.plan) ? fs.readFileSync(o.plan) : null
+  if (o.plan !== null && !text) problems.push(noPlan(o.plan))
   const said = (): string[] => problems.map((p) => `the review before the pull request: ${p}. Or --review none, for none`)
   if ('problem' in who) return { review: null, reasons: said(), notes: [], lines: [], facts: () => null, changed: () => false }
 
@@ -243,12 +259,12 @@ export async function planReview(o: {
     `then the review of the whole branch, before its pull request: ${who.why}${own.includes(who.by) ? ' (--review none for none)' : ''}; cap: ${cap} paid attempts of its own`,
     ...describeSeats(seatMap, { cap, from: 'file', dispatched, ...o.shown }).slice(1),
   ]
-  const hash = (file: string | null): string | null => (file && fs.existsSync(file) ? hashOf(fs.readFileSync(file)) : null)
+  const hash = (file: string): string | null => (fs.existsSync(file) ? hashOf(fs.readFileSync(file)) : null)
   const onto = 'problem' in place ? null : place.onto
   const was = hash(script)
   // With the vendors' rows: a map may leave the model to them.
-  const facts = (): unknown => ({ by: who.by, builder: who.builder, onto, script: hash(script), plan: [o.plan, hash(o.plan)], seats: { map: seatMap, dispatched, rows: vendorsIn(seatMap).map((v) => VENDORS[v]) }, cap, options: o.options })
-  return { review: o.plan === null || onto === null ? null : { ...who, cap, script, plan: o.plan, seatMap, onto, line: reviewLine({ repo: o.repo, plan: o.plan, on: who.by, then: 'pr' }) }, reasons: said(), notes, lines, facts, changed: () => hash(script) !== was }
+  const facts = (): unknown => ({ by: who.by, builder: who.builder, onto, script: hash(script), plan: [o.plan, text && hashOf(text)], seats: { map: seatMap, dispatched, rows: vendorsIn(seatMap).map((v) => VENDORS[v]) }, cap, options: o.options })
+  return { review: o.plan === null || !text || onto === null ? null : { ...who, cap, script, plan: o.plan, text, copy: path.join(o.runDir, KEPT_PLAN), seatMap, onto, line: reviewLine({ repo: o.repo, plan: o.plan, on: who.by, then: 'pr' }) }, reasons: said(), notes, lines, facts, changed: () => hash(script) !== was }
 }
 
 // ---------- who built, by what the runs left ----------

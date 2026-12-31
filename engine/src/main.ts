@@ -271,7 +271,7 @@ import type { Facts, Gate, Look } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
-import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, elsewhere, freeLines, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, stoppedAtPush, takeReview, thenNamed } from './review.ts'
+import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, elsewhere, freeLines, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, stoppedAtPush, takeReview, thenNamed } from './review.ts'
 import type { Asked, Place, Planned, Runs, Steps, Who } from './review.ts'
 import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, ensureKit, installedKit, openWave, parseWave, pushWave, whatNow } from './wave.ts'
 import type { Then } from './wave.ts'
@@ -531,8 +531,8 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   const branch = String(a.branch ?? place.branch)
   say('')
   say(`the wave is complete. Before its pull request, the whole branch is reviewed: ${review.why}`)
-  const args = reviewArgs({ ...place, branch, repo: p.cwd, plan: review.plan, head, folder: String(a.workDir), like: a })
-  const own: Own = { name: `review of ${branch}`, whole: o.whole }
+  const args = reviewArgs({ ...place, branch, repo: p.cwd, plan: review.copy, head, folder: String(a.workDir), like: a })
+  const own: Own = { name: `review of ${branch}`, whole: o.whole, plan: review.plan }
   const first = await launch(reviewRun(o.run, review.script, review.cap), undefined, { args, seatMap: review.seatMap }, own)
   return afterReview(await goneOn(first, o.retries, own), { then: o.then, place: { ...place, branch }, repo: p.cwd, head, who: review, whole: o.whole, line })
 }
@@ -588,7 +588,7 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
 async function reviewCommand(argv: string[]): Promise<number> {
   if (!argv.length) throw new Error(REVIEW_USAGE)
   const r = parseReview(argv, FLAGS_ALONE)
-  if (!fs.existsSync(r.plan)) throw new Error(`the plan does not exist: ${r.plan}`)
+  if (!isFile(r.plan)) throw new Error(`the plan does not exist, or is no file: ${r.plan}`)
   const { script, problem } = scriptIn(installedKit(r.repo))
   if (problem) throw new Error(`${problem}: a wave installs the kit, from the folder named with --kit`)
   const place = placeOf(r.repo)
@@ -710,11 +710,14 @@ function aheadOf(before: Prior | { refused: string }, o: Ahead): Own {
   if ((o.then || o.asked.by || o.asked.cap || o.plan) && !wave && !review) throw new Error(`--then, --review, --review-cap and --plan go on from a wave or a branch review, and run ${before.runId} is neither`)
   const kept = before.launch?.plan
   const plan = o.plan ?? (typeof kept === 'string' ? kept : null)
-  if (wave) return { then: o.then, plan, review: o.asked }
-  if (o.asked.by || o.asked.cap) throw new Error(`--review and --review-cap are for a wave, and run ${before.runId} is itself a review: its cap is --cap, and another vendor reviews with: ${reviewLine({ repo: before.cwd, plan: String((before.args as Record<string, unknown> | null)?.planPath ?? '<plan.md>'), on: `<${VENDOR_NAMES.join('|')}>`, then: o.then })}`)
-  if (!o.then) return {}
+  // The look at a review before the pull request says it by itself.
+  const reasons = o.plan !== null && !isFile(o.plan) && !(wave && o.then === 'pr' && o.asked.by !== 'none') ? [noPlan(o.plan)] : []
+  if (wave) return { then: o.then, plan, review: o.asked, reasons }
+  if (o.asked.by || o.asked.cap) throw new Error(`--review and --review-cap are for a wave, and run ${before.runId} is itself a review: its cap is --cap, and another vendor reviews with: ${reviewLine({ repo: before.cwd, plan: planOfReview(before) ?? '<plan.md>', on: `<${VENDOR_NAMES.join('|')}>`, then: o.then })}`)
+  const of = { plan: planOfReview(before) }
+  if (!o.then) return { ...of, reasons }
   const place = placeOf(before.cwd)
-  return { then: o.then, ...('problem' in place ? { reasons: [place.problem] } : { options: { onto: place.onto }, onto: place.onto }) }
+  return { ...of, then: o.then, ...('problem' in place ? { reasons: [...reasons, place.problem] } : { reasons, options: { onto: place.onto }, onto: place.onto }) }
 }
 
 // `onto`: for a review, where its pull request goes, as the launch was looked at.
@@ -728,7 +731,7 @@ async function goneOnThen(got: Launched, then: Then | null, onto: string | undef
   const by = p.seatMap ? ruleFor(p.seatMap, 'reviewer').seat : null
   const builder = p.seatMap ? ruleFor(p.seatMap, 'fixer').seat : null
   const who = isVendor(by) && isVendor(builder) ? { by, builder } : null
-  return afterReview(got, { then, place, repo: p.cwd, head: String(a.head), who, whole, line: reviewLine({ repo: p.cwd, plan: String(a.planPath ?? '<plan.md>'), on: isVendor(by) ? by : null, then }) })
+  return afterReview(got, { then, place, repo: p.cwd, head: String(a.head), who, whole, line: reviewLine({ repo: p.cwd, plan: planOfReview(p) ?? '<plan.md>', on: isVendor(by) ? by : null, then }) })
 }
 
 // Starts the run that goes on from another.
@@ -1052,7 +1055,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
   const limits = readLimits(limitsFile(dataDir()))
   // The review of a wave's branch before its pull request, worked out with the wave: one yes covers both.
   const planned = own.review && own.then === 'pr' ? await planReview({
-    asked: own.review, map: seatMap, script, args, plan: own.plan ?? null, repo: cwd, options: optionsOf(reviewRun(o, script, 0)),
+    asked: own.review, map: seatMap, script, args, plan: own.plan ?? null, runDir, repo: cwd, options: optionsOf(reviewRun(o, script, 0)),
     signIn: (v) => signIn(v, found(v), cwd, seams.signIn),
     noRoom: (v) => vendorRoom(v, VENDORS[v].name, isLive(v) ? codexNow() : readClaudeLimits(dataDir()), callsOut(dataDir(), v, Date.now()), Date.now(), inForce(limits[v], undefined), 'signed in').mayStart.refusal,
     shown: { lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), limits },
@@ -1069,6 +1072,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     maxAtOnce: o.atOnce,
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
+    ...(planned?.review ? { plan: planned.review.text } : {}),
     confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },

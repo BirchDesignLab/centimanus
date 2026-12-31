@@ -244,6 +244,57 @@ test('where a pull request goes stays what the look named: when it is another on
   }
 })
 
+// ---------- the plan is the one that was looked at ----------
+test('a plan named to continue that is not there, or is no file, is a problem in the look and at the start', async () => {
+  const s = setup()
+  s.reply = () => ({ fail: 'it broke' })
+  assert.equal(await waveCommand([...s.argv, '--retries', '0']), 3, text(s))
+  const id = idOf(s, 0)
+  for (const [plan, more] of [[path.join(s.dir, 'none.md'), ['--then', 'pr']], [s.dir, ['--then', 'pr']], [s.dir, ['--then', 'pr', '--review', 'none']], [s.dir, []]] as const) {
+    const argv = [id, ...more, '--plan', plan]
+    const { problems } = await look(s, continueCommand, argv)
+    assert.deepEqual([problems.length, problems[0]?.includes(`the plan is not there, or is no file: ${plan}`)], [1, true], problems.join('\n'))
+    assert.equal(await continueCommand(argv), 1, text(s))
+  }
+  assert.equal(paidCalls(s), 1)
+  // And for the two that name it at first.
+  for (const [command, argv] of [[waveCommand, s.argv], [reviewCommand, alone(s)]] as const) {
+    await assert.rejects(command([...argv.map((a) => (a === s.plan ? s.dir : a)), '--show']), /the plan does not exist, or is no file/)
+  }
+})
+
+test('the review reads the plan as it was when the wave was launched, and what is said names the plan itself', async () => {
+  const s = setup()
+  const plan = fs.readFileSync(s.plan, 'utf8')
+  s.reply = (req) => {
+    if (req.label === 'reviewer') return s.codex.calls.length === 1 ? { fail: 'it broke' } : { output: JSON.stringify(reviewOf({ reviewedSha: head(s) })) }
+    // The first try fails: it is the launch's own run that keeps the plan, not the one that goes on from it.
+    if (s.claude.calls.length === 1) return { fail: 'it broke' }
+    fs.writeFileSync(s.plan, 'another plan\n')
+    return build(s)
+  }
+  assert.equal(await waveCommand(s.argv), 3, text(s))
+  const [wave, , review, again] = runs(s).map((r) => r.p)
+  const at = String((again?.args as { planPath: unknown }).planPath)
+  assert.equal(path.dirname(at), wave?.runDir)
+  assert.equal(fs.readFileSync(at, 'utf8'), plan)
+  assert.deepEqual([wave, review, again].map((p) => p?.launch?.plan), [s.plan, s.plan, s.plan])
+  const line = `npm run engine -- review --repo "${s.dir}" --plan "${s.plan}" --cap <n> --on codex`
+  assert.ok(text(s).includes(`review that one: ${line}`), text(s))
+  assert.ok(!text(s).includes(path.basename(at)), text(s))
+  // Also in what is said of a run that goes on from that review.
+  await assert.rejects(continueCommand([String(again?.runId), '--then', 'pr', '--review', 'claude']), (e: Error) => e.message.includes(`--plan "${s.plan}"`))
+})
+
+test('a launch that cannot keep the plan for its review is refused, and nothing is paid for', async () => {
+  const s = setup()
+  const runDir = path.join(s.dir, 'sandbox', 'mine')
+  fs.mkdirSync(path.join(runDir, 'review-plan.md'), { recursive: true })
+  assert.equal(await waveCommand([...s.argv, '--run-dir', runDir]), 1, text(s))
+  assert.match(text(s), /stopped at precondition: the plan could not be kept in the run folder for the review/)
+  assert.deepEqual([paidCalls(s), s.outward], [0, []])
+})
+
 // ---------- one notion of clean ----------
 test('a file written again with other line ends is no change: what is clean for a run is clean for the push', async () => {
   const s = setup()

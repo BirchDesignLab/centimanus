@@ -171,6 +171,8 @@ export function swapSeats(map: SeatMap, from: Vendor, to: SeatRule): SeatMap {
 // The launch kept in the run folder (decision 16).
 export const KEPT_ARGS = 'args.json'
 export const KEPT_SEATS = 'seats.json'
+// Beside them for a wave that is reviewed after: the plan as it was at the launch, which that review reads.
+export const KEPT_PLAN = 'review-plan.md'
 // Held by one launch from before it looks in the run folder until its journal is made.
 export const CLAIM_FILE = 'launch.claim'
 
