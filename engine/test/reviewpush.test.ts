@@ -109,6 +109,34 @@ test('the look says that each run which goes on by itself may ping too', async (
   assert.ok(seen.notChecked.includes('the review after the wave may first make one small paid Haiku call of its own, and so may each run that goes on by itself from calls that failed: none of them is counted in the cap'), seen.notChecked.join('\n'))
 })
 
+test('a review by itself says the same of the runs that go on by themselves; one that is gone on from starts none, and says nothing of it', async () => {
+  const s = setup()
+  const says = async (command: (argv: string[]) => Promise<number>, argv: string[]): Promise<boolean> => {
+    seams.ping = async () => assert.fail('a look makes no ping')
+    const seen = await look(s, command, argv)
+    delete seams.ping
+    return seen.notChecked.includes('each run that goes on by itself from calls that failed may first make one small paid Haiku call of its own: none of them is counted in the cap')
+  }
+  assert.equal(await says(reviewCommand, alone(s)), true)
+  const id = await byHand(s, s.base)
+  assert.equal(await says(continueCommand, [id, '--then', 'pr']), false)
+  s.reply = () => ({ fail: 'it broke' })
+  assert.equal(await continueCommand([id, '--then', 'pr']), 3, text(s))
+  assert.equal(paidCalls(s), 2)
+})
+
+test('the spending boundary: a wave and its review that fail and are gone on from pay each at most its own cap, and together what the look said', async () => {
+  const s = setup()
+  const argv = [...s.argv.map((a, i) => (s.argv[i - 1] === '--cap' ? '3' : a)), '--review-cap', '3', '--retries', '5']
+  const { cap } = await look(s, waveCommand, argv)
+  s.reply = (req) => (req.label === 'reviewer' || s.claude.calls.length < 3 ? { fail: 'it broke' } : undefined)
+  assert.equal(await waveCommand(argv), 3, text(s))
+  const all = runs(s)
+  const paid = (root: string): number => all.filter((r) => r.p.root === root).flatMap((r) => r.lines).filter((l) => l.type === 'agent_reserved').length
+  assert.deepEqual([all.length, paid('sdd-wave'), paid('branch-review'), cap], [6, 3, 3, 6], text(s))
+  assert.deepEqual([paidCalls(s), s.outward], [6, []])
+})
+
 // ---------- what the review is told, and held to ----------
 test("the reviewer is told which tasks the wave ran, and that what the plan's others ask for is no missing work", async () => {
   const s = setup()

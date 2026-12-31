@@ -604,7 +604,7 @@ async function reviewCommand(argv: string[]): Promise<number> {
   const plan = path.basename(r.plan, path.extname(r.plan))
   const built: Built = { args: reviewArgs({ ...place, repo: r.repo, plan: r.plan, head, folder: path.join(r.repo, 'sandbox', 'sdd', plan) }), seatMap: reviewSeats(who.by, who.builder) }
   const says = [`${VENDORS[by].name} reviews ${place.branch}, from ${place.base.slice(0, 12)} to ${head.slice(0, 12)}${told ? `: ${(told as { says: string }).says}` : ', as --on says'}`, ownWork(made, by)].filter((x) => x !== null)
-  const own: Own = { gate: r.gate, then: r.then, options: { onto: place.onto }, name: `review of ${place.branch}`, says }
+  const own: Own = { gate: r.gate, then: r.then, options: { onto: place.onto }, name: `review of ${place.branch}`, says, retries: REVIEW_RETRIES }
   if (r.gate.show) return looking(() => show(o, undefined, built, own))
   return wholeLaunch(r.then, async (whole) => {
     const got = await goneOn(await launch(o, undefined, built, { ...own, whole }), REVIEW_RETRIES, { whole })
@@ -1013,8 +1013,9 @@ async function branchCommand(argv: string[]): Promise<number> {
 // `review` and `plan`: a wave's, for the review before its pull request (--then pr). `whole`: the launch goes
 // on after this run. `says` and `reasons`: what is said of it, and what stops it, before anything is checked.
 // `onto`: a review's branch is to be pushed for a pull request into this one, so it is to be read whole.
+// `retries`: how many runs a review by itself may go on with, for its look.
 // `toReview`: the review that is to follow, for a wave that goes on from the one that was launched with it.
-type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined }
+type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number }
 
 // A launch worked out, with nothing started, said or written: all that a look shows and a start runs.
 async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}) {
@@ -1110,6 +1111,7 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
     notChecked: p.spec.guard.ping ? [
       ...(c.claude && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after))] : []),
       ...(review && wantsPing(null, now, after) ? ['the review after the wave may first make one small paid Haiku call of its own, and so may each run that goes on by itself from calls that failed: none of them is counted in the cap'] : []),
+      ...(own.retries && wantsPing(null, now, after) ? ['each run that goes on by itself from calls that failed may first make one small paid Haiku call of its own: none of them is counted in the cap'] : []),
     ] : [],
   }
   print(JSON.stringify(out, null, 2))
