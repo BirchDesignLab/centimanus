@@ -237,6 +237,7 @@ function copyFiles({ main, at, inner, git }: Place, links: string[], out: Brough
     }
   }
   // Again after each taking away: a copied .gitignore has rules of its own.
+  const held = new Set<string>()
   while (copied.length) {
     const got = git(at, ['status', '--porcelain', '-z', '--untracked-files=all'])
     if (!got.ok) {
@@ -244,13 +245,19 @@ function copyFiles({ main, at, inner, git }: Place, links: string[], out: Brough
       break
     }
     const shown = new Set(nul(got.out).filter((l) => l.startsWith('?? ')).map((l) => l.slice(3)))
-    const unclean = copied.filter((f) => shown.has(f))
+    const unclean = copied.filter((f) => shown.has(f) && !held.has(f))
     if (!unclean.length) break
     for (const f of unclean) {
-      fs.rmSync(path.join(at, f))
-      out.notes.push(`${f} would show as a change, since this branch does not ignore it: it was taken away again`)
+      const shows = `${f} would show as a change, since this branch does not ignore it`
+      try {
+        fs.rmSync(path.join(at, f))
+        out.notes.push(`${shows}: it was taken away again`)
+      } catch (e) {
+        held.add(f)
+        out.notes.push(`${shows}, and could not be taken away again: ${message(e)}`)
+      }
     }
-    copied = copied.filter((f) => !shown.has(f))
+    copied = copied.filter((f) => !unclean.includes(f) || held.has(f))
   }
   out.copied.push(...copied)
 }

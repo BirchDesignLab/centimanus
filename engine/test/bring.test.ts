@@ -279,6 +279,22 @@ test('a copied file that would make the tree unclean is taken away again', () =>
   assert.equal(read(p.step, 'mine.key'), 'm')
 })
 
+test('a copied file that cannot be taken away again is still said to be copied', (t) => {
+  const p = place({ '.gitignore': '.env\n' }, { '.gitignore': '.env\n*.key\n', '.worktreeinclude': '.env\n*.key\n', '.env': 'e', 'a.key': 'k', 'b.key': 'k' })
+  // A scanner can hold a new file open on Windows.
+  const rm = fs.rmSync
+  t.mock.method(fs, 'rmSync', (file: string, o?: fs.RmOptions) => {
+    if (file.endsWith('a.key')) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+    rm(file, o)
+  })
+  const b = bring(p)
+  assert.deepEqual([...b.copied].sort(), ['.env', 'a.key'])
+  noted(b, /^a\.key would show as a change, since this branch does not ignore it, and could not be taken away again: EBUSY: resource busy or locked$/)
+  noted(b, /^b\.key would show as a change.*it was taken away again$/)
+  assert.equal(b.notes.length, 2)
+  assert.deepEqual(['.env', 'a.key', 'b.key'].map((f) => fs.existsSync(path.join(p.step, f))), [true, true, false])
+})
+
 test('settings and an include file that cannot be read are said, never what is in them, and the folder is made', () => {
   const p = place({ '.gitignore': '.env\n' }, { '.worktreeinclude/x': 'a folder', '.env': 'e', '.claude/settings.json': '{ "key": "hush-hush", ', '.claude/settings.local.json': JSON.stringify({ worktree: { symlinkDirectories: 'cache' } }) })
   const f = folder(p)
