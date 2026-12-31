@@ -410,11 +410,11 @@ test('it dies at every stage, or says nothing: the answer is broken off, and a r
     ['before the message', { initialize: 'dies' }, 'child died', 'new'],
     ['with the message, and nobody was told', { unheard: true }, 'child died', 'resumed'],
     ['after some text', { turn: [{ delta: 'half' }, { call: ops('a') }, { die: true }] }, 'child died', 'resumed'],
-    ['silent before the message', { initialize: 'silent' }, 'no answer', 'new'],
     ['silent after it', { turn: OPEN }, 'no answer', 'resumed'],
   ]
   await Promise.all(plans.map(async ([what, plan, problem, how]) => {
-    const b = claudeBench(t, plan, problem === 'no answer' ? { times: { ask: 2_500, quiet: 2_500 } } : {})
+    // This time runs from the message on, when the program is there.
+    const b = claudeBench(t, plan, problem === 'no answer' ? { times: { quiet: 2_500 } } : {})
     b.send('go')
     const end = await b.r.ended()
     assert.equal(problemOf(end), `broken off: ${problem}`, `${what}: ${wordsOf(end)}`)
@@ -425,6 +425,23 @@ test('it dies at every stage, or says nothing: the answer is broken off, and a r
     const thread = threadIn(b.r.lines.slice(from))
     assert.ok(thread?.kind === 'thread' && thread.how === how, what)
   }))
+})
+
+test('it says nothing before the message: the answer is broken off, and a retry begins anew', async (t) => {
+  // The time is in the test's own hand, so none is over because this machine took long to start a program.
+  const b = claudeBench(t, { initialize: 'silent' })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  closing(t, () => t.mock.timers.reset())
+  b.send('go')
+  await b.hears('initialize')
+  t.mock.timers.tick(20_000)
+  assert.equal(problemOf(await b.r.ended()), 'broken off: no answer')
+  b.plan({})
+  const from = b.r.lines.length
+  b.retry('t1', 1)
+  assert.equal((await b.r.ended(from)).how, 'done')
+  const thread = threadIn(b.r.lines.slice(from))
+  assert.ok(thread?.kind === 'thread' && thread.how === 'new')
 })
 
 test('one that will not be spoken to this way is sent nothing, nor is one that is not there', async (t) => {
@@ -698,7 +715,7 @@ test('closing ends the program that is asked for its version too', async (t) => 
   assert.ok(await goneBy(() => b.heard().some((h) => h.version)))
   const { pid } = b.heard().flatMap((h) => h.version ?? [])[0]!
   await b.talk.close()
-  assert.ok(await goneBy(() => !lives(pid), 2_000))
+  assert.ok(await goneBy(() => !lives(pid)))
 })
 
 test('a session that is gone is said, and a new one is started only when it is asked for', async (t) => {

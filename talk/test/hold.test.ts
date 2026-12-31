@@ -13,7 +13,7 @@ import { providersOf } from '../src/settings.ts'
 import { bench, notes, problemOf } from './bench.ts'
 import type { HoldPlan } from './bench.ts'
 import type { Plan } from './fake-app-server.ts'
-import { folder, kindsIn } from './helpers.ts'
+import { closing, folder, kindsIn } from './helpers.ts'
 import { wait, within } from './wait.ts'
 
 type Bench = ReturnType<typeof bench>
@@ -96,13 +96,11 @@ test('a no holds for a thread that is there too, nothing is tried again by itsel
 test('whatever is not a plain yes is a no, and it is said that nothing was sent', async (t) => {
   const cases: [string, HoldPlan, RegExp][] = [
     ['it ends early', { die: true }, /ended without an answer/],
-    ['it is silent', { silent: true }, /did not answer in time/],
-    ['silent, and it does not go', { silent: true, stays: true }, /did not answer in time/],
     ['a line that never ends', { says: 'x'.repeat(100_000), stays: true }, /not an answer/],
     ...['hello\n', '[1]\n', 'null\n', '{}\n', '{"ok":"yes"}\n', '{"ok":1}\n', '{"ok":false}\n', '{"ok":false,"plain":"","fix":""}\n', '\n> a banner\n{"ok":true}\n'].map((says): [string, HoldPlan, RegExp] => [says, { says }, /not an answer/]),
   ]
   await Promise.all(cases.map(async ([what, holds, why]) => {
-    const b = bench(t, {}, { holds, ...(holds.silent ? { times: { hold: 1_500 } } : {}) })
+    const b = bench(t, {}, { holds })
     b.send('go')
     const end = await b.r.ended()
     assert.equal(problemOf(end), 'failed: no room', what)
@@ -118,6 +116,26 @@ test('whatever is not a plain yes is a no, and it is said that nothing was sent'
   assert.ok(end.how === 'failed' && end.problem === 'no room' && /could not be started/.test(end.words), JSON.stringify(end))
   await b.talk.close()
   nothingSent(b)
+})
+
+test('an engine that does not answer in time is a no as well, and is ended', async (t) => {
+  // The time is in the test's own hand: it is over once the engine was asked, however long this machine took to start it.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const holds of [{ silent: true }, { silent: true, stays: true }] as const) {
+    const b = bench(t, {}, { holds })
+    closing(t, () => t.mock.timers.reset())
+    b.send('go')
+    await until(() => b.held().length > 0, b.held)
+    t.mock.timers.tick(44_000)
+    assert.ok(!kindsIn(b.r.lines).includes('ended'), 'it has 45 seconds')
+    t.mock.timers.tick(1_000)
+    const end = await b.r.ended()
+    assert.equal(problemOf(end), 'failed: no room')
+    assert.ok(end.how === 'failed' && /did not answer in time/.test(end.words) && /nothing was sent/.test(end.words), JSON.stringify(end))
+    await b.talk.close()
+    nothingSent(b)
+    assert.ok(!lives(b.held()[0]?.asked?.pid as number))
+  }
 })
 
 const COMMAND = { told: 'item/started', params: { item: { type: 'commandExecution', id: 'x' } } }
