@@ -61,7 +61,7 @@ A [wave](../engine/README.md#wave-paid) runs a plan's tasks through a kit of wor
 
 A wave started with `--then pr` does not open its pull request at once. When the wave is complete, the whole branch is reviewed by the vendor that did not build it, as a second paid run with a cap of its own (8 unless you say `--review-cap`). Only when the review approves is the approved commit pushed and the pull request opened. The look (`--show`) names the reviewer, the seats and both caps, so your yes covers both.
 
-When the review does not approve, or stops, nothing is pushed and the command exits 3. It prints what was left and the command that goes on. `--review none` opens the pull request with no review. To review a branch by itself:
+When the review does not approve, or stops, nothing is pushed and the command exits 3. It prints what was left and the command that goes on. An approved commit that could not be pushed is not reviewed again: the free `git push` and `gh pr create` are printed first. `--review none` opens the pull request with no review. To review a branch by itself:
 
 ```powershell
 npm run engine -- review --repo . --plan PLAN.md --cap 8 --show
