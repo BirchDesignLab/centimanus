@@ -22,10 +22,10 @@ const ROWS = ['| a | | 1, 2 | | 22 | lane-a | the store |', '| b | | 3 | a | 12 
 const TASKS = '## Task 1: one\n\n## Task 2: two\n\nDepends on task 1.\n\n## Task 3: three\n\n**Needs:** tasks 1 and 2 (the store), and a quiet afternoon.\n'
 const planText = (rows: string[] = ROWS, heads = HEADS, tasks = TASKS): string => `# A made-up plan\n\n## Steps\n\n${heads}\n${rows.join('\n')}\n\n${tasks}`
 
-// A repository folder named mardiGras, so the program's project is mardiGras, with a plan in it.
+// A repository folder named harbor, so the program's project is harbor, with a plan in it.
 function world() {
   const root = tmp('conductor-plan')
-  const repo = path.join(root, 'mardiGras')
+  const repo = path.join(root, 'harbor')
   fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
   const records = path.join(root, 'records.db')
   const data = path.join(root, 'data')
@@ -60,7 +60,7 @@ function world() {
     fs.writeFileSync(at, text)
     return at
   }
-  const PLAN = 'mardiGras/docs/plan.md'
+  const PLAN = 'harbor/docs/plan.md'
   const write = (text: string = planText()): string => file(PLAN, text)
   const inDb = <T>(f: (db: ReturnType<typeof open>) => T): T => {
     const db = open(records)
@@ -70,15 +70,15 @@ function world() {
       db.close()
     }
   }
-  const heads = (kind: string, name: string, project = 'mardiGras'): Row[] =>
+  const heads = (kind: string, name: string, project = 'harbor'): Row[] =>
     inDb((db) => {
       const got = get(db, { project, kind, name })
       return got?.form === 'versioned' ? got.heads : []
     })
-  const program = (name = 'build', project = 'mardiGras'): Record<string, unknown> & { steps: Record<string, unknown>[] } => JSON.parse(heads('program', name, project)[0]?.body ?? 'null')
-  // `plan build mardiGras/docs/plan.md` and whatever more.
+  const program = (name = 'build', project = 'harbor'): Record<string, unknown> & { steps: Record<string, unknown>[] } => JSON.parse(heads('program', name, project)[0]?.body ?? 'null')
+  // `plan build harbor/docs/plan.md` and whatever more.
   const plan = (...more: string[]): Seen => cli(['plan', 'build', PLAN, ...more])
-  const first = (...more: string[]): Seen => plan('--repo', 'mardiGras', ...more)
+  const first = (...more: string[]): Seen => plan('--repo', 'harbor', ...more)
   return { root, repo, records, asked, hooks, cli, file, write, inDb, heads, program, plan, first }
 }
 
@@ -103,7 +103,7 @@ test('plan: an approved plan becomes a program; the words are kept, gh is asked 
   assert.match(s.out, /new: a \(wave\), b \(wave\), go \(you\)\n/)
   assert.match(s.out, /"tasks": "1,2"/)
   assert.ok(s.out.indexOf('"tasks": "1,2"') < s.out.indexOf('\nwritten\n'), s.out)
-  assert.match(s.out, /plan build: version \d+ \(project mardiGras\)\nprogram build: version \d+ \(project mardiGras\)\nwritten\n/)
+  assert.match(s.out, /plan build: version \d+ \(project harbor\)\nprogram build: version \d+ \(project harbor\)\nwritten\n/)
   assert.ok(s.out.endsWith('  npm run conduct -- status build\n  npm run conduct -- dry build\n'), s.out)
   assert.deepEqual(w.asked, [])
   assert.equal(w.cli(['status', 'build']).code, 0)
@@ -133,8 +133,8 @@ test('plan: every problem at once, each with its line in the plan, and nothing i
 
 test('plan: a plan that is not there, is not UTF-8 or has no Steps section writes nothing', () => {
   const w = world()
-  assert.match(w.first().err, /cannot read mardiGras\/docs\/plan\.md/)
-  w.file('mardiGras/docs/plan.md', Buffer.from([0x41, 0xff, 0x41]))
+  assert.match(w.first().err, /cannot read harbor\/docs\/plan\.md/)
+  w.file('harbor/docs/plan.md', Buffer.from([0x41, 0xff, 0x41]))
   assert.match(w.first().err, /is not UTF-8/)
   w.write('# A plan\n\n## Task 1: x\n')
   const none = w.first()
@@ -155,7 +155,7 @@ test('plan: a task that no step names is said, and is no problem', () => {
 
 test('plan: what goes into a printed command is held to the checks add has, at the row\'s line', () => {
   const w = world()
-  w.file('mardiGras/it\'s $x.md', 'words\n')
+  w.file('harbor/it\'s $x.md', 'words\n')
   w.write(planText(['| a | | 1 | ruled:a"b | 1 | a;b | |', '| s | session | | | | ok | |'], HEADS))
   const s = w.first()
   assert.equal(s.code, 2)
@@ -169,11 +169,11 @@ test('plan: what goes into a printed command is held to the checks add has, at t
   assert.match(t.err, /line 7: name "say \\"hi\\"" would break the printed command/)
 
   w.write()
-  const u = w.cli(['plan', 'my build', 'mardiGras/docs/plan.md', '--repo', 'mardiGras'])
+  const u = w.cli(['plan', 'my build', 'harbor/docs/plan.md', '--repo', 'harbor'])
   assert.equal(u.code, 2)
   assert.match(u.err, /the program name "my build" must be letters/)
-  w.file('mardiGras/$a\'s plan.md', planText())
-  const v = w.cli(['plan', 'build', 'mardiGras/$a\'s plan.md', '--repo', 'mardiGras'])
+  w.file('harbor/$a\'s plan.md', planText())
+  const v = w.cli(['plan', 'build', 'harbor/$a\'s plan.md', '--repo', 'harbor'])
   assert.equal(v.code, 2)
   assert.match(v.err, /the plan path .* would break the printed command/)
   assert.equal(fs.existsSync(w.records), false)
@@ -181,7 +181,7 @@ test('plan: what goes into a printed command is held to the checks add has, at t
 
 test('plan: a Brief is read from the repository and kept as its full path; one that cannot be read is a problem', () => {
   const w = world()
-  w.file('mardiGras/briefs/s.md', 'Do it.\n')
+  w.file('harbor/briefs/s.md', 'Do it.\n')
   const heads = '| step | kind | branch | brief | on | cap |\n|---|---|---|---|---|---|'
   w.write(planText(['| s | session | b-s | briefs/s.md | codex | 2 |'], heads))
   const s = w.first()
@@ -196,11 +196,11 @@ test('plan: a Brief is read from the repository and kept as its full path; one t
 test('plan: the program\'s plan is the path from the repository when it is inside, else the full path', () => {
   const w = world()
   const outside = w.file('plans/outside.md', planText())
-  const s = w.cli(['plan', 'build', outside, '--repo', 'mardiGras'])
+  const s = w.cli(['plan', 'build', outside, '--repo', 'harbor'])
   assert.equal(s.code, 0, s.err)
   assert.equal(w.program().plan, slash(outside))
-  w.file('mardiGras/..p.md', planText())
-  assert.equal(w.cli(['plan', 'build', 'mardiGras/..p.md']).code, 0)
+  w.file('harbor/..p.md', planText())
+  assert.equal(w.cli(['plan', 'build', 'harbor/..p.md']).code, 0)
   assert.equal(w.program().plan, '..p.md')
 })
 
@@ -325,8 +325,8 @@ test('plan: a task named by a row and by a kept step is said, and a kept wave wh
   const w = world()
   w.write()
   assert.equal(w.first().code, 0)
-  w.file('mardiGras/docs/next.md', planText(['| a2 | | 1, 2 | | 22 | lane-a2 | |'], HEADS, '## Task 1: x\n\n## Task 2: y\n'))
-  const s = w.cli(['plan', 'build', 'mardiGras/docs/next.md'])
+  w.file('harbor/docs/next.md', planText(['| a2 | | 1, 2 | | 22 | lane-a2 | |'], HEADS, '## Task 1: x\n\n## Task 2: y\n'))
+  const s = w.cli(['plan', 'build', 'harbor/docs/next.md'])
   assert.equal(s.code, 0, s.err)
   assert.match(s.out, /changed plan: docs\/plan\.md -> docs\/next\.md\n/)
   assert.match(s.out, /note: task 1 is named by step a2 and by the kept step a\n/)
@@ -358,7 +358,7 @@ test('plan: two writers on one version both land, exit 3; a split program is ref
   assert.equal(w.first().code, 0)
   const was = w.heads('program', 'build')[0] as Row
   w.hooks.beforeWrite = (n) => {
-    if (n === 2) w.inDb((db) => put(db, { project: 'mardiGras', kind: 'program', name: 'build', body: was.body.replace('"main"', '"other"'), over: [was.id], now: 1 }))
+    if (n === 2) w.inDb((db) => put(db, { project: 'harbor', kind: 'program', name: 'build', body: was.body.replace('"main"', '"other"'), over: [was.id], now: 1 }))
   }
   w.write(planText(['| a | | 1, 2 | | 30 | lane-a | |']))
   const s = w.plan()
@@ -370,14 +370,14 @@ test('plan: two writers on one version both land, exit 3; a split program is ref
   assert.equal(refused.code, 2)
   w.file('a.md', 'words\n')
   const add = w.cli(['add', 'build', 'a.md', '--id', 'z', '--branch', 'z'])
-  assert.ok(add.err.includes(refused.err.slice(refused.err.indexOf('program build in mardiGras is split'))), `${refused.err}\n---\n${add.err}`)
+  assert.ok(add.err.includes(refused.err.slice(refused.err.indexOf('program build in harbor is split'))), `${refused.err}\n---\n${add.err}`)
 })
 
 test('plan: a program that will not take the write says that the words were kept and the program was not changed', () => {
   const w = world()
   w.write()
   w.hooks.beforeWrite = (n) => {
-    if (n === 2) w.inDb((db) => put(db, { project: 'mardiGras', kind: 'program', name: 'build', body: '{}', now: 1 }))
+    if (n === 2) w.inDb((db) => put(db, { project: 'harbor', kind: 'program', name: 'build', body: '{}', now: 1 }))
   }
   const s = w.first()
   assert.equal(s.code, 2)
@@ -390,12 +390,12 @@ test('plan: a program that was dropped is made again over the drop; a kept one t
   const w = world()
   w.write()
   assert.equal(w.first().code, 0)
-  w.inDb((db) => drop(db, { project: 'mardiGras', kind: 'program', name: 'build', over: [w.heads('program', 'build')[0]?.id as number], now: 1 }))
+  w.inDb((db) => drop(db, { project: 'harbor', kind: 'program', name: 'build', over: [w.heads('program', 'build')[0]?.id as number], now: 1 }))
   assert.match(w.plan().err, /a new program needs --repo/)
   assert.equal(w.first().code, 0)
   assert.equal(w.heads('program', 'build').length, 1)
-  w.inDb((db) => put(db, { project: 'mardiGras', kind: 'program', name: 'build', body: '{}', over: [w.heads('program', 'build')[0]?.id as number], now: 1 }))
-  assert.match(w.plan().err, /program build in mardiGras does not pass its check/)
+  w.inDb((db) => put(db, { project: 'harbor', kind: 'program', name: 'build', body: '{}', over: [w.heads('program', 'build')[0]?.id as number], now: 1 }))
+  assert.match(w.plan().err, /program build in harbor does not pass its check/)
 })
 
 test('plan: a program kept in another project than --repo is in is not guessed at', () => {
@@ -404,13 +404,13 @@ test('plan: a program kept in another project than --repo is in is not guessed a
   assert.equal(w.first('--project', 'lab').code, 0)
   const s = w.first()
   assert.equal(s.code, 2)
-  assert.match(s.err, /a program build is kept in lab, and --repo is in mardiGras: say which with --project/)
+  assert.match(s.err, /a program build is kept in lab, and --repo is in harbor: say which with --project/)
   const named = w.plan()
   assert.equal(named.code, 0, named.err)
   assert.ok(named.out.includes('npm run conduct -- status build\n'), named.out)
-  assert.equal(w.first('--project', 'mardiGras').code, 0)
+  assert.equal(w.first('--project', 'harbor').code, 0)
   const two = w.plan()
-  assert.match(two.err, /a program build is kept in lab and mardiGras: say which with --project/)
+  assert.match(two.err, /a program build is kept in harbor and lab: say which with --project/)
   const one = w.plan('--project', 'lab', '--db', 'records.db')
   assert.equal(one.code, 0, one.err)
   assert.ok(one.out.includes(`npm run conduct -- dry build --project lab --db ${slash(w.records)}\n`), one.out)
@@ -461,5 +461,5 @@ test('plan --draft: a plan with no task heading, or one twice, and a name that m
   assert.equal(twice.code, 2)
   assert.match(twice.err, /line 3: task 1 has a second heading, after the one at line 1/)
   w.write('## Task 1: a\n')
-  assert.match(w.cli(['plan', 'my build', 'mardiGras/docs/plan.md', '--draft']).err, /the program name/)
+  assert.match(w.cli(['plan', 'my build', 'harbor/docs/plan.md', '--draft']).err, /the program name/)
 })
