@@ -13,11 +13,17 @@
 // With `--kit <the kit's folder> --profile <name>` it also looks at a wave of one task, with the real kit put in
 // the throwaway step folder. The kit takes a profile by the repository's folder name, so the throwaway one is
 // called <name>, which must be in the kit's own profiles folder. A wave is only looked at, never started.
+//
+// With `--paid codex` or `--paid claude` IT IS PAID FOR, so only on the developer's word: nothing is changed after
+// the look and the start goes through, one read-only call with a cap of 1, on gpt-6-luna at low effort or on
+// Haiku (and one small Haiku call before it, since the data folder is new and Claude's figures are not known).
+// Then it waits for the run and says how it ended.
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { conductorChild, engineChild } from '../../server/src/child.ts'
 import { createGo } from '../../server/src/go.ts'
 
@@ -28,6 +34,8 @@ if (!process.argv.includes('--go')) {
 const said = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] : undefined)
 const kit = said('--kit')
 const work = said('--profile') ?? 'work'
+const paid = said('--paid') ?? null
+if (process.argv.includes('--paid') && paid !== 'codex' && paid !== 'claude') throw new Error('--paid must be codex or claude')
 if (kit) process.env.CENTIMANUS_KIT = path.resolve(kit)
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'go-real-')))
 const at = (...n) => path.join(root, ...n)
@@ -49,7 +57,8 @@ const data = at('data')
 fs.mkdirSync(data)
 
 const place = { repo: at(work), branch: 'step/one', base: 'main', at: at(`${work}-step-one`) }
-const args = ['brief', brief, '--on', 'codex', '--repo', place.at, '--model', 'gpt-6-luna', '--effort', 'low', '--read-only']
+const seat = paid === 'claude' ? ['--on', 'claude', '--model', 'haiku'] : ['--on', 'codex', '--model', 'gpt-6-luna', '--effort', 'low']
+const args = ['brief', brief, ...seat, '--repo', place.at, '--read-only']
 const launch = { args, missing: [{ what: '--cap', hole: '<n>' }], then: null, place }
 const step = (id, l) => ({ step: id, dispatch: { answer: 'clear', reasons: [], command: '', launch: l } })
 const plan = at('plan.md')
@@ -71,7 +80,19 @@ const time = async (name, p) => {
 const what = { step: { project: 'p', program: 'q', id: 'one' }, cap: 1 }
 const seen = await time('look', go.look({ key: 'k', what }))
 console.log('\nworktrees:', git(at(work), 'worktree', 'list').split(root.replace(/\\/g, '/')).join('<root>'))
-if (seen.ok && seen.ticket) {
+if (paid && seen.ok && seen.ticket) {
+  const began = await time('go', go.start({ key: 'k', ticket: seen.ticket }))
+  await time('the same ticket again', go.start({ key: 'k', ticket: seen.ticket }))
+  if (began.ok) {
+    const main = fileURLToPath(new URL('../../engine/src/main.ts', import.meta.url))
+    const w = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'wait', began.run, '--timeout-min', '8'], { encoding: 'utf8', windowsHide: true, env: { ...process.env, CENTIMANUS_DATA: data } })
+    console.log(`\n== the run ended: wait says ${w.status}\n${(w.stdout + w.stderr).split(root).join('<root>').trim()}`)
+    const dir = path.join(data, 'engine-runs', began.run)
+    console.log('\nin its folder:', fs.readdirSync(dir, { recursive: true }).join(', '))
+    if (fs.existsSync(path.join(dir, 'result.json'))) console.log(`\nresult.json: ${fs.readFileSync(path.join(dir, 'result.json'), 'utf8').split(root).join('<root>').slice(0, 1500)}`)
+    console.log('\nthe tree after it:', git(place.at, 'status', '--short') || 'clean')
+  }
+} else if (seen.ok && seen.ticket) {
   fs.appendFileSync(brief, '\nChanged after the look.\n')
   fs.writeFileSync(path.join(place.at, 'untracked.txt'), 'so that the tree is not clean\n')
   await time('go, after the brief was changed', go.start({ key: 'k', ticket: seen.ticket }))
