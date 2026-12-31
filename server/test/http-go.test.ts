@@ -111,3 +111,11 @@ test('with no Go given nothing is started, and that is said', async (t) => {
     assert.deepEqual([r.status, (JSON.parse(r.text) as { error: string }).error], [422, 'this server starts nothing'])
   }
 })
+
+test('a hook post is answered while a look and a start are out', async (t) => {
+  const post = await appWith(t, madeGo(() => new Promise(() => {})).go)
+  for (const [url, body] of POSTS) post('POST', url, body).catch(() => {})
+  await new Promise((r) => setTimeout(r, 100))
+  const r = await post('POST', '/hook/test-token-0123456789abcdefghij', { hook_event_name: 'UserPromptSubmit', session_id: 'w1', prompt: 'go' })
+  assert.deepEqual(r, { status: 200, text: '' })
+})

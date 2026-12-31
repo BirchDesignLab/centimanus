@@ -234,7 +234,7 @@ export const commandFor = (step: Step, program: Program): string => printed(item
  * A run that ended at precondition never gets here (state.ts leaves it out).
  */
 export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave: string): string[] {
-  const id = item.runId
+  const id = quote(item.runId, 'the run id')
   const cont = `npm run engine -- continue ${id}`
   if (item.died) return [`npm run engine -- clear ${id} --release   (gives the checkout back: on the developer's word only)`, `then start it again: ${wave}`]
   if (item.returned && item.next === 'nothing') return [wave]
@@ -243,7 +243,7 @@ export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave
     const at = item.how === 'stopped' ? item.stopPoint : null
     // An answer is added for the kit's task and wave scripts and a brief: a review takes it in its args.
     if (at !== null && !/^fixer-r/.test(at) && !item.isReview) return [`${cont} --answer <text>`]
-    return [`${cont} --args <file>   (the answer goes in that file${at === null ? '' : `: stopped at ${at}`})`]
+    return [`${cont} --args <file>   (the answer goes in that file${at === null ? '' : `: stopped at ${oneLine(at)}`})`]
   }
   if (item.returned && item.next === 'adjudicate') return [`npm run engine -- wait ${id}   (says what it left, and the file to rule on it from)`, `${cont} --args <file>   (once the branch has a new head, named in that file)`]
   if (item.returned && item.next === 'fresh-review') {
@@ -251,7 +251,7 @@ export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave
     // Minors alone never start a fix pass, so the branch is where the review began unless it is seen not to be.
     const way = said === 'either' && item.stopPoint === 'minorsOnly' ? 'same' : said
     const head = item.review?.head
-    if (way === 'new') return [`${cont} --args <file>   (the file names the branch's head${head ? `: ${head.slice(0, 12)}, or a newer one` : ''})`]
+    if (way === 'new') return [`${cont} --args <file>   (the file names the branch's head${head ? `: ${oneLine(head.slice(0, 12))}, or a newer one` : ''})`]
     if (way === 'either') return [`${cont}   (while the branch is at the head that run's args name)`, `${cont} --args <file>   (once it is past it: the file names the branch's head)`]
   }
   if (item.how === 'capped') return [`${cont} --cap <n>`]
@@ -418,9 +418,9 @@ export function waitingLines(item: QueueItem, program: Program): string[] {
     const step = program.steps.find((x) => x.id === item.step)
     return continueLines(item, step === undefined ? '<the wave command>' : commandFor(step, program))
   }
-  if (item.kind === 'look') return [`npm run engine -- wait ${item.runId}   (reads its result again; if it approved, a pull request is to be opened)`]
-  if (item.kind === 'you') return [`npm run conduct -- done ${program.name} ${item.step}`]
-  if (item.kind === 'ruling') return [`npm run conduct -- rule ${program.name} ${quote(item.ruling)} --text <words>`]
+  if (item.kind === 'look') return [`npm run engine -- wait ${quote(item.runId, 'the run id')}   (reads its result again; if it approved, a pull request is to be opened)`]
+  if (item.kind === 'you') return [`npm run conduct -- done ${quote(program.name, 'the program')} ${quote(item.step, 'the step')}`]
+  if (item.kind === 'ruling') return [`npm run conduct -- rule ${quote(program.name, 'the program')} ${quote(item.ruling, 'the ruling')} --text <words>`]
   return []
 }
 
@@ -437,7 +437,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   out.push('', 'Waiting on you')
   if (waiting.length === 0) out.push('  nothing')
   for (const item of waiting) {
-    out.push(`  - ${item.text}`)
+    out.push(`  - ${oneLine(item.text)}`)
     for (const l of waitingLines(item, program)) out.push(`      ${l}`)
   }
 
