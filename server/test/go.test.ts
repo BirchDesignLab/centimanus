@@ -244,6 +244,10 @@ test('which runs wait: one that returned with a question, and that no later run 
   for (const next of ['nothing', 'rule', 'new-wave', 'fresh-review', 'adjudicate', null]) assert.match(runWaits([run('a', { next })], 'a') ?? '', /does not wait for an answer/, String(next))
   assert.match(runWaits([run('a', { how: 'capped' })], 'a') ?? '', /does not wait/)
   assert.match(runWaits([run('a', {}), run('b', {}, { firstEventAt: 2, cwd: 'C:\\w\\a' })], 'a') ?? '', /later run/)
+  // A launch that was refused never ran: it goes on from nobody, and a real one before it still does.
+  const refused = run('r', { how: 'precondition', next: null }, { firstEventAt: 3 })
+  assert.equal(runWaits([run('a', {}), refused], 'a'), null)
+  assert.match(runWaits([run('a', {}), run('b', {}, { firstEventAt: 2 }), refused], 'a') ?? '', /later run/)
 })
 
 // ---------- a start that is refused ----------

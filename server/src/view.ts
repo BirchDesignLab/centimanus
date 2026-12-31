@@ -265,12 +265,13 @@ export function claimedBy(states: Iterable<SessionState>): Set<string> {
 // Every engine run that a later run came after in the same checkout. A checkout has one owner at
 // a time, so a later start there means this run was over and someone went on from it: a run that
 // continues it, a new wave, or the same launch mended. Worked out here, over all of them, as the
-// reducer sees one run at a time.
+// reducer sees one run at a time. A launch that was refused (`precondition`) never ran: it goes on
+// from nobody.
 export function followedBy(states: Iterable<SessionState>): Set<string> {
   const where = (s: SessionState): string => (s.cwd ?? '').replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
   const runs = [...states].filter((s) => s.engine && s.cwd)
   const newest = new Map<string, number>()
-  for (const s of runs) newest.set(where(s), Math.max(newest.get(where(s)) ?? 0, s.firstEventAt))
+  for (const s of runs) if (s.engine?.how !== 'precondition') newest.set(where(s), Math.max(newest.get(where(s)) ?? 0, s.firstEventAt))
   return new Set(runs.filter((s) => s.firstEventAt < (newest.get(where(s)) ?? 0)).map((s) => s.id))
 }
 
