@@ -16,6 +16,8 @@ import { branchMoved } from './continue.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
+import { noGate, takeGate } from './show.ts'
+import type { Gate } from './show.ts'
 
 export type Then = 'push' | 'pr'
 export type WaveOptions = {
@@ -34,10 +36,11 @@ export type WaveOptions = {
   // are made again, so nothing is decided by it.
   retries: number
   then: Then | null
+  gate: Gate // --show, --expect, --run-id-file (show.ts)
   rest: string[] // run's own options, passed on as they are
 }
 
-export const WAVE_USAGE = 'usage: npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>] [--budget lean|standard|strict] [--carries <text|@file>] [--commit implementer|none|controller] [--kit <dir>] [--retries <n>] [--then push|pr] [run\'s options]'
+export const WAVE_USAGE = 'usage: npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>] [--budget lean|standard|strict] [--carries <text|@file>] [--commit implementer|none|controller] [--kit <dir>] [--retries <n>] [--then push|pr] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
 
 // One task's name, as the kit's builder takes it (sdd-args.mjs): the engine refuses the rest before
 // anything is built.
@@ -56,6 +59,7 @@ export const FLAGS_ALONE = new Set(['--default-context', '--fallback', '--wait']
 
 export function parseWave(argv: string[], env: Record<string, string | undefined> = process.env, now = Date.now()): WaveOptions {
   const o: Partial<WaveOptions> & { rest: string[] } = { rest: [] }
+  const gate = noGate()
   let retries = 1
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
@@ -79,7 +83,8 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
       const v = next()
       if (v !== 'push' && v !== 'pr') throw new Error(`--then must be push or pr, not "${v}"`)
       o.then = v
-    } else if (a === '--cwd' || a === '--args') throw new Error(`${a} is not taken: a wave works in --repo, on the args the kit builds`)
+    } else if (takeGate(gate, a, next)) continue
+    else if (a === '--cwd' || a === '--args') throw new Error(`${a} is not taken: a wave works in --repo, on the args the kit builds`)
     else if (a.startsWith('--')) {
       o.rest.push(a)
       if (!FLAGS_ALONE.has(a) && i + 1 < argv.length) o.rest.push(argv[++i] as string)
@@ -94,7 +99,7 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(name)) throw new Error(`--name must be letters, digits, dots, dashes and underscores, not "${name}"`)
   const kit = o.kit ?? (envVar('CENTIMANUS_KIT', env) ? path.resolve(envVar('CENTIMANUS_KIT', env) as string) : null)
   const timeoutMin = seatMinutes(o.rest)
-  return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(timeoutMin === undefined ? {} : { timeoutMin }), ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, rest: o.rest }
+  return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(timeoutMin === undefined ? {} : { timeoutMin }), ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, gate, rest: o.rest }
 }
 
 export const installedKit = (repo: string): string => path.join(repo, '.claude', 'sdd-kit')

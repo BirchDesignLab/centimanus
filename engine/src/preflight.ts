@@ -49,6 +49,11 @@ export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: num
   // `continues` says, or the call it changes would find another tree than the first run's did. It
   // stands in place of the head or base the args name.
   at?: string
+  // Asked as the last thing before anything is paid for or made: why this is no longer the launch that
+  // was looked at (show.ts). Its reasons refuse like any other.
+  confirm?: () => string[]
+  // The checks of a look: nothing is made, added to git's excludes or refreshed in its index.
+  look?: boolean
   // --wait: the longest a launch with no Codex or Claude room may wait for its reset, ms. The run starts,
   // and its first call on that vendor waits at the room check as any call does (#55, #101). Absent:
   // such a launch is refused.
@@ -201,7 +206,8 @@ function excludeRun(top: string, relative: string): string | null {
 }
 
 // Only the check before claiming the run folder may add an exclusion. Preflight checks it again.
-function folderReasons(top: string, d: string, exclude?: (relative: string) => void): string[] {
+// It returns true when a look only says that the start would add it.
+function folderReasons(top: string, d: string, exclude?: (relative: string) => boolean | void): string[] {
   const lost = unresolved(d)
   if (lost) return [`a folder the run writes to cannot be resolved to where it lands, so it is refused: ${d} (${lost})`]
   if (!landsWithin(top, d)) {
@@ -216,7 +222,7 @@ function folderReasons(top: string, d: string, exclude?: (relative: string) => v
   if (ignored()) return []
   if (!exclude) return refused
   try {
-    exclude(relative)
+    if (exclude(relative)) return []
   } catch (e) {
     return [`the run folder could not be added to git's info/exclude: ${d} (${message(e)})`]
   }
@@ -239,13 +245,17 @@ export function runFolder(cwd: string, runDir: string, data: string | null = nul
   })
   const reasons = folderReasons(top, runDir, exclude)
   if (reasons.length || data === null) return { reasons, top }
+  return { reasons: namedReasons(data, top, runDir), top }
+}
+
+// That a lock or a marker names the run folder, or a folder it is in.
+function namedReasons(data: string, top: string, runDir: string): string[] {
   for (const n of namedRunDirs(data, top)) {
     if (within(landing(n.runDir), landing(runDir))) {
-      reasons.push(`the run folder is run ${n.runId}'s, named by the ${n.what}: ${runDir}. No launch writes in a folder a lock or marker names: see what it left with "npm run engine -- clear ${n.runId}", or name a new folder`)
-      break
+      return [`the run folder is run ${n.runId}'s, named by the ${n.what}: ${runDir}. No launch writes in a folder a lock or marker names: see what it left with "npm run engine -- clear ${n.runId}", or name a new folder`]
     }
   }
-  return { reasons, top }
+  return []
 }
 
 export type Claim = { file: string; drop: () => void }
@@ -321,13 +331,15 @@ function inputReason(f: string): string | null {
 // change; its failure is ignored), then what differs from HEAD, what is staged, what is unmerged
 // and what is untracked and not ignored. Otherwise `git status --porcelain`, as an older kit's
 // implementer reads it. Empty output is the answer in every case, so no exit code is read.
-function dirtyPaths(top: string, byContent: boolean): { ok: true; paths: string[] } | { ok: false; out: string } {
+// `look`: the refresh is left out, since it takes the index's lock. The two diffs then compare by content
+// themselves (diff.autoRefreshIndex, git's default).
+function dirtyPaths(top: string, byContent: boolean, look = false): { ok: true; paths: string[] } | { ok: false; out: string } {
   if (!byContent) {
     const status = git(top, ['status', '--porcelain'])
     if (!status.ok) return { ok: false, out: status.out }
     return { ok: true, paths: status.out ? status.out.split('\n').map((l) => l.trim()) : [] }
   }
-  git(top, ['update-index', '-q', '--refresh'])
+  if (!look) git(top, ['update-index', '-q', '--refresh'])
   const found = new Set<string>()
   for (const args of [['diff', '--name-only', '--ignore-submodules=none', 'HEAD'], ['diff', '--cached', '--name-only', '--ignore-submodules=none'], ['ls-files', '-u'], ['ls-files', '--others', '--exclude-standard']]) {
     const got = git(top, args)
@@ -439,7 +451,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (top) {
     const held = await heldReason(g.data, top)
     if (held) reasons.push(held)
-    const tree = dirtyPaths(top, kitName(o.script) !== null && hasContentClean(o.script))
+    const tree = dirtyPaths(top, kitName(o.script) !== null && hasContentClean(o.script), o.look)
     if (!tree.ok) reasons.push(`git status failed: ${tree.out}`)
     else if (tree.paths.length) {
       const dirty = `the tree is not clean: ${tree.paths.length} path(s) changed or untracked, the first "${tree.paths[0]}"`
@@ -503,9 +515,16 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (top) {
     // Seats also get external inputs and a linked worktree's git folder. Only check extras in the checkout.
     const extras = (o.extraDirs ?? []).filter((d) => namedWithin(top, d))
-    for (const d of new Set([...p.makes, o.runDir, ...extras])) reasons.push(...folderReasons(top, d))
+    const said = (): boolean => {
+      notes.push("git does not ignore the run folder yet: the start adds the run folder to git's info/exclude")
+      return true
+    }
+    for (const d of new Set([...p.makes, o.runDir, ...extras])) reasons.push(...folderReasons(top, d, o.look && d === o.runDir ? said : undefined))
+    // A folder named with --run-dir may be there already: what a start would find in it.
+    if (o.look && fs.existsSync(o.runDir)) reasons.push(...namedReasons(g.data, top, o.runDir), ...folderHolds(o.runDir).reasons)
   }
-  if (!reasons.length) for (const d of p.makes) fs.mkdirSync(d, { recursive: true })
+  reasons.push(...(o.confirm?.() ?? []))
+  if (!reasons.length && !o.look) for (const d of p.makes) fs.mkdirSync(d, { recursive: true })
 
   const marks = top ? [...new Set([...p.makes, o.runDir].filter((d) => landsWithin(top, d)).map((d) => landsAt(top, d).replace(/\\/g, '/')))] : []
   // Claude's figures, brought up to date when they are old: only for a launch nothing else refused, so

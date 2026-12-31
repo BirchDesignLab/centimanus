@@ -16,7 +16,7 @@ import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir } from './paths.ts'
 import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapCodex } from './preflight.ts'
-import type { Checked, Claim, Guard } from './preflight.ts'
+import type { Checked, Claim, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
@@ -123,6 +123,13 @@ export type RunSpec = {
   // --wait: a launch with no Codex or Claude room starts when the reset is within holdMaxMs, and its
   // first call on that vendor waits for it (#55, #101).
   wait?: boolean
+  // Why this is not the launch that was looked at (show.ts, --expect), asked before anything is paid for
+  // and once more when the run has its checkout, from where nobody else's run can change it. A reason
+  // refuses the launch.
+  confirm?: () => string[]
+  // Told that the run is registered, before its first call (--run-id-file). One that throws ends the run
+  // there: whoever started it could not know which run it became.
+  registered?: { file: string; write: () => void }
   // How long past the reset a held call waits. A minute unless a test says otherwise.
   holdSpareMs?: number
   // How often a call that may not start yet looks at the windows again. LOOK_MS unless a test says otherwise.
@@ -274,6 +281,18 @@ function keepAtEnd(data: string, o: RunSpec): void {
   }
 }
 
+// What the checks before the first paid call are asked.
+const checksOf = (o: RunSpec): Launch => ({
+  script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh,
+  ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
+})
+
+// The checks of a run and nothing of the run: no ping, no post, no run folder, no lock and no record.
+export async function look(o: RunSpec & { guard: Guard }): Promise<Checked> {
+  const { ping: _ping, post: _post, ...free } = o.guard
+  return preflight({ ...checksOf(o), look: true }, free)
+}
+
 async function runOnce(o: RunSpec): Promise<RunEnd> {
   const g = o.guard
   const scriptHash = fs.existsSync(o.script) ? hashOf(fs.readFileSync(o.script)) : null
@@ -362,7 +381,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       meter.look('codex', l)
       return l
     } }
-    checked = await preflight({ script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh, ...(o.branch ? { at: o.branch.commit } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}) }, seen)
+    checked = await preflight(checksOf(o), seen)
     if (checked.reasons.length) {
       // A vendor's window that refused the launch is signalled before the refusal's own lines.
       const at = now()
@@ -373,6 +392,12 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
     const got = await take(g.data, lock)
     if ('refused' in got) return stop([got.refused])
+    // The last look at what was seen, now that no other run can work here.
+    const moved = o.confirm?.() ?? []
+    if (moved.length) {
+      const back = await release(got)
+      return stop([...moved, ...(back.how === 'failed' ? [`the checkout is not given back: ${back.error}. See it with "npm run engine -- clear ${o.runId}"`] : [])], checked.top)
+    }
     holding = got
   } else {
     const reasons = launchReasons(o)
@@ -471,6 +496,11 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
 
     if (held && checked && g) {
       register(g.data, o.runId, o.runDir, held.lock.repo, held.file)
+      try {
+        o.registered?.write()
+      } catch (e) {
+        interrupt(`the run's id could not be written to ${o.registered?.file} (${message(e)}), so the run is ended before its first call`)
+      }
       // From here the inbox can find the run. Each line after this asks it to look, a burst as one.
       const post = g.post
       if (post) {

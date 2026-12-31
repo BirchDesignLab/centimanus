@@ -20,6 +20,7 @@
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //   npm run engine -- wait <run id> [--timeout-min <n>]
+//   wave, brief and continue also take [--show | --expect <digest>] [--run-id-file <file>]
 //
 // run
 //   --cap: the most paid attempts the run may make. There is no default: every paid run is asked
@@ -190,6 +191,12 @@
 //   the run's journal and asks the pipe its owner holds whether it lives; it starts, ends and pays for
 //   nothing. Exits 0 when the run ended complete, 3 when it ended needing the developer, 4 when it
 //   died (no end, no owner), 5 when it was still running at --timeout-min (wait.ts).
+//
+// --show, --expect, --run-id-file (wave, brief, continue; show.ts)
+//   --show works the launch out and checks it as a start would, prints it as one JSON object and starts
+//   nothing: no seat, no ping, no run folder, no lock, no post. --expect <digest> starts that very launch,
+//   or refuses it before anything is paid for and names the fields that differ. --run-id-file writes the
+//   run's id to a new file as soon as the run is registered.
 
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
@@ -213,8 +220,8 @@ import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, realOf, within } from './paths.ts'
 import { pathsOf, rulesOf } from './preflight.ts'
 import { lookNow } from './post.ts'
-import { ruleFor, run } from './runtime.ts'
-import type { Branch, RunEnd, SeatMap, SeatRule } from './runtime.ts'
+import { look, ruleFor, run } from './runtime.ts'
+import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
 import { commitModeOf, isBriefScript, readOnlyBrief, webBrief } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
@@ -222,13 +229,15 @@ import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
 import type { runProcess } from './seats/proc.ts'
 import { LIVE_TIMEOUT_MS, codexLimitsNow, readCodexLiveAsync } from './seats/codexlive.ts'
-import { pingClaude, pingLine } from './seats/claudeping.ts'
+import { pingClaude, pingLine, wantsPing } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
 import { heard, holdOne } from './hold.ts'
-import { figuresText, inForce, isSignedIn, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
+import { ageOf, figuresText, inForce, isSignedIn, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { writeDied } from './signals.ts'
+import { differs, factsNow, launchDigest, noGate, optionsOf, pingNote, takeGate } from './show.ts'
+import type { Facts, Gate, Look } from './show.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT } from './reader.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
@@ -242,8 +251,29 @@ const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('
 // windows, where a brief is read from, and where what is said goes. Empty when the engine is run.
 // `proc`: how the real seats' processes are run, for a test that has no seats of its own.
 export const seams: { ping?: () => Promise<Ping>; proc?: typeof runProcess; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; codexLive?: () => Promise<Limits | null>; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
-const say = (line: string) => (seams.say ?? console.log)(line)
+const print = (line: string) => (seams.say ?? console.log)(line)
 const err = (line: string) => (seams.err ?? console.error)(line)
+// While a launch is looked at, what is said on the way goes to standard error.
+let aside = false
+const say = (line: string) => (aside ? err : print)(line)
+
+// A look (--show), from the command's first step on. The object it prints is alone on standard output, so
+// the kit's own modules are kept off it too. No git it starts, the kit's builder's included, takes the
+// index's lock to write its times anew: a seat may be committing in the checkout as it is looked at.
+async function looking(work: () => Promise<number>): Promise<number> {
+  const [log, locks] = [console.log, process.env.GIT_OPTIONAL_LOCKS]
+  aside = true
+  console.log = (...a: unknown[]) => console.error(...a)
+  process.env.GIT_OPTIONAL_LOCKS = '0'
+  try {
+    return await work()
+  } finally {
+    aside = false
+    console.log = log
+    if (locks === undefined) delete process.env.GIT_OPTIONAL_LOCKS
+    else process.env.GIT_OPTIONAL_LOCKS = locks
+  }
+}
 
 function found(seat: string): string | null {
   try {
@@ -312,9 +342,17 @@ function readerCode(got: Launched): number {
 async function waveCommand(argv: string[]): Promise<number> {
   if (!argv.length) throw new Error(WAVE_USAGE)
   const w = parseWave(argv)
-  const script = await ensureKit(w, say)
-  const argsFile = await buildWave(w, say)
-  let got = await launch(parseRun([script, '--args', argsFile, '--cwd', w.repo, ...w.rest]))
+  // The same steps for a look and for a start: the kit is installed and the args are built by both.
+  const made = async (): Promise<RunOptions> => {
+    const script = await ensureKit(w, say)
+    const argsFile = await buildWave(w, say)
+    return parseRun([script, '--args', argsFile, '--cwd', w.repo, ...w.rest])
+  }
+  // Every option of its own is in the digest, also one the kit's builder does not know and drops.
+  const { gate, then, repo: _repo, rest: _rest, ...options } = w
+  const own: Own = { gate, then, options, pass: w.name }
+  if (w.gate.show) return looking(async () => show(await made(), undefined, undefined, own))
+  let got = await launch(await made(), undefined, undefined, own)
   // Calls that failed are made again, and only those: the rest is answered from the run before.
   for (let tries = 0; tries < w.retries; tries++) {
     const p = readPrior(dataDir(), got.runId)
@@ -337,7 +375,12 @@ async function briefCommand(argv: string[]): Promise<number> {
   // The same launch as run's: the script is the engine's own brief workflow, and its args and seat map
   // are handed over as objects, which the run keeps in its own folder for continue to find.
   const o = parseRun([BRIEF_SCRIPT, '--cwd', b.repo, '--cap', String(b.cap), ...rest])
-  const got = await launch(o, undefined, { args: briefArgs(b, b.text), seatMap: briefSeatMap(b, fallback) })
+  const built: Built = { args: briefArgs(b, b.text), seatMap: briefSeatMap(b, fallback) }
+  // What is named here is in the args, the seat map or a field of its own; an option added later is in the digest.
+  const { gate, then, text: _text, on: _on, model: _model, effort: _effort, name: _name, readOnly: _readOnly, web: _web, repo: _repo, cap: _cap, rest: _rest, ...options } = b
+  const own: Own = { gate, then, options, pass: b.name }
+  if (b.gate.show) return looking(() => show(o, undefined, built, own))
+  const got = await launch(o, undefined, built, own)
   if (got.end.how !== 'returned') return got.code
   const { p, stopped, outcome } = briefVerdict(got)
   if (!outcome.complete) {
@@ -364,9 +407,16 @@ function briefVerdict(got: Launched) {
 async function continueCommand(argv: string[]): Promise<number> {
   const answers: string[] = []
   const rest: string[] = []
+  const gate = noGate()
   let runId: string | null = null
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
+    const next = (): string => {
+      const v = argv[++i]
+      if (v === undefined) throw new Error(`${a} needs a value`)
+      return v
+    }
+    if (takeGate(gate, a, next)) continue
     if (a === '--answer') {
       const v = argv[++i]
       if (v === undefined || !v.trim()) throw new Error('--answer needs its text')
@@ -379,7 +429,12 @@ async function continueCommand(argv: string[]): Promise<number> {
     else throw new Error(`unexpected argument ${a}`)
   }
   if (runId === null) throw new Error(USAGE)
-  const got = await goOn(runId, answers, rest)
+  const from = runId
+  if (gate.show) return looking(async () => {
+    const next = await onFrom(from, answers, rest)
+    return show(next.o, next.follows, undefined, { gate })
+  })
+  const got = await goOn(runId, answers, rest, undefined, gate)
   const before = readPrior(dataDir(), runId)
   // A brief's run is judged by the brief's rules (briefOutcome), as briefCommand does: exit 3 when a
   // call failed again, a commit the engine tried failed, a read-only seat committed, or a seat that
@@ -396,8 +451,14 @@ async function continueCommand(argv: string[]): Promise<number> {
   return briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, finish, !('refused' in p) && p.outcome?.what === 'stopped').complete ? 0 : 3
 }
 
-// Starts the run that goes on from another. `rest`: run's own options, named again.
-async function goOn(runId: string, answers: string[], rest: string[], retry?: number): Promise<Launched> {
+// Starts the run that goes on from another.
+async function goOn(runId: string, answers: string[], rest: string[], retry?: number, gate?: Gate): Promise<Launched> {
+  const next = await onFrom(runId, answers, rest, retry)
+  return launch(next.o, next.follows, undefined, gate ? { gate } : {})
+}
+
+// What the run that goes on from another is launched with. `rest`: run's own options, named again.
+async function onFrom(runId: string, answers: string[], rest: string[], retry?: number): Promise<{ o: RunOptions; follows: Follows }> {
   if (rest.includes('--cwd')) throw new Error('continue works in the checkout of the run it follows: --cwd is not taken')
   const p = readPrior(dataDir(), runId)
   if ('refused' in p) throw new Error(p.refused)
@@ -437,7 +498,7 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
   if (!p.launch) says.push('that run kept no options (it was made before they were kept): --add-dir, --timeout-min and the like are as named here, or the defaults')
   if (!rest.includes('--cap')) says.push(`cap: ${left} paid attempt(s), what is left of that run's ${p.cap}`)
   if (edited) says.push('the script has changed since that run: a call it now words differently is made again, and every call after it')
-  return launch(o, { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says, ...(plan.fresh ? { fresh: true } : {}), ...(retry ? { retry } : {}) })
+  return { o, follows: { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says, ...(plan.fresh ? { fresh: true } : {}), ...(retry ? { retry } : {}) } }
 }
 
 // A run as the developer is told it ended.
@@ -663,8 +724,13 @@ async function branchCommand(argv: string[]): Promise<number> {
 
 // `own`: the run's id, when the command needed it before the launch (a branch names its worktree by
 // it), and the row's name in the inbox, when it is not the brief's. `asked`: the limits and seats were
-// just said, by the ask of a branch, and are not said again.
-async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { runId?: string; name?: string; asked?: boolean } = {}): Promise<Launched> {
+// just said, by the ask of a branch, and are not said again. `gate`: --show, --expect, --run-id-file.
+// `then` and `options`: what the command does beyond the run itself, for the digest. `pass`: what a
+// start passes as --name to be the launch that was looked at.
+type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string }
+
+// A launch worked out, with nothing started, said or written: all that a look shows and a start runs.
+async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}) {
   const { script, argsFile, args, cwd, map: seatMap, from, dispatched } = await launchOf(o, follows?.kept, built)
   const a = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>
   const isBrief = isBriefScript(script)
@@ -698,7 +764,62 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { ru
     if (!isSignedIn(state) && claudeIs === asked) claudeIs = null
     return state
   }
-  const seats: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode, ...stoodIn('claude'), signIn: claudeSignIn, machine: seams.signIn }), codex: codexSeat({ lean: o.lean, ...stoodIn('codex') }) }
+  const seatsOf: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode, ...stoodIn('claude'), signIn: claudeSignIn, machine: seams.signIn }), codex: codexSeat({ lean: o.lean, ...stoodIn('codex') }) }
+  const limits = readLimits(limitsFile(dataDir()))
+  // The facts a digest is made of, as they are at the moment it is asked for.
+  const facts = (): Facts => factsNow({
+    script, args, map: seatMap, dispatched, cap: o.cap as number, cwd, then: own.then ?? null, options: optionsOf(o, own.options),
+    follows: follows ? { run: follows.runId, answered: follows.replay?.size ?? 0, fresh: follows.fresh === true } : null,
+  })
+  const { expect, runIdFile } = own.gate ?? {}
+  const spec: RunSpec & { guard: NonNullable<RunSpec['guard']> } = {
+    runId, script, args, argsFile, keep: true, seats: seatsOf, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say, ...(rowName ? { name: rowName } : {}), ...(follows?.branch ? { branch: follows.branch } : {}),
+    maxAtOnce: o.atOnce,
+    ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
+    ...(o.wait ? { wait: true } : {}),
+    ...(expect === undefined ? {} : { confirm: () => [differs(expect, facts())].filter((r) => r !== null) }),
+    ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
+    launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}) },
+    ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
+    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { if (vendor === 'claude') claudeIs = Promise.resolve(state) }, ...(pingNow() ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
+  }
+  return {
+    spec, facts, limits, args, named, readOnly, web, gitDir, outside, isBrief, name: rowName,
+    seats: describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits }),
+  }
+}
+
+// `--show`: the launch as it would be, as one JSON object. It is worked out as a start works it out and
+// checked as a start is checked, up to what costs or writes something.
+async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}): Promise<number> {
+  const p = await prepare(o, follows, built, own)
+  for (const line of [...(follows?.says ?? []), ...p.limits.problems]) say(line)
+  const facts = p.facts()
+  const c = await look(p.spec)
+  const now = Date.now()
+  const had = readClaudeLimits(p.spec.guard.data)
+  const a = (p.args !== null && typeof p.args === 'object' ? p.args : {}) as { wave?: unknown; tasks?: unknown }
+  const wave = typeof a.wave === 'string' && Array.isArray(a.tasks) ? `wave ${a.wave}: task ${a.tasks.map((t) => String((t as { task?: unknown } | null)?.task)).join(', ')}` : null
+  const out: Look = {
+    digest: launchDigest(facts), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
+    repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap,
+    follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
+    seats: p.seats, problems: c.reasons,
+    notes: [...(follows?.says ?? []), ...c.notes, ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
+    notChecked: p.spec.guard.ping && c.claude && wantsPing(had, now, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now))] : [],
+  }
+  print(JSON.stringify(out, null, 2))
+  return 0
+}
+
+async function launch(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}): Promise<Launched> {
+  const idFile = own.gate?.runIdFile
+  if (idFile !== undefined) {
+    if (fs.existsSync(idFile)) throw new Error(`--run-id-file: ${idFile} is there already, and nothing is written over it: name a new file`)
+    if (!fs.existsSync(path.dirname(idFile))) throw new Error(`--run-id-file: there is no folder ${path.dirname(idFile)}`)
+  }
+  const { spec, args, named, readOnly, web, gitDir, outside, isBrief, limits, seats } = await prepare(o, follows, built, own)
+  const { runId, runDir, cwd, seatMap } = spec
   const stopper = new AbortController()
   const onInt = () => stopper.abort()
   process.on('SIGINT', onInt)
@@ -719,24 +840,10 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { ru
     say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)
   }
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
-  const limits = readLimits(limitsFile(dataDir()))
-  if (!own.asked) {
-    for (const problem of limits.problems) say(problem)
-    for (const line of describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits })) say(line)
-  }
+  if (!own.asked) for (const line of [...limits.problems, ...seats]) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {
-    end = await run({
-      runId, script, args, argsFile, keep: true, seats, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say, ...(rowName ? { name: rowName } : {}), ...(follows?.branch ? { branch: follows.branch } : {}),
-      maxAtOnce: o.atOnce,
-      ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
-      ...(o.wait ? { wait: true } : {}),
-      launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}) },
-      ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
-      signal: stopper.signal,
-      strays: strays.strays,
-      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { if (vendor === 'claude') claudeIs = Promise.resolve(state) }, ...(pingNow() ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
-    })
+    end = await run({ ...spec, signal: stopper.signal, strays: strays.strays })
   } finally {
     strays.done()
     process.off('SIGINT', onInt)
@@ -1014,7 +1121,7 @@ async function waitCommand(argv: string[]): Promise<number> {
 }
 
 // Importing this file (a test does) starts nothing: the commands are run only when it is the program.
-export { branchCommand, briefCommand, continueCommand, runCommand }
+export { branchCommand, briefCommand, continueCommand, runCommand, waveCommand }
 async function main(): Promise<void> {
   try {
     const [command, ...rest] = process.argv.slice(2)
