@@ -256,7 +256,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
-import { heldBack, lookThrough, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
+import { atLaunch, heldBack, lookThrough, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
@@ -1096,6 +1096,9 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     script, args, map: seatMap, dispatched, cap: o.cap as number, cwd, then: own.then ?? null, options: optionsOf(o, own.options), review: planned?.facts() ?? null,
     follows: follows ? { run: follows.runId, answered: follows.replay?.size ?? 0, fresh: follows.fresh === true } : null,
   })
+  // What is on the branch already, looked through once for a launch that is to push it.
+  let held: string | null | undefined
+  const goesHeld = (): string | null => (own.then ? (held ??= atLaunch(cwd, dataDir(), own.then as Then) ?? '') || null : null)
   const toReview = planned?.review?.line ?? own.toReview
   const { expect, runIdFile } = own.gate ?? {}
   const spec: RunSpec & { guard: NonNullable<RunSpec['guard']> } = {
@@ -1104,7 +1107,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
     ...(planned?.review ? { plan: planned.review.text } : {}),
-    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), own.then ? readList(dataDir()).problem : null, own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
+    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(expect === undefined ? {} : { pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },

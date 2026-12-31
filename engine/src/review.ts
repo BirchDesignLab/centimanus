@@ -231,14 +231,14 @@ export async function planReview(o: {
   const who = whoReviews(o.map, o.asked.by)
   if ('problem' in who) problems.push(who.problem)
   const place = placeOf(o.repo)
-  if ('problem' in place) problems.push(place.problem)
   const { script, problem } = scriptIn(path.dirname(o.script))
   if (problem) problems.push(problem)
   if (o.plan === null) problems.push('the run before kept no plan, which a review reads: name it with --plan <plan.md>')
   // Read once: what the digest is of is what is kept.
   const text = o.plan !== null && isFile(o.plan) ? fs.readFileSync(o.plan) : null
   if (o.plan !== null && !text) problems.push(noPlan(o.plan))
-  const said = (): string[] => problems.map((p) => `the review before the pull request: ${p}. Or --review none, for none`)
+  // With no branch to open it into there is no pull request either, so doing without the review is no way on there.
+  const said = (): string[] => [...('problem' in place ? [`the review before the pull request: ${place.problem}`] : []), ...problems.map((p) => `the review before the pull request: ${p}. Or --review none, for none`)]
   if ('problem' in who) return { review: null, reasons: said(), notes: [], lines: [], facts: () => null, changed: () => false }
 
   const seatMap = reviewSeats(who.by, who.builder)

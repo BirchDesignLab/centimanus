@@ -79,7 +79,7 @@ test("of a pull request each commit that is not in its base is looked through, a
   assert.equal(at('pr', 'next').is, 'clean')
   assert.match(places(at('pr', 'gone')).join(), /not known: the branch a pull request goes into is not known here/)
   sh(r.dir, 'remote', 'set-head', 'origin', '--delete')
-  assert.match(places(at('pr')).join(), /not known: the branch a pull request goes into is not known here\. Ask origin: git remote set-head origin --auto/)
+  assert.match(places(at('pr')).join(), /not known: the branch a pull request goes into is not known here\. Ask origin: git -C ".+" remote set-head origin --auto/)
   assert.equal(at(null).is, 'clean', 'as a push alone')
 })
 
@@ -216,7 +216,7 @@ test('where nothing is known here of what origin has, as before a first push, th
   listed(r, names('red door'))
   assert.deepEqual([look(r).is, go()], ['clean', 0])
   const pr = lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch: 'lane', data: r.data, then: 'pr' })
-  assert.match(places(pr).join(), /^not known: no branch of origin is known here to open a pull request into\. Ask origin: git fetch origin\. Where it has none yet, push the one it is to go into first$/)
+  assert.match(places(pr).join(), /^not known: no branch of origin is known here to open a pull request into\. Ask origin: git -C ".+" fetch origin\. Where it has none yet, push the one it is to go into first$/)
 })
 
 // What origin has is asked for right before a push. Another hand's changes there are made with a clone.
@@ -508,6 +508,7 @@ test('--repo looks through the branch that is checked out: 0 when it is clean, 3
   commit(r, { 'a.txt': 'big fish\n' })
   assert.equal(go(), 3)
   assert.match(said.join('\n'), /, a\.txt line 1: "big fish"/)
+  assert.match(said.join('\n'), /^to take it out, rewrite the commits[^]*^ {2}everywhere: npm run engine -- outgoing --drop "big fish"$/m)
   sh(r.dir, 'checkout', '-q', '--detach')
   assert.equal(go(), 2)
   sh(r.dir, 'checkout', '-q', 'lane')

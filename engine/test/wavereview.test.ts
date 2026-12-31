@@ -69,10 +69,11 @@ test('with --then push, or no --then, nothing is reviewed and the review options
   }
   const s = setup()
   sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
+  // What its pull request would hold hangs on the branch it goes into.
+  assert.match((await look(s, waveCommand, [...s.argv, '--review', 'none'])).problems.join('\n'), /^--then pr would push nothing: .*the branch a pull request goes into is not known here/)
+  sh(s.dir, 'remote', 'set-head', 'origin', 'main')
   const none = await look(s, waveCommand, [...s.argv, '--review', 'none'])
   assert.deepEqual([none.cap, none.problems], [5, []])
-  // What its pull request would hold is asked for before the push, and hangs on the branch it goes into.
-  sh(s.dir, 'remote', 'set-head', 'origin', 'main')
   assert.ok(none.notes.some((n) => /no one reviews the whole branch/.test(n)), none.notes.join('\n'))
   assert.equal(await waveCommand([...s.argv, '--review', 'none', '--expect', none.digest]), 0, text(s))
   assert.deepEqual([labels(s.codex), s.outward], [[], pushed(s)])
@@ -139,7 +140,7 @@ test('the look says all the yes covers: who reviews and why, each role and its s
 
 test('what would stop the review later is a problem now, and a start with one pays for nothing', async () => {
   const cases: Array<[string, (s: Setup) => void, RegExp]> = [
-    ['no base', (s) => sh(s.dir, 'remote', 'set-head', 'origin', '--delete'), /remote set-head origin --auto\. Or --review none/],
+    ['no base', (s) => sh(s.dir, 'remote', 'set-head', 'origin', '--delete'), /remote set-head origin --auto$/],
     ['no script', (s) => fs.rmSync(path.join(installedKit(s.dir), 'branch-review.js')), /has no branch-review\. Or --review none/],
     ['signed out', () => { seams.signIn = { ...signedIn, proc: async (_, args) => ({ started: true, timedOut: false, ms: 1, code: args[0] === 'auth' ? 0 : 1, stdout: args[0] === 'auth' ? '{"loggedIn":true}' : '', stderr: args[0] === 'auth' ? '' : 'Not logged in\n' }) } }, /Codex.*Or --review none/],
   ]
@@ -148,8 +149,10 @@ test('what would stop the review later is a problem now, and a start with one pa
     spoil(s)
     const argv = [...s.argv, '--builds', 'claude-only']
     const seen = await look(s, waveCommand, argv)
-    assert.equal(seen.problems.length, 1, `${name}: ${seen.problems.join('\n')}`)
-    assert.match(seen.problems[0] ?? '', words, name)
+    // With no base what goes out cannot be looked through either, and that is said beside it.
+    const own = seen.problems.filter((p) => !p.startsWith('--then'))
+    assert.deepEqual([own.length, seen.problems.length], [1, name === 'no base' ? 2 : 1], `${name}: ${seen.problems.join('\n')}`)
+    assert.match(own[0] ?? '', words, name)
     assert.equal(await waveCommand(argv), 1, name)
     assert.deepEqual([s.claude.calls.length, s.codex.calls.length, s.outward], [0, 0, []], name)
   }

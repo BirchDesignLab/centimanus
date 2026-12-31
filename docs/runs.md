@@ -71,7 +71,7 @@ The [engine's README](../engine/README.md#the-review-before-a-pull-request) has 
 
 ## What goes out is looked through first
 
-With `--then` the engine pushes by itself, and what is pushed to a public repository cannot be taken back. Put the names that must not be in it on your list, a client's or a private project's. Before each push every commit is looked through for them and for the paths of this machine. With one found nothing is pushed, and the command says where it is and exits 3.
+With `--then` the engine pushes by itself, and what is pushed to a public repository cannot be taken back. Put the names that must not be in it on your list, a client's or a private project's. Before each push every commit is looked through for them and for the paths of this machine. With one found nothing is pushed, and the command says where it is and exits 3. What is on the branch already is looked through as you launch: with a name in it `--then` is refused before anything is paid for, and a start without `--then` goes.
 
 ```powershell
 npm run engine -- outgoing --add "big fish"

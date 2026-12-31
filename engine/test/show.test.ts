@@ -20,6 +20,7 @@ import type { Look } from '../src/show.ts'
 import { noteOf } from '../src/outgoing.ts'
 import { limitsFile, readLimits } from '../src/seats/room.ts'
 import { fixture, limits, sh, tmp } from './helpers.ts'
+import { lane } from './review-shape.ts'
 import { TEXT, flags, lookAt, world } from './show-world.ts'
 
 const MIN = 60_000
@@ -45,7 +46,7 @@ test('a look says what the launch would be, for either vendor, and starts no sea
   await new Promise<void>((done) => inbox.listen(0, '127.0.0.1', done))
   try {
     for (const [vendor, check] of [['claude', ['/bin/claude', 'auth', 'status']], ['codex', ['/bin/codex', 'login', 'status']]] as const) {
-      const w = world()
+      const w = world({}, lane())
       process.env.CENTIMANUS_PORT = String((inbox.address() as AddressInfo).port)
       fs.writeFileSync(path.join(w.r.data, 'token'), 'a-token-of-the-inbox-itself')
       // An index that a plain `git status` would write anew: a file's time moved, its words the same.
@@ -59,7 +60,7 @@ test('a look says what the launch would be, for either vendor, and starts no sea
       const { digest, notChecked, ...rest } = look
       assert.match(digest, vendor === 'claude' ? /^[0-9a-f]{64}\.[0-9a-f]{48}\.ping$/ : /^[0-9a-f]{64}\.[0-9a-f]{48}$/)
       const expected: Omit<Look, 'digest' | 'notChecked'> = {
-        title: 'Fix the parser', name: 'Fix the parser', repo: w.r.dir, branch: 'main', head: w.r.head, cap: 3, follows: null, then: 'pr', wait: true,
+        title: 'Fix the parser', name: 'Fix the parser', repo: w.r.dir, branch: 'lane', head: w.r.head, cap: 3, follows: null, then: 'pr', wait: true,
         seats: describeSeats(briefSeatMap(b), { cap: 3, lean: true, from: 'brief', readOnly: false, web: false, limits: readLimits(limitsFile(w.r.data)) }),
         problems: [], notes: [noteOf(w.r.data, w.r.dir)],
       }

@@ -54,7 +54,7 @@ async function look(s: Setup, command: (argv: string[]) => Promise<number>, argv
   return JSON.parse(line) as Look
 }
 
-// Each way, up to its push, with the build it is given. `reviews`: how many calls the review made by then.
+// Each way, up to its push, with the build it is given, which comes while it runs: what is there before stops the launch. `reviews`: how many calls the review made by then.
 type Way = { reviews: number; go: (s: Setup, builds: () => ReturnType<typeof build>, more?: string[]) => Promise<number> }
 const wave = (over: (argv: string[]) => string[]) => async (s: Setup, does: () => ReturnType<typeof build>, more: string[] = []): Promise<number> => {
   s.reply = (req) => (req.label.startsWith('implementer') ? does() : undefined)
@@ -73,12 +73,11 @@ const WAYS: Record<string, Way> = {
   'a wave gone on from, with --then pr': { reviews: 0, go: goneOn(['--then', 'pr']) },
   'a wave gone on from, with --then push': { reviews: 0, go: goneOn(['--then', 'push']) },
   'a review': { reviews: 1, go: (s, does, more = []) => {
-    does()
+    s.reply = () => void does()
     return reviewCommand(['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex', '--then', 'pr', ...more])
   } },
   'a review gone on from': { reviews: 2, go: async (s, does, more = []) => {
-    does()
-    s.reply = () => (s.codex.calls.length === 1 ? { never: true } : undefined)
+    s.reply = () => (s.codex.calls.length === 1 ? { never: true } : void does())
     const first = reviewCommand(['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex'])
     while (!s.codex.calls.length) await new Promise((done) => setTimeout(done, 10))
     process.emit('SIGINT')
@@ -203,10 +202,10 @@ test('a pull request that gh does not open, or a push that is refused, leaves th
 // The run's own record has the names of the files it made, as before, and they are in what a brief says it committed.
 test('a name in the name of a file, in a message or in the branch is not said to the page either', async () => {
   const s = world()
-  listed(s)
   sh(s.dir, 'branch', '-m', 'big-fish')
   s.reply = (req) => {
     if (!req.label.startsWith('implementer')) return undefined
+    listed(s)
     const r = builds(s, NAME, 'big_fish.txt')
     sh(s.dir, 'commit', '-q', '--amend', '-m', `for ${NAME}`)
     return r
@@ -236,6 +235,80 @@ test('a stop that comes while it is looked through is not lost', async () => {
 })
 
 // ---------- the look at a launch ----------
+// Each command that takes --then, on a branch with a commit past its base.
+const LAUNCHES: Record<string, (s: Setup) => Promise<[(argv: string[]) => Promise<number>, string[]]>> = {
+  'a wave': async (s) => [waveCommand, without(s.argv, '--then')],
+  'a wave that nobody reviews': async (s) => [waveCommand, [...without(s.argv, '--then'), '--review', 'none']],
+  'a review': async (s) => [reviewCommand, ['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex']],
+  'a brief': async (s) => [briefCommand, briefOf(s)],
+  'a wave gone on from': async (s) => {
+    s.reply = (req) => (req.label.startsWith('implementer') && s.claude.calls.length === 1 ? { fail: 'it broke' } : undefined)
+    await waveCommand([...without(s.argv, '--then'), '--retries', '0'])
+    return [continueCommand, [idOf(s)]]
+  },
+}
+const emptyOrigin = (s: Setup): void => {
+  const to = path.join(tmp('engine-new-'), 'new.git')
+  sh(s.dir, 'init', '-q', '--bare', '-b', 'main', to)
+  sh(s.dir, 'remote', 'remove', 'origin')
+  sh(s.dir, 'remote', 'add', 'origin', to)
+}
+
+for (const [name, of] of Object.entries(LAUNCHES)) {
+  test(`${name}: a name that is on its branch already refuses --then before anything is paid for, by its number, and a start without it goes`, async () => {
+    for (const then of ['push', 'pr']) {
+      const s = world()
+      listed(s)
+      builds(s, `of the ${NAME}`, 'old.txt')
+      const [command, argv] = await of(s)
+      const before = calls(s)
+      const seen = await look(s, command, [...argv, '--then', then])
+      const mine = seen.problems.filter((p) => p.startsWith('--then'))
+      assert.equal(mine.length, 1, seen.problems.join('\n'))
+      assert.match(mine[0] ?? '', new RegExp(`^--then ${then} would push nothing: what is on the branch already holds what is not to leave this machine, in 1 place \\(commit \\w{12}, old\\.txt line 2: name 2 of your list\\)\\. By what is known here of origin, which was not asked\\. .*engine -- outgoing --repo ".*A start without --then goes$`))
+      assert.notEqual(await command([...argv, '--then', then]), 0, text(s))
+      assert.match(text(s), /--then \w+ would push nothing: /)
+      assert.doesNotMatch(text(s) + JSON.stringify(seen), /big fish/i)
+      assert.deepEqual([calls(s) - before, s.outward], [0, []], 'nothing is paid for')
+      if (then === 'pr') continue
+      const plain = await look(s, command, argv)
+      assert.deepEqual(plain.problems, [])
+      await command(argv)
+      assert.ok(calls(s) > before, 'without --then it goes')
+    }
+  })
+}
+
+test('what a push cannot be told is said at the launch, and is not paid for: no branch to open it into, no base known, no branch checked out', async () => {
+  const cases: Array<[string, (s: Setup) => void, RegExp]> = [
+    ['pr', (s) => sh(s.dir, 'remote', 'set-head', 'origin', '--delete'), /could not be looked through: the branch a pull request goes into is not known here\. Ask origin: git -C ".+" remote set-head origin --auto\. A start without --then goes/],
+    ['pr', emptyOrigin, /could not be looked through: no branch of origin is known here to open a pull request into/],
+    ['push', (s) => sh(s.dir, 'remote', 'remove', 'origin'), /could not be looked through: there is no remote named origin/],
+    ['push', (s) => sh(s.dir, 'checkout', '-q', '--detach'), /could not be looked through: the commit or its branch cannot be read/],
+  ]
+  for (const [then, spoil, why] of cases) for (const none of [true, false]) {
+    const s = world()
+    listed(s)
+    const [command, argv] = none ? [waveCommand, [...without(s.argv, '--then'), '--review', 'none', '--then', then]] : [briefCommand, [...briefOf(s), '--then', then]]
+    spoil(s)
+    const seen = await look(s, command, argv).catch(() => null)
+    if (seen) assert.match(seen.problems.join('\n'), why)
+    else assert.match(String(then), /push/)
+    assert.notEqual(await command(argv).catch(() => 1), 0)
+    assert.deepEqual([calls(s), s.outward], [0, []], text(s))
+  }
+})
+
+test('a first push to an origin with nothing in it is looked through whole and goes', async () => {
+  const s = world()
+  listed(s)
+  emptyOrigin(s)
+  s.reply = () => ({ ...builds(s, 'x'), output: 'done' })
+  assert.equal(await briefCommand([...briefOf(s), '--then', 'push']), 0, text(s))
+  assert.match(text(s), /commits of its whole history, since what is there already cannot be told/)
+  assert.match(s.outward.join(), /^git push /)
+})
+
 test('a look with --then says how many names are looked for and never which; its digest is not of the list; a damaged list is a problem', async () => {
   const s = setup()
   const ways: Array<[(argv: string[]) => Promise<number>, string[]]> = [[waveCommand, s.argv], [briefCommand, [...briefOf(s), '--then', 'push']], [reviewCommand, ['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex', '--then', 'pr']]]
@@ -250,7 +323,7 @@ test('a look with --then says how many names are looked for and never which; its
     assert.deepEqual([two.digest, two.problems], [none.digest, []])
     listed(s, `{ "names": ["${NAME}"] }`)
     const bad = await look(s, command, argv)
-    assert.match(bad.problems.join('\n'), /^the list of what may not go out cannot be read, so nothing is pushed: name 1 has no text/)
+    assert.match(bad.problems.join('\n'), /^--then \w+ would push nothing: what would go out could not be looked through: the list of what may not go out cannot be read, so nothing is pushed: name 1 has no text/)
     assert.doesNotMatch(JSON.stringify(bad), /big fish/i)
     assert.notEqual(await command(argv), 0, text(s))
     assert.equal(calls(s), 0, 'nothing is paid for')
