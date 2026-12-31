@@ -261,6 +261,20 @@ test("a call of the review that failed is made again as often as the wave's are,
   assert.deepEqual([s.codex.calls.length, s.outward], [1, []])
 })
 
+test('the review is held to the room there is as it starts: with none it is refused, pays for nothing and pushes nothing', async () => {
+  const s = setup()
+  let used = 10
+  seams.codexLimits = () => limits(Date.now(), used, 10)
+  s.reply = (req) => {
+    if (req.label.startsWith('implementer')) used = 99
+    return undefined
+  }
+  assert.notEqual(await waveCommand([...s.argv, '--retries', '0']), 0, text(s))
+  assert.deepEqual([s.codex.calls.length, s.outward], [0, []])
+  assert.match(text(s), /^nothing was pushed: /m)
+  assert.match(text(s), /engine -- review --repo /)
+})
+
 // ---------- one stop ends all of it ----------
 const stop = (s: Setup, id: string): Promise<number> => stopRun(id, s.data, { owner: (x) => ownerOf(s.data, x), sleep: (ms) => new Promise((done) => setTimeout(done, ms)), say: () => {} })
 const idOf = (s: Setup, n: number): string => [...text(s).matchAll(/^run (en_\w+)$/gm)][n]?.[1] as string
