@@ -1,11 +1,15 @@
-// The server writes out the shapes the atlas prints, since it imports nothing of it. `tsc -p server`
+// The server writes out the shapes the atlas and the engine's look print, since it imports nothing of them. `tsc -p server`
 // holds them to each other: these lines do not type check when the two differ by a field or a value.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { parseFolder } from '../../engine/src/folder.ts'
+import type { Look } from '../../engine/src/show.ts'
+import { parseStop } from '../../engine/src/stop.ts'
+import { parseWave } from '../../engine/src/wave.ts'
 import type { ProgramRow, Programs } from '../../atlas/src/work/programs.ts'
 import type { View } from '../../atlas/src/work/view.ts'
-import type { WorkProgramRow, WorkPrograms, WorkView } from '../src/types.ts'
+import type { GoLook, WorkProgramRow, WorkPrograms, WorkView } from '../src/types.ts'
 
 // Every field made required, so that an optional one that only one side has is seen too.
 type All<T> = T extends (infer U)[] ? All<U>[] : T extends object ? { [K in keyof T]-?: All<T[K]> } : T
@@ -20,4 +24,20 @@ test('the shapes in types.ts are the atlas\'s own', () => {
   const extra: Same<WorkProgramRow & { more?: string }, ProgramRow> = false
   const other: Same<{ a: { b: 'x' | 'y' } }, { a: { b: 'x' } }> = false
   assert.deepEqual([view, programs, row, extra, other], [true, true, true, false, false])
+})
+
+test("a look is the engine's own, without what stays on the server and with the folder that was made for it", () => {
+  const look: Same<Omit<GoLook, 'folder'>, Omit<Look, 'digest' | 'name'>> = true
+  assert.equal(look, true)
+})
+
+// The engine's own parsers, which start nothing.
+test("the engine takes the arguments go.ts adds, as they are added", () => {
+  const digest = 'a'.repeat(64)
+  const wave = parseWave(['--plan', 'p.md', '--task', '1', '--repo', 'C:/work/x', '--cap', '3', '--then', 'pr', '--name', 'wmyb2o28d', '--expect', digest, '--run-id-file', 'C:/data/go/x.id'], {}, 0)
+  assert.deepEqual([wave.then, wave.name], ['pr', 'wmyb2o28d'])
+  assert.ok(JSON.stringify(wave).includes(digest))
+  assert.throws(() => parseWave(['--plan', 'p.md', '--task', '1', '--repo', 'x', '--cap', '3', '--expect', digest, '--show'], {}, 0), /--show starts nothing/)
+  assert.deepEqual(Object.values(parseFolder(['--repo', 'C:/work/x', '--branch', 'b', '--base', 'main', '--at', 'C:/work/x-b'])).sort(), ['C:/work/x', 'C:/work/x-b', 'b', 'main'].sort())
+  assert.equal(parseStop(['en_abcdefgh00000001']), 'en_abcdefgh00000001')
 })

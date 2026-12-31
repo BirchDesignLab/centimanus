@@ -67,7 +67,7 @@ function look(args) {
   const l = launchOf(args)
   const seat = l.on === 'codex' ? `sandbox workspace-write, no web search` : `permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep`
   return {
-    digest: digestOf(args), title: l.title, name: l.title, repo: l.repo, branch: path.basename(l.repo).replace(/^harbor-site-|^field-kit-/, ''), head: HEAD, cap: l.cap,
+    digest: digestOf(args), title: l.title, name: args[0] === 'wave' ? (valueOf(args, '--name') ?? `w${Date.now().toString(36)}`) : null, repo: l.repo, branch: path.basename(l.repo).replace(/^harbor-site-|^field-kit-/, ''), head: HEAD, cap: l.cap,
     follows: l.going ? { run: args[1], answered: 1 } : null, then: valueOf(args, '--then'), wait: args.includes('--wait'),
     seats: [`every label: ${l.on} ${l.model}/${l.effort}, ${seat}, lean context`, 'limits in force: five-hour 90 (default), weekly 90 (default)'],
     problems: args.some((a) => a.includes('sync-2')) ? ['the tree is not clean: 2 files are changed in it. Commit or put them away first'] : [],
