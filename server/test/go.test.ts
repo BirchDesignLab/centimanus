@@ -14,6 +14,8 @@ import { actInput, createGo, GO_KEPT_MS, lookInput, ON_MS, runWaits, startInput,
 import type { GoLookAnswer, GoRun, GoStartAnswer, GoWhat, SessionState, WorkProgramAnswer } from '../src/types.ts'
 import { known } from '../../conductor/src/known.ts'
 import { decisionIn } from '../../engine/src/continue.ts'
+import { liveness } from '../../engine/src/checkout.ts'
+import type { ClearReport, Lock } from '../../engine/src/checkout.ts'
 import { LOOK_GOOD_MS } from '../../engine/src/show.ts'
 import { open } from '../../records/src/db.ts'
 import { put } from '../../records/src/records.ts'
@@ -27,12 +29,12 @@ const DIGEST = `${'a'.repeat(64)}.${'b'.repeat(44)}`
 const RUN = 'en_abcdefgh00000001'
 const LOOK = { digest: DIGEST, title: 'Say hello', name: 'Say hello', repo: 'C:\\work\\example-b-a', branch: 'b-a', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['every label: codex'], problems: [], notes: [], notChecked: ['a ping'] }
 const FOLDER = { folder: 'C:\\work\\example-b-a', made: true, branch: 'b-a', head: 'c'.repeat(40), from: 'origin/main' }
-const PLAN = { folder: { stdout: FOLDER }, show: { stdout: LOOK }, start: { id: RUN }, stop: { stdout: 'taken\n' }, clear: { stdout: 'what it left\n' } }
+const PLAN = { folder: { stdout: FOLDER }, show: { stdout: LOOK }, start: { id: RUN }, stop: { stdout: 'taken\n' }, clear: { stdout: `${liveness({ owner: null } as ClearReport)}\nwhat it left\n` } }
 
 const STEPS: With = { steps: [step('a', [], { on: 'codex', cap: 3, brief: 'C:/briefs/a.md' })] }
 const WHAT = { step: { project: 'example', program: 'site', id: 'a' } }
 
-function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine; waitMs?: number; waits?: (what: GoRun) => string | null; over?: () => boolean; left?: () => { left: string } | { why: string } } = {}) {
+function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine; waitMs?: number; waits?: (what: GoRun) => string | null; over?: () => boolean; known?: () => boolean; left?: () => { left: string } | { why: string } } = {}) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-go-'))
   t.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))
   const plan = (p: object): void => fs.writeFileSync(path.join(data, 'plan.json'), JSON.stringify(p))
@@ -51,7 +53,7 @@ function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine
       anew: async () => (seen.reads++, 'known' in build ? build : { known: true, at, view: viewWith(build), failed: null }),
       forget: () => void seen.forgot++,
     },
-    runs: { waits: o.waits ?? (({ run }) => (run === RUN ? null : `no engine run ${run} is known here`)), known: (run) => run === RUN, over: o.over ?? (() => false), left: async () => o.left?.() ?? { left: '' }, look: (run) => void seen.looked.push(run) },
+    runs: { waits: o.waits ?? (({ run }) => (run === RUN ? null : `no engine run ${run} is known here`)), known: o.known ?? ((run) => run === RUN), over: o.over ?? (() => false), left: async () => o.left?.() ?? { left: '' }, look: (run) => void seen.looked.push(run) },
     now: () => at,
     waitMs: o.waitMs ?? 20_000,
   })
@@ -407,7 +409,7 @@ test('a step whose newest run died is started again with its own launch, and the
   no(await b.look(), /not clear to start/)
   const l = await b.look(AFTER)
   assert.ok(l.ok && l.ticket)
-  assert.deepEqual(l.look.notes, [`run ${RUN} died: this starts its step again from the beginning`, ...LOOK.notes])
+  assert.deepEqual(l.look.notes, [`run ${RUN} died: this starts its step again from the beginning. A command it started may still work in the folder, and what it writes there would be committed as the new run's: look for it first`, ...LOOK.notes])
   assert.deepEqual(b.calls()[1], ['brief', 'C:/briefs/a.md', '--on', 'codex', '--repo', 'C:/work/example-b-a', '--cap', '3', '--show'])
   assert.deepEqual(await b.start(l.ticket), { ok: true, run: RUN })
 })
@@ -426,7 +428,7 @@ test('not for another run, one that lives or ended, a step that is clear, or one
 })
 
 test('what a dead run left is shown whole, and its folder is given back only after that, once for each showing', async (t) => {
-  const long = `${'a line of it\n'.repeat(400)}the end`
+  const long = `${liveness({ owner: null } as ClearReport)}\n${'a line of it\n'.repeat(400)}the end`
   const b = bench(t, { plan: { ...PLAN, clear: { stdout: long } } })
   const clear = (release: boolean) => b.go.clear({ key: KEY, run: RUN, release })
   no(await clear(true), /see what it left first/)
@@ -444,6 +446,17 @@ test('what a dead run left is shown whole, and its folder is given back only aft
   no(await clear(false), /^its owner is running$/)
   no(await clear(true), /see what it left first/)
   assert.equal(b.calls().length, 4)
+  // Nor is it one when a process holds the folder, in each of the ways the engine says that (checkout.ts).
+  const lock: Lock = { runId: RUN, repo: 'r', runDir: 'd', pid: 7, startedAt: 's', touchedAt: 't' }
+  for (const owner of [lock, { ...lock, runId: 'en_other00000001' }, 'silent', 'damaged'] as const) {
+    const says = liveness({ runId: RUN, owner } as ClearReport)
+    b.plan({ ...PLAN, clear: { stdout: `run ${RUN} holds r\n${says}\n- a call: started as process 7\n` } })
+    const seen = await clear(false)
+    no(seen, /may be at work/)
+    assert.ok(!seen.ok && seen.error.includes(says) && seen.error.includes('process 7'), 'what the engine said is shown whole')
+    no(await clear(true), /see what it left first/)
+  }
+  assert.equal(b.calls().filter((c) => c.includes('--release')).length, 1)
   const ended = bench(t, { over: () => true })
   no(await ended.go.clear({ key: KEY, run: RUN, release: false }), /did not die/)
   assert.deepEqual(ended.calls(), [])
@@ -728,6 +741,17 @@ test('a stop is the engine\'s own, for a run that is known here, and its words a
     no(await b.go.stop({ key: KEY, run: RUN }), new RegExp(word))
   }
   assert.ok(b.seen.forgot > 0)
+})
+
+test('a live run is stopped whatever else is on its way: a look at a dead one, or a stop of another run', async (t) => {
+  const b = bench(t, { plan: { ...PLAN, clear: { ...PLAN.clear, ms: 1500 }, stop: { stdout: 'taken\n', ms: 700 } }, known: () => true })
+  const had = Date.now()
+  const slow = b.go.clear({ key: KEY, run: RUN, release: false })
+  while (!b.calls().length) await new Promise((r) => setTimeout(r, 20))
+  const stops = await Promise.all([RUN, 'en_other00000001'].map((run) => b.go.stop({ key: KEY, run })))
+  assert.deepEqual(stops, [{ ok: true, line: 'taken' }, { ok: true, line: 'taken' }], `${Date.now() - had} ms`)
+  no(await b.go.clear({ key: KEY, run: RUN, release: false }), /another one is on its way/)
+  assert.ok((await slow).ok)
 })
 
 test('done and rule are the conductor\'s, with who said it, and the program is read again after', async (t) => {

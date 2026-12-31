@@ -26,7 +26,8 @@
 // hour at most.
 //
 // WHAT A DEAD RUN LEFT is the engine's `clear`, which is free. Its checkout is given back (`--release`) only
-// after what it left was shown here, once for each showing. A run whose owner lives is the engine's to refuse.
+// after what it left was shown here, once for each showing, and only a look at which the engine said that no
+// process holds the folder is one. A run whose owner lives is the engine's to refuse.
 //
 // What the engine says goes to files under `<data>/go`, named by the ticket's hash and kept 14 days. The page
 // is given the engine's own words only for a refusal, as plain text. Nothing here throws, and no key, ticket,
@@ -59,6 +60,9 @@ const MOST_DECISIONS = 50
 // What a dead run left is shown whole. This is for something gone wrong.
 const LONGEST_LEFT = 64_000
 const WHO = 'you, on the inbox page'
+// The line in which `clear` says that no process holds the run's folder: `liveness` in engine/src/checkout.ts,
+// to which a test holds it.
+const NOT_RUNNING = /^it is not running: no process holds its checkout /m
 
 // ---------- what a page may post ----------
 
@@ -270,7 +274,8 @@ export function createGo(o: GoOptions): Go {
   const tickets = new Map<string, Ticket>()
   // The engines started from here that have not ended, by what they were started for.
   const out = new Set<string>()
-  const busy = { look: false, start: false, act: false }
+  // What is on its way: a look, a start, an act, and each stop by its run, so that nothing keeps a live run from being stopped.
+  const busy = new Set<string>()
   // The dead runs whose leavings were shown, and when: each is good for one release.
   const shown = new Map<string, number>()
 
@@ -310,20 +315,20 @@ export function createGo(o: GoOptions): Go {
 
   // The key, then one of its kind at a time. Another one is told to wait, and nothing is queued.
   // `already`: what is answered whatever else is out, since it does nothing.
-  async function held<T>(kind: keyof typeof busy, key: string, act: () => Promise<T>, already?: () => T | null): Promise<T | GoRefused> {
+  async function held<T>(kind: string, key: string, act: () => Promise<T>, already?: () => T | null): Promise<T | GoRefused> {
     const checked = await o.key(key).catch(() => refused('the key could not be checked: nothing was started'))
     if (!checked.ok) return { ok: false, error: checked.error, key: checked.key }
     const had = already?.() ?? null
     if (had !== null) return had
-    if (busy[kind]) return refused(WAIT)
-    busy[kind] = true
+    if (busy.has(kind)) return refused(WAIT)
+    busy.add(kind)
     try {
       return await act()
     } catch {
       // Never the error's own words: they could hold what was posted.
       return refused('the inbox failed at this. Look at the inbox before you try again')
     } finally {
-      busy[kind] = false
+      busy.delete(kind)
     }
   }
 
@@ -385,7 +390,7 @@ export function createGo(o: GoOptions): Go {
       if (made.code !== 0) return refused(wordsOf(made, 'making the folder'))
       const f = parsed(made.stdout)
       if (!f || typeof f.made !== 'boolean') return refused("the engine's answer about the folder could not be read")
-      brought = [...(what.after === undefined ? [] : [`run ${what.after} died: this starts its step again from the beginning`]), ...broughtNotes(f.brought)]
+      brought = [...(what.after === undefined ? [] : [`run ${what.after} died: this starts its step again from the beginning. A command it started may still work in the folder, and what it writes there would be committed as the new run's: look for it first`]), ...broughtNotes(f.brought)]
       folder = { made: f.made, from: typeof f.from === 'string' ? f.from : null }
     }
     const shown = await o.engine.ask([...args, '--show'], SHOW_MS)
@@ -499,9 +504,9 @@ export function createGo(o: GoOptions): Go {
 
   const said = (r: Ran, what: string): GoActAnswer => (r.code === 0 ? { ok: true, line: plain(r.stdout) } : refused(wordsOf(r, what)))
   const conduct = async (args: string[]): Promise<GoActAnswer> => said(await o.conduct(args), 'the conductor')
-  const act = async (key: string, fn: () => Promise<GoActAnswer>): Promise<GoActAnswer> => {
+  const act = async (key: string, fn: () => Promise<GoActAnswer>, kind = 'act'): Promise<GoActAnswer> => {
     try {
-      return await held('act', key, fn)
+      return await held(kind, key, fn)
     } finally {
       o.work.forget()
     }
@@ -515,7 +520,7 @@ export function createGo(o: GoOptions): Go {
       o.work.forget()
       return got.ok || 'began' in got ? got : { ...got, began: 'no' }
     },
-    stop: ({ key, run }) => act(key, async () => (o.runs.known(run) ? said(await o.engine.ask(['stop', run], STOP_MS), 'the stop') : refused(`no engine run ${run} is known here`))),
+    stop: ({ key, run }) => act(key, async () => (o.runs.known(run) ? said(await o.engine.ask(['stop', run], STOP_MS), 'the stop') : refused(`no engine run ${run} is known here`)), `stop ${run}`),
     clear: ({ key, run, release }) =>
       act(key, async () => {
         if (!o.runs.known(run)) return refused(`no engine run ${run} is known here`)
@@ -524,8 +529,10 @@ export function createGo(o: GoOptions): Go {
         shown.delete(run)
         if (release && (at === undefined || now() - at >= TICKET_MS)) return refused('see what it left first: that was not shown in the last ten minutes')
         const r = await o.engine.ask(['clear', run, ...(release ? ['--release'] : [])], CLEAR_MS)
-        if (r.code === 0 && !release) shown.set(run, now())
         const whole = clean(r.stdout).slice(0, LONGEST_LEFT)
+        // Seen while it may be at work, it can leave more than was shown: that is no showing.
+        if (r.code === 0 && !release && !NOT_RUNNING.test(whole)) return refused(`run ${run} may be at work, so its folder is not given back. What the engine says of it:\n${whole}`)
+        if (r.code === 0 && !release) shown.set(run, now())
         return r.code === 0 ? { ok: true, line: whole } : refused((!r.timedOut && whole) || wordsOf(r, 'the look at what it left'))
       }),
     done: (i) => act(i.key, () => conduct(['done', i.program, i.step, ...inIt(i)])),

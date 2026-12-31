@@ -154,7 +154,7 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLTo
   const args = process.argv.slice(2)
   const data = process.env.CENTIMANUS_DATA
   if (args[0] === 'folder') console.log(JSON.stringify({ folder: valueOf(args, '--at'), made: true, branch: valueOf(args, '--branch'), head: HEAD, from: `origin/${valueOf(args, '--base')}` }))
-  else if (args[0] === 'clear') console.log(args.includes('--release') ? `the folder that run ${args[1]} held is given back` : `run ${args[1]} died in ${DIED.folder}\nits call implementer was started: process 4242 may still be at work\n2 files are changed and not committed`)
+  else if (args[0] === 'clear') console.log(args.includes('--release') ? `the folder that run ${args[1]} held is given back` : `run ${args[1]} holds ${DIED.folder}\nit is not running: no process holds its checkout (last touch not known)\nits call implementer was started: process 4242 may still be at work\n2 files are changed and not committed`)
   else if (args[0] === 'stop') process.exitCode = await stop(args[1], data)
   else if (args.at(-1) === '--show') console.log(JSON.stringify(look(args.slice(0, -1), data)))
   else if (args.includes('--expect')) process.exitCode = await start(args, data)
