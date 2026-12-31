@@ -365,7 +365,7 @@ type Place = { at: string; quiet: string; want: Want }
 // `then`: what the push is for, null for a look alone. `onto`: the branch its pull request goes into, where that is
 // not origin's default. `ask`: right before a push, which needs origin anyway: what it has now is asked for.
 export type Going = { repo: string; sha: string; branch: string; then?: Then | null; onto?: string | undefined; ask?: boolean }
-export type Looked = Going & { origin: string | null; commits: number; of: string; unread: number } & (
+export type Looked = Going & { origin: string | null; commits: number; of: string; unread: number; unreadIn: string[] } & (
   | { is: 'clean' }
   | { is: 'private' }
   | { is: 'found'; places: Place[] }
@@ -394,7 +394,7 @@ function wantsOf(git: Git, list: Listed, origin: string | null): Want[] {
 // commit by itself, since one that adds a name and one that takes it out again both go out. It
 // never throws: what cannot be looked through is `not known`. `git`: a test's own.
 export function lookThrough(o: Going & { data: string; git?: Git }): Looked {
-  const got = { repo: o.repo, sha: o.sha, branch: o.branch, origin: null as string | null, commits: 0, of: '', unread: 0 }
+  const got = { repo: o.repo, sha: o.sha, branch: o.branch, origin: null as string | null, commits: 0, of: '', unread: 0, unreadIn: [] as string[] }
   try {
     const git = o.git ?? gitIn(o.repo)
     const { list, problem } = readList(o.data)
@@ -430,6 +430,7 @@ export function lookThrough(o: Going & { data: string; git?: Git }): Looked {
       unread.add(oid)
     })
     got.unread = unread.size
+    got.unreadIn = [...new Set(all.filter((c) => c.blob && unread.has(c.blob)).map((c) => plain(c.path)))]
     // Of an old one that is too large nothing is known, so each line of the new one counts as added.
     read(all.filter((c) => c.blob && hits.get(c.blob)?.length).flatMap((c) => c.olds), () => {})
 
@@ -459,9 +460,12 @@ const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' :
 const NOT_ASKED = 'origin was not asked: this goes by what is known here of it, which git fetch origin brings up to date'
 const wantSays = (w: Want, quiet: boolean): string => (quiet && w.name !== null ? `name ${w.name} of your list` : w.says)
 
-export function seenLine(l: Looked): string {
+// `quiet`: which files were not read is not said, only how many.
+export function seenLine(l: Looked, quiet: boolean): string {
   if (l.is === 'private') return 'what goes out was not looked through: this repository is on your private list'
-  return `looked through what goes out for your names and paths: ${count(l.commits, 'commit')} ${l.of}, and the branch's name${l.unread ? `. Not read, but for the name: ${count(l.unread, 'file')} with no text in it that can be read` : ''}`
+  const some = quiet ? [] : l.unreadIn.slice(0, 5)
+  const files = some.length ? `: ${some.join(', ')}${l.unreadIn.length > some.length ? ` and ${l.unreadIn.length - some.length} more` : ''}` : ''
+  return `looked through what goes out for your names and paths: ${count(l.commits, 'commit')} ${l.of}, and the branch's name${l.unread ? `. Not read, but for the name: ${count(l.unread, 'file')} with no text in it that can be read${files}` : ''}`
 }
 
 // Why it does not go out, and each place. Null when it may. `quiet`: with no name.
@@ -471,7 +475,7 @@ export function heldBack(l: Looked, quiet: boolean): { why: string; lines: strin
   const more = l.places.length - MOST
   return {
     why: `what would go out holds what is not to leave this machine, in ${count(l.places.length, 'place')}`,
-    lines: [...l.places.slice(0, MOST).map((p) => `  ${quiet ? p.quiet : p.at}: ${wantSays(p.want, quiet)}`), ...(more > 0 ? [`  and ${more} more`] : []), seenLine(l)],
+    lines: [...l.places.slice(0, MOST).map((p) => `  ${quiet ? p.quiet : p.at}: ${wantSays(p.want, quiet)}`), ...(more > 0 ? [`  and ${more} more`] : []), seenLine(l, quiet)],
   }
 }
 
@@ -601,7 +605,7 @@ export function outgoingCommand(argv: string[], data: string, say: (line: string
   if (o.do === 'look') {
     const l = lookHere(o.repo, data, null)
     const held = heldBack(l, false)
-    for (const line of held ? [held.why, ...held.lines, ...waysOn(l, false)] : [seenLine(l), ...(l.is === 'clean' ? ['nothing was found'] : [])]) say(line)
+    for (const line of held ? [held.why, ...held.lines, ...waysOn(l, false)] : [seenLine(l, false), ...(l.is === 'clean' ? ['nothing was found'] : [])]) say(line)
     if (l.is !== 'private') say(NOT_ASKED)
     return l.is === 'found' ? 3 : l.is === 'not known' ? 2 : 0
   }

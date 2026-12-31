@@ -142,7 +142,12 @@ test('a file is told to be text by its bytes: UTF-16 is read, .gitattributes hid
   // Few of its bytes are empty here, so only its first two tell what it is.
   const far = commit(r, { 'i.txt': wide(`${'\u0436'.repeat(300)} big fish\n`), 'j.txt': wide(`${'\u0436'.repeat(300)} big fish\n`).swap16() })
   assert.deepEqual(places(look(r)).filter((p) => p.includes(far)), ['i', 'j'].map((f) => `commit ${far}, ${f}.txt line 1: ${FISH}`))
-  assert.match(heldBack(look(r), false)?.lines.at(-1) ?? '', /Not read, but for the name: 2 files with no text/)
+  assert.match(heldBack(look(r), false)?.lines.at(-1) ?? '', /Not read, but for the name: 2 files with no text in it that can be read: g\.png, h\.dat$/)
+  // Five are named at most, and none where what is said is kept.
+  const t = world()
+  commit(t, Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((f) => [`${f}.ts`, `const NUL = '${f}\0'\n`])))
+  assert.match(seenLine(look(t), false), /7 files with no text in it that can be read: a\.ts, b\.ts, c\.ts, d\.ts, e\.ts and 2 more$/)
+  assert.match(seenLine(look(t), true), /7 files with no text in it that can be read$/)
 })
 
 test('a file that is too large to read is not known, and one that is no text is only counted', () => {
@@ -210,7 +215,7 @@ test('where nothing is known here of what origin has, as before a first push, th
   sh(r.dir, 'remote', 'add', 'origin', path.join(r.dir, 'sandbox', 'new.git'))
   const l = look(r)
   assert.deepEqual([places(l), l.commits], [[`commit ${old}, a.txt line 1: ${FISH}`], 3])
-  assert.match(seenLine(l), /3 commits of its whole history, since what is there already cannot be told/)
+  assert.match(seenLine(l, false), /3 commits of its whole history, since what is there already cannot be told/)
   const go = (): number => outgoingCommand(['--repo', r.dir], r.data, () => {})
   assert.equal(go(), 3)
   listed(r, names('red door'))
@@ -442,7 +447,7 @@ test('pushed to another place than it is read from, or to two, nothing is known 
   sh(r.dir, 'remote', 'set-url', '--push', 'origin', 'git@example.invalid:some/where.git')
   const l = look(r)
   assert.deepEqual([places(l), l.commits], [[`commit ${old}, a.txt line 1: ${FISH}`], 3])
-  assert.match(seenLine(l), /3 commits of its whole history, since what is there already cannot be told/)
+  assert.match(seenLine(l, false), /3 commits of its whole history, since what is there already cannot be told/)
   listed(r, { names: [{ text: 'big fish', except: ['some/where'] }] })
   assert.deepEqual(places(look(r)), ['clean'], 'the exception is of the place it goes to')
   sh(r.dir, 'remote', 'set-url', '--add', '--push', 'origin', 'git@example.invalid:some/where-else.git')

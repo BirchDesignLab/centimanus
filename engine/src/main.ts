@@ -513,7 +513,7 @@ const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held =
   const l = lookThrough({ repo, sha, branch, then, onto, data: dataDir(), ask: true })
   const held = heldBack(l, quiet)
   if (held) return { why: held.why, lines: [...held.lines, ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }))] }
-  say(seenLine(l))
+  say(seenLine(l, quiet))
   return null
 }
 // The push of what nobody reviewed, as an exit code. Its pull request goes into origin's default branch.
