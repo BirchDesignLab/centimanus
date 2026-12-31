@@ -123,10 +123,10 @@ test("the reviewer is told which tasks the wave ran, and that what the plan's ot
 })
 
 // A review started with `run` on args of its own, whose one call fails: what `continue` is given.
-async function byHand(s: Setup, base: string): Promise<string> {
+async function byHand(s: Setup, base: string, more: Record<string, unknown> = {}): Promise<string> {
   const work = path.join(s.dir, 'sandbox', 'rv')
   const args = path.join(tmp('engine-args-'), 'args.json')
-  fs.writeFileSync(args, JSON.stringify({ base, head: head(s), repoDir: s.dir, branch: 'lane', workDir: work, scratchRoot: path.join(work, 's'), runLabel: 'r', planPath: s.plan, profile: { review: { artifactDir: null } } }))
+  fs.writeFileSync(args, JSON.stringify({ base, head: head(s), repoDir: s.dir, branch: 'lane', workDir: work, scratchRoot: path.join(work, 's'), runLabel: 'r', planPath: s.plan, profile: { review: { artifactDir: null } }, ...more }))
   s.reply = () => (paidCalls(s) === 1 ? { fail: 'it broke' } : undefined)
   await runCommand([path.join(installedKit(s.dir), 'branch-review.js'), '--args', args, '--cwd', s.dir, '--cap', '8'])
   return idOf(s, 0)
@@ -160,6 +160,28 @@ test('a review of a part of the branch is no way to its push: its base is where 
   assert.equal(await continueCommand([last, '--then', 'pr']), 3, text(u))
   assert.match(text(u), /^nothing was pushed: the review reads from/m)
   assert.deepEqual(u.outward, [])
+})
+
+test('a review whose slices leave a changed file out is one of a part: it is no way to a push, and no free command is named for it', async () => {
+  const two = (): Setup => {
+    const s = setup()
+    for (const f of ['a.txt', 'b.txt']) fs.writeFileSync(path.join(s.dir, f), 'x\n')
+    sh(s.dir, 'add', '.')
+    sh(s.dir, 'commit', '-q', '-m', 'two files')
+    return s
+  }
+  const s = two()
+  const id = await byHand(s, s.base, { slices: [{ tier: 'gate', files: ['.gitignore', 'a.txt'] }] })
+  assert.match((await look(s, continueCommand, [id, '--then', 'pr'])).problems.join('\n'), /1 file\(s\) that the branch changes are in none of the review's slices, the first b\.txt: it is of a part/)
+  assert.equal(await continueCommand([id, '--then', 'pr']), 1, text(s))
+  assert.deepEqual([s.outward, paidCalls(s)], [[], 1])
+  assert.equal(await continueCommand([id]), 0, text(s))
+  assert.match(text(s), /complete: the review approves/)
+  assert.doesNotMatch(text(s), /git push/)
+  // Slices that hold every one of them read the whole branch.
+  const t = two()
+  assert.equal(await continueCommand([await byHand(t, t.base, { slices: [{ tier: 'gate', files: ['.gitignore', 'a.txt'] }, { tier: 'rest', files: ['b.txt'] }] }), '--then', 'pr']), 0, text(t))
+  assert.deepEqual(t.outward, pushed(t))
 })
 
 test('args named with --args are held to the whole branch too', async () => {

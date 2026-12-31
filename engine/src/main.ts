@@ -384,8 +384,8 @@ function freeOf(p: Prior | { refused: string }): string[] {
   const ok = approvedBy(p)
   if ('not' in ok || 'refused' in p) return []
   const place = placeOf(p.cwd)
-  const { base, branch } = (p.args ?? {}) as Record<string, unknown>
-  if ('problem' in place || typeof branch !== 'string' || partOf(p.cwd, place.onto, base, ok.sha)) return []
+  const { branch } = (p.args ?? {}) as Record<string, unknown>
+  if ('problem' in place || typeof branch !== 'string' || partOf(p.cwd, place.onto, p.args, ok.sha)) return []
   return freeLines({ repo: p.cwd, sha: ok.sha, branch, onto: place.onto, then: null, pushed: false })
 }
 
@@ -717,7 +717,7 @@ async function goneOnThen(got: Launched, then: Then | null, whole: Whole | undef
   const place = placeOf(p.cwd)
   if ('problem' in place) return nothingPushed(place.problem)
   const a = p.args as Record<string, unknown>
-  const part = partOf(p.cwd, place.onto, a.base)
+  const part = partOf(p.cwd, place.onto, a)
   if (part) return nothingPushed(part)
   const by = p.seatMap ? ruleFor(p.seatMap, 'reviewer').seat : null
   const builder = p.seatMap ? ruleFor(p.seatMap, 'fixer').seat : null
@@ -1063,7 +1063,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     maxAtOnce: o.atOnce,
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
-    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), own.onto === undefined ? null : partOf(cwd, own.onto, a.base), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
+    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },
     ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),

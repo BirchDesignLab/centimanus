@@ -144,13 +144,25 @@ export function placeOf(cwd: string): Place | { problem: string } {
   return { branch, onto: said.out.replace(/^origin\//, ''), base: base.out }
 }
 
-// Why a review from `base` on is of a part of the branch only: a pull request into `onto` holds every commit
-// since the two part, so it must read from there, or from before. Null when it reads them all. `head`: a
+// Why a review with these args is of a part of the branch only: a pull request into `onto` holds every commit
+// since the two part, so it must read from there, or from before. And the kit cuts each reviewer's diff to the
+// files of its slice (`slices`, branch-review.js of tare 1.7.26, read 12-31-26), so every file changed must be
+// in one: git is asked, with the names as the kit hands them to it. Null when all of it is read. `head`: a
 // commit of the branch.
-export function partOf(cwd: string, onto: string, base: unknown, head = 'HEAD'): string | null {
+export function partOf(cwd: string, onto: string, args: unknown, head = 'HEAD'): string | null {
+  const a = (args ?? {}) as { base?: unknown; head?: unknown; slices?: unknown }
+  const part = (what: string): string => `${what}: it is of a part of what a pull request would hold. Review all of it with "engine -- review"`
   const from = git(cwd, ['merge-base', `refs/remotes/origin/${onto}`, head]).out
-  if (typeof base === 'string' && base && git(cwd, ['merge-base', '--is-ancestor', base, from]).ok) return null
-  return `the review reads from ${String(base).slice(0, 12)} on, and the branch parts from ${onto} at ${from.slice(0, 12)}: it is of a part of what a pull request would hold. Review all of it with "engine -- review"`
+  if (typeof a.base !== 'string' || !a.base || !git(cwd, ['merge-base', '--is-ancestor', a.base, from]).ok) return part(`the review reads from ${String(a.base).slice(0, 12)} on, and the branch parts from ${onto} at ${from.slice(0, 12)}`)
+  if (a.slices === undefined || a.slices === null) return null
+  const files = (Array.isArray(a.slices) ? a.slices : []).flatMap((s: { files?: unknown } | null) => (Array.isArray(s?.files) ? s.files.map(String) : []))
+  const changed = (only: string[]) => git(cwd, ['diff', '--name-only', '--no-renames', `${a.base}..${typeof a.head === 'string' ? a.head : head}`, '--', ...only])
+  // With no file named git would take them all.
+  const [all, read] = [changed([]), files.length ? changed(files) : { ok: true, out: '' }]
+  if (!all.ok || !read.ok) return part("which of the branch's files the review's slices hold cannot be told")
+  const held = new Set(read.out.split('\n'))
+  const left = all.out.split('\n').filter((f) => f && !held.has(f))
+  return left.length ? part(`${left.length} file(s) that the branch changes are in none of the review's slices, the first ${left[0]}`) : null
 }
 
 // The kit's own script, beside the wave's or in the kit installed in the repo.

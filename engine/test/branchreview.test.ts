@@ -8,7 +8,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { JOURNAL_FILE } from '../src/journal.ts'
 import { runsDir } from '../src/paths.ts'
-import { REVIEW_CAP, approvedBy, builderTold, buildersOf, nothingAsked, ownWork, parseReview, placeOf, pushApproved, reviewArgs, reviewSeats, takeReview, whoReviews } from '../src/review.ts'
+import { REVIEW_CAP, approvedBy, builderTold, buildersOf, nothingAsked, ownWork, parseReview, partOf, placeOf, pushApproved, reviewArgs, reviewSeats, takeReview, whoReviews } from '../src/review.ts'
 import type { Tree } from '../src/preflight.ts'
 import type { Runs } from '../src/review.ts'
 import { ruleFor } from '../src/runtime.ts'
@@ -83,6 +83,18 @@ test('a review is of the branch from where it parts with the one a pull request 
   assert.equal((placeOf(r.dir) as { base: string }).base, r.base)
   sh(r.dir, 'checkout', '-q', '--detach')
   assert.match(problem(r.dir), /^no branch is checked out/)
+})
+
+test('slices read the whole branch only when each changed file is in one: a folder holds what is under it, and a renamed file is both its names', () => {
+  const r = lane()
+  const part = (...slices: string[][]) => partOf(r.dir, 'main', { base: r.base, head: 'HEAD', slices: slices.map((files) => ({ tier: 't', files })) })
+  fs.mkdirSync(path.join(r.dir, 'src'))
+  sh(r.dir, 'mv', 'README.md', 'src/read.md')
+  sh(r.dir, 'commit', '-q', '-m', 'moved')
+  assert.equal(part(['src'], ['README.md']), null)
+  assert.match(part(['src']) ?? '', /1 file\(s\) .* the first README\.md/)
+  assert.match(part([]) ?? '', /2 file\(s\)/)
+  assert.equal(partOf(r.dir, 'main', { base: r.base, head: 'HEAD', slices: null }), null)
 })
 
 test("where origin's default branch is not known it is not guessed: the command that sets it is named", () => {
