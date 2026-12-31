@@ -2,7 +2,7 @@
 // asks through a file beside the run's registration, which the run looks for every second (runtime.ts)
 // and takes away. No process is ended from here. Whatever is not running is left as it is.
 //
-// Exit codes: 0 the run has taken the request and is ending, 1 it was over or its process is gone, 2 wrong
+// Exit codes: 0 the run has taken the request and is ending, or what its launch does after it is, 1 it was over or its process is gone, 2 wrong
 // usage or no such run, 5 it is running and has not taken the request yet.
 
 import fs from 'node:fs'
@@ -23,7 +23,20 @@ const LOOK_MS = 250
 const LOOKS = 24 // six seconds: the run looks every second, and may be busy for one
 
 export async function stopRun(runId: string, data: string, d: { owner: (runId: string) => Promise<Owner>; sleep: (ms: number) => Promise<void>; say: (line: string) => void }): Promise<number> {
-  const over = (): number => {
+  const file = stopFile(data, runId)
+  const over = async (): Promise<number> => {
+    // Its launch may have more to do, a review and a push: that is stopped by the same request, which the
+    // launch looks for once the run is over (wholeLaunch in main.ts).
+    const p = readPrior(data, runId)
+    if (!('refused' in p) && p.launch?.goesOn === true) {
+      fs.writeFileSync(file, '')
+      for (let n = 0; n < LOOKS && fs.existsSync(file); n++) await d.sleep(LOOK_MS)
+      if (!fs.existsSync(file)) {
+        d.say(`run ${runId} is over, and what its launch had still to do is stopped: nothing more is started, and nothing is pushed`)
+        return 0
+      }
+      fs.rmSync(file, { force: true })
+    }
     d.say(`run ${runId} is over. Nothing was changed. What it came to: npm run engine -- wait ${runId}`)
     return 1
   }
@@ -39,7 +52,6 @@ export async function stopRun(runId: string, data: string, d: { owner: (runId: s
     d.say(`run ${runId} is not running: its journal has no end and no process holds its checkout. Nothing was changed. See what it left: npm run engine -- clear ${runId}`)
     return 1
   }
-  const file = stopFile(data, runId)
   // One that is there already is the same request.
   fs.writeFileSync(file, '')
   for (let n = 0; n < LOOKS; n++) {
