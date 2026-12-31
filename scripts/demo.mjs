@@ -28,6 +28,7 @@ import { buildRun, cutRun, readReplies } from '../server/src/run.ts'
 import { createRuns, summary } from '../server/src/runs.ts'
 import { engineChild } from '../server/src/child.ts'
 import { createGo, runWaits } from '../server/src/go.ts'
+import { leftFor } from '../server/src/left.ts'
 import { writeEngineRun } from './demo-engine.mjs'
 import { writeAskingRun } from './demo-go.mjs'
 import { createDemoWire } from './demo-wire.mjs'
@@ -280,7 +281,7 @@ const go = createGo({
   conduct: work.conduct,
   key,
   work,
-  runs: { waits: (run) => runWaits(store.all(), run), known: (run) => Boolean(store.get(run)?.engine), look: (run) => void engine.look(run) },
+  runs: { waits: (what) => runWaits(store.all(), what), known: (run) => Boolean(store.get(run)?.engine), over: (run) => store.get(run)?.ended === true, left: (what) => leftFor(store.get(what.run)?.engine ?? null, engine.registration(what.run)?.runDir ?? null, what), look: (run) => void engine.look(run) },
 })
 const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, key, work, go, talk })
 notify = () => app.notify()

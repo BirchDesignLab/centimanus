@@ -194,6 +194,8 @@ export interface RowEngine {
   // How it ended, or null while it has not.
   how: EngineRun['how']
   next: EngineRun['next']
+  what: EngineRun['what']
+  stopPoint: string | null
   // Its owner stopped touching the checkout's lock and the run never said it ended.
   notRunning: boolean
   task: string | null
@@ -856,11 +858,28 @@ export interface Work {
 
 // ---------- start, answer, stop, done and rule, from the page ----------
 
-// What is to be looked at: a step to start, or the answer to a run that waits for one. `on` and `cap` only
-// where the step names none; `push`: when it is complete, push it and open a pull request.
-export type GoWhat =
-  | { step: { project: string; program: string; id: string }; on?: 'claude' | 'codex'; cap?: number; push?: boolean }
-  | { run: string; answer: string; cap?: number }
+// What a run left to be ruled on (left.ts). `decide`: what its stop takes decisions on, all of them or none.
+// `others`: what it left beside those, only shown, with how many `more`. `problem`: its own words for why it
+// stopped. `asIs`: a review may be made again with the args it has, null for what is no review. `severity` only where it was said.
+export interface LeftItem {
+  id: string
+  text: string
+  severity: string | null
+}
+export type RunLeft = { known: true; decide: LeftItem[]; others: LeftItem[]; more: number; problem: string | null; asIs: boolean | null } | { known: false; why: string }
+
+export interface GoDecision {
+  item: string
+  decision: 'fix' | 'stands' | 'verified'
+  reason: string
+}
+// How a run is gone on from: as it is, with an answer to its question, or with a decision on each finding
+// it left. Which of them is the run's own is `runWaits` in go.ts.
+export type GoRun = { run: string; cap?: number } | { run: string; answer: string; cap?: number } | { run: string; decisions: GoDecision[]; cap?: number }
+// What is to be looked at: a step to start, or a run to go on from. `on` and `cap` only where the step names
+// none; `push`: when it is complete, push it and open a pull request; `after`: the step's newest run, which
+// died, when the step is to be started again.
+export type GoWhat = { step: { project: string; program: string; id: string }; on?: 'claude' | 'codex'; cap?: number; push?: boolean; after?: string } | GoRun
 
 // The launch as the engine would make it, in the engine's words. `folder`: whether the step's folder was
 // made for it, and from what; null for a run, which goes on where it was.
@@ -893,6 +912,8 @@ export interface Go {
   look(input: { key: string; what: GoWhat }): Promise<GoLookAnswer>
   start(input: { key: string; ticket: string }): Promise<GoStartAnswer>
   stop(input: { key: string; run: string }): Promise<GoActAnswer>
+  // What a run that died left, as the engine says it; with `release`, its checkout is given back.
+  clear(input: { key: string; run: string; release: boolean }): Promise<GoActAnswer>
   done(input: { key: string; project: string; program: string; step: string }): Promise<GoActAnswer>
   rule(input: { key: string; project: string; program: string; ruling: string; text: string }): Promise<GoActAnswer>
 }

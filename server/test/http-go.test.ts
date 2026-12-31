@@ -20,8 +20,10 @@ const RUN = 'en_abcdefgh00000001'
 const IN = { key: KEY, project: 'p', program: 'q' }
 const POSTS: [string, object][] = [
   ['/api/go/look', { key: KEY, what: { run: RUN, answer: 'words of my own' } }],
+  ['/api/go/look', { key: KEY, what: { run: RUN, decisions: [{ item: 'S1', decision: 'fix', reason: 'words of my own' }] } }],
   ['/api/go/start', { key: KEY, ticket: 'a-ticket' }],
   ['/api/go/stop', { key: KEY, run: RUN }],
+  ['/api/go/clear', { key: KEY, run: RUN, release: false }],
   ['/api/work/done', { ...IN, step: 's' }],
   ['/api/work/rule', { ...IN, ruling: 'r', text: 'words of my own' }],
 ]
@@ -50,7 +52,7 @@ async function appWith(t: TestContext, go: Go | undefined, lines: string[] = [],
 function madeGo(answer: () => Promise<unknown>) {
   const asked: [string, unknown][] = []
   const each = (name: string) => (input: unknown) => (asked.push([name, input]), answer())
-  return { asked, go: { look: each('look'), start: each('start'), stop: each('stop'), done: each('done'), rule: each('rule') } as Go }
+  return { asked, go: { look: each('look'), start: each('start'), stop: each('stop'), clear: each('clear'), done: each('done'), rule: each('rule') } as Go }
 }
 const taken = async (): Promise<unknown> => ({ ok: true, line: 'l' })
 

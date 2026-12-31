@@ -13,6 +13,7 @@ import { transcripts } from './reads.ts'
 import { repoLookup } from './repo.ts'
 import { createRoom, engineRoom, setInput } from './room.ts'
 import type { Room } from './room.ts'
+import { readLeft } from './left.ts'
 import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
 import type { RunsSource } from './runs.ts'
@@ -98,7 +99,7 @@ const NO_WORK: Work = { programs: async () => NOT_READ_WORK, program: async () =
 
 const GO_FAILED = 'the inbox failed at this. Look at the inbox before you try again'
 const none = async () => ({ ok: false, error: 'this server starts nothing', key: false, began: 'no' }) as const
-const NO_GO: Go = { look: none, start: none, stop: none, done: none, rule: none }
+const NO_GO: Go = { look: none, start: none, stop: none, clear: none, done: none, rule: none }
 
 const TALK_STATUS: Record<string, number> = { 'bad request': 400, 'no conversation': 404, stopped: 503 }
 const talkStatus = (a: TalkAnswer): number => (a.ok ? 200 : (TALK_STATUS[a.code] ?? 422))
@@ -352,7 +353,7 @@ export function createApp(o: AppOptions): App {
     // the same check as its other acts below, and the key before the engine is started. The body is checked
     // against a fixed list and the spec is built from the checked parts.
     if (p === '/api/room/set') return theirs(req, res, setInput, async (i) => {
-      const checked = await key(i.key)
+      const checked = await key(i.pairing)
       return checked.ok ? room.set(i.spec) : checked
     })
     // The wire: who is on it, what each holds, what they say and what they ask. Answered at once from
@@ -362,11 +363,12 @@ export function createApp(o: AppOptions): App {
       return jsonText(res, 200, textOfWire())
     }
     // What a paired browser may do: answer an ask on the wire, look at a start and make it, stop a run,
-    // and record a done or a ruling. All of them are held to the same (theirs), and each checks the key.
+    // see to one that died, and record a done or a ruling. All of them are held to the same (theirs), and each checks the key.
     if (p === '/api/wire/answer') return theirs(req, res, answerInput, (i) => wire.answer(i), { error: 'the wire could not answer' })
     if (p === '/api/go/look') return theirs(req, res, lookInput, (i) => go.look(i))
     if (p === '/api/go/start') return theirs(req, res, startInput, (i) => go.start(i), { error: GO_FAILED, began: 'not known' })
     if (p === '/api/go/stop') return theirs(req, res, actInput.stop, (i) => go.stop(i))
+    if (p === '/api/go/clear') return theirs(req, res, actInput.clear, (i) => go.clear(i))
     if (p === '/api/work/done') return theirs(req, res, actInput.done, (i) => go.done(i))
     if (p === '/api/work/rule') return theirs(req, res, actInput.rule, (i) => go.rule(i))
     // A build: the programs the records keep, and where each step of one stands, as the atlas says
@@ -410,7 +412,7 @@ export function createApp(o: AppOptions): App {
       const run = RUN_ID.test(r[2]) || ENGINE_RUN_ID.test(r[2]) ? runs.get(id, r[2]) : null
       return run ? json(res, 200, run) : json(res, 404, { error: 'no such run' })
     }
-    const m = /^\/api\/sessions\/([\w-]{1,80})(?:\/(seen|unseen|snooze|forget|trail))?$/.exec(p)
+    const m = /^\/api\/sessions\/([\w-]{1,80})(?:\/(seen|unseen|snooze|forget|trail|left))?$/.exec(p)
     if (!m) return json(res, 404, { error: 'not found' })
     const id = m[1] ?? ''
     const action = m[2]
@@ -424,6 +426,14 @@ export function createApp(o: AppOptions): App {
       // A thread's row counts its helpers, which are sessions of their own.
       const detail = buildDetail(state, { ...c, agents: agentsOf(o.store.all(), c.now, c.unread) }, o.store.trailPage(id, { limit: TRAIL_FIRST, kinds: TRAIL_KEY }).items, o.store.trailCounts(id))
       return detail ? json(res, 200, detail) : json(res, 404, { error: 'no such session' })
+    }
+
+    // What an engine run left to be ruled on, read from its own folder now. A result that cannot be read is an answer.
+    if (action === 'left') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
+      if (!state.engine) return json(res, 404, { error: 'no such engine run' })
+      const reg = engine?.registration(id) ?? null
+      return json(res, 200, reg ? await readLeft(state.engine, reg.runDir) : { known: false, why: 'its folder is not known here' })
     }
 
     // A page of the trail: ?kinds=you,turn&before=<event id>&limit=50. No kinds means every kind.

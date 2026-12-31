@@ -7,6 +7,7 @@ import { createApp } from './http.ts'
 import { Store } from './store.ts'
 import { conductorChild, engineChild } from './child.ts'
 import { createGo, runWaits } from './go.ts'
+import { leftFor } from './left.ts'
 import { createTalk } from './talk.ts'
 import { createWire, recordsFile } from './wire.ts'
 import { createWork } from './work.ts'
@@ -37,7 +38,7 @@ const go = createGo({
   conduct: conductorChild(dataDir()),
   key: wire.key,
   work,
-  runs: { waits: (run) => runWaits(store.all(), run), known: (run) => Boolean(store.get(run)?.engine), look: (run) => void engine.look(run) },
+  runs: { waits: (what) => runWaits(store.all(), what), known: (run) => Boolean(store.get(run)?.engine), over: (run) => store.get(run)?.ended === true, left: (what) => leftFor(store.get(what.run)?.engine ?? null, engine.registration(what.run)?.runDir ?? null, what), look: (run) => void engine.look(run) },
 })
 const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, key: wire.key, work, go, talk })
 

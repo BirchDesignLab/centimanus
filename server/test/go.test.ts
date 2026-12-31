@@ -11,13 +11,15 @@ import type { TestContext } from 'node:test'
 import { conductorChild, engineChild } from '../src/child.ts'
 import type { Engine, Ran } from '../src/child.ts'
 import { actInput, createGo, GO_KEPT_MS, lookInput, ON_MS, runWaits, startInput, TICKET_MS } from '../src/go.ts'
-import type { GoLookAnswer, GoStartAnswer, GoWhat, SessionState, WorkProgramAnswer } from '../src/types.ts'
+import type { GoLookAnswer, GoRun, GoStartAnswer, GoWhat, SessionState, WorkProgramAnswer } from '../src/types.ts'
+import { known } from '../../conductor/src/known.ts'
+import { decisionIn } from '../../engine/src/continue.ts'
 import { LOOK_GOOD_MS } from '../../engine/src/show.ts'
 import { open } from '../../records/src/db.ts'
 import { put } from '../../records/src/records.ts'
 import { pair } from '../../wire/src/page.ts'
 import { createWire } from '../src/wire.ts'
-import { NOW, step, viewWith } from './build-fixtures.ts'
+import { asking, NOW, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
 const KEY = 'k'.repeat(32)
@@ -25,12 +27,12 @@ const DIGEST = `${'a'.repeat(64)}.${'b'.repeat(44)}`
 const RUN = 'en_abcdefgh00000001'
 const LOOK = { digest: DIGEST, title: 'Say hello', name: 'Say hello', repo: 'C:\\work\\example-b-a', branch: 'b-a', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['every label: codex'], problems: [], notes: [], notChecked: ['a ping'] }
 const FOLDER = { folder: 'C:\\work\\example-b-a', made: true, branch: 'b-a', head: 'c'.repeat(40), from: 'origin/main' }
-const PLAN = { folder: { stdout: FOLDER }, show: { stdout: LOOK }, start: { id: RUN }, stop: { stdout: 'taken\n' } }
+const PLAN = { folder: { stdout: FOLDER }, show: { stdout: LOOK }, start: { id: RUN }, stop: { stdout: 'taken\n' }, clear: { stdout: 'what it left\n' } }
 
 const STEPS: With = { steps: [step('a', [], { on: 'codex', cap: 3, brief: 'C:/briefs/a.md' })] }
 const WHAT = { step: { project: 'example', program: 'site', id: 'a' } }
 
-function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine; waitMs?: number; waits?: (run: string) => string | null } = {}) {
+function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine; waitMs?: number; waits?: (what: GoRun) => string | null; over?: () => boolean; left?: () => { left: string } | { why: string } } = {}) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-go-'))
   t.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))
   const plan = (p: object): void => fs.writeFileSync(path.join(data, 'plan.json'), JSON.stringify(p))
@@ -49,7 +51,7 @@ function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine
       anew: async () => (seen.reads++, 'known' in build ? build : { known: true, at, view: viewWith(build), failed: null }),
       forget: () => void seen.forgot++,
     },
-    runs: { waits: o.waits ?? ((run) => (run === RUN ? null : `no engine run ${run} is known here`)), known: (run) => run === RUN, look: (run) => void seen.looked.push(run) },
+    runs: { waits: o.waits ?? (({ run }) => (run === RUN ? null : `no engine run ${run} is known here`)), known: (run) => run === RUN, over: o.over ?? (() => false), left: async () => o.left?.() ?? { left: '' }, look: (run) => void seen.looked.push(run) },
     now: () => at,
     waitMs: o.waitMs ?? 20_000,
   })
@@ -164,7 +166,7 @@ test('a wrong key: nothing is run, the atlas is not asked, and nothing is said o
   const ticket = await b.ticket()
   const [calls, reads] = [b.calls().length, b.seen.reads]
   const wrong = 'w'.repeat(32)
-  const said = [await b.look(WHAT, wrong), await b.start(ticket, wrong), await b.go.stop({ key: wrong, run: RUN }), await b.go.done({ key: wrong, project: 'example', program: 'site', step: 'a' }), await b.go.rule({ key: wrong, project: 'example', program: 'site', ruling: 'x', text: 'y' })]
+  const said = [await b.look(WHAT, wrong), await b.start(ticket, wrong), await b.go.stop({ key: wrong, run: RUN }), await b.go.clear({ key: wrong, run: RUN, release: false }), await b.go.done({ key: wrong, project: 'example', program: 'site', step: 'a' }), await b.go.rule({ key: wrong, project: 'example', program: 'site', ruling: 'x', text: 'y' })]
   for (const a of said) assert.deepEqual({ ...a, began: undefined }, { ok: false, error: 'that is not the key', key: true, began: undefined })
   assert.deepEqual([b.calls().length, b.seen.reads, b.seen.conducted], [calls, reads, []])
   assert.ok((await b.start(ticket)).ok, 'and the ticket is still good for who has the key')
@@ -190,10 +192,10 @@ test('through the real wire: with no browser paired every act says how to pair a
     data: b.data, db: 'none', engine: engineChild(b.data, path.join(import.meta.dirname, 'stand-in-engine.mjs')), key: wire.key,
     conduct: async (args) => (conducted.push(args), { started: true, code: 0, stdout: 'ok', stderr: '', timedOut: false }),
     work: { anew: async () => (reads++, { known: true, at: NOW, view: viewWith(STEPS), failed: null }), forget: () => {} },
-    runs: { waits: () => null, known: () => true, look: () => {} },
+    runs: { waits: () => null, known: () => true, over: () => false, left: async () => ({ left: '' }), look: () => {} },
   })
   const at = { project: 'example', program: 'site' }
-  const all = async (key: string): Promise<{ ok: boolean }[]> => [await go.look({ key, what: WHAT }), await go.start({ key, ticket: 'x' }), await go.stop({ key, run: RUN }), await go.done({ key, ...at, step: 'a' }), await go.rule({ key, ...at, ruling: 'r', text: 't' })]
+  const all = async (key: string): Promise<{ ok: boolean }[]> => [await go.look({ key, what: WHAT }), await go.start({ key, ticket: 'x' }), await go.stop({ key, run: RUN }), await go.clear({ key, run: RUN, release: false }), await go.done({ key, ...at, step: 'a' }), await go.rule({ key, ...at, ruling: 'r', text: 't' })]
   for (const a of await all(KEY)) no(a, /no browser is paired with this machine: run npm run wire -- pair/)
   assert.equal(fs.existsSync(path.join(b.data, 'go')), false)
 
@@ -272,25 +274,199 @@ test('a look with a problem says it and gives no ticket', async (t) => {
 })
 
 test('an answer goes only to a run that is known here and waits for one', async (t) => {
-  const b = bench(t, { waits: (run) => (run === RUN ? 'it is still going' : 'no such run') })
+  const b = bench(t, { waits: ({ run }) => (run === RUN ? 'it is still going' : 'no such run') })
   no(await b.look({ run: RUN, answer: 'yes' }), /still going/)
   no(await b.look({ run: 'en_other00000', answer: 'yes' }), /no such run/)
   assert.deepEqual([b.calls(), b.seen.reads], [[], 0])
 })
 
-test('which runs wait: one that returned with a question, and that no later run in its checkout went on from', () => {
-  const run = (id: string, engine: object | null, over: object = {}): SessionState => ({ id, cwd: 'C:/w/a', firstEventAt: 1, ended: true, engine: engine && { how: 'returned', next: 'answer', what: 'stopped', sessions: [], ...engine }, ...over }) as unknown as SessionState
-  assert.equal(runWaits([run('a', {})], 'a'), null)
-  assert.match(runWaits([run('a', {})], 'b') ?? '', /no engine run b/)
-  assert.match(runWaits([run('a', null)], 'a') ?? '', /no engine run a/)
-  assert.match(runWaits([run('a', { how: null, next: null }, { ended: false })], 'a') ?? '', /not ended/)
-  for (const next of ['nothing', 'rule', 'new-wave', 'fresh-review', 'adjudicate', null]) assert.match(runWaits([run('a', { next })], 'a') ?? '', /does not wait for an answer/, String(next))
-  assert.match(runWaits([run('a', { how: 'capped' })], 'a') ?? '', /does not wait/)
-  assert.match(runWaits([run('a', {}), run('b', {}, { firstEventAt: 2, cwd: 'C:\\w\\a' })], 'a') ?? '', /later run/)
+const DECISIONS = [{ item: 'spec:S1', decision: 'fix' as const, reason: 'Do "it";\n$(x) = y' }, { item: 'IC1', decision: 'stands' as const, reason: 'as it is' }]
+const asWas = (run: string): GoRun => ({ run })
+const withText = (run: string): GoRun => ({ run, answer: 'x' })
+const withDecisions = (run: string): GoRun => ({ run, decisions: DECISIONS })
+
+test('which runs are gone on from, and in which way: the one the run ended for, and no other', () => {
+  const run = (id: string, engine: object | null, over: object = {}): SessionState => ({ id, cwd: 'C:/w/a', firstEventAt: 1, ended: true, engine: engine && { script: 'sdd-task.js', how: 'returned', next: 'answer', stopPoint: 'implementer', what: 'stopped', sessions: [], ...engine }, ...over }) as unknown as SessionState
+  const waits = (what: GoRun, ...states: SessionState[]): string | null => runWaits(states, what)
+  const ways = { bare: asWas('a'), text: withText('a'), decisions: withDecisions('a') }
+  const table: [object, keyof typeof ways | null][] = [
+    [{}, 'text'],
+    [{ stopPoint: 'precondition:verifyHead' }, 'text'],
+    [{ stopPoint: 'ruler-concerns' }, 'decisions'],
+    [{ stopPoint: 'ruler-review' }, 'decisions'],
+    [{ stopPoint: 'fixer-r1' }, null],
+    [{ stopPoint: 'fixer-r2' }, null],
+    [{ stopPoint: null }, null],
+    [{ script: 'branch-review.js', stopPoint: 'fixer' }, null],
+    [{ next: 'new-wave' }, 'bare'],
+    [{ script: 'branch-review.js', next: 'fresh-review' }, 'bare'],
+    [{ how: 'threw', next: null }, 'bare'],
+    [{ how: 'interrupted', next: null }, 'bare'],
+    [{ how: 'precondition', next: null }, null],
+    ...['nothing', 'rule', 'adjudicate', null].map((next): [object, null] => [{ next }, null]),
+  ]
+  for (const [engine, way] of table)
+    for (const [name, what] of Object.entries(ways)) assert.equal(waits(what, run('a', engine)) === null, name === way, `${JSON.stringify(engine)} ${name}`)
+
+  assert.match(waits(asWas('a'), run('a', { how: 'capped', next: null })) ?? '', /used its whole cap: say how many/)
+  assert.equal(waits({ run: 'a', cap: 3 }, run('a', { how: 'capped', next: null })), null)
+  assert.match(waits({ run: 'a', answer: 'x', cap: 3 }, run('a', { how: 'capped', next: null })) ?? '', /no other way/)
+
+  assert.match(waits(withText('b'), run('a', {})) ?? '', /no engine run b/)
+  assert.match(waits(withText('a'), run('a', null)) ?? '', /no engine run a/)
+  assert.match(waits(withText('a'), run('a', { how: null, next: null }, { ended: false })) ?? '', /not ended/)
   // A launch that was refused never ran: it goes on from nobody, and a real one before it still does.
+  const later = run('b', {}, { firstEventAt: 2, cwd: 'C:\\w\\a' })
   const refused = run('r', { how: 'precondition', next: null }, { firstEventAt: 3 })
-  assert.equal(runWaits([run('a', {}), refused], 'a'), null)
-  assert.match(runWaits([run('a', {}), run('b', {}, { firstEventAt: 2 }), refused], 'a') ?? '', /later run/)
+  for (const [engine, what] of [[{}, ways.text], [{ next: 'new-wave' }, ways.bare], [{ stopPoint: 'ruler-review' }, ways.decisions]] as [object, GoRun][]) {
+    assert.match(waits(what, run('a', engine), later) ?? '', /later run/)
+    assert.equal(waits(what, run('a', engine), refused), null)
+    assert.match(waits(what, run('a', engine), later, refused) ?? '', /later run/)
+  }
+})
+
+test('a run is gone on from as it is, or with each decision: no shell, and the engine reads what was typed', async (t) => {
+  const b = bench(t)
+  await b.ticket({ run: RUN })
+  await b.ticket({ run: RUN, cap: 4 })
+  const ticket = await b.ticket({ run: RUN, decisions: DECISIONS, cap: 2 })
+  const said = DECISIONS.flatMap((d) => ['--decide', `${d.item}=${d.decision}:${d.reason}`])
+  assert.deepEqual(b.calls(), [['continue', RUN, '--show'], ['continue', RUN, '--cap', '4', '--show'], ['continue', RUN, ...said, '--cap', '2', '--show']])
+  assert.deepEqual(said.filter((x) => x !== '--decide').map(decisionIn), DECISIONS)
+  assert.ok((await b.start(ticket)).ok)
+  assert.deepEqual(b.starts()[0]?.slice(0, 8), ['continue', RUN, ...said, '--cap', '2'])
+})
+
+// ---------- every way through, held to the same ----------
+
+const dead: With = { ...STEPS, runs: { a: [run(RUN, { ownerAlive: known(false) })] } }
+const AFTER = { ...WHAT, after: RUN }
+const WAYS: [string, GoWhat, With][] = [
+  ['as it is', { run: RUN }, STEPS],
+  ['as it is, with a cap', { run: RUN, cap: 2 }, STEPS],
+  ['decisions', { run: RUN, decisions: DECISIONS }, STEPS],
+  ['a step again', AFTER, dead],
+]
+for (const [name, what, build] of WAYS)
+  test(`${name}: a wrong key, a used ticket, a changed run and a second click start nothing`, async (t) => {
+    let waits: string | null = null
+    let left = 'one'
+    const b = bench(t, { build, waits: () => waits, left: () => ({ left }) })
+    no(await b.look(what, 'w'.repeat(32)), /not the key/)
+    assert.deepEqual([b.calls(), b.seen.reads], [[], 0])
+
+    const ticket = await b.ticket(what)
+    no(await b.start(ticket, 'w'.repeat(32)), /not the key/)
+    assert.equal(b.starts().length, 0)
+    // Two clicks at one moment, and one after.
+    const both = await Promise.all([b.start(ticket), b.start(ticket)])
+    assert.equal(both.filter((a) => a.ok).length >= 1, true)
+    assert.deepEqual(await b.start(ticket), { ok: true, run: RUN })
+    assert.equal(b.starts().length, 1)
+    await settled(b.data)
+
+    const old = await b.ticket(what)
+    b.later(TICKET_MS)
+    no(await b.start(old), /no longer/)
+    if ('run' in what) {
+      const read = await b.ticket(what)
+      left = 'two'
+      no(await b.start(read), /what the run left was changed/)
+    }
+    const other = await b.ticket(what)
+    waits = 'a later run has gone on'
+    b.build({ ...STEPS, runs: { a: [run('en_newer0000001', { ownerAlive: known(false) }), run(RUN, { ownerAlive: known(false) })] } })
+    no(await b.start(other), 'run' in what ? /later run/ : /en_newer0000001/)
+    assert.equal(b.starts().length, 1)
+  })
+
+test('what a run left that cannot be read, or does not go with what is asked, ends the look before the engine is asked', async (t) => {
+  const b = bench(t, { left: () => ({ why: 'it cannot be read' }) })
+  no(await b.look({ run: RUN, decisions: DECISIONS }), /cannot be read/)
+  assert.deepEqual(b.calls(), [])
+})
+
+test('a reason goes to the engine and nowhere else: no answer, no error, no name of a file', async (t) => {
+  const b = bench(t)
+  const mark = 'zebra "quoted";\nline = two'
+  const what: GoWhat = { run: RUN, decisions: [{ item: 'S1', decision: 'fix', reason: mark }] }
+  const said: unknown[] = [await b.look(what)]
+  const ticket = await b.ticket(what)
+  b.plan({ ...PLAN, start: { code: 7 } })
+  said.push(await b.start(ticket))
+  await settled(b.data)
+  said.push(fs.readdirSync(b.data, { recursive: true }))
+  assert.equal(JSON.stringify(said).includes('zebra'), false)
+  assert.equal(b.starts()[0]?.[3], `S1=fix:${mark}`)
+})
+
+// ---------- a step whose run died ----------
+
+test('a step whose newest run died is started again with its own launch, and the look names that run', async (t) => {
+  const b = bench(t, { build: dead })
+  no(await b.look(), /not clear to start/)
+  const l = await b.look(AFTER)
+  assert.ok(l.ok && l.ticket)
+  assert.deepEqual(l.look.notes, [`run ${RUN} died: this starts its step again from the beginning`, ...LOOK.notes])
+  assert.deepEqual(b.calls()[1], ['brief', 'C:/briefs/a.md', '--on', 'codex', '--repo', 'C:/work/example-b-a', '--cap', '3', '--show'])
+  assert.deepEqual(await b.start(l.ticket), { ok: true, run: RUN })
+})
+
+test('not for another run, one that lives or ended, a step that is clear, or one somebody took', async (t) => {
+  const b = bench(t, { build: dead })
+  no(await b.look({ ...WHAT, after: 'en_other00000001' }), /not one to start again after run en_other00000001/)
+  const ticket = await b.ticket(AFTER)
+  const had = b.calls().length
+  for (const now of [STEPS, { ...STEPS, runs: { a: [run(RUN)] } }, { ...STEPS, runs: { a: [asking(RUN, 'which?')] } }, { ...dead, held: { a: 'lane two' } }]) {
+    b.build(now)
+    no(await b.look(AFTER), /not one to start again/)
+  }
+  no(await b.start(ticket), /not one to start again/)
+  assert.deepEqual([b.calls().length, b.starts().length], [had, 0])
+})
+
+test('what a dead run left is shown whole, and its folder is given back only after that, once for each showing', async (t) => {
+  const long = `${'a line of it\n'.repeat(400)}the end`
+  const b = bench(t, { plan: { ...PLAN, clear: { stdout: long } } })
+  const clear = (release: boolean) => b.go.clear({ key: KEY, run: RUN, release })
+  no(await clear(true), /see what it left first/)
+  assert.deepEqual(b.calls(), [])
+  assert.deepEqual(await clear(false), { ok: true, line: long })
+  assert.ok((await clear(true)).ok)
+  no(await clear(true), /see what it left first/)
+  assert.deepEqual(b.calls(), [['clear', RUN], ['clear', RUN, '--release']])
+  await clear(false)
+  b.later(TICKET_MS)
+  no(await clear(true), /see what it left first/)
+  no(await b.go.clear({ key: KEY, run: 'en_other00000001', release: false }), /no engine run/)
+  // The owner lives: the engine refuses, and its words are the answer. That is no showing.
+  b.plan({ ...PLAN, clear: { code: 1, stderr: 'its owner is running\n' } })
+  no(await clear(false), /^its owner is running$/)
+  no(await clear(true), /see what it left first/)
+  assert.equal(b.calls().length, 4)
+  const ended = bench(t, { over: () => true })
+  no(await ended.go.clear({ key: KEY, run: RUN, release: false }), /did not die/)
+  assert.deepEqual(ended.calls(), [])
+})
+
+test('decisions are held to their form and to one length together, and a body that says two ways is refused', () => {
+  const d = (over: object = {}): object => ({ item: 'S1', decision: 'fix', reason: 'r', ...over })
+  const input = (what: object) => lookInput({ key: KEY, what })
+  const of = (...decisions: unknown[]) => input({ run: RUN, decisions })
+  assert.ok('input' in of(d(), d({ item: 'S2' })))
+  assert.ok('input' in of(d({ reason: 'x'.repeat(7998) })))
+  assert.ok('input' in of(...Array.from({ length: 50 }, (_, i) => d({ item: `S${i}` }))))
+  for (const bad of [[], [d(), d()], [d({ decision: 'maybe' })], [d({ reason: ' ' })], [d({ reason: 'a\0b' })], [d({ item: 'a=b' })], [d({ item: '' })], [d({ more: 1 })], [7], [d({ reason: 'x'.repeat(7999) })], Array.from({ length: 51 }, (_, i) => d({ item: `S${i}` }))]) {
+    const got = of(...bad)
+    assert.ok('error' in got, JSON.stringify(bad).slice(0, 80))
+    assert.ok(!got.error.includes('xxx'))
+  }
+  assert.ok('error' in input({ run: RUN, decisions: [d()], answer: 'x' }))
+  assert.ok('error' in input({ ...AFTER, after: '../x' }))
+  assert.ok('error' in input({ ...AFTER, run: RUN }))
+  assert.ok('input' in input(AFTER))
+  assert.ok('error' in actInput.clear({ key: KEY, run: RUN }))
+  assert.ok('error' in actInput.clear({ key: KEY, run: 'C:/x', release: true }))
 })
 
 // ---------- a start that is refused ----------
@@ -575,7 +751,7 @@ test('the real conductor: a done and a ruling land in the records they are given
   const file = open(db)
   const program = { version: 1, name: 'site', repo: 'C:/work/example', base: 'main', steps: [{ id: 'try', kind: 'you' }, { id: 'a', kind: 'session', branch: 'b', needs: ['ruled:the-look'] }] }
   put(file, { project: 'example', root: null, kind: 'program', name: 'site', body: JSON.stringify(program), meta: {}, now: 1 })
-  const go = createGo({ data: b.data, db, engine: engineChild(b.data), conduct: conductorChild(b.data), key: async () => ({ ok: true }), work: { anew: async () => ({ known: false, at: 1, reason: '' }), forget: () => {} }, runs: { waits: () => '', known: () => false, look: () => {} } })
+  const go = createGo({ data: b.data, db, engine: engineChild(b.data), conduct: conductorChild(b.data), key: async () => ({ ok: true }), work: { anew: async () => ({ known: false, at: 1, reason: '' }), forget: () => {} }, runs: { waits: () => '', known: () => false, over: () => false, left: async () => ({ left: '' }), look: () => {} } })
   const at = { key: KEY, project: 'example', program: 'site' }
   const [done, ruled, refused] = [await go.done({ ...at, step: 'try' }), await go.rule({ ...at, ruling: 'the-look', text: 'warm,\nand "quiet"' }), await go.done({ ...at, step: 'a' })]
   assert.ok(done.ok && ruled.ok, JSON.stringify([done, ruled]))
@@ -592,10 +768,10 @@ test('the real conductor: a done and a ruling land in the records they are given
 
 test('a body is one of the forms, each field of its kind, and nothing else', () => {
   const step = WHAT.step
-  for (const what of [{ step }, { step, on: 'codex', cap: 1, push: false }, { run: RUN, answer: 'x'.repeat(8000) }, { run: RUN, answer: 'y', cap: 4 }]) assert.deepEqual(lookInput({ key: KEY, what }), { input: { key: KEY, what } })
+  for (const what of [{ step }, { step, on: 'codex', cap: 1, push: false }, { run: RUN, answer: 'x'.repeat(8000) }, { run: RUN, answer: 'y', cap: 4 }, { run: RUN }]) assert.deepEqual(lookInput({ key: KEY, what }), { input: { key: KEY, what } })
   const bad = [null, {}, [], 'x', { step, run: RUN, answer: 'x' }, { step: null }, { step: { ...step, id: '' } }, { step: { ...step, id: '--all' } }, { step: { ...step, project: 'a\u0000b' } }, { step: { ...step, more: 1 } }, { step: { project: 'p', program: 'q' } }]
   const more = [{ step, on: 'gemini' }, { step, on: ['codex'] }, { step, cap: 0 }, { step, cap: 1.5 }, { step, cap: '3' }, { step, cap: -1 }, { step, cap: 1e300 }, { step, push: 'yes' }, { step, then: 'pr' }, { step, args: ['--go'] }]
-  const runs = [{ run: RUN }, { run: RUN, answer: '' }, { run: RUN, answer: ' \n' }, { run: RUN, answer: 'x'.repeat(8001) }, { run: RUN, answer: 'a\u0000' }, { run: '../x', answer: 'x' }, { run: '--answer', answer: 'x' }, { run: RUN, answer: 'x', push: true }, { run: RUN, answer: 'x', cap: 0 }]
+  const runs = [{ run: RUN, answer: '' }, { run: RUN, answer: ' \n' }, { run: RUN, answer: 'x'.repeat(8001) }, { run: RUN, answer: 'a\u0000' }, { run: '../x', answer: 'x' }, { run: '--answer', answer: 'x' }, { run: RUN, answer: 'x', push: true }, { run: RUN, answer: 'x', cap: 0 }]
   for (const what of [...bad, ...more, ...runs]) assert.ok('error' in lookInput({ key: KEY, what }), JSON.stringify(what)?.slice(0, 80))
   for (const body of [null, [], {}, { what: { step } }, { key: '', what: { step } }, { key: 7, what: { step } }, { key: 'k'.repeat(300), what: { step } }, { key: KEY, what: { step }, args: [] }]) assert.ok('error' in lookInput(body), JSON.stringify(body))
 

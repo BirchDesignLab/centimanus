@@ -143,11 +143,11 @@ export function onPairing(changed: () => void): () => void {
 
 // Posts with the kept key what only a paired browser may do. A refused key is forgotten. Throws only when
 // the inbox was not reached, or was lost before it answered.
-async function withKey<A extends { ok: true }, N extends { ok: false; error: string; key: boolean }>(url: string, body: object, more: Omit<N, 'ok' | 'error' | 'key'>): Promise<A | N> {
+async function withKey<A extends { ok: true }, N extends { ok: false; error: string; key: boolean }>(url: string, body: object, more: Omit<N, 'ok' | 'error' | 'key'>, field = 'key'): Promise<A | N> {
   const not = (error: string, refused = false): N => ({ ...more, ok: false, error, key: refused }) as unknown as N
   const key = pairedKey()
   if (!key) return not('this browser is not paired', true)
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, ...body }) })
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ [field]: key, ...body }) })
   let said: { ok?: unknown; error?: unknown; key?: unknown }
   try {
     said = (await res.json()) as typeof said
@@ -173,8 +173,9 @@ export const goLook = (what: GoWhat): Promise<GoLookAnswer> => withKey<Of<GoLook
 export const goStart = async (ticket: string): Promise<GoStartAnswer> =>
   !isPaired() ? { ok: false, error: 'this browser is not paired', key: true, began: 'no' } : withKey<Of<GoStartAnswer, true>, Of<GoStartAnswer, false>>('/api/go/start', { ticket }, { began: 'not known' })
 const own = (url: string, body: object): Promise<GoActAnswer> => withKey<Of<GoActAnswer, true>, Of<GoActAnswer, false>>(url, body, {})
-// Changes one limit or reserve. The answer is the engine's result line, or its words for why not.
-export const setRoom = (vendor: 'claude' | 'codex', limit: 'five-hour' | 'weekly' | 'reserve' | 'weekly-reserve', value: number | 'default'): Promise<RoomSetAnswer> => own('/api/room/set', { vendor, limit, value })
+// Changes one limit or reserve, of which `key` is the name: the browser's own goes as `pairing`. The answer is
+// the engine's result line, or its words for why not.
+export const setRoom = (vendor: 'claude' | 'codex', key: 'five-hour' | 'weekly' | 'reserve' | 'weekly-reserve', value: number | 'default'): Promise<RoomSetAnswer> => withKey<Of<RoomSetAnswer, true>, Of<RoomSetAnswer, false>>('/api/room/set', { vendor, key, value }, {}, 'pairing')
 export const goStop = (run: string): Promise<GoActAnswer> => own('/api/go/stop', { run })
 type InProgram = { project: string; program: string }
 export const sayDone = (at: InProgram, step: string): Promise<GoActAnswer> => own('/api/work/done', { ...at, step })

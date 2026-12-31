@@ -12,7 +12,7 @@ const EMPTY: Typed = { text: '', on: '', cap: '', push: false }
 const only = (w: With): WorkStep => viewWith(w).steps[0] ?? assert.fail()
 const at = { project: 'example', program: 'site', id: 'a' }
 const LOOK: GoLook = { title: 'Say hello', repo: 'C:/work/x', branch: 'b', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['one', 'two'], problems: [], notes: [], notChecked: [], folder: null }
-const engine = (over: Partial<RowEngine>): RowEngine => ({ script: 'brief.js', how: 'returned', next: 'answer', notRunning: false, task: null, seats: [], attempts: 1, cap: 3, ...over })
+const engine = (over: Partial<RowEngine>): RowEngine => ({ script: 'brief.js', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', notRunning: false, task: null, seats: [], attempts: 1, cap: 3, ...over })
 
 test('the page asks for what the step leaves out, and for nothing it names', () => {
   assert.equal(fillOf(only({ steps: [step('a')], held: { a: 'ann' } })), null, 'and for nothing where a start is not clear')

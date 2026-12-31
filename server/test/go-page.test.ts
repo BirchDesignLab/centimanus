@@ -82,7 +82,7 @@ test('unpaired, the field to pair stands in place of the controls, once', async 
 
 test('what waits has its own control: an answer, a stop, a done, a ruling', async (t) => {
   const b = await browser(t)
-  const engine: RowEngine = { script: 's', how: 'returned', next: 'answer', notRunning: false, task: null, seats: [], attempts: 1, cap: 3 }
+  const engine: RowEngine = { script: 's', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', notRunning: false, task: null, seats: [], attempts: 1, cap: 3 }
   const answer = await b.detail({ steps: [step('a')], runs: { a: [asking(RUN, 'Which of the two, and why?')] } }, 'step:a', null, new Map([[RUN, engine]]))
   assert.match(answer, /Which of the two, and why\?/)
   assert.match(answer, /<textarea[^>]*your answer/)
@@ -197,7 +197,7 @@ test('a limit is posted with the key; one that is refused is forgotten, why is s
   b.store.type(id, { text: '77' })
   const { setRoom } = await b.module('/src/api.ts')
   await b.store.doAct(id, () => setRoom('claude', 'weekly', 77), () => {})
-  assert.deepEqual(b.posts, [{ url: '/api/room/set', body: { key: KEY, vendor: 'claude', limit: 'weekly', value: 77 } }])
+  assert.deepEqual(b.posts, [{ url: '/api/room/set', body: { pairing: KEY, vendor: 'claude', key: 'weekly', value: 77 } }])
   assert.equal(b.storage.has('inbox.pairing'), false)
   assert.match(await b.room(ROOM), /that is not the key.*Pairing key/s)
   b.storage.set('inbox.pairing', KEY)

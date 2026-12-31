@@ -218,3 +218,16 @@ test("a run whose last line is old but whose lock is fresh is running, on the ro
   await state()
   assert.deepEqual(await state(), ['working', false, 'running', null])
 })
+
+test("what a run left is read from the folder it is registered with, and from no name in an address", async () => {
+  const left = async (id: string, method = 'GET') => {
+    const r = await request(method, `/api/sessions/${encodeURIComponent(id)}/left`)
+    return [r.status, JSON.parse(r.text)] as [number, { known: boolean; why?: string }]
+  }
+  assert.equal(store.get(RUN)?.engine !== null, true)
+  assert.deepEqual(await left(RUN), [200, { known: false, why: 'its result is not there' }])
+  fs.writeFileSync(path.join(runDir, 'result.json'), JSON.stringify({ status: 'stopped' }))
+  assert.deepEqual(await left(RUN), [200, { known: true, decide: [], others: [], more: 0, problem: null, asIs: null }])
+  assert.equal((await left(RUN, 'POST'))[0], 405)
+  for (const id of ['en_unlisted1', runDir, '../engine-runs/en_abc123']) assert.equal((await left(id))[0], 404, id)
+})
