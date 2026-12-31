@@ -185,6 +185,7 @@ export function fix(argv: string[], io: Io): number {
   fs.writeFileSync(file, body)
 
   io.out(`brief ${record}: version ${kept.id} (project ${project})\n  ${file.replace(/\\/g, '/')}\n`)
+  if (standing.checks.is === 'failed' && logs.length === 0) io.out('  no log is in it: none of these checks names a job of this repository\n')
   for (const log of logs) {
     if (log.text === null) io.out(`  the log of job ${log.job} is not in it: ${log.why}\n`)
     else if (log.cut > 0) io.out(`  the log of job ${log.job} was cut to its end: ${log.cut} characters were left out\n`)

@@ -105,6 +105,19 @@ test('status: a run again waits for the rest of its run, and one is offered for 
   assert.deepEqual([...w.cli('status', 'site').out.matchAll(/gh run rerun .*/g)].map((m) => m[0]), [5, 6].map((n) => `gh run rerun ${n} --failed --repo BirchDesignLab/centimanus   (free, once that run has ended: a check can fail by chance)`))
 })
 
+test('status and fix: a check that names no run of this repository is shown with its address, and that no log is there is said', () => {
+  const rollup = [{ name: 'ext', workflowName: '', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://ci.example.test/9' }, { context: 'old/ci', state: 'ERROR', targetUrl: 'https://ci.example.test/\n10' }, { context: 'none', state: 'ERROR', targetUrl: '' }]
+  const see = ['      see https://ci.example.test/9', '      see https://ci.example.test/ 10']
+  const w = world({ rollup })
+  const lines = waiting(w.cli('status', 'site').out).trimEnd().split('\n').slice(2)
+  assert.deepEqual(lines.slice(0, -1), see)
+  assert.match(lines.at(-1) as string, /conduct -- fix site A/)
+  assert.match(w.cli('fix', 'site', 'A').out, /-fix\.md\n {2}no log is in it: none of these checks names a job of this repository\n/)
+  assert.deepEqual(waiting(world({ rollup, mergeable: 'CONFLICTING' }).cli('status', 'site').out).split('\n').slice(2, 4), see)
+  assert.doesNotMatch(world({ mergeable: 'CONFLICTING', rollup: null }).cli('fix', 'site', 'A', '--on', 'claude').out, /no log/)
+  assert.doesNotMatch(world().cli('status', 'site').out, /^ +see /m)
+})
+
 test('status: while the checks run there is nothing to merge yet, and with none open nothing more is asked', () => {
   const w = world({ rollup: RUNNING })
   const { out } = w.cli('status', 'site')

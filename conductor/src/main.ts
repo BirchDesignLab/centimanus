@@ -437,6 +437,8 @@ function redLines({ step: id, pr, standing, after }: Extract<QueueItem, { kind: 
   const out: string[] = []
   const { checks } = standing
   const conflicts = standing.conflicts === 'yes'
+  // A check of another place has no run to start again and no log to ask for: only its address says more.
+  if (checks.is === 'failed') for (const f of checks.failed) if (f.url !== '' && actionsOf(f.url, pr.url) === null) out.push(`see ${oneLine(f.url)}`)
   if (checks.is === 'failed' && !conflicts) {
     const runs = new Set(checks.failed.flatMap((f) => actionsOf(f.url, pr.url)?.run ?? []))
     for (const run of runs) out.push(`gh run rerun ${run} --failed --repo ${quote(repositoryOf(pr.url) ?? '', '--repo')}   (free${checks.running ? ', once that run has ended' : ''}: a check can fail by chance)`)

@@ -260,6 +260,7 @@ export function withheld(s: WorkStep): string[] {
 /**
  * The commands of a thing that waits, or why none is offered. A step that somebody else holds has none,
  * and the paid ones, that go on from a run or mend a pull request, are not copied from a reading that is old.
+ * The address of a check (`see`) is no command: the step's own part has it as a link.
  */
 export function waitingCommands(view: WorkView, w: WorkWaiting, stale: Stale | null): { commands: string[]; why: string | null } {
   const none = (why: string): { commands: string[]; why: string } => ({ commands: [], why })
@@ -273,7 +274,7 @@ export function waitingCommands(view: WorkView, w: WorkWaiting, stale: Stale | n
     if (s && !s.ownership.known) return none('Who holds this step is not known, so no command is offered.')
     if (stale) return none(`This is from an older reading. Read again before you ${w.kind === 'red' ? 'mend it' : 'go on with the run'}.`)
   }
-  return { commands: w.commands, why: null }
+  return { commands: w.commands.filter((c) => !c.startsWith('see ')), why: null }
 }
 
 /** One of the conductor's lines as what is copied, and what it says beside that. */
