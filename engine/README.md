@@ -59,10 +59,31 @@ Runs a workflow script. `--cap` is the most paid attempts the run may make, and 
 ```
 npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n>
                        [--name <wave>] [--budget <b>] [--carries <text|@file>] [--commit <mode>]
-                       [--kit <dir>] [--retries <n>] [--then push|pr] [run's options]
+                       [--kit <dir>] [--retries <n>] [--then push|pr]
+                       [--review claude|codex|none] [--review-cap <n>] [run's options]
 ```
 
-One command for a wave of a plan's tasks. It needs the kit's folder each time, from `--kit` or `CENTIMANUS_KIT` ([where it comes from](../docs/runs.md#where-a-waves-kit-comes-from)). It installs the kit in the repo if it is not there or is older, builds the wave's args with the kit's own builder, runs the wave, and goes on by itself from calls that failed, `--retries` times (one by default). A stop that asks something is never gone on from without its answer: the questions and the command that answers them are printed. `--then push|pr` is a go-ahead given at launch for a wave that came out complete. It never merges. Exit 0 means complete, 3 means it needs an answer or a ruling.
+One command for a wave of a plan's tasks. It needs the kit's folder each time, from `--kit` or `CENTIMANUS_KIT` ([where it comes from](../docs/runs.md#where-a-waves-kit-comes-from)). It installs the kit in the repo if it is not there or is older, builds the wave's args with the kit's own builder, runs the wave, and goes on by itself from calls that failed, `--retries` times (one by default). A stop that asks something is never gone on from without its answer: the questions and the command that answers them are printed. `--then push|pr` is a go-ahead given at launch for a wave that came out complete: `push` pushes its branch, and `pr` has the whole branch reviewed first and opens a pull request only when that approves. It never merges. Exit 0 means complete, and with `--then` that it was pushed; 3 means it needs an answer or a ruling, or was not approved.
+
+#### The review before a pull request
+
+- **Who.** The vendor that did not build, read from the seat map of the wave: who has the implementer's and the fixers' labels. When both build, the one that does not take the implementer. `--review claude|codex` names it, and a review by the vendor that built says that it is not independent. The review's own fixes are the builder's. `--review none` opens the pull request with no review, and the look says so.
+- **What.** The kit's `branch-review` on every commit from the merge base with origin's default branch to the commit the wave ended at, held to the wave's plan. The kit writes its reports in a folder beside the wave's; no review file goes into the repo.
+- **One yes.** `--show` names the reviewer and why, each role's seat, and one `cap` that is both together; `--review-cap` is the review's own (8 when it is not named). Whatever would stop the review later is a problem of the look, so a wave is not paid for whose branch could not be reviewed. The digest covers the review's script, plan, seats, cap, options and the branch the pull request goes into. A vendor of the review alone that has no room now is a note: the review is held to the room there is once the wave is complete, and with `--wait` it waits.
+- **A run of its own.** It has its own id, journal, inbox row, room check and kept result, and starts once the wave gave its checkout back. Calls that failed are made again as often as the wave's (`--retries`), inside its cap. `--run-id-file` holds the wave's id.
+- **What is pushed.** Only the commit the review approved, by its sha, never by force. A commit made since, a tree that is not clean, another branch, or a result that cannot be read or does not add up: nothing is pushed, it exits 3, and the command that goes on is printed. Minor findings stop nothing, and how many there are is said.
+- **One stop ends all of it**: Ctrl-C, or `stop` of either run, also in the moment between the two.
+
+`--review` and `--review-cap` do nothing on a wave without `--then pr`.
+
+### review (paid)
+
+```
+npm run engine -- review --repo <dir> --plan <plan.md> --cap <n> [--on claude|codex] [--then push|pr]
+                         [--show | --expect <digest>] [--run-id-file <file>] [run's options]
+```
+
+The same review by itself, of the branch as it is checked out: after a wave whose review did not approve, or for a branch made by hand. The kit must be installed in the repo. Without `--on` the reviewer is the vendor that did not build, told from the runs that made the branch's commits. When they do not cover every commit, or both vendors built, it asks for `--on`. Exit 0 means approved, and with `--then` that it was pushed; 3 means not approved.
 
 ### brief (paid)
 
@@ -83,10 +104,12 @@ The seat also ends its answer with `LEFT: <what it did not do, and why>`, or `LE
 ### continue (paid)
 
 ```
-npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
+npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>]
+                           [--then push|pr] [--review claude|codex|none] [--review-cap <n>] [--plan <plan.md>]
+                           [run's options]
 ```
 
-Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. `--answer` goes to a kit task's or wave's stop, or to a brief whose seat stopped on `STOP:`. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch. `run` and `continue` exit 0 when the script returned, but 3 when a reader knew it (a kit task, wave or review, or a brief) and it came out stopped or parked, or when a review's result cannot be read.
+Goes on from a run that stopped, was capped, was ended, or whose script threw. It is a new run in its own folder that names the one it follows. It takes that run's script, args, seat map and options, and what is left of its cap, unless named again. Calls that run made are answered from its journal and not paid for, up to the first call that differs. `--answer` goes to a kit task's or wave's stop, or to a brief whose seat stopped on `STOP:`. A brief's run is judged by the brief's rules. `--then` is not carried over, because a continue is a new launch: name it again for a wave or a branch review. A wave that comes out complete is then reviewed as above, with `--review` and `--review-cap` given anew, and a review that approves goes straight to the push. The plan is kept with a wave's launch; for a wave from before that was so, `--plan` names it. A brief takes none of the four. `run` and `continue` exit 0 when the script returned, but 3 when a reader knew it (a kit task, wave or review, or a brief) and it came out stopped or parked, or when a review's result cannot be read.
 
 A branch review that returned goes on by what it came to:
 
@@ -99,8 +122,8 @@ What is said of the artifact is what the result reports. The engine opens no fil
 ### Look first, then start that very launch: --show, --expect, --run-id-file
 
 ```
-npm run -s engine -- brief|wave|continue <its options> --show
-npm run -s engine -- brief|wave|continue <the same options> --expect <digest> [--run-id-file <file>]
+npm run -s engine -- brief|wave|review|continue <its options> --show
+npm run -s engine -- brief|wave|review|continue <the same options> --expect <digest> [--run-id-file <file>]
 ```
 
 For a person or a program that wants to see a launch before it is paid for. `-s` keeps npm's own lines off standard output; a program starts `node engine/src/main.ts`.
@@ -113,7 +136,7 @@ For a person or a program that wants to see a launch before it is paid for. `-s`
 | `title` | The run's name: a brief's, `wave <name>: task 1, 2`, or the script's file. |
 | `name` | What the start passes as `--name`. A wave's name has the time in it when none is given, so without it the start is another launch. Null for `continue`. |
 | `repo`, `branch`, `head` | Where it would work. |
-| `cap`, `then`, `wait` | As given; `then` is null when nothing is pushed. |
+| `cap`, `then`, `wait` | As given; `then` is null when nothing is pushed. For a wave whose branch is reviewed, `cap` is the wave's and the review's together, and a line of `seats` says how it is made up. |
 | `follows` | `{ run, answered }`: the run it goes on from, and at most how many of its calls are answered for nothing (up to the first that differs). Null for a first launch. |
 | `seats` | The lines a launch prints: every seat's vendor, model, effort and permission mode, the limits and the cap. |
 | `problems` | All that is known to refuse the launch: a tree that is not clean, a checkout somebody holds, a vendor signed out or with no room by the figures there are. Empty when nothing is. |
@@ -122,7 +145,7 @@ For a person or a program that wants to see a launch before it is paid for. `-s`
 
 It exits 0 when it could say what the launch would be, problems or not. A launch that cannot be made out (an option missing, a run that is complete, args of a wave that were built otherwise under the same name) prints no object, says why on standard error and exits 2.
 
-**`--expect <digest>` starts that launch or none.** The digest is worked out again right before anything is paid for, the ping included, and once more when the run has its checkout. Another one refuses the launch as any other check does, and says which fields differ, never what is in them. The first 64 characters are the sha-256 of one form of: the content of the script (and of a wave's task script), the args, the content of each file the args name for the agents, the seat map with the roles the kit will call, the cap, the repo, the branch, HEAD, the run it follows, `--then` and every other option. What follows the dot is four characters of each field's own, so that a refusal can name it; it decides nothing. The time, the run's id, the usage windows and their limits are not in it. A wave goes on by itself from calls that failed (`--retries`): that is part of what was looked at, and is not asked again.
+**`--expect <digest>` starts that launch or none.** The digest is worked out again right before anything is paid for, the ping included, and once more when the run has its checkout. Another one refuses the launch as any other check does, and says which fields differ, never what is in them. The first 64 characters are the sha-256 of one form of: the content of the script (and of a wave's task script), the args, the content of each file the args name for the agents, the seat map with the roles the kit will call, the cap, the repo, the branch, HEAD, the run it follows, `--then`, every other option and the review of a wave's branch. What follows the dot is four characters of each field's own, so that a refusal can name it; it decides nothing. The time, the run's id, the usage windows and their limits are not in it. A wave goes on by itself from calls that failed (`--retries`): that is part of what was looked at, and is not asked again.
 
 **`--run-id-file <file>`** writes the run's id and a line end to a new file as soon as the run is registered, before its first call. A file that is there is never written over, and the launch is refused for it. A launch that is refused writes none.
 

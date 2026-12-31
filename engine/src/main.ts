@@ -4,10 +4,12 @@
 //                         [--cwd <dir>] [--run-dir <dir>] [--add-dir <dir>]... [--timeout-min <n>] [--at-once <n>]
 //                         [--permission-mode <mode>] [--default-context]
 //                         [--hold-max-min <n>] [--wait]
-//   npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
+//   npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>]
+//                         [--then push|pr] [--review claude|codex|none] [--review-cap <n>] [--plan <plan.md>] [run's options]
 //   npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>]
 //                         [--budget <b>] [--carries <text|@file>] [--commit <mode>] [--kit <dir>]
-//                         [--retries <n>] [--then push|pr] [run's options]
+//                         [--retries <n>] [--then push|pr] [--review claude|codex|none] [--review-cap <n>] [run's options]
+//   npm run engine -- review --repo <dir> --plan <plan.md> --cap <n> [--on claude|codex] [--then push|pr] [run's options]
 //   npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>]
 //                         [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [run's options]
 //   npm run engine -- branch <run id> [--at <n | label> [--show-prompt]]
@@ -22,7 +24,7 @@
 //   npm run engine -- wait <run id> [--timeout-min <n>]
 //   npm run engine -- stop <run id>
 //   npm run engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>
-//   wave, brief and continue also take [--show | --expect <digest>] [--run-id-file <file>]
+//   wave, review, brief and continue also take [--show | --expect <digest>] [--run-id-file <file>]
 //
 // run
 //   --cap: the most paid attempts the run may make. There is no default: every paid run is asked
@@ -82,6 +84,8 @@
 //   A branch review that wants a fresh one is run again with the same args and none of the answers:
 //   nothing is replayed, and the checkout must be clean and at the head the args name. One that left
 //   findings after its fix pass is ruled on, not gone on from: name the new head with --args.
+//   --then, --review, --review-cap: as a wave takes them, for a wave or a branch review alone, and given
+//     anew: a go-ahead is never carried over. --plan: the plan of a wave from before it was kept.
 //   It exits as the run it starts would: 0 when it returned, but 3 when a reader knew the script and
 //   it came out stopped or parked (a kit task or wave, or a brief by the brief's own rules).
 //
@@ -115,8 +119,15 @@
 //     decided by it. One by default; 0 never. A stop that asks something is never gone on from
 //     without its answer: the questions and the command that answers them are printed.
 //   --then: what to do with a wave that came out complete, said now so nobody is asked later.
-//     push: its branch is pushed. pr: and a pull request is opened from its commits. Never a merge.
-//   It exits 0 when the wave is complete, 3 when it ended needing an answer or a ruling.
+//     push: its branch is pushed. pr: the whole branch is reviewed first, by the vendor that did not
+//     build, and only the commit that is approved is pushed and a pull request opened. Never a merge.
+//   --review, --review-cap: who makes that review, or none, and its own cap (review.ts).
+//   It exits 0 when the wave is complete and what --then says is done, 3 when it ended needing an
+//   answer or a ruling, or its branch was not approved.
+//
+// review
+//   That same review by itself, of the branch as it is checked out. --on: who reviews; without it the
+//   vendor that did not build, when the runs that made the branch's commits tell it.
 //
 // brief
 //   One free-form brief (a file, or - for stdin) run as one call on either vendor, through the same

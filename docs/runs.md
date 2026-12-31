@@ -57,6 +57,18 @@ Add `--web` to a brief only when external research is intended. A reader seat re
 
 A [wave](../engine/README.md#wave-paid) runs a plan's tasks through a kit of workflow scripts that is not in this repository. It is the folder `tare/sdd` of [BirchDesignLab/tare](https://github.com/BirchDesignLab/tare). Clone that, and name the folder with `--kit <dir>` or in `CENTIMANUS_KIT`. Every wave needs it, also where the kit is already installed in the repo, since the kit's own builder makes the wave's arguments. For a wave started from the page, set `CENTIMANUS_KIT` where you start the server. A brief needs no kit.
 
+## The review before a wave's pull request
+
+A wave started with `--then pr` does not open its pull request at once. When the wave is complete, the whole branch is reviewed by the vendor that did not build it, as a second paid run with a cap of its own (8 unless you say `--review-cap`). Only when the review approves is the approved commit pushed and the pull request opened. The look (`--show`) names the reviewer, the seats and both caps, so your yes covers both.
+
+When the review does not approve, or stops, nothing is pushed and the command exits 3. It prints what was left and the command that goes on. `--review none` opens the pull request with no review. To review a branch by itself:
+
+```powershell
+npm run engine -- review --repo . --plan PLAN.md --cap 8 --show
+```
+
+The [engine's README](../engine/README.md#the-review-before-a-pull-request) has the rules.
+
 ## Answer a stop
 
 A brief can end its reply with `STOP: <question>`. The engine records the question, may already have committed work and exits 3. Read the actual reason first. Other failures also use 3.
@@ -69,7 +81,7 @@ A [paired browser](../web/README.md#builds) has **Answer**, on the run's own she
 npm run engine -- continue RUN_ID --answer "Keep the existing draft and report the differences here." --cap 1
 ```
 
-This is a **new paid launch**. Matching successful calls replay from the journal. Failed calls need another attempt. Once a call differs, subsequent calls run again. An omitted cap uses the remaining allowance. A new cap grants a new allowance. `--then` does not carry over.
+This is a **new paid launch**. Matching successful calls replay from the journal. Failed calls need another attempt. Once a call differs, subsequent calls run again. An omitted cap uses the remaining allowance. A new cap grants a new allowance. `--then` does not carry over: name it again for a wave or a review whose branch should still be pushed.
 
 ## Stop a run
 
