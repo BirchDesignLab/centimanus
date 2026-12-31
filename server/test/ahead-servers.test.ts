@@ -126,6 +126,19 @@ test("one is another inbox's while its process is there and was at work in the l
   assert.match(l.ok ? '' : l.error, /live in another inbox on this machine, and there is one/)
 })
 
+test("one of another inbox's that is over, a moment ago too, keeps none from beginning here", async (t) => {
+  const old = rig(t, { steps: [step('a'), step('b')] })
+  await old.yes({ steps: [{ id: 'a' }] })
+  assert.ok((await old.ahead.stop({ key: KEY })).ok)
+  leave(old, {})
+  const { ahead } = old.make()
+  assert.deepEqual([ahead.read()?.live, ahead.read()?.other], [false, null])
+  const l = await ahead.look({ key: KEY, what: { ...old.what(), steps: [{ id: 'b' }] } })
+  assert.ok(l.ok, l.ok ? '' : l.error)
+  assert.ok((await ahead.start({ key: KEY, ticket: l.ticket })).ok)
+  assert.ok((await ahead.stop({ key: KEY })).ok)
+})
+
 test('a file that is there and cannot be read may be a live one of another inbox: none is looked at or begun beside it', async (t) => {
   const r = rig(t, { steps: [step('a')] })
   const { ticket } = await r.looked()
