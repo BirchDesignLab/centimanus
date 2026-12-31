@@ -13,7 +13,7 @@ import { keepRun } from './keep.ts'
 import { loadWorkflow } from './load.ts'
 import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
-import { refusedDir, runsDir } from './paths.ts'
+import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapCodex } from './preflight.ts'
 import type { Checked, Claim, Guard, Launch } from './preflight.ts'
@@ -146,6 +146,9 @@ const LOOK_MS = 20_000
 // A room check takes the vendor's last reading instead of reading again while it is this fresh: the
 // read at a Codex call's end is the one the next call's check would make (#91).
 export const REUSE_MS = 30_000
+
+// How often a run looks whether it was asked to end (stop.ts).
+const STOP_LOOK_MS = 1000
 
 // Five and a half hours: Codex's short window, and a little.
 export const HOLD_MAX_MS = 5.5 * 3_600_000
@@ -281,6 +284,15 @@ function keepAtEnd(data: string, o: RunSpec): void {
   }
 }
 
+// A request to end, taken away. One that cannot be removed (held open for a moment) changes nothing for the run.
+function removeRequest(file: string): void {
+  try {
+    fs.rmSync(file, { force: true })
+  } catch {
+    // Left: it is tried again as the run ends.
+  }
+}
+
 // What the checks before the first paid call are asked.
 const checksOf = (o: RunSpec): Launch => ({
   script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh,
@@ -409,6 +421,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   // may still be running or the lock is no longer this run's.
   const held = holding
   let beat: NodeJS.Timeout | null = null
+  let asked: NodeJS.Timeout | null = null
   let lost = false
   let ended!: () => void
   const engineEnd = new Promise<void>((done) => (ended = done))
@@ -501,6 +514,14 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       } catch (e) {
         interrupt(`the run's id could not be written to ${o.registered?.file} (${message(e)}), so the run is ended before its first call`)
       }
+      // And `stop` can: a request it left is taken away, and the run is ended as by its terminal.
+      const request = stopFile(g.data, o.runId)
+      asked = setInterval(() => {
+        if (!fs.existsSync(request)) return
+        clearInterval(asked as NodeJS.Timeout)
+        removeRequest(request)
+        interrupt(null)
+      }, STOP_LOOK_MS)
       // From here the inbox can find the run. Each line after this asks it to look, a burst as one.
       const post = g.post
       if (post) {
@@ -636,6 +657,11 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   } finally {
     st.closing = true
     o.signal?.removeEventListener('abort', onSignal)
+    if (asked && g) {
+      clearInterval(asked)
+      // One that came as the run ended by itself: nobody will look for it any more.
+      removeRequest(stopFile(g.data, o.runId))
+    }
     await giveBack()
   }
 }

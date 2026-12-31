@@ -20,6 +20,7 @@
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
 //   npm run engine -- clear --cwd <dir> [--release]
 //   npm run engine -- wait <run id> [--timeout-min <n>]
+//   npm run engine -- stop <run id>
 //   wave, brief and continue also take [--show | --expect <digest>] [--run-id-file <file>]
 //
 // run
@@ -192,6 +193,11 @@
 //   nothing. Exits 0 when the run ended complete, 3 when it ended needing the developer, 4 when it
 //   died (no end, no owner), 5 when it was still running at --timeout-min (wait.ts).
 //
+// stop
+//   Asks a live run to end as Ctrl-C in its terminal does, for one that has none: its calls are ended, its
+//   journal is closed, and continue goes on from it. It ends no process itself (stop.ts). On the
+//   developer's word only.
+//
 // --show, --expect, --run-id-file (wave, brief, continue; show.ts)
 //   --show works the launch out and checks it as a start would, prints it as one JSON object and starts
 //   nothing: no seat, no ping, no run folder, no lock, no post. --expect <digest> starts that very launch,
@@ -238,6 +244,7 @@ import type { Seat } from './seats/types.ts'
 import { writeDied } from './signals.ts'
 import { differs, factsNow, launchDigest, noGate, optionsOf, pingNote, takeGate } from './show.ts'
 import type { Facts, Gate, Look } from './show.ts'
+import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT } from './reader.ts'
 import { WAVE_USAGE, afterWave, buildWave, ensureKit, parseWave, whatNow } from './wave.ts'
@@ -1120,6 +1127,11 @@ async function waitCommand(argv: string[]): Promise<number> {
   })
 }
 
+async function stopCommand(argv: string[]): Promise<number> {
+  const data = dataDir()
+  return stopRun(parseStop(argv), data, { owner: (id) => ownerOf(data, id), sleep: (ms) => new Promise((done) => setTimeout(done, ms)), say })
+}
+
 // Importing this file (a test does) starts nothing: the commands are run only when it is the program.
 export { branchCommand, briefCommand, continueCommand, runCommand, waveCommand }
 async function main(): Promise<void> {
@@ -1134,6 +1146,7 @@ async function main(): Promise<void> {
     else if (command === 'clear') process.exitCode = await clearCommand(rest)
     else if (command === 'room') process.exitCode = await roomCommand(rest)
     else if (command === 'wait') process.exitCode = await waitCommand(rest)
+    else if (command === 'stop') process.exitCode = await stopCommand(rest)
     else throw new Error(`${USAGE}
        ${BRIEF_USAGE.replace('usage: ', '')}`)
   } catch (e) {

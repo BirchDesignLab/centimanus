@@ -49,6 +49,8 @@ export const runsDir = (data: string): string => path.join(data, 'engine-runs')
 // A finished run's folder, kept beside its registration (keep.ts). `runId` must be a run id: the
 // caller checks it, so it names one folder under engine-runs and nothing else.
 export const keptDir = (data: string, runId: string): string => path.join(runsDir(data), runId)
+// Beside a run's registration while somebody asks it to end (stop.ts): the run looks for it and takes it away.
+export const stopFile = (data: string, runId: string): string => path.join(runsDir(data), `${runId}.stop`)
 // One file per checkout that a run owns.
 export const locksDir = (data: string): string => path.join(data, 'engine-locks')
 // One folder per launch refused for its run folder, holding the journal that says so.
