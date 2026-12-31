@@ -42,7 +42,7 @@ import type { Runner } from './facts.ts'
 import { flat, parseChange, parseFacts, textFaults } from './given.ts'
 import type { Checked } from './given.ts'
 import { known } from './known.ts'
-import { ENGINE_OPTIONS, optionArgs, order, parseProgram } from './program.ts'
+import { ENGINE_OPTIONS, folderPart, optionArgs, order, parseProgram } from './program.ts'
 import type { Problem, Program, Step } from './program.ts'
 import { processAlive, runsFor } from './runs.ts'
 import type { Run } from './runs.ts'
@@ -83,7 +83,7 @@ export function stepFolder(step: Pick<Step, 'id' | 'branch'>, program: Pick<Prog
   const at = repo.lastIndexOf('/')
   const parent = at < 0 ? '' : repo.slice(0, at + 1)
   const base = at < 0 ? repo : repo.slice(at + 1)
-  return `${parent}${base}-${(step.branch ?? step.id).replace(/[\\/]+/g, '-')}`
+  return `${parent}${base}-${folderPart(step.branch ?? step.id)}`
 }
 
 // ---------- one word of a printed command ----------

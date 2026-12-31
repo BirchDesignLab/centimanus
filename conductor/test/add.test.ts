@@ -201,6 +201,17 @@ test('add: every problem is printed at once, and then nothing is written', () =>
   assert.equal(w.heads('brief', 'build/A').length, 1)
 })
 
+test('add, check and put refuse a step that would share a folder with another, naming both', () => {
+  const w = world()
+  assert.equal(w.first(w.brief('a.md')).code, 0)
+  const s = w.cli(['add', 'build', w.brief('b.md'), '--id', 'B', '--branch', 'B/a'])
+  assert.equal(s.code, 2)
+  assert.match(s.err, /steps A, B would be worked in one folder/)
+  assert.equal(w.program().steps.length, 1)
+  const two = w.brief('two.json', JSON.stringify({ ...w.program(), steps: [...w.program().steps, { id: 'B', kind: 'session', branch: 'B/a' }] }))
+  for (const command of ['check', 'put']) assert.match(w.cli([command, two]).err, /steps A, B would be worked in one folder/, command)
+})
+
 test('add: a step with no --id or --branch is refused by the program check', () => {
   const w = world()
   const s = w.cli(['add', 'build', w.brief('a.md'), '--new', '--repo', w.repo])

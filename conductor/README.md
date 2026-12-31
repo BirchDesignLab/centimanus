@@ -135,7 +135,7 @@ Engine options: a step names the engine's own options as fields, and `status` pr
 
 The names say what an option does, never which vendor: `on` alone names the vendor, and the engine maps each option to that vendor's seat. `check` holds each value to its shape only. Which options go together (`then` with `readOnly`, say) is the engine's to rule when the command runs, so that rule lives in one place. The table is `ENGINE_OPTIONS` in `src/program.ts`; a new engine option is one row there.
 
-A need is `merged:<step>` (a wave or session step with a merged pull request), `done:<step>` (any step) or `ruled:<name>` (a ruling record, not a step). A step id and a branch are each used once. Needs may not form a circle.
+A need is `merged:<step>` (a wave or session step with a merged pull request), `done:<step>` (any step) or `ruled:<name>` (a ruling record, not a step). A step id and a branch are each used once, and so is a step's folder: `a/b` and `a-b`, or two branches that differ only in case, are refused together. Needs may not form a circle.
 
 States:
 
@@ -290,7 +290,7 @@ A pull request from the step's branch into another base is not looked at, as in 
 - A merged pull request into `base` makes a step done whatever the runs say; one merged elsewhere, or closed, does not. Proved in `conductor/test/state.test.ts`.
 - A pull request list cut at its limit never makes a step look ready or in review when another pull request of its branch may be cut away; a targeted call per branch settles it, and a failed call leaves only that step not known. Proved in `conductor/test/state.test.ts`, `conductor/test/facts.test.ts` and `conductor/test/main.test.ts`.
 - Nothing starts when the pull request list is not known, and no more than `atOnce` start. Proved in `conductor/test/state.test.ts`.
-- A program that fails its check is refused with every problem, as a value and never a throw: bad JSON, unknown keys, wrong types, wrong fields for a kind, duplicate ids or branches, bad task names, needs on missing steps, and cycles (exactly the steps in the circle are named). Proved in `conductor/test/program.test.ts`.
+- A program that fails its check is refused with every problem, as a value and never a throw: bad JSON, unknown keys, wrong types, wrong fields for a kind, duplicate ids, branches or folders, bad task names, needs on missing steps, and cycles (exactly the steps in the circle are named). Proved in `conductor/test/program.test.ts`.
 - Reading runs writes nothing, and a run that cannot be read is never taken for no run. Proved in `conductor/test/runs.test.ts`.
 - `gh` is the only process started, and by `facts.ts` alone; the conductor imports `records/` and never `engine/` or `server/`. Proved in `conductor/test/main.test.ts`.
 - `status` prints the engine command with only the flags the step names, a plan path resolved against the repo, and a continue command that matches what the engine accepts. Proved in `conductor/test/main.test.ts`.

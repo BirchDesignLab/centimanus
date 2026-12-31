@@ -156,6 +156,19 @@ test('two steps on one branch are refused, naming both', () => {
   assert.deepEqual(p[0]?.steps, ['SW-A', 'admin-key'])
 })
 
+test('two steps whose folders come out the same are refused, naming both: a slash and a dash, case alone, a dot at the end', () => {
+  for (const [a, b] of [['live/key', 'live-key'], ['live//key', 'live-key'], ['Live-Key', 'live-key'], ['live-key.', 'live-key']] as [string, string][]) {
+    const o = withStep(3, { branch: a })
+    steps(o)[0] = { ...steps(o)[0], branch: b }
+    const p = problems(o)
+    assert.deepEqual(p.map((x) => x.code), ['duplicate-folder'], a)
+    assert.deepEqual(p[0]?.steps, ['SW-A', 'admin-key'], a)
+    assert.match(p[0]?.message ?? '', /SW-A.*admin-key|SW-A, admin-key/, a)
+    assert.ok(p[0]?.message.includes(`"${a}"`) && p[0]?.message.includes(`"${b}"`), p[0]?.message)
+  }
+  assert.ok(parse(withStep(3, { branch: 'sweep/a/b' })).ok)
+})
+
 test('a wave with no tasks or no cap is refused, each by itself, and both together', () => {
   assert.deepEqual(codes(withStep(0, {}, ['tasks'])), ['missing'])
   assert.deepEqual(codes(withStep(0, {}, ['cap'])), ['missing'])
