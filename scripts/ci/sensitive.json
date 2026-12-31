@@ -104,7 +104,7 @@
       "title": "What the engine pushes",
       "why": "A client's name or a path of this machine that is pushed to a public repository cannot be taken back, and nobody reads what --then pushes: a name that gets past the look, or a look that failed taken for a clean one, is out for good.",
       "files": ["engine/src/outgoing.ts"],
-      "proofs": ["engine/test/outgoing.test.ts"]
+      "proofs": ["engine/test/outgoing.test.ts", "engine/test/outgoingpush.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],

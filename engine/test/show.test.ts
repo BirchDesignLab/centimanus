@@ -17,6 +17,7 @@ import type { Holding } from '../src/checkout.ts'
 import { describeSeats } from '../src/launch.ts'
 import { briefCommand, continueCommand, runCommand, seams } from '../src/main.ts'
 import type { Look } from '../src/show.ts'
+import { noteOf } from '../src/outgoing.ts'
 import { limitsFile, readLimits } from '../src/seats/room.ts'
 import { fixture, limits, sh, tmp } from './helpers.ts'
 import { TEXT, flags, lookAt, world } from './show-world.ts'
@@ -60,7 +61,7 @@ test('a look says what the launch would be, for either vendor, and starts no sea
       const expected: Omit<Look, 'digest' | 'notChecked'> = {
         title: 'Fix the parser', name: 'Fix the parser', repo: w.r.dir, branch: 'main', head: w.r.head, cap: 3, follows: null, then: 'pr', wait: true,
         seats: describeSeats(briefSeatMap(b), { cap: 3, lean: true, from: 'brief', readOnly: false, web: false, limits: readLimits(limitsFile(w.r.data)) }),
-        problems: [], notes: [],
+        problems: [], notes: [noteOf(w.r.data, w.r.dir)],
       }
       assert.deepEqual(rest, expected)
       assert.match(look.seats.join('\n'), vendor === 'claude' ? /claude sonnet\/high, permission mode auto/ : /codex gpt-\S+\/high, sandbox workspace-write/)

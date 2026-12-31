@@ -57,7 +57,7 @@ test('a complete wave is reviewed by the vendor that did not build, and the comm
 })
 
 test('with --then push, or no --then, nothing is reviewed and the review options do nothing; none opens the pull request with no review', async () => {
-  for (const [then, out] of [[['--then', 'push'], ['git push -u origin lane']], [[], []]] as const) {
+  for (const [then, out] of [[['--then', 'push'], (s: Setup) => pushed(s).slice(0, 1)], [[], () => []]] as const) {
     const s = setup()
     const argv = [...s.argv.slice(0, -2), ...then, '--review', 'codex', '--review-cap', '2']
     const seen = await look(s, waveCommand, argv)
@@ -65,7 +65,7 @@ test('with --then push, or no --then, nothing is reviewed and the review options
     fs.rmSync(path.join(s.dir, 'sandbox', 'sdd'), { recursive: true })
     assert.equal((await look(s, waveCommand, argv.slice(0, -4))).digest, seen.digest, 'they change nothing')
     assert.equal(await waveCommand(argv), 0, text(s))
-    assert.deepEqual([labels(s.codex), s.outward], [[], out])
+    assert.deepEqual([labels(s.codex), s.outward], [[], out(s)])
   }
   const s = setup()
   sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
@@ -73,7 +73,7 @@ test('with --then push, or no --then, nothing is reviewed and the review options
   assert.deepEqual([none.cap, none.problems], [5, []])
   assert.ok(none.notes.some((n) => /no one reviews the whole branch/.test(n)), none.notes.join('\n'))
   assert.equal(await waveCommand([...s.argv, '--review', 'none', '--expect', none.digest]), 0, text(s))
-  assert.deepEqual([labels(s.codex), s.outward], [[], ['git push -u origin lane', 'gh pr create --fill --head lane']])
+  assert.deepEqual([labels(s.codex), s.outward], [[], [pushed(s)[0], 'gh pr create --fill --head lane']])
 })
 
 test('Codex builds and Claude reviews; the fix is the builder\'s, and what is pushed is the commit the re-review approved', async () => {

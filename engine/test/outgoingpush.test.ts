@@ -1,0 +1,194 @@
+// The look through what goes out, on every way that --then goes: a wave, a wave that nobody reviews, a review,
+// a brief, and `continue`. As in wavereview.test.ts the scripts are stand-ins, the seats fakes, and nothing is
+// pushed, opened or paid for. The name is made up.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { beforeEach, test } from 'node:test'
+import { briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
+import { stopFile } from '../src/paths.ts'
+import type { Runs } from '../src/review.ts'
+import type { Look } from '../src/show.ts'
+import { sh, tmp } from './helpers.ts'
+import { build, head, pushed, setup, text } from './review-rig.ts'
+import type { Setup } from './review-rig.ts'
+
+beforeEach(() => {
+  for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
+})
+
+const NAME = 'big fish'
+const listed = (s: Setup, list: unknown = { names: [{ text: 'red door' }, { text: NAME }] }): void => fs.writeFileSync(path.join(s.data, 'outgoing.json'), typeof list === 'string' ? list : JSON.stringify(list))
+const calls = (s: Setup): number => s.claude.calls.length + s.codex.calls.length
+const idOf = (s: Setup, n = 0): string => [...text(s).matchAll(/^run (en_\w+)$/gm)][n]?.[1] as string
+const without = (argv: string[], ...flags: string[]): string[] => argv.filter((_, i) => !flags.includes(argv[i] as string) && !flags.includes(argv[i - 1] as string))
+// The build, with a file that holds what is given.
+const builds = (s: Setup, what: string, file = 'a.txt') => {
+  fs.writeFileSync(path.join(s.dir, file), `one\n${what}\n`)
+  sh(s.dir, 'add', '-A')
+  return build(s)
+}
+const briefOf = (s: Setup): string[] => {
+  const file = path.join(tmp('engine-brief-'), 'b.md')
+  fs.writeFileSync(file, '# Do it\n\nAll of it.\n')
+  return [file, '--repo', s.dir, '--cap', '3', '--on', 'claude']
+}
+async function look(s: Setup, command: (argv: string[]) => Promise<number>, argv: string[]): Promise<Look> {
+  s.said.length = 0
+  assert.equal(await command([...argv, '--show']), 0, text(s))
+  const line = s.said.find((l) => l.startsWith('{')) as string
+  s.said.length = 0
+  return JSON.parse(line) as Look
+}
+
+// Each way, up to its push, with the build it is given. `reviews`: how many calls the review made by then.
+type Way = { reviews: number; go: (s: Setup, builds: () => ReturnType<typeof build>, more?: string[]) => Promise<number> }
+const wave = (over: (argv: string[]) => string[]) => async (s: Setup, does: () => ReturnType<typeof build>, more: string[] = []): Promise<number> => {
+  s.reply = (req) => (req.label.startsWith('implementer') ? does() : undefined)
+  return waveCommand([...over(s.argv), ...more])
+}
+// A wave whose first call failed, gone on from.
+const goneOn = (then: string[]) => async (s: Setup, does: () => ReturnType<typeof build>, more: string[] = []): Promise<number> => {
+  s.reply = (req) => (!req.label.startsWith('implementer') ? undefined : s.claude.calls.length === 1 ? { fail: 'it broke' } : does())
+  await waveCommand([...without(s.argv, '--then'), '--retries', '0'])
+  return continueCommand([idOf(s), ...then, ...more])
+}
+const WAYS: Record<string, Way> = {
+  'a wave with --then push': { reviews: 0, go: wave((a) => [...without(a, '--then'), '--then', 'push']) },
+  'a wave with --then pr': { reviews: 0, go: wave((a) => a) },
+  'a wave that nobody reviews': { reviews: 0, go: wave((a) => [...a, '--review', 'none']) },
+  'a wave gone on from, with --then pr': { reviews: 0, go: goneOn(['--then', 'pr']) },
+  'a wave gone on from, with --then push': { reviews: 0, go: goneOn(['--then', 'push']) },
+  'a review': { reviews: 1, go: (s, does, more = []) => {
+    does()
+    return reviewCommand(['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex', '--then', 'pr', ...more])
+  } },
+  'a review gone on from': { reviews: 2, go: async (s, does, more = []) => {
+    does()
+    s.reply = () => (s.codex.calls.length === 1 ? { never: true } : undefined)
+    const first = reviewCommand(['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex'])
+    while (!s.codex.calls.length) await new Promise((done) => setTimeout(done, 10))
+    process.emit('SIGINT')
+    await first
+    return continueCommand([idOf(s), '--then', 'pr', ...more])
+  } },
+  'a brief': { reviews: 0, go: async (s, does, more = []) => {
+    s.reply = () => ({ ...does(), output: 'done' })
+    return briefCommand([...briefOf(s), '--then', 'pr', ...more])
+  } },
+}
+
+for (const [name, way] of Object.entries(WAYS)) {
+  test(`${name}: with a name in it nothing is pushed or opened, exit 3, and it is said where and what to do; without, it goes out`, async () => {
+    const s = setup()
+    listed(s)
+    // A stop is asked for last: the look comes before it.
+    assert.equal(await way.go(s, () => builds(s, `of the ${NAME}`)), 3, text(s))
+    assert.deepEqual([s.outward, s.codex.calls.length], [[], way.reviews], text(s))
+    const said = text(s)
+    assert.match(said, /^nothing was pushed: what would go out holds what is not to leave this machine, in 1 place$/m)
+    assert.match(said, /^ {2}commit \w{12}, a\.txt line 2: "big fish"$/m)
+    assert.match(said, /^to take it out, rewrite the commits/m)
+    assert.ok(said.split('\n').includes(`  git push origin ${head(s)}:refs/heads/lane`), said)
+    assert.match(said, /^ {2}everywhere: npm run engine -- outgoing --drop "big fish"$/m)
+    if (way.reviews) assert.match(said, /^to review the branch again, which is paid for: /m)
+
+    const t = setup()
+    listed(t)
+    assert.equal(await way.go(t, () => builds(t, 'nothing of note')), 0, text(t))
+    assert.equal(t.outward[0], pushed(t)[0])
+    assert.match(text(t), /^looked through what goes out for your names and paths: \d commits that origin does not have/m)
+  })
+
+  test(`${name}: started from the page, what is said has the place and the number of the name, and nothing that is kept has the name`, async () => {
+    const s = setup()
+    listed(s)
+    const idFile = path.join(tmp('engine-id-'), 'id')
+    assert.equal(await way.go(s, () => builds(s, `of the ${NAME}`), ['--run-id-file', idFile]), 3, text(s))
+    assert.match(text(s), /^ {2}commit \w{12}, a\.txt line 2: name 2 of your list$/m)
+    assert.doesNotMatch(text(s), /big fish|red door/i)
+    assert.deepEqual(s.outward, [])
+    // Nor has any file of the runs, or a prompt.
+    const files = [s.data, path.join(s.dir, 'sandbox')].flatMap((dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && f.name !== 'outgoing.json').map((f) => path.join(f.parentPath, f.name)))
+    assert.ok(files.some((f) => f.endsWith('journal.jsonl')))
+    for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'latin1'), /big fish|red door/i, f)
+    for (const c of [...s.claude.calls, ...s.codex.calls]) assert.doesNotMatch(c.prompt, /big fish|red door/i)
+  })
+}
+
+test('it is asked again right before the push: a name that came with a fix, or a list that changed during the review, still stops it', async () => {
+  for (const [meanwhile, why] of [
+    [(s: Setup) => listed(s), /in 1 place$/m],
+    [(s: Setup) => listed(s, '{'), /could not be looked through: the list of what may not go out cannot be read/],
+  ] as const) {
+    const s = setup()
+    s.reply = (req) => {
+      if (req.label.startsWith('implementer')) return builds(s, NAME)
+      meanwhile(s)
+      return undefined
+    }
+    assert.equal(await waveCommand(s.argv), 3, text(s))
+    assert.deepEqual([s.codex.calls.length, s.outward], [1, []])
+    assert.match(text(s), why)
+    assert.match(text(s), /^to review the branch again, which is paid for: /m)
+  }
+})
+
+test('what is looked through is the commit that is pushed: one made after the look stays here, and no pull request takes its words', async () => {
+  const s = setup()
+  listed(s)
+  const real = seams.push as Runs
+  let sha = ''
+  seams.push = (cmd, args) => {
+    if (args[0] === 'push') {
+      sha = head(s)
+      sh(s.dir, 'commit', '-q', '--allow-empty', '-m', `late, of the ${NAME}`)
+    }
+    return real(cmd, args)
+  }
+  assert.equal(await waveCommand([...s.argv, '--review', 'none']), 3, text(s))
+  assert.deepEqual(s.outward, [`git push --no-follow-tags --recurse-submodules=no origin ${sha}:refs/heads/lane`])
+  assert.match(text(s), /^lane is pushed, and no pull request was opened: it has moved on here since/m)
+})
+
+test('a stop that comes while it is looked through is not lost', async () => {
+  for (const more of [[], ['--review', 'none']]) {
+    const s = setup()
+    listed(s)
+    const was = seams.say as (l: string) => void
+    let looks = 0
+    seams.say = (l) => {
+      was(l)
+      if (l.startsWith('looked through') && ++looks === (more.length ? 1 : 2)) fs.writeFileSync(stopFile(s.data, idOf(s)), '')
+    }
+    assert.equal(await waveCommand([...s.argv, ...more]), 3, text(s))
+    assert.deepEqual(s.outward, [])
+    assert.match(text(s), /^nothing was pushed: the launch was stopped$/m)
+  }
+})
+
+// ---------- the look at a launch ----------
+test('a look with --then says how many names are looked for and never which; its digest is not of the list; a damaged list is a problem', async () => {
+  const s = setup()
+  const ways: Array<[(argv: string[]) => Promise<number>, string[]]> = [[waveCommand, s.argv], [briefCommand, [...briefOf(s), '--then', 'push']], [reviewCommand, ['--repo', s.dir, '--plan', s.plan, '--cap', '6', '--on', 'codex', '--then', 'pr']]]
+  for (const [command, argv] of ways) {
+    fs.rmSync(path.join(s.data, 'outgoing.json'), { force: true })
+    const none = await look(s, command, argv)
+    assert.ok(none.notes.some((n) => /^what goes out is looked through before it is pushed, for the paths of .*You have no list of names/.test(n)), none.notes.join('\n'))
+    listed(s)
+    const two = await look(s, command, argv)
+    assert.ok(two.notes.some((n) => /for 2 names of your list and the paths/.test(n)), two.notes.join('\n'))
+    assert.doesNotMatch(JSON.stringify(two), /big fish|red door/i)
+    assert.deepEqual([two.digest, two.problems], [none.digest, []])
+    listed(s, `{ "names": ["${NAME}"] }`)
+    const bad = await look(s, command, argv)
+    assert.match(bad.problems.join('\n'), /^the list of what may not go out cannot be read, so nothing is pushed: name 1 has no text/)
+    assert.doesNotMatch(JSON.stringify(bad), /big fish/i)
+    assert.notEqual(await command(argv), 0, text(s))
+    assert.equal(calls(s), 0, 'nothing is paid for')
+    // Nothing goes out without --then, so nothing is said or asked.
+    const quiet = await look(s, command, without(argv, '--then'))
+    assert.deepEqual([quiet.problems, quiet.notes.filter((n) => n.includes('goes out'))], [[], []])
+  }
+})

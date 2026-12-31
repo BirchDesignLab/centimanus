@@ -256,7 +256,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
-import { outgoingCommand } from './outgoing.ts'
+import { heldBack, lookThrough, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
@@ -284,9 +284,9 @@ import type { Facts, Gate, Look } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
-import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, elsewhere, freeLines, goesOut, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, stoppedAtPush, takeReview, thenNamed } from './review.ts'
-import type { Asked, Place, Planned, Runs, Steps, Who } from './review.ts'
-import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, ensureKit, installedKit, openWave, parseWave, pushWave, whatNow } from './wave.ts'
+import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, byHand, elsewhere, freeLines, goesOut, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, takeReview, thenNamed } from './review.ts'
+import type { Asked, Held, Left, Place, Planned, Runs, Steps, Who } from './review.ts'
+import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, ensureKit, installedKit, parseWave, whatNow } from './wave.ts'
 import type { Then } from './wave.ts'
 import { endedSays, parseWait, seenOf, waitFor } from './wait.ts'
 import type { Owner } from './wait.ts'
@@ -419,7 +419,7 @@ async function waveCommand(argv: string[]): Promise<number> {
   return wholeLaunch(then, async (whole) => {
     const o = await made()
     const first = await launch(o, undefined, undefined, { ...own, whole })
-    return afterRun(await goneOn(first, w.retries, { plan: w.plan, whole, toReview: first.planned?.review?.line, noPing: w.gate.expect !== undefined }), { then, planned: first.planned, run: o, retries: w.retries, whole })
+    return afterRun(await goneOn(first, w.retries, { plan: w.plan, whole, toReview: first.planned?.review?.line, noPing: w.gate.expect !== undefined }), { then, planned: first.planned, run: o, retries: w.retries, whole, quiet: isQuiet(gate) })
   })
 }
 
@@ -501,9 +501,27 @@ async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) =
   }
 }
 
-type After = { then: Then | null; planned: Planned | null; run: RunOptions; retries: number; whole: Whole | undefined }
+// `quiet`: a start of the page's, whose output is kept in a file, so no name of the person's list is said in it.
+type After = { then: Then | null; planned: Planned | null; run: RunOptions; retries: number; whole: Whole | undefined; quiet: boolean }
+const isQuiet = (g: Gate | undefined): boolean => g?.runIdFile !== undefined
 const nothingPushed = (why: string, ...more: string[]): number => {
   for (const line of [`nothing was pushed: ${why}`, ...more]) say(line)
+  return 3
+}
+// What a push of --then is asked right before it goes, whichever command came to it (outgoing.ts).
+const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held => (sha, branch) => {
+  const l = lookThrough({ repo, sha, branch, data: dataDir() })
+  const held = heldBack(l, quiet)
+  if (held) return { why: held.why, lines: [...held.lines, ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }))] }
+  say(seenLine(l))
+  return null
+}
+// How a push that nobody reviewed came out, as an exit code.
+function cameOut(left: Left | null): number {
+  if (!left) return 0
+  if (left.failed) throw new Error(left.why)
+  if (!left.pushed) return nothingPushed(left.why, ...(left.lines ?? []))
+  say(left.why)
   return 3
 }
 const AGAIN = '--then is not carried over: name it again in the command that goes on, to have the branch pushed once it is approved'
@@ -519,18 +537,7 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   if (!o.then || !o.whole) return 0
   if (await o.whole.stopped()) return nothingPushed('the launch was stopped')
   const review = o.planned?.review
-  if (!review) {
-    const run = seams.push ?? runIn(p.cwd)
-    o.whole.pushing()
-    const branch = pushWave(say, run)
-    if (o.then !== 'pr') return 0
-    if (!(await o.whole.opening())) {
-      say(stoppedAtPush(branch))
-      return 3
-    }
-    openWave(branch, say, run)
-    return 0
-  }
+  if (!review) return cameOut(await afterWave({ then: o.then, say, run: seams.push ?? runIn(p.cwd), held: heldIn(p.cwd, o.then, o.quiet), steps: o.whole }))
   const { line } = review
   const no = (why: string): number => nothingPushed(why, `to review the branch as it is: ${line}`)
   if (o.planned?.changed()) return no("the kit's review script is not the one it was as the wave was launched")
@@ -542,12 +549,15 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   if (head === place.base) return no(`${place.branch} has no commit that ${place.onto} has not`)
   const a = p.args as Record<string, unknown>
   const branch = String(a.branch ?? place.branch)
+  // Asked here too, since a commit that is rewritten is reviewed anew: the first review would be paid for nothing.
+  const held = heldIn(p.cwd, o.then, o.quiet, place.onto)(head, branch)
+  if (held) return nothingPushed(held.why, ...held.lines, `once that is settled, to have the branch reviewed and opened, which is paid for: ${line}`)
   say('')
   say(`the wave is complete. Before its pull request, the whole branch is reviewed: ${review.why}`)
   const args = reviewArgs({ ...place, branch, repo: p.cwd, plan: review.copy, head, folder: String(a.workDir), like: a })
   const own: Own = { name: `review of ${branch}`, whole: o.whole, plan: review.plan }
   const first = await launch(reviewRun(o.run, review.script, review.cap), undefined, { args, seatMap: review.seatMap }, own)
-  return afterReview(await goneOn(first, o.retries, own), { then: o.then, place: { ...place, branch }, repo: p.cwd, head, who: review, whole: o.whole, line })
+  return afterReview(await goneOn(first, o.retries, own), { then: o.then, place: { ...place, branch }, repo: p.cwd, head, who: review, whole: o.whole, line, quiet: o.quiet })
 }
 
 // The wave's options, for the run of its review: every one but those of its own script, args, seats, cap and folder.
@@ -560,7 +570,7 @@ const reviewRun = (o: RunOptions, script: string, cap: number): RunOptions => {
 // `head`: the commit it was given, for who built up to there. `line`: the command that reviews anew. `place`: as
 // the launch was looked at. Whether the review is of the whole branch, and the branch it goes into still that
 // one, is asked here once more, whichever command came this way.
-async function afterReview(got: Launched, o: { then: Then | null; place: Place; repo: string; head: string; who: Pick<Who, 'by' | 'builder'> | null; whole: Whole | undefined; line: string }): Promise<number> {
+async function afterReview(got: Launched, o: { then: Then | null; place: Place; repo: string; head: string; who: Pick<Who, 'by' | 'builder'> | null; whole: Whole | undefined; line: string; quiet: boolean }): Promise<number> {
   const p = readPrior(dataDir(), got.runId)
   const own = o.who && (ownWork(buildersOf(dataDir(), o.repo, o.place.base, o.head), o.who.by) ?? (o.who.by === o.who.builder ? `${VENDORS[o.who.by].name} built this branch and reviewed it: the review is not independent` : null))
   if (own) say(own)
@@ -584,9 +594,9 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
   const no = stopped ? 'the launch was stopped' : elsewhere(placeOf(o.repo), o.place.onto)
   if (no) return nothingPushed(no, ...free(false), paid)
   const top = git(o.repo, ['rev-parse', '--show-toplevel']).out || o.repo
-  const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say, run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), steps: o.whole })
+  const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say, run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), held: heldIn(o.repo, o.then, o.quiet, o.place.onto), steps: o.whole })
   if (left) {
-    const more = left.pushed ? free(true) : [...free(false), paid]
+    const more = left.pushed ? free(true) : [...(left.lines ?? free(false)), paid]
     if (left.failed) throw new Error([left.why, ...more].join('\n'))
     if (!left.pushed) return nothingPushed(left.why, ...more)
     for (const line of [left.why, ...more]) say(line)
@@ -621,7 +631,7 @@ async function reviewCommand(argv: string[]): Promise<number> {
   if (r.gate.show) return looking(() => show(o, undefined, built, own))
   return wholeLaunch(r.then, async (whole) => {
     const got = await goneOn(await launch(o, undefined, built, { ...own, whole }), REVIEW_RETRIES, { whole })
-    return afterReview(got, { then: r.then, place, repo: r.repo, head, who, whole, line: reviewLine({ repo: r.repo, plan: r.plan, on: by, then: r.then }) })
+    return afterReview(got, { then: r.then, place, repo: r.repo, head, who, whole, line: reviewLine({ repo: r.repo, plan: r.plan, on: by, then: r.then }), quiet: isQuiet(r.gate) })
   })
 }
 
@@ -645,8 +655,8 @@ async function briefCommand(argv: string[]): Promise<number> {
     return 3
   }
   if (b.then) {
-    if (outcome.pushable) afterWave(b.then, b.repo, say, undefined, 'the brief')
-    else say('nothing was committed, so nothing was pushed')
+    if (outcome.pushable) return cameOut(await afterWave({ then: b.then, say, run: seams.push ?? runIn(b.repo), held: heldIn(b.repo, b.then, isQuiet(b.gate)), what: 'the brief' }))
+    say('nothing was committed, so nothing was pushed')
   }
   return 0
 }
@@ -698,7 +708,7 @@ async function continueCommand(argv: string[]): Promise<number> {
     const next = await onFrom(from, answers, rest, undefined, decisions)
     return show(next.o, next.follows, undefined, own)
   })
-  if (ahead.then) return wholeLaunch(ahead.then, async (whole) => goneOnThen(await goOn(from, answers, rest, undefined, { ...own, whole }, decisions), ahead.then, own.onto, whole))
+  if (ahead.then) return wholeLaunch(ahead.then, async (whole) => goneOnThen(await goOn(from, answers, rest, undefined, { ...own, whole }, decisions), ahead.then, own.onto, whole, isQuiet(gate)))
   const got = await goOn(runId, answers, rest, undefined, own, decisions)
   // A brief's run is judged by the brief's rules (briefOutcome), as briefCommand does: exit 3 when a
   // call failed again, a commit the engine tried failed, a read-only seat committed, or a seat that
@@ -736,17 +746,17 @@ function aheadOf(before: Prior | { refused: string }, o: Ahead): Own {
 }
 
 // `onto`: for a review, where its pull request goes, as the launch was looked at.
-async function goneOnThen(got: Launched, then: Then | null, onto: string | undefined, whole: Whole | undefined): Promise<number> {
+async function goneOnThen(got: Launched, then: Then | null, onto: string | undefined, whole: Whole | undefined, quiet: boolean): Promise<number> {
   const p = readPrior(dataDir(), got.runId)
   if ('refused' in p) return got.code || 3
-  if (p.root !== REVIEW) return afterRun(got, { then, planned: got.planned, run: got.run, retries: REVIEW_RETRIES, whole })
+  if (p.root !== REVIEW) return afterRun(got, { then, planned: got.planned, run: got.run, retries: REVIEW_RETRIES, whole, quiet })
   const a = p.args as Record<string, unknown>
   const now = placeOf(p.cwd)
   const place = { branch: String(a.branch), onto: String(onto), base: 'problem' in now ? String(a.base) : now.base }
   const by = p.seatMap ? ruleFor(p.seatMap, 'reviewer').seat : null
   const builder = p.seatMap ? ruleFor(p.seatMap, 'fixer').seat : null
   const who = isVendor(by) && isVendor(builder) ? { by, builder } : null
-  return afterReview(got, { then, place, repo: p.cwd, head: String(a.head), who, whole, line: reviewLine({ repo: p.cwd, plan: planOfReview(p) ?? '<plan.md>', on: isVendor(by) ? by : null, then }) })
+  return afterReview(got, { then, place, repo: p.cwd, head: String(a.head), who, whole, line: reviewLine({ repo: p.cwd, plan: planOfReview(p) ?? '<plan.md>', on: isVendor(by) ? by : null, then }), quiet })
 }
 
 // Starts the run that goes on from another. `own.noPing`: it is a wave's own next try, and the wave was held to a
@@ -1090,7 +1100,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
     ...(planned?.review ? { plan: planned.review.text } : {}),
-    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
+    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), own.then ? readList(dataDir()).problem : null, own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(expect === undefined ? {} : { pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },
@@ -1127,7 +1137,7 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
     repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap + more,
     follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
     seats: [...(review ? [`cap: at most ${facts.cap + more} paid attempts in all, ${facts.cap} of the wave and ${more} of the review after it`] : []), ...p.seats], problems: c.reasons,
-    notes: [...p.says, ...c.notes, ...(p.planned?.notes ?? []), ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
+    notes: [...p.says, ...(own.then && !readList(dataDir()).problem ? [noteOf(dataDir(), p.spec.cwd)] : []), ...c.notes, ...(p.planned?.notes ?? []), ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
     notChecked: p.spec.guard.ping ? [
       ...ping,
       ...(review && wantsPing(null, now, after) ? [`the review after the wave may first make one small paid ${pingName()} call of its own, and so may each run that goes on by itself from calls that failed: none of them is counted in the cap`] : []),
