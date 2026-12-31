@@ -311,6 +311,7 @@ export function bring(o: { main: string; at: string; worktrees: string[]; env: N
   if (refused.length) out.notes.push(`${refused.join(', ')} not linked: Windows makes links only with Developer Mode on (Settings, System, For developers) or as administrator. A junction is not made in its place, because git deletes what is behind one when it removes a worktree`)
   attempt('nothing more was copied', () => copyFiles(p, links, out))
   ;[out.copied, out.left] = [folded(p, out.copied), folded(p, out.left)]
+  const before = out.notes.length
   attempt("whether the project's rules are in the folder is not known", () => {
     const gone = RULES.filter((f) => there(path.join(main, f)) && !fs.existsSync(path.join(at, f)))
     // Git cannot be asked about a path behind a link, and nothing is copied from there.
@@ -320,5 +321,7 @@ export function bring(o: { main: string; at: string; worktrees: string[]; env: N
     }
     for (const f of ignoredOf(p.git, main, gone.filter((g) => linkOn(main, g) === null))) out.notes.push(`${f} is ignored by git and is not in the step's folder, so the agent works without it. ${INCLUDE_FILE} at the top of the main checkout names what is copied`)
   })
+  // First of all notes: the list of them is cut at its end.
+  out.notes.unshift(...out.notes.splice(before))
   return short(out)
 }
