@@ -667,6 +667,11 @@ test('a run that died names the earlier run that is complete, else one of which 
   assert.equal(before(run('en_s', { what: known('stopped') }), died('en_c')), undefined)
   assert.deepEqual(before(torn, run('en_w')), { runId: 'en_w', complete: true })
   assert.deepEqual(before(run('en_s', { what: known('parked') }), torn), { runId: 'en_t', complete: false })
+  // One that returned, and nobody read what it came to. One that did not return is known not to be complete.
+  const none = run('en_n', { what: known(null) })
+  assert.deepEqual(before(none), { runId: 'en_n', complete: false })
+  assert.deepEqual(before(none, run('en_w')), { runId: 'en_w', complete: true })
+  assert.equal(before(run('en_c', { how: known('capped'), what: known(null) })), undefined)
 })
 
 test('a stopped review is told from another stopped run, for the command it goes on with', () => {

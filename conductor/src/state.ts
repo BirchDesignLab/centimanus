@@ -236,8 +236,11 @@ function noteOf(runs: Known<Run[]> | undefined): string {
 }
 
 function beforeIn(earlier: Run[]): Before | undefined {
-  const run = earlier.find((r) => r.what.known && r.what.value === 'complete') ?? earlier.find((r) => !r.what.known)
-  return run && { runId: run.runId, complete: run.what.known }
+  const complete = (r: Run): boolean => r.what.known && r.what.value === 'complete'
+  // One that returned with no outcome is not known to be complete either, as in verdictOf.
+  const notKnown = (r: Run): boolean => !r.what.known || (r.what.value === null && r.how.known && r.how.value === 'returned')
+  const run = earlier.find(complete) ?? earlier.find(notKnown)
+  return run && { runId: run.runId, complete: complete(run) }
 }
 
 // What the newest run of the step says.
