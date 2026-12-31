@@ -333,7 +333,7 @@ test('a gh that is ended at its bound is said as a slow GitHub', () => {
   const was = process.env.PATH
   process.env.PATH = `${dir}${path.delimiter}${was}`
   try {
-    assert.deepEqual(ghRunner(['-e', 'setTimeout(() => {}, 60000)'], dir, 300), { ok: false, why: 'GitHub was slow: gh gave no answer in 0.3 s' })
+    assert.deepEqual(ghRunner(['-e', 'setTimeout(() => {}, 60000)'], dir, 300), { ok: false, why: 'GitHub was slow: gh gave no answer in 1 s' })
   } finally {
     process.env.PATH = was
   }

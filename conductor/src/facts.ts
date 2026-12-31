@@ -122,7 +122,7 @@ export function within(run: Runner, now: () => number, ms = GH_TOGETHER_MS): Run
 export const ghRunner: Runner = (args, cwd, ms = GH_ONE_MS) => {
   const timeout = Math.min(GH_ONE_MS, ms)
   const got = spawnSync('gh', args, { cwd, encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true })
-  if ((got.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return { ok: false, why: `${SLOW}: gh gave no answer in ${timeout / 1000} s` }
+  if ((got.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return { ok: false, why: `${SLOW}: gh gave no answer in ${Math.ceil(timeout / 1000)} s` }
   if (got.error) return { ok: false, why: `gh could not be run: ${got.error.message}` }
   if (got.status !== 0) {
     const said = String(got.stderr ?? '').trim().split('\n')[0] ?? ''
