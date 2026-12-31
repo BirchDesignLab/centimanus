@@ -112,12 +112,15 @@ test('a look with a problem has it in the button\'s place', async (t) => {
 })
 
 test('one click is one start: the ticket alone is posted, once, and the run is linked', async (t) => {
-  const b = await browser(t, { answer: (p) => (p.url.endsWith('look') ? { ok: true, look: LOOK, ticket: 'the-ticket' } : new Promise((r) => setTimeout(() => r({ ok: true, run: RUN }), 30))) })
+  let answered = (_: unknown): void => {}
+  const answer = new Promise((r) => void (answered = r))
+  const b = await browser(t, { answer: (p) => (p.url.endsWith('look') ? { ok: true, look: LOOK, ticket: 'the-ticket' } : answer) })
   await b.store.lookAt(STEP, WHAT)
   const both = [b.store.goOn(STEP, () => {}), b.store.goOn(STEP, () => {})]
   const out = await b.detail(CLEAR)
   assert.match(out, /<button[^>]*disabled=""[^>]*>Starting</)
   assert.match(out, /Starting\. This can take a minute/)
+  answered({ ok: true, run: RUN })
   await Promise.all(both)
   await b.store.goOn(STEP, () => {})
   assert.deepEqual(b.posts.slice(1), [{ url: '/api/go/start', body: { key: KEY, ticket: 'the-ticket' } }])
