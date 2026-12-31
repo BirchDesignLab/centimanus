@@ -505,13 +505,13 @@ test('what waits is the conductor\'s queue, in its order, each with the lines st
   assert.deepEqual(v.waiting.items, [
     { kind: 'merge', step: 'A', ruling: null, text: 'merge pull request #4 for A: https://example.test/pull/4', asks: [], runId: null, pull: { number: 4, url: 'https://example.test/pull/4' }, commands: [] },
     { kind: 'answer', step: 'B', ruling: null, text: `B: run ${RUN} ended without finishing (stopped) and asks 2 questions; it asks: Which tax? | And where?`, asks: ['Which tax?', 'And where?'], runId: RUN, pull: null, commands: [`npm run engine -- continue ${RUN} --answer <text>`] },
-    { kind: 'you', step: 'C', ruling: null, text: 'C is yours to do; then say it is done', asks: [], runId: null, pull: null, commands: ['npm run conduct -- done site C'] },
-    { kind: 'ruling', step: null, ruling: 'look', text: 'rule on "look"; D, E are ready but for it', asks: [], runId: null, pull: null, commands: ['npm run conduct -- rule site look --text <words>'] },
+    { kind: 'you', step: 'C', ruling: null, text: 'C is yours to do; then say it is done', asks: [], runId: null, pull: null, commands: ['npm run conduct -- done site C --project example'] },
+    { kind: 'ruling', step: null, ruling: 'look', text: 'rule on "look"; D, E are ready but for it', asks: [], runId: null, pull: null, commands: ['npm run conduct -- rule site look --project example --text <words>'] },
   ])
   const text = workText(v)
   assert.match(text, /^Waiting on you\n {2}- merge pull request #4 for A: https:\/\/example\.test\/pull\/4\n {2}- B: /m)
   assert.match(text, new RegExp(`^ {6}npm run engine -- continue ${RUN} --answer <text>$`, 'm'))
-  assert.match(text, /^ {6}npm run conduct -- rule site look --text <words>$/m)
+  assert.match(text, /^ {6}npm run conduct -- rule site look --project example --text <words>$/m)
   assert.doesNotMatch(text, /more may wait/)
 })
 
@@ -587,6 +587,6 @@ test('a pull request that cannot be merged waits as the conductor has it, with w
   const v = look({ prs: [pr(4, 'site-a', { url })], standings: [[4, standing]] })
   const s = step(v)
   assert.deepEqual(s.eligibility.kind === 'in review' && s.eligibility.standing, standing)
-  assert.deepEqual(v.waiting.items.filter((i) => i.step === 'A').map((i) => [i.kind, i.pull, i.commands.map((c) => c.split('   ')[0])]), [['red', { number: 4, url }, ['gh run rerun 5 --failed --repo o/r', 'npm run conduct -- fix site A --on <claude|codex>']]])
+  assert.deepEqual(v.waiting.items.filter((i) => i.step === 'A').map((i) => [i.kind, i.pull, i.commands.map((c) => c.split('   ')[0])]), [['red', { number: 4, url }, ['gh run rerun 5 --failed --repo o/r', 'npm run conduct -- fix site A --on <claude|codex> --project example']]])
   assert.match(workText(v), /- pull request #4 for A cannot be merged: .*; its checks failed: Build\n {6}gh run rerun 5 /)
 })

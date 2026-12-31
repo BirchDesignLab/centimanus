@@ -371,7 +371,7 @@ test('a red step shows each failed check as a link and both commands; an answer 
   const red = await b.detail(stood(failing(['Build', '<i>odd</i>'])))
   assert.match(red, /<a href="https:\/\/github\.com\/o\/r\/actions\/runs\/5\/job\/1"[^>]*>Build<\/a>/)
   assert.match(red, /job\/2"[^>]*>&lt;i&gt;odd/)
-  assert.match(red, /<code>gh run rerun 5 --failed --repo o\/r<\/code>.*<code>npm run conduct -- fix site a<\/code>/s)
+  assert.match(red, /<code>gh run rerun 5 --failed --repo o\/r<\/code>.*<code>npm run conduct -- fix site a --project example<\/code>/s)
   assert.match(red, /It cannot be merged as it stands\./)
   assert.doesNotMatch(red, /You merge it on GitHub/)
   const v = stood(failing([]))

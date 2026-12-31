@@ -39,6 +39,7 @@ import { actionsOf, repositoryOf } from './checks.ts'
 import { COSTS } from './costs.ts'
 import type { Costs } from './costs.ts'
 import { fix } from './fix.ts'
+import { findFlags } from './make.ts'
 import { forecast, minutesText, rangeText, vendorOf } from './forecast.ts'
 import type { Forecast } from './forecast.ts'
 import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openInto, openRecords, pullRequests, rulings, saidDone, standings, within } from './facts.ts'
@@ -433,7 +434,7 @@ const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - s.l
 
 // What mends a pull request that is red, the free way first: a check can fail by chance. With conflicts a
 // run again mends nothing. The seat that settles them is Claude's: see fix.ts.
-function redLines({ step: id, pr, standing, after }: Extract<QueueItem, { kind: 'red' }>, program: Program): string[] {
+function redLines({ step: id, pr, standing, after }: Extract<QueueItem, { kind: 'red' }>, program: Program, find: string): string[] {
   const out: string[] = []
   const { checks } = standing
   const conflicts = standing.conflicts === 'yes'
@@ -447,23 +448,26 @@ function redLines({ step: id, pr, standing, after }: Extract<QueueItem, { kind: 
   const vendor = step === undefined ? 'not said' : vendorOf(step)
   const on = conflicts ? (vendor === 'claude' ? '' : ' --on claude') : vendor === 'not said' ? ' --on <claude|codex>' : ''
   const once = [goesOn ? 'once that run has ended, since it has no log before' : '', after ? `only once ${goesOn ? `run ${oneLine(after.runId)}` : 'that run'} is settled` : ''].filter((x) => x !== '').join(', and ')
-  return [...out, `npm run conduct -- fix ${quote(program.name, 'the program')} ${quote(id, 'the step')}${on}   (${once === '' ? '' : `${once}: `}makes the brief that mends it, and prints the paid command that runs it)`]
+  return [...out, `npm run conduct -- fix ${quote(program.name, 'the program')} ${quote(id, 'the step')}${on}${find}   (${once === '' ? '' : `${once}: `}makes the brief that mends it, and prints the paid command that runs it)`]
 }
 
-/** The lines `status` prints under one thing that waits on the developer: what to run for it, if anything. */
-export function waitingLines(item: QueueItem, program: Program): string[] {
+/**
+ * The lines `status` prints under one thing that waits on the developer: what to run for it, if anything.
+ * find: what the conductor's own commands need to find this very program (flagsOf in make.ts).
+ */
+export function waitingLines(item: QueueItem, program: Program, find = ''): string[] {
   if (item.kind === 'answer') {
     const step = program.steps.find((x) => x.id === item.step)
     return continueLines(item, step === undefined ? '<the wave command>' : commandFor(step, program))
   }
-  if (item.kind === 'red') return redLines(item, program)
+  if (item.kind === 'red') return redLines(item, program, find)
   if (item.kind === 'look') return [`npm run engine -- wait ${quote(item.runId, 'the run id')}   (reads its result again; if it approved, a pull request is to be opened)`]
-  if (item.kind === 'you') return [`npm run conduct -- done ${quote(program.name, 'the program')} ${quote(item.step, 'the step')}`]
-  if (item.kind === 'ruling') return [`npm run conduct -- rule ${quote(program.name, 'the program')} ${quote(item.ruling, 'the ruling')} --text <words>`]
+  if (item.kind === 'you') return [`npm run conduct -- done ${quote(program.name, 'the program')} ${quote(item.step, 'the step')}${find}`]
+  if (item.kind === 'ruling') return [`npm run conduct -- rule ${quote(program.name, 'the program')} ${quote(item.ruling, 'the ruling')}${find} --text <words>`]
   return []
 }
 
-export function statusText(program: Program, states: StepState[], env: Pick<Env, 'exists'>): string {
+export function statusText(program: Program, states: StepState[], env: Pick<Env, 'exists'>, find = ''): string {
   const out: string[] = []
   const wide = Math.max(...program.steps.map((s) => s.id.length))
   const kindWide = Math.max(...states.map((s) => s.kind.length))
@@ -477,7 +481,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   if (waiting.length === 0) out.push('  nothing')
   for (const item of waiting) {
     out.push(`  - ${oneLine(item.text)}`)
-    for (const l of waitingLines(item, program)) out.push(`      ${l}`)
+    for (const l of waitingLines(item, program, find)) out.push(`      ${l}`)
   }
 
   const start = mayStart(states, program)
@@ -505,8 +509,9 @@ export function statesOf(io: Io, name: string, only: string | undefined): { proj
 }
 
 function status(io: Io, p: Parsed, name: string): number {
-  const { program, states } = statesOf(io, name, p.value.project)
-  io.out(statusText(program, states, io.env))
+  const { project, program, states } = statesOf(io, name, p.value.project)
+  const given = { pos: p.pos, value: new Map(Object.entries(p.value)), flag: p.flag }
+  io.out(statusText(program, states, io.env, findFlags(given, program.name, project, io.env.records)))
   return 0
 }
 

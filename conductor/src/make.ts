@@ -163,7 +163,9 @@ export function metaOf(a: Args, cwd: string): Meta {
 export function findFlags(a: Args, name: string, project: string, records: string): string {
   const names = reading(records, [], (db) => keptIn(db, name))
   const elsewhere = Array.isArray(names) && names.some((x) => x !== project)
-  const p = a.value.has('project') || elsewhere ? ` --project ${quote(project, '--project')}` : ''
-  const db = a.value.has('db') ? ` --db ${quote(records.replace(/\\/g, '/'), '--db')}` : ''
-  return `${p}${db}`
+  return flagsOf(a.value.has('project') || elsewhere ? project : null, a.value.has('db') ? records : null)
 }
+
+/** The two as a command takes them; null leaves one out. */
+export const flagsOf = (project: string | null, db: string | null): string =>
+  `${project === null ? '' : ` --project ${quote(project, '--project')}`}${db === null ? '' : ` --db ${quote(db.replace(/\\/g, '/'), '--db')}`}`

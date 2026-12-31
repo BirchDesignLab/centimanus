@@ -11,6 +11,7 @@
 
 import path from 'node:path'
 import { commandFor, engineArgs, stepFolder, waitingLines } from '../../../conductor/src/main.ts'
+import { flagsOf } from '../../../conductor/src/make.ts'
 import { doneName, mergedInto, unreadText } from '../../../conductor/src/facts.ts'
 import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
@@ -116,6 +117,8 @@ export type Input = {
   program: Program
   // What is wrong with the program as it was read, when something is.
   problem: string | null
+  // The records file it was read from, when a terminal would not find it by itself: the commands name it.
+  db?: string
   facts: Facts
   // Every statement that is this program's or may be: see statementsIn in command.ts.
   statements: Known<Statement[]>
@@ -257,7 +260,7 @@ function placesOf(named: Named[], step: Step, folder: string, i: Input): Places 
 
 // ---------- what waits ----------
 
-function waitingOf(item: QueueItem, program: Program): Waiting {
+function waitingOf(item: QueueItem, program: Program, find: string): Waiting {
   return {
     kind: item.kind,
     step: item.kind === 'ruling' ? null : item.step,
@@ -266,7 +269,7 @@ function waitingOf(item: QueueItem, program: Program): Waiting {
     asks: item.kind === 'answer' ? item.asks : [],
     runId: 'runId' in item && item.runId !== '' ? item.runId : null,
     pull: item.kind === 'merge' || item.kind === 'red' ? item.pr : null,
-    commands: waitingLines(item, program),
+    commands: waitingLines(item, program, find),
   }
 }
 
@@ -400,7 +403,7 @@ export function viewOf(i: Input): View {
     { source: 'pull requests', at: i.read.pulls, known: facts.prs.known, cut: facts.prs.known && facts.prs.value.truncated, ...(facts.prs.known ? {} : { why: facts.prs.why }) },
     { source: 'engine runs', at: i.read.runs, known: unseen === undefined, cut: false, ...(unseen === undefined ? {} : { why: `${unseen.step}: ${unseen.process.text}` }) },
   ]
-  const waiting: Queue = { items: queue(states, program).map((i) => waitingOf(i, program)), unsure: [...problems, ...unseenBy(states)] }
+  const waiting: Queue = { items: queue(states, program).map((w) => waitingOf(w, program, flagsOf(project, i.db ?? null))), unsure: [...problems, ...unseenBy(states)] }
   return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
 }
 

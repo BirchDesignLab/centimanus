@@ -379,7 +379,7 @@ test('the real atlas: the programs and one of them, as the types have them, and 
   assert.equal(one.failed, null)
   assert.deepEqual(one.view.steps.map((s) => [s.step, s.eligibility.kind, s.dispatch.answer]), [['A', 'not known', 'withheld'], ['try', 'ready', 'withheld']])
   assert.match(one.view.sources.find((s) => s.source === 'pull requests')?.why ?? '', /gh could not be run/)
-  assert.deepEqual(one.view.waiting.items.map((i) => [i.kind, i.commands]), [['you', ['npm run conduct -- done site try']]])
+  assert.deepEqual(one.view.waiting.items.map((i) => [i.kind, i.commands]), [['you', [`npm run conduct -- done site try --project example --db ${r.db.replace(/\\/g, '/')}`]]])
   assert.equal(one.view.waiting.unsure.length, 1)
   assert.deepEqual(fs.readFileSync(r.db), before)
   assert.deepEqual(fs.readdirSync(r.data), ['records.db'])

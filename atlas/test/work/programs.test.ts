@@ -19,7 +19,7 @@ function world() {
   const root = tmp('atlas-programs')
   const file = path.join(root, 'records.db')
   const calls: string[][] = []
-  const env = { records: file, data: path.join(root, 'data'), gh: (args: string[]) => (calls.push(args), { ok: false as const, why: 'no' }), alive: () => assert.fail('no process is looked for') }
+  const env = { records: file, usual: file, data: path.join(root, 'data'), gh: (args: string[]) => (calls.push(args), { ok: false as const, why: 'no' }), alive: () => assert.fail('no process is looked for') }
   const programs = (...args: string[]) => {
     let out = ''
     let err = ''

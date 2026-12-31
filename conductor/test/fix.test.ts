@@ -124,6 +124,37 @@ test('status and fix: a check that names no run of this repository is shown with
   assert.doesNotMatch(world().cli('status', 'site').out, /^ +see /m)
 })
 
+// The words of a printed line as a shell gives them, without `npm run conduct --` and what is said beside it.
+const words = (line: string): string[] => [...line.trim().split(/ {3}[(#]/)[0]?.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g) ?? []].map((m) => m[1] ?? m[2] ?? (m[3] as string)).slice(4)
+const lineOf = (out: string, command: string): string => out.split('\n').find((l) => l.includes(`npm run conduct -- ${command} `)) ?? assert.fail(`no ${command}: ${out}`)
+
+test('status: the fix that is printed finds the very program that was read, by its database and by its project', () => {
+  const w = world({ name: 'my site' })
+  const at = (repo: string, db: string): void => {
+    const file = path.join(w.root, 'other.json')
+    const steps = [{ id: 'A', kind: 'wave', tasks: '1', branch: 'site-a', cap: 22, builds: 'codex' }, { id: 'try', kind: 'you' }, { id: 'C', kind: 'session', branch: 'site-c', needs: ['ruled:look'] }]
+    fs.writeFileSync(file, JSON.stringify({ version: 1, name: 'my site', repo: `${slash(w.root)}/${repo}`, base: 'main', steps }))
+    assert.equal(w.cli('put', file, '--db', db).code, 0)
+  }
+  // The same name in another database, and there in two projects.
+  at('second', 'the other.db')
+  at('my third', 'the other.db')
+  assert.equal(w.cli('status', 'my site', '--db', 'the other.db').code, 2)
+  const db = `"${slash(w.root)}/the other.db"`
+  for (const [project, quoted] of [['second', 'second'], ['my third', '"my third"']] as const) {
+    const { out } = w.cli('status', 'my site', '--db', 'the other.db', '--project', project)
+    const line = lineOf(out, 'fix')
+    assert.ok(line.includes(`fix "my site" A --project ${quoted} --db ${db} `), line)
+    assert.ok(lineOf(out, 'done').endsWith(`done "my site" try --project ${quoted} --db ${db}`), out)
+    assert.ok(lineOf(out, 'rule').endsWith(`rule "my site" look --project ${quoted} --db ${db} --text <words>`), out)
+    assert.match(w.cli(...words(line)).out, new RegExp(` --on codex --repo "?${slash(w.root)}/${project}-site-a"? --cap 1 `))
+  }
+  // Nothing given, nothing carried.
+  const plain = lineOf(w.cli('status', 'my site').out, 'fix')
+  assert.doesNotMatch(plain, /--db|--project/)
+  assert.match(w.cli(...words(plain)).out, new RegExp(` --repo ${w.folder} `))
+})
+
 test('status: while the checks run there is nothing to merge yet, and with none open nothing more is asked', () => {
   const w = world({ rollup: RUNNING })
   const { out } = w.cli('status', 'site')

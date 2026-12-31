@@ -22,7 +22,8 @@ import { workText } from './text.ts'
 import { viewOf } from './view.ts'
 import type { Input, View } from './view.ts'
 
-export type Env = Pick<ConductorEnv, 'records' | 'data' | 'gh' | 'alive'>
+// usual: the records file that a command in a terminal finds when it is given none.
+export type Env = Pick<ConductorEnv, 'records' | 'data' | 'gh' | 'alive'> & { usual: string }
 export type Io = { cwd: string; now: () => number; out: (text: string) => void; err: (text: string) => void; env: Env }
 
 // The names of the steps of every other program kept in the project: an assignment under one is that
@@ -97,6 +98,8 @@ export function readWork(name: string, only: string | undefined, env: Env, now: 
     project,
     program,
     problem: changed ?? late.problem,
+    // The server names its file always and is told another data folder by its environment, so the two are compared.
+    ...(path.relative(env.usual, env.records) === '' ? {} : { db: env.records }),
     facts: { ...facts, rulings: late.rulings, done: late.done },
     statements: late.statements,
     read: { records, runs, pulls },

@@ -55,7 +55,7 @@ From them comes one answer, `dispatch`. It is `clear` only when the step is read
 | `text` | the line `conduct status` prints |
 | `asks` | a stopped run's questions, else empty |
 | `runId`, `pull` | the run, and the pull request to merge or to mend (number and url), or null |
-| `commands` | the lines `conduct status` prints under it |
+| `commands` | the lines `conduct status --project <p>` prints under it. A command of the conductor's names the project, and the records file (`--db`) when it is not the one a terminal finds by itself with none of our variables set |
 
 `items` is what is known to wait and `unsure` is why more may: what is wrong with the program as a whole, and each step that is not known and so is in no queue. Only with both empty does nothing wait.
 

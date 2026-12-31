@@ -212,7 +212,7 @@ test('a thing that waits has its commands, but not for a step somebody holds, no
   const got = waitingCommands(held, item(held, 'answer:rates'), null)
   assert.deepEqual(got.commands, [])
   assert.match(got.why ?? '', /lane six/)
-  assert.deepEqual(waitingCommands(mixed, item(mixed, 'you:wording'), STALE).commands, ['npm run conduct -- done site wording'])
+  assert.deepEqual(waitingCommands(mixed, item(mixed, 'you:wording'), STALE).commands, ['npm run conduct -- done site wording --project example'])
 })
 
 test('what is not known is said, with since when and what is still current', () => {
@@ -319,11 +319,11 @@ test('a pull request that cannot be merged is drawn as stopped and is to be mend
   assert.deepEqual(drawn(stood(failing(['Build'], { conflicts: 'yes' })))[0], ['a', 'stopped', '#7 has conflicts, and its checks failed'])
   const w = item(v, 'red:a')
   assert.deepEqual([itemTitle(v, w), freeWords(v, w, null), tickable(w), itemTargets(v, w)], ['Mend a', 'Its pull request failed its checks', false, ['a']])
-  assert.deepEqual(waitingCommands(v, w, null).commands.map((c) => commandLine(c).command), ['gh run rerun 5 --failed --repo o/r', 'npm run conduct -- fix site a'])
+  assert.deepEqual(waitingCommands(v, w, null).commands.map((c) => commandLine(c).command), ['gh run rerun 5 --failed --repo o/r', 'npm run conduct -- fix site a --project example'])
   // An address is no command to copy: the step has it as a link.
   const outside = stood({ head: null, conflicts: 'no', checks: { is: 'failed', running: false, failed: [{ name: 'ext', url: 'https://ci.example.test/9' }] } })
   assert.ok(item(outside, 'red:a').commands.includes('see https://ci.example.test/9'))
-  assert.deepEqual(waitingCommands(outside, item(outside, 'red:a'), null).commands.map((c) => commandLine(c).command), ['npm run conduct -- fix site a'])
+  assert.deepEqual(waitingCommands(outside, item(outside, 'red:a'), null).commands.map((c) => commandLine(c).command), ['npm run conduct -- fix site a --project example'])
   assert.deepEqual(waitingCommands(v, w, STALE).commands, [])
   const held = stood(failing(['Build']), { held: { a: 'lane two' } })
   assert.deepEqual(waitingCommands(held, item(held, 'red:a'), null).commands, [])
