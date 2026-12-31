@@ -21,12 +21,13 @@
 | Component | Start with | Follow it into the code |
 | --- | --- | --- |
 | [Inbox server](../server/README.md) | [HTTP API](../server/README.md#the-api), events and retention | [Reducer](../server/src/reduce.ts) |
-| [Web interface](../web/README.md) | Keyboard shortcuts, trails, charts and Room | [Session sheet](../web/src/Sheet.tsx) |
+| [Web interface](../web/README.md) | Keyboard shortcuts, trails, charts, Room, the wire, [builds](../web/README.md#builds) and the [Atlas page](../web/README.md#atlas) | [Session sheet](../web/src/Sheet.tsx) |
 | [Engine](../engine/README.md) | [Commands](../engine/README.md#commands), seats and [run files](../engine/README.md#files-a-run-leaves) | [Runtime](../engine/src/runtime.ts) |
 | [Records](../records/README.md) | Versions, splits, search and import | [Writer](../records/src/records.ts) |
 | [Conductor](../conductor/README.md) | Program format, dependencies and forecasts | [Step states](../conductor/src/state.ts) |
 | [Check](../check/README.md) | Approving a check, exits, reading a receipt | [Receipt](../check/src/receipt.ts) |
-| [Atlas](../atlas/README.md) | Who has a step and whether it may be started, what GitHub Actions has about a commit, what changed while you were away, and the way back | [Work view](../atlas/src/work/view.ts) |
+| [Compare](../compare/README.md) | Which changes, together, made a check fail | [What each change requires](../compare/src/lineage.ts) |
+| [Atlas](../atlas/README.md) | The programs there are, who has a step and whether it may be started, what GitHub Actions has about a commit, what changed while you were away, and the way back. Its [page](../web/README.md#atlas) has a map and a canvas | [Work view](../atlas/src/work/view.ts) |
 | [Talk](../talk/README.md) | Who answers on the canvas, what is shared, what is kept | [What is let in](../talk/src/talk.ts) |
 | [Wire](../wire/README.md) | Claims, messages and asks between sessions of both vendors | [Claim rule](../wire/src/wire.ts) |
 

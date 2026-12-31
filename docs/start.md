@@ -15,7 +15,9 @@ npm run build
 npm start
 ```
 
-Open [the inbox](http://127.0.0.1:7717/) and [health](http://127.0.0.1:7717/api/health). Expect `ok: true`. Leave the server running. Use a second terminal for the following commands.
+Open [the inbox](http://127.0.0.1:7717/) and [health](http://127.0.0.1:7717/api/health). Expect `ok: true`. Leave the server running. Use a second terminal for the following commands. One inbox covers every project on the machine.
+
+After a `git pull`, stop it with **Ctrl+C** and run `npm ci`, `npm run build` and `npm start` again.
 
 The real inbox follows recent Codex rollout files and looks for optional Claude desktop records by default. The page polls Room, which can query vendor accounts. To exclude either file source, set its variable to an empty string **before** starting the server. This example uses PowerShell 7.5 or later, which preserves empty environment variables.
 
@@ -56,6 +58,10 @@ Look under the repository name for a Codex row. Two kinds get one:
 - **A thread you open in the Codex desktop app.** It works while a turn runs and is your move when the turn ends. A question Codex asks with its question tool puts it under **Needs you**, and Codex goes on working while it waits. A helper the thread starts gets no row of its own: the thread's row counts it.
 
 A need on a thread stops asking after 24 hours, because a rollout cannot say you read the reply in the Codex app. A rollout also cannot show that a thread is waiting for your approval of a command: after 20 silent minutes in a turn the row says it is not running. Threads started from a terminal and Codex's own approval reviewer aren't shown. [Compare vendor coverage](roadmap.md#vendor-coverage).
+
+## What else is on the page
+
+**Builds** is drawn once the [records](../records/README.md) keep a [program](programs.md). [The wire](../wire/README.md) is drawn once a session has joined it. **Atlas**, in the head of the page, opens [a map of your own](../web/README.md#atlas).
 
 ## When a row is missing
 

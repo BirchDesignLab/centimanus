@@ -37,7 +37,7 @@ For a first inspection, substitute your own checkout for `../example-app`. In Po
 
 Codex uses its read-only sandbox. Claude's `--read-only` removes Edit and Write but keeps Bash. A shell can still modify files. Neither mode asks the engine to commit.
 
-To see exactly what a launch would be before it starts, add `--show` to `brief`, `wave` or `continue`. It is free: it prints every seat's model, effort and permission mode, the cap, the branch and commit, and what would refuse the launch, as one JSON object. The same command with `--expect` and the digest it printed starts that very launch, or none if anything has changed since. [What it prints and what the digest covers](../engine/README.md#look-first-then-start-that-very-launch---show---expect---run-id-file).
+To see exactly what a launch would be before it starts, add `--show` to `brief`, `wave` or `continue`. It is free: it prints every seat's model, effort and permission mode, the cap, the branch and commit, and what would refuse the launch, as one JSON object. The same command with `--expect` and the digest it printed starts that very launch, or none if anything has changed since. [What it prints and what the digest covers](../engine/README.md#look-first-then-start-that-very-launch---show---expect---run-id-file). From a paired browser, the inbox takes the same two steps for [a step of a build](../server/README.md#start-from-the-page).
 
 For a writable example, read [the sample brief](examples/notes.md) first. This command targets the current checkout. Use a disposable branch because the engine can create a commit.
 
@@ -53,13 +53,17 @@ Inspect `git status --short` and `git log -1 --stat`. To get a separate opinion,
 
 Add `--web` to a brief only when external research is intended. A reader seat reads the web first (WebFetch and WebSearch for Claude, live search for Codex), with no shell and no write access; a writer without the web then does the work from its findings. The cap must be 2 or more. Omit `--then push` and `--then pr` unless you authorize that external action. The engine's post-run options do not restrict every command a writable agent can execute.
 
+## Where a wave's kit comes from
+
+A [wave](../engine/README.md#wave-paid) runs a plan's tasks through a kit of workflow scripts that is not in this repository. It is the folder `tare/sdd` of [BirchDesignLab/tare](https://github.com/BirchDesignLab/tare). Clone that, and name the folder with `--kit <dir>` or in `CENTIMANUS_KIT`. Every wave needs it, also where the kit is already installed in the repo, since the kit's own builder makes the wave's arguments. For a wave started from the page, set `CENTIMANUS_KIT` where you start the server. A brief needs no kit.
+
 ## Answer a stop
 
 A brief can end its reply with `STOP: <question>`. The engine records the question, may already have committed work and exits 3. Read the actual reason first. Other failures also use 3.
 
 A brief also ends its reply with `LEFT: <what>` or `LEFT: nothing`. When something was left, the run ends stopped at `LEFT` and exits 3, with its work committed and nothing pushed: continue it with an answer, or open the pull request for what is done.
 
-Copy the printed continuation command. For example, replace `RUN_ID` with the run that asked the question.
+A [paired browser](../web/README.md#builds) has **Answer**, on the run's own sheet and on its build. It shows the launch before it starts it. Or copy the printed continuation command. For example, replace `RUN_ID` with the run that asked the question.
 
 ```sh
 npm run engine -- continue RUN_ID --answer "Keep the existing draft and report the differences here." --cap 1
@@ -69,7 +73,7 @@ This is a **new paid launch**. Matching successful calls replay from the journal
 
 ## Stop a run
 
-Press Ctrl+C in its terminal, or, for a run that has none, `npm run engine -- stop RUN_ID`. The calls that are out are ended, and `continue` goes on from there. A session does this only when you say so.
+Press Ctrl+C in its terminal, or, for a run that has none, `npm run engine -- stop RUN_ID`. A [paired browser](../web/README.md#builds) has **Stop** too. The calls that are out are ended, and `continue` goes on from there. A session does this only when you say so.
 
 ## Try one call another way
 
