@@ -74,6 +74,8 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
 
   const seen = { reads: 0, notified: 0, asks: [] as string[][], starts: [] as string[][] }
   const outs: Out[] = []
+  // The engines that named no run, each by what ends it.
+  const silent: ((code: number | null) => void)[] = []
   let made = 0
   const valueOf = (args: string[], flag: string): string | null => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?? null) : null)
   const seatsOf = (args: string[]): string[] => world.seats ?? [`every label: ${valueOf(args, '--on') ?? 'claude'}, permission mode auto`, 'limits in force: 90']
@@ -115,7 +117,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
       fs.writeFileSync(files.out, '')
       fs.writeFileSync(files.err, typeof how === 'object' ? how.err : '')
       const pid = 700_000_000 + seen.starts.length
-      if (how === 'silent') return { ok: true, pid, exited: new Promise(() => {}) }
+      if (how === 'silent') return { ok: true, pid, exited: new Promise((exit) => silent.push(exit)) }
       if (typeof how === 'object') return { ok: true, pid, exited: Promise.resolve(how.code) }
       const id = stepIn(args)
       const runId = begin(pid, String(valueOf(args, '--repo')))
@@ -181,7 +183,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
     return l.ok ? l : assert.fail(l.error)
   }
   return {
-    data, steps, briefs, brief, plan, world, seen, outs, go, ahead, make, state, settled, until, what, look, looked, begin, pay, put, journal,
+    data, steps, briefs, brief, plan, world, seen, outs, silent, go, ahead, make, state, settled, until, what, look, looked, begin, pay, put, journal,
     file: path.join(data, 'go', 'ahead.json'),
     clock: () => at,
     later: (ms: number) => void (at += ms),

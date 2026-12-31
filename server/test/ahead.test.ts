@@ -196,6 +196,29 @@ test('statements that do not add up are to be settled by somebody, and are no wa
   assert.equal(turnOf(v, ['a'], new Set()).is, 'stop')
 })
 
+test('who holds a step is not known: it is not started, though it reads as ready', () => {
+  const v = viewWith({ steps: [step('a'), step('b')] })
+  const a = v.steps[0]
+  assert.ok(a)
+  a.ownership = { known: false, why: 'the records are held' }
+  assert.equal(a.dispatch.answer, 'clear')
+  assert.deepEqual(turnOf(v, ['a', 'b'], new Set()), { is: 'not known', why: 'a: who holds it is not known: the records are held' })
+})
+
+test('an engine that began and named no run is seen to end: it is out until then, and its most counts', async (t) => {
+  for (const code of [0, 1]) {
+    const r = rig(t, { steps: [step('a')] })
+    r.world.start = 'silent'
+    await r.yes()
+    ended(r, 'stop', /which run it is at is not known$/, 'a')
+    assert.deepEqual(r.state().started.map((s) => [s.run, s.out, s.ended]), [[null, true, null]])
+    r.silent[0]?.(code)
+    await r.until('its end was not seen', () => r.state().started[0]?.out === false)
+    assert.deepEqual(r.state().started.map((s) => [s.run, s.spent, s.most, s.ended]), [[null, null, 3, r.clock()]])
+    ended(r, 'stop', /which run it is at is not known$/, 'a')
+  }
+})
+
 test('a step it has started once is not started again, however it reads', async (t) => {
   const r = rig(t, { steps: [step('a'), step('b', ['a'])] })
   await r.yes()
