@@ -226,7 +226,8 @@
 //   --show works the launch out and checks it as a start would, prints it as one JSON object and starts
 //   nothing: no seat, no ping, no run folder, no lock, no post. --expect <digest> starts that very launch,
 //   or refuses it before anything is paid for and names the fields that differ. --run-id-file writes the
-//   run's id to a new file as soon as the run is registered.
+//   run's id to a new file as soon as the run is registered. --show --seats-only (wave, brief) says only who
+//   would be paid and the cap, whatever is checked out: for a step that cannot start yet.
 
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
@@ -271,13 +272,13 @@ import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from '
 import type { Vendor } from './seats/vendors.ts'
 import { writeDied } from './signals.ts'
 import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, saidPing, takeGate, withPing } from './show.ts'
-import type { Facts, Gate, Look } from './show.ts'
+import type { Facts, Gate, Look, SeatsOnly } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
 import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, elsewhere, freeLines, goesOut, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, stoppedAtPush, takeReview, thenNamed } from './review.ts'
 import type { Asked, Place, Planned, Runs, Steps, Who } from './review.ts'
-import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, ensureKit, installedKit, openWave, parseWave, pushWave, whatNow } from './wave.ts'
+import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, dryWave, ensureKit, installedKit, openWave, parseWave, pushWave, whatNow } from './wave.ts'
 import type { Then } from './wave.ts'
 import { endedSays, parseWait, seenOf, waitFor } from './wait.ts'
 import type { Owner } from './wait.ts'
@@ -406,6 +407,10 @@ async function waveCommand(argv: string[]): Promise<number> {
   // the review are in it with the review, where there is one.
   const { gate, then, review, repo: _repo, rest: _rest, ...options } = w
   const own: Own = { gate, then, options, pass: w.name, plan: w.plan, review }
+  if (w.gate.seatsOnly) return looking(() => seatsOnly(async () => {
+    const { script, args } = await dryWave(w)
+    return { o: parseRun([script, '--cwd', w.repo, ...w.rest]), built: { args } }
+  }, own))
   if (w.gate.show) return looking(async () => show(await made(), undefined, undefined, own))
   return wholeLaunch(then, async (whole) => {
     const o = await made()
@@ -627,6 +632,7 @@ async function briefCommand(argv: string[]): Promise<number> {
   // What is named here is in the args, the seat map or a field of its own; an option added later is in the digest.
   const { gate, then, text: _text, on: _on, model: _model, effort: _effort, name: _name, readOnly: _readOnly, web: _web, repo: _repo, cap: _cap, rest: _rest, ...options } = b
   const own: Own = { gate, then, options, pass: b.name }
+  if (b.gate.seatsOnly) return looking(() => seatsOnly(async () => ({ o, built }), own))
   if (b.gate.show) return looking(() => show(o, undefined, built, own))
   const got = await launch(o, undefined, built, own)
   if (got.end.how !== 'returned') return got.code
@@ -1066,7 +1072,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     asked: own.review, map: seatMap, script, args, plan: own.plan ?? null, runDir, repo: cwd, options: optionsOf(reviewRun(o, script, 0)),
     signIn: (v) => signIn(v, found(v), cwd, seams.signIn),
     noRoom: (v) => vendorRoom(v, VENDORS[v].name, isLive(v) ? codexNow() : readClaudeLimits(dataDir()), callsOut(dataDir(), v, Date.now()), Date.now(), inForce(limits[v], undefined), 'signed in').mayStart.refusal,
-    shown: { lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), limits },
+    shown: { lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), limits }, ...(own.gate?.seatsOnly ? { seatsOnly: true } : {}),
   }) : null
   // The facts a digest is made of, as they are at the moment it is asked for.
   const facts = (): Facts => factsNow({
@@ -1095,6 +1101,28 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
   }
 }
 
+// Who would be paid, and at most how often: the run's seats and those of the review that may come after it.
+function paidIn(p: Awaited<ReturnType<typeof prepare>>, own: number): { cap: number; seats: string[] } {
+  const more = p.planned?.review?.cap ?? 0
+  return { cap: own + more, seats: [...(p.planned?.review ? [`cap: at most ${own + more} paid attempts in all, ${own} of the wave and ${more} of the review after it`] : []), ...p.seats] }
+}
+
+// `--show --seats-only`: that alone, of a launch that may not be possible yet. It asks no vendor and not what is
+// checked out, and makes nothing. What cannot be told is said in the place of the seats, and never guessed.
+async function seatsOnly(made: () => Promise<{ o: RunOptions; built: Built }>, own: Own): Promise<number> {
+  let out: SeatsOnly
+  try {
+    const { o, built } = await made()
+    const p = await prepare(o, undefined, built, own)
+    out = { ...paidIn(p, o.cap as number), problems: p.planned?.reasons ?? [] }
+  } catch (e) {
+    const why = (e as Error).message
+    out = { seats: [`who would be paid is not known: ${why}`], cap: null, problems: [why] }
+  }
+  print(JSON.stringify(out, null, 2))
+  return 0
+}
+
 // `--show`: the launch as it would be, as one JSON object. It is worked out as a start works it out and
 // checked as a start is checked, up to what costs or writes something.
 async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}): Promise<number> {
@@ -1107,7 +1135,6 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const a = (p.args !== null && typeof p.args === 'object' ? p.args : {}) as { wave?: unknown; tasks?: unknown }
   const wave = typeof a.wave === 'string' && Array.isArray(a.tasks) ? `wave ${a.wave}: task ${a.tasks.map((t) => String((t as { task?: unknown } | null)?.task)).join(', ')}` : null
   const review = p.planned?.review
-  const more = review?.cap ?? 0
   const after = p.limits.claude.budget.pingAfterMin
   const falls = vendorsIn(p.spec.seatMap).some((v) => rowOf(fallbackOf(p.spec.seatMap, v)?.seat ?? '')?.models.ping)
   // By the time the start may be made, not only by now: what was not said here is not to be paid there.
@@ -1115,9 +1142,9 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const out: Look = {
     // By this launch's own call alone: what is said of the runs after it is no word on this one.
     digest: withPing(launchDigest(facts), ping.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
-    repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap + more,
+    repo: p.spec.cwd, branch: facts.branch, head: facts.head,
     follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
-    seats: [...(review ? [`cap: at most ${facts.cap + more} paid attempts in all, ${facts.cap} of the wave and ${more} of the review after it`] : []), ...p.seats], problems: c.reasons,
+    ...paidIn(p, facts.cap), problems: c.reasons,
     notes: [...p.says, ...c.notes, ...(p.planned?.notes ?? []), ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
     notChecked: p.spec.guard.ping ? [
       ...ping,

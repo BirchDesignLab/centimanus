@@ -15,8 +15,14 @@ import type { SeatMap } from './runtime.ts'
 import { pingName } from './seats/claudeping.ts'
 
 // ---------- the three options ----------
-export type Gate = { show: boolean; expect?: string; runIdFile?: string }
+// `seatsOnly`: with --show, of a wave or a brief: who would be paid and no more, for a step that cannot start
+// yet (`SeatsOnly` below). Their parsers take it themselves, so any other command refuses it.
+export type Gate = { show: boolean; seatsOnly?: true; expect?: string; runIdFile?: string }
 export const noGate = (): Gate => ({ show: false })
+export function wholeGate(g: Gate): Gate {
+  if (g.seatsOnly && !g.show) throw new Error('--seats-only goes with --show, and starts nothing')
+  return g
+}
 
 const DIGEST = /^[0-9a-f]{64}(?:\.[0-9a-f]{48}(?:\.ping)?)?$/
 
@@ -142,6 +148,10 @@ export type Look = {
   notes: string[]
   notChecked: string[]
 }
+
+// What `--show --seats-only` prints. `seats` and `cap` are those of a look, by the same code. `problems`: why
+// they cannot be told, or what in the options would refuse the launch. There is no digest: it holds no start.
+export type SeatsOnly = Pick<Look, 'seats' | 'problems'> & { cap: number | null }
 
 // How long after a look its start may still be made: the ten minutes the inbox's ticket is good for
 // (TICKET_MS in server/src/go.ts; a test holds the two the same).

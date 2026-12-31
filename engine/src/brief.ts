@@ -6,7 +6,7 @@ import path from 'node:path'
 import type { SeatMap } from './runtime.ts'
 import { BRIEF_SCRIPT } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
-import { noGate, takeGate } from './show.ts'
+import { noGate, takeGate, wholeGate } from './show.ts'
 import type { Gate } from './show.ts'
 import { CLAUDE_FALLBACK, MODEL_TIERS, isModelTier } from './seats/tiers.ts'
 import { VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors.ts'
@@ -32,7 +32,7 @@ export type BriefOptions = {
 // Where the brief comes from, injected so a test reads nothing of this machine.
 export type BriefIO = { readFile: (file: string) => string; readStdin: () => string }
 
-export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m> | --tier <probe|small|build|top>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
+export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m> | --tier <probe|small|build|top>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [--show [--seats-only] | --expect <digest>] [--run-id-file <file>] [run\'s options]'
 
 // The most characters of a brief's first heading or line taken as its name.
 const NAME_MAX = 80
@@ -70,7 +70,8 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
       const v = next()
       if (v !== 'push' && v !== 'pr') throw new Error(`--then must be push or pr, not "${v}"`)
       o.then = v
-    } else if (takeGate(gate, a, next)) continue
+    } else if (a === '--seats-only') gate.seatsOnly = true
+    else if (takeGate(gate, a, next)) continue
     else if (NOT_TAKEN.includes(a)) throw new Error(`${a} is not taken: a brief works in --repo, on the args and seats it builds from its flags`)
     else if (a.startsWith('--')) {
       o.rest.push(a)
@@ -100,7 +101,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   return {
     text, on: o.on, repo: path.resolve(o.repo), cap,
     model: tier?.model ?? o.model ?? dflt.model, effort: o.effort ?? tier?.effort ?? dflt.effort,
-    name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, gate, rest: o.rest,
+    name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, gate: wholeGate(gate), rest: o.rest,
   }
 }
 

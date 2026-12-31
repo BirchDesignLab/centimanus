@@ -18,7 +18,7 @@ import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
 import { againLine, isFile, nothingAsked, runIn, takeReview, thenNamed } from './review.ts'
 import type { Asked, Runs } from './review.ts'
-import { noGate, takeGate } from './show.ts'
+import { noGate, takeGate, wholeGate } from './show.ts'
 import type { Gate } from './show.ts'
 
 export type Then = 'push' | 'pr'
@@ -43,7 +43,7 @@ export type WaveOptions = {
   rest: string[] // run's own options, passed on as they are
 }
 
-export const WAVE_USAGE = 'usage: npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>] [--budget lean|standard|strict] [--carries <text|@file>] [--commit implementer|none|controller] [--kit <dir>] [--retries <n>] [--then push|pr] [--review claude|codex|none] [--review-cap <n>] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
+export const WAVE_USAGE = 'usage: npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>] [--budget lean|standard|strict] [--carries <text|@file>] [--commit implementer|none|controller] [--kit <dir>] [--retries <n>] [--then push|pr] [--review claude|codex|none] [--review-cap <n>] [--show [--seats-only] | --expect <digest>] [--run-id-file <file>] [run\'s options]'
 
 // One task's name, as the kit's builder takes it (sdd-args.mjs): the engine refuses the rest before
 // anything is built.
@@ -84,6 +84,7 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
       retries = Number(next())
       if (!Number.isInteger(retries) || retries < 0 || retries > 5) throw new Error('--retries must be a whole number from 0 to 5')
     } else if (a === '--then') o.then = thenNamed(next())
+    else if (a === '--seats-only') gate.seatsOnly = true
     else if (takeReview(review, a, next) || takeGate(gate, a, next)) continue
     else if (a === '--cwd' || a === '--args') throw new Error(`${a} is not taken: a wave works in --repo, on the args the kit builds`)
     else if (a.startsWith('--')) {
@@ -100,7 +101,7 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(name)) throw new Error(`--name must be letters, digits, dots, dashes and underscores, not "${name}"`)
   const kit = o.kit ?? (envVar('CENTIMANUS_KIT', env) ? path.resolve(envVar('CENTIMANUS_KIT', env) as string) : null)
   const timeoutMin = seatMinutes(o.rest)
-  return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(timeoutMin === undefined ? {} : { timeoutMin }), ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, review, gate, rest: o.rest }
+  return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(timeoutMin === undefined ? {} : { timeoutMin }), ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, review, gate: wholeGate(gate), rest: o.rest }
 }
 
 export const installedKit = (repo: string): string => path.join(repo, '.claude', 'sdd-kit')
@@ -133,8 +134,9 @@ function installedVersion(repo: string): string | null {
 // the kit folder named is newer than what is installed (a repo keeps running the kit it was given
 // until it is told otherwise, so the kit's fixes would never reach it). A kit folder older than the
 // installed one is left, and said. Throws, saying why, when there is no kit to install from or the
-// install did not leave one.
-export async function ensureKit(o: Pick<WaveOptions, 'kit' | 'repo'>, say: (line: string) => void): Promise<string> {
+// install did not leave one. `dry`: nothing is installed, and where it would be it throws, since the kit is
+// what says who a wave asks.
+export async function ensureKit(o: Pick<WaveOptions, 'kit' | 'repo'>, say: (line: string) => void, dry = false): Promise<string> {
   const script = path.join(installedKit(o.repo), 'sdd-wave.js')
   const there = fs.existsSync(script)
   let was: string | null = null
@@ -150,35 +152,54 @@ export async function ensureKit(o: Pick<WaveOptions, 'kit' | 'repo'>, say: (line
   if (!o.kit) throw new Error(`no kit is installed in ${o.repo}, and none is named to install from: name the kit's folder with --kit <dir> or CENTIMANUS_KIT`)
   const installer = path.join(o.kit, 'scripts', 'install.mjs')
   if (!fs.existsSync(installer)) throw new Error(`${o.kit} is not the kit's folder: it has no scripts/install.mjs`)
+  if (dry) throw new Error(`${was === null ? `the kit is not installed in ${o.repo}` : `the kit in ${installedKit(o.repo)} is ${was}, and a start installs a newer one`}, and the kit is what says who a wave asks. To install it: node "${installer}" --for "${o.repo}"`)
   const got = spawnSync(process.execPath, [installer, '--for', o.repo], { encoding: 'utf8', timeout: 120_000 })
   if (got.status !== 0 || !fs.existsSync(script)) throw new Error(`the kit could not be installed in ${o.repo}: ${(got.stderr || got.stdout || String(got.error ?? 'no output')).trim().split('\n').slice(-3).join(' ')}`)
   say(was === null ? `the kit was installed in ${installedKit(o.repo)}` : `the kit in ${installedKit(o.repo)} was ${was}; installed ${installedVersion(o.repo) ?? (await sourceVersion(o.kit)) ?? 'a newer one'} from ${o.kit}`)
   return script
 }
 
-type Built = { warnings?: string[]; tasks?: Array<{ task: unknown; title?: unknown }>; wave?: { argsFile?: unknown } }
+type Built = { warnings?: string[]; tasks?: Array<{ task: unknown; title?: unknown }>; wave?: { argsFile?: unknown; args?: unknown } }
 
-// The wave's args, built by the kit's own builder, in a work folder of the wave's own inside the
-// worked repo. Returns the args file.
-export async function buildWave(o: WaveOptions, say: (line: string) => void): Promise<string> {
+// The kit's own builder, asked for this wave's args. `dry`: it writes nothing, and is told of a branch and a
+// commit, so that git is not asked: neither has a say in who a wave asks.
+async function askBuilder(o: WaveOptions, dry = false): Promise<Built> {
   if (!o.kit) throw new Error("the wave's args are built by the kit's own builder: name the kit's folder with --kit <dir> or CENTIMANUS_KIT")
   const builder = path.join(o.kit, 'scripts', 'sdd-args.mjs')
   if (!fs.existsSync(builder)) throw new Error(`${o.kit} is not the kit's folder: it has no scripts/sdd-args.mjs`)
   if (!isFile(o.plan)) throw new Error(`the plan does not exist, or is no file: ${o.plan}`)
-  const mod = (await import(pathToFileURL(builder).href)) as { build?: (o: Record<string, unknown>) => Built }
+  const mod = (await import(pathToFileURL(builder).href)) as { build?: (o: Record<string, unknown>, git?: () => string) => Built }
   if (typeof mod.build !== 'function') throw new Error(`${builder} exports no build(): this kit is not one the wave command knows how to ask`)
+  // One that does not know the word would write them.
+  if (dry && !/\bdryRun\b/.test(fs.readFileSync(builder, 'utf8'))) throw new Error(`${builder} cannot say a wave's args without writing them`)
   const workDir = path.join(o.repo, 'sandbox', 'sdd', `${path.basename(o.plan, path.extname(o.plan))}-${o.name}`)
-  const r = mod.build({
+  return mod.build({
     kit: installedKit(o.repo), plan: o.plan, task: o.tasks, repo: o.repo, wave: o.name, workDir,
     // An older kit's build() ignores it, so it is always safe to pass.
     ...(o.timeoutMin === undefined ? {} : { timeoutMin: o.timeoutMin }),
     ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}),
-  })
+    ...(dry ? { dryRun: true, branch: 'to-come', base: '0'.repeat(40) } : {}),
+  }, ...(dry ? [() => ''] : []))
+}
+
+// The wave's args, built by the kit's own builder, in a work folder of the wave's own inside the
+// worked repo. Returns the args file.
+export async function buildWave(o: WaveOptions, say: (line: string) => void): Promise<string> {
+  const r = await askBuilder(o)
   for (const w of r.warnings ?? []) say(`the kit warns: ${w}`)
   for (const t of r.tasks ?? []) say(`task ${String(t.task)}${typeof t.title === 'string' ? `: ${t.title}` : ''}`)
   const file = r.wave?.argsFile
   if (typeof file !== 'string' || !fs.existsSync(file)) throw new Error("the kit's builder returned no wave args file")
   return file
+}
+
+// The script and args of the same wave with nothing installed, built or written, for who would be paid
+// (--seats-only). Throws where they cannot be told.
+export async function dryWave(o: WaveOptions): Promise<{ script: string; args: unknown }> {
+  const script = await ensureKit(o, () => {}, true)
+  const args = (await askBuilder(o, true)).wave?.args
+  if (args === null || typeof args !== 'object') throw new Error("the kit's builder returned no wave args")
+  return { script, args }
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
