@@ -53,7 +53,8 @@ function userHasToken(o?: SignInOptions): boolean {
 // and keeps it nowhere. `lost` is a fixed sentence: nothing that was read or thrown is ever in it.
 // The form is reg.exe's own (seen on another name, 12-30-26): the key on a line, then the name, its type
 // and the value. All of it has to match, so a value over two lines is not cut to its first. A token is
-// printable ASCII with no space, and a % would be a reference that nobody filled in.
+// printable ASCII with no space, and a % would be a reference that nobody filled in. A " or a \ is refused
+// too: JSON writes both another way, and `hide` (proc.ts) looks for the value as it is.
 export function readUserToken(o?: SignInOptions): { token: string } | { lost: string } {
   const lost = (how: string) => ({ lost: `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run ${login.claude}, then go again` })
   try {
@@ -61,7 +62,7 @@ export function readUserToken(o?: SignInOptions): { token: string } | { lost: st
     if (r?.status === 1) return lost('is gone')
     const m = r?.status === 0 && typeof r.stdout === 'string' ? /^\s*HKEY_[^\r\n]*\r?\n[ \t]+CLAUDE_CODE_OAUTH_TOKEN[ \t]+REG_(?:EXPAND_)?SZ(?:[ \t]+([\s\S]*?))?\s*$/i.exec(r.stdout) : null
     if (m && !m[1]) return lost('is empty')
-    if (m?.[1] && /^[!-$&-~]+$/.test(m[1])) return { token: m[1] }
+    if (m?.[1] && /^[!#$&-[\]-~]+$/.test(m[1])) return { token: m[1] }
   } catch {
     // What was thrown may hold what was read: nothing of it is said.
   }

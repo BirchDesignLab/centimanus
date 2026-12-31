@@ -429,6 +429,8 @@ test("reading the user's token: one fixed command, the value only from an answer
   assert.deepEqual(read(reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret}`)), { token: secret })
   assert.deepEqual(asked, [['C:\\Windows\\System32\\reg.exe', ['query', 'HKCU\\Environment', '/v', 'CLAUDE_CODE_OAUTH_TOKEN'], { shell: false, windowsHide: true, timeout: 2000, env: { SystemRoot: 'C:\\Windows' }, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }]])
   assert.deepEqual(read(reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_EXPAND_SZ    ${secret}`)), { token: secret })
+  const other = "!#$&'()*+,-./09:;<=>?@AZ[]^_`az{|}~"
+  assert.deepEqual(read(reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${other}`)), { token: other })
   const lost = (how: string) => ({ lost: `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run claude auth login, then go again` })
   assert.deepEqual(read(() => ({ status: 1, stdout: secret })), lost('is gone'))
   assert.deepEqual(read(reg('CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ')), lost('is empty'))
@@ -436,6 +438,8 @@ test("reading the user's token: one fixed command, the value only from an answer
   for (const odd of [
     reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret}\r\nand-more`), reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret} and more`), reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_BINARY    ${secret}`),
     reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_EXPAND_SZ    %${secret}%`), reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret}\0`), reg(`ANOTHER_NAME    REG_SZ    ${secret}`),
+    // JSON writes these two another way, so the value would not be found in what a seat prints.
+    reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ab"${secret}`), reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ab\\${secret}`),
     () => ({ status: 0, stdout: secret }), () => ({ status: 0 }), () => ({ status: null, stdout: secret }), () => { throw new Error(secret) },
   ]) assert.deepEqual(read(odd), lost('could not be read'))
   asked.length = 0
