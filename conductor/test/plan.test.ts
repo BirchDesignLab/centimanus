@@ -556,9 +556,9 @@ test('plan --show --json: one object with each step, what changes, what is kept 
     plan: 'docs/plan.md',
     writes: { program: true, plan: true },
     steps: [
-      { id: 'a', kind: 'wave', is: 'new', needs: [], branch: 'lane-a', on: null, cap: 22 },
-      { id: 'b', kind: 'wave', is: 'new', needs: ['merged:a'], branch: 'lane-b', on: null, cap: 12 },
-      { id: 'go', kind: 'you', is: 'new', needs: ['merged:b'], branch: null, on: null, cap: null },
+      { id: 'a', kind: 'wave', is: 'new', needs: [], branch: 'lane-a', on: null, cap: 22, then: null, what: null },
+      { id: 'b', kind: 'wave', is: 'new', needs: ['merged:a'], branch: 'lane-b', on: null, cap: 12, then: null, what: null },
+      { id: 'go', kind: 'you', is: 'new', needs: ['merged:b'], branch: null, on: null, cap: null, then: null, what: 'look at it' },
     ],
     changes: ['new: a (wave), b (wave), go (you)'],
     notes: [],
@@ -574,6 +574,12 @@ test('plan --show --json: one object with each step, what changes, what is kept 
   w.write()
   const none = json(w.plan('--show', '--json'))
   assert.deepEqual([none.writes, none.changes], [{ program: false, plan: false }, []])
+})
+
+test('plan --show --json: a step says what comes after it is done, push or pr, and only a you step has words', () => {
+  const w = world()
+  w.write(planText(['| a | | 1 | | 22 | lane-a | the store | pr |', '| b | | 2 | a | 12 | lane-b | | push |', '| go | you | | b | | | "look" at it | |', '| end | you | | go | | | | |'], '| Step | Kind | Tasks | Needs | Cap | Branch | What | Then |\n|---|---|---|---|---|---|---|---|'))
+  assert.deepEqual(json(w.first('--show', '--json')).steps.map((s) => [s.id, s.then, s.what]), [['a', 'pr', null], ['b', 'push', null], ['go', null, '"look" at it'], ['end', null, null]])
 })
 
 test('plan --json: every problem with its line, and with no table the draft of one; there is no digest', () => {

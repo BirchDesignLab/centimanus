@@ -74,7 +74,7 @@ export function fileProblem(file: string): string | null {
 const text = (v: unknown): v is string => typeof v === 'string'
 const orNull = (v: unknown): boolean => v === null || text(v)
 const lines = (v: unknown): v is string[] => Array.isArray(v) && v.every(text)
-const isStep = (s: unknown): s is PlanStep => isObject(s) && text(s.id) && text(s.kind) && ['new', 'changed', 'same', 'kept'].includes(s.is as string) && lines(s.needs) && orNull(s.branch) && orNull(s.on) && (s.cap === null || typeof s.cap === 'number')
+const isStep = (s: unknown): s is PlanStep => isObject(s) && text(s.id) && text(s.kind) && ['new', 'changed', 'same', 'kept'].includes(s.is as string) && lines(s.needs) && orNull(s.branch) && orNull(s.on) && (s.cap === null || typeof s.cap === 'number') && [null, 'push', 'pr'].includes(s.then as string | null) && orNull(s.what)
 
 function lookOf(j: Json): PlanLook | null {
   const { name, project, repo, base, atOnce, plan, writes, steps, changes, notes, digest } = j

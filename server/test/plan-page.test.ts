@@ -25,9 +25,11 @@ const KEY = 'k'.repeat(32)
 const LOOK: PlanLook = {
   name: 'build', project: 'harbor', repo: 'C:/work/harbor', base: 'main', atOnce: 2, plan: 'plan.md', digest: 'the-digest', writes: { program: true, plan: true },
   steps: [
-    { id: 'a', kind: 'wave', is: 'changed', needs: [], branch: 'lane-a', on: null, cap: 12 },
-    { id: 'b', kind: 'session', is: 'new', needs: ['merged:a', 'ruled:x'], branch: 'lane-b', on: 'codex', cap: 3 },
-    { id: 'z', kind: 'you', is: 'kept', needs: ['done:b'], branch: null, on: null, cap: null },
+    { id: 'a', kind: 'wave', is: 'changed', needs: [], branch: 'lane-a', on: null, cap: 12, then: 'pr', what: null },
+    { id: 'b', kind: 'session', is: 'new', needs: ['merged:a', 'ruled:x'], branch: 'lane-b', on: 'codex', cap: 3, then: null, what: null },
+    { id: 'z', kind: 'you', is: 'kept', needs: ['done:b'], branch: null, on: null, cap: null, then: null, what: 'look at <it>' },
+    { id: 'c', kind: 'wave', is: 'same', needs: [], branch: 'lane-c', on: null, cap: 2, then: 'push', what: null },
+    { id: 'y', kind: 'you', is: 'new', needs: [], branch: null, on: null, cap: null, then: null, what: null },
   ],
   changes: ['changed a: cap 9 -> 12', 'kept, no row names them: z'], notes: ['task <b>4</b> is named twice'],
 }
@@ -92,7 +94,7 @@ test('a look posts what was typed and no more, and shows every step, what change
   await b.store.lookAtPlan()
   assert.deepEqual(b.posts, [{ url: '/api/plan/look', body: { key: KEY, ...WHAT } }, { url: '/api/plan/look', body: { key: KEY, ...WHAT, repo: 'C:\\work\\harbor', base: 'trunk', atOnce: '2' } }])
   const drawn = b.draw()
-  for (const want of [/a · wave · changed.*needs nothing · branch lane-a · cap 12/s, /b · session · new.*needs merged:a, ruled:x · branch lane-b · Codex · cap 3/s, /z · you · kept, not in the plan.*needs done:b</s, /changed a: cap 9 -&gt; 12/, /kept, no row names them: z/, /Note: task &lt;b&gt;4/, KEEP]) assert.match(drawn, want)
+  for (const want of [/a · wave · changed.*needs nothing · branch lane-a · cap 12 · then its branch is pushed and a pull request is opened</s, /b · session · new.*needs merged:a, ruled:x · branch lane-b · Codex · cap 3 · then nothing is pushed</s, /z · you · kept, not in the plan.*needs done:b · for you: look at &lt;it&gt;</s, /c · wave · as it is.*cap 2 · then its branch is pushed</s, /y · you · new.*needs nothing</s, /changed a: cap 9 -&gt; 12/, /kept, no row names them: z/, /Note: task &lt;b&gt;4/, KEEP]) assert.match(drawn, want)
   assert.doesNotMatch(drawn, /the-digest|k{32}/)
 })
 

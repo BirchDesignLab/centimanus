@@ -403,7 +403,7 @@ function write(m: Made, a: Args, program: boolean, words: Words, records: string
 const stepOf = (m: Made, s: Obj): Obj => {
   const was = ((m.was?.steps ?? []) as Obj[]).find((x) => x.id === s.id)
   const is = m.kept.includes(s) ? 'kept' : was === undefined ? 'new' : fieldsOf(was, s).length > 0 ? 'changed' : 'same'
-  return { id: s.id, kind: s.kind, is, needs: s.needs ?? [], branch: s.branch ?? null, on: s.on ?? null, cap: s.cap ?? null }
+  return { id: s.id, kind: s.kind, is, needs: s.needs ?? [], branch: s.branch ?? null, on: s.on ?? null, cap: s.cap ?? null, then: s.then ?? null, what: s.kind === 'you' && typeof s.what === 'string' ? oneLine(s.what) : null }
 }
 
 // The two commands that come next.

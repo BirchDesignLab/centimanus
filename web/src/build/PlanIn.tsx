@@ -11,9 +11,11 @@ import './build.css'
 const VENDORS: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
 const IS: Record<PlanStep['is'], string> = { new: 'new', changed: 'changed', same: 'as it is', kept: 'kept, not in the plan' }
 
-/** A step in one line: what it needs, its branch, who works on it, its cap. */
+const then = (s: PlanStep): string => (s.then === null ? 'then nothing is pushed' : s.then === 'push' ? 'then its branch is pushed' : 'then its branch is pushed and a pull request is opened')
+
+/** A step in one line: what it needs, its branch, who works on it, its cap, and what comes after it or what it asks of you. */
 export const stepWords = (s: PlanStep): string =>
-  [s.needs.length > 0 ? `needs ${s.needs.join(', ')}` : 'needs nothing', ...(s.branch ? [`branch ${s.branch}`] : []), ...(s.on ? [VENDORS[s.on] ?? s.on] : []), ...(s.cap !== null ? [`cap ${s.cap}`] : [])].join(' · ')
+  [s.needs.length > 0 ? `needs ${s.needs.join(', ')}` : 'needs nothing', ...(s.branch ? [`branch ${s.branch}`] : []), ...(s.on ? [VENDORS[s.on] ?? s.on] : []), ...(s.cap !== null ? [`cap ${s.cap}`] : []), ...(s.kind !== 'you' ? [then(s)] : s.what ? [`for you: ${s.what}`] : [])].join(' · ')
 
 const keptWords = ({ writes, name }: PlanLook): string =>
   writes.program ? `Program ${name}` : writes.plan ? `Program ${name} stays as it is kept. Only the plan's words are new.` : `Program ${name} and the plan's words are as they are kept. There is nothing to keep.`

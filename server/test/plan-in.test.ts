@@ -73,9 +73,9 @@ test('the real conductor: a look keeps nothing, and Keep keeps what was looked a
   assert.deepEqual(look, {
     name: 'build', project: 'harbor', base: 'main', atOnce: 1, plan: 'plan.md', writes: { program: true, plan: true },
     steps: [
-      { id: 'a', kind: 'wave', is: 'new', needs: [], branch: 'lane-a', on: null, cap: 12 },
-      { id: 'b', kind: 'session', is: 'new', needs: ['merged:a'], branch: 'lane-b', on: 'codex', cap: 3 },
-      { id: 'go', kind: 'you', is: 'new', needs: ['merged:b'], branch: null, on: null, cap: null },
+      { id: 'a', kind: 'wave', is: 'new', needs: [], branch: 'lane-a', on: null, cap: 12, then: null, what: null },
+      { id: 'b', kind: 'session', is: 'new', needs: ['merged:a'], branch: 'lane-b', on: 'codex', cap: 3, then: null, what: null },
+      { id: 'go', kind: 'you', is: 'new', needs: ['merged:b'], branch: null, on: null, cap: null, then: null, what: 'look at it' },
     ],
     changes: ['new: a (wave), b (session), go (you)'], notes: [],
   })

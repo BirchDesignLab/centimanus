@@ -940,6 +940,10 @@ export interface PlanStep {
   branch: string | null
   on: string | null
   cap: number | null
+  // What comes after a step that is done; null: nothing is pushed.
+  then: 'push' | 'pr' | null
+  // A `you` step's words, where it has some.
+  what: string | null
 }
 // What `conduct plan --show --json` says would be kept. `writes`: which of the two records would get a new
 // version. `digest`: what Keep is held to.
