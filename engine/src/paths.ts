@@ -57,9 +57,9 @@ export const locksDir = (data: string): string => path.join(data, 'engine-locks'
 export const refusedDir = (data: string): string => path.join(data, 'engine-refused')
 
 // Git, asked a question. Never throws: a failure is `ok: false` with what git said.
-export function git(cwd: string, args: string[]): { ok: boolean; out: string } {
+export function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): { ok: boolean; out: string } {
   try {
-    const out = execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const out = execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     return { ok: true, out: out.replace(/\r\n/g, '\n').trimEnd() }
   } catch (e) {
     const err = e as { stderr?: unknown; message?: string }

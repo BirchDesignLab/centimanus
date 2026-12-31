@@ -587,3 +587,22 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 - **A wave, with `--kit <the kit's folder> --profile <name>`:** the real sdd-kit (1.7.26) was put in the step's folder and a wave of one task looked at in 3 s, every seat named. The folder's tree stayed clean, and a second look said the same launch. No wave was started.
 - **A start that goes through, with `--paid codex` and `--paid claude`, 12-31-26, Windows 11:** both work under an engine that is its own process with no console. Each brief was read-only with a cap of 1. The go named the run after 2 s (Codex, gpt-6-luna at low effort) and 3.5 s (Claude, Haiku, with the small Haiku call before it that the look had told of), the same ticket posted again was answered with that run, and both runs ended complete with the answer asked for and a clean tree.
 - **Not looked at:** a real wave from the page, a writable brief, a start while the server is restarted, macOS and Linux.
+
+## worktree-links.mjs, 12-31-26
+
+`node scripts/probes/worktree-links.mjs`. Asked: how does git take a link to a folder in a worktree (#53), as a junction and as a true symlink? In throwaway repositories under `sandbox/`, each with ignored folders and a worktree with links to them, one at the top and one a folder down. It pays for nothing. Windows 11 with Developer Mode on, git 2.53.0.windows.2:
+
+| | junction | true symlink |
+| --- | --- | --- |
+| `git worktree remove` | **deletes** what is behind it | keeps it |
+| `git worktree remove --force` | **deletes** what is behind it | keeps it |
+| `git clean -fdx` in the worktree | keeps it | keeps it |
+| rule `node_modules/` | matches, the tree is clean | does not match: `?? node_modules` |
+| rule `node_modules` | matches | matches |
+| `ls-files --others` | lists the files behind it | lists the link alone |
+
+- Each removal ended with 0 and said nothing, also the ones that deleted.
+- The true symlink did the same with `core.symlinks` set to false.
+- So `folder` makes a true symlink and never a junction, and puts its exact path into `info/exclude` where no rule matches it.
+- **Node shows the two alike** (`lstat` and `readlink`, Node 24.22.1), so a link that was there already is not known to be either.
+- **Not looked at:** macOS and Linux, other git versions, Windows without Developer Mode.

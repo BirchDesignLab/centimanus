@@ -201,6 +201,7 @@
 //
 // folder
 //   Makes the worktree a step is worked in, beside its repository, or says that it is there (folder.ts).
+//   What the project says goes along is copied or linked in (bring.ts).
 //
 // --show, --expect, --run-id-file (wave, brief, continue; show.ts)
 //   --show works the launch out and checks it as a start would, prints it as one JSON object and starts
