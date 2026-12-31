@@ -1,0 +1,544 @@
+{
+ "text": {
+  "room": [
+   "Claude: five-hour 10 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "data folder: <data> (set by CENTIMANUS_DATA)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)",
+   "to change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>   (=default puts the default back; a run's seat map still wins for that run)",
+   "to change a reserve (the points of a window one call is allowed): npm run engine -- room --set <claude|codex>.<reserve|weekly-reserve>=<n>   (0 holds no points back; =default puts the default back)"
+  ],
+  "five-hour over its limit": [
+   "Claude: five-hour 95 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; not now: Claude's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 95 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; not now: Codex's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "weekly over its limit": [
+   "Claude: five-hour 10 percent, weekly 91.5 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; not now: Claude's weekly window is at 91.5 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 91.5 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; not now: Codex's weekly window is at 91.5 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "the conversations' own over their limit": [
+   "Claude: five-hour 10 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "over a reserve": [
+   "Claude: five-hour 88 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 15 and 1 points, up to 90 and 90); 0 call(s) out; signed in; not now: Claude's five-hour window is at 88 percent, and a call is allowed 15 points, until 2026-12-14T20:00:00.000Z (reserve 15, from limits.json; to change it: npm run engine -- room --set claude.reserve=12)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 15 (limits.json), weekly 1 (default)",
+   "Codex: five-hour 88 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; not now: Codex's five-hour window is at 88 percent, and a call is allowed 20 points, until 2026-12-14T20:00:00.000Z (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=12)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json"
+  ],
+  "calls out": [
+   "Claude: five-hour 60 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 20 and 1 points, up to 90 and 90); 2 call(s) out; signed in; not now: Claude's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points (reserve 20, from limits.json; to change it: npm run engine -- room --set claude.reserve=13)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (limits.json), weekly 1 (default)",
+   "Codex: five-hour 60 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 2 call(s) out; signed in; not now: Codex's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=13)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json"
+  ],
+  "old figures": [
+   "Claude: five-hour 10 percent, weekly 20 percent (figures 420 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 20 percent (figures 420 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; not now: Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "old figures, every window reset": [
+   "Claude: five-hour 0 percent, weekly 0 percent (figures 540 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 0 percent, weekly 0 percent (figures 540 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "no figures": [
+   "Claude: nothing known of its windows yet; 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: nothing known of its windows yet; 0 call(s) out; signed in; not now: Codex has written no figures for its limits on this machine",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "weekly only": [
+   "Claude: five-hour not known, weekly 11 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: no five-hour window, weekly 11 percent (figures 1 min old, live from the account; a call is allowed 3 points, up to 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "weekly only, over its limit": [
+   "Claude: five-hour not known, weekly 97 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; not now: Claude's weekly window is at 97 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=98)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: no five-hour window, weekly 97 percent (figures 1 min old, live from the account; a call is allowed 3 points, up to 90); 0 call(s) out; signed in; not now: Codex's weekly window is at 97 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=98)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "five-hour only": [
+   "Claude: five-hour 11 percent, weekly not known (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 11 percent, weekly not known (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; not now: Codex's figures name no weekly window, only a shorter one",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "limits.json's own figures": [
+   "Claude: five-hour 60 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 50 and 90); 0 call(s) out; signed in; not now: Claude's five-hour window is at 60 percent, over 50, until 2026-12-14T20:00:00.000Z (limit 50, from limits.json; to change it: npm run engine -- room --set claude.five-hour=61)",
+   "  limits: five-hour 50 (limits.json), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 60 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 0 points, up to 50 and 90); 0 call(s) out; signed in; not now: Codex's five-hour window is at 60 percent, over 50, until 2026-12-14T20:00:00.000Z (limit 50, from limits.json; to change it: npm run engine -- room --set codex.five-hour=61)",
+   "  limits: five-hour 50 (limits.json), weekly 90 (default); reserves: five-hour 20 (default), weekly 0 (limits.json)",
+   "Claude ping: never (limits.json)",
+   "limits file: <data>/limits.json"
+  ],
+  "a limits.json with faults": [
+   "limits.json: another is not a vendor (claude or codex); ignored",
+   "limits.json: claude.pingAfterMin is -1: minutes are a whole number from 0 to 1440 (0 never pings); the default stays",
+   "limits.json: claude.weeklyMax is \"x\": a limit is a whole number from 1 to 100; the default stays",
+   "limits.json: codex.pingAfterMin: ping-after is for Claude: Codex's windows are read live from its account; ignored",
+   "limits.json: codex.what is not a limit or reserve (fiveHourMax, weeklyMax, reserve or weeklyReserve) or claude's pingAfterMin; ignored",
+   "limits.json: codex.reserve is 101: a reserve is a whole number from 0 to 100; the default stays",
+   "Claude: five-hour 10 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed in; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json"
+  ],
+  "signed out": [
+   "Claude: five-hour 10 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed out (run claude auth login)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed out (run codex login)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "signed out, and full": [
+   "Claude: five-hour 95 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed out (run claude auth login); not now: Claude's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 95 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed out (run codex login); not now: Codex's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "signed out, with no figures": [
+   "Claude: nothing known of its windows yet; 0 call(s) out; signed out (run claude auth login)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: nothing known of its windows yet; 0 call(s) out; signed out (run codex login); not now: Codex has written no figures for its limits on this machine",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "sign-in not known": [
+   "Claude: five-hour 10 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; sign-in not known",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; sign-in not known",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "sign-in timed out": [
+   "Claude: five-hour 10 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; sign-in not known",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; sign-in not known",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ],
+  "a token set for the user": [
+   "Claude: five-hour 10 percent, weekly 20 percent (figures 1 min old, from the last call: a reset or other use since then is not seen; a call is allowed 3 and 1 points, up to 90 and 90); 0 call(s) out; signed in with the token set for your user; one more call may start",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 3 (default), weekly 1 (default)",
+   "Codex: five-hour 10 percent, weekly 20 percent (figures 1 min old, live from the account; a call is allowed 20 and 3 points, up to 90 and 90); 0 call(s) out; signed out (run codex login)",
+   "  limits: five-hour 90 (default), weekly 90 (default); reserves: five-hour 20 (default), weekly 3 (default)",
+   "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+   "limits file: <data>/limits.json (not made yet: the defaults are in force)"
+  ]
+ },
+ "json": {
+  "room": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":1,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":2,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"old\":null,\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "five-hour over its limit": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":95,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":1,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":2,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"old\":null,\"mayStart\":{\"ok\":false,\"refusal\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\"}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":95,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "weekly over its limit": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":91.5,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":1,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":2,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"old\":null,\"mayStart\":{\"ok\":false,\"refusal\":\"By the figures of your engine runs, which may be of another account, Claude's weekly window is at 91.5 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\"}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's weekly window is at 91.5 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":91.5,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's weekly window is at 91.5 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "the conversations' own over their limit": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":99,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":2,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"old\":null,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's five-hour window is at 99 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=100)\"}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "over a reserve": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":88,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":false,\"refusal\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 88 percent, and a call is allowed 15 points, until 2026-12-14T20:00:00.000Z (reserve 15, from limits.json; to change it: npm run engine -- room --set claude.reserve=12)\"}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":15,\"source\":\"limits.json\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's five-hour window is at 88 percent, and a call is allowed 15 points, until 2026-12-14T20:00:00.000Z (reserve 15, from limits.json; to change it: npm run engine -- room --set claude.reserve=12)\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":88,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's five-hour window is at 88 percent, and a call is allowed 20 points, until 2026-12-14T20:00:00.000Z (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=12)\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": true
+    }
+   }
+  },
+  "calls out": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":60,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":false,\"refusal\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points (reserve 20, from limits.json; to change it: npm run engine -- room --set claude.reserve=13)\"}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"limits.json\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":2,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points (reserve 20, from limits.json; to change it: npm run engine -- room --set claude.reserve=13)\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":60,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":2,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=13)\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": true
+    }
+   }
+  },
+  "old figures": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797274800000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797246000000,\"ageMinutes\":420,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797260400000,\"ageMinutes\":180,\"old\":\"What is known of Claude's windows for these conversations is 3 hours old, and only a call brings newer figures.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797274800000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797246000000,\"ageMinutes\":420,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "old figures, every window reset": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":0,\"resetsAt\":1797253200000},\"weekly\":{\"usedPercent\":0,\"resetsAt\":1797267600000}},\"figuresAt\":1797238800000,\"ageMinutes\":540,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":0,\"resetsAt\":1797253200000},\"weekly\":{\"usedPercent\":0,\"resetsAt\":1797267600000}},\"figuresAt\":1797238800000,\"ageMinutes\":540,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "no figures": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"source\":null,\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"source\":null,\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex has written no figures for its limits on this machine\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "weekly only": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":11,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":11,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"old\":\"Nothing is known of how full Claude's five-hour window is for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":11,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "weekly only, over its limit": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":97,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":false,\"refusal\":\"By the figures of your engine runs, which may be of another account, Claude's weekly window is at 97 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=98)\"}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's weekly window is at 97 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=98)\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":97,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's weekly window is at 97 percent, over 90, until 2026-12-16T18:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=98)\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "five-hour only": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":11,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":11,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's figures name no weekly window, only a shorter one\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "limits.json's own figures": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":60,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":false,\"refusal\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 60 percent, over 50, until 2026-12-14T20:00:00.000Z (limit 50, from limits.json; to change it: npm run engine -- room --set claude.five-hour=61)\"}},\"limits\":{\"fiveHour\":{\"value\":50,\"source\":\"limits.json\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":0,\"source\":\"limits.json\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's five-hour window is at 60 percent, over 50, until 2026-12-14T20:00:00.000Z (limit 50, from limits.json; to change it: npm run engine -- room --set claude.five-hour=61)\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":60,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":50,\"source\":\"limits.json\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":0,\"source\":\"limits.json\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's five-hour window is at 60 percent, over 50, until 2026-12-14T20:00:00.000Z (limit 50, from limits.json; to change it: npm run engine -- room --set codex.five-hour=61)\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": true
+    }
+   }
+  },
+  "a limits.json with faults": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed in\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [
+     "limits.json: another is not a vendor (claude or codex); ignored",
+     "limits.json: claude.pingAfterMin is -1: minutes are a whole number from 0 to 1440 (0 never pings); the default stays",
+     "limits.json: claude.weeklyMax is \"x\": a limit is a whole number from 1 to 100; the default stays",
+     "limits.json: codex.pingAfterMin: ping-after is for Claude: Codex's windows are read live from its account; ignored",
+     "limits.json: codex.what is not a limit or reserve (fiveHourMax, weeklyMax, reserve or weeklyReserve) or claude's pingAfterMin; ignored",
+     "limits.json: codex.reserve is 101: a reserve is a whole number from 0 to 100; the default stays"
+    ],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": true
+    }
+   }
+  },
+  "signed out": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed out\",\"step\":\"run claude auth login in a terminal\"},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude is signed out: run claude auth login in a terminal\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed out\",\"step\":\"run codex login in a terminal\"},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex is signed out: run codex login in a terminal\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "signed out, and full": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed out\",\"step\":\"run claude auth login in a terminal\"},\"windows\":{\"fiveHour\":{\"usedPercent\":95,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":false,\"refusal\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\"}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed out\",\"step\":\"run codex login in a terminal\"},\"windows\":{\"fiveHour\":{\"usedPercent\":95,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's five-hour window is at 95 percent, over 90, until 2026-12-14T20:00:00.000Z (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "signed out, with no figures": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed out\",\"step\":\"run claude auth login in a terminal\"},\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"source\":null,\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude is signed out: run claude auth login in a terminal\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed out\",\"step\":\"run codex login in a terminal\"},\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"source\":null,\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex is signed out: run codex login in a terminal\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "sign-in not known": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"failed\",\"step\":\"the sign-in check did not answer; run claude auth status in a terminal to see\"},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's sign-in is not known: the sign-in check did not answer; run claude auth status in a terminal to see\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"failed\",\"step\":\"the sign-in check did not answer; run codex login status in a terminal to see\"},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's sign-in is not known: the sign-in check did not answer; run codex login status in a terminal to see\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "sign-in timed out": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"timed out\",\"step\":\"the sign-in check did not answer; run claude auth status in a terminal to see\"},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Claude's sign-in is not known: the sign-in check did not answer; run claude auth status in a terminal to see\"}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"timed out\",\"step\":\"the sign-in check did not answer; run codex login status in a terminal to see\"},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex's sign-in is not known: the sign-in check did not answer; run codex login status in a terminal to see\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  },
+  "a token set for the user": {
+   "claude": "{\"name\":\"Claude\",\"signIn\":{\"state\":\"signed in with user token\",\"step\":null},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"last call\",\"conversations\":{\"windows\":{\"fiveHour\":{\"usedPercent\":null,\"resetsAt\":null},\"weekly\":{\"usedPercent\":null,\"resetsAt\":null}},\"figuresAt\":null,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\",\"mayStart\":{\"ok\":true,\"refusal\":null}},\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":3,\"source\":\"default\"},\"weekly\":{\"value\":1,\"source\":\"default\"}},\"pingAfterMin\":{\"value\":60,\"source\":\"default\"},\"callsOut\":0,\"mayStart\":{\"ok\":true,\"refusal\":null}}",
+   "codex": "{\"name\":\"Codex\",\"signIn\":{\"state\":\"signed out\",\"step\":\"run codex login in a terminal\"},\"windows\":{\"fiveHour\":{\"usedPercent\":10,\"resetsAt\":1797278400000},\"weekly\":{\"usedPercent\":20,\"resetsAt\":1797444000000}},\"figuresAt\":1797271140000,\"ageMinutes\":1,\"source\":\"live\",\"conversations\":null,\"limits\":{\"fiveHour\":{\"value\":90,\"source\":\"default\"},\"weekly\":{\"value\":90,\"source\":\"default\"}},\"reserves\":{\"fiveHour\":{\"value\":20,\"source\":\"default\"},\"weekly\":{\"value\":3,\"source\":\"default\"}},\"pingAfterMin\":null,\"callsOut\":0,\"mayStart\":{\"ok\":false,\"refusal\":\"Codex is signed out: run codex login in a terminal\"}}",
+   "rest": {
+    "at": 1797271200000,
+    "problems": [],
+    "dataFolder": {
+     "dir": "<data>",
+     "why": "CENTIMANUS_DATA"
+    },
+    "limitsFile": {
+     "path": "<data>/limits.json",
+     "exists": false
+    }
+   }
+  }
+ },
+ "hold": {
+  "claude: room": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":1,\"weekly\":2,\"out\":0,\"ageMinutes\":1,\"old\":null}",
+  "codex: room": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":10,\"weekly\":20,\"out\":0}",
+  "claude: five-hour over its limit": "{\"ok\":false,\"why\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000}",
+  "codex: five-hour over its limit": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000}",
+  "claude: weekly over its limit": "{\"ok\":false,\"why\":\"By the figures of your engine runs, which may be of another account, Claude's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"plain\":\"By the figures of your engine runs, which may be of another account, Claude's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"until\":1797444000000}",
+  "codex: weekly over its limit": "{\"ok\":false,\"why\":\"Codex's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"plain\":\"Codex's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"until\":1797444000000}",
+  "claude: the conversations' own over their limit": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 99 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=100)\",\"plain\":\"Claude's five-hour window is at 99 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=100)\",\"until\":1797278400000}",
+  "codex: the conversations' own over their limit": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":10,\"weekly\":20,\"out\":0}",
+  "claude: over a reserve": "{\"ok\":false,\"why\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 88 percent, and a call is allowed 15 points (reserve 15, from limits.json; to change it: npm run engine -- room --set claude.reserve=12)\",\"plain\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 88 percent, and a call is allowed 15 points\",\"fix\":\"(reserve 15, from limits.json; to change it: npm run engine -- room --set claude.reserve=12)\",\"until\":1797278400000}",
+  "codex: over a reserve": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 88 percent, and a call is allowed 20 points (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=12)\",\"plain\":\"Codex's five-hour window is at 88 percent, and a call is allowed 20 points\",\"fix\":\"(reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=12)\",\"until\":1797278400000}",
+  "claude: calls out": "{\"ok\":false,\"why\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points (reserve 20, from limits.json; to change it: npm run engine -- room --set claude.reserve=13)\",\"plain\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points\",\"fix\":\"(reserve 20, from limits.json; to change it: npm run engine -- room --set claude.reserve=13)\",\"until\":null}",
+  "codex: calls out": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points (reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=13)\",\"plain\":\"Codex's five-hour window is at 60 percent with 2 call(s) out, each allowed 20 points\",\"fix\":\"(reserve 20, from the default; to change it: npm run engine -- room --set codex.reserve=13)\",\"until\":null}",
+  "claude: old figures": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":10,\"weekly\":20,\"out\":0,\"ageMinutes\":180,\"old\":\"What is known of Claude's windows for these conversations is 3 hours old, and only a call brings newer figures.\"}",
+  "codex: old figures": "{\"ok\":false,\"why\":\"Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since\",\"plain\":\"Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since\",\"fix\":\"\",\"until\":null}",
+  "claude: old figures, every window reset": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: old figures, every window reset": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":0,\"weekly\":0,\"out\":0}",
+  "claude: no figures": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: no figures": "{\"ok\":false,\"why\":\"Codex has written no figures for its limits on this machine\",\"plain\":\"Codex has written no figures for its limits on this machine\",\"fix\":\"\",\"until\":null}",
+  "claude: weekly only": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":11,\"out\":0,\"ageMinutes\":1,\"old\":\"Nothing is known of how full Claude's five-hour window is for these conversations, and only a call can tell.\"}",
+  "codex: weekly only": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":null,\"weekly\":11,\"out\":0}",
+  "claude: weekly only, over its limit": "{\"ok\":false,\"why\":\"By the figures of your engine runs, which may be of another account, Claude's weekly window is at 97 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=98)\",\"plain\":\"By the figures of your engine runs, which may be of another account, Claude's weekly window is at 97 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=98)\",\"until\":1797444000000}",
+  "codex: weekly only, over its limit": "{\"ok\":false,\"why\":\"Codex's weekly window is at 97 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=98)\",\"plain\":\"Codex's weekly window is at 97 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=98)\",\"until\":1797444000000}",
+  "claude: five-hour only": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: five-hour only": "{\"ok\":false,\"why\":\"Codex's figures name no weekly window, only a shorter one\",\"plain\":\"Codex's figures name no weekly window, only a shorter one\",\"fix\":\"\",\"until\":null}",
+  "claude: limits.json's own figures": "{\"ok\":false,\"why\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 60 percent, over 50 (limit 50, from limits.json; to change it: npm run engine -- room --set claude.five-hour=61)\",\"plain\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 60 percent, over 50\",\"fix\":\"(limit 50, from limits.json; to change it: npm run engine -- room --set claude.five-hour=61)\",\"until\":1797278400000}",
+  "codex: limits.json's own figures": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 60 percent, over 50 (limit 50, from limits.json; to change it: npm run engine -- room --set codex.five-hour=61)\",\"plain\":\"Codex's five-hour window is at 60 percent, over 50\",\"fix\":\"(limit 50, from limits.json; to change it: npm run engine -- room --set codex.five-hour=61)\",\"until\":1797278400000}",
+  "claude: a limits.json with faults": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: a limits.json with faults": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":10,\"weekly\":20,\"out\":0}",
+  "claude: signed out": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: signed out": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":10,\"weekly\":20,\"out\":0}",
+  "claude: signed out, and full": "{\"ok\":false,\"why\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"By the figures of your engine runs, which may be of another account, Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000}",
+  "codex: signed out, and full": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000}",
+  "claude: signed out, with no figures": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: signed out, with no figures": "{\"ok\":false,\"why\":\"Codex has written no figures for its limits on this machine\",\"plain\":\"Codex has written no figures for its limits on this machine\",\"fix\":\"\",\"until\":null}",
+  "claude: sign-in not known": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: sign-in not known": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":10,\"weekly\":20,\"out\":0}",
+  "claude: sign-in timed out": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: sign-in timed out": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":10,\"weekly\":20,\"out\":0}",
+  "claude: a token set for the user": "{\"ok\":true,\"vendor\":\"claude\",\"fiveHour\":null,\"weekly\":null,\"out\":0,\"ageMinutes\":null,\"old\":\"Nothing is known of how full Claude's windows are for these conversations, and only a call can tell.\"}",
+  "codex: a token set for the user": "{\"ok\":true,\"vendor\":\"codex\",\"fiveHour\":10,\"weekly\":20,\"out\":0}"
+ }
+}

@@ -13,9 +13,10 @@
 // null for that step: not known, never a negative. So does a window that a reading does not name (an
 // account may have no five-hour one), which is not a reset.
 
-import type { Vendor } from './budget.ts'
 import type { Limits, Window } from './seats/room.ts'
 import type { Usage } from './seats/types.ts'
+import { VENDORS, VENDOR_NAMES, isLive } from './seats/vendors.ts'
+import type { Vendor } from './seats/vendors.ts'
 
 export type Step = { fiveHour: number | null; weekly: number | null }
 export type Points = Step & { overlapped: number }
@@ -76,12 +77,12 @@ export class Meter {
     this.now = now
   }
 
-  // A reading a vendor's windows counts: Codex's as read live from the account, or from a call's own
+  // A reading a vendor's windows counts: Codex's, asked live, as read from the account or from a call's own
   // rollout (#100); Claude's from a call's own stream, or the kept figures while fresh. Newer than the
   // last, or it is the same one.
   private counts(vendor: Vendor, l: Limits | null): l is Limits {
     if (!l || !Array.isArray(l.windows) || !l.windows.length) return false
-    if (vendor === 'codex' ? l.source !== 'live' && l.source !== 'call' : l.source === 'last call' && this.now() - l.at > KEPT_FRESH_MS) return false
+    if (isLive(vendor) ? l.source !== 'live' && l.source !== 'call' : l.source === 'last call' && this.now() - l.at > KEPT_FRESH_MS) return false
     const last = this.v[vendor].last
     return !last || l.at > last.at
   }
@@ -162,7 +163,7 @@ export class Meter {
   // Each vendor the run made a call on, or read the windows of with calls made.
   totals(): Used {
     const out: Used = {}
-    for (const vendor of ['claude', 'codex'] as const) {
+    for (const vendor of VENDOR_NAMES) {
       const t = this.v[vendor]
       if (!t.use) continue
       out[vendor] = { ...t.use, readings: t.readings, fiveHour: t.any5 ? tenth(t.fiveHour) : null, weekly: t.anyW ? tenth(t.weekly) : null, reset: { fiveHour: t.reset5, weekly: t.resetW } }
@@ -176,10 +177,9 @@ const pts = (v: number | null, reset: boolean): string => (v === null ? 'not kno
 
 // One vendor's use as the run's end says it. Pure.
 export function usedLine(vendor: Vendor, u: VendorUse): string {
-  const who = vendor === 'codex' ? 'Codex' : 'Claude'
   const tokens = `fresh in ${n(u.input)}${u.cacheWrite ? `, cache write ${n(u.cacheWrite)}` : ''}, cache read ${n(u.cacheRead)}, out ${n(u.output)}${u.usageUnknown ? ` (${u.usageUnknown} call(s) reported none)` : ''}`
   const windows = u.readings < 2 ? `window points not known (${u.readings} reading${u.readings === 1 ? '' : 's'} of its windows)` : `five-hour ${pts(u.fiveHour, u.reset.fiveHour)}, weekly ${pts(u.weekly, u.reset.weekly)}, first reading to last (${u.readings} readings)`
-  return `${who} used: ${u.calls} call${u.calls === 1 ? '' : 's'}; ${tokens}; ${windows}`
+  return `${VENDORS[vendor].name} used: ${u.calls} call${u.calls === 1 ? '' : 's'}; ${tokens}; ${windows}`
 }
 
-export const usedLines = (used: Used): string[] => (['claude', 'codex'] as const).flatMap((v) => (used[v] ? [usedLine(v, used[v])] : []))
+export const usedLines = (used: Used): string[] => VENDOR_NAMES.flatMap((v) => (used[v] ? [usedLine(v, used[v])] : []))

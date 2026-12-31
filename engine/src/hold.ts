@@ -26,7 +26,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { callsOut, keepClaudeLimits, roomDir, tryMark } from './budget.ts'
 import type { Mark } from './budget.ts'
 import { carryOn, claudeHold, claudeLimits, codexMayStart, inForce, limitsFile, readLimits } from './seats/room.ts'
-import type { Limits, Vendor } from './seats/room.ts'
+import type { Limits } from './seats/room.ts'
+import { isLive } from './seats/vendors.ts'
+import type { LiveVendor, Vendor } from './seats/vendors.ts'
 
 export const LOCK = 'hold.lock'
 const LOCK_MS = 10_000
@@ -37,10 +39,10 @@ const RENEW_MS = 3_600_000
 const LONGEST_LINE = 64 * 1024
 
 export type HoldAnswer =
-  | { ok: true; vendor: 'codex'; fiveHour: number | null; weekly: number | null; out: number }
-  // The figures and their age are those of the conversations' own. `ageMinutes` is null when nothing is known;
+  | { ok: true; vendor: LiveVendor; fiveHour: number | null; weekly: number | null; out: number }
+  // Of one that only its last call tells of: the figures and their age are those of the conversations' own. `ageMinutes` is null when nothing is known;
   // `old` is a sentence for a person, or null when they are new.
-  | { ok: true; vendor: 'claude'; fiveHour: number | null; weekly: number | null; out: number; ageMinutes: number | null; old: string | null }
+  | { ok: true; vendor: Exclude<Vendor, LiveVendor>; fiveHour: number | null; weekly: number | null; out: number; ageMinutes: number | null; old: string | null }
   // `plain` says why, `fix` names the setting that would change it (empty when none would), `why` is the
   // two together, `until` is when the window in the way resets, in ms.
   | { ok: false; why: string; plain: string; fix: string; until: number | null }
@@ -82,7 +84,7 @@ export async function holdOne(o: { vendor: Vendor; data: string; limits: Limits 
     const at = now()
     const f = inForce(readLimits(limitsFile(o.data))[vendor], undefined)
     const out = callsOut(o.data, vendor, at, undefined, but)
-    if (vendor === 'claude') {
+    if (!isLive(vendor)) {
       const c = claudeHold(o.own ?? null, limits, out, at, f)
       return c.ok ? { ok: true, vendor, fiveHour: c.fiveHour, weekly: c.weekly, out, ageMinutes: c.ageMinutes, old: c.old } : no(c.plain, c.fix, c.until)
     }

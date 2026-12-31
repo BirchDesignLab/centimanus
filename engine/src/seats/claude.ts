@@ -5,10 +5,12 @@ import { claudeEffort } from './effort.ts'
 import { beatReader, claudeTools } from './heartbeat.ts'
 import { jsonLines, runProcess, seatEnv, which } from './proc.ts'
 import type { ProcResult } from './proc.ts'
-import { CLAUDE_TOKEN, claudeLimits, isSignedIn, signInRefusal, readUserToken } from './room.ts'
+import { claudeLimits, isSignedIn, signInRefusal, readUserToken } from './room.ts'
 import type { Limits, SignIn, SignInOptions } from './room.ts'
+import { CLAUDE_MODEL } from './tiers.ts'
 import { readerRefusal } from './types.ts'
 import type { Failure, Seat, SeatRequest, SeatResult, Usage } from './types.ts'
+import { CLAUDE_TOKEN, VENDORS } from './vendors.ts'
 
 // What a lean seat leaves out. Measured 11-21-26 on a one-word prompt: the default `claude -p`
 // carried about 32,800 prompt tokens; with these flags and the six tools below it carried about
@@ -30,7 +32,7 @@ export const READER_TOOLS = `Read,Glob,Grep,${WEB_TOOLS}`
 export type ClaudeOptions = { bin?: string; lean?: boolean; permissionMode?: string; proc?: typeof runProcess; signIn?: () => SignIn | Promise<SignIn>; machine?: SignInOptions }
 
 export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string): string[] {
-  const model = req.model ?? 'sonnet'
+  const model = req.model ?? CLAUDE_MODEL
   const args = ['-p', '--model', model]
   const effort = claudeEffort(model, req.effort)
   if (effort) args.push('--effort', effort)
@@ -178,7 +180,7 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
     async run(req: SeatRequest): Promise<SeatResult> {
       // The engine picks the session id, so it is known before the process starts.
       // Looked up when a call is made, so a run with no Claude seat does not need the program.
-      const bin = o.bin ?? which('claude')
+      const bin = o.bin ?? which(VENDORS.claude.program)
       const session = randomUUID()
       const args = claudeArgs(req, o, session)
       fs.mkdirSync(req.outDir, { recursive: true })

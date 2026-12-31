@@ -16,9 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { canBe, carryOn } from './seats/room.ts'
 import type { Limits } from './seats/room.ts'
-
-export type Vendor = 'claude' | 'codex'
-export const isVendor = (seat: string): seat is Vendor => seat === 'claude' || seat === 'codex'
+import type { Vendor } from './seats/vendors.ts'
 
 export const roomDir = (data: string): string => path.join(data, 'engine-room')
 // Whose calls to Claude showed the figures.

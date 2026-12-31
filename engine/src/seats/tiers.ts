@@ -1,5 +1,6 @@
 // The models and efforts the engine's own defaults name, in one place: a model that is replaced is
-// one edit here. Nothing else in the engine spells a model for a seat. A --seats file names its own.
+// one edit here. A vendor's row (vendors.ts) says what the engine uses which for. Nothing else in the
+// engine spells a model for a seat. A --seats file names its own.
 
 import type { SeatRule } from '../runtime.ts'
 
@@ -22,9 +23,16 @@ export const CODEX_HEAD_EFFORT = 'low'
 export const CODEX_EFFORT = 'high'
 export const CLAUDE_BRIEF_EFFORT = 'high'
 
+// Claude's model for build and fix work, for a brief, and for a call that names none.
+export const CLAUDE_MODEL = 'sonnet'
+// The small call that brings Claude's figures up to date (claudeping.ts).
+export const PING_MODEL = 'haiku'
+
+// A Claude seat on the model and effort the script asks for.
+export const CLAUDE_SEAT: SeatRule = { seat: 'claude' }
 // The default's Claude seat for build and fix work: the model only, the effort is the kit's per role
 // (Sonnet medium on the lean preset).
-export const CLAUDE_BUILD: SeatRule = { seat: 'claude', model: 'sonnet' }
+export const CLAUDE_BUILD: SeatRule = { seat: 'claude', model: CLAUDE_MODEL }
 
 // What a run's Codex seats go to when Codex has no room and the paid-run ask named --fallback.
 export const CLAUDE_FALLBACK: SeatRule = { seat: 'claude', model: 'opus', effort: 'high' }

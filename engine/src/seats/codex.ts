@@ -9,6 +9,7 @@ import { limitsIn } from './room.ts'
 import type { Limits } from './room.ts'
 import { readerRefusal } from './types.ts'
 import type { Failure, Seat, SeatRequest, SeatResult, Usage } from './types.ts'
+import { VENDORS } from './vendors.ts'
 
 // What a lean seat leaves out, as Claude's LEAN does. `--ignore-user-config` skips
 // $CODEX_HOME/config.toml: its plugins, MCP servers, marketplaces, `notify` program, model and
@@ -232,7 +233,7 @@ export function codexSeat(o: CodexOptions = {}): Seat {
   return {
     name: 'codex',
     async run(req: SeatRequest): Promise<SeatResult> {
-      const bin = o.bin ?? which('codex')
+      const bin = o.bin ?? which(VENDORS.codex.program)
       fs.mkdirSync(req.outDir, { recursive: true })
       const last = path.join(req.outDir, 'last.json')
       fs.rmSync(last, { force: true })

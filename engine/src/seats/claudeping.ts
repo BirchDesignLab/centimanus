@@ -14,9 +14,11 @@ import path from 'node:path'
 import { keepClaudeLimits, readClaudeLimits, roomDir } from '../budget.ts'
 import { claudeSeat } from './claude.ts'
 import type { Limits } from './room.ts'
+import { PING_MODEL } from './tiers.ts'
 import type { Seat } from './types.ts'
 
-export const PING_MODEL = 'haiku'
+export { PING_MODEL }
+
 export const PING_PROMPT = 'Reply with the single word: ok'
 const PING_TIMEOUT_MS = 120_000
 

@@ -8,8 +8,9 @@ import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { runProcess, seatEnv } from './proc.ts'
+import { CLAUDE_TOKEN, VENDORS, VENDOR_NAMES, isLive, isVendor } from './vendors.ts'
+import type { Vendor } from './vendors.ts'
 
-export type Vendor = 'claude' | 'codex'
 export type SignInOptions = {
   env: NodeJS.ProcessEnv
   proc: typeof runProcess
@@ -21,11 +22,9 @@ export type SignInOptions = {
 // `readUserToken`).
 export type SignIn = 'signed in' | 'signed in with user token' | 'signed out' | 'failed' | 'timed out'
 export const isSignedIn = (s: SignIn): boolean => s === 'signed in' || s === 'signed in with user token'
-export const login = { claude: 'claude auth login', codex: 'codex login' }
 // Why a vendor's calls cannot be made, and what to do. `so`: what came of it, for one call.
 export const signInRefusal = (vendor: Vendor, state: SignIn, so = ''): string =>
-  `${vendor === 'claude' ? 'Claude' : 'Codex'} ${state === 'signed out' ? 'is signed out' : `sign-in check ${state}`}${so}. Run ${login[vendor]}`
-export const CLAUDE_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN'
+  `${VENDORS[vendor].name} ${state === 'signed out' ? 'is signed out' : `sign-in check ${state}`}${so}. Run ${VENDORS[vendor].signIn.login}`
 
 // The one command that asks Windows for the user's token, by its full path, with no shell and nothing of
 // our environment but SystemRoot. Null when there is nobody to ask. It may throw.
@@ -59,7 +58,7 @@ function userHasToken(o?: SignInOptions): boolean {
 // printable ASCII with no space, and a % would be a reference that nobody filled in. A " or a \ is refused
 // too: JSON writes both another way, and `hide` (proc.ts) looks for the value as it is.
 export function readUserToken(o?: SignInOptions): { token: string } | { lost: string } {
-  const lost = (how: string) => ({ lost: `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run ${login.claude}, then go again` })
+  const lost = (how: string) => ({ lost: `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run ${VENDORS.claude.signIn.login}, then go again` })
   try {
     const r = askUserToken({ stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }, o)
     if (r?.status === 1) return lost('is gone')
@@ -72,29 +71,22 @@ export function readUserToken(o?: SignInOptions): { token: string } | { lost: st
   return lost('could not be read')
 }
 
-// scripts/probes/signin-status.mjs, 12-17-26. Both CLIs document exit 0 for signed in.
-// Exit 1 can also be a broken check. Only the captured signed-out replies say signed out.
+// What a vendor's program is asked, and what its answer says, are in its row (vendors.ts).
 // No CLI output or exception text goes into a reason, the journal or a room line.
 export async function signIn(vendor: Vendor, bin: string | null, cwd: string, o?: SignInOptions): Promise<SignIn> {
   const from = o?.env ?? process.env
+  const { ask, env: given, says, token } = VENDORS[vendor].signIn
   // The order: this process's own token, the CLI's own login, and the user's token only when that says
   // signed out. A login is never overridden by it, since that could be another account.
-  if (vendor === 'claude' && CLAUDE_TOKEN in from) return 'signed in'
+  if (token && token in from) return 'signed in'
   if (!bin) return 'failed'
   try {
-    const args = vendor === 'claude' ? ['auth', 'status'] : ['login', 'status']
-    const env = seatEnv(vendor === 'codex' ? ['CODEX_HOME'] : [], from)
-    const r = await (o?.proc ?? runProcess)(bin, args, { cwd, env, input: '', timeoutMs: 10_000 })
+    const r = await (o?.proc ?? runProcess)(bin, ask, { cwd, env: seatEnv(given, from), input: '', timeoutMs: 10_000 })
     if (r.timedOut) return 'timed out'
     if (!r.started || r.aborted || r.unended) return 'failed'
-    if (vendor === 'claude') {
-      const status = JSON.parse(r.stdout)
-      if (r.code === 0 && status?.loggedIn === true) return 'signed in'
-      if (r.code === 1 && status?.loggedIn === false) return userHasToken(o) ? 'signed in with user token' : 'signed out'
-    } else {
-      if (r.code === 0) return 'signed in'
-      if (r.code === 1 && /^Not logged in\r?$/m.test(r.stderr)) return 'signed out'
-    }
+    const is = says(r)
+    if (is === true) return 'signed in'
+    if (is === false) return token && userHasToken(o) ? 'signed in with user token' : 'signed out'
   } catch {
     // The check could not run or its answer could not be read.
   }
@@ -117,7 +109,7 @@ export type RoomSettings = { fiveHourMax: number; weeklyMax: number; maxAgeHours
 // Room was ruled by the developer, 11-24-26: Codex takes its seats while each window is at or
 // below 90 percent, with no ask. How old the figures may be (six hours) is still the session's
 // suggestion, asked of the developer. A seat map may set its own.
-export const ROOM_DEFAULTS: RoomSettings = { fiveHourMax: 90, weeklyMax: 90, maxAgeHours: 6 }
+export const ROOM_DEFAULTS: RoomSettings = { fiveHourMax: VENDORS.codex.budget.fiveHourMax, weeklyMax: VENDORS.codex.budget.weeklyMax, maxAgeHours: 6 }
 
 // `plain` and `fix`: for a window over its limit, when the caller says where the limit came from,
 // `why` is the plain words and then the fix; the two are kept apart so a message can put its own
@@ -268,32 +260,22 @@ export function readCodexLimits(home: string, files = 5): Limits | null {
 // What a failed call's result says of a usage refusal: its error, and Claude's `wall` (seats/types.ts).
 export type Refusal = { error?: string; wall?: { until: number | null } }
 
-// A call the vendor refused for usage, so nothing ran.
-// Codex: by its own words when the account's window is used up, from a real run's journal (12-14-26):
-// "You've hit your usage limit. Upgrade to Pro (...), visit ... to purchase more credits or try
-// again at 2:20 PM."
-// Claude: by the seat's `wall`, which seats/claude.ts sets from a `rate_limit_event` whose status is
-// "rejected" (documented: the Agent SDK TypeScript reference, SDKRateLimitEvent; not captured). Its
-// words are not read: none are documented.
-export function isUsageWall(vendor: Vendor, r: Refusal): boolean {
-  if (vendor === 'claude') return r.wall !== undefined
-  return typeof r.error === 'string' && /usage limit/i.test(r.error)
-}
+// A call the vendor refused for usage, so nothing ran. How that is known is in the vendor's row.
+export const isUsageWall = (vendor: Vendor, r: Refusal): boolean => VENDORS[vendor].wall.is(r)
 
 // When a call the vendor refused for usage can be made again, with a minute to spare (`spare`): the
-// last reset among Claude's refusal's own and the windows its figures show used up; else, for Codex,
-// the time of day its message names, the next such time; else the short window's reset. Null when
-// nothing says. Pure.
+// last reset among the refusal's own and the windows the figures show used up; else the time of day
+// its message names, the next such time; else the short window's reset. Null when nothing says. Pure.
 export function wallUntil(vendor: Vendor, r: Refusal, limits: Limits | null, now: number, spare = 60_000): number | null {
   const ahead = (limits?.windows ?? []).filter((w) => w.resetsAt > now)
-  const named = vendor === 'claude' && typeof r.wall?.until === 'number' && r.wall.until > now ? [r.wall.until] : []
-  const full = [...named, ...ahead.filter((w) => w.usedPercent >= 99).map((w) => w.resetsAt)]
+  const { reset, clock } = VENDORS[vendor].wall
+  const named = reset(r)
+  const full = [...(named !== null && named > now ? [named] : []), ...ahead.filter((w) => w.usedPercent >= 99).map((w) => w.resetsAt)]
   if (full.length) return Math.max(...full) + spare
-  const m = vendor === 'codex' ? /try again at (\d{1,2}):(\d{2})\s*([AP]M)/i.exec(r.error ?? '') : null
-  if (m) {
-    const hour = (Number(m[1]) % 12) + (/p/i.test(m[3] as string) ? 12 : 0)
+  const said = clock(r)
+  if (said) {
     const at = new Date(now)
-    at.setHours(hour, Number(m[2]), 0, 0)
+    at.setHours(said.hour, said.minute, 0, 0)
     if (at.getTime() <= now) at.setDate(at.getDate() + 1)
     return at.getTime() + spare
   }
@@ -337,14 +319,8 @@ export function carryOn(had: Limits | null, heard: Limits): Limits {
 // pingAfterMin (Claude only): how old Claude's figures may be before a run that uses Claude makes one
 // small Haiku call to bring them up to date (claudeping.ts); 0 never pings. Codex is read live.
 export type Budget = { fiveHourMax: number; weeklyMax: number; reserve: number; weeklyReserve: number; pingAfterMin?: number }
-// The reserves are from 12-14-26 (window-costs.mjs and Codex's own figures that day). Codex on
-// the 20 dollar plan: a session moved its five-hour window 4 points at the median, 21 at the
-// ninetieth percentile, 46 at most; a day of them moved the weekly 36. Claude on the Max plan: a
-// call moved the five-hour window 0 to 2 points, one of 53 moved it 14.
-export const BUDGETS: Record<'claude' | 'codex', Budget> = {
-  codex: { fiveHourMax: ROOM_DEFAULTS.fiveHourMax, weeklyMax: ROOM_DEFAULTS.weeklyMax, reserve: 20, weeklyReserve: 3 },
-  claude: { fiveHourMax: 90, weeklyMax: 90, reserve: 3, weeklyReserve: 1, pingAfterMin: 60 },
-}
+// Each vendor's defaults, as its row has them.
+export const BUDGETS: Record<Vendor, Budget> = { claude: VENDORS.claude.budget, codex: VENDORS.codex.budget }
 
 export type Admit =
   | { ok: true; fiveHour: number | null; weekly: number | null }
@@ -416,10 +392,10 @@ export function claudeHold(own: Limits | null, runs: Limits | null, out: number,
 export const sourceText = (l: Limits): string => (l.source === 'live' ? ', live from the account' : l.source === 'last call' ? ', from the last call: a reset or other use since then is not seen' : l.source === 'call' ? ", from the last call's own output" : '')
 
 export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
-  const a = origin?.vendor === 'codex' ? codexMayStart(limits, out, now, b, origin) : admit(who, limits, out, now, b, origin)
+  const a = origin && isLive(origin.vendor) ? codexMayStart(limits, out, now, b, origin) : admit(who, limits, out, now, b, origin)
   const parts: string[] = []
   if (origin?.signIn === 'signed in with user token') parts.push('signed in with the token set for your user')
-  else if (origin?.signIn === 'signed out') parts.push(`signed out (run ${login[origin.vendor]})`)
+  else if (origin?.signIn === 'signed out') parts.push(`signed out (run ${VENDORS[origin.vendor].signIn.login})`)
   else if (origin?.signIn === 'signed in') parts.push('signed in')
   else if (origin?.signIn) parts.push('sign-in not known')
   if (!a.ok) parts.push(`not now: ${refusal(a)}`)
@@ -427,7 +403,7 @@ export function roomLine(who: string, limits: Limits | null, out: number, now: n
   const may = parts.join('; ')
   if (!limits) return `${who}: nothing known of its windows yet; ${out} call(s) out; ${may}`
   const show = (v: number | null): string => (v === null ? 'not known' : `${v} percent`)
-  const none = origin?.vendor === 'codex' && noFiveHour(limits)
+  const none = origin !== undefined && VENDORS[origin.vendor].weeklyAlone && noFiveHour(limits)
   const five = none ? 'no five-hour window' : `five-hour ${show(a.fiveHour)}`
   const allowed = none ? `${b.weeklyReserve} points, up to ${b.weeklyMax}` : `${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}`
   return `${who}: ${five}, weekly ${show(a.weekly)} (figures ${ageOf(limits, now)} min old${sourceText(limits)}; a call is allowed ${allowed}); ${out} call(s) out; ${may}`
@@ -449,7 +425,7 @@ export type Source = 'default' | 'limits.json' | 'seat map'
 // A reserve whose source is not given is read as the default.
 export type Origin = { vendor: Vendor; from: Record<LimitKey, Source> & Partial<Record<ReserveKey, Source>> }
 export type Figures = { budget: Budget; from: Record<LimitKey | ReserveKey, Source> & Partial<Record<PingKey, Source>> }
-export type LimitsRead = { claude: Figures; codex: Figures; file: string; exists: boolean; problems: string[] }
+export type LimitsRead = Record<Vendor, Figures> & { file: string; exists: boolean; problems: string[] }
 
 export const LIMITS_FILE = 'limits.json'
 export const limitsFile = (data: string): string => path.join(data, LIMITS_FILE)
@@ -459,7 +435,6 @@ const KEYS = Object.keys(WINDOWS) as BudgetKey[]
 const isReserveKey = (k: BudgetKey): k is ReserveKey => k === 'reserve' || k === 'weeklyReserve'
 const isPing = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1440
 const PING_NOT_CODEX = 'ping-after is for Claude: Codex\'s windows are read live from its account'
-const VENDORS: Vendor[] = ['claude', 'codex']
 const SET_FORM = '--set <claude|codex>.<five-hour|weekly>=<n>, --set <claude|codex>.<reserve|weekly-reserve>=<n>, or --set claude.ping-after=<minutes>'
 const isLimit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 100
 const isReserve = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100
@@ -518,11 +493,11 @@ export function readLimits(file: string): LimitsRead {
   }
   if (!isObject(json)) return damaged('it is not an object')
   for (const [name, body] of Object.entries(json)) {
-    if (!VENDORS.includes(name as Vendor)) {
-      out.problems.push(`${LIMITS_FILE}: ${name} is not a vendor (claude or codex); ignored`)
+    if (!isVendor(name)) {
+      out.problems.push(`${LIMITS_FILE}: ${name} is not a vendor (${VENDOR_NAMES.join(' or ')}); ignored`)
       continue
     }
-    const v = name as Vendor
+    const v = name
     if (!isObject(body)) {
       out.problems.push(`${LIMITS_FILE}: ${v} is not an object like { "weeklyMax": 95 }; ignored`)
       continue
@@ -531,7 +506,7 @@ export function readLimits(file: string): LimitsRead {
       const k = key as BudgetKey
       if (!KEYS.includes(k)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is not a limit or reserve (fiveHourMax, weeklyMax, reserve or weeklyReserve) or claude's pingAfterMin; ignored`)
       else if (k === 'pingAfterMin') {
-        if (v !== 'claude') out.problems.push(`${LIMITS_FILE}: ${v}.${key}: ${PING_NOT_CODEX}; ignored`)
+        if (!VENDORS[v].models.ping) out.problems.push(`${LIMITS_FILE}: ${v}.${key}: ${PING_NOT_CODEX}; ignored`)
         else if (!isPing(n)) out.problems.push(`${LIMITS_FILE}: ${v}.${key} is ${JSON.stringify(n)}: minutes are a whole number from 0 to 1440 (0 never pings); the default stays`)
         else {
           out[v].budget.pingAfterMin = n
@@ -581,24 +556,24 @@ export function parseSet(spec: string): { vendor: Vendor; key: BudgetKey; value:
   const dot = spec.indexOf('.')
   if (eq < 0 || dot < 1 || dot > eq) return { error: `usage: npm run engine -- room ${SET_FORM}   (=default puts the default back)` }
   const [vendor, window, value] = [spec.slice(0, dot), spec.slice(dot + 1, eq), spec.slice(eq + 1)]
-  if (!VENDORS.includes(vendor as Vendor)) return { error: `"${vendor}" is not a vendor: claude or codex` }
+  if (!isVendor(vendor)) return { error: `"${vendor}" is not a vendor: ${VENDOR_NAMES.join(' or ')}` }
   const key = KEYS.find((k) => WINDOWS[k] === window)
   if (!key) return { error: `"${window}" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after` }
-  if (key === 'pingAfterMin' && vendor !== 'claude') return { error: PING_NOT_CODEX }
-  if (value === 'default') return { vendor: vendor as Vendor, key, value: null }
+  if (key === 'pingAfterMin' && !VENDORS[vendor].models.ping) return { error: PING_NOT_CODEX }
+  if (value === 'default') return { vendor, key, value: null }
   if (key === 'pingAfterMin') {
     const m = /^(0|[1-9]\d{0,3})$/.test(value) ? Number(value) : NaN
     if (!isPing(m)) return { error: `"${value}" is not a ping age: minutes, a whole number from 0 to 1440 (0 never pings), or default` }
-    return { vendor: vendor as Vendor, key, value: m }
+    return { vendor, key, value: m }
   }
   if (isReserveKey(key)) {
     const r = /^(0|[1-9]\d{0,2})$/.test(value) ? Number(value) : NaN
     if (!isReserve(r)) return { error: `"${value}" is not a reserve: a whole number from 0 to 100, or default` }
-    return { vendor: vendor as Vendor, key, value: r }
+    return { vendor, key, value: r }
   }
   const n = /^[1-9]\d{0,2}$/.test(value) ? Number(value) : NaN
   if (!isLimit(n)) return { error: `"${value}" is not a limit: a whole number from 1 to 100, or default` }
-  return { vendor: vendor as Vendor, key, value: n }
+  return { vendor, key, value: n }
 }
 
 // Writes one limit or reserve into the file, keeping every other key (also those this version does not know),
@@ -632,7 +607,7 @@ export function setLimit(file: string, spec: string): { ok: true; line: string }
     fs.renameSync(tmp, file)
   }
   const now = readLimits(file)[set.vendor]
-  const who = set.vendor === 'claude' ? 'Claude' : 'Codex'
+  const who = VENDORS[set.vendor].name
   return { ok: true, line: set.key === 'pingAfterMin' ? `${who} ping: ${pingText(now)}` : isReserveKey(set.key) ? `${who} reserves: ${reservesText(now)}` : `${who} limits: ${figuresText(now)}` }
 }
 
@@ -679,8 +654,8 @@ export type RoomReport = {
 // The plain step a sign-in state needs, or null when it needs none.
 export function signInStep(vendor: Vendor, state: SignIn): string | null {
   if (isSignedIn(state)) return null
-  if (state === 'signed out') return `run ${login[vendor]} in a terminal`
-  return `the sign-in check did not answer; run ${vendor === 'claude' ? 'claude auth status' : 'codex login status'} in a terminal to see`
+  if (state === 'signed out') return `run ${VENDORS[vendor].signIn.login} in a terminal`
+  return `the sign-in check did not answer; run ${VENDORS[vendor].signIn.check} in a terminal to see`
 }
 
 // Where figures stand, as fields. Pure.
@@ -696,9 +671,10 @@ function standing(limits: Limits | null, now: number): Standing {
 
 // One vendor's room as fields. `own`: for Claude, what the conversations' own calls showed. Pure.
 export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, out: number, now: number, f: Figures, state: SignIn, own: Limits | null = null): VendorRoom {
-  // A Codex that is not signed in gives no new figures: its sign-in is said before what is wrong with them.
-  const a = vendor === 'codex' && state === 'signed in' ? codexMayStart(limits, out, now, f.budget, { vendor, from: f.from }) : admit(who, limits, out, now, f.budget, { vendor, from: f.from })
-  const hold = vendor === 'claude' ? claudeHold(own, limits, out, now, f) : null
+  // An account asked live gives no new figures when it is not signed in: that is said before what is wrong
+  // with them.
+  const a = isLive(vendor) && state === 'signed in' ? codexMayStart(limits, out, now, f.budget, { vendor, from: f.from }) : admit(who, limits, out, now, f.budget, { vendor, from: f.from })
+  const hold = isLive(vendor) ? null : claudeHold(own, limits, out, now, f)
   const step = signInStep(vendor, state)
   const notSignedIn = state === 'signed out' ? `${who} is signed out: ${step}` : `${who}'s sign-in is not known: ${step}`
   const mayStart = !a.ok ? { ok: false, refusal: refusal(a) } : !isSignedIn(state) ? { ok: false, refusal: notSignedIn } : { ok: true, refusal: null }
@@ -711,7 +687,7 @@ export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, o
     conversations: hold && { ...standing(own, now), old: oldFigures(own, now, f.budget.pingAfterMin), mayStart: hold.ok ? { ok: true, refusal: null } : { ok: false, refusal: refusal(hold) } },
     limits: { fiveHour: { value: f.budget.fiveHourMax, source: f.from.fiveHourMax }, weekly: { value: f.budget.weeklyMax, source: f.from.weeklyMax } },
     reserves: { fiveHour: { value: f.budget.reserve, source: f.from.reserve }, weekly: { value: f.budget.weeklyReserve, source: f.from.weeklyReserve } },
-    pingAfterMin: vendor === 'claude' ? { value: f.budget.pingAfterMin ?? 0, source: f.from.pingAfterMin ?? 'default' } : null,
+    pingAfterMin: VENDORS[vendor].models.ping ? { value: f.budget.pingAfterMin ?? 0, source: f.from.pingAfterMin ?? 'default' } : null,
     callsOut: out,
     mayStart,
   }

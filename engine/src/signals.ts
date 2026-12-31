@@ -17,6 +17,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Line } from './journal.ts'
 import { ROOT, git } from './paths.ts'
+import { VENDORS, isVendor } from './seats/vendors.ts'
+import type { Vendor } from './seats/vendors.ts'
 
 export const SOURCE = 'centimanus/engine'
 export const EMITTER = SOURCE.replace(/\//g, '-')
@@ -24,7 +26,6 @@ export const FEEDBACK_DIR = 'feedback'
 // A call that filled this much of its context is said on the terminal (runtime.ts), and signalled.
 export const CONTEXT_SAID = 0.8
 
-export type Vendor = 'claude' | 'codex'
 export type Tool = 'centimanus' | 'kit'
 export type Detail = Record<string, string | number | boolean>
 export type Draft = { at: string; signature: string; tool?: Tool; vendor?: Vendor; count?: number; text?: string; detail?: Detail; ref?: string }
@@ -52,8 +53,6 @@ const FIXER_ROUND = /^fixer-r([1-9]\d*)$/
 
 const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-const vendorOf = (seat: unknown): Vendor | undefined => (seat === 'claude' || seat === 'codex' ? seat : undefined)
-const Who = (v: Vendor): string => (v === 'claude' ? 'Claude' : 'Codex')
 // The workflow a trail ends in, by its meta name: `sdd-wave/sdd-task#2` is sdd-task.
 const workflowOf = (trail: unknown): string => (typeof trail === 'string' ? (trail.split('/').at(-1) ?? '').replace(/#\d+$/, '') : '')
 
@@ -84,17 +83,17 @@ export function signalMapper(runId: string): Mapper {
       if (m && workflowOf(trail) === 'sdd-task') rounds.set(trail, Math.max(rounds.get(trail) ?? 0, Number(m[1])))
     } else if (l.type === 'agent_end') {
       const c = calls.get(String(l.key))
-      const vendor = vendorOf(c?.seat)
+      const vendor = isVendor(c?.seat) ? c.seat : undefined
       const v = vendor ? { vendor } : {}
       if (l.ok !== true) {
-        if (l.wall === true && vendor) add({ signature: 'usage:wall', vendor, text: `${Who(vendor)}'s usage limit refused a call.` })
+        if (l.wall === true && vendor) add({ signature: 'usage:wall', vendor, text: `${VENDORS[vendor].name}'s usage limit refused a call.` })
         else if (l.failure !== 'ended') {
           const code = typeof l.failure === 'string' && CODES.has(l.failure) ? l.failure : null
           add({ signature: 'seat:failed', ...v, text: code ? `A paid call failed (${code}).` : 'A paid call failed.', ...(code ? { detail: { code } } : {}) })
         }
       }
       const denials = num(l.denials)
-      if (vendor === 'claude' && denials !== null && denials > 0) add({ signature: 'seat:refused-tool', vendor, count: denials, text: `Claude refused ${denials} tool use(s) in one call.` })
+      if (vendor && VENDORS[vendor].reports.refusals && denials !== null && denials > 0) add({ signature: 'seat:refused-tool', vendor, count: denials, text: `${VENDORS[vendor].name} refused ${denials} tool use(s) in one call.` })
       const ctx = obj(l.context)
       const peak = num(ctx?.peak)
       const window = num(ctx?.window)
@@ -141,8 +140,8 @@ export function signalMapper(runId: string): Mapper {
   const held = (h: Held): Draft[] => {
     const minutes = h.minutes === null ? null : Math.max(0, Math.round(h.minutes))
     const text = h.refused
-      ? `The window check refused ${Who(h.vendor)}${minutes === null ? '' : `, ${minutes} min before its reset`}.`
-      : `A call waited ${minutes ?? 0} min on ${Who(h.vendor)}'s window check.`
+      ? `The window check refused ${VENDORS[h.vendor].name}${minutes === null ? '' : `, ${minutes} min before its reset`}.`
+      : `A call waited ${minutes ?? 0} min on ${VENDORS[h.vendor].name}'s window check.`
     return [{ at: h.at, signature: 'room:held', vendor: h.vendor, text, detail: { refused: h.refused, ...(minutes === null ? {} : { minutes }) }, ref: h.ref ?? runId }]
   }
 

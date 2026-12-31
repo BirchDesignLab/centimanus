@@ -1,0 +1,909 @@
+{
+ "claude": {
+  "room": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "five-hour over its limit": {
+   "reasons": [
+    "Claude's five-hour window is at 95 percent, over 90, and Claude's seats have no fallback (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96). It resets at 2026-12-14T20:00:00.000Z: add --wait to start now and let the first Claude call wait for it"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "claude",
+     "until": 1797278400000
+    }
+   ],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "old figures": {
+   "reasons": [],
+   "notes": [
+    "Claude's figures: they were 420 min old; a Haiku ping to bring them up to date failed (a test): the old figures stand"
+   ],
+   "told": [
+    "claude: signed in",
+    "pinged, signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}"
+  },
+  "no figures": {
+   "reasons": [],
+   "notes": [
+    "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (a test): the old figures stand"
+   ],
+   "told": [
+    "claude: signed in",
+    "pinged, signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"nothing known of Claude's windows: its first call tells them\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}"
+  },
+  "weekly only": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}"
+  },
+  "five-hour over its limit, --wait": {
+   "reasons": [],
+   "notes": [
+    "Claude's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Claude call waits for the reset at 2026-12-14T20:00:00.000Z"
+   ],
+   "told": [
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "weekly over its limit, --wait, too far": {
+   "reasons": [
+    "Claude's weekly window is at 91.5 percent, over 90, and the reset at 2026-12-16T18:00:00.000Z is past the longest wait (300 min; --hold-max-min sets it), and Claude's seats have no fallback (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "claude",
+     "until": 1797444000000
+    }
+   ],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":false,\"why\":\"Claude's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"plain\":\"Claude's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}"
+  },
+  "signed out": {
+   "reasons": [
+    "Claude is signed out. Run claude auth login"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed out"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "sign-in not known": {
+   "reasons": [
+    "Claude sign-in check failed. Run claude auth login"
+   ],
+   "notes": [],
+   "told": [
+    "claude: failed"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "sign-in timed out": {
+   "reasons": [
+    "Claude sign-in check timed out. Run claude auth login"
+   ],
+   "notes": [],
+   "told": [
+    "claude: timed out"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "a token set for the user": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "claude: signed in with user token"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "no program": {
+   "reasons": [
+    "the \"claude\" command-line program was not found on PATH"
+   ],
+   "notes": [],
+   "told": [],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"}}",
+   "codex": "null",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  }
+ },
+ "codex": {
+  "room": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "five-hour over its limit": {
+   "reasons": [
+    "Codex's five-hour window is at 95 percent, over 90, and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96). It resets at 2026-12-14T20:00:00.000Z: add --wait to start now and let the first Codex call wait for it"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": 1797278400000
+    }
+   ],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "old figures": {
+   "reasons": [
+    "Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since, and the seat map names no fallback for Codex's seats"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": null
+    }
+   ],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}",
+   "claude": "null"
+  },
+  "no figures": {
+   "reasons": [
+    "Codex has written no figures for its limits on this machine, and the seat map names no fallback for Codex's seats"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": null
+    }
+   ],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex has written no figures for its limits on this machine\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}",
+   "claude": "null"
+  },
+  "weekly only": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "five-hour over its limit, --wait": {
+   "reasons": [],
+   "notes": [
+    "Codex's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Codex call waits for the reset at 2026-12-14T20:00:00.000Z"
+   ],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "weekly over its limit, --wait, too far": {
+   "reasons": [
+    "Codex's weekly window is at 91.5 percent, over 90, and the reset at 2026-12-16T18:00:00.000Z is past the longest wait (300 min; --hold-max-min sets it), and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": 1797444000000
+    }
+   ],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"plain\":\"Codex's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "signed out": {
+   "reasons": [
+    "Codex is signed out. Run codex login"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed out"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "sign-in not known": {
+   "reasons": [
+    "Codex sign-in check failed. Run codex login"
+   ],
+   "notes": [],
+   "told": [
+    "codex: failed"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "sign-in timed out": {
+   "reasons": [
+    "Codex sign-in check timed out. Run codex login"
+   ],
+   "notes": [],
+   "told": [
+    "codex: timed out"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "a token set for the user": {
+   "reasons": [
+    "Codex is signed out. Run codex login"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed out"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "no program": {
+   "reasons": [
+    "the \"codex\" command-line program was not found on PATH"
+   ],
+   "notes": [],
+   "told": [],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  }
+ },
+ "codex, with a fallback": {
+  "room": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"rules\":{\"a\":{\"seat\":\"claude\"}},\"codex\":{\"fallback\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "five-hour over its limit": {
+   "reasons": [
+    "Claude's five-hour window is at 95 percent, over 90, and Claude's seats have no fallback (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96). It resets at 2026-12-14T20:00:00.000Z: add --wait to start now and let the first Claude call wait for it"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "claude",
+     "until": 1797278400000
+    }
+   ],
+   "fallback": true,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"rules\":{\"a\":{\"seat\":\"claude\"}},\"codex\":{\"fallback\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "old figures": {
+   "reasons": [],
+   "notes": [
+    "Claude's figures: they were 420 min old; a Haiku ping to bring them up to date failed (a test): the old figures stand"
+   ],
+   "told": [
+    "claude: signed in",
+    "pinged, signed in"
+   ],
+   "roomRefused": [],
+   "fallback": true,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"rules\":{\"a\":{\"seat\":\"claude\"}},\"codex\":{\"fallback\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}"
+  },
+  "no figures": {
+   "reasons": [],
+   "notes": [
+    "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (a test): the old figures stand"
+   ],
+   "told": [
+    "claude: signed in",
+    "pinged, signed in"
+   ],
+   "roomRefused": [],
+   "fallback": true,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"rules\":{\"a\":{\"seat\":\"claude\"}},\"codex\":{\"fallback\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex has written no figures for its limits on this machine\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}",
+   "claude": "{\"ok\":true,\"why\":\"nothing known of Claude's windows: its first call tells them\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}"
+  },
+  "weekly only": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"rules\":{\"a\":{\"seat\":\"claude\"}},\"codex\":{\"fallback\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}"
+  },
+  "five-hour over its limit, --wait": {
+   "reasons": [],
+   "notes": [
+    "Codex's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Codex call waits for the reset at 2026-12-14T20:00:00.000Z",
+    "Claude's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Claude call waits for the reset at 2026-12-14T20:00:00.000Z"
+   ],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"rules\":{\"a\":{\"seat\":\"claude\"}},\"codex\":{\"fallback\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "weekly over its limit, --wait, too far": {
+   "reasons": [
+    "Claude's weekly window is at 91.5 percent, over 90, and the reset at 2026-12-16T18:00:00.000Z is past the longest wait (300 min; --hold-max-min sets it), and Claude's seats have no fallback (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "claude",
+     "until": 1797444000000
+    }
+   ],
+   "fallback": true,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"rules\":{\"a\":{\"seat\":\"claude\"}},\"codex\":{\"fallback\":{\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"plain\":\"Codex's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"plain\":\"Claude's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}"
+  }
+ },
+ "codex, its own fallback": {
+  "room": {
+   "reasons": [
+    "the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"codex\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-y\"}}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "five-hour over its limit": {
+   "reasons": [
+    "the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"codex\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-y\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "old figures": {
+   "reasons": [
+    "the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"codex\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-y\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}",
+   "claude": "null"
+  },
+  "no figures": {
+   "reasons": [
+    "the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"codex\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-y\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex has written no figures for its limits on this machine\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}",
+   "claude": "null"
+  },
+  "weekly only": {
+   "reasons": [
+    "the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"codex\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-y\"}}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "five-hour over its limit, --wait": {
+   "reasons": [
+    "the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"codex\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-y\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "null"
+  },
+  "weekly over its limit, --wait, too far": {
+   "reasons": [
+    "the seat map names Codex as Codex's own fallback: a fallback is for when Codex has no room, so it must give the seats to another"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": true,
+   "seatMap": "{\"default\":{\"seat\":\"codex\",\"model\":\"gpt-x\"},\"codex\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-y\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"plain\":\"Codex's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}",
+   "claude": "null"
+  }
+ },
+ "a changed call on codex, with a fallback": {
+  "room": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "claude: signed in",
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"},\"codex\":{\"fallback\":{\"seat\":\"claude\"}},\"calls\":{\"abcdefghij\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "five-hour over its limit": {
+   "reasons": [
+    "Codex's five-hour window is at 95 percent, over 90, and the call this run changes is on Codex, which never goes to a fallback (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96). It resets at 2026-12-14T20:00:00.000Z: add --wait to start now and let the first Codex call wait for it",
+    "Claude's five-hour window is at 95 percent, over 90, and Claude's seats have no fallback (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96). It resets at 2026-12-14T20:00:00.000Z: add --wait to start now and let the first Claude call wait for it"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed in",
+    "codex: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": 1797278400000
+    },
+    {
+     "vendor": "claude",
+     "until": 1797278400000
+    }
+   ],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"},\"codex\":{\"fallback\":{\"seat\":\"claude\"}},\"calls\":{\"abcdefghij\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "old figures": {
+   "reasons": [
+    "Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since, and the call this run changes is on Codex, which never goes to a fallback"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed in",
+    "codex: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": null
+    }
+   ],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"},\"codex\":{\"fallback\":{\"seat\":\"claude\"}},\"calls\":{\"abcdefghij\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}"
+  },
+  "no figures": {
+   "reasons": [
+    "Codex has written no figures for its limits on this machine, and the call this run changes is on Codex, which never goes to a fallback"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed in",
+    "codex: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": null
+    }
+   ],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"},\"codex\":{\"fallback\":{\"seat\":\"claude\"}},\"calls\":{\"abcdefghij\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex has written no figures for its limits on this machine\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}",
+   "claude": "{\"ok\":true,\"why\":\"nothing known of Claude's windows: its first call tells them\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}"
+  },
+  "weekly only": {
+   "reasons": [],
+   "notes": [],
+   "told": [
+    "claude: signed in",
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"},\"codex\":{\"fallback\":{\"seat\":\"claude\"}},\"calls\":{\"abcdefghij\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}"
+  },
+  "five-hour over its limit, --wait": {
+   "reasons": [],
+   "notes": [
+    "Codex's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Codex call waits for the reset at 2026-12-14T20:00:00.000Z",
+    "Claude's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Claude call waits for the reset at 2026-12-14T20:00:00.000Z"
+   ],
+   "told": [
+    "claude: signed in",
+    "codex: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"},\"codex\":{\"fallback\":{\"seat\":\"claude\"}},\"calls\":{\"abcdefghij\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "weekly over its limit, --wait, too far": {
+   "reasons": [
+    "Codex's weekly window is at 91.5 percent, over 90, and the reset at 2026-12-16T18:00:00.000Z is past the longest wait (300 min; --hold-max-min sets it), and the call this run changes is on Codex, which never goes to a fallback (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)",
+    "Claude's weekly window is at 91.5 percent, over 90, and the reset at 2026-12-16T18:00:00.000Z is past the longest wait (300 min; --hold-max-min sets it), and Claude's seats have no fallback (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)"
+   ],
+   "notes": [],
+   "told": [
+    "claude: signed in",
+    "codex: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": 1797444000000
+    },
+    {
+     "vendor": "claude",
+     "until": 1797444000000
+    }
+   ],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"claude\"},\"codex\":{\"fallback\":{\"seat\":\"claude\"}},\"calls\":{\"abcdefghij\":{\"seat\":\"codex\",\"model\":\"gpt-x\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"plain\":\"Codex's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"plain\":\"Claude's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}"
+  }
+ },
+ "no model, and a seat nobody has": {
+  "room": {
+   "reasons": [
+    "the seat map's rule \"default\" gives a seat to \"codex\" without naming a model",
+    "the seat map's rule \"b\" names a seat that does not exist: \"another\""
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\"},\"rules\":{\"a\":{\"seat\":\"claude\"},\"b\":{\"seat\":\"another\",\"model\":\"m\"}}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "five-hour over its limit": {
+   "reasons": [
+    "Codex's five-hour window is at 95 percent, over 90, and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96). It resets at 2026-12-14T20:00:00.000Z: add --wait to start now and let the first Codex call wait for it",
+    "the seat map's rule \"default\" gives a seat to \"codex\" without naming a model",
+    "the seat map's rule \"b\" names a seat that does not exist: \"another\"",
+    "Claude's five-hour window is at 95 percent, over 90, and Claude's seats have no fallback (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96). It resets at 2026-12-14T20:00:00.000Z: add --wait to start now and let the first Claude call wait for it"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": 1797278400000
+    },
+    {
+     "vendor": "claude",
+     "until": 1797278400000
+    }
+   ],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\"},\"rules\":{\"a\":{\"seat\":\"claude\"},\"b\":{\"seat\":\"another\",\"model\":\"m\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "old figures": {
+   "reasons": [
+    "Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since, and the seat map names no fallback for Codex's seats",
+    "the seat map's rule \"default\" gives a seat to \"codex\" without naming a model",
+    "the seat map's rule \"b\" names a seat that does not exist: \"another\""
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": null
+    }
+   ],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\"},\"rules\":{\"a\":{\"seat\":\"claude\"},\"b\":{\"seat\":\"another\",\"model\":\"m\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's figures are 7 hours old, past the 6 allowed, and not every window has reset since\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":10,\"weekly\":20,\"ageMinutes\":420}"
+  },
+  "no figures": {
+   "reasons": [
+    "Codex has written no figures for its limits on this machine, and the seat map names no fallback for Codex's seats",
+    "the seat map's rule \"default\" gives a seat to \"codex\" without naming a model",
+    "the seat map's rule \"b\" names a seat that does not exist: \"another\""
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": null
+    }
+   ],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\"},\"rules\":{\"a\":{\"seat\":\"claude\"},\"b\":{\"seat\":\"another\",\"model\":\"m\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex has written no figures for its limits on this machine\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}",
+   "claude": "{\"ok\":true,\"why\":\"nothing known of Claude's windows: its first call tells them\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null}"
+  },
+  "weekly only": {
+   "reasons": [
+    "the seat map's rule \"default\" gives a seat to \"codex\" without naming a model",
+    "the seat map's rule \"b\" names a seat that does not exist: \"another\""
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\"},\"rules\":{\"a\":{\"seat\":\"claude\"},\"b\":{\"seat\":\"another\",\"model\":\"m\"}}}",
+   "codex": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}",
+   "claude": "{\"ok\":true,\"why\":\"room\",\"fiveHour\":null,\"weekly\":11,\"ageMinutes\":1}"
+  },
+  "five-hour over its limit, --wait": {
+   "reasons": [
+    "the seat map's rule \"default\" gives a seat to \"codex\" without naming a model",
+    "the seat map's rule \"b\" names a seat that does not exist: \"another\""
+   ],
+   "notes": [
+    "Codex's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Codex call waits for the reset at 2026-12-14T20:00:00.000Z",
+    "Claude's five-hour window is at 95 percent, over 90: --wait, so the run starts and its first Claude call waits for the reset at 2026-12-14T20:00:00.000Z"
+   ],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\"},\"rules\":{\"a\":{\"seat\":\"claude\"},\"b\":{\"seat\":\"another\",\"model\":\"m\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"plain\":\"Codex's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"plain\":\"Claude's five-hour window is at 95 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.five-hour=96)\",\"until\":1797278400000,\"fiveHour\":95,\"weekly\":20,\"ageMinutes\":1}"
+  },
+  "weekly over its limit, --wait, too far": {
+   "reasons": [
+    "Codex's weekly window is at 91.5 percent, over 90, and the reset at 2026-12-16T18:00:00.000Z is past the longest wait (300 min; --hold-max-min sets it), and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)",
+    "the seat map's rule \"default\" gives a seat to \"codex\" without naming a model",
+    "the seat map's rule \"b\" names a seat that does not exist: \"another\"",
+    "Claude's weekly window is at 91.5 percent, over 90, and the reset at 2026-12-16T18:00:00.000Z is past the longest wait (300 min; --hold-max-min sets it), and Claude's seats have no fallback (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)"
+   ],
+   "notes": [],
+   "told": [
+    "codex: signed in",
+    "claude: signed in"
+   ],
+   "roomRefused": [
+    {
+     "vendor": "codex",
+     "until": 1797444000000
+    },
+    {
+     "vendor": "claude",
+     "until": 1797444000000
+    }
+   ],
+   "fallback": false,
+   "sameVendor": false,
+   "seatMap": "{\"default\":{\"seat\":\"codex\"},\"rules\":{\"a\":{\"seat\":\"claude\"},\"b\":{\"seat\":\"another\",\"model\":\"m\"}}}",
+   "codex": "{\"ok\":false,\"why\":\"Codex's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"plain\":\"Codex's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}",
+   "claude": "{\"ok\":false,\"why\":\"Claude's weekly window is at 91.5 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"plain\":\"Claude's weekly window is at 91.5 percent, over 90\",\"fix\":\"(limit 90, from the default; to change it: npm run engine -- room --set claude.weekly=92)\",\"until\":1797444000000,\"fiveHour\":10,\"weekly\":91.5,\"ageMinutes\":1}"
+  }
+ }
+}

@@ -1,0 +1,62 @@
+{
+ "claude: words of a usage limit": {
+  "wall": false,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ },
+ "claude: a wall with a reset": {
+  "wall": true,
+  "none": 1797274860000,
+  "one full": 1797278460000,
+  "none full": 1797274860000
+ },
+ "claude: a wall with none": {
+  "wall": true,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ },
+ "claude: other words": {
+  "wall": false,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ },
+ "claude: nothing": {
+  "wall": false,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ },
+ "codex: words of a usage limit": {
+  "wall": true,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ },
+ "codex: a wall with a reset": {
+  "wall": false,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ },
+ "codex: a wall with none": {
+  "wall": false,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ },
+ "codex: other words": {
+  "wall": false,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ },
+ "codex: nothing": {
+  "wall": false,
+  "none": null,
+  "one full": 1797278460000,
+  "none full": 1797278460000
+ }
+}

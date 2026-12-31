@@ -25,49 +25,45 @@
 
 import { KIT_SCRIPTS } from '../kit.ts'
 import type { SeatMap, SeatRule } from '../runtime.ts'
-import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_SEAT } from './tiers.ts'
+import { CLAUDE_FALLBACK, CODEX_MODEL } from './tiers.ts'
+import { VENDORS } from './vendors.ts'
 
 export { KIT_SCRIPTS, CODEX_MODEL }
 
 // Who takes the kit's seats (--builds). 'claude' is the default: Claude builds, Codex checks.
 // 'codex' sends the build and fix seats to Codex too. 'codex-only' puts every seat on Codex,
 // including the committer. In a linked worktree the engine commits for it (seatcommit.ts).
-// The models and the few pinned efforts are in tiers.ts.
+// The models and the few pinned efforts are in tiers.ts, and what each is for in the vendors' rows.
 // 'claude-only' puts every seat on Claude, each on the kit's own model and effort: no Codex seat,
 // so no window of Codex's is looked at.
-export type Builds = 'claude' | 'claude-only' | 'codex' | 'codex-only'
+export const BUILDS = ['claude', 'claude-only', 'codex', 'codex-only'] as const
+export type Builds = (typeof BUILDS)[number]
+export const DEFAULT_BUILDS: Builds = 'claude'
 
 const BUILD_LABELS = ['implementer*', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']
 // The one reviewer per task (and branch-review's reviewers): Codex at high. The re-reviews take the kit's effort.
 const REVIEW_LABELS = ['review', 'reviewer*']
 const RECHECK_LABELS = ['re-review-r*', 're-reviewer']
 
-function mapFor(builds: Builds): SeatMap {
-  if (builds === 'claude-only') return { default: { seat: 'claude' } }
-  const build: SeatRule = builds === 'claude' ? CLAUDE_BUILD : CODEX_SEAT
-  return {
-    default: builds === 'codex-only' ? CODEX_SEAT : { seat: 'claude' },
-    rules: {
-      ...Object.fromEntries(BUILD_LABELS.map((l) => [l, build])),
-      ...Object.fromEntries(REVIEW_LABELS.map((l) => [l, CODEX_REVIEW_SEAT])),
-      ...Object.fromEntries(RECHECK_LABELS.map((l) => [l, CODEX_SEAT])),
-      // The kit asks Haiku for these with no effort; Codex always takes one, so they go low.
-      ...(builds === 'codex-only' ? { 'verify-head*': CODEX_HEAD_SEAT } : {}),
-    },
-  }
-}
+const claude = VENDORS.claude.models
+const codex = VENDORS.codex.models
+const all = (labels: string[], rule: SeatRule): Record<string, SeatRule> => Object.fromEntries(labels.map((l) => [l, rule]))
+// Codex checks, whoever builds.
+const checkedByCodex = (build: SeatRule): Record<string, SeatRule> => ({ ...all(BUILD_LABELS, build), ...all(REVIEW_LABELS, codex.review), ...all(RECHECK_LABELS, codex.build) })
 
-export const KIT_SEATS: SeatMap = mapFor('claude')
-export const KIT_SEATS_CODEX_BUILDS: SeatMap = mapFor('codex')
-export const KIT_SEATS_CODEX_ONLY: SeatMap = mapFor('codex-only')
-export const KIT_SEATS_CLAUDE_ONLY: SeatMap = mapFor('claude-only')
+export const KIT_SEATS: SeatMap = { default: { seat: 'claude' }, rules: checkedByCodex(claude.build) }
+export const KIT_SEATS_CODEX_BUILDS: SeatMap = { default: { seat: 'claude' }, rules: checkedByCodex(codex.build) }
+// The kit asks Haiku for its head checks with no effort; Codex always takes one, so they go low.
+export const KIT_SEATS_CODEX_ONLY: SeatMap = { default: codex.build, rules: { ...checkedByCodex(codex.build), 'verify-head*': codex.headCheck } }
+export const KIT_SEATS_CLAUDE_ONLY: SeatMap = { default: { seat: 'claude' } }
 export const KIT_FALLBACK: SeatRule = CLAUDE_FALLBACK
+const MAPS: Record<Builds, SeatMap> = { claude: KIT_SEATS, 'claude-only': KIT_SEATS_CLAUDE_ONLY, codex: KIT_SEATS_CODEX_BUILDS, 'codex-only': KIT_SEATS_CODEX_ONLY }
 
 // The default for a kit script, known by kitName (kit.ts) from where it is installed, with the
 // fallback when it was asked for, and Codex's builds when they were. Null for a script the default
 // does not describe.
 export function kitSeats(name: string | null | undefined, o: { fallback?: boolean; builds?: Builds } = {}): SeatMap | null {
   if (!name || !KIT_SCRIPTS.includes(name)) return null
-  const base = o.builds === 'codex-only' ? KIT_SEATS_CODEX_ONLY : o.builds === 'codex' ? KIT_SEATS_CODEX_BUILDS : o.builds === 'claude-only' ? KIT_SEATS_CLAUDE_ONLY : KIT_SEATS
+  const base = MAPS[o.builds ?? DEFAULT_BUILDS]
   return o.fallback ? { ...base, codex: { ...base.codex, fallback: KIT_FALLBACK } } : base
 }

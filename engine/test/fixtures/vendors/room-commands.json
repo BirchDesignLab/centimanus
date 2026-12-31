@@ -1,0 +1,278 @@
+{
+ "--set claude.five-hour=50": [
+  "Claude limits: five-hour 50 (limits.json), weekly 90 (default)",
+  "written to <data>/limits.json",
+  "{\"claude\":{\"fiveHourMax\":50}}"
+ ],
+ "--set claude.five-hour=101": [
+  "refused: \"101\" is not a limit: a whole number from 1 to 100, or default"
+ ],
+ "--set claude.five-hour=9999": [
+  "refused: \"9999\" is not a limit: a whole number from 1 to 100, or default"
+ ],
+ "--set claude.five-hour=default": [
+  "Claude limits: five-hour 90 (default), weekly 90 (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set claude.weekly=50": [
+  "Claude limits: five-hour 90 (default), weekly 50 (limits.json)",
+  "written to <data>/limits.json",
+  "{\"claude\":{\"weeklyMax\":50}}"
+ ],
+ "--set claude.weekly=101": [
+  "refused: \"101\" is not a limit: a whole number from 1 to 100, or default"
+ ],
+ "--set claude.weekly=9999": [
+  "refused: \"9999\" is not a limit: a whole number from 1 to 100, or default"
+ ],
+ "--set claude.weekly=default": [
+  "Claude limits: five-hour 90 (default), weekly 90 (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set claude.reserve=50": [
+  "Claude reserves: five-hour 50 (limits.json), weekly 1 (default)",
+  "written to <data>/limits.json",
+  "{\"claude\":{\"reserve\":50}}"
+ ],
+ "--set claude.reserve=101": [
+  "refused: \"101\" is not a reserve: a whole number from 0 to 100, or default"
+ ],
+ "--set claude.reserve=9999": [
+  "refused: \"9999\" is not a reserve: a whole number from 0 to 100, or default"
+ ],
+ "--set claude.reserve=default": [
+  "Claude reserves: five-hour 3 (default), weekly 1 (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set claude.weekly-reserve=50": [
+  "Claude reserves: five-hour 3 (default), weekly 50 (limits.json)",
+  "written to <data>/limits.json",
+  "{\"claude\":{\"weeklyReserve\":50}}"
+ ],
+ "--set claude.weekly-reserve=101": [
+  "refused: \"101\" is not a reserve: a whole number from 0 to 100, or default"
+ ],
+ "--set claude.weekly-reserve=9999": [
+  "refused: \"9999\" is not a reserve: a whole number from 0 to 100, or default"
+ ],
+ "--set claude.weekly-reserve=default": [
+  "Claude reserves: five-hour 3 (default), weekly 1 (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set claude.ping-after=50": [
+  "Claude ping: a Haiku call before a run when the figures are over 50 min old (limits.json)",
+  "written to <data>/limits.json",
+  "{\"claude\":{\"pingAfterMin\":50}}"
+ ],
+ "--set claude.ping-after=101": [
+  "Claude ping: a Haiku call before a run when the figures are over 101 min old (limits.json)",
+  "written to <data>/limits.json",
+  "{\"claude\":{\"pingAfterMin\":101}}"
+ ],
+ "--set claude.ping-after=9999": [
+  "refused: \"9999\" is not a ping age: minutes, a whole number from 0 to 1440 (0 never pings), or default"
+ ],
+ "--set claude.ping-after=default": [
+  "Claude ping: a Haiku call before a run when the figures are over 60 min old (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set claude.what=50": [
+  "refused: \"what\" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after"
+ ],
+ "--set claude.what=101": [
+  "refused: \"what\" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after"
+ ],
+ "--set claude.what=9999": [
+  "refused: \"what\" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after"
+ ],
+ "--set claude.what=default": [
+  "refused: \"what\" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after"
+ ],
+ "--set codex.five-hour=50": [
+  "Codex limits: five-hour 50 (limits.json), weekly 90 (default)",
+  "written to <data>/limits.json",
+  "{\"codex\":{\"fiveHourMax\":50}}"
+ ],
+ "--set codex.five-hour=101": [
+  "refused: \"101\" is not a limit: a whole number from 1 to 100, or default"
+ ],
+ "--set codex.five-hour=9999": [
+  "refused: \"9999\" is not a limit: a whole number from 1 to 100, or default"
+ ],
+ "--set codex.five-hour=default": [
+  "Codex limits: five-hour 90 (default), weekly 90 (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set codex.weekly=50": [
+  "Codex limits: five-hour 90 (default), weekly 50 (limits.json)",
+  "written to <data>/limits.json",
+  "{\"codex\":{\"weeklyMax\":50}}"
+ ],
+ "--set codex.weekly=101": [
+  "refused: \"101\" is not a limit: a whole number from 1 to 100, or default"
+ ],
+ "--set codex.weekly=9999": [
+  "refused: \"9999\" is not a limit: a whole number from 1 to 100, or default"
+ ],
+ "--set codex.weekly=default": [
+  "Codex limits: five-hour 90 (default), weekly 90 (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set codex.reserve=50": [
+  "Codex reserves: five-hour 50 (limits.json), weekly 3 (default)",
+  "written to <data>/limits.json",
+  "{\"codex\":{\"reserve\":50}}"
+ ],
+ "--set codex.reserve=101": [
+  "refused: \"101\" is not a reserve: a whole number from 0 to 100, or default"
+ ],
+ "--set codex.reserve=9999": [
+  "refused: \"9999\" is not a reserve: a whole number from 0 to 100, or default"
+ ],
+ "--set codex.reserve=default": [
+  "Codex reserves: five-hour 20 (default), weekly 3 (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set codex.weekly-reserve=50": [
+  "Codex reserves: five-hour 20 (default), weekly 50 (limits.json)",
+  "written to <data>/limits.json",
+  "{\"codex\":{\"weeklyReserve\":50}}"
+ ],
+ "--set codex.weekly-reserve=101": [
+  "refused: \"101\" is not a reserve: a whole number from 0 to 100, or default"
+ ],
+ "--set codex.weekly-reserve=9999": [
+  "refused: \"9999\" is not a reserve: a whole number from 0 to 100, or default"
+ ],
+ "--set codex.weekly-reserve=default": [
+  "Codex reserves: five-hour 20 (default), weekly 3 (default)",
+  "written to <data>/limits.json"
+ ],
+ "--set codex.ping-after=50": [
+  "refused: ping-after is for Claude: Codex's windows are read live from its account"
+ ],
+ "--set codex.ping-after=101": [
+  "refused: ping-after is for Claude: Codex's windows are read live from its account"
+ ],
+ "--set codex.ping-after=9999": [
+  "refused: ping-after is for Claude: Codex's windows are read live from its account"
+ ],
+ "--set codex.ping-after=default": [
+  "refused: ping-after is for Claude: Codex's windows are read live from its account"
+ ],
+ "--set codex.what=50": [
+  "refused: \"what\" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after"
+ ],
+ "--set codex.what=101": [
+  "refused: \"what\" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after"
+ ],
+ "--set codex.what=9999": [
+  "refused: \"what\" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after"
+ ],
+ "--set codex.what=default": [
+  "refused: \"what\" is not a window: five-hour or weekly, or a reserve: reserve or weekly-reserve; or claude's ping-after"
+ ],
+ "--set another.five-hour=50": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.five-hour=101": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.five-hour=9999": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.five-hour=default": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.weekly=50": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.weekly=101": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.weekly=9999": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.weekly=default": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.reserve=50": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.reserve=101": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.reserve=9999": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.reserve=default": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.weekly-reserve=50": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.weekly-reserve=101": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.weekly-reserve=9999": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.weekly-reserve=default": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.ping-after=50": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.ping-after=101": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.ping-after=9999": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.ping-after=default": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.what=50": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.what=101": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.what=9999": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set another.what=default": [
+  "refused: \"another\" is not a vendor: claude or codex"
+ ],
+ "--set nonsense": [
+  "refused: usage: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>, --set <claude|codex>.<reserve|weekly-reserve>=<n>, or --set claude.ping-after=<minutes>   (=default puts the default back)"
+ ],
+ "--set": [
+  "refused: --set needs <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n>, or =default to take one away"
+ ],
+ "--hold": [
+  "refused: --hold is given alone and for one of the two: npm run engine -- room --hold <codex|claude>"
+ ],
+ "--hold another": [
+  "refused: --hold is given alone and for one of the two: npm run engine -- room --hold <codex|claude>"
+ ],
+ "--hold=codex": [
+  "refused: --hold is given alone and for one of the two: npm run engine -- room --hold <codex|claude>"
+ ],
+ "--hold codex --json": [
+  "refused: --hold is given alone and for one of the two: npm run engine -- room --hold <codex|claude>"
+ ],
+ "--what": [
+  "refused: unknown option --what; usage: npm run engine -- room [--json] [--refresh] | --set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default> | --set claude.ping-after=<minutes | default> | --hold <codex|claude>"
+ ],
+ "--json --set codex.weekly=1": [
+  "refused: --json and --set are not given together: --set changes a limit, --json reads the room"
+ ],
+ "--refresh --set codex.weekly=1": [
+  "refused: --refresh and --set are not given together: --set changes a limit, --refresh reads the room"
+ ],
+ "--refresh, a ping that goes, with figures": "Claude's figures: they were 1 min old, so a Haiku ping was made (2s, $0.0123); they are now live. To change when: npm run engine -- room --set claude.ping-after=<minutes>, 0 never",
+ "--refresh, a ping that goes, with none": "Claude's figures: nothing was known of them, so a Haiku ping was made (2s, $0.0123); they are now live. To change when: npm run engine -- room --set claude.ping-after=<minutes>, 0 never",
+ "--refresh, a ping that fails, with figures": "Claude's figures: they were 1 min old; a Haiku ping to bring them up to date failed (no): the old figures stand",
+ "--refresh, a ping that fails, with none": "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (no): the old figures stand"
+}

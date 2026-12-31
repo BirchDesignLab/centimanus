@@ -1,0 +1,137 @@
+{
+ "brief with no --on": "refused: --on is needed: claude or codex, the vendor the brief runs on",
+ "brief --on another": "refused: --on must be claude or codex, not \"another\"",
+ "branch --on another": "refused: --on must be claude or codex, not \"another\"",
+ "branch --on codex": {
+  "runId": "en_1",
+  "at": "1",
+  "showPrompt": false,
+  "cap": 1,
+  "on": "codex",
+  "go": false,
+  "rest": []
+ },
+ "branch --on claude": {
+  "runId": "en_1",
+  "at": "1",
+  "showPrompt": false,
+  "cap": 1,
+  "on": "claude",
+  "go": false,
+  "rest": []
+ },
+ "--builds another": "refused: --builds must be claude, claude-only, codex or codex-only, not \"another\"",
+ "--builds for a script of no kit": "refused: --builds is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own builders",
+ "--fallback for a script of no kit": "refused: --fallback is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own fallback",
+ "brief --on claude": {
+  "on": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "rest": [],
+  "fallback": false
+ },
+ "brief --on claude --fallback": "refused: --fallback is for --on codex: it names Claude Opus high as the seat Codex goes to when it has no room",
+ "brief --on claude, named": {
+  "on": "claude",
+  "model": "m",
+  "effort": "e",
+  "rest": [],
+  "fallback": false
+ },
+ "used on claude": "Claude used: 1 call; fresh in 1, cache read 2, out 3; five-hour 1 point, weekly 0 points (a reset between readings is left out), first reading to last (2 readings)",
+ "where the engine commits for claude": [
+  "engine, implementer, linked worktree",
+  "engine, implementer"
+ ],
+ "brief --on codex": {
+  "on": "codex",
+  "model": "gpt-6.3-astra",
+  "effort": "high",
+  "rest": [],
+  "fallback": false
+ },
+ "brief --on codex --fallback": {
+  "on": "codex",
+  "model": "gpt-6.3-astra",
+  "effort": "high",
+  "rest": [],
+  "fallback": true
+ },
+ "brief --on codex, named": {
+  "on": "codex",
+  "model": "m",
+  "effort": "e",
+  "rest": [],
+  "fallback": false
+ },
+ "used on codex": "Codex used: 1 call; fresh in 1, cache read 2, out 3; five-hour 1 point, weekly 0 points (a reset between readings is left out), first reading to last (2 readings)",
+ "where the engine commits for codex": [
+  "implementer, implementer, linked worktree",
+  "controller, committer, linked worktree",
+  "engine, implementer, linked worktree",
+  "engine, implementer"
+ ],
+ "claude, changed to claude": "claude",
+ "claude, changed to codex": "codex gpt-6.3-astra high",
+ "claude, sent the same as": [
+  "claude"
+ ],
+ "claude, where it was codex gpt-x max": "claude, the model and effort the script asks for, was codex gpt-x/max",
+ "claude, where it was codex gpt-x xhigh": "claude, the model and effort the script asks for, was codex gpt-x/xhigh",
+ "claude, where it was codex gpt-x": "claude, the model and effort the script asks for, was codex gpt-x",
+ "claude haiku low, changed to claude": "claude haiku low",
+ "claude haiku low, changed to codex": "codex gpt-6.3-astra low",
+ "claude haiku low, sent the same as": [
+  "claude haiku low",
+  "claude haiku"
+ ],
+ "claude haiku low, where it was codex gpt-x max": "claude haiku/low, was codex gpt-x/max",
+ "claude haiku low, where it was codex gpt-x xhigh": "claude haiku/low, was codex gpt-x/xhigh",
+ "claude haiku low, where it was codex gpt-x": "claude haiku/low, was codex gpt-x",
+ "claude haiku, changed to claude": "claude haiku",
+ "claude haiku, changed to codex": "codex gpt-6.3-astra high",
+ "claude haiku, sent the same as": [
+  "claude haiku low",
+  "claude haiku"
+ ],
+ "claude haiku, where it was codex gpt-x max": "claude haiku, the effort the script asks for, was codex gpt-x/max",
+ "claude haiku, where it was codex gpt-x xhigh": "claude haiku, the effort the script asks for, was codex gpt-x/xhigh",
+ "claude haiku, where it was codex gpt-x": "claude haiku, the effort the script asks for, was codex gpt-x",
+ "claude opus max, changed to claude": "claude opus max",
+ "claude opus max, changed to codex": "codex gpt-6.3-astra max",
+ "claude opus max, sent the same as": [
+  "claude opus max"
+ ],
+ "claude opus max, where it was codex gpt-x max": "claude opus/max, was codex gpt-x/max",
+ "claude opus max, where it was codex gpt-x xhigh": "claude opus/max, was codex gpt-x/xhigh",
+ "claude opus max, where it was codex gpt-x": "claude opus/max, was codex gpt-x",
+ "codex gpt-x max, changed to claude": "claude sonnet max",
+ "codex gpt-x max, changed to codex": "codex gpt-x max",
+ "codex gpt-x max, sent the same as": [
+  "codex gpt-x max",
+  "codex gpt-x xhigh"
+ ],
+ "codex gpt-x max, where it was claude": "codex gpt-x/max, was claude",
+ "codex gpt-x max, where it was claude haiku low": "codex gpt-x/max, was claude haiku/low",
+ "codex gpt-x max, where it was claude haiku": "codex gpt-x/max, was claude haiku",
+ "codex gpt-x max, where it was claude opus max": "codex gpt-x/max, was claude opus/max",
+ "codex gpt-x xhigh, changed to claude": "claude sonnet xhigh",
+ "codex gpt-x xhigh, changed to codex": "codex gpt-x xhigh",
+ "codex gpt-x xhigh, sent the same as": [
+  "codex gpt-x max",
+  "codex gpt-x xhigh"
+ ],
+ "codex gpt-x xhigh, where it was claude": "codex gpt-x/xhigh, was claude",
+ "codex gpt-x xhigh, where it was claude haiku low": "codex gpt-x/xhigh, was claude haiku/low",
+ "codex gpt-x xhigh, where it was claude haiku": "codex gpt-x/xhigh, was claude haiku",
+ "codex gpt-x xhigh, where it was claude opus max": "codex gpt-x/xhigh, was claude opus/max",
+ "codex gpt-x, changed to claude": "claude sonnet high",
+ "codex gpt-x, changed to codex": "codex gpt-x",
+ "codex gpt-x, sent the same as": [
+  "codex gpt-x"
+ ],
+ "codex gpt-x, where it was claude": "codex gpt-x, the effort the script asks for, was claude",
+ "codex gpt-x, where it was claude haiku low": "codex gpt-x, the effort the script asks for, was claude haiku/low",
+ "codex gpt-x, where it was claude haiku": "codex gpt-x, the effort the script asks for, was claude haiku",
+ "codex gpt-x, where it was claude opus max": "codex gpt-x, the effort the script asks for, was claude opus/max"
+}

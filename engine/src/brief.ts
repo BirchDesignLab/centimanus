@@ -8,13 +8,15 @@ import { BRIEF_SCRIPT } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { noGate, takeGate } from './show.ts'
 import type { Gate } from './show.ts'
-import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
+import { CLAUDE_FALLBACK } from './seats/tiers.ts'
+import { VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors.ts'
+import type { Vendor } from './seats/vendors.ts'
 import { FLAGS_ALONE } from './wave.ts'
 import type { Then } from './wave.ts'
 
 export type BriefOptions = {
   text: string // the brief
-  on: 'claude' | 'codex'
+  on: Vendor
   repo: string
   cap: number
   model: string
@@ -78,8 +80,8 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
     } else throw new Error(`unexpected argument ${a}`)
   }
   if (o.file === undefined) throw new Error(BRIEF_USAGE)
-  if (o.on === undefined) throw new Error('--on is needed: claude or codex, the vendor the brief runs on')
-  if (o.on !== 'claude' && o.on !== 'codex') throw new Error(`--on must be claude or codex, not "${o.on}"`)
+  if (o.on === undefined) throw new Error(`--on is needed: ${VENDOR_NAMES.join(' or ')}, the vendor the brief runs on`)
+  if (!isVendor(o.on)) throw new Error(`--on must be ${VENDOR_NAMES.join(' or ')}, not "${o.on}"`)
   if (o.repo === undefined) throw new Error('--repo is needed: the checkout the brief works in')
   if (o.cap === undefined) throw new Error('--cap is needed: the most paid attempts this run may make')
   const cap = o.cap.trim() === '' ? Number.NaN : Number(o.cap)
@@ -89,10 +91,10 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   if (o.name !== undefined && o.name.trim() === '') throw new Error('--name is empty')
   const text = o.file === '-' ? io.readStdin() : io.readFile(o.file)
   if (text.trim() === '') throw new Error(`the brief is empty: ${o.file === '-' ? 'nothing came on stdin' : o.file}`)
-  const dflt = o.on === 'claude' ? { model: CLAUDE_BUILD.model, effort: CLAUDE_BRIEF_EFFORT } : { model: CODEX_MODEL, effort: CODEX_EFFORT }
+  const dflt = VENDORS[o.on].models.brief
   return {
     text, on: o.on, repo: path.resolve(o.repo), cap,
-    model: o.model ?? (dflt.model as string), effort: o.effort ?? (dflt.effort as string),
+    model: o.model ?? dflt.model, effort: o.effort ?? dflt.effort,
     name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, gate, rest: o.rest,
   }
 }
@@ -105,7 +107,7 @@ export { BRIEF_SCRIPT }
 // seat map it was not given. It is Codex's fallback, so it is refused for a Claude brief.
 export function runOptions(o: Pick<BriefOptions, 'on' | 'rest'>): { rest: string[]; fallback: boolean } {
   const fallback = o.rest.includes('--fallback')
-  if (fallback && o.on !== 'codex') throw new Error('--fallback is for --on codex: it names Claude Opus high as the seat Codex goes to when it has no room')
+  if (fallback && !VENDORS[o.on].models.fallback) throw new Error('--fallback is for --on codex: it names Claude Opus high as the seat Codex goes to when it has no room')
   return { rest: o.rest.filter((a) => a !== '--fallback'), fallback }
 }
 
