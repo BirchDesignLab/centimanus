@@ -4,7 +4,7 @@
 
 The next useful question after “Where did the work go?” is “What could I have changed before it started?” Centimanus has an unusual combination of evidence to work with. It knows when a person was needed, which calls were reserved, which version of a decision each writer saw and what ultimately merged.
 
-**These are experiments.** Only the first has a runnable example here. None changes launch behavior, grants permission or adds a product command.
+**These are experiments.** The first has a runnable example here, and a part of the second is a command. None changes launch behavior or grants permission.
 
 ## 1. Rehearse a cap before spending it
 
@@ -32,6 +32,8 @@ Nine buys the fix but leaves no reservation to check it. The failed first attemp
 ## 2. Find the one answer that changes the most
 
 **Scene.** A release lead has five minutes. One question is 40 minutes old. Another is only two minutes old, but its answer would unblock three checks before the current usage window closes.
+
+**What exists.** [`conduct whatif`](../conductor/README.md) works out, from files alone, what one decision would open and what would still not open. The line in status and the ranking are not built.
 
 **First build.** Add a read-only “If I answer this” line to conductor status. For each pending human dependency, simulate satisfying just that dependency against the same [program facts](../conductor/src/state.ts). Show which steps become eligible, how many fit under `atOnce` and what still depends on a merge. Give each result a link back to the rule that caused it.
 

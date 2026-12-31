@@ -62,7 +62,7 @@ npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n>
                        [--kit <dir>] [--retries <n>] [--then push|pr] [run's options]
 ```
 
-One command for a wave of a plan's tasks. It installs the kit in the repo if it is not there (from `--kit` or `CENTIMANUS_KIT`), builds the wave's args with the kit's own builder, runs the wave, and goes on by itself from calls that failed, `--retries` times (one by default). A stop that asks something is never gone on from without its answer: the questions and the command that answers them are printed. `--then push|pr` is a go-ahead given at launch for a wave that came out complete. It never merges. Exit 0 means complete, 3 means it needs an answer or a ruling.
+One command for a wave of a plan's tasks. It needs the kit's folder each time, from `--kit` or `CENTIMANUS_KIT` ([where it comes from](../docs/runs.md#where-a-waves-kit-comes-from)). It installs the kit in the repo if it is not there or is older, builds the wave's args with the kit's own builder, runs the wave, and goes on by itself from calls that failed, `--retries` times (one by default). A stop that asks something is never gone on from without its answer: the questions and the command that answers them are printed. `--then push|pr` is a go-ahead given at launch for a wave that came out complete. It never merges. Exit 0 means complete, 3 means it needs an answer or a ruling.
 
 ### brief (paid)
 
@@ -441,6 +441,7 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 | `reader.ts` | Reads a kit script's result into an outcome. A script with no reader only "returned". A review's approval is complete only when every field it stands on is there and agrees. |
 | `post.ts` | Tells the inbox to look at a run now, with the run id and nothing else. |
 | `paths.ts` | The data folder (and why it is that one), its subfolders, and path and git helpers. |
+| `env.ts` | Reads a `CENTIMANUS_*` variable, or its old `ONETOOL_*` name with a notice. |
 | `load.ts` | Loads a workflow script as a module without changing its text. |
 | `strays.ts` | One catch for a promise a script left failing, for the run's length. |
 | `seats/claude.ts` | The Claude seat. |

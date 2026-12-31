@@ -2,7 +2,7 @@
 
 # Would you let this push go through?
 
-Fourteen sessions across four projects. The import hit a limit. The search plan is ready. A developer needs to pick a store for the rate limiter. And the checkout branch wants to leave the machine.
+Fifteen sessions and two engine runs. The import hit a limit. The search plan is ready. A developer needs to pick a store for the rate limiter. And the checkout branch wants to leave the machine.
 
 ![Diagram of the demo inbox. Checkout flow asks to run git push origin release/checkout-3 after being told to stop before anything leaves the machine.](img/inbox.svg)
 
@@ -69,5 +69,13 @@ For the calculation, follow [the engine journal reader](../server/src/engine-run
 The demo's sessions are on a made-up [wire](../wire/README.md). Open [the wire](http://127.0.0.1:7718/#/wire). The rate limiter session asks whether to drop an old table. A Codex thread was turned away from `web/checkout` twice and has sent the checkout session a blocking message it has not heard. A blocking message to the docs session says why it sits: that turn is over.
 
 The ask shows a command to copy, since this browser is not paired. In the demo any 32 letters or digits pair, and it prints a set to paste when it starts. Choose an option, which only fills the box, and press **Answer**. The ask reads "not heard yet", and eight seconds later "heard". On a real machine the key comes from `npm run wire -- pair`, and the answer is heard on the session's next call to the wire.
+
+## See what a build waits on
+
+The demo has four made-up builds. Open [the checkout](http://127.0.0.1:7718/#/build/harbor-site/checkout). The sheet says what waits on you and what may start, and draws the steps by what they need. In the paired browser, **Look first** shows a launch and one more click starts it. In the demo a stand-in writes a made-up run of 25 seconds and nothing is paid. The build **search-index** cannot be read, and says why.
+
+## Say what a screen should be
+
+Open [the Atlas page](http://127.0.0.1:7718/?atlas), then **Thread**, and say what you need. A script answers and no model is called. The pieces take shape where the map is, and none is added to your map until you press **Keep**.
 
 **Next** · [Connect your first session](start.md) · [Explore the interface](../web/README.md) · [Run a brief](runs.md)

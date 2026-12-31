@@ -14,7 +14,7 @@
 
 **Which agent needs you right now?** Centimanus puts stalled sessions first, shows the decision each one needs and lets you replay the work behind a finished run.
 
-## Fourteen sessions. One push you need to catch.
+## Fifteen sessions. One push you need to catch.
 
 [![Demo diagram. The checkout agent wants to push a branch. Its original instruction was to stop before anything leaves the machine.](docs/img/inbox.svg)](docs/tour.md#find-the-decision)
 
@@ -59,27 +59,40 @@ The demo uses sample sessions and a recorded workflow. It needs no vendor login,
 
 With the demo running, open [the waiting push](http://127.0.0.1:7718/#/checkout), [the 90-second replay](http://127.0.0.1:7718/#/replay), [the two-task run](http://127.0.0.1:7718/#/en_demowave1) or [a question on the wire](http://127.0.0.1:7718/#/wire). Press **Ctrl+C** to stop. You can also [walk through the evidence on GitHub](docs/tour.md).
 
+## Run it for real
+
+The inbox is another server, on another port. From this folder, once:
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Leave it running and open [127.0.0.1:7717](http://127.0.0.1:7717/). One inbox covers every project on the machine, so don't start one for each. After a `git pull`, stop it and run the same three again. [Connect your first session](docs/start.md) says what it reads and how to connect Claude Code.
+
 ## Bring your own work
 
 | Goal | Start here |
 | --- | --- |
 | Find the sessions waiting on you | [Connect the inbox](docs/start.md). Claude Code sends hooks. Centimanus reads recent Codex rollouts from disk: `codex exec` runs and threads you open in the Codex desktop app. Terminal Codex sessions aren't included yet. |
 | Give one agent a task | [Run a brief](docs/runs.md). Choose the vendor, permissions and call cap. A writable brief can commit changes. |
-| Pick up a stopped run | [Continue with an answer](docs/runs.md#answer-a-stop). A new run can reuse matching successful calls from the previous journal. |
+| Pick up a stopped run | [Continue with an answer](docs/runs.md#answer-a-stop). A new run can reuse matching successful calls from the previous journal. A paired browser can answer it on the page. |
 | Keep two agents from overwriting each other's decisions | [Try a concurrent edit](docs/programs.md#let-two-writers-disagree). Both versions survive in SQLite. |
 | Find which changes, together, made a check fail | [Compare the versions](compare/README.md). Two sessions and you edit one folder; compare builds neither, A, B and both, and only reads the folder. |
 | Know whether a check passes on what is in the folder now, and whether that still holds | [The check](check/README.md). You approve a check once; each run tests one captured version, looks at the folder again and prints a receipt. |
-| See which step can start | [Check a program](docs/programs.md). The conductor reads merges, runs and decisions, then prints the next command for you to review. |
+| See which step can start | [Check a program](docs/programs.md). The conductor reads merges, runs and decisions, then prints the next command for you to review. [The inbox draws the same build](web/README.md#builds) and can start a step from a paired browser. |
 | Keep two sessions off the same folder, port or GPU | [Join the wire](wire/README.md). Claim before you use it, message the holder, ask you a question. [You install it](wire/README.md#install) in a terminal. |
-| See what sessions hold and say, and answer their questions | [The inbox shows the wire](web/README.md#the-wire). Answering there needs the browser paired once, with a key you make in a terminal. |
+| See what sessions hold and say, and answer their questions | [The inbox shows the wire](web/README.md#the-wire). Answering there needs the browser paired once, with a key you make in a terminal. The same pairing lets the page start, answer and stop runs. |
+| Arrange what you know on a map, or say what a screen should be | [The Atlas page](web/README.md#atlas), at `/?atlas`. Nobody answers [a conversation](talk/README.md) there until you name who in `CENTIMANUS_TALK`. A real model needs a second setting too. |
 
 ## What you control
 
-**Observation and execution are separate.** The inbox listens on `127.0.0.1`. Its hook response carries no approval or refusal. Its one word to a session is your answer to a question on the wire, from a browser you paired. The engine starts vendor CLIs on your machine using your logins. A run cap counts reserved attempts. Dollar costs vary, and a Claude freshness check can cost extra.
+**Observation and execution are separate.** The inbox listens on `127.0.0.1`. Its hook response carries no approval or refusal. From a browser you paired, the page can answer a question on the wire, and start, answer or stop a run. Starting and answering a run are paid: the page shows the launch first and takes one confirm. The engine starts vendor CLIs on your machine using your logins. A run cap counts reserved attempts. Dollar costs vary, and a Claude freshness check can cost extra.
 
 **A local journal can contain private work.** Prompts, paths, commands and replies can be on disk. The real Room panel checks account status and can change shared limits. [See what gets stored and what goes online](docs/architecture.md#where-the-data-goes) before connecting client work.
 
-**You can check the machinery.** [Windows CI](https://github.com/BirchDesignLab/centimanus/actions/workflows/ci.yml) runs the suite twice with different temp paths. Changes to the rules that classify a session trigger [mutation tests](docs/engineering.md). The back end runs TypeScript directly on Node 24. The interface uses React and Vite.
+**You can check the machinery.** [Windows CI](https://github.com/BirchDesignLab/centimanus/actions/workflows/ci.yml) runs the suite twice with different temp paths. No other system is checked. Changes to the rules that classify a session trigger [mutation tests](docs/engineering.md). The back end runs TypeScript directly on Node 24. The interface uses React and Vite.
 
 [Contribute](CONTRIBUTING.md) · [Issues](https://github.com/BirchDesignLab/centimanus/issues) · [Project board](https://github.com/users/BirchDesignLab/projects/9) · [Research proposals](docs/research.md)
 
