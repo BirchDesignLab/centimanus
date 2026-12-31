@@ -2,7 +2,8 @@
 // is the only thing in the page that spends money, and it is held to that.
 //
 // THE KEY is asked of the wire before anything else, on every one of these acts. With a wrong one, or no
-// browser paired, nothing is run and nothing is said of the program.
+// browser paired, nothing is run and nothing is said of the program. One act takes a key without the wire's word: the
+// end of a go-ahead, where the wire does not answer and the key is the one that its yes was given with (ahead.ts).
 //
 // A LOOK pays for nothing. For a step the atlas is asked anew, and its start must be clear; the command is
 // the step's own list of arguments, never text from the page, and the page fills in only what the step
@@ -279,8 +280,9 @@ type Beside = { ask?: (a: WorkProgramAnswer) => string | null; out?: (s: Extract
 // engine ended, null while that is out. Of those that this server began, and of no other.
 export type Begun = { step: Extract<GoWhat, { step: unknown }>['step'] | null; run: string | null; then: string | null; ended: { at: number; code: number | null } | null }
 export interface GoWay {
-  // The key first, then one of its kind at a time.
-  held<T>(kind: string, key: string, act: () => Promise<T>): Promise<T | GoRefused>
+  // The key first, then one of its kind at a time. `known`: the hash of a key that was right before, which is let
+  // through where the wire does not answer. Only for an act that keeps from paying.
+  held<T>(kind: string, key: string, act: () => Promise<T>, known?: string | null): Promise<T | GoRefused>
   // Once no look and no go is on its way, and with both kept away meanwhile.
   turn<T>(act: () => Promise<T>): Promise<T>
   filled(launch: WorkLaunch, w: Pick<Extract<GoWhat, { step: unknown }>, 'on' | 'cap' | 'push'>): { args: string[] } | { error: string }
@@ -342,10 +344,10 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
   }
 
   // The key, then one of its kind at a time. Another one is told to wait, and nothing is queued.
-  // `already`: what is answered whatever else is out, since it does nothing.
-  async function held<T>(kind: string, key: string, act: () => Promise<T>, already?: () => T | null): Promise<T | GoRefused> {
+  // `already`: what is answered whatever else is out, since it does nothing. `known`: see GoWay.
+  async function held<T>(kind: string, key: string, act: () => Promise<T>, already?: () => T | null, known: string | null = null): Promise<T | GoRefused> {
     const checked = await o.key(key).catch(() => refused('the key could not be checked: nothing was started'))
-    if (!checked.ok) return { ok: false, error: checked.error, key: checked.key }
+    if (!checked.ok && (checked.key || known !== hashOf(key))) return { ok: false, error: checked.error, key: checked.key }
     const had = already?.() ?? null
     if (had !== null) return had
     if (busy.has(kind)) return refused(WAIT)
@@ -556,7 +558,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
   const inIt = (i: InProgram): string[] => ['--project', i.project, '--db', o.db, '--who', WHO]
 
   return {
-    way: { held, turn, filled, lookAt, startOf, begun: () => [...begun.values()] },
+    way: { held: (kind, key, act, known) => held(kind, key, act, undefined, known), turn, filled, lookAt, startOf, begun: () => [...begun.values()] },
     look: ({ key, what }) => held('look', key, () => lookAt(what)),
     async start({ key, ticket }) {
       const got = await held('start', key, () => startOf(ticket), () => usedBefore(ticket))

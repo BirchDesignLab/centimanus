@@ -22,7 +22,8 @@
 //
 // IT IS IN MEMORY, one at a time, and written to `<data>/go/ahead.json` for what the yes was and what came of
 // it. A server started anew never goes on from that file: it says that the go-ahead ended with it. No key and no
-// ticket is in the file, a log line or an error.
+// ticket is in the file, a log line or an error. Only the hash of the key of the yes is held, in memory, to end it by
+// while the wire does not answer.
 //
 // ONE FOR ALL SERVERS OVER A DATA FOLDER. The file names the server that has it and when that was last at work, at
 // least once a minute. While its process is there and that is under three minutes ago, any other server shows it as
@@ -306,6 +307,8 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (!a?.live) return null
     return a.other ? `a go-ahead is live in another inbox on this machine${a.other.port === null ? '' : `, on port ${a.other.port}`}, and there is one at a time: end it there first` : 'a go-ahead is live already, and there is one at a time: end it first'
   }
+  // The hash of the key that the live one was given with: to end it is the safe way, and must not hang on the wire.
+  let yesKey: string | null = null
   // What says each minute that this server is at work, whatever a look or a start waits for meanwhile.
   let beat: NodeJS.Timeout | undefined
   // Takes back the look that is to come.
@@ -321,6 +324,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     Object.assign(s, { live: false, waits: [], unknown: null, ended: { at: now(), how, step, why: why.length > LONGEST_WHY ? `${why.slice(0, LONGEST_WHY)}...` : why } })
     cancel()
     clearInterval(beat)
+    yesKey = null
     changed(s)
   }
 
@@ -523,7 +527,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     return { ok: true, look, ticket }
   }
 
-  function goNow(ticket: string): GoActAnswer {
+  function goNow(key: string, ticket: string): GoActAnswer {
     const t = tickets.get(hashOf(ticket))
     tickets.delete(hashOf(ticket))
     if (!t || now() - t.at >= TICKET_MS) return refused('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
@@ -534,6 +538,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     const s: Ahead = { project, program, asked: t.what.steps.filter((x) => steps.includes(x.id)), look: { ...t.look, until: now() + t.what.hours * HOUR }, at: now(), live: true, started: [], waits: [], unknown: null, ended: null, left: steps, other: null }
     if (!write(s)) return refused('what your yes is to could not be written down, so nothing was begun')
     state = s
+    yesKey = hashOf(key)
     beat = setInterval(() => void write(s), LOOK_MS).unref()
     o.onChange?.()
     void tick({ s, yes: t, looking: false, again: false, late: null })
@@ -542,12 +547,12 @@ export function createAhead(o: AheadOptions): AheadGo {
 
   return {
     look: ({ key, what }) => o.way.held('look', key, () => lookNow(what)),
-    start: ({ key, ticket }) => o.way.held('start', key, async () => goNow(ticket)),
+    start: ({ key, ticket }) => o.way.held('start', key, async () => goNow(key, ticket)),
     stop: ({ key }) => o.way.held('ahead', key, async () => {
       if (!state?.live) return refused(taken() ?? 'no go-ahead is live')
       end(state, 'you', 'you ended it')
       return { ok: true, line: 'nothing more is started' }
-    }),
+    }, yesKey),
     read,
   }
 }

@@ -601,6 +601,32 @@ test('the person ends it: nothing more is started, also when a look was on its w
   no(await r.ahead.stop({ key: KEY }), /no go-ahead is live/)
 })
 
+test('with the wire not answering, the key that the yes was given with ends it, and does nothing else; one that the wire calls wrong does not', async (t) => {
+  const away = { ok: false as const, error: 'the wire did not answer in time: nothing was started', key: false }
+  for (const wire of [() => away, () => { throw new Error('no wire') }]) {
+    const r = rig(t)
+    const { ticket } = await r.looked()
+    const l = await r.go.look({ key: KEY, what: { step: { project: 'example', program: 'site', id: 'd' } } })
+    assert.equal(l.ok, false)
+    await r.yes({ steps: [{ id: 'a' }] })
+    r.world.key = wire
+    const [reads, asks] = [r.seen.reads, r.seen.asks.length]
+    no(await r.ahead.stop({ key: 'w'.repeat(32) }), /nothing was started/)
+    no(await r.ahead.look({ key: KEY, what: r.what() }), /nothing was started/)
+    no(await r.ahead.start({ key: KEY, ticket }), /nothing was started/)
+    no(await r.go.look({ key: KEY, what: { step: { project: 'example', program: 'site', id: 'a' } } }), /nothing was started/)
+    no(await r.go.stop({ key: KEY, run: 'en_abcdefgh00000001' }), /nothing was started/)
+    assert.deepEqual([r.seen.reads, r.seen.asks.length, r.state().live], [reads, asks, true])
+    r.world.key = () => ({ ok: false, error: 'that is not the key this machine was last paired with', key: true })
+    assert.deepEqual(await r.ahead.stop({ key: KEY }), { ok: false, error: 'that is not the key this machine was last paired with', key: true })
+    assert.equal(r.state().live, true)
+    r.world.key = wire
+    assert.deepEqual(await r.ahead.stop({ key: KEY }), { ok: true, line: 'nothing more is started' })
+    ended(r, 'you', /./, null)
+    no(await r.ahead.stop({ key: KEY }), /nothing was started/)
+  }
+})
+
 // ---------- what is not known ----------
 
 test('while it cannot be read where a step stands nothing is started, since when is said, and it asks again', async (t) => {

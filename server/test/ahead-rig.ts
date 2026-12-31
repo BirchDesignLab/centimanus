@@ -14,7 +14,7 @@ import type { Run } from '../../conductor/src/runs.ts'
 import { createAhead, LOOK_MS } from '../src/ahead.ts'
 import type { Engine, Ran } from '../src/child.ts'
 import { createGo } from '../src/go.ts'
-import type { Ahead, AheadLook, AheadLookAnswer, AheadStep, AheadWhat, WorkProgramAnswer } from '../src/types.ts'
+import type { Ahead, AheadLook, AheadLookAnswer, AheadStep, AheadWhat, WireAnswerResult, WorkProgramAnswer } from '../src/types.ts'
 import { merged, NOW, open, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
@@ -62,6 +62,8 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
     look: {} as Record<string, unknown>,
     seats: null as string[] | null,
     small: undefined as unknown,
+    // What the wire says of any key.
+    key: null as (() => WireAnswerResult) | null,
     ask: null as ((args: string[]) => Ran | null | Promise<Ran | null>) | null,
     // Right after the atlas was asked: what is so when it is asked again.
     read: null as (() => void | Promise<void>) | null,
@@ -142,7 +144,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
     const go = createGo({
       data, db: path.join(data, 'records.db'), engine, work,
       conduct: async (args) => assert.fail(`the conductor was asked ${args.join(' ')}`),
-      key: async (key) => (key === KEY ? { ok: true } : { ok: false, error: 'that is not the key', key: true }),
+      key: async (key) => world.key?.() ?? (key === KEY ? { ok: true } : { ok: false, error: 'that is not the key', key: true }),
       runs: { waits: () => 'no', known: () => true, over: () => true, left: async () => ({ left: '' }), look: () => {} },
       now: () => at,
       waitMs: 300,
