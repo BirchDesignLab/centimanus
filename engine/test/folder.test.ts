@@ -2,7 +2,7 @@
 // repository as `origin`; a server that takes the call and never answers stands in for a slow one.
 
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -191,4 +191,14 @@ test('no prompt is ever waited for, whatever asks', () => {
   assert.match(folder(p).why, /could not be fetched/)
   const [terminal, askpass, gcm] = JSON.parse(fs.readFileSync(seen, 'utf8')) as string[]
   assert.deepEqual([terminal, askpass, gcm], ['0', '', 'never'])
+})
+
+test('typed as a command, folder prints its object alone on standard output, and what is said on the way on standard error', () => {
+  const p = place({ remote: false })
+  const engine = path.join(import.meta.dirname, '..', 'src', 'main.ts')
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', engine, 'folder', '--repo', p.repo, '--branch', 'step/one', '--base', 'main', '--at', p.at('app-step-one')], { encoding: 'utf8', env: { ...process.env, CENTIMANUS_DATA: tmp('engine-data-') }, timeout: 50_000, windowsHide: true })
+  assert.equal(got.status, 0, got.stderr)
+  assert.equal((JSON.parse(got.stdout) as Folder).branch, 'step/one')
+  assert.match(got.stderr, /has no remote/)
+  assert.doesNotMatch(got.stderr, /"folder"/)
 })

@@ -263,7 +263,9 @@ const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('
 // windows, where a brief is read from, and where what is said goes. Empty when the engine is run.
 // `proc`: how the real seats' processes are run, for a test that has no seats of its own.
 export const seams: { ping?: () => Promise<Ping>; proc?: typeof runProcess; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; codexLive?: () => Promise<Limits | null>; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
-const print = (line: string) => (seams.say ?? console.log)(line)
+// Node's own, taken as this file loads: a look puts console.log aside, and its object goes here all the same.
+const stdoutLine = console.log
+const print = (line: string) => (seams.say ?? stdoutLine)(line)
 const err = (line: string) => (seams.err ?? console.error)(line)
 // While a launch is looked at, what is said on the way goes to standard error.
 let aside = false

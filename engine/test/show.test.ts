@@ -3,6 +3,7 @@
 // what a look starts is counted; the inbox is a server of the test's own.
 
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -17,7 +18,7 @@ import { describeSeats } from '../src/launch.ts'
 import { briefCommand, continueCommand, runCommand, seams } from '../src/main.ts'
 import type { Look } from '../src/show.ts'
 import { limitsFile, readLimits } from '../src/seats/room.ts'
-import { fixture, limits, sh } from './helpers.ts'
+import { fixture, limits, sh, tmp } from './helpers.ts'
 import { TEXT, flags, lookAt, world } from './show-world.ts'
 
 const MIN = 60_000
@@ -145,4 +146,33 @@ test('a launch that cannot be made out is an error, and no object is printed', a
 test("a value that is spelled like one of these options is that option's value", async () => {
   const w = world()
   assert.equal((await lookAt(w, briefCommand, flags(w, '--name', '--show'))).title, '--show')
+})
+
+// Programs by the vendors' names that answer nothing and end: a started engine has no seams, and must
+// find these before anything real.
+function standIns(): string {
+  const bin = tmp('engine-bin-')
+  for (const name of ['claude', 'codex']) {
+    if (process.platform === 'win32') fs.copyFileSync(path.join(process.env.SystemRoot as string, 'System32', 'where.exe'), path.join(bin, `${name}.exe`))
+    else fs.writeFileSync(path.join(bin, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  }
+  return bin
+}
+
+test('typed as a command, a look prints its object alone on standard output, and what is said on the way on standard error', () => {
+  const w = world()
+  fs.writeFileSync(limitsFile(w.r.data), JSON.stringify({ claude: { nonsense: 1 } }))
+  const git = (process.env.PATH ?? '').split(path.delimiter).filter((d) => d && fs.existsSync(path.join(d, process.platform === 'win32' ? 'git.exe' : 'git')))
+  const home = tmp('engine-home-')
+  const env = {
+    PATH: [standIns(), ...git].join(path.delimiter), SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, HOME: home, USERPROFILE: home,
+    CLAUDE_CONFIG_DIR: tmp('engine-claudehome-'), CODEX_HOME: tmp('engine-codexhome-'), CENTIMANUS_DATA: w.r.data, CLAUDE_CODE_OAUTH_TOKEN: 'made-up-token-1',
+  }
+  const engine = path.join(import.meta.dirname, '..', 'src', 'main.ts')
+  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', engine, 'brief', ...flags(w), '--show'], { encoding: 'utf8', env, timeout: 50_000, windowsHide: true })
+  assert.equal(got.status, 0, got.stderr)
+  assert.notEqual(got.stdout, '', `standard output is empty: ${got.stderr}`)
+  assert.equal((JSON.parse(got.stdout) as Look).title, 'Fix the parser')
+  assert.match(got.stderr, /claude\.nonsense is not a limit/)
+  assert.doesNotMatch(got.stderr, /"digest"/)
 })
