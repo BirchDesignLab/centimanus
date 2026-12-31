@@ -15,7 +15,8 @@ import { DesktopIndex } from '../src/desktop.ts'
 import { createGo } from '../src/go.ts'
 import { createApp } from '../src/http.ts'
 import { Store } from '../src/store.ts'
-import type { Go, Wire } from '../src/types.ts'
+import type { AheadGo } from '../src/ahead.ts'
+import type { Ahead, Go, Wire } from '../src/types.ts'
 
 const OWN = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
 const KEY = 'k'.repeat(32)
@@ -27,14 +28,17 @@ const POSTS: [string, object][] = [
   ['/api/go/start', { key: KEY, ticket: 'a-ticket' }],
   ['/api/go/stop', { key: KEY, run: RUN }],
   ['/api/go/clear', { key: KEY, run: RUN, release: false }],
+  ['/api/ahead/look', { key: KEY, what: { project: 'p', program: 'q', steps: [{ id: 's', on: 'codex' }], cap: 9, hours: 6 } }],
+  ['/api/ahead/start', { key: KEY, ticket: 'a-ticket' }],
+  ['/api/ahead/stop', { key: KEY }],
   ['/api/work/done', { ...IN, step: 's' }],
   ['/api/work/rule', { ...IN, ruling: 'r', text: 'words of my own' }],
 ]
 
 type Reply = { status: number; text: string }
-async function appWith(t: TestContext, go: Go | undefined, lines: string[] = [], wire?: Wire) {
+async function appWith(t: TestContext, go: Go | undefined, lines: string[] = [], wire?: Wire, ahead: AheadGo | undefined = go && (go as unknown as AheadGo)) {
   const webRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-web-'))
-  const app = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: 'test-token-0123456789abcdefghij', webRoot, go, wire, log: (l) => lines.push(l) })
+  const app = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: 'test-token-0123456789abcdefghij', webRoot, go, ahead, wire, log: (l) => lines.push(l) })
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve))
   const { port } = app.server.address() as AddressInfo
   t.after(async () => {
@@ -90,7 +94,7 @@ test("on every one of them, and on the wire's answer: another method, type, site
     for (const b of ['{nope', '', 'null', '[]', '{}']) assert.equal(await status('POST', b, OWN), 400, `${url} ${b}`)
     if (url !== '/api/wire/answer') assert.equal(await status('POST', { ...body, extra: 1 }, OWN), 400, url)
   }
-  assert.equal((await post('POST', '/api/go/other', {})).status, 404)
+  for (const url of ['/api/go/other', '/api/ahead/other']) assert.equal((await post('POST', url, {})).status, 404)
   assert.deepEqual(asked, [])
 })
 
@@ -107,6 +111,18 @@ test('the key and your words are in no log line and no answer, whatever fails', 
     said.push((await post('POST', url, { ...body, key: 7 })).text)
   }
   assert.ok(![...lines, ...said].some((l) => l.includes(KEY) || l.includes('words of my own')), said.join('\n'))
+})
+
+test('the go-ahead there is, or was last, is read with no key and changes nothing', async (t) => {
+  const one = { project: 'p', program: 'q', live: true } as Ahead
+  const post = await appWith(t, undefined, [], undefined, { read: () => one } as AheadGo)
+  const r = await post('GET', '/api/ahead', '', {})
+  assert.equal(r.status, 200)
+  const { now, ahead } = JSON.parse(r.text) as { now: number; ahead: Ahead }
+  assert.deepEqual([typeof now, ahead], ['number', one])
+  assert.equal((await post('POST', '/api/ahead', {})).status, 405)
+  assert.equal((await post('GET', '/api/ahead', '', { host: 'evil.example' })).status, 403)
+  assert.equal((JSON.parse((await (await appWith(t, undefined))('GET', '/api/ahead', '', {})).text) as { ahead: unknown }).ahead, null)
 })
 
 test('with no Go given nothing is started, and that is said', async (t) => {

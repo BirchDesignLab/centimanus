@@ -5,6 +5,7 @@ import { DesktopIndex } from './desktop.ts'
 import { createEngineRuns } from './engine-runs.ts'
 import { createApp } from './http.ts'
 import { Store } from './store.ts'
+import { createAhead } from './ahead.ts'
 import { conductorChild, engineChild } from './child.ts'
 import { createGo, runWaits } from './go.ts'
 import { leftFor } from './left.ts'
@@ -40,7 +41,9 @@ const go = createGo({
   work,
   runs: { waits: (what) => runWaits(store.all(), what), known: (run) => Boolean(store.get(run)?.engine), over: (run) => store.get(run)?.ended === true, left: (what) => leftFor(store.get(what.run)?.engine ?? null, engine.registration(what.run)?.runDir ?? null, what), look: (run) => void engine.look(run) },
 })
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, key: wire.key, work, go, talk })
+// One yes to several steps: each started by `go`, when it becomes clear.
+const ahead = createAhead({ data: dataDir(), engine: engineChild(dataDir()), work, way: go.way, onChange: () => app.notify() })
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, key: wire.key, work, go, ahead, talk })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)

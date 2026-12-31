@@ -20,6 +20,8 @@ import type { RunsSource } from './runs.ts'
 import type { Store } from './store.ts'
 import { noState, talkInput } from './talk.ts'
 import type { Talk, TalkAnswer } from './talk.ts'
+import { aheadInput } from './ahead.ts'
+import type { AheadGo } from './ahead.ts'
 import { actInput, lookInput, startInput } from './go.ts'
 import type { Go, HookEvent, KeyCheck, TrailKind, Wire, WireAnswer, Work } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, followedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
@@ -56,6 +58,8 @@ export interface AppOptions {
   work?: Work
   // What starts a step, answers a run and records your word, from a paired browser. Absent: nothing does.
   go?: Go
+  // One yes to several steps of a build. Absent: there is none.
+  ahead?: AheadGo
   // The conversations of the canvas, had by a child process that starts when a page first asks. Absent:
   // nobody answers.
   talk?: Talk
@@ -100,6 +104,7 @@ const NO_WORK: Work = { programs: async () => NOT_READ_WORK, program: async () =
 const GO_FAILED = 'the inbox failed at this. Look at the inbox before you try again'
 const none = async () => ({ ok: false, error: 'this server starts nothing', key: false, began: 'no' }) as const
 const NO_GO: Go = { look: none, start: none, stop: none, clear: none, done: none, rule: none }
+const NO_AHEAD: AheadGo = { look: none, start: none, stop: none, read: () => null }
 
 const TALK_STATUS: Record<string, number> = { 'bad request': 400, 'no conversation': 404, stopped: 503 }
 const talkStatus = (a: TalkAnswer): number => (a.ok ? 200 : (TALK_STATUS[a.code] ?? 422))
@@ -173,6 +178,7 @@ export function createApp(o: AppOptions): App {
   const wire = o.wire ?? NO_WIRE
   const work = o.work ?? NO_WORK
   const go = o.go ?? NO_GO
+  const ahead = o.ahead ?? NO_AHEAD
   // The wire's answer can be megabytes and every open page fetches it, on the loop the hooks post to:
   // its text is made once for each answer kept and served from there.
   let wireText: { of: WireAnswer; text: string } | null = null
@@ -369,6 +375,11 @@ export function createApp(o: AppOptions): App {
     if (p === '/api/go/start') return theirs(req, res, startInput, (i) => go.start(i), { error: GO_FAILED, began: 'not known' })
     if (p === '/api/go/stop') return theirs(req, res, actInput.stop, (i) => go.stop(i))
     if (p === '/api/go/clear') return theirs(req, res, actInput.clear, (i) => go.clear(i))
+    // Several steps by one yes (ahead.ts), and where that stands: read with no key, as the builds are.
+    if (p === '/api/ahead') return req.method === 'GET' ? json(res, 200, { now: now(), ahead: ahead.read() }) : json(res, 405, { error: 'get only' })
+    if (p === '/api/ahead/look') return theirs(req, res, aheadInput.look, (i) => ahead.look(i))
+    if (p === '/api/ahead/start') return theirs(req, res, startInput, (i) => ahead.start(i))
+    if (p === '/api/ahead/stop') return theirs(req, res, aheadInput.stop, (i) => ahead.stop(i))
     if (p === '/api/work/done') return theirs(req, res, actInput.done, (i) => go.done(i))
     if (p === '/api/work/rule') return theirs(req, res, actInput.rule, (i) => go.rule(i))
     // A build: the programs the records keep, and where each step of one stands, as the atlas says
