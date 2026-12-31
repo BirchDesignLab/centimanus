@@ -9,14 +9,14 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { parseArgs } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { open } from '../../records/src/db.ts'
-import { MAX_BODY_BYTES, cleanName, get, list, put } from '../../records/src/records.ts'
-import type { Meta, Row, Written } from '../../records/src/records.ts'
-import { branchOf, projectOf } from '../../records/src/where.ts'
-import { openRecords } from './facts.ts'
-import { PROGRAM_KIND, commandFor, projectFor, quote, shellForm, stepFolder } from './main.ts'
+import { cleanName, put } from '../../records/src/records.ts'
+import type { Row, Written } from '../../records/src/records.ts'
+import { projectOf } from '../../records/src/where.ts'
+import { breaks, findFlags, headsOf, keptIn, metaOf, newProgram, numberOr, readArgs, readWords, reading, splitRefusal, stepWordProblems, unfit } from './make.ts'
+import type { Args, Options } from './make.ts'
+import { PROGRAM_KIND, commandFor, projectFor, quote, stepFolder } from './main.ts'
 import type { Io } from './main.ts'
 import { ENGINE_OPTIONS, parseProgram } from './program.ts'
 import type { Program, Step } from './program.ts'
@@ -34,34 +34,14 @@ const OWN_VALUES = ['id', 'branch', 'needs', 'what', 'on', 'cap', 'repo', 'base'
 const OWN_FLAGS = ['new', 'show', 'help']
 const ONLY_NEW = ['repo', 'base', 'at-once']
 
-type Args = { pos: string[]; value: Map<string, string>; flag: Set<string> }
-
-// Every engine option is known here, a wave's too, so that one can be refused by name. A string is
-// why the line could not be read at all.
+// Every engine option is known here, a wave's too, so that one can be refused by name.
 function read(argv: string[]): Args | string {
-  const options: Record<string, { type: 'string' | 'boolean' }> = {}
+  const options: Options = {}
   for (const k of OWN_VALUES) options[k] = { type: 'string' }
   for (const k of OWN_FLAGS) options[k] = { type: 'boolean' }
   for (const o of ENGINE_OPTIONS) options[o.flag.slice(2)] = { type: o.shape === 'flag' ? 'boolean' : 'string' }
-  let got
-  try {
-    got = parseArgs({ args: argv, options, allowPositionals: true, tokens: true })
-  } catch (e) {
-    return e instanceof Error ? e.message : String(e)
-  }
-  const value = new Map<string, string>()
-  const flag = new Set<string>()
-  for (const t of got.tokens) {
-    if (t.kind !== 'option') continue
-    if (value.has(t.name) || flag.has(t.name)) return `--${t.name} is given twice`
-    if (t.value === undefined) flag.add(t.name)
-    else value.set(t.name, t.value)
-  }
-  return { pos: got.positionals, value, flag }
+  return readArgs(argv, options)
 }
-
-// A number where the word is one; else the word, for parseProgram to refuse.
-const numberOr = (v: string): number | string => (/^[0-9]+(\.[0-9]+)?$/.test(v) ? Number(v) : v)
 
 // The step as it is written into the program, keys in the order a person reads them.
 function stepOf(a: Args, brief: string): Record<string, unknown> {
@@ -88,73 +68,7 @@ function stepOf(a: Args, brief: string): Record<string, unknown> {
   return step
 }
 
-// ---------- what may go into a printed command ----------
-
-// A word the printed command cannot say: it would be left as a placeholder.
-const breaks = (v: string): boolean => shellForm(v) === null
-
-const unfit = (what: string, v: string): string => `${what} ${JSON.stringify(v)} would break the printed command: PowerShell and Bash have no one form for it. Take out double quotes and line breaks, and do not mix a ' with $, !, \\ or a backtick`
-
-// A branch name git takes and a shell reads as one word.
-const branchName = (v: string): boolean => /^[\p{L}\p{N}_][\p{L}\p{N}._/+-]*$/u.test(v) && !/\.\.|\/\/|\/\.|[./]$|\.lock(\/|$)/.test(v)
-
-// A new program's name. It is typed into commands and is the front of its records' names.
-const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-
-// ---------- the brief ----------
-
-function readBrief(file: string, given: string): { ok: true; text: string } | { ok: false; why: string } {
-  let bytes: Buffer
-  try {
-    bytes = fs.readFileSync(file)
-  } catch {
-    return { ok: false, why: `cannot read ${given}` }
-  }
-  if (bytes.length > MAX_BODY_BYTES) return { ok: false, why: `${given} is more than 5 MB` }
-  let text: string
-  try {
-    // The mark Windows writes first is kept: the record holds the file's bytes.
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  } catch {
-    return { ok: false, why: `${given} is not UTF-8` }
-  }
-  if (text.includes('\u0000')) return { ok: false, why: `${given} holds a NUL` }
-  if (text.trim() === '') return { ok: false, why: `${given} is empty` }
-  return { ok: true, text }
-}
-
 // ---------- the program that is there ----------
-
-function headsOf(db: DatabaseSync, project: string, kind: string, name: string): Row[] {
-  const got = get(db, { project, kind, name })
-  return got?.form === 'versioned' ? got.heads : []
-}
-
-// The projects that keep a program of this name (a dropped one is not kept).
-const keptIn = (db: DatabaseSync, name: string): string[] => list(db, { kind: PROGRAM_KIND }).filter((l) => l.name === name).map((l) => l.project)
-
-// Reads the records, when the file is there; nothing is made.
-function reading<T>(records: string, none: T, f: (db: DatabaseSync) => T): T | { why: string } {
-  if (!fs.existsSync(records)) return none
-  const opened = openRecords(records)
-  if (!opened.known) return { why: opened.why }
-  try {
-    return f(opened.value)
-  } finally {
-    opened.value.close()
-  }
-}
-
-function splitRefusal(name: string, project: string, heads: Row[]): string {
-  const ids = heads.map((h) => h.id).sort((a, b) => a - b)
-  const at = `${quote(name, 'the program name')} --project ${quote(project, '--project')}`
-  return [
-    `program ${name} in ${project} is split: two writers wrote over the same version. Settle it first: read each version,`,
-    ...ids.map((id) => `    npm run records -- get program ${at} --id ${id}`),
-    '  then write one that covers them all:',
-    `    npm run records -- put program ${at} --over ${ids.join(',')} --file <file>`,
-  ].join('\n')
-}
 
 // The program as kept: the project it is in (the one asked for when there is none), and its current
 // versions. A new one is looked for in the one project it would be made in.
@@ -187,34 +101,13 @@ type Plan = {
 
 // The problems of the words that go into the command, whatever else is wrong.
 function commandProblems(a: Args, name: string, brief: string, repo: unknown): string[] {
-  const out: string[] = []
-  if (breaks(name)) out.push(unfit('the program name', name))
-  if (breaks(brief)) out.push(unfit('the brief path', brief))
-  const branch = a.value.get('branch')
-  if (branch !== undefined && !branchName(branch)) out.push(`--branch ${JSON.stringify(branch)} is not a branch name: letters, digits, dots, dashes, underscores, plus and slashes`)
+  const options: [string, string][] = []
   for (const o of ENGINE_OPTIONS) {
     const v = o.shape === 'text' && o.kinds.includes('session') ? a.value.get(o.flag.slice(2)) : undefined
-    if (v !== undefined && breaks(v)) out.push(unfit(o.flag, v))
+    if (v !== undefined) options.push([o.flag, v])
   }
-  for (const n of a.value.get('needs')?.split(',') ?? []) if (n.startsWith('ruled:') && breaks(n)) out.push(unfit('the need', n))
-  if (branch !== undefined && branchName(branch) && typeof repo === 'string') {
-    const folder = stepFolder({ id: '', branch }, { repo })
-    if (breaks(folder)) out.push(unfit("the step's folder", folder))
-  }
-  return out
-}
-
-// What a new program starts as, with no step yet.
-function newProgram(a: Args, name: string, cwd: string, problems: string[]): Record<string, unknown> {
-  if (!PROGRAM_NAME.test(name)) problems.push(`the program name ${JSON.stringify(name)} must be letters, digits, dots, dashes and underscores, starting with a letter or digit`)
-  const repo = a.value.get('repo')
-  const full = repo === undefined ? '' : path.resolve(cwd, repo)
-  if (repo === undefined) problems.push('--new needs --repo <dir>: the repository the program drives')
-  else if (!fs.statSync(full, { throwIfNoEntry: false })?.isDirectory()) problems.push(`--repo ${repo} is not a folder`)
-  const base = a.value.get('base') ?? 'main'
-  if (!branchName(base)) problems.push(`--base ${JSON.stringify(base)} is not a branch name`)
-  const atOnce = a.value.get('at-once')
-  return { version: 1, name, repo: full.replace(/\\/g, '/'), base, ...(atOnce === undefined ? {} : { atOnce: numberOr(atOnce) }), steps: [] }
+  const words = stepWordProblems({ brief, branch: a.value.get('branch'), branchLabel: '--branch', options, needs: a.value.get('needs')?.split(',') ?? [], repo })
+  return [...(breaks(name) ? [unfit('the program name', name)] : []), ...words]
 }
 
 // Reads the brief and the program and makes the whole new program, or says every problem.
@@ -229,7 +122,7 @@ function plan(a: Args, name: string, given: string, records: string, cwd: string
 
   const file = path.resolve(cwd, given)
   const brief = file.replace(/\\/g, '/')
-  const words = readBrief(file, given)
+  const words = readWords(file, given)
   if (!words.ok) problems.push(words.why)
 
   const asked = a.value.get('project')
@@ -243,7 +136,7 @@ function plan(a: Args, name: string, given: string, records: string, cwd: string
   let raw: Record<string, unknown>
   if (isNew) {
     if (live) return [...problems, `a program ${name} is kept in ${kept.project} already: leave --new out to add a step to it`]
-    raw = newProgram(a, name, cwd, problems)
+    raw = newProgram(a, name, cwd, problems, '--new needs --repo <dir>: the repository the program drives')
   } else {
     if (!live) return [...problems, `no program ${name}${asked === undefined ? '' : ` in ${asked}`}. Make it with this as its first step: conduct add ... --new --repo <dir>`]
     const was = parseProgram(live.body)
@@ -275,11 +168,6 @@ function plan(a: Args, name: string, given: string, records: string, cwd: string
 }
 
 // ---------- the writes ----------
-
-function metaOf(a: Args, cwd: string): Meta {
-  const who = a.value.get('who')
-  return { ...(who ? { who } : {}), cwd, worktree: projectOf(cwd)?.worktree ?? null, branch: branchOf(cwd) }
-}
 
 // The brief first, then the program. Returns the exit code; 2 says that the program was not changed.
 function write(p: Plan, a: Args, records: string, io: Io): 0 | 2 | 3 {
@@ -329,12 +217,7 @@ function say(p: Plan, a: Args, records: string, io: Io): void {
   if (gaps.length > 0) io.out(`  the command has a gap to fill in: ${gaps.join(', ')}\n`)
   const folder = stepFolder(p.step, p.program)
   if (!io.env.exists(folder)) io.out(`  first: make the worktree ${folder} on branch ${p.step.branch}\n`)
-  // --project only where the name alone would not find it.
-  const names = reading(records, [], (db) => keptIn(db, p.name))
-  const elsewhere = Array.isArray(names) && names.some((x) => x !== p.project)
-  const project = a.value.has('project') || elsewhere ? ` --project ${quote(p.project, '--project')}` : ''
-  const db = a.value.has('db') ? ` --db ${quote(records.replace(/\\/g, '/'), '--db')}` : ''
-  io.out(`\nwhere it stands\n  npm run conduct -- status ${quote(p.name, 'the program name')}${project}${db}\n`)
+  io.out(`\nwhere it stands\n  npm run conduct -- status ${quote(p.name, 'the program name')}${findFlags(a, p.name, p.project, records)}\n`)
 }
 
 /** Runs `conduct add`. Returns the exit code: 0 done, 2 refused or wrong usage, 3 landed and split. */

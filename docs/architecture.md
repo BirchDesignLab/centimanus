@@ -51,7 +51,7 @@ sequenceDiagram
   I->>J: Read from registered folder
 ```
 
-The engine and server share **files and a notification protocol**. Neither imports the other. A post carries an ID. Only a registration in the inbox's own data folder identifies the run directory. Periodic reads can pick up a missed notification. A paid Claude freshness ping can occur during launch, separate from a seat reservation. [Run controls](runs.md) cover the distinction.
+The engine and server share **files and a notification protocol**. Neither imports the other. The server also starts the engine's own commands as processes: to read and set [Room](../server/src/room.ts), and to look at, start, answer and stop a run [from the page](../server/README.md#start-from-the-page). A post carries an ID. Only a registration in the inbox's own data folder identifies the run directory. Periodic reads can pick up a missed notification. A paid Claude freshness ping can occur during launch, separate from a seat reservation. [Run controls](runs.md) cover the distinction.
 
 ## Where the data goes
 
@@ -60,14 +60,17 @@ The default data folder is `data/` in the main Centimanus checkout. Linked workt
 | Surface | Local evidence | Outside the process |
 | --- | --- | --- |
 | Demo | Recreates `sandbox/demo-data/<port>/` at startup, once it has the port. Sample Room is read-only. | Loopback traffic. No vendor model call. |
-| Inbox | `journal.db` can include prompts, paths, commands, replies and user marks. Old events and sessions are pruned at startup on a 30-day policy. | Browser on `127.0.0.1`. Optional hooks add token-bearing URLs to Claude settings. |
+| Inbox | `journal.db` can include prompts, paths, commands, replies and user marks. Old events and sessions are pruned at startup on a 30-day policy. `go/` keeps the output of runs started from the page for 14 days. | Browser on `127.0.0.1`. Optional hooks add token-bearing URLs to Claude settings. |
 | Standalone Codex | Selected facts from recent exec and desktop thread rollouts, a thread's messages, questions and answers included. The reader omits reasoning, tool output and account IDs. | Reads local files. Room has a separate account check. |
 | Live Room | `limits.json`, last known windows and active calls | Engine subprocess checks sign-ins and can request live Codex usage. Claude freshness can involve a paid call. |
 | Engine | Registrations and locks under the data folder, and each run's [feedback signals](../engine/README.md#feedback-signals) under `feedback/`: no prompt, path or branch, only the worked repo's name in `project`. Journals, arguments, raw streams and diffs under the [worked checkout](../engine/README.md#files-a-run-leaves). | Vendor CLIs use their accounts. Tools, web access and explicitly requested publishing can reach external services. Signals leave the machine only as issues the developer approves in tare's digest. |
 | Records | `records.db` or `CENTIMANUS_RECORDS`. Versions and retired records persist. | Local SQLite. The inbox's retention policy does not apply. |
-| Conductor | Programs, human decisions and run evidence | `gh` reads pull requests. Status and forecast print information without starting the engine. |
+| Conductor | Programs, human decisions and run evidence | `gh` reads pull requests. Status and forecast print information without starting the engine. While a page shows [builds](../server/README.md#a-build), the inbox runs `atlas work`, which asks `gh` too. |
 | Wire | Claims, messages and questions in the records file, and each session's folder and what it says it is doing, in hand files under the data folder. Pairing adds `page-key.json`, the key's hash, and the key itself in the paired browser's storage | Nothing. It opens no network connection. |
 | Talk | Each conversation under `talk/` in the data folder: what you typed, the exact text that was shared (the design as you saw it is in that text), and the answer. The browser keeps each design with your changes to it | Nothing, unless `CENTIMANUS_TALK` names `codex` and `CENTIMANUS_TALK_LIVE` is `yes` or names it too. Then each message goes to OpenAI through your Codex sign-in, and Codex keeps the thread in its own home. Where both name `claude`, a message to Claude goes to Anthropic, on a sign-in made for these conversations, and Claude Code keeps the session under `talk/claude` in the data folder. |
+| Compare | Copies of the worktree's files, untracked ones included, and what each run printed, under `compare-2/` in the data folder. Nothing removes them but you. A run may work in the system's temporary folder. | It runs the project's own code with no sandbox. |
+| Check | Captures of the folder, the approved recipes and what each check printed, under `check-1/` in the data folder. A check may run in the system's temporary folder. | It runs the project's own code with no sandbox. |
+| Atlas | Maps, threads and places of the page, in the browser's storage. The commands write nothing. | `atlas work` and `atlas evidence` ask GitHub through `gh`. |
 
 Treat the machine and other local processes as part of the trust boundary. Keep the live inbox on loopback. Review recordings and logs before sharing. Ignored files can still contain sensitive material. Never include `data/token` or a full hook URL in a report.
 
@@ -107,12 +110,14 @@ sequenceDiagram
 
 The wire keeps only the key's hash, in `page-key.json` in the data folder. The server holds no secret and decides nothing. This stops another web site, and a program or agent that only finds the address. It does not stop an agent that drives your own paired browser, or a program run as you that reads the browser's storage or writes the records file itself.
 
+The same key guards what else the page can do: start a step, answer or stop a run, say a step done, and rule. A start is a look, which is free, then one confirm of that very launch. [How it is held to that](../server/README.md#start-from-the-page).
+
 ## Which change made a check fail?
 
 [Compare](../compare/README.md) takes a worktree's working bytes into a private git store, builds the versions with neither change, one, the other and both, and runs one check on each. It only reads the worktree. It runs from the command line and the inbox does not read it yet.
 
 ## What makes a step ready?
 
-The [conductor](../conductor/README.md) can import [records](../records/README.md). It reads the engine's files independently and uses `gh` for merge facts. If a fact is unavailable, a dependent step can remain unknown. A human ruling, a human completion and a merged pull request satisfy different dependencies. [Try the release lab](programs.md) to see why.
+The [conductor](../conductor/README.md) can import [records](../records/README.md). It reads the engine's files independently and uses `gh` for merge facts. If a fact is unavailable, a dependent step can remain unknown. A human ruling, a human completion and a merged pull request satisfy different dependencies. The [atlas](../atlas/README.md#work-state) puts beside it who says they have a step, and withholds a second start. The inbox shows that. [Try the release lab](programs.md) to see why.
 
 [Engineering proofs](engineering.md) · [Vendor coverage](roadmap.md#vendor-coverage) · [Glossary](glossary.md)

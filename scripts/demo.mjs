@@ -291,7 +291,7 @@ app.server.listen(door, () => {
   console.log('one session ("Live example") changes every few seconds; two show a workflow run; two are engine runs, and one of them asks; the rest stand still')
   console.log(`the atlas   http://127.0.0.1:${port}/?atlas  (open Thread and say what you need; a script answers, and no model is called)`)
   console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; to pair this browser paste ${PAIRING})`)
-  console.log(`the builds  http://127.0.0.1:${port}/api/work  (made up: three programs, one of them cannot be read)`)
+  console.log(`the builds  http://127.0.0.1:${port}/  (under Builds; made up: four programs, one of them cannot be read)`)
 })
 
 // One session that keeps moving, through the real hook address, so the page is seen to update.

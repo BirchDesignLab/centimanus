@@ -14,7 +14,7 @@ From the root on Node 24, run a focused set without a vendor login.
 node --test engine/test/continue.test.ts server/test/reduce.test.ts records/test/records.test.ts
 ```
 
-## Seven areas with mandatory review evidence
+## Areas with mandatory review evidence
 
 The [sensitive path map](../scripts/ci/sensitive.json) is authoritative. Each row below links to one place to look for a regression test.
 
@@ -27,6 +27,13 @@ The [sensitive path map](../scripts/ci/sensitive.json) is authoritative. Each ro
 | S5 · Hangs and flaky checks | A failed process holds the checkout or a CI job never returns | [Checkout](../engine/test/checkout.test.ts) and [CI](../scripts/ci/check.test.mjs) |
 | S6 · Records | Concurrent writes silently lose one author's version | [Writers](../records/test/writers.test.ts) |
 | S7 · Wire | Two sessions are both told they hold one thing | [Claim](../wire/test/claim.test.ts) |
+| S8 · Compare | A capture changes the worktree it reads | [Capture](../compare/test/capture.test.ts) |
+| S9 · Check | A crash or a timeout is called a failed check | [Answers](../check/test/answers.test.ts) |
+| S10 · The atlas's evidence | A result is shown on a commit it was not made on | [Reading](../atlas/test/evidence/read.test.ts) |
+| S11 · The canvas conversation | A late event changes a turn the person stopped | [Turns](../atlas/test/canvas-turns.test.ts) |
+| S12 · Edits by hand on the canvas | An answer writes over what the person set | [Design](../atlas/test/canvas-design.test.ts) |
+| S13 · What is shared with a vendor | A message sent again counts as a second one | [Talk](../talk/test/talk.test.ts) |
+| S14 · Start from the page | A confirm starts another launch than the one shown | [Go](../server/test/go.test.ts) |
 
 The [rules check](../scripts/ci/rules.mjs) requires coverage for newly watched files and rejects stale patterns. A change in an area needs a proof test in that area or a specific explanation in the PR body. See [contributing](../CONTRIBUTING.md#sensitive-paths).
 
@@ -42,7 +49,7 @@ The [reducer](../server/src/reduce.ts) maps events to state. A test that exercis
 
 The [Windows workflow](../.github/workflows/ci.yml) runs jobs in parallel. `npm run ci` runs typechecking, the full suite, another pass with a short Windows temp path, the web build and house rules in sequence. Mutants run when the reducer changes. The first local failure stops the sequence. Look in `ci-results/` for the relevant log.
 
-The server, engine, records, conductor and wire use Node's built-in modules and erasable TypeScript. The browser build has its own [package manifest](../web/package.json). Test counts and timings change with the revision. Consult [the run for your commit](https://github.com/BirchDesignLab/centimanus/actions) for the measured result.
+The server, engine, records, conductor, wire, compare, check, atlas and talk use Node's built-in modules and erasable TypeScript. The browser build has its own [package manifest](../web/package.json). Test counts and timings change with the revision. Consult [the run for your commit](https://github.com/BirchDesignLab/centimanus/actions) for the measured result.
 
 ## What the demo cannot tell you
 

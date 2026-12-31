@@ -44,6 +44,8 @@ npm run conduct -- dry release --db $db
 
 Look for the reason next to each step. The notes can become eligible once both decisions and the repository facts allow it. Unavailable facts stay unknown. Publishing still requires a merge of `docs/release-notes` into `main`. A forecast is an estimate with sources. **Stop here** to finish the exercise without launching a paid command.
 
+The inbox [draws the same states](../web/README.md#builds) for the programs in the machine's own records. It does not read this lab's `--db` file.
+
 ## Add a step from a brief
 
 A brief is already a file, so it can become a step without editing JSON. This makes a new program with one step, then shows a second one without writing it. Run it from the repository root.

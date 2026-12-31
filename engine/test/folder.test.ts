@@ -50,6 +50,8 @@ function folder(p: Place, more: { branch?: string; base?: string; at?: string; t
   assert.equal(out.length, 1)
   return { got: JSON.parse(out[0] as string) as Folder, why: '', err: err.join('\n') }
 }
+// What goes along besides what git tracks is bring.test.ts's.
+const NOTHING = { copied: [], linked: [], left: [], leftLinks: [], notes: [] }
 const refs = (repo: string): string => sh(repo, 'for-each-ref', '--format=%(refname) %(objectname)')
 
 test('it is not there: a new branch from what origin has now, tracking nothing; asked again it is left as it is', () => {
@@ -57,7 +59,7 @@ test('it is not there: a new branch from what origin has now, tracking nothing; 
   const head = pushed(p)
   const main = sh(p.repo, 'rev-parse', 'main')
   const { got } = folder(p)
-  assert.deepEqual(got, { folder: p.at('app-step-one'), made: true, branch: 'step/one', head, from: 'origin/main' })
+  assert.deepEqual(got, { folder: p.at('app-step-one'), made: true, branch: 'step/one', head, from: 'origin/main', brought: NOTHING })
   assert.equal(sh(p.at('app-step-one'), 'rev-parse', 'HEAD'), head)
   assert.equal(sh(p.at('app-step-one'), 'branch', '--show-current'), 'step/one')
   assert.equal(sh(p.repo, 'for-each-ref', '--format=%(upstream)', 'refs/heads/step/one'), '')
@@ -65,7 +67,7 @@ test('it is not there: a new branch from what origin has now, tracking nothing; 
   // Work in it, a dirty tree included, is left alone.
   fs.writeFileSync(path.join(p.at('app-step-one'), 'a.txt'), 'mine\n')
   const before = refs(p.repo)
-  assert.deepEqual(folder(p).got, { folder: p.at('app-step-one'), made: false, branch: 'step/one', head, from: null })
+  assert.deepEqual(folder(p).got, { folder: p.at('app-step-one'), made: false, branch: 'step/one', head, from: null, brought: NOTHING })
   assert.equal(fs.readFileSync(path.join(p.at('app-step-one'), 'a.txt'), 'utf8'), 'mine\n')
   assert.equal(refs(p.repo), before, 'nothing is fetched for one that is there')
 })
@@ -75,7 +77,7 @@ test('a local branch of that name is used as it is; one that is checked out some
   sh(p.repo, 'branch', 'step/one')
   const was = sh(p.repo, 'rev-parse', 'step/one')
   pushed(p)
-  assert.deepEqual(folder(p).got, { folder: p.at('app-step-one'), made: true, branch: 'step/one', head: was, from: 'step/one' })
+  assert.deepEqual(folder(p).got, { folder: p.at('app-step-one'), made: true, branch: 'step/one', head: was, from: 'step/one', brought: NOTHING })
   const twice = folder(p, { at: p.at('app-again') })
   assert.match(twice.why, /branch step\/one is checked out in .*app-step-one/)
   assert.ok(!fs.existsSync(p.at('app-again')))
@@ -93,7 +95,7 @@ test('a local branch of that name is used as it is; one that is checked out some
 test('a repository without a remote starts from its local base, and says so', () => {
   const p = place({ remote: false })
   const { got, err } = folder(p)
-  assert.deepEqual(got, { folder: p.at('app-step-one'), made: true, branch: 'step/one', head: sh(p.repo, 'rev-parse', 'main'), from: 'main' })
+  assert.deepEqual(got, { folder: p.at('app-step-one'), made: true, branch: 'step/one', head: sh(p.repo, 'rev-parse', 'main'), from: 'main', brought: NOTHING })
   assert.match(err, /has no remote.*its local main/)
   assert.match(folder(p, { base: 'none', branch: 'x', at: p.at('app-x') }).why, /has no branch none/)
   // Remotes and none of them origin: which one the base is on is not guessed.

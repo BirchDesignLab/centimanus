@@ -235,6 +235,35 @@ test('a folder that cannot be made ends the look with the engine\'s words, and s
   no(await b.look(), /could not be read/)
 })
 
+test('what was brought into the folder is said before the engine\'s own notes: every file by name, links apart with their number, and every note', async (t) => {
+  const looked = async (brought: unknown): Promise<string[]> => {
+    b.plan({ ...PLAN, folder: { stdout: { ...FOLDER, brought } }, show: { stdout: { ...LOOK, notes: ['own'] } } })
+    const l = await b.look()
+    assert.ok(l.ok && l.ticket)
+    return l.look.notes
+  }
+  const b = bench(t)
+  const none = { copied: [], linked: [], left: [], leftLinks: [], notes: [] }
+  assert.deepEqual(await looked(undefined), ['own'], 'an engine from before')
+  assert.deepEqual(await looked(none), ['own'])
+  assert.deepEqual(await looked({ ...none, copied: ['.env'] }), ['copied into the folder: 1 file: .env', 'own'])
+  const links = ['node_modules', 'a/node_modules', 'b/node_modules', 'c/node_modules', 'd/node_modules', 'e/node_modules']
+  assert.deepEqual(await looked({ copied: ['.cache/ (60 files)', '.env', 'b', 'c', 'd', 'e', 'config/prod.key'], linked: ['node_modules', '.cache'], left: ['.env', 'prod.pem'], leftLinks: links, notes: ['one\u202e\nline', 'two'] }), [
+    'copied into the folder: 66 files: .cache/ (60 files), .env, b, c, d, e, config/prod.key',
+    'linked into the folder: node_modules, .cache',
+    'named to go along and in the folder already: 2 files: .env, prod.pem',
+    `named to be linked and in the folder already: 6: ${links.join(', ')}`,
+    'one line',
+    'two',
+    'own',
+  ])
+  // Long names, many of them: none is cut off, at either end.
+  const many = Array.from({ length: 200 }, (_, i) => `secrets/a-rather-long-name-${i}.key`)
+  assert.equal((await looked({ ...none, copied: many }))[0], `copied into the folder: 200 files: ${many.join(', ')}`)
+  assert.match((await looked({ ...none, leftLinks: Array(50).fill('x') }))[0] as string, /^named to be linked and in the folder already: 50 or more: x, /)
+  for (const bad of [null, [], { copied: ['a'] }, { ...none, copied: [7] }]) assert.deepEqual(await looked(bad), ['what was brought into the folder could not be read', 'own'])
+})
+
 test('a look with a problem says it and gives no ticket', async (t) => {
   const b = bench(t, { plan: { ...PLAN, show: { stdout: { ...LOOK, problems: ['the tree is not clean'] } } } })
   const l = await b.look()

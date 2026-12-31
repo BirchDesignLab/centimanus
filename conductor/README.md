@@ -14,6 +14,7 @@ A green run, a merged PR and a human decision mean different things. The conduct
 | The program | JSON, kept in the records as kind `program` (see `records/`) |
 | The developer's words | records of kind `ruling` and `done` |
 | A step's brief, as it was asked | records of kind `brief`, named `<program>/<step>` |
+| A plan, as it was when the program was made from it | records of kind `plan`, named after the program |
 | Pull requests | one `gh pr list` call, the only process it starts |
 | Runs | the engine's registrations and journals under the data folder, read only |
 | The code | `conductor/src/` |
@@ -23,7 +24,7 @@ The conductor may import `records/`. It never imports `engine/` or `server/`; th
 
 ## Commands
 
-`put`, `add`, `status`, `dry`, `done` and `rule` read and write the records file (`--db <file>`, else the machine's). A program is found by its name; `--project <p>` says which when two projects keep one of that name. `add`, `done` and `rule` take `--who <text>`.
+`put`, `add`, `plan`, `status`, `dry`, `done` and `rule` read and write the records file (`--db <file>`, else the machine's). A program is found by its name; `--project <p>` says which when two projects keep one of that name. `add`, `plan`, `done` and `rule` take `--who <text>`.
 
 ```
 npm run conduct -- check <file>
@@ -52,6 +53,65 @@ Makes a brief file a `session` step at the end of a program, without writing JSO
 - `--show` does all of it but the writes.
 
 It prints the step, the version written, the engine command, the worktree to make first if it is missing, and the `status` command. It starts nothing, asks GitHub nothing and pays for nothing.
+
+```
+npm run conduct -- plan <program> <plan.md> [--repo <dir>] [--base <branch>] [--at-once <n>]
+    [--project <p>] [--who <text>] [--show | --draft]
+```
+Makes the program from an approved plan, or brings it up to the plan. See [A plan becomes a program](#a-plan-becomes-a-program).
+
+### A plan becomes a program
+
+The plan says its steps in one table under a heading `Steps`, at any level. A whole plan:
+
+```markdown
+# Bookmarks
+
+## Steps
+
+| Step | Kind | Tasks | Needs | Cap | Branch | What |
+|---|---|---|---|---|---|---|
+| * | | | | 22 | | |
+| store | | 1, 2 | | | bookmarks-store | the file and its reader |
+| list | | 3 | store | 12 | bookmarks-list | the screen |
+| look | you | | list | | | try it on a phone |
+
+## Task 1: The file
+
+...
+
+## Task 2: The reader
+
+...
+
+## Task 3: The screen
+
+...
+```
+
+```
+npm run conduct -- plan bookmarks docs/bookmarks.md --repo . --show
+npm run conduct -- plan bookmarks docs/bookmarks.md --repo .
+```
+
+The first says what it would write. The second keeps the plan's words, writes the program, and prints the `status` and `dry` commands that come next.
+
+**The table.** Each row is a step. The heads are a step's fields, in any case and any order: `Step` (the id), `Kind`, `Tasks`, `Needs`, `Cap`, `Branch`, `What`, `On`, `Brief`, and every [engine option](#the-model) by its field or its flag without the dashes (`readOnly` or `read-only`).
+
+- `Kind` is `wave`, `session` or `you`; empty is `wave`.
+- `Needs` are words with commas. A step said alone, `store`, is `merged:store`, or `done:store` for a `you` step. `merged:`, `done:` and `ruled:` are taken as they are.
+- A row whose step is `*` holds for every row of a kind that takes the field and leaves it empty. It cannot say `Step`, `Tasks`, `Needs`, `Branch`, `Brief` or `What`, and there is one at most. A value there that no row's kind takes is a problem.
+- A flag is `yes`, `no`, `true` or `false`. Code marks are taken off a cell, and `\|` is a bar in one.
+- A `Brief` is read from the repository and written as its full path.
+- The table is read as GitHub reads one. A table or a heading in a code fence or an HTML comment is not read, and a `Steps` heading under a task's heading is that task's own. `engine wave` does read a task's heading in a comment, so a row that names such a task is a problem. So is a line that starts with inline code in three backticks: the engine's kit takes it for a fence.
+
+**Nothing is guessed.** An unknown head, a task with no heading in the plan or two, a task in two rows, a row that a blank line has cut off the table (any line of the section with a bar between words, unless written `\|`) and whatever `check` refuses are problems, each with its line in the plan, all at once, and then nothing is written. A task's heading is the one `engine wave --task` finds: `## Task <name>: <title>`. A task that no step names is only said.
+
+**A program that is there** is changed, not made anew. Its `repo`, `base` and `atOnce` hold unless given. A row takes the place of the step with its id, whole. A step no row names is kept, after the plan's steps, and said: `add` may have brought it. No step is ever dropped, so a step renamed in the table leaves the old one to take out by hand, and it is said when both name a task.
+
+**What it says.** New steps, changed ones field by field (`changed list: cap 12 -> 22`), kept ones, notes and the program as JSON. A step whose branch, tasks, kind or brief changed gets a note, since the conductor knows a step's work by its branch: it is not asked here whether the step has run. So does a `you` step with another `What`: a `done` said for it still counts. The versions of the plan's record that are written over are named. No change at all writes nothing. `--show` writes nothing either way.
+
+**A draft.** `--draft` needs no `Steps` section. It prints one to put into the plan: a row for each task, the branch made of the program's name and the task's, `Cap` left empty. A task's needs are read from a line of its own section that starts with `Depends on` or `Needs` and names tasks (`Depends on tasks 1, 2 and 4.`), else it is the task before. It says which is which, what it did not understand of such a line (`1 to 3`), and which tasks it left out because a comment hides them. This is the one place where something is supposed, so look at it.
 
 ### Printed commands
 
@@ -299,11 +359,12 @@ A pull request from the step's branch into another base is not looked at, as in 
 - What `whatif` says would open opens in every world its facts allow, and what it says is shut is shut in every one. Made-up programs with holes in their facts are held to every way of filling the holes, further on as well. Proved in `conductor/test/whatif-worlds.test.ts`.
 - `whatif` prints no command, changes nothing it is given, and does its work in a process that may not write, start a process or read the records. Proved in `conductor/test/whatif.test.ts` and `conductor/test/whatif-command.test.ts`.
 - `add` writes nothing when anything is wrong, keeps the brief's bytes before it writes the program, writes over the version it read, and prints only a command that reads back as it says. Proved in `conductor/test/add.test.ts`.
+- `plan` writes nothing when anything is wrong and says each problem with its line, never drops a step, keeps the plan's words before it writes the program, and writes over the version it read. Proved in `conductor/test/plan.test.ts`; how the table and the tasks are read, in `conductor/test/planfile.test.ts`.
 - `done` and `rule` write through the records' own `put`, so who, when and where are kept; saying done twice writes once. Proved in `conductor/test/main.test.ts`.
 
 ## Execution boundary
 
-The conductor records programs, completions and rulings through records. It reads GitHub and the run folders to calculate status. A person or authorized session chooses whether to execute a printed command. Forecasts are estimates, and automatic launch and a program view in the inbox remain [future work](../docs/roadmap.md).
+The conductor records programs, plans, briefs, completions and rulings through records. It reads GitHub and the run folders to calculate status. A person or authorized session chooses whether to execute a printed command. The inbox shows programs, and a paired browser can start a step from its page; the conductor itself starts nothing. Forecasts are estimates, and automatic launch remains [future work](../docs/roadmap.md).
 
 ## Code map
 
@@ -311,6 +372,9 @@ The conductor records programs, completions and rulings through records. It read
 | --- | --- |
 | `conductor/src/main.ts` | The command line, the text of `status` and `dry`, the engine commands printed for a step, and the writes of a program, a done and a ruling (through the records). |
 | `conductor/src/add.ts` | `conduct add`: reads a brief and the kept program, holds the whole new one to the check, and writes the brief and the program through the records. |
+| `conductor/src/plan.ts` | `conduct plan`: makes the whole new program from the plan's table and the kept one, says what changes, and writes the plan's words and the program through the records. |
+| `conductor/src/planfile.ts` | Reads a plan as text: its task headings, the table under Steps, the steps the rows say, and a draft of the table. Pure. |
+| `conductor/src/make.ts` | What `add` and `plan` share: their arguments, the checks of a printed command's words, and reads of the records. |
 | `conductor/src/program.ts` | Reads and checks a program as text; puts steps in an order that respects needs and finds the longest chain. Pure. |
 | `conductor/src/state.ts` | The reducer: each step's state, the queue of what waits on the developer, and which steps may start. Pure. |
 | `conductor/src/facts.ts` | Reads pull requests through `gh`, and rulings and dones from the records. Read only. |

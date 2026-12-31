@@ -24,7 +24,7 @@
 | Run | One engine launch with its own ID, folder and journal. |
 | Brief | A free-form task supplied as a file or standard input. |
 | Wave | A set of numbered tasks from a plan, run through the workflow kit. |
-| Kit | Workflow scripts, role definitions and helpers installed in a target repository. |
+| Kit | Workflow scripts, role definitions and helpers installed in a target repository. [Where it comes from](runs.md#where-a-waves-kit-comes-from). |
 | Seat | The vendor, model, effort and permissions assigned to a role. |
 | Attempt | One reservation for a seat. A launch failure and its retry can consume two reservations. |
 | Cap | Maximum reserved seat attempts in a launch. See [exceptions and costs](runs.md#check-before-spending). |
@@ -43,6 +43,12 @@
 | Head | A version with no successor. |
 | Split | Multiple heads on one versioned record. [Resolve one](programs.md#let-two-writers-disagree) by writing over all current heads. |
 | Program | A build's steps and dependencies. The conductor checks them against current evidence. |
+| Build | A program as [the inbox draws it](../web/README.md#builds). |
+| Step | One part of a program: a wave, a session's brief, or something only you can do. |
+| Assignment | A record that says who was offered a step or holds it, so that a second start is withheld. |
+| Atlas | The [commands](../atlas/README.md) that follow a piece of work to a result and back, and the [page](../web/README.md#atlas) with a map of your own. |
+| Canvas | Where a conversation's design takes shape on the Atlas page. |
+| Receipt | What [the check](../check/README.md) says of one run: what came of it, and whether the folder still is what it ran on. |
 | Ruling | A recorded human decision that can satisfy a `ruled:` dependency. |
 | Probe | A script that captures vendor behavior to check an assumption. |
 | Mutant | A deliberate change to a reducer rule that a test should detect. |
@@ -56,4 +62,4 @@
 | Claim | A hand's word that a folder, a file or a shared thing is in its use. Another hand that claims it is told it is held. It stops nothing. |
 | Refusal | A claim that was turned away because another hand holds the thing. The wire keeps who, from what, by whom and when. |
 | Ask | A question a hand puts to the developer. It stays open until it is answered, and the answer waits for the hand's next call. |
-| Pairing | Proving once that a browser is the developer's, with a key made by `npm run wire -- pair` in a terminal, so that the inbox page can answer an ask. |
+| Pairing | Proving once that a browser is the developer's, with a key made by `npm run wire -- pair` in a terminal, so that the inbox page can answer an ask, start, answer and stop runs, say a step done, and rule. |

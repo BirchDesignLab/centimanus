@@ -5,7 +5,7 @@ import { mock, test } from 'node:test'
 import { keepClaudeLimits } from '../src/budget.ts'
 import { lockFile, take } from '../src/checkout.ts'
 import { Journal } from '../src/journal.ts'
-import { addedFiles, folderHolds, pathsOf, preflight, runFolder, swapSeats } from '../src/preflight.ts'
+import { addedFiles, excludeRun, folderHolds, pathsOf, preflight, runFolder, swapSeats } from '../src/preflight.ts'
 import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
 import type { SeatMap } from '../src/runtime.ts'
@@ -708,4 +708,18 @@ test('a branch starts exactly at its commit, on a clean tree: another HEAD or a 
   fs.writeFileSync(path.join(r.dir, 'stray.txt'), 'y')
   const plain = await check(r, { continues: true, args: { ...r.args, base: at } })
   assert.deepEqual([plain.reasons, plain.notes.length], [[], 2], 'a plain continue is as it was')
+})
+
+test('a local rule for a link has no slash at its end, one for a folder has, and neither is written twice', () => {
+  const r = repo()
+  const file = path.join(r.dir, '.git', 'info', 'exclude')
+  const lines = () => fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l.startsWith('/kept'))
+  assert.equal(excludeRun(r.dir, 'kept[1]', 'link'), '/kept\\[1]')
+  assert.equal(excludeRun(r.dir, 'kept[1]', 'link'), null)
+  assert.equal(excludeRun(r.dir, 'kept'), '/kept/')
+  assert.equal(excludeRun(r.dir, 'kept'), null)
+  assert.deepEqual(lines(), ['/kept\\[1]', '/kept/'])
+  // A file is what git can take a link for.
+  fs.writeFileSync(path.join(r.dir, 'kept[1]'), 'x')
+  assert.equal(sh(r.dir, 'status', '--porcelain'), '')
 })

@@ -193,9 +193,10 @@ function unresolved(p: string): string | null {
 const FIX_INSIDE = "the work folder is the args' workDir (sdd-args.mjs build --work-dir <a folder inside the repo>), the run folder is --run-dir, and any other is --add-dir; all must be inside the worked repo and git-ignored (sandbox/ is the usual place)"
 const FIX_IGNORED = 'git-ignore it, for example /sandbox/ in .gitignore or .git/info/exclude; that one rule covers the run folders (sandbox/engine/<run id>) and a work folder under sandbox/ (sandbox/sdd/...)'
 
-// Only the run folder gets a local rule. Git shares info/exclude across linked worktrees.
-function excludeRun(top: string, relative: string): string | null {
-  const common = git(top, ['rev-parse', '--git-common-dir'])
+// Only the run folder and a link in a step's folder (bring.ts) get a local rule. Git shares info/exclude
+// across linked worktrees. A link's rule has no slash at its end: git takes a symlink for a file.
+export function excludeRun(top: string, relative: string, kind: 'folder' | 'link' = 'folder', env?: NodeJS.ProcessEnv): string | null {
+  const common = git(top, ['rev-parse', '--git-common-dir'], env)
   if (!common.ok || !common.out) throw new Error(common.out || 'git did not name its common folder')
   const info = path.resolve(top, common.out, 'info')
   const file = path.join(info, 'exclude')
@@ -203,7 +204,7 @@ function excludeRun(top: string, relative: string): string | null {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false })
   if (fs.lstatSync(info).isSymbolicLink() || (stat && (!stat.isFile() || stat.nlink !== 1))) throw new Error(`refusing to write through a link at ${file}`)
   // A folder name is literal, even when it contains git pattern characters.
-  const entry = `/${relative.replace(/[\\*?\[]/g, '\\$&')}/`
+  const entry = `/${relative.replace(/[\\*?\[]/g, '\\$&')}${kind === 'folder' ? '/' : ''}`
   const before = stat ? fs.readFileSync(file, 'utf8') : ''
   if (before.split(/\r?\n/).includes(entry)) return null
   const eol = before.includes('\r\n') ? '\r\n' : '\n'
