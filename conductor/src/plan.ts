@@ -429,12 +429,15 @@ function keep(m: Made, again: () => Made | NotMade, a: Args, records: string, io
   const words = reading<Words | { why: string }>(records, { same: false, over: [] }, (db) => wordsIn(db, m))
   if ('why' in words) return refuse(words.why)
   const c = changesOf(m)
+  const ids = [...words.over].sort((x, y) => x - y)
+  const over = ids.length === 0 ? '' : `, over version${ids.length > 1 ? 's' : ''} ${ids.join(' and ')}`
+  const goIn = `the words of the plan go in as ${PLAN_KIND} ${m.name}${over}`
   const digest = digestOf(a, m, words, records)
   const other = notThat(expect, digest)
   if (other !== null) return refuse(other)
   if (show && json) {
     const { repo, base, atOnce } = m.program
-    object({ ok: true, name: m.name, project: m.project, repo, base, atOnce, plan: m.next.plan, writes: { program: c.program, plan: !words.same }, steps: (m.next.steps as Obj[]).map((s) => stepOf(m, s)), changes: c.lines.map(oneLine), notes: c.notes.map(oneLine), digest })
+    object({ ok: true, name: m.name, project: m.project, repo, base, atOnce, plan: m.next.plan, writes: { program: c.program, plan: !words.same }, steps: (m.next.steps as Obj[]).map((s) => stepOf(m, s)), changes: [...(!words.same && over ? [goIn] : []), ...c.lines].map(oneLine), notes: c.notes.map(oneLine), digest })
     return 0
   }
   const wrote = (w: Pick<Wrote, 'plan' | 'program' | 'splits'>): void => object({ ok: true, name: m.name, project: m.project, wrote: { program: w.program, plan: w.plan }, split: w.splits.map(splitWords) })
@@ -447,10 +450,8 @@ function keep(m: Made, again: () => Made | NotMade, a: Args, records: string, io
 
   const before = (): void => {
     if (show) say(`--show: nothing was written. This is what would be written to program ${m.name} (project ${m.project}).\n`)
-    const ids = [...words.over].sort((x, y) => x - y)
-    const over = ids.length === 0 ? '' : `, over version${ids.length > 1 ? 's' : ''} ${ids.join(' and ')}`
     if (!c.program) say(`the program is as it is kept; the plan's words are new${over}\n`)
-    else if (!words.same) say(`the words of the plan go in as ${PLAN_KIND} ${m.name}${over}\n`)
+    else if (!words.same) say(`${goIn}\n`)
     say(changeText(c))
     if (c.program) say(`${JSON.stringify(m.next, null, 2)}\n`)
   }

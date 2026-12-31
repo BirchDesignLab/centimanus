@@ -403,8 +403,7 @@ export function App() {
           <BuildRows list={builds.list} listAway={builds.listAway} held={builds.held} now={now} open={onBuild} onOpen={(b) => select(buildHash(b.project, b.name))} />
           <PlanIn
             onKept={(b) => {
-              builds.readList()
-              builds.read(b, true)
+              builds.kept(b)
               select(buildHash(b.project, b.name))
             }}
           />

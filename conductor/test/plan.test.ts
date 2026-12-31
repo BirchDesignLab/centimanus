@@ -569,11 +569,23 @@ test('plan --show --json: one object with each step, what changes, what is kept 
   w.write(planText([ROWS[0]?.replace('22', '30') as string, ROWS[1] as string]))
   const next = json(w.plan('--show', '--json'))
   assert.deepEqual(next.steps.map((x) => [x.id, x.is]), [['a', 'changed'], ['b', 'same'], ['go', 'kept']])
-  assert.deepEqual(next.changes, ['changed a: cap 22 -> 30', 'kept, no row names them: go'])
+  assert.deepEqual(next.changes, [`the words of the plan go in as plan build, over version ${w.heads('plan', 'build')[0]?.id}`, 'changed a: cap 22 -> 30', 'kept, no row names them: go'])
   assert.deepEqual(next.writes, { program: true, plan: true })
   w.write()
   const none = json(w.plan('--show', '--json'))
   assert.deepEqual([none.writes, none.changes], [{ program: false, plan: false }, []])
+})
+
+test('plan --show --json: the versions of the kept words that are written over are among the changes, both of a split', () => {
+  const w = world()
+  w.write()
+  assert.deepEqual(json(w.first('--show', '--json')).changes.filter((l: string) => /over version/.test(l)), [])
+  assert.equal(w.first().code, 0)
+  const [was] = w.heads('plan', 'build').map((h) => h.id) as [number]
+  for (const body of ['one', 'two']) w.inDb((db) => put(db, { project: 'harbor', kind: 'plan', name: 'build', body, over: [was], now: 1 }))
+  const [x, y] = w.heads('plan', 'build').map((h) => h.id).sort((a, b) => a - b)
+  w.write(`${planText()}\nOne more line.\n`)
+  assert.equal(json(w.first('--show', '--json')).changes[0], `the words of the plan go in as plan build, over versions ${x} and ${y}`)
 })
 
 test('plan --show --json: a step says what comes after it is done, push or pr, and only a you step has words', () => {
@@ -692,6 +704,25 @@ test('plan --expect: other words of the plan kept since the look are not written
       assert.deepEqual(w.heads('plan', 'build').map((h) => h.body), ['By another hand.\n'])
       assert.equal(w.heads('program', 'build')[0]?.id, program)
     }
+  }
+})
+
+test('plan --expect: a new program whose folder is another project\'s by now is refused, and neither project gets a record', () => {
+  for (const late of [false, true]) {
+    const w = world()
+    w.write()
+    fs.mkdirSync(path.join(w.root, 'quay', '.git'), { recursive: true })
+    // A linked worktree: its `.git` is a file that names the main checkout.
+    const pointer = (main: string): string => w.file('lane/.git', `gitdir: ${slash(path.join(w.root, main))}/.git/worktrees/lane\n`)
+    pointer('harbor')
+    const { digest, project } = json(w.plan('--repo', 'lane', '--show', '--json'))
+    assert.equal(project, 'harbor')
+    if (late) w.hooks.beforeWrite = (n) => void (n === 1 && pointer('quay'))
+    else pointer('quay')
+    const s = w.plan('--repo', 'lane', '--expect', digest)
+    assert.equal(s.code, 2, s.out)
+    assert.match(s.err, /^not what was looked at, nothing was written: the options are not the same\. Look/)
+    for (const at of ['harbor', 'quay']) for (const kind of ['plan', 'program']) assert.deepEqual(w.heads(kind, 'build', at), [], `${kind} in ${at}`)
   }
 })
 

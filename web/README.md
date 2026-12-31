@@ -198,6 +198,7 @@ The list has a group "Builds": a row for each program the records keep (name, pr
 - **When it reads,** only while the page is in front: the list each minute; each row's program once and then every 5 minutes, for the 8 written last (it asks GitHub); the open one when opened and each minute, and at "Read again".
 - `src/build/goWords.ts` has the rules and words of starting and answering, `goStore.ts` what is typed and on its way (kept when you look elsewhere), `Go.tsx` the controls. `server/test/build-go.test.ts` and `server/test/go-page.test.ts` hold them, and `scripts/probes/go-page.mjs` works them in Chrome against the demo.
 - `src/build/PlanIn.tsx` and `planStore.ts` take a plan in, held by `server/test/plan-page.test.ts`.
+- `src/build/buildsStore.ts` is what the page holds of the builds: of the reads of one thing only the last one asked for counts, and after a Keep the old view of that build goes at once. `server/test/builds-store.test.ts`.
 - `src/build/words.ts` (the words and rules) and `src/build/plan.ts` (the layout: one column width, a wide drawing scrolls in its box, threads may cross) have no React in them and are tested by `server/test/build-*.test.ts`.
 
 ## The look

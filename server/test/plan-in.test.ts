@@ -152,7 +152,7 @@ test('a wrong key is all that is said: no file is looked at and no conductor is 
     assert.deepEqual(await w.planIn.look({ key: 'x', ...w.what, file }), { ok: false, error: 'that is not the key', key: true })
     assert.deepEqual(await w.planIn.keep({ key: 'x', ...w.what, file, digest: 'd' }), { ok: false, error: 'that is not the key', key: true, kept: 'no' })
   }
-  assert.deepEqual(w.calls, [])
+  assert.deepEqual([w.calls, w.seen.forgot], [[], 0], 'and what is held of the builds stays')
 })
 
 test('a file that is not a full path to a real .md file of at most 1 MB is refused before the conductor is started', async (t) => {
@@ -216,9 +216,18 @@ test('a value is never taken for an option, and only what was given is passed on
 test('a conductor that dies, takes too long or says something else leaves it not known whether the plan was kept, with how to see', async (t) => {
   let said = ran({})
   const w = world(t, async () => said)
-  const odd = [ran({ code: null, timedOut: true }), ran({ code: 1, stderr: 'at secret.ts:1' }), ran({ stdout: 'written' }), ran({ stdout: '{"ok":true}' }), ran({ code: 1, stdout: '{"ok":true,"name":"build","project":"harbor"}' }), ran({ code: 2, stdout: '{"ok":false,"problems":[]}' })]
+  const good = { ok: true, name: 'build', project: 'harbor', wrote: { program: 2, plan: null }, split: [] }
+  // Each lacks something of a write's answer: the first is no more than a name, the second is a look's.
+  const { wrote: _, ...unwritten } = good
+  const short = [{ ok: true, name: 'build', project: 'harbor' }, { ...unwritten, writes: { program: true, plan: true }, digest: 'd' }, { ...good, wrote: {} }, { ...good, wrote: { program: 'yes', plan: null } }, { ...good, split: undefined }, { ...good, name: 'another' }].map((o) => ran({ stdout: JSON.stringify(o) }))
+  said = ran({ stdout: JSON.stringify(good) })
+  assert.deepEqual(await w.planIn.keep({ key: KEY, ...w.what, digest: 'd' }), { ok: true, project: 'harbor', name: 'build' })
+  w.seen.forgot = 0
+  const odd = [...short, ran({ code: null, timedOut: true }), ran({ code: 1, stderr: 'at secret.ts:1' }), ran({ stdout: 'written' }), ran({ stdout: '{"ok":true}' }), ran({ code: 1, stdout: '{"ok":true,"name":"build","project":"harbor"}' }), ran({ code: 2, stdout: '{"ok":false,"problems":[]}' })]
   for (said of odd) {
+    const before = w.calls.length
     const got: PlanKeepAnswer = await w.planIn.keep({ key: KEY, ...w.what, digest: 'd' })
+    assert.equal(w.calls.length, before + 1, 'asked once')
     assert.ok(!got.ok)
     assert.equal(got.kept, 'not known')
     assert.match(got.error, /To see whether it was kept, look at the plan again.*npm run conduct -- status build/)

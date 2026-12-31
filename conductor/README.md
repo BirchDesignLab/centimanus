@@ -117,7 +117,7 @@ The first says what it would write. The second keeps the plan's words, writes th
 
 | asked | the object |
 | --- | --- |
-| `--show --json` | `ok: true`, `name`, `project`, `repo`, `base`, `atOnce`, `plan`, `writes` (`program` and `plan`: which of the two records would get a new version), `steps` (`id`, `kind`, `is`, `needs`, `branch`, `on`, `cap`, `then`, and `what` for a `you` step; `is` is `new`, `changed`, `same`, or `kept` for one no row names), `changes` and `notes` (the lines of `--show`), `digest` |
+| `--show --json` | `ok: true`, `name`, `project`, `repo`, `base`, `atOnce`, `plan`, `writes` (`program` and `plan`: which of the two records would get a new version), `steps` (`id`, `kind`, `is`, `needs`, `branch`, `on`, `cap`, `then`, and `what` for a `you` step; `is` is `new`, `changed`, `same`, or `kept` for one no row names), `changes` and `notes` (the lines of `--show`, the versions of the plan's kept words that are written over among them), `digest` |
 | `--json` | `ok: true`, `name`, `project`, `wrote` (the new version of `program` and of `plan`, null for one that was not written), `split` |
 | either, with a problem | `ok: false`, `problems`, `draft`: null, or for a plan with no table under `Steps` the one `--draft` makes, as `text` to copy and `says`, what to look at in it |
 

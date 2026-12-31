@@ -100,6 +100,9 @@ function objectIn(stdout: string): Json {
   }
 }
 
+// The versions a write made, null for one that was as it is kept.
+const isWrote = (v: unknown): boolean => isObject(v) && [v.program, v.plan].every((n) => n === null || Number.isSafeInteger(n))
+
 const refused = (error: string): GoRefused => ({ ok: false, error, key: false })
 const how = (r: Ran): string => (!r.started ? 'the conductor could not be started' : r.timedOut ? 'the conductor took too long and was ended' : `the conductor ended with ${r.code === null ? 'no code' : `code ${r.code}`} and gave no answer that can be read`)
 
@@ -138,7 +141,8 @@ export function createPlanIn(o: { db: string; conduct: (args: string[]) => Promi
   async function keep(w: PlanWhat, digest: string): Promise<PlanKeepAnswer> {
     const r = await o.conduct(args(w, `--expect=${digest}`))
     const j = objectIn(r.stdout)
-    if (r.code === 0 && j.ok === true && text(j.name) && text(j.project)) return { ok: true, project: j.project, name: j.name }
+    // Only the answer of a write says that it was kept, and only of this program: a look's has no `wrote`.
+    if (r.code === 0 && j.ok === true && j.name === w.program && text(j.project) && isWrote(j.wrote) && lines(j.split)) return { ok: true, project: j.project, name: w.program }
     const not = r.code === 2 ? notMade(j) : null
     if (not) return { ...refused(not.problems.join('\n')), kept: 'no' }
     if (!r.started) return { ...refused(how(r)), kept: 'no' }
@@ -149,7 +153,7 @@ export function createPlanIn(o: { db: string; conduct: (args: string[]) => Promi
   return {
     look: ({ key, ...w }) => held('look', key, w, () => look(w)),
     async keep({ key, digest, ...w }) {
-      const got = await held('keep', key, w, () => keep(w, digest)).finally(() => o.work.forget())
+      const got = await held('keep', key, w, () => keep(w, digest).finally(() => o.work.forget()))
       return got.ok || 'kept' in got ? got : { ...got, kept: 'no' }
     },
   }
