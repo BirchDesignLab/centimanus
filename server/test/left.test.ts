@@ -61,6 +61,7 @@ test('a result that says another end than the journal is not gone by', () => {
     [run(), { escalated }],
     [run({ stopPoint: null }), { stopped, escalated }],
     [run(), { status: 'parked', stopped, escalated }],
+    [run(), { status: 'complete', stopped, escalated }],
     [run({ script: 'sdd-wave.js' }), { status: 'stopped', stop: { stopped: 'implementer' } }],
     [run({ script: 'sdd-wave.js', stoppedTask: '3' }), { status: 'stopped', stop: { task: 4, stopped, escalated } }],
     [run({ script: 'sdd-wave.js', stoppedTask: '3' }), { status: 'stopped', stop: { stopped, escalated } }],

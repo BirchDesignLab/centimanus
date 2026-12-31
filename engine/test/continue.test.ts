@@ -280,7 +280,7 @@ test("an earlier answer of a wave's task that is one object and no list is kept,
   const first = { at: 'implementer', text: 'first' }
   const decisions = [D('spec:S1'), D('quality:CV1')]
   for (const o of [{ answers: ['yes'] }, { answers: [], decisions }]) {
-    const got = planned(planOf('sdd-wave', { ...ruler, args: { wave: 'w', answers: { '3': first } }, result: { stop: { task: 3, ...escalated } } }, { ...o, head: null }))
+    const got = planned(planOf('sdd-wave', { ...ruler, args: { wave: 'w', answers: { '3': first } }, result: { status: 'stopped', stop: { task: 3, ...escalated } } }, { ...o, head: null }))
     assert.deepEqual((got.args as { answers: Record<string, unknown[]> }).answers['3']?.slice(0, -1), [first])
   }
 })
@@ -292,7 +292,7 @@ test('a fixer round takes no decision: the kit does not tell what is open in it 
     assert.equal(decidable('sdd-task', stopped), null, at)
     assert.match(refusal(planOf('sdd-task', stopped, { answers: [], decisions: [D('spec:S1')], head: null })), /left nothing that --decide settles/)
   }
-  assert.match(refusal(planOf('sdd-task', { ...p, outcome: { what: 'stopped', stopPoint: 'fixer-r1' } }, { answers: ['words alone'], head: null })), /ruling with a decision.*pass --args/)
+  assert.match(refusal(planOf('sdd-task', { ...p, outcome: { what: 'stopped', stopPoint: 'fixer-r1' }, result: { ...(p.result as object), stopped: 'fixer-r1' } }, { answers: ['words alone'], head: null })), /ruling with a decision.*pass --args/)
 })
 
 test('decisions are refused before anything is paid for: another item, one left out, one twice, another word, no reason, a stop that takes none, a review', () => {
@@ -319,11 +319,37 @@ test('continue takes --decide, and refuses a wrong one before it starts anything
   await assert.rejects(continueCommand(['en_x', '--decide']), /--decide needs a value/)
 })
 
+// result.json is a file in the project: what goes on by it is held to what the journal says of the run.
+test('a result that says another end than the journal is not gone by, for an answer, a decision or a new wave', () => {
+  const decisions = [D('spec:S1', 'fix'), D('quality:CV1')]
+  const of = (result: unknown, outcome: object = {}, name = 'sdd-task') => planOf(name, { ...ruler, outcome: { ...ruler.outcome, ...outcome }, result }, { answers: [], decisions, head: null })
+  planned(of(escalated, { questions: 0, escalated: 2, parked: 1 }))
+  const wrong: Array<[unknown, object, string]> = [
+    [{ ...escalated, status: 'complete' }, {}, 'what'],
+    [{ ...escalated, stopped: 'ruler-concerns' }, {}, 'stopPoint'],
+    [{ ...escalated, escalated: escalated.escalated.slice(0, 1) }, { escalated: 2 }, 'escalated'],
+    [{ ...escalated, status: 'odd' }, {}, 'what'],
+  ]
+  for (const [result, outcome, field] of wrong) assert.match(refusal(of(result, outcome)), new RegExp(`does not say the end that its journal says \\(${field}\\)`))
+  assert.match(refusal(planOf('sdd-task', { ...ruler, result: { ...escalated, status: 'complete' } }, { answers: ['x'], head: null })), /does not say the end/)
+  // One that is gone says nothing against an answer, which needs nothing of it.
+  planned(planOf('sdd-task', { ...ruler, result: null }, { answers: ['x'], head: null }))
+})
+
+test('a new wave is refused when the result leaves out a task that the wave had come to', () => {
+  const p: Prior = {
+    ...base, next: 'new-wave', outcome: { what: 'parked', task: 14 }, args: { wave: 'w', tasks: [{ task: 13 }, { task: 14 }, { task: 15 }] },
+    result: { status: 'parked', stop: { task: 14 }, tasks: [{ task: 13, status: 'complete' }, { task: 14, status: 'parked' }] },
+  }
+  assert.deepEqual((planned(planOf('sdd-wave', p, { answers: [], head: 'h' })).args as { tasks: unknown }).tasks, [{ task: 15 }])
+  for (const tasks of [[], [{ task: 14, status: 'parked' }], [{ task: 13, status: 'complete' }]]) assert.match(refusal(planOf('sdd-wave', { ...p, result: { ...(p.result as object), tasks } }, { answers: [], head: 'h' })), /leaves out task 1[34], which it had come to/)
+})
+
 test('a wave that left a task parked goes on as a new wave of the tasks not done, from HEAD, with what it carried', () => {
   const p: Prior = {
     ...base, next: 'new-wave', outcome: { what: 'parked', task: 14 },
     args: { wave: 'w', base: 'old', tasks: [{ task: 13 }, { task: 14 }, { task: 15 }, { task: 16 }], answers: { '13': [{ at: 'implementer', text: 'x' }], '15': [{ at: 'implementer', text: 'y' }] } },
-    result: { status: 'parked', head: 'ret', carried: ['- Task 13 carry forward: z'], tasks: [{ task: 13, status: 'complete' }, { task: 14, status: 'parked' }] },
+    result: { status: 'parked', stop: { task: 14 }, head: 'ret', carried: ['- Task 13 carry forward: z'], tasks: [{ task: 13, status: 'complete' }, { task: 14, status: 'parked' }] },
   }
   const got = planned(planOf('sdd-wave', p, { answers: [], head: 'now1234567890abcdef' }))
   assert.equal(got.replay, false, 'a new wave has new prompts: nothing is replayed')

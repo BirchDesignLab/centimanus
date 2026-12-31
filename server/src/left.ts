@@ -46,7 +46,7 @@ export function leftIn(run: Pick<EngineRun, 'script' | 'how' | 'next' | 'what' |
   const stop = wave && r.stop !== undefined ? obj(r.stop) : r
   const at = text(stop.stopPoint) || text(stop.stopped) || null
   const task = obj(r.stop).task
-  if (at !== run.stopPoint || (wave && (task === undefined ? null : String(task)) !== run.stoppedTask) || (!review && (r.status === 'parked') !== (run.what === 'parked'))) return { known: false, why: 'its result does not say the end that its journal says' }
+  if (at !== run.stopPoint || (wave && (task === undefined ? null : String(task)) !== run.stoppedTask) || (!review && ['parked', 'complete'].some((s) => (r.status === s) !== (run.what === s)))) return { known: false, why: 'its result does not say the end that its journal says' }
   const rules = (run.script === 'sdd-task.js' || wave) && run.how === 'returned' && run.next === 'answer' && (at === 'ruler-concerns' || at === 'ruler-review')
   const all = rules ? list(stop.escalated).filter((f) => idOf(f) !== '') : []
   const first = new Map<string, string>()

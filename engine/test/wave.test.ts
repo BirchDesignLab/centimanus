@@ -106,7 +106,7 @@ test('a stop says where, what it asks, and the command that answers it', () => {
 })
 
 test('a stop of a ruler prints the decision that each finding takes, by its item, and the engine takes what was printed', () => {
-  const at = (stopPoint: string, ...items: string[]): Prior => ({ ...prior, root: 'sdd-wave', args: {}, outcome: { what: 'stopped', stopPoint, task: 2, questions: 0, escalated: items.length, parked: 0 }, result: { stop: { task: 2, escalated: items.map((item) => ({ item, text: 't' })) } } })
+  const at = (stopPoint: string, ...items: string[]): Prior => ({ ...prior, root: 'sdd-wave', args: {}, outcome: { what: 'stopped', stopPoint, task: 2, questions: 0, escalated: items.length, parked: 0 }, result: { status: 'stopped', stop: { task: 2, stopped: stopPoint, escalated: items.map((item) => ({ item, text: 't' })) } } })
   const go = 'to go on, every finding decided: npm run engine -- continue en_p'
   for (const stopPoint of ['ruler-concerns', 'ruler-review']) {
     const said = whatNow(at(stopPoint, '[spec:S1]', 'IC1')).at(-1) as string

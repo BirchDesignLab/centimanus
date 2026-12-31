@@ -187,10 +187,23 @@ function escalatedIn(name: string | null, p: Pick<Prior, 'result'>): Array<{ id:
   return (Array.isArray(stop?.escalated) ? stop.escalated : []).map((x) => ({ id: String(obj(x)?.item ?? '').replace(/^\[|\]$/g, '').trim(), whole: JSON.stringify(x) }))
 }
 
+// Why its kept result is not gone by: it says another end than the run's journal. Null when it does not. What
+// the journal of an older run does not say is not compared, and a result that is gone says nothing. A wave's
+// task is held to it where it is used.
+const END = ['what', 'stopPoint', 'questions', 'escalated', 'parked'] as const
+function otherEnd(name: string | null, p: Prior): string | null {
+  if ((name !== 'sdd-task' && name !== 'sdd-wave') || p.how !== 'returned' || !p.outcome || !obj(p.result)) return null
+  const [said, kept] = [p.outcome, readResult(name, p.result)?.outcome]
+  const off = END.find((k) => said[k] !== undefined && String(said[k]) !== String(kept?.[k]))
+  return off ? `run ${p.runId}'s result does not say the end that its journal says (${off}): see ${path.join(p.runDir, 'result.json')}, write the new args and pass --args` : null
+}
+
 // Why these decisions are not the ones the stop asks for, or null.
 function undecided(name: string | null, p: Prior, given: Decision[]): string | null {
   const items = decidable(name, p)
   if (!items) return `run ${p.runId} left nothing that --decide settles`
+  const other = otherEnd(name, p)
+  if (other !== null) return other
   const twice = escalatedIn(name, p).find((f, _, all) => f.id !== '' && all.some((g) => g.id === f.id && g.whole !== f.whole))
   if (twice) return `${twice.id} comes twice, with other words: what is decided is not clear. Rule on it in the args, from ${path.join(p.runDir, 'result.json')}, and pass --args`
   for (const [i, d] of given.entries()) {
@@ -228,7 +241,7 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; de
     return { args: o.args, replay: true, says: ['the args are the ones given with --args'] }
   }
   if (p.how === 'returned' && p.next === 'nothing') return { refused: `run ${p.runId} is complete: nothing is left to go on with` }
-  const wrong = decisions.length ? undecided(name, p, decisions) : null
+  const wrong = decisions.length ? undecided(name, p, decisions) : o.answers.length || p.next === 'new-wave' ? otherEnd(name, p) : null
   if (wrong !== null) return { refused: wrong }
 
   if (p.next === 'new-wave') {
@@ -238,6 +251,9 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; de
     if (name !== 'sdd-wave' || !a || !r || !tasks || !Array.isArray(r.tasks)) return { refused: `run ${p.runId} wants a new wave, and its args or result cannot be read as a wave's: write the new args and pass --args` }
     if (o.answers.length) return { refused: `run ${p.runId} left a task parked or a child that threw: that is ruled on, not answered. Go on without --answer for the tasks not done` }
     const status = new Map(r.tasks.map(obj).map((t) => [String(t?.task), t?.status]))
+    // A wave lists each task it came to, the last one too. One it leaves out may be complete.
+    const lost = tasks.slice(0, tasks.findIndex((t) => String(t?.task) === String(p.outcome?.task)) + 1).find((t) => !status.has(String(t?.task)))
+    if (lost) return { refused: `run ${p.runId}'s result leaves out task ${String(lost.task)}, which it had come to: write the new args and pass --args` }
     const closed = (t: Record<string, unknown> | null): boolean => ['complete', 'parked'].includes(String(status.get(String(t?.task))))
     const left = tasks.filter((t) => !closed(t))
     const parked = tasks.filter((t) => status.get(String(t?.task)) === 'parked').map((t) => t?.task)
