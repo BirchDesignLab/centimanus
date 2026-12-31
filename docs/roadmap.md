@@ -30,7 +30,6 @@ The inbox also has a return digest, desktop alerts, day and night themes and two
 
 - **Independent review.** [#13](https://github.com/BirchDesignLab/centimanus/issues/13) tracks blind pairing. Today's second brief can see the working tree.
 - **Coordinate longer jobs.** [#14](https://github.com/BirchDesignLab/centimanus/issues/14) covers holds and messages. Waiting for a vendor's window to reset is one specific shipped case, and the [wire](../wire/README.md) covers claims and messages between sessions. Waking a finished session and passing work to the other vendor are still open.
-- **Carry context across worktrees.** [#52](https://github.com/BirchDesignLab/centimanus/issues/52) and [#53](https://github.com/BirchDesignLab/centimanus/issues/53) cover ignored context and linked directories.
 - **Research across a batch.** [#56](https://github.com/BirchDesignLab/centimanus/issues/56) goes beyond a single web-enabled brief with a repo.
 
 Additional sketches include nested waves, local model seats and more telemetry sources. They remain exploratory. [Read the proposed experiments](research.md) for separate ideas and ways to test them.
