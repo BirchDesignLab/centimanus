@@ -497,6 +497,17 @@ test('the command adds, excepts, drops and hides, whole or not at all, and lists
   assert.equal(fs.readFileSync(path.join(data, 'outgoing.json'), 'utf8'), '{"names":')
 })
 
+test('a name added as one word is said to be found as one word alone', () => {
+  const data = path.join(tmp('engine-list-'), 'data')
+  const added = (text: string): string => {
+    const said: string[] = []
+    outgoingCommand(['--add', text], data, (l) => said.push(l))
+    return said.join('\n')
+  }
+  assert.match(added('bigfish'), /^it is found as one word alone: if it is also written in two, add it with its space$/m)
+  for (const two of ['big fish', 'BigFish', 'red-door']) assert.doesNotMatch(added(two), /one word/, two)
+})
+
 test('the list is not written where git could take it into a commit, and one that cannot be put in its place leaves the old one whole', () => {
   const r = lane()
   const go = (data: string, ...argv: string[]): number => outgoingCommand(argv, data, () => {})

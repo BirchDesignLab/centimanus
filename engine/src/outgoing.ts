@@ -629,7 +629,7 @@ export function outgoingCommand(argv: string[], data: string, say: (line: string
     const name = had ?? { text: o.text, except: [] }
     for (const e of o.except) name.except = [...without(name.except, e), e]
     if (!had) list.names.push(name)
-    line = `looked for: ${named(name)}`
+    line = `looked for: ${named(name)}${wordsIn(name.text).length > 1 ? '' : '\nit is found as one word alone: if it is also written in two, add it with its space'}`
   } else if (o.do === 'drop') {
     const left = list.names.filter((n) => !alike(n.text, o.text))
     if (left.length === list.names.length) throw new Error(`${JSON.stringify(plain(o.text))} is not on the list`)
