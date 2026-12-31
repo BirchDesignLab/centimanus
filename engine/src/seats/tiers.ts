@@ -30,14 +30,12 @@ export const CODEX_TIERS: TierModels = {
 // Codex's model for a brief.
 export const CODEX_MODEL = CODEX_TIERS.build.model
 
-// Efforts the engine itself pins. Everywhere else a seat rule names a model and no effort, so each
-// call takes the one the kit asks for its role (runtime.ts: `rule.effort ?? opts.effort`); pinning an
+// Efforts the engine itself pins. Everywhere else a seat rule names no effort, so each
+// call takes the one the kit asks for its role (runtime.ts, sentOf); pinning an
 // effort on a rule throws the kit's per-role, per-risk-tier choice away (issue #90: a pinned-high
 // Codex implementer ran 789 s and took Codex's five-hour window from 9 to 65 percent).
 // The one reviewer per task is the main quality gate: on Codex it stays high.
 export const CODEX_REVIEW_EFFORT = 'high'
-// The kit asks Haiku for its head checks with no effort; on Codex, which always takes one, they go low.
-export const CODEX_HEAD_EFFORT = 'low'
 // A free-form brief has no kit role to ask for an effort, so it carries its own defaults (brief.ts):
 // Codex high, Claude high. Not used by any kit seat map.
 export const CODEX_EFFORT = 'high'
@@ -57,7 +55,9 @@ export const CLAUDE_BUILD: SeatRule = { seat: 'claude', model: CLAUDE_MODEL }
 // What a run's Codex seats go to when Codex has no room and the paid-run ask named --fallback.
 export const CLAUDE_FALLBACK: SeatRule = { seat: 'claude', model: CLAUDE_TIERS.top.model, effort: 'high' }
 
-// Codex seats: the model, and the kit's effort for the role.
-export const CODEX_SEAT: SeatRule = { seat: 'codex', model: CODEX_MODEL }
-export const CODEX_REVIEW_SEAT: SeatRule = { seat: 'codex', model: CODEX_MODEL, effort: CODEX_REVIEW_EFFORT }
-export const CODEX_HEAD_SEAT: SeatRule = { seat: 'codex', model: CODEX_MODEL, effort: CODEX_HEAD_EFFORT }
+// Codex seats: the tier the kit asks for the role, and its effort. The head checks are asked on Haiku
+// with no effort, so they go at the probe tier's own.
+export const CODEX_SEAT: SeatRule = { seat: 'codex', tier: 'role' }
+export const CODEX_HEAD_SEAT: SeatRule = CODEX_SEAT
+// The one reviewer is pinned, whatever the kit asks.
+export const CODEX_REVIEW_SEAT: SeatRule = { seat: 'codex', tier: 'top', effort: CODEX_REVIEW_EFFORT }

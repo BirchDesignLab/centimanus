@@ -6,11 +6,12 @@
 // seats are Claude Sonnet, review seats Codex (the models are in tiers.ts), and every other seat
 // keeps the kit's own choice: a Claude rule with no model or effort leaves both to the script.
 // Amended 12-18-26 (issue #90): a rule names no effort except the review labels (`review`,
-// `reviewer*`: Codex high), and on Codex the head checks (low); every other call takes the effort the
-// kit asks for its role (implementer, fixer, re-review medium, ruler and gate low on lean, raised by
-// the kit's own risk tiers). The labels
-// are the ones the kit's scripts give their calls (read in .claude/sdd-kit, kit 0.2.1, and the
-// same in every kit version in kit.ts's KIT_VERSIONS):
+// `reviewer*`: Codex high); every other call takes the effort the kit asks for its role (implementer,
+// fixer, re-review medium, ruler and gate low on lean, raised by the kit's own risk tiers).
+// Amended 12-31-26 (issue #124): on Codex each of those calls takes the model of the tier the kit asks
+// for its role (tiers.ts; tierOf in kit.ts), where all had run on one. The reviewers stay pinned: top, high.
+// The labels are the ones the kit's scripts give their calls (read in .claude/sdd-kit, kit 0.2.1, and
+// the same in every kit version in kit.ts's KIT_VERSIONS):
 //   sdd-task       implementer, implementer-retry, implementer-continue; fixer-pre, fixer-r<r>;
 //                  review; re-review-r<r>. Its own: verify-head-*, gate-*, ruler-*, checker*,
 //                  progress-*.
@@ -53,7 +54,6 @@ const checkedByCodex = (build: SeatRule): Record<string, SeatRule> => ({ ...all(
 
 export const KIT_SEATS: SeatMap = { default: { seat: 'claude' }, rules: checkedByCodex(claude.build) }
 export const KIT_SEATS_CODEX_BUILDS: SeatMap = { default: { seat: 'claude' }, rules: checkedByCodex(codex.build) }
-// The kit asks Haiku for its head checks with no effort; Codex always takes one, so they go low.
 export const KIT_SEATS_CODEX_ONLY: SeatMap = { default: codex.build, rules: { ...checkedByCodex(codex.build), 'verify-head*': codex.headCheck } }
 export const KIT_SEATS_CLAUDE_ONLY: SeatMap = { default: { seat: 'claude' } }
 export const KIT_FALLBACK: SeatRule = CLAUDE_FALLBACK

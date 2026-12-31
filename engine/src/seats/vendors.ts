@@ -46,7 +46,8 @@ export type VendorRow = {
   // Only a test reads `dollars` and `context`: the books take what the call itself said.
   reports: { dollars: boolean; refusals: boolean; context: boolean }
   tiers: TierModels // which of its models fills each tier (tiers.ts)
-  // The models the engine names for it by itself (tiers.ts). A rule with no model leaves it to the kit.
+  // The models the engine names for it by itself (tiers.ts). A rule with no model leaves it to the kit;
+  // one that names a tier is filled from `tiers`.
   // Of `fallback` and `ping` only whether they are null counts: the seat fallen to is CLAUDE_FALLBACK
   // (defaults.ts, brief.ts) and the ping's model PING_MODEL (claudeping.ts). `review` and `headCheck` are
   // read of Codex's row alone (defaults.ts).
