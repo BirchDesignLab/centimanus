@@ -38,7 +38,9 @@
 //      whose owner is dead died: stopped too, with died true and no questions, and `before` when the step's
 //      work is there already, or may be: an earlier run of it is complete, or it is not known to be not.
 //      A run that returned complete with no merged or open PR is not stopped: it is waits on the
-//      developer (on: 'pull-request'), so it is never started again over finished work.
+//      developer (on: 'pull-request'), so it is never started again over finished work. Where that run is a
+//      wave whose launch was to have its branch reviewed next, no review came of it: that is said, with
+//      the command.
 //      A run that returned with no outcome (a script with no reader), or with an outcome of a kind this
 //      reducer does not know, is not known: whether it finished cannot be told.
 //   8. otherwise the needs decide (below).
@@ -183,7 +185,7 @@ type Verdict =
   | { is: 'none' }
   | { is: 'running'; runId: string }
   | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: Review; before?: Before }
-  | { is: 'finished'; runId: string }
+  | { is: 'finished'; runId: string; toReview?: string }
   // ended: the run's id, when it surely ended and only what it came to is not known.
   | { is: 'unknown'; why: string; ended?: string }
 
@@ -268,7 +270,7 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
   if (notApproved(next)) return { is: 'stopped', runId: id, how: 'stopped', asks: [], died: false, returned: true, next, stopPoint, ...isReview, review: reasonIn(run) }
   if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}`, ended: id }
   const what = run.what.value
-  if (what === 'complete') return { is: 'finished', runId: id }
+  if (what === 'complete') return { is: 'finished', runId: id, ...(run.toReview === undefined ? {} : { toReview: run.toReview }) }
   if (what === 'stopped' || what === 'parked') {
     if (!run.asks.known) return { is: 'unknown', why: `run ${id}: what it asks is not known: ${run.asks.why}` }
     return { is: 'stopped', runId: id, how: what, asks: run.asks.value, died: false, returned: true, next, stopPoint, ...isReview }
@@ -305,7 +307,7 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
     return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, ...(verdict.isReview ? { isReview: true } : {}), ...(verdict.review ? { review: verdict.review } : {}), ...(verdict.before ? { before: verdict.before } : {}), reason }
   }
   if (verdict.is === 'finished') {
-    const text = `run ${verdict.runId} finished and branch ${step.branch ?? ''} has no open or merged pull request into ${program.base}: one is to be opened${note}`
+    const text = verdict.toReview !== undefined ? `run ${verdict.runId} is complete, and its branch ${step.branch ?? ''} was not reviewed, so no pull request into ${program.base} was opened. To have it reviewed and opened: ${verdict.toReview}${note}` : `run ${verdict.runId} finished and branch ${step.branch ?? ''} has no open or merged pull request into ${program.base}: one is to be opened${note}`
     return { kind: 'waits', step: step.id, reason: text, blockers: [{ on: 'pull-request', need: `pull-request:${step.id}`, step: step.id, runId: verdict.runId, text }] }
   }
   return undefined

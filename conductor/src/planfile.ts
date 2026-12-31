@@ -294,7 +294,7 @@ function valueOf(field: string, v: string): unknown {
   if (field === 'cap') return numberOr(v)
   if (field === 'tasks') return v.split(',').map((t) => t.trim()).join(',')
   const shape: OptionShape | undefined = ENGINE_OPTIONS.find((o) => o.key === field)?.shape
-  return shape === 'flag' ? flagOr(v) : shape === 'minutes' ? numberOr(v) : v
+  return shape === 'flag' ? flagOr(v) : shape === 'minutes' || shape === 'count' ? numberOr(v) : v
 }
 
 // What is wrong with a value of the * row, said once at its line and not at every row that takes it.

@@ -192,6 +192,8 @@ export function swapSeats(map: SeatMap, from: Vendor, to: SeatRule): SeatMap {
 // The launch kept in the run folder (decision 16).
 export const KEPT_ARGS = 'args.json'
 export const KEPT_SEATS = 'seats.json'
+// Beside them for a wave that is reviewed after: the plan as it was at the launch, which that review reads.
+export const KEPT_PLAN = 'review-plan.md'
 // Held by one launch from before it looks in the run folder until its journal is made.
 export const CLAIM_FILE = 'launch.claim'
 
@@ -338,7 +340,7 @@ export function folderHolds(runDir: string): { reasons: string[]; refused: strin
     return { reasons: [], refused: typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id) ? id : 'unknown' }
   }
   const reasons: string[] = []
-  for (const f of [KEPT_ARGS, KEPT_SEATS]) {
+  for (const f of [KEPT_ARGS, KEPT_SEATS, KEPT_PLAN]) {
     if (fs.existsSync(path.join(runDir, f))) reasons.push(`the run folder already holds a kept launch with no journal (${f}): ${runDir}. Name a new folder.`)
   }
   return { reasons, refused: null }
@@ -378,6 +380,9 @@ function dirtyPaths(top: string, byContent: boolean, look = false): { ok: true; 
   }
   return { ok: true, paths: [...found] }
 }
+// The same as the script's own kit judges it: what is clean for a run is clean for the push after it (review.ts).
+export type Tree = ReturnType<typeof dirtyPaths>
+export const treeOf = (top: string, script: string, look?: boolean): Tree => dirtyPaths(top, kitName(script) !== null && hasContentClean(script), look)
 
 // A vendor with no room at launch, as one line in one shape for both (#101): with --wait and its reset
 // within the longest wait, the note that the run starts and its first call waits (`waits`); else the
@@ -485,7 +490,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (top) {
     const held = await heldReason(g.data, top)
     if (held) reasons.push(held)
-    const tree = dirtyPaths(top, kitName(o.script) !== null && hasContentClean(o.script), o.look)
+    const tree = treeOf(top, o.script, o.look)
     if (!tree.ok) reasons.push(`git status failed: ${tree.out}`)
     else if (tree.paths.length) {
       const dirty = `the tree is not clean: ${tree.paths.length} path(s) changed or untracked, the first "${tree.paths[0]}"`

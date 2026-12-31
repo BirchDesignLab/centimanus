@@ -70,6 +70,9 @@ export type Run = {
   stopPoint: Known<string | null>
   // There for a review that is not approved, and for no other run.
   review?: Review
+  // The command that has the run's branch reviewed, there for a wave whose launch was to do that next. Left
+  // out for any other.
+  toReview?: string
   // There for a branch review whose journal could be read, however it ended. Left out, the run is no review
   // or is not known to be one.
   isReview?: true
@@ -276,7 +279,9 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   // stop point is outcome.stopPoint when a string.
   const next: Known<string | null> = known(typeof end.next === 'string' ? end.next : null)
   const stopPoint: Known<string | null> = known(typeof outcome?.stopPoint === 'string' ? outcome.stopPoint : null)
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...isReview, ...(review ? { review } : {}) }
+  // `launch.review` as main.ts of engine/src writes it.
+  const toReview = obj(start.launch)?.review
+  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...isReview, ...(review ? { review } : {}) }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any

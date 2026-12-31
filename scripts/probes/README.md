@@ -614,3 +614,12 @@ Do decisions given with `engine continue --decide` settle a stop in the kit's ow
 - **At `ruler-review` they do, for a task and for a wave's task:** with each escalated item decided and an earlier answer kept, the run completes and the ruler is not asked again.
 - **At `fixer-r<n>` what the run left does not say what is open:** a finding parked before the round and the one open in it stand in one `parked` list. So no decision is taken there; the answer is written into the args.
 - **Not looked at:** `ruler-concerns`, real agents.
+
+## review-real-kit.mjs, 12-31-26
+
+Runs a wave with `--then pr` whose review is the kit's real `branch-review.js` (0.2.1), with fake seats. The kit is not in this repo, so its folder is named. It starts no vendor's program, pushes nothing and pays for nothing.
+
+- **The reviewer and the re-reviewer were the vendor that did not build, and the fix was the builder's**: with Claude building, `claude-only`, Codex building in a linked worktree, and a map where Codex implements and Claude fixes. The head checks, the ruler and the progress check were Claude's.
+- **2 calls when it approved at once, 6 with one fix.** The ruler, a seventh, was not asked: no finding was contested.
+- **What was pushed** was the commit the re-review approved, by its sha.
+- **Not looked at:** real seats, so also not whether Codex's sandbox lets the fix of a linked worktree be committed (`codex-worktree-commit.mjs` is about that).

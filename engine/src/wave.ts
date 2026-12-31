@@ -16,6 +16,8 @@ import { branchMoved, decidable } from './continue.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
+import { againLine, isFile, nothingAsked, runIn, takeReview, thenNamed } from './review.ts'
+import type { Asked, Runs } from './review.ts'
 import { noGate, takeGate } from './show.ts'
 import type { Gate } from './show.ts'
 
@@ -36,11 +38,12 @@ export type WaveOptions = {
   // are made again, so nothing is decided by it.
   retries: number
   then: Then | null
+  review: Asked // --review, --review-cap: who reviews the branch before its pull request (review.ts)
   gate: Gate // --show, --expect, --run-id-file (show.ts)
   rest: string[] // run's own options, passed on as they are
 }
 
-export const WAVE_USAGE = 'usage: npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>] [--budget lean|standard|strict] [--carries <text|@file>] [--commit implementer|none|controller] [--kit <dir>] [--retries <n>] [--then push|pr] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
+export const WAVE_USAGE = 'usage: npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>] [--budget lean|standard|strict] [--carries <text|@file>] [--commit implementer|none|controller] [--kit <dir>] [--retries <n>] [--then push|pr] [--review claude|codex|none] [--review-cap <n>] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
 
 // One task's name, as the kit's builder takes it (sdd-args.mjs): the engine refuses the rest before
 // anything is built.
@@ -60,6 +63,7 @@ export const FLAGS_ALONE = new Set(['--default-context', '--fallback', '--wait']
 export function parseWave(argv: string[], env: Record<string, string | undefined> = process.env, now = Date.now()): WaveOptions {
   const o: Partial<WaveOptions> & { rest: string[] } = { rest: [] }
   const gate = noGate()
+  const review = nothingAsked()
   let retries = 1
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
@@ -79,11 +83,8 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
     else if (a === '--retries') {
       retries = Number(next())
       if (!Number.isInteger(retries) || retries < 0 || retries > 5) throw new Error('--retries must be a whole number from 0 to 5')
-    } else if (a === '--then') {
-      const v = next()
-      if (v !== 'push' && v !== 'pr') throw new Error(`--then must be push or pr, not "${v}"`)
-      o.then = v
-    } else if (takeGate(gate, a, next)) continue
+    } else if (a === '--then') o.then = thenNamed(next())
+    else if (takeReview(review, a, next) || takeGate(gate, a, next)) continue
     else if (a === '--cwd' || a === '--args') throw new Error(`${a} is not taken: a wave works in --repo, on the args the kit builds`)
     else if (a.startsWith('--')) {
       o.rest.push(a)
@@ -99,7 +100,7 @@ export function parseWave(argv: string[], env: Record<string, string | undefined
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(name)) throw new Error(`--name must be letters, digits, dots, dashes and underscores, not "${name}"`)
   const kit = o.kit ?? (envVar('CENTIMANUS_KIT', env) ? path.resolve(envVar('CENTIMANUS_KIT', env) as string) : null)
   const timeoutMin = seatMinutes(o.rest)
-  return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(timeoutMin === undefined ? {} : { timeoutMin }), ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, gate, rest: o.rest }
+  return { plan: o.plan, tasks: o.tasks, repo: o.repo, name, ...(timeoutMin === undefined ? {} : { timeoutMin }), ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}), kit, retries, then: o.then ?? null, review, gate, rest: o.rest }
 }
 
 export const installedKit = (repo: string): string => path.join(repo, '.claude', 'sdd-kit')
@@ -163,7 +164,7 @@ export async function buildWave(o: WaveOptions, say: (line: string) => void): Pr
   if (!o.kit) throw new Error("the wave's args are built by the kit's own builder: name the kit's folder with --kit <dir> or CENTIMANUS_KIT")
   const builder = path.join(o.kit, 'scripts', 'sdd-args.mjs')
   if (!fs.existsSync(builder)) throw new Error(`${o.kit} is not the kit's folder: it has no scripts/sdd-args.mjs`)
-  if (!fs.existsSync(o.plan)) throw new Error(`the plan does not exist: ${o.plan}`)
+  if (!isFile(o.plan)) throw new Error(`the plan does not exist, or is no file: ${o.plan}`)
   const mod = (await import(pathToFileURL(builder).href)) as { build?: (o: Record<string, unknown>) => Built }
   if (typeof mod.build !== 'function') throw new Error(`${builder} exports no build(): this kit is not one the wave command knows how to ask`)
   const workDir = path.join(o.repo, 'sandbox', 'sdd', `${path.basename(o.plan, path.extname(o.plan))}-${o.name}`)
@@ -196,8 +197,10 @@ export function whatNow(p: Prior): string[] {
   // The way on from a review that wants a fresh one. The bare command is refused once the branch is past
   // the head its args name.
   const moved = p.unread || p.next === 'fresh-review' || p.next === 'adjudicate' ? branchMoved(p) : null
+  // The command that writes a review's args by itself, for one whose own args say of what plan it is.
+  const again = moved || p.next === 'adjudicate' ? againLine(p) : null
   const fresh = [
-    moved ? `to run it fresh on ${moved.to?.slice(0, 12) ?? "the branch's head"}, write the args with that head: ${go} --args <file>` : `to run it again fresh, with nothing answered from this run: ${go}`,
+    moved ? `to run it fresh on ${moved.to?.slice(0, 12) ?? "the branch's head"}${again ? `, checked out: ${again}` : `, write the args with that head: ${go} --args <file>`}` : `to run it again fresh, with nothing answered from this run: ${go}`,
     'it is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up',
   ]
   if (p.unread) return [`the review returned a result that cannot be read, so it is not an approval: ${result}`, ...fresh]
@@ -226,7 +229,7 @@ export function whatNow(p: Prior): string[] {
       ...stray,
       ...(moved ? [] : failed),
       `rule on each: ${result}`,
-      `once the branch has a new head, review that one, named in the args: ${go} --args <file>`,
+      `once the branch has a new head, review that one${again ? `: ${again}` : `, named in the args: ${go} --args <file>`}`,
     ]
   }
   if (p.next === 'new-wave' || out.what === 'parked') {
@@ -262,23 +265,26 @@ export function whatNow(p: Prior): string[] {
   return lines
 }
 
-// What is done with a wave that came out complete, named when it was launched: its branch pushed,
-// and with `pr` a pull request opened from its commits. Never a merge. Returns what was done, or
+// What is done with a wave that came out complete and is not reviewed, named when it was launched: its
+// branch pushed, and with `pr` a pull request opened from its commits. Never a merge. After a review it is
+// pushApproved (review.ts), which pushes the commit that was approved. Returns what was done, or
 // throws saying what was not.
 // `what` names the run in what is said of it: a wave, or a brief.
-export function afterWave(then: Then, repo: string, say: (line: string) => void, run: (cmd: string, args: string[]) => { status: number | null; out: string } = runIn(repo), what = 'the wave'): void {
+export function afterWave(then: Then, repo: string, say: (line: string) => void, run: Runs = runIn(repo), what = 'the wave'): void {
+  const branch = pushWave(say, run, what)
+  if (then === 'pr') openWave(branch, say, run)
+}
+// The two parts of it, for a launch that looks in between whether it was stopped.
+export function pushWave(say: (line: string) => void, run: Runs, what = 'the wave'): string {
   const branch = run('git', ['branch', '--show-current'])
   if (branch.status !== 0 || !branch.out) throw new Error(`${what} is complete, and its branch cannot be read, so nothing was pushed`)
   const pushed = run('git', ['push', '-u', 'origin', branch.out])
   if (pushed.status !== 0) throw new Error(`${what} is complete, and its branch ${branch.out} was not pushed: ${pushed.out.split('\n').slice(-2).join(' ')}`)
   say(`pushed ${branch.out}`)
-  if (then !== 'pr') return
-  const pr = run('gh', ['pr', 'create', '--fill', '--head', branch.out])
-  if (pr.status !== 0) throw new Error(`${branch.out} is pushed, and no pull request was opened: ${pr.out.split('\n').slice(-2).join(' ')}`)
-  say(`opened ${pr.out.split('\n').at(-1) ?? 'a pull request'}`)
+  return branch.out
 }
-
-const runIn = (cwd: string) => (cmd: string, args: string[]): { status: number | null; out: string } => {
-  const got = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: 120_000 })
-  return { status: got.status, out: `${got.stdout ?? ''}${got.stderr ?? ''}`.trim() || String(got.error ?? '') }
+export function openWave(branch: string, say: (line: string) => void, run: Runs): void {
+  const pr = run('gh', ['pr', 'create', '--fill', '--head', branch])
+  if (pr.status !== 0) throw new Error(`${branch} is pushed, and no pull request was opened: ${pr.out.split('\n').slice(-2).join(' ')}`)
+  say(`opened ${pr.out.split('\n').at(-1) ?? 'a pull request'}`)
 }

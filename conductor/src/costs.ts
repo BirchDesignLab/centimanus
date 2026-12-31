@@ -19,6 +19,9 @@ export type Costs = {
   // Per task of a wave.
   callsPerTask: Range
   minutesPerTask: Range
+  // The review of a wave's branch before its pull request: calls, once for a wave. Its minutes and window
+  // points have no figure yet, since no such review has been measured.
+  reviewCalls: Range
   // Whole points of one vendor's five-hour window that one call moved.
   windowPerCall: { claude: Point; codex: Point }
   // Minutes from a pull request's opening to its merge.
@@ -66,6 +69,7 @@ export function checkCosts(costs: Costs): string[] {
   }
   r('callsPerTask', costs.callsPerTask)
   r('minutesPerTask', costs.minutesPerTask)
+  r('reviewCalls', costs.reviewCalls)
   p('windowPerCall.claude', costs.windowPerCall?.claude)
   p('windowPerCall.codex', costs.windowPerCall?.codex)
   if (costs.mergeWaitMinutes === undefined || !num(costs.mergeWaitMinutes.median)) bad.push('mergeWaitMinutes: not a median')
@@ -84,6 +88,7 @@ const NONE = 'wave-costs probe 12-16-26: no real wave run folder left'
 export const COSTS: Costs = {
   callsPerTask: range(5, 10, `${QM}; ${NONE}`),
   minutesPerTask: range(15, 55, `${QM}; ${NONE}`),
+  reviewCalls: range(2, 7, "the kit's branch-review script, read 12-31-26 (tare 1.7.26): 2 calls when it approves at once, 7 with a ruling, a fix and the re-review; counted from the script, not measured"),
   windowPerCall: {
     claude: point(2, 14, `${WINDOW}: Sonnet medium 2 points a call at the median, 14 at most (one implementer); Haiku 0, Opus 1 to 2`),
     codex: point(4, 21, `${WINDOW}: a Codex session moved its five-hour window 4 points at the median and 21 at the ninetieth percentile (38 sessions, one day)`),

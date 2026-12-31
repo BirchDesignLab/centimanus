@@ -8,6 +8,9 @@
 //                 work is made). Calls and minutes are tasks x the per-task range; tasks are the names in
 //                 the step's `tasks`. A session step is one unit with costs.session; with none it is
 //                 listed as having no figure and adds nothing.
+//                 A wave with `then: pr` is reviewed before its pull request: costs.reviewCalls once, up to
+//                 its `reviewCap`, and nothing with `review: none`. No minutes and no window points: a
+//                 review has no figure for either.
 //   Window points work-left calls x the vendor's median points a call, as a range (the call range). The
 //                 vendor is the step's `builds` (a wave) or `on` (a session) when it names claude or
 //                 codex, else "not said", which has no figure. A per-call high is shown, not multiplied
@@ -70,7 +73,7 @@ export function vendorOf(step: Step): Vendor {
 const taskCount = (step: Step): number => (step.tasks ?? '').split(',').filter((t) => t.trim() !== '').length
 
 // The work of one step still to do: calls and minutes, or null when it has no figure.
-function work(step: Step, state: StepState, costs: Costs): { calls: Range; minutes: Range; sources: string[] } | null {
+function work(step: Step, state: StepState, costs: Costs): { calls: Range; minutes: Range; sources: string[]; review?: Range } | null {
   if (state.kind === 'in review') return { calls: { lo: 0, hi: 0, source: '' }, minutes: { lo: 0, hi: 0, source: '' }, sources: [] }
   if (step.kind === 'you') return null
   if (step.kind === 'session') {
@@ -80,7 +83,12 @@ function work(step: Step, state: StepState, costs: Costs): { calls: Range; minut
   const n = taskCount(step)
   const c = costs.callsPerTask
   const m = costs.minutesPerTask
-  return { calls: { lo: c.lo * n, hi: c.hi * n, source: c.source }, minutes: { lo: m.lo * n, hi: m.hi * n, source: m.source }, sources: [c.source, m.source] }
+  const most = step.reviewCap ?? Infinity
+  const r = costs.reviewCalls
+  return {
+    calls: { lo: c.lo * n, hi: c.hi * n, source: c.source }, minutes: { lo: m.lo * n, hi: m.hi * n, source: m.source }, sources: [c.source, m.source],
+    ...(step.then === 'pr' && step.review !== 'none' ? { review: { lo: Math.min(r.lo, most), hi: Math.min(r.hi, most), source: r.source } } : {}),
+  }
 }
 
 /** Throws when the costs table has a figure with no source or a bad figure. */
@@ -103,7 +111,11 @@ export function forecast(program: Program, states: StepState[], costs: Costs): F
     if (active.length === 0) return null
     return { lo: parts.reduce((a, w) => a + pick(w).lo, 0), hi: parts.reduce((a, w) => a + pick(w).hi, 0), source: src(costs) }
   }
-  const calls = sum((w) => w.calls, (c) => (c.session === null ? c.callsPerTask.source : `${c.callsPerTask.source}; ${c.session.calls.source}`))
+  const reviewed = [...works.values()].some((w) => w?.review)
+  const calls = sum(
+    (w) => ({ ...w.calls, lo: w.calls.lo + (w.review?.lo ?? 0), hi: w.calls.hi + (w.review?.hi ?? 0) }),
+    (c) => [c.callsPerTask, ...(c.session === null ? [] : [c.session.calls]), ...(reviewed ? [c.reviewCalls] : [])].map((x) => x.source).join('; '),
+  )
   const minutes = sum((w) => w.minutes, (c) => (c.session === null ? c.minutesPerTask.source : `${c.minutesPerTask.source}; ${c.session.minutes.source}`))
   const noFigure = left.filter((s) => s.kind !== 'you' && works.get(s.id) === null).map((s) => s.id)
 
