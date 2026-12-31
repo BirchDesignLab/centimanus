@@ -35,10 +35,11 @@ export type With = {
   rulings?: string[]
   problem?: string
   version?: number
+  plan?: string
 }
 
 export function viewWith(w: With): WorkView {
-  const parsed = parseProgram(JSON.stringify({ version: 1, name: 'site', repo: 'C:/work/example', base: 'main', atOnce: w.atOnce ?? 3, steps: w.steps }))
+  const parsed = parseProgram(JSON.stringify({ version: 1, name: 'site', repo: 'C:/work/example', base: 'main', atOnce: w.atOnce ?? 3, steps: w.steps, ...(w.plan === undefined ? {} : { plan: w.plan }) }))
   if (!parsed.ok) return assert.fail(JSON.stringify(parsed.problems))
   const byBranch = new Map<string, PullRequest[]>()
   if (Array.isArray(w.prs)) for (const p of w.prs) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p])

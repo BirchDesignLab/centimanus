@@ -54,7 +54,7 @@ export const ON_MS = 60 * 60_000
 // `engine folder` gives a fetch and a question to origin a minute each, the checkout five, and each question
 // about what goes along half a minute; ended sooner, it would leave half a folder.
 const FOLDER_MS = 15 * 60_000
-const SHOW_MS = 3 * 60_000
+export const SHOW_MS = 3 * 60_000
 // It may first keep the dead run's folder.
 const CLEAR_MS = 3 * 60_000
 const STOP_MS = 30_000
@@ -74,17 +74,17 @@ type Input<T> = { input: T } | { error: string }
 type Json = Record<string, unknown>
 
 // The object with these fields and no other, else null.
-function fields(v: unknown, must: string[], may: string[] = []): Json | null {
+export function fields(v: unknown, must: string[], may: string[] = []): Json | null {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
   const keys = Object.keys(v)
   return must.every((k) => keys.includes(k)) && keys.every((k) => must.includes(k) || may.includes(k)) ? (v as Json) : null
 }
-const word = (v: unknown, longest = 200): v is string => typeof v === 'string' && v !== '' && v.length <= longest
+export const word = (v: unknown, longest = 200): v is string => typeof v === 'string' && v !== '' && v.length <= longest
 const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= LONGEST_TEXT && !v.includes('\0')
-const isCap = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 1)
+export const isCap = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 1)
 const isRun = (v: unknown): v is string => typeof v === 'string' && ENGINE_RUN_ID.test(v)
 
-const NAMES = 'names are 1 to 200 characters, with no control characters, and do not start with "-"'
+export const NAMES = 'names are 1 to 200 characters, with no control characters, and do not start with "-"'
 const TEXT = `the words are 1 to ${LONGEST_TEXT.toLocaleString('en-US')} characters`
 
 // One length for all of them together: they go on one command line.
@@ -185,9 +185,9 @@ const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\
 const plain = (text: string): string => clean(text).slice(-2000)
 
 // Why a question to the engine gave no answer, in its own words when it had any.
-const wordsOf = (r: Ran, what: string): string => (r.timedOut ? `${what} took too long and was ended` : plain(r.stderr) || plain(r.stdout) || `${what} ended with ${r.code === null ? 'no code' : `code ${r.code}`} and said nothing`)
+export const wordsOf = (r: Ran, what: string): string => (r.timedOut ? `${what} took too long and was ended` : plain(r.stderr) || plain(r.stdout) || `${what} ended with ${r.code === null ? 'no code' : `code ${r.code}`} and said nothing`)
 
-const parsed = (text: string): Json | null => {
+export const parsed = (text: string): Json | null => {
   try {
     const v: unknown = JSON.parse(text)
     return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null
@@ -267,8 +267,8 @@ export interface GoOptions {
 type Ticket = { at: number; target: string; what: GoWhat; own: string | null; args: string[]; digest: string }
 
 const targetOf = (w: GoWhat): string => JSON.stringify('run' in w ? ['run', w.run] : ['step', w.step.project, w.step.program, w.step.id])
-const hashOf = (ticket: string): string => crypto.createHash('sha256').update(ticket, 'utf8').digest('hex').slice(0, 32)
-const refused = (error: string): GoRefused => ({ ok: false, error, key: false })
+export const hashOf = (ticket: string): string => crypto.createHash('sha256').update(ticket, 'utf8').digest('hex').slice(0, 32)
+export const refused = (error: string): GoRefused => ({ ok: false, error, key: false })
 const WAIT = 'another one is on its way: wait until it is over, then try again'
 const ON_ITS_WAY = 'a start of this is still on its way or at work: look at the inbox'
 
