@@ -336,6 +336,8 @@ function leftOf(b: Blocker, states: StepState[]): Left {
 
 function dutyOf(q: QueueItem, program: Program): Duty {
   switch (q.kind) {
+    // A facts file says nothing of checks, so no pull request is red here.
+    case 'red':
     case 'merge':
       return { ...q, text: `the merge of pull request #${q.pr.number} for ${q.step}: ${q.pr.url}${q.note ?? ''}` }
     case 'you': {
@@ -422,7 +424,7 @@ function supposedOf(c: Change, w: World, side: Side): Supposed {
 
 // ---------- the difference ----------
 
-const keyOf = (q: QueueItem): string => (q.kind === 'ruling' ? `ruling ${q.ruling}` : q.kind === 'merge' ? `merge ${q.step} ${q.pr.number}` : q.kind === 'you' ? `you ${q.step}` : `${q.kind} ${q.step} ${q.runId}`)
+const keyOf = (q: QueueItem): string => (q.kind === 'ruling' ? `ruling ${q.ruling}` : q.kind === 'merge' || q.kind === 'red' ? `merge ${q.step} ${q.pr.number}` : q.kind === 'you' ? `you ${q.step}` : `${q.kind} ${q.step} ${q.runId}`)
 
 // Whether an item might have been there for this step, though the step is not known.
 function mayAsk(w: World, s: StepState, q: QueueItem): boolean {

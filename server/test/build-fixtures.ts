@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { statementOf } from '../../atlas/src/work/assignments.ts'
 import { viewOf } from '../../atlas/src/work/view.ts'
+import type { Standing } from '../../conductor/src/checks.ts'
 import type { PullRequest } from '../../conductor/src/facts.ts'
 import { known, notKnown } from '../../conductor/src/known.ts'
 import type { Known } from '../../conductor/src/known.ts'
@@ -28,6 +29,8 @@ export type With = {
   atOnce?: number
   // A string: GitHub did not answer, with these words.
   prs?: PullRequest[] | string
+  // By the number of an open one.
+  standings?: Record<number, Standing>
   runs?: Record<string, Run[] | string>
   // Step id to who says they hold it.
   held?: Record<string, string>
@@ -56,6 +59,7 @@ export function viewWith(w: With): WorkView {
       rulings: known(w.rulings ?? []),
       done: known(w.done ?? []),
       runs,
+      ...(w.standings ? { standings: new Map(Object.entries(w.standings).map(([n, s]) => [Number(n), s])) } : {}),
     },
     statements: known(statements),
     read: { records: NOW - 3000, runs: NOW - 2000, pulls: NOW - 1000 },
@@ -64,6 +68,11 @@ export function viewWith(w: With): WorkView {
     sameFolder: (f) => f.replaceAll('\\', '/').toLowerCase(),
   })
 }
+
+/** What GitHub says of an open pull request: these checks failed, each with its own job of run 5. */
+export const failing = (names: string[], more: Partial<Standing> = {}): Standing => ({ head: null, conflicts: 'no', checks: { is: 'failed', running: false, failed: names.map((name, i) => ({ name, url: `https://github.com/o/r/actions/runs/5/job/${i + 1}` })) }, ...more })
+// Step a has a pull request open.
+export const stood = (standing: Standing, more: Partial<With> = {}): WorkView => viewWith({ steps: [step('a', [], { on: 'codex' }), step('b', ['a'])], prs: [{ ...open(7, 'b-a'), url: 'https://github.com/o/r/pull/7' }], standings: { 7: standing }, ...more })
 
 // One of each state a step can be drawn in.
 export const MIXED: With = {

@@ -4,7 +4,7 @@
 
 import path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { completeBranches, doneName, rulings, saidDone } from '../../../conductor/src/facts.ts'
+import { doneName, rulings, saidDone } from '../../../conductor/src/facts.ts'
 import { known, message, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import { PROGRAM_KIND, Usage, findProgram, gather } from '../../../conductor/src/main.ts'
@@ -22,7 +22,8 @@ import { workText } from './text.ts'
 import { viewOf } from './view.ts'
 import type { Input, View } from './view.ts'
 
-export type Env = Pick<ConductorEnv, 'records' | 'data' | 'gh' | 'alive'>
+// usual: the records file that a command in a terminal finds when it is given none.
+export type Env = Pick<ConductorEnv, 'records' | 'data' | 'gh' | 'alive'> & { usual: string }
 export type Io = { cwd: string; now: () => number; out: (text: string) => void; err: (text: string) => void; env: Env }
 
 // The names of the steps of every other program kept in the project: an assignment under one is that
@@ -79,14 +80,14 @@ export function readWork(name: string, only: string | undefined, env: Env, now: 
   const { program, project } = first
   const runs = now()
   let pulls = runs
-  const gh: Env['gh'] = (args, cwd) => {
+  const gh: Env['gh'] = (args, cwd, ms) => {
     pulls = now()
-    return env.gh(args, cwd)
+    return env.gh(args, cwd, ms)
   }
   // The records are closed by now: gather is given none, and what was read of them takes its place.
-  const facts = gather(program, project, notKnown('read apart'), { data: env.data, gh, alive: env.alive })
+  // The branches that statements name are asked for with it, so that one bound holds for all that is asked.
   const branches = (first.statements.known ? first.statements.value : []).flatMap((s) => ('branch' in s.said && s.said.branch !== null ? [s.said.branch] : []))
-  const prs = completeBranches(program.repo, facts.prs, branches, gh)
+  const facts = gather(program, project, notKnown('read apart'), { data: env.data, gh, alive: env.alive, now }, branches)
 
   // gh takes seconds, and somebody may take the work in them: what is decided on is read after it.
   const records = now()
@@ -97,7 +98,9 @@ export function readWork(name: string, only: string | undefined, env: Env, now: 
     project,
     program,
     problem: changed ?? late.problem,
-    facts: { ...facts, prs, rulings: late.rulings, done: late.done },
+    // The server names its file always and is told another data folder by its environment, so the two are compared.
+    ...(path.relative(env.usual, env.records) === '' ? {} : { db: env.records }),
+    facts: { ...facts, rulings: late.rulings, done: late.done },
     statements: late.statements,
     read: { records, runs, pulls },
     at: now(),

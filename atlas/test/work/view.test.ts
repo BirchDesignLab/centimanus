@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { Standing } from '../../../conductor/src/checks.ts'
 import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
@@ -54,7 +55,7 @@ const held = (o: { step?: string; ago?: number; request?: string; by?: string; m
   return [say('lead', `offer ${request}; to: ${by}`, o), say(by, `accept ${request}${o.more ?? ''}`, o)]
 }
 
-type With = { prs?: PullRequest[] | string; cut?: boolean; complete?: string[]; runs?: Record<string, Known<Run[]>>; said?: Known<Statement[]> | Statement[]; program?: Program; problem?: string; rulings?: Known<string[]>; in?: Record<string, Known<Run[]>> }
+type With = { prs?: PullRequest[] | string; standings?: [number, Standing][]; cut?: boolean; complete?: string[]; runs?: Record<string, Known<Run[]>>; said?: Known<Statement[]> | Statement[]; program?: Program; problem?: string; rulings?: Known<string[]>; in?: Record<string, Known<Run[]>> }
 // A folder as the tests write it: C:/work/... whatever drive or slash path.resolve gives it.
 const plain = (folder: string): string => path.resolve(folder).replace(/\\/g, '/').toLowerCase()
 function look(w: With = {}): View {
@@ -69,6 +70,7 @@ function look(w: With = {}): View {
       rulings: w.rulings ?? known([]),
       done: known([]),
       runs: new Map(Object.entries(w.runs ?? {})),
+      ...(w.standings ? { standings: new Map(w.standings) } : {}),
     },
     statements: Array.isArray(w.said) ? known(w.said) : (w.said ?? known([])),
     read: { records: NOW - 3, runs: NOW - 2, pulls: NOW - 1 },
@@ -503,13 +505,13 @@ test('what waits is the conductor\'s queue, in its order, each with the lines st
   assert.deepEqual(v.waiting.items, [
     { kind: 'merge', step: 'A', ruling: null, text: 'merge pull request #4 for A: https://example.test/pull/4', asks: [], runId: null, pull: { number: 4, url: 'https://example.test/pull/4' }, commands: [] },
     { kind: 'answer', step: 'B', ruling: null, text: `B: run ${RUN} ended without finishing (stopped) and asks 2 questions; it asks: Which tax? | And where?`, asks: ['Which tax?', 'And where?'], runId: RUN, pull: null, commands: [`npm run engine -- continue ${RUN} --answer <text>`] },
-    { kind: 'you', step: 'C', ruling: null, text: 'C is yours to do; then say it is done', asks: [], runId: null, pull: null, commands: ['npm run conduct -- done site C'] },
-    { kind: 'ruling', step: null, ruling: 'look', text: 'rule on "look"; D, E are ready but for it', asks: [], runId: null, pull: null, commands: ['npm run conduct -- rule site look --text <words>'] },
+    { kind: 'you', step: 'C', ruling: null, text: 'C is yours to do; then say it is done', asks: [], runId: null, pull: null, commands: ['npm run conduct -- done site C --project example'] },
+    { kind: 'ruling', step: null, ruling: 'look', text: 'rule on "look"; D, E are ready but for it', asks: [], runId: null, pull: null, commands: ['npm run conduct -- rule site look --project example --text <words>'] },
   ])
   const text = workText(v)
   assert.match(text, /^Waiting on you\n {2}- merge pull request #4 for A: https:\/\/example\.test\/pull\/4\n {2}- B: /m)
   assert.match(text, new RegExp(`^ {6}npm run engine -- continue ${RUN} --answer <text>$`, 'm'))
-  assert.match(text, /^ {6}npm run conduct -- rule site look --text <words>$/m)
+  assert.match(text, /^ {6}npm run conduct -- rule site look --project example --text <words>$/m)
   assert.doesNotMatch(text, /more may wait/)
 })
 
@@ -577,4 +579,14 @@ test('how many places are free is said apart from how many ready steps would sta
   assert.deepEqual([live.room, live.free], [0, 0])
   const taken = look({ program: program({ steps, atOnce: 3 }), said: held() })
   assert.deepEqual([taken.room, taken.free], [0, 2])
+})
+
+test('a pull request that cannot be merged waits as the conductor has it, with what failed on its step', () => {
+  const url = 'https://github.com/o/r/pull/4'
+  const standing: Standing = { head: REV, conflicts: 'no', checks: { is: 'failed', running: false, failed: [{ name: 'Build', url: 'https://github.com/o/r/actions/runs/5/job/6' }] } }
+  const v = look({ prs: [pr(4, 'site-a', { url })], standings: [[4, standing]] })
+  const s = step(v)
+  assert.deepEqual(s.eligibility.kind === 'in review' && s.eligibility.standing, standing)
+  assert.deepEqual(v.waiting.items.filter((i) => i.step === 'A').map((i) => [i.kind, i.pull, i.commands.map((c) => c.split('   ')[0])]), [['red', { number: 4, url }, ['gh run rerun 5 --failed --repo o/r', 'npm run conduct -- fix site A --on <claude|codex> --project example']]])
+  assert.match(workText(v), /- pull request #4 for A cannot be merged: .*; its checks failed: Build\n {6}gh run rerun 5 /)
 })

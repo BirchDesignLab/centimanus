@@ -41,9 +41,9 @@ function world(o: { gh?: unknown[] | ((args: string[], file: string) => unknown[
     const code = go({ cwd: root, now: () => (t += 1000), out: (s) => (out += s), err: (s) => (err += s) })
     return { code, out, err }
   }
-  const env = { records: file, data, gh, alive: () => true, exists: () => false }
+  const env = { records: file, usual: file, data, gh, alive: () => true, exists: () => false }
   const work = (...args: string[]) => cli((io) => run(['work', ...args], { ...io, env }))
-  const status = () => cli((io) => conduct(['status', 'site'], { ...io, env }))
+  const status = () => cli((io) => conduct(['status', 'site', '--project', o.project ?? 'example'], { ...io, env }))
   const program: Program = { version: 1, name: 'site', repo: `${root.replace(/\\/g, '/')}/example`, base: 'main', steps: [{ id: 'A', kind: 'session', branch: 'site-a' }], ...o.program }
   const inFile = (go: (db: DatabaseSync) => void): void => {
     const db = open(file)
@@ -114,11 +114,33 @@ test('reading changes no byte, makes no file, and starts nothing but gh pr list'
   const json = w.work('site', '--json')
   assert.deepEqual([text.code, json.code], [0, 0])
   assert.deepEqual(all(w.root), before)
-  assert.equal(w.calls.length, 2)
+  assert.equal(w.calls.length, 4)
   for (const c of w.calls) assert.deepEqual(c.slice(0, 2), ['pr', 'list'])
   const view = JSON.parse(json.out) as View
   assert.deepEqual(view.steps[0]?.revision, { known: true, value: { id: HEAD, pull: 4, state: 'OPEN', url: 'https://example.test/pull/4' } })
   assert.ok(view.sources.every((s) => s.known && s.at > T && s.at <= view.at))
+})
+
+test('all it asks gh has one bound, the branches that statements name among them', () => {
+  const given: (number | undefined)[] = []
+  const w = world({ gh: Array.from({ length: 300 }, (_, i) => pr(1000 + i, `old${i}`)) })
+  w.say('lead', 'offer A-1; to: lane two; branch: lane-two')
+  const env = { records: w.file, usual: w.file, data: w.data, alive: () => true, gh: ((_args, _cwd, ms) => (given.push(ms), (at += 30_000), { ok: true, out: JSON.stringify(Array.from({ length: 300 }, (_, i) => pr(1000 + i, `old${i}`))) })) as Runner }
+  let at = T
+  assert.equal(run(['work', 'site'], { cwd: w.root, now: () => at, out: () => {}, err: () => {}, env }), 0)
+  assert.deepEqual(given, [75_000, 45_000, 15_000], 'the list, the branch of the step, and the one in the statement')
+})
+
+test('the commands carry the project that was found, and the records file only when a terminal would not find it by itself', () => {
+  const w = world({ program: { steps: [{ id: 'A', kind: 'you' }] } })
+  const other = path.join(w.root, 'other.db')
+  fs.copyFileSync(w.file, other)
+  const said = (...args: string[]): string[] => (JSON.parse(w.work('site', '--json', ...args).out) as View).waiting.items.flatMap((i) => i.commands)
+  const own = ['npm run conduct -- done site A --project example']
+  assert.deepEqual(said(), own)
+  // As the server asks: it always names its file.
+  assert.deepEqual(said('--db', w.file), own)
+  assert.deepEqual(said('--db', other), [`${own[0]} --db ${other.replace(/\\/g, '/')}`])
 })
 
 test('no source under atlas/src starts a process or opens the records to write', () => {

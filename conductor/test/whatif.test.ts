@@ -557,3 +557,9 @@ test('an ended run of which it is not known what it came to, with no pull reques
   }
   assert.equal(w.difference.queue.stays.filter((q) => q.item.kind === 'look').length, 1)
 })
+
+test('a facts file says nothing of checks, so an open pull request waits for its merge and nothing more is said of it', () => {
+  const p = program([wave('a'), wave('b', ['merged:a'])])
+  const w = compare(p, { pullRequests: [pr(1, 'a')] }, [{ atOnce: 2 }])
+  assert.deepEqual(w.baseline.queue.map((q) => [q.kind, q.text]), [['merge', 'the merge of pull request #1 for a: https://example.com/pull/1']])
+})

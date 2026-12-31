@@ -63,6 +63,16 @@ npm run conduct -- add notes docs/examples/notes.md --id check --branch docs/rel
 
 The first prints the step, the version written, the `engine brief` command and the worktree to make before running it. The words of the brief are kept as the record `notes/draft`. The second names no vendor and no cap, so it says the command has a gap to fill in, and it writes nothing. Neither starts anything or asks GitHub.
 
+## When a pull request cannot be merged
+
+Checks fail and branches drift. `status` then does not ask for the merge. It says that the pull request cannot be merged, names what failed, and prints two commands: one that runs the failed checks again, for nothing, and one that makes a brief.
+
+```powershell
+npm run conduct -- fix <program> <step>
+```
+
+That reads the end of each failed job's log, keeps a brief that says what went wrong and what to do, and prints the paid `engine brief` command with what to do first. It starts nothing. For conflicts, name Claude: `--on claude`. [What it reads and what goes into the brief](../conductor/README.md#a-pull-request-that-cannot-be-merged).
+
 ## Let two writers disagree
 
 Two sessions read the same note. One remembers migrations and one remembers rollback. Use a second empty file so the example IDs start at 1.

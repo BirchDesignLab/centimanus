@@ -706,6 +706,13 @@ export interface WorkReview {
   args: 'same' | 'new' | 'either'
   head: string | null
 }
+// What GitHub says of an open pull request, for the commit it stands at: what its checks came to (`running`
+// beside those that failed: others have not ended), and whether it has conflicts.
+export interface WorkStanding {
+  head: string | null
+  checks: { is: 'passed' | 'running' | 'none' } | { is: 'failed'; failed: { name: string; url: string }[]; running: boolean } | { is: 'not known'; why: string }
+  conflicts: 'yes' | 'no' | 'not known'
+}
 // The conductor's state of a step. `reason` says it in words.
 export type WorkEligibility = { step: string; reason: string } & (
   | { kind: 'done'; by: 'merge' | 'said'; pr?: WorkPrRef }
@@ -713,7 +720,8 @@ export type WorkEligibility = { step: string; reason: string } & (
   | { kind: 'ready'; owner: 'conductor' | 'developer' }
   | { kind: 'running'; runId: string }
   | { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: WorkReview; before?: { runId: string; complete: boolean } }
-  | { kind: 'in review'; pr: WorkPrRef; note?: string }
+  // `after`: the step's newest run, beside a pull request that cannot be merged, when that run stopped or died.
+  | { kind: 'in review'; pr: WorkPrRef; note?: string; standing?: WorkStanding; after?: { runId: string; died: boolean; how: string } }
   | { kind: 'not known'; because: string[]; holdsSlot: boolean; ended?: string }
 )
 
@@ -807,9 +815,9 @@ export interface WorkStep {
   // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[]; again?: { run: string; launch: WorkLaunch } }
 }
-// One thing that waits on the developer. `commands` are the lines `conduct status` prints for it.
+// One thing that waits on the developer. `red`: a pull request that cannot be merged as it stands. `commands` are the lines `conduct status` prints for it.
 export interface WorkWaiting {
-  kind: 'merge' | 'answer' | 'look' | 'pull-request' | 'you' | 'ruling'
+  kind: 'red' | 'merge' | 'answer' | 'look' | 'pull-request' | 'you' | 'ruling'
   step: string | null
   ruling: string | null
   text: string

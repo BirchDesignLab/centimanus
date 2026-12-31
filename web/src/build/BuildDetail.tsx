@@ -9,7 +9,7 @@ import { DoneStep, GoOnRun, Own, RuleOn, StartStep, StopRun, StopSaid, useSentOf
 import { useLefts } from './goStore.ts'
 import { diedStop, fillOf, leftOf, offers, stopOf } from './goWords.ts'
 import type { Stop } from './goWords.ts'
-import { commandLine, itemKey, itemTargets, itemTitle, linkOf, needsWords, offerOf, readWords, stepName, thenWords, waitingCommands, whoLines, withheld } from './words.ts'
+import { commandLine, itemKey, itemTargets, itemTitle, linkOf, needsWords, offerOf, readWords, redWords, stepName, thenWords, waitingCommands, whoLines, withheld } from './words.ts'
 import type { Stale } from './words.ts'
 
 function Command({ text }: { text: string }) {
@@ -130,6 +130,7 @@ export function BuildDetail({ view, pick, stale, now, rows, onChanged }: Props) 
 
 function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: WorkStep; stale: Stale | null; now: number; rows: Rows; onChanged: () => void }) {
   const e = s.eligibility
+  const red = redWords(e) !== null
   const waits = view.waiting.items.filter((w) => itemTargets(view, w).includes(s.step))
   const offer = offerOf(view, s, stale)
   const why = withheld(s)
@@ -218,8 +219,20 @@ function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: 
       <p className="build__why">{e.reason}</p>
       {e.kind === 'in review' && linkOf(e.pr.url) && (
         <p>
-          <Link url={e.pr.url}>Open pull request #{e.pr.number}</Link>. You merge it on GitHub.
+          <Link url={e.pr.url}>Open pull request #{e.pr.number}</Link>. {red ? 'It cannot be merged as it stands.' : e.standing?.checks.is === 'running' ? 'Its checks still run.' : 'You merge it on GitHub.'}
         </p>
+      )}
+      {e.kind === 'in review' && e.standing?.checks.is === 'failed' && (
+        <div className="build__withheld">
+          <p className="caps">Checks that failed</p>
+          <ul>
+            {e.standing.checks.failed.map((c, i) => (
+              <li key={i}>
+                <Link url={c.url}>{c.name}</Link>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {waits.map((w) => (
         <SaidOn key={itemKey(w)} view={view} w={w} stale={stale} rows={rows} />

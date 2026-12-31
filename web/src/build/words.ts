@@ -3,7 +3,7 @@
 // network, no clock. What it says comes from the server's answer; what is not known is said as that,
 // and is never drawn as done, ready or waiting.
 
-import type { WorkBlocker, WorkProgramAnswer, WorkProgramRow, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
+import type { WorkBlocker, WorkEligibility, WorkProgramAnswer, WorkProgramRow, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
 import { ago } from '../time.ts'
 
 const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten']
@@ -82,13 +82,25 @@ const named = (view: WorkView, id: string): string => {
 export type Is = 'done' | 'running' | 'review' | 'stopped' | 'ready' | 'held' | 'waits' | 'yours' | 'unknown'
 export type Look = { is: Is; says: string; name: string }
 
+/** What keeps an open pull request from being merged, in a few words, or null. */
+export function redWords(e: WorkEligibility): string | null {
+  if (e.kind !== 'in review' || !e.standing) return null
+  const failed = e.standing.checks.is === 'failed'
+  if (e.standing.conflicts === 'yes') return failed ? 'has conflicts, and its checks failed' : 'has conflicts'
+  return failed ? 'failed its checks' : null
+}
+
 function lookOf(view: WorkView, s: WorkStep, old: boolean): Look {
   const is = (state: Is, says: string): Look => ({ is: state, says, name: stepName(s) })
   const e = s.eligibility
   if (e.kind === 'done') return is('done', e.pr ? `#${e.pr.number} is merged` : 'said done')
   if (e.kind === 'running') return is('running', 'running')
   if (e.kind === 'stopped') return is('stopped', e.asks.length > 0 ? 'stopped, asks you' : e.died ? 'the run died' : e.review ? 'review not approved' : 'stopped')
-  if (e.kind === 'in review') return is('review', `#${e.pr.number} waits for your merge`)
+  if (e.kind === 'in review') {
+    const red = redWords(e)
+    if (red) return is('stopped', `#${e.pr.number} ${red}`)
+    return is('review', e.standing?.checks.is === 'running' ? `#${e.pr.number} runs its checks` : `#${e.pr.number} waits for your merge`)
+  }
   if (e.kind === 'not known') return is('unknown', s.process.seen === 'live' ? 'not known, a run is live' : 'not known')
   // It waits or is ready: who says they have it comes first.
   if (!s.ownership.known) return is('unknown', 'who has it is not known')
@@ -132,6 +144,7 @@ export function itemTitle(view: WorkView, w: WorkWaiting): string {
   if (w.kind === 'ruling') return `Rule on ${w.ruling}`
   const name = named(view, w.step ?? '')
   if (w.kind === 'merge') return `Merge ${name}`
+  if (w.kind === 'red') return `Mend ${name}`
   if (w.kind === 'answer') return w.asks.length > 0 ? `Answer ${name}` : `${name} stopped`
   if (w.kind === 'look') return `Look at ${name}`
   if (w.kind === 'pull-request') return `Open a pull request for ${name}`
@@ -158,6 +171,10 @@ export function freed(view: WorkView, supposed: ReadonlySet<string>): { start: s
 export function freeWords(view: WorkView, w: WorkWaiting, stale: Stale | null): string {
   if (w.kind === 'answer') return 'It goes on from there'
   if (w.kind === 'look') return 'Its run ended; what it came to is not known'
+  if (w.kind === 'red') {
+    const e = view.steps.find((s) => s.step === w.step)?.eligibility
+    return `Its pull request ${(e && redWords(e)) ?? 'cannot be merged'}`
+  }
   if (w.kind === 'pull-request') return 'Its run finished with no pull request'
   const { start, yours } = freed(view, new Set([itemKey(w)]))
   const alone = [...start, ...yours].map((id) => named(view, id))
@@ -242,7 +259,8 @@ export function withheld(s: WorkStep): string[] {
 
 /**
  * The commands of a thing that waits, or why none is offered. A step that somebody else holds has none,
- * and the paid one that goes on from a run is not copied from a reading that is old.
+ * and the paid ones, that go on from a run or mend a pull request, are not copied from a reading that is old.
+ * The address of a check (`# see`) is no command: the step's own part has it as a link.
  */
 export function waitingCommands(view: WorkView, w: WorkWaiting, stale: Stale | null): { commands: string[]; why: string | null } {
   const none = (why: string): { commands: string[]; why: string } => ({ commands: [], why })
@@ -252,19 +270,19 @@ export function waitingCommands(view: WorkView, w: WorkWaiting, stale: Stale | n
     if (holders.length > 0) return none(`${list(holders.map((h) => h.who))} ${holders.length === 1 ? 'says they hold' : 'say they hold'} this step, so no command is offered.`)
     if (offers[0]) return none(`This step is offered to ${offers[0].to}, so no command is offered.`)
   }
-  if (w.kind === 'answer') {
+  if (w.kind === 'answer' || w.kind === 'red') {
     if (s && !s.ownership.known) return none('Who holds this step is not known, so no command is offered.')
-    if (stale) return none('This is from an older reading. Read again before you go on with the run.')
+    if (stale) return none(`This is from an older reading. Read again before you ${w.kind === 'red' ? 'mend it' : 'go on with the run'}.`)
   }
-  return { commands: w.commands, why: null }
+  return { commands: w.commands.filter((c) => !c.startsWith('# see ')), why: null }
 }
 
 /** One of the conductor's lines as what is copied, and what it says beside that. */
 export function commandLine(line: string): { command: string; note: string | null } {
   const again = /^then start it again: (.+)$/.exec(line)
   if (again) return { command: again[1] as string, note: 'Then start it again:' }
-  const noted = /^(.*?)\s{3,}\((.*)\)$/.exec(line)
-  return noted ? { command: noted[1] as string, note: noted[2] as string } : { command: line, note: null }
+  const noted = /^(.*?)\s{3,}(?:\((.*)\)|# (.*))$/.exec(line)
+  return noted ? { command: noted[1] as string, note: (noted[2] ?? noted[3]) as string } : { command: line, note: null }
 }
 
 export const needsWords = (view: WorkView, s: WorkStep): string => (s.needs.length === 0 ? 'nothing' : list(s.needs.map((n) => (n.kind === 'ruled' ? `the ruling ${n.name}` : named(view, n.name)))))
@@ -349,7 +367,9 @@ export function rowWords(row: WorkProgramRow, held: Held | undefined): RowWords 
   const n = a.view.waiting.items.length
   const unsure = unsureOf(a.view)
   const stale = staleOf(held) !== null
-  if (n > 0) return { text: `${things(n)} ${stale ? 'waited' : n === 1 ? 'waits' : 'wait'} on you${unsure ? ', maybe more' : ''}`, tone: 'warm' }
+  const red = a.view.waiting.items.filter((w) => w.kind === 'red').length
+  const mend = red === 0 ? '' : `, ${small(red)} to mend`
+  if (n > 0) return { text: `${things(n)} ${stale ? 'waited' : n === 1 ? 'waits' : 'wait'} on you${mend}${unsure ? ', maybe more' : ''}`, tone: 'warm' }
   if (unsure) return { text: 'Not all is known', tone: 'clay' }
   return { text: stale ? 'Nothing waited on you' : 'Nothing waits on you', tone: 'plain' }
 }
