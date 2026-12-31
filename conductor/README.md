@@ -364,7 +364,7 @@ A pull request from the step's branch into another base is not looked at, as in 
 
 ## Execution boundary
 
-The conductor records programs, plans, briefs, completions and rulings through records. It reads GitHub and the run folders to calculate status. A person or authorized session chooses whether to execute a printed command. Forecasts are estimates, and automatic launch and a program view in the inbox remain [future work](../docs/roadmap.md).
+The conductor records programs, plans, briefs, completions and rulings through records. It reads GitHub and the run folders to calculate status. A person or authorized session chooses whether to execute a printed command. The inbox shows programs, and a paired browser can start a step from its page; the conductor itself starts nothing. Forecasts are estimates, and automatic launch remains [future work](../docs/roadmap.md).
 
 ## Code map
 
