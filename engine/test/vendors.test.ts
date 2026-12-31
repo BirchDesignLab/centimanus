@@ -120,23 +120,39 @@ test("the conductor's vendors are the engine's", () => {
 // What follows from which vendor it is, is a fact in its row (seats/vendors.ts) or its adapter's own form.
 // A file that must compare all the same is named here, with one line that says why.
 const COMPARES: Record<string, string> = {}
-const NAME = `(['"\`])(?:${VENDOR_NAMES.join('|')})\\1`
+const IDS = VENDOR_NAMES.join('|')
+// A vendor's id or its printed name, written out; or one taken from its row or from DEFAULT_VENDOR.
+const NAME = `(['"\`])(?:${[...VENDOR_NAMES, ...VENDOR_NAMES.map((v) => VENDORS[v].name)].join('|')})\\1`
+const TAKEN = `(?:\\bDEFAULT_VENDOR\\b|\\bVENDORS(?:\\??\\.(?:${IDS})\\b|\\[\\s*['"\`](?:${IDS})['"\`]\\s*\\])(?:\\??\\.\\w+)*)`
 const COMPARED = [
-  new RegExp(`[=!]==?\\s*${NAME}`),
-  new RegExp(`${NAME}\\s*[=!]==?`),
-  new RegExp(`\\bcase\\s+${NAME}`),
-  new RegExp(`\\.(?:has|includes|startsWith|endsWith|indexOf)\\(\\s*${NAME}`),
-  new RegExp(`\\[\\s*${NAME}[^\\]]*\\](?:\\s*as const\\s*\\))?\\.(?:includes|indexOf|some|find)\\(`),
-  new RegExp(`${NAME}\\s*\\|\\s*(['"])(?:${VENDOR_NAMES.join('|')})\\2`), // a copy of the type
-]
-const compares = (line: string): boolean => !/^\s*(\/\/|\*|\/\*)/.test(line) && COMPARED.some((r) => r.test(line))
+  `[=!]==?\\s*(?:${NAME}|${TAKEN})`,
+  `(?:${NAME}|${TAKEN})\\s*[=!]==?`,
+  `\\bcase\\s+(?:${NAME}|${TAKEN})`,
+  `\\.(?:has|includes|startsWith|endsWith|indexOf)\\(\\s*${NAME}`,
+  `\\[\\s*${NAME}[^\\]]*\\](?:\\s*as const\\s*\\))?\\.(?:includes|indexOf|some|find)\\(`,
+  `${NAME}\\s*\\|\\s*(['"])(?:${IDS})\\2`, // a copy of the type
+].map((r) => new RegExp(r, 'g'))
+// The lines of a text where a comparison begins. Comment lines are blanked and the rest is read whole, since
+// one may be broken over two lines.
+const compares = (text: string): number[] => {
+  const code = text.replace(/^[ \t]*(?:\/\/|\*|\/\*).*$/gm, '')
+  return [...new Set(COMPARED.flatMap((r) => [...code.matchAll(r)].map((m) => code.slice(0, m.index).split('\n').length)))].sort((a, b) => a - b)
+}
 
 test("no file of the engine compares with a vendor's name", () => {
-  for (const line of ["if (seat === 'claude') x()", "  'codex' !== v", "case 'codex':", "seats.has('claude')", "(['claude', 'codex'] as const).includes(v)", "type Vendor = 'claude' | 'codex'"]) assert.ok(compares(line), line)
-  for (const line of ["// seat === 'claude'", "signIn('claude', bin)", "{ seat: 'claude' }"]) assert.ok(!compares(line), line)
+  for (const made of [
+    "if (seat === 'claude') x()", "  'codex' !== v", "case 'codex':", "seats.has('claude')", "(['claude', 'codex'] as const).includes(v)", "type Vendor = 'claude' | 'codex'",
+    'if (vendor === DEFAULT_VENDOR) x()', 'DEFAULT_VENDOR !== r.seat', 'case DEFAULT_VENDOR:',
+    'row === VENDORS.codex', 'VENDORS.claude.name !== row.name', "seat != VENDORS['codex'].program", 'case VENDORS.codex.name:',
+    "row.name === 'Codex'", "'Claude' !== row.name", "switch (row.name) {\n  case 'Claude':",
+    "seat.name ===\n  'claude'", 'vendor\n  !== DEFAULT_VENDOR', "seat ===\n  // why\n  'codex'", "type V =\n  | 'claude'\n  | 'codex'",
+  ]) assert.equal(compares(made).length, 1, made)
+  for (const made of ["// seat === 'claude'", "  * row.name === 'Codex'", "signIn('claude', bin)", "{ seat: 'claude' }", 'const v = DEFAULT_VENDOR', 'x ??= DEFAULT_VENDOR', 'VENDORS.codex.models', 'n === VENDORS[v].budget.reserve', "admit('Claude', limits)"]) assert.deepEqual(compares(made), [], made)
   const src = path.join(import.meta.dirname, '../src')
-  const found = fs.readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).flatMap((f) =>
-    fs.readFileSync(path.join(src, f), 'utf8').split('\n').flatMap((line, i) => (compares(line) ? [{ file: f.replaceAll('\\', '/'), at: `${i + 1}: ${line.trim()}` }] : [])))
+  const found = fs.readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).flatMap((f) => {
+    const text = fs.readFileSync(path.join(src, f), 'utf8')
+    return compares(text).map((n) => ({ file: f.replaceAll('\\', '/'), at: `${n}: ${text.split('\n')[n - 1]?.trim()}` }))
+  })
   assert.deepEqual(found.filter((x) => !(x.file in COMPARES)), [], 'make it a fact in the row of seats/vendors.ts')
   assert.deepEqual(Object.keys(COMPARES).filter((f) => !found.some((x) => x.file === f)), [], 'named here and compares no more')
 })
