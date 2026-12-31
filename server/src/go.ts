@@ -275,6 +275,9 @@ const ON_ITS_WAY = 'a start of this is still on its way or at work: look at the 
 // What ahead.ts asks of the atlas's answer that a look or a go is about to go by: null, or why not. And who it
 // tells of the engine it started.
 type Beside = { ask?: (a: WorkProgramAnswer) => string | null; out?: (s: Extract<Started, { ok: true }>) => void }
+// The last start from here for a step, or for a run that was gone on from: what it was to do once complete, and how its
+// engine ended, null while that is out. Of those that this server began, and of no other.
+export type Begun = { step: Extract<GoWhat, { step: unknown }>['step'] | null; run: string | null; then: string | null; ended: { at: number; code: number | null } | null }
 export interface GoWay {
   // The key first, then one of its kind at a time.
   held<T>(kind: string, key: string, act: () => Promise<T>): Promise<T | GoRefused>
@@ -283,14 +286,16 @@ export interface GoWay {
   filled(launch: WorkLaunch, w: Pick<Extract<GoWhat, { step: unknown }>, 'on' | 'cap' | 'push'>): { args: string[] } | { error: string }
   lookAt(what: GoWhat, beside?: Beside): Promise<GoLookAnswer>
   startOf(ticket: string, beside?: Beside): Promise<GoStartAnswer>
+  begun(): Begun[]
 }
 
 export function createGo(o: GoOptions): Go & { way: GoWay } {
   const now = o.now ?? (() => Date.now())
   const dir = path.join(o.data, 'go')
   const tickets = new Map<string, Ticket>()
-  // The engines started from here that have not ended, by what they were started for.
-  const out = new Set<string>()
+  // The engines started from here, by what they were started for.
+  const begun = new Map<string, Begun>()
+  const isOut = (target: string): boolean => begun.get(target)?.ended === null
   // What is on its way: a look, a start, an act, and each stop by its run, so that nothing keeps a live run from being stopped.
   const busy = new Set<string>()
   // Whoever waits for its turn, told each time one of those is over.
@@ -399,7 +404,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
 
   async function lookAt(what: GoWhat, { ask }: Beside = {}): Promise<GoLookAnswer> {
     const target = targetOf(what)
-    if (out.has(target) || onItsWay(target)) return refused(ON_ITS_WAY)
+    if (isOut(target) || onItsWay(target)) return refused(ON_ITS_WAY)
     let args: string[]
     let folder: GoLook['folder'] = null
     let own: string | null = null
@@ -476,7 +481,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     // Used from here on, whatever comes of it.
     tickets.delete(hash)
     if (!t || now() - t.at >= TICKET_MS) return not('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
-    if (out.has(t.target) || onItsWay(t.target)) return not(ON_ITS_WAY)
+    if (isOut(t.target) || onItsWay(t.target)) return not(ON_ITS_WAY)
     if ('run' in t.what) {
       const l = await o.runs.left(t.what)
       if ('why' in l) return not(l.why)
@@ -510,11 +515,13 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
   async function waitFor(s: Extract<Started, { ok: true }>, t: Ticket, file: (kind: string) => string): Promise<GoStartAnswer> {
     // Any other look at the same thing was of how it stood before this.
     for (const [k, other] of tickets) if (other.target === t.target) tickets.delete(k)
-    out.add(t.target)
+    const then = t.args.indexOf('--then')
+    const b: Begun = { step: 'step' in t.what ? t.what.step : null, run: 'run' in t.what ? t.what.run : null, then: then === -1 ? null : (t.args[then + 1] ?? null), ended: null }
+    begun.set(t.target, b)
     let ended: { code: number | null } | null = null
     void s.exited.then((code) => {
       ended = { code }
-      out.delete(t.target)
+      b.ended = { at: now(), code }
       try {
         fs.rmSync(file('on'), { force: true })
       } catch {
@@ -549,7 +556,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
   const inIt = (i: InProgram): string[] => ['--project', i.project, '--db', o.db, '--who', WHO]
 
   return {
-    way: { held, turn, filled, lookAt, startOf },
+    way: { held, turn, filled, lookAt, startOf, begun: () => [...begun.values()] },
     look: ({ key, what }) => held('look', key, () => lookAt(what)),
     async start({ key, ticket }) {
       const got = await held('start', key, () => startOf(ticket), () => usedBefore(ticket))

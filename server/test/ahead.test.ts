@@ -345,6 +345,72 @@ test('anything else against such a step stops it at once, and so does its end', 
   ended(late, 'time', /its time is over/, null)
 })
 
+// ---------- what the person starts by hand meanwhile ----------
+
+test('a named step that the person started by hand is waited for between two runs of its launch, and until its pull request shows', async (t) => {
+  for (const [code, then] of [[0, 'pr'], [0, 'push'], [3, 'pr']] as const) {
+    const r = rig(t, { steps: [step('a', [], { then }), step('b', ['a'])] })
+    const { ticket } = await r.looked()
+    const l = await r.go.look({ key: KEY, what: { step: { project: 'example', program: 'site', id: 'a' } } })
+    assert.ok(l.ok && l.ticket)
+    const got = await r.go.start({ key: KEY, ticket: l.ticket })
+    assert.ok(got.ok)
+    assert.ok((await r.ahead.start({ key: KEY, ticket })).ok)
+    await r.settled()
+    // Its first run is over, and its review has not begun.
+    r.world.runs.a = [other(got.run, { what: known('complete') })]
+    await r.minute()
+    assert.deepEqual([r.state().live, r.started(), r.state().waits[0]], [true, [], 'a: its run is at work'], `${code} ${then}`)
+    r.later(30_000)
+    r.outs[0]?.exit(code)
+    await new Promise((go) => setImmediate(go))
+    await r.next()
+    if (code !== 0 || then !== 'pr') {
+      ended(r, 'stop', /^a: run en_\w+ finished and branch b-a has no open or merged pull request/, 'a')
+      continue
+    }
+    assert.match(r.state().waits[0] as string, LATE)
+    r.world.prs = [open(5, 'b-a')]
+    await r.next()
+    r.merge('a')
+    await r.minute()
+    assert.deepEqual(r.started(), ['b'])
+  }
+})
+
+test('one for a step of the same name in another build is nothing to it', async (t) => {
+  const r = rig(t, { steps: [step('a')] })
+  const l = await r.go.look({ key: KEY, what: { step: { project: 'example', program: 'other', id: 'a' } } })
+  assert.ok(l.ok && l.ticket)
+  assert.ok((await r.go.start({ key: KEY, ticket: l.ticket })).ok)
+  r.world.runs = {}
+  await r.yes()
+  assert.deepEqual(r.started(), ['a'])
+})
+
+test('one for a step of this program that is not named takes a place of it', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b')], atOnce: 1 })
+  const { ticket } = await r.looked({ steps: [{ id: 'b' }] })
+  const l = await r.go.look({ key: KEY, what: { step: { project: 'example', program: 'site', id: 'a' } } })
+  assert.ok(l.ok && l.ticket)
+  const got = await r.go.start({ key: KEY, ticket: l.ticket })
+  assert.ok(got.ok)
+  r.world.runs.a = [other(got.run, { what: known('complete') })]
+  assert.ok((await r.ahead.start({ key: KEY, ticket })).ok)
+  await r.settled()
+  assert.deepEqual([r.started(), r.state().waits], [[], ['b: the program runs 1 at once']])
+  r.outs[0]?.exit(0)
+  await new Promise((go) => setImmediate(go))
+  // Gone on from by hand, a run is the step's by what the atlas has of it.
+  const { begun } = r.go.way
+  r.go.way.begun = () => [...begun(), { step: null, run: got.run, then: null, ended: null }]
+  await r.minute()
+  assert.deepEqual([r.started(), r.state().waits], [[], ['b: the program runs 1 at once']])
+  r.go.way.begun = begun
+  await r.minute()
+  assert.deepEqual(r.started(), ['b'])
+})
+
 // ---------- the cap ----------
 
 test('what it has used is what was really paid, and for a run that is out the most it can take', async (t) => {
