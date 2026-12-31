@@ -14,8 +14,9 @@ A green run, a merged PR and a human decision mean different things. The conduct
 | The program | JSON, kept in the records as kind `program` (see `records/`) |
 | The developer's words | records of kind `ruling` and `done` |
 | A step's brief, as it was asked | records of kind `brief`, named `<program>/<step>` |
+| The brief that mends a step's pull request | records of kind `brief`, named `<program>/<step>/fix`, and a file under `briefs/` in the data folder |
 | A plan, as it was when the program was made from it | records of kind `plan`, named after the program |
-| Pull requests | one `gh pr list` call, the only process it starts |
+| Pull requests | one `gh pr list` call, and one more for the checks of those that are open. `gh` is the only process it starts |
 | Runs | the engine's registrations and journals under the data folder, read only |
 | The code | `conductor/src/` |
 | The tests | `conductor/test/` |
@@ -24,7 +25,7 @@ The conductor may import `records/`. It never imports `engine/` or `server/`; th
 
 ## Commands
 
-`put`, `add`, `plan`, `status`, `dry`, `done` and `rule` read and write the records file (`--db <file>`, else the machine's). A program is found by its name; `--project <p>` says which when two projects keep one of that name. `add`, `plan`, `done` and `rule` take `--who <text>`.
+`put`, `add`, `plan`, `status`, `dry`, `done`, `rule` and `fix` read and write the records file (`--db <file>`, else the machine's). A program is found by its name; `--project <p>` says which when two projects keep one of that name. `add`, `plan`, `done`, `rule` and `fix` take `--who <text>`.
 
 ```
 npm run conduct -- check <file>
@@ -140,6 +141,11 @@ npm run conduct -- rule <name> <ruling> --text <words>
 The developer makes a ruling, which unlocks every step that needs `ruled:<ruling>`. Ruling again writes over the first.
 
 ```
+npm run conduct -- fix <name> <step> [--on claude|codex] [--project <p>] [--who <text>]
+```
+Makes the brief that mends a pull request that cannot be merged, and prints the engine's command for it. See [A pull request that cannot be merged](#a-pull-request-that-cannot-be-merged).
+
+```
 npm run conduct -- whatif <program.json> --facts <facts.json> --change <change.json> [--json]
 ```
 What a decision would unlock, from three files and nothing else. See [What if](#what-if).
@@ -224,6 +230,7 @@ Facts it reads, each of which may be not known:
 | fact | from |
 | --- | --- |
 | pull requests | `gh pr list --state all --limit 300`, and when the list is cut at the limit one `--head <branch>` call per step branch that shows no merge into `base` in it |
+| checks and conflicts | `gh pr list --state open --base <base> --limit 100`, only when a step has a pull request open into `base` |
 | rulings | records of kind `ruling` in the project |
 | dones | records of kind `done`, named `<program>/<step>` |
 | runs | `engine-runs/*.json` registrations whose repo is the step's folder, each run's `journal.jsonl` and `result.json` (from the copy the engine keeps under `engine-runs/<run id>/` once the run folder is gone), and whether its owner process is alive |
@@ -237,13 +244,39 @@ flowchart TD
   R["rulings and dones (records)"] --> F
   E["engine run folders"] --> F
   F --> S["state per step, derived each time"]
-  S --> Q["waiting on you: merge, answer, open a pull request, you step, ruling"]
+  S --> Q["waiting on you: mend, merge, answer, open a pull request, you step, ruling"]
   S --> M["may start: ready steps up to atOnce less running"]
   S --> D["dry: forecast with costs table"]
   M --> C["prints the engine command; starts nothing"]
 ```
 
 A step that is not known only through a need does not hold a slot. A step not known through its own pull requests or runs may be running, so it does, unless its newest run surely ended and only what it came to is not known.
+
+## A pull request that cannot be merged
+
+For the steps with a pull request open into `base`, one more `gh pr list` asks what its checks came to, for the commit it stands at now, and whether it has conflicts. The step stays `in review`, and what other steps wait for is still the merge. What waits on you changes:
+
+| GitHub says | on your queue |
+| --- | --- |
+| a check failed, also while others still run, or there are conflicts | `red`, in place of the merge, with what failed |
+| the checks still run | nothing yet: the step says that they run |
+| all passed | the merge |
+| there are no checks, or it could not be read | the merge, and its words say which |
+
+A check counts by its newest run. `SUCCESS`, `NEUTRAL` and `SKIPPED` are good, every other end is a failure, and a word that is not in the table (`src/checks.ts`) is not known, never passed. So are the checks of a pull request with 100 or more of them and none failed, since `gh` lists no more than that. Whether there are conflicts is not known while GitHub works it out: that is said and holds nothing back.
+
+Under a red one stands the way on, the free one first:
+
+```
+gh run rerun <run> --failed --repo <owner/repo>
+npm run conduct -- fix <program> <step>
+```
+
+A check can fail by chance, so run it again first. For conflicts there is only the second. When the step's newest run stopped or died, the red one names it: see to that run before you start another beside it. While a run of the step is live, the step is `running` and nothing is offered.
+
+`fix` writes the brief and starts nothing. The brief says which pull request, branch and base, what failed, and what to do: find the cause, mend it on this branch, and change nothing when the cause is not in it. For conflicts: merge the base in, never rebase. The end of each failed job's log goes with it (`gh run view --job <id> --log-failed`), up to 8 of them, 12,000 characters each and 40,000 in all. What was cut, or could not be read, is said. A log is somebody else's text: it stands in a fence that it cannot close, marked as data, and no part of it goes into a command.
+
+The command is that of a session step with this brief: one call, `--then push`, in the step's folder, on the vendor that the step's `on` or `builds` names. Where it names none, say `--on`. **Conflicts go to Claude alone**: git keeps a merge under way in its own folder, where a Codex seat cannot write from a worktree, so for a step that Codex built say `--on claude`. Before the command stands what you do first: make the folder if it is gone, switch it to the branch if it is on another, and bring it to where the pull request stands, with nothing uncommitted.
 
 ## What if
 
@@ -357,6 +390,8 @@ A pull request from the step's branch into another base is not looked at, as in 
 - A program that fails its check is refused with every problem, as a value and never a throw: bad JSON, unknown keys, wrong types, wrong fields for a kind, duplicate ids, branches or folders, bad task names, needs on missing steps, and cycles (exactly the steps in the circle are named). Proved in `conductor/test/program.test.ts`.
 - Reading runs writes nothing, and a run that cannot be read is never taken for no run. Proved in `conductor/test/runs.test.ts`.
 - `gh` is the only process started, and by `facts.ts` alone; the conductor imports `records/` and never `engine/` or `server/`. Proved in `conductor/test/main.test.ts`.
+- A check's word that is not known never makes a pull request look good, what could not be read is never "none", and a run's or a job's number is taken only from an address of the pull request's own repository. Proved in `conductor/test/checks.test.ts`.
+- A log in a brief cannot close its fence, and nothing of it is in a printed command. Proved in `conductor/test/fix.test.ts`.
 - `status` prints the engine command with only the flags the step names, a plan path resolved against the repo, and a continue command that matches what the engine accepts. Proved in `conductor/test/main.test.ts`.
 - A printed engine command read back by PowerShell and by Git Bash gives the arguments of `engineArgs`, and every word with a form arrives whole. Proved in `conductor/test/command.test.ts`, where each shell is there.
 - Every forecast figure carries its source, and a costs table with a figure that has none is refused. Proved in `conductor/test/forecast.test.ts`.
@@ -368,7 +403,7 @@ A pull request from the step's branch into another base is not looked at, as in 
 
 ## Execution boundary
 
-The conductor records programs, plans, briefs, completions and rulings through records. It reads GitHub and the run folders to calculate status. A person or authorized session chooses whether to execute a printed command. The inbox shows programs, and a paired browser can start a step from its page; the conductor itself starts nothing. Forecasts are estimates, and automatic launch remains [future work](../docs/roadmap.md).
+The conductor records programs, plans, briefs, completions and rulings through records, and writes the brief of a `fix` to a file in the data folder. It reads GitHub and the run folders to calculate status. A person or authorized session chooses whether to execute a printed command. The inbox shows programs, and a paired browser can start a step from its page; the conductor itself starts nothing. Forecasts are estimates, and automatic launch remains [future work](../docs/roadmap.md).
 
 ## Code map
 
@@ -379,9 +414,11 @@ The conductor records programs, plans, briefs, completions and rulings through r
 | `conductor/src/plan.ts` | `conduct plan`: makes the whole new program from the plan's table and the kept one, says what changes, and writes the plan's words and the program through the records. |
 | `conductor/src/planfile.ts` | Reads a plan as text: its task headings, the table under Steps, the steps the rows say, and a draft of the table. Pure. |
 | `conductor/src/make.ts` | What `add` and `plan` share: their arguments, the checks of a printed command's words, and reads of the records. |
+| `conductor/src/checks.ts` | What the checks of an open pull request came to and whether it has conflicts, from what `gh` gave; the run and the job in a check's address. Pure. |
+| `conductor/src/fix.ts` | `conduct fix`: the failed jobs' logs, the brief that mends a pull request, and its command. |
 | `conductor/src/program.ts` | Reads and checks a program as text; puts steps in an order that respects needs and finds the longest chain. Pure. |
 | `conductor/src/state.ts` | The reducer: each step's state, the queue of what waits on the developer, and which steps may start. Pure. |
-| `conductor/src/facts.ts` | Reads pull requests through `gh`, and rulings and dones from the records. Read only. |
+| `conductor/src/facts.ts` | Reads pull requests and their checks through `gh`, and rulings and dones from the records. Read only. |
 | `conductor/src/runs.ts` | Reads the engine's registrations and journals for one folder, and whether a run's owner is alive. Read only. |
 | `conductor/src/known.ts` | The `Known<T>` value: a fact, or why it is not known. |
 | `conductor/src/forecast.ts` | The forecast: calls, minutes, window points, sittings, earliest finish. Pure. |
