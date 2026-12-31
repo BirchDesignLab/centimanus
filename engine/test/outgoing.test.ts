@@ -179,7 +179,6 @@ test("what `git replace` shows in a commit's place is not what goes out", () => 
 
 test('where it cannot be told what origin has, or git or the list fails, it is not clean', () => {
   const cases: Array<[(r: Lane) => void, RegExp]> = [
-    [(r) => { for (const ref of sh(r.dir, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/').split('\n').filter((x) => !x.endsWith('HEAD'))) sh(r.dir, 'update-ref', '-d', ref) }, /nothing is known here of what origin has/],
     [(r) => sh(r.dir, 'remote', 'remove', 'origin'), /no remote named origin/],
     [(r) => {
       const gone = sh(r.dir, 'rev-parse', 'HEAD~1')
@@ -198,6 +197,26 @@ test('where it cannot be told what origin has, or git or the list fails, it is n
   const r = world()
   assert.equal(lookThrough({ repo: r.dir, sha: '--all', branch: 'lane', data: r.data }).is, 'not known')
   assert.equal(lookThrough({ repo: path.join(r.dir, 'none'), sha: r.head, branch: 'lane', data: r.data }).is, 'not known')
+})
+
+test('where nothing is known here of what origin has, as before a first push, the whole history is looked through; there is no branch for a pull request', () => {
+  const r = world()
+  sh(r.dir, 'checkout', '-q', 'main')
+  const old = commit(r, { 'a.txt': 'big fish\n' }, 'long ago')
+  sh(r.dir, 'checkout', '-q', '-B', 'lane')
+  commit(r, { 'a.txt': 'x\n' })
+  sh(r.dir, 'remote', 'remove', 'origin')
+  sh(r.dir, 'init', '-q', '--bare', '-b', 'main', path.join(r.dir, 'sandbox', 'new.git'))
+  sh(r.dir, 'remote', 'add', 'origin', path.join(r.dir, 'sandbox', 'new.git'))
+  const l = look(r)
+  assert.deepEqual([places(l), l.commits], [[`commit ${old}, a.txt line 1: ${FISH}`], 3])
+  assert.match(seenLine(l), /3 commits of its whole history, since what is there already cannot be told/)
+  const go = (): number => outgoingCommand(['--repo', r.dir], r.data, () => {})
+  assert.equal(go(), 3)
+  listed(r, names('red door'))
+  assert.deepEqual([look(r).is, go()], ['clean', 0])
+  const pr = lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch: 'lane', data: r.data, then: 'pr' })
+  assert.match(places(pr).join(), /^not known: no branch of origin is known here to open a pull request into\. Ask origin: git fetch origin\. Where it has none yet, push the one it is to go into first$/)
 })
 
 test('what git says that is cut short is never taken for clean', () => {

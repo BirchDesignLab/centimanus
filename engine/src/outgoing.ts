@@ -200,9 +200,13 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 // a base is known. Where nothing is known of the place it is pushed to, it is the whole history.
 function commitsOf(git: Git, o: Going, read: boolean): { commits: string[]; of: string } {
   const list = (...not: string[]): string[] => linesOf(git(['rev-list', '--reverse', '--topo-order', o.sha, ...not]))
-  if (!read) return { commits: list(), of: 'of its whole history, since what is there already cannot be told' }
+  const whole = (): { commits: string[]; of: string } => ({ commits: list(), of: 'of its whole history, since what is there already cannot be told' })
+  if (!read) return whole()
   const known = linesOf(git(['for-each-ref', '--format=%(refname) %(symref)', 'refs/remotes/origin/'])).map((l) => l.split(' ') as [string, string | undefined])
-  if (!known.length) throw new NotKnown('nothing is known here of what origin has. Ask it first: git fetch origin')
+  if (!known.length) {
+    if (o.then === 'pr') throw new NotKnown('no branch of origin is known here to open a pull request into. Ask origin: git fetch origin. Where it has none yet, push the one it is to go into first')
+    return whole()
+  }
   const base = o.then === 'push' ? null : o.onto ? `refs/remotes/origin/${o.onto}` : known.find(([name]) => name === 'refs/remotes/origin/HEAD')?.[1] ?? null
   if (base && known.some(([name]) => name === base)) return { commits: list('--not', base), of: `that ${base.replace('refs/remotes/', '')} does not have` }
   if (o.then === 'pr') throw new NotKnown('the branch a pull request goes into is not known here. Ask origin: git remote set-head origin --auto')
