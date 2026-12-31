@@ -226,6 +226,8 @@ test('fix: for conflicts the base is merged in, never rebased, by Claude alone; 
   const got = w.cli('fix', 'site', 'A', '--on', 'claude')
   assert.equal(got.code, 0)
   assert.match(w.brief(), /`git fetch origin main`, then `git merge --no-ff --no-commit origin\/main`\. Merge it, never rebase\./)
+  // The engine commits what is there when the seat stops, so a merge that is not settled may not be left under way.
+  assert.match(w.brief(), /^5\. If you cannot tell which side is meant: `git merge --abort`, then stop and ask, naming the files and what both sides did there\.$/m)
   assert.doesNotMatch(w.brief(), /What failed/)
   assert.ok(w.calls.every((c) => c[0] === 'pr'))
 })

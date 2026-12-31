@@ -91,7 +91,7 @@ export function fixBrief(o: { step: Step; program: Program; pr: PrRef; standing:
       '2. Settle each conflict so that what both sides meant still holds. Read the commits of each side first. Leave no conflict marker in any file.',
       '3. Leave the merge under way, with your changes in the working tree: the commit that is made when you return ends it.',
       '4. Run the tests of what both sides changed.',
-      '5. If you cannot tell which side is meant, stop and ask.',
+      '5. If you cannot tell which side is meant: `git merge --abort`, then stop and ask, naming the files and what both sides did there.',
     ].join('\n'),
   )
   if (failed.length > 0) {
