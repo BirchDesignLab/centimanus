@@ -188,7 +188,8 @@ const FIELD_OF = new Map<string, string>([
 ])
 
 export type Row = { line: number; cells: Record<string, string> }
-export type Table = { rows: Row[]; star: Row | undefined; faults: Fault[] }
+// `at` is the line of the table's heads, 0 where no table was found.
+export type Table = { at: number; rows: Row[]; star: Row | undefined; faults: Fault[] }
 
 /** The rows of the one table under Steps, each with the cells that say something, by field. */
 export function stepsTable(text: string): Table {
@@ -196,7 +197,8 @@ export function stepsTable(text: string): Table {
   const rows: Row[] = []
   const faults: Fault[] = []
   let star: Row | undefined
-  const none = (): Table => ({ rows, star, faults })
+  let at = 0
+  const none = (): Table => ({ at, rows, star, faults })
 
   const section = stepsSection(shown)
   if ('text' in section) {
@@ -213,7 +215,7 @@ export function stepsTable(text: string): Table {
     return none()
   }
 
-  const at = table.from + 1
+  at = table.from + 1
   const columns = cellsOf(shown[table.from] as string).map((head) => {
     const said = uncoded(head)
     const field = FIELD_OF.get(said.toLowerCase())

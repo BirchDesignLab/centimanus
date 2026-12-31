@@ -4,6 +4,7 @@
 //   check <file>                         every problem (exit 2), or the order and the longest chain
 //   put <file>                           check, then write the program to records over its current version
 //   add <name> <brief file> ...          a brief becomes a session step at the end of a program (add.ts)
+//   plan <name> <plan.md> ...            the table under Steps in a plan becomes the program (plan.ts)
 //   status <name> [--project <p>]        each step's state, what waits on the developer, what may start
 //   dry <name> [--project <p>]           what is left, rough: calls, minutes, window points, sittings, earliest finish
 //   done <name> <step> [--text <note>]   the developer says a you step is done
@@ -42,6 +43,7 @@ import type { Runner } from './facts.ts'
 import { flat, parseChange, parseFacts, textFaults } from './given.ts'
 import type { Checked } from './given.ts'
 import { known } from './known.ts'
+import { plan } from './plan.ts'
 import { ENGINE_OPTIONS, folderPart, optionArgs, order, parseProgram } from './program.ts'
 import type { Problem, Program, Step } from './program.ts'
 import { processAlive, runsFor } from './runs.ts'
@@ -59,6 +61,7 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
   check <file>
   put <file>
   add <name> <brief file> --id <step> --branch <branch> [...]   (add --help for the rest)
+  plan <name> <plan.md> [--repo <dir>] [...] [--show]     (plan --help for the rest)
   status <name> [--project <p>]
   dry <name> [--project <p>]
   done <name> <step> [--text <note>]
@@ -67,9 +70,9 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
 
 whatif reads the three files it is given and nothing else: what the change would unlock, supposed.
 dry is a rough figure from few runs, every figure with its source; it pays for nothing.
-put, add, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
+put, add, plan, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
 machine's). A program is found by its name; --project <p> says which when two projects have one.
-add, done and rule take --who <text>, kept with the record as the records' own writes keep it.`
+add, plan, done and rule take --who <text>, kept with the record as the records' own writes keep it.`
 
 // ---------- what a step runs in, and the commands printed for it ----------
 
@@ -124,7 +127,7 @@ export const quote = (value: string, field = 'the value'): string => shellForm(v
 
 // Words from a run, a brief or a program on the one line they are printed in: a line break is a space,
 // and other control characters, the ones that turn the reading direction among them, are left out.
-const oneLine = (s: string): string => s.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, ' ').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '')
+export const oneLine = (s: string): string => s.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, ' ').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '')
 
 // The plan as the engine's wave command will find it: it resolves --plan against the folder it is run
 // in (path.resolve in engine/src/wave.ts), which is not the repository's, so a relative plan is
@@ -615,6 +618,8 @@ export function run(argv: string[], io: Io): number {
   if (argv[0] === 'whatif') return whatif(argv.slice(1), io)
   // It takes the engine's options, which the parser below does not know.
   if (argv[0] === 'add') return add(argv.slice(1), io)
+  // --draft and the rest are its own.
+  if (argv[0] === 'plan') return plan(argv.slice(1), io)
   const parsed = parseArgs(argv)
   if (!parsed.ok) {
     io.err(`${parsed.error}\n`)
@@ -656,7 +661,7 @@ export function run(argv: string[], io: Io): number {
         arity(2, '<name> <ruling> --text <words>')
         return rule(here, p, a, b)
     }
-    return refuse(`unknown command ${p.command}. Commands: check, put, add, status, dry, done, rule, whatif`)
+    return refuse(`unknown command ${p.command}. Commands: check, put, add, plan, status, dry, done, rule, whatif`)
   } catch (e) {
     if (e instanceof Usage) {
       io.err(`${e.message}\n`)
