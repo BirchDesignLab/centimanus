@@ -1,5 +1,5 @@
 // A launch as something to be looked at first, and then started as it was seen: `--show`, `--expect`
-// and `--run-id-file` of brief, wave and continue. What a look prints, and the digest that holds a start
+// and `--run-id-file` of brief, wave, review and continue. What a look prints, and the digest that holds a start
 // to it. main.ts works the launch out, the same way for both. Nothing here starts, asks or writes anything.
 
 import { createHash } from 'node:crypto'
@@ -16,7 +16,7 @@ import type { SeatMap } from './runtime.ts'
 export type Gate = { show: boolean; expect?: string; runIdFile?: string }
 export const noGate = (): Gate => ({ show: false })
 
-const DIGEST = /^[0-9a-f]{64}(?:\.[0-9a-f]{44})?$/
+const DIGEST = /^[0-9a-f]{64}(?:\.[0-9a-f]{48})?$/
 
 // Takes one of the three from a command's own parser, which hands it the value that follows. False for
 // any other option. A parser asks for each option in its turn, so a value spelled like one stays a value.
@@ -50,12 +50,14 @@ export type Facts = {
   follows: { run: string; answered: number; fresh: boolean } | null
   then: string | null
   options: Record<string, unknown>
+  review: unknown // of a wave's branch before its pull request (review.ts); null when there is none to be
 }
 
 // Each field, in the digest's order, and what it is called when it is what differs.
 const FIELDS: Array<[keyof Facts, string]> = [
   ['script', 'the script'], ['args', "the args (a brief's text and name, a wave's tasks, the answers)"], ['files', 'a file the args name'], ['seats', 'the seat map (vendor, model, effort)'],
   ['cap', 'the cap'], ['repo', 'the repo'], ['branch', 'the branch'], ['head', 'HEAD'], ['follows', 'the run it goes on from'], ['then', '--then'], ['options', "the launch's options"],
+  ['review', 'the review before the pull request (its vendor, seats, script, plan, cap, options and where it goes)'],
 ]
 const TAG = 4
 
@@ -96,7 +98,7 @@ const fileHash = (file: string): string | null => {
 }
 
 // The facts as they are now. The script, the files, the branch and HEAD are read anew each time.
-export function factsNow(o: { script: string; args: unknown; map: SeatMap; dispatched: Dispatched | null; cap: number; cwd: string; follows: Facts['follows']; then: string | null; options: Record<string, unknown> }): Facts {
+export function factsNow(o: { script: string; args: unknown; map: SeatMap; dispatched: Dispatched | null; cap: number; cwd: string; follows: Facts['follows']; then: string | null; options: Record<string, unknown>; review: unknown }): Facts {
   const wave = o.args !== null && typeof o.args === 'object' && Array.isArray((o.args as { tasks?: unknown }).tasks)
   const task = wave ? waveTaskScript(o.script, o.args).path : null
   const said = (args: string[]): string | null => {
@@ -108,7 +110,7 @@ export function factsNow(o: { script: string; args: unknown; map: SeatMap; dispa
     script: [fileHash(o.script), ...(task ? [fileHash(task)] : [])],
     args: o.args, files: inputs.map((f) => [f, fileHash(f)]), seats: { map: o.map, dispatched: o.dispatched }, cap: o.cap,
     repo: realOf(o.cwd), branch: said(['branch', '--show-current']), head: said(['rev-parse', 'HEAD']),
-    follows: o.follows, then: o.then, options: o.options,
+    follows: o.follows, then: o.then, options: o.options, review: o.review,
   }
 }
 
@@ -121,6 +123,7 @@ export type Look = {
   repo: string
   branch: string | null
   head: string | null
+  // The most paid attempts the yes covers: the run's own, and those of the review that may come after it.
   cap: number
   // `answered`: at most this many of its calls, up to the first one that differs.
   follows: { run: string; answered: number } | null

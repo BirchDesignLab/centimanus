@@ -1,0 +1,308 @@
+// The review of a whole branch before its pull request is opened: who reviews and who fixes, on which
+// commits, with what cap, whether the run that came out of it approved, and the push of the very commit it
+// approved. Ruled 12-31-26: a wave launched with --then pr is reviewed first, by the vendor that did not
+// build. The review is the kit's own `branch-review`, run as any run is; main.ts starts it.
+
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Prior } from './continue.ts'
+import { JOURNAL_FILE, hashOf, readJournal } from './journal.ts'
+import type { Line } from './journal.ts'
+import { runFolderNow } from './keep.ts'
+import { declaredDispatch, kitDispatch, kitName } from './kit.ts'
+import { describeSeats } from './launch.ts'
+import { git, runsDir } from './paths.ts'
+import { vendorsIn } from './preflight.ts'
+import { REVIEW } from './reader.ts'
+import { ruleFor } from './runtime.ts'
+import type { SeatMap } from './runtime.ts'
+import { BUILD_LABEL, READER_LABEL, isBriefScript } from './seatcommit.ts'
+import { isSignedIn, signInRefusal } from './seats/room.ts'
+import type { LimitsRead, SignIn } from './seats/room.ts'
+import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors.ts'
+import type { Vendor } from './seats/vendors.ts'
+import { noGate, takeGate } from './show.ts'
+import type { Gate } from './show.ts'
+import type { Then } from './wave.ts'
+
+// The most calls one review makes: reviewer, its head check, ruler, fixer, progress, the head check after
+// the fix, re-reviewer (branch-review.js of tare 1.7.26, read 12-31-26; two when it approves at once).
+// One more is for a call that failed and is made again.
+export const REVIEW_CAP = 8
+// How many times a review whose calls failed is gone on from by itself, where no wave's --retries says.
+export const REVIEW_RETRIES = 1
+
+// ---------- what is asked for ----------
+export type Asked = { by: Vendor | 'none' | null; cap: number | null }
+export const nothingAsked = (): Asked => ({ by: null, cap: null })
+const NAMES = VENDOR_NAMES.join('|')
+
+export function vendorNamed(a: string, v: string): Vendor {
+  if (!isVendor(v)) throw new Error(`${a} must be ${VENDOR_NAMES.join(' or ')}, not "${v}"`)
+  return v
+}
+export function thenNamed(v: string): Then {
+  if (v !== 'push' && v !== 'pr') throw new Error(`--then must be push or pr, not "${v}"`)
+  return v
+}
+
+// Takes --review and --review-cap from a command's own parser, as takeGate does. False for any other.
+export function takeReview(r: Asked, a: string, next: () => string): boolean {
+  if (a === '--review') {
+    const v = next()
+    if (v !== 'none' && !isVendor(v)) throw new Error(`--review must be ${VENDOR_NAMES.join(', ')} or none, not "${v}"`)
+    r.by = v
+  } else if (a === '--review-cap') {
+    const v = next()
+    r.cap = v.trim() === '' ? Number.NaN : Number(v)
+    if (!Number.isInteger(r.cap) || r.cap < 1) throw new Error(`--review-cap must be a whole number of 1 or more, not "${v}"`)
+  } else return false
+  return true
+}
+
+export const REVIEW_USAGE = `usage: npm run engine -- review --repo <dir> --plan <plan.md> --cap <n> [--on ${NAMES}] [--then push|pr] [--show | --expect <digest>] [--run-id-file <file>] [run's options]`
+export type ReviewOptions = { repo: string; plan: string; on: Vendor | null; then: Then | null; gate: Gate; rest: string[] }
+
+export function parseReview(argv: string[], alone: ReadonlySet<string>): ReviewOptions {
+  let [repo, plan, on, then]: [string | null, string | null, Vendor | null, Then | null] = [null, null, null, null]
+  const gate = noGate()
+  const rest: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string
+    const next = (): string => {
+      const v = argv[++i]
+      if (v === undefined) throw new Error(`${a} needs a value`)
+      return v
+    }
+    if (a === '--repo') repo = path.resolve(next())
+    else if (a === '--plan') plan = path.resolve(next())
+    else if (a === '--on') on = vendorNamed(a, next())
+    else if (a === '--then') then = thenNamed(next())
+    else if (takeGate(gate, a, next)) continue
+    else if (['--cwd', '--args', '--seats', '--builds', '--fallback'].includes(a)) throw new Error(`${a} is not taken: a review works in --repo, on args and seats of its own; --on says who reviews`)
+    else if (a.startsWith('--')) {
+      rest.push(a)
+      if (!alone.has(a) && i + 1 < argv.length) rest.push(argv[++i] as string)
+    } else throw new Error(`unexpected argument ${a}`)
+  }
+  if (!repo || !plan) throw new Error(REVIEW_USAGE)
+  return { repo, plan, on, then, gate, rest }
+}
+
+// The command that reviews a branch by itself, as it is printed for a person to run.
+export const reviewLine = (o: { repo: string; plan: string; on: string | null; then?: Then | null }): string =>
+  `npm run engine -- review --repo "${o.repo}" --plan "${o.plan}" --cap <n>${o.on ? ` --on ${o.on}` : ''}${o.then ? ` --then ${o.then}` : ''}`
+
+// The same for a review that ended, from what its own run kept. Null for one that names no plan or repo.
+export function againLine(p: Pick<Prior, 'args' | 'seatMap'>): string | null {
+  const a = (p.args ?? {}) as Record<string, unknown>
+  const on = p.seatMap ? ruleFor(p.seatMap, 'reviewer').seat : null
+  return typeof a.planPath === 'string' && typeof a.repoDir === 'string' ? reviewLine({ repo: a.repoDir, plan: a.planPath, on: isVendor(on) ? on : null }) : null
+}
+
+// ---------- who ----------
+export const otherThan = (v: Vendor): Vendor => VENDOR_NAMES.find((x) => x !== v) ?? v
+
+// The reviewer's vendor reviews, the builder's fixes, since nobody looks again at a fix of their own. The
+// ruler, the head checks and the progress checker are left to the default, on the kit's own choice.
+export const reviewSeats = (by: Vendor, builder: Vendor): SeatMap => ({
+  default: { seat: DEFAULT_VENDOR },
+  rules: { 'reviewer*': VENDORS[by].models.review, 're-reviewer': VENDORS[by].models.review, fixer: VENDORS[builder].models.build, 'fixer-retry': VENDORS[builder].models.build },
+})
+
+const FIX_LABELS = ['fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer']
+export type Who = { by: Vendor; builder: Vendor; why: string }
+
+// Who reviews a wave's branch, by the seats of its implementer and its fixers. When both vendors build,
+// the one that does not take the implementer reviews.
+export function whoReviews(map: SeatMap, named: Vendor | null): Who | { problem: string } {
+  const seat = ruleFor(map, 'implementer').seat
+  if (!isVendor(seat)) {
+    if (named) return { by: named, builder: otherThan(named), why: `${VENDORS[named].name} reviews, as --review says` }
+    return { problem: `who builds cannot be told from the seat map, whose implementer is "${seat}": say who reviews with --review ${NAMES}, or --review none` }
+  }
+  const by = named ?? otherThan(seat)
+  const [builds, reviews] = [VENDORS[seat].name, VENDORS[by].name]
+  const both = FIX_LABELS.some((l) => ruleFor(map, l).seat === otherThan(seat))
+  return { by, builder: seat, why: by === seat ? `${reviews} reviews, as --review says, and builds here too, so the review is not independent` : both ? `${reviews} reviews: both vendors build here, and ${builds} takes the implementer` : `${reviews} reviews, since ${builds} builds here` }
+}
+
+// ---------- on what ----------
+export type Place = { branch: string; onto: string; base: string }
+
+// The branch checked out, the one of origin a pull request would go into (its default), and where they part.
+export function placeOf(cwd: string): Place | { problem: string } {
+  const branch = git(cwd, ['branch', '--show-current']).out
+  if (!branch) return { problem: `no branch is checked out in ${cwd}, so there is none to review or push` }
+  const said = git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  if (!said.ok || !said.out) return { problem: `the branch a pull request would go into cannot be told, since origin's default branch is not known here. Set it: git -C "${cwd}" remote set-head origin --auto` }
+  if (said.out === `origin/${branch}`) return { problem: `${branch} is checked out, which is the branch a pull request would go into: nothing is reviewed or pushed from it` }
+  const base = git(cwd, ['merge-base', said.out, 'HEAD'])
+  if (!base.ok || !base.out) return { problem: `${branch} and ${said.out} have no commit in common here. Bring it up to date: git -C "${cwd}" fetch origin` }
+  return { branch, onto: said.out.replace(/^origin\//, ''), base: base.out }
+}
+
+// The kit's own script, beside the wave's or in the kit installed in the repo.
+export function scriptIn(kit: string): { script: string; problem: string | null } {
+  const script = path.join(kit, `${REVIEW}.js`)
+  return { script, problem: kitName(script) === REVIEW && fs.existsSync(script) ? null : `the kit in ${kit} has no ${REVIEW}` }
+}
+
+// The args of one review. Its folder is its own, by the head it reads. No file of it is written in the
+// repo: a review's file would be a change after the commit it approves. `like`: the args of the wave
+// before it, for what they say of the project.
+export function reviewArgs(o: Place & { repo: string; plan: string; head: string; folder: string; like?: unknown }): Record<string, unknown> {
+  const like = (o.like !== null && typeof o.like === 'object' ? o.like : {}) as Record<string, unknown>
+  const of = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+  const workDir = `${o.folder}-review-${o.head.slice(0, 8)}`
+  return {
+    ...Object.fromEntries(['trailer', 'budget', 'tier'].filter((k) => like[k] !== undefined).map((k) => [k, like[k]])),
+    base: o.base, head: o.head, repoDir: o.repo, branch: o.branch, workDir, scratchRoot: path.join(workDir, 'scratch'), runLabel: `review-${o.head.slice(0, 8)}`, planPath: o.plan,
+    // A null takes the key out of the profile the kit was stamped with.
+    profile: { ...of(like.profile), review: { ...of(of(like.profile).review), artifactDir: null } },
+  }
+}
+
+// ---------- the review of a wave, worked out as the wave is launched ----------
+export type Planned = {
+  // Null when nobody reviews, or when it cannot be told who would.
+  review: (Who & { cap: number; script: string; plan: string; seatMap: SeatMap; onto: string }) | null
+  reasons: string[] // what would stop it later, and so stops the launch now
+  notes: string[]
+  lines: string[] // its seats, as a look and a start print them
+  facts: () => unknown // for the digest; the script and the plan are read anew each time
+  changed: () => boolean // the kit's script is another one than as the wave was launched: it lies in the repo the wave works in
+}
+
+// `map`, `script`, `args`: the wave's own. `options`: the run's options the review is started with too.
+export async function planReview(o: {
+  asked: Asked; map: SeatMap; script: string; args: unknown; plan: string | null; repo: string; options: unknown
+  signIn: (v: Vendor) => Promise<SignIn>; noRoom: (v: Vendor) => string | null
+  shown: { lean: boolean; permissionMode?: string; limits: LimitsRead }
+}): Promise<Planned> {
+  if (o.asked.by === 'none') return { review: null, reasons: [], notes: ['no one reviews the whole branch before its pull request is opened (--review none)'], lines: [], facts: () => 'none', changed: () => false }
+  const cap = o.asked.cap ?? REVIEW_CAP
+  const problems: string[] = []
+  const who = whoReviews(o.map, o.asked.by)
+  if ('problem' in who) problems.push(who.problem)
+  const place = placeOf(o.repo)
+  if ('problem' in place) problems.push(place.problem)
+  const { script, problem } = scriptIn(path.dirname(o.script))
+  if (problem) problems.push(problem)
+  if (o.plan === null) problems.push('the run before kept no plan, which a review reads: name it with --plan <plan.md>')
+  const said = (): string[] => problems.map((p) => `the review before the pull request: ${p}. Or --review none, for none`)
+  if ('problem' in who) return { review: null, reasons: said(), notes: [], lines: [], facts: () => null, changed: () => false }
+
+  const seatMap = reviewSeats(who.by, who.builder)
+  const notes: string[] = []
+  // A vendor the wave has a seat for is checked with the wave.
+  const own = vendorsIn(seatMap).filter((v) => !vendorsIn(o.map).includes(v))
+  for (const v of own) {
+    const state = await o.signIn(v)
+    if (!isSignedIn(state)) problems.push(signInRefusal(v, state))
+    else {
+      const no = o.noRoom(v)
+      if (no) notes.push(`the review before the pull request has no room now, and is refused if it has none once the wave is complete: ${no}`)
+    }
+  }
+  const args = reviewArgs({ repo: o.repo, plan: o.plan ?? '', head: '', folder: '', like: o.args, ...('problem' in place ? { branch: '', onto: '', base: '' } : place) })
+  const dispatched = problem ? null : (await declaredDispatch(REVIEW, script, args)) ?? kitDispatch(REVIEW, script, args)
+  const lines = [
+    `then the review of the whole branch, before its pull request: ${who.why}${own.includes(who.by) ? ' (--review none for none)' : ''}; cap: ${cap} paid attempts of its own`,
+    ...describeSeats(seatMap, { cap, from: 'file', dispatched, ...o.shown }).slice(1),
+  ]
+  const hash = (file: string | null): string | null => (file && fs.existsSync(file) ? hashOf(fs.readFileSync(file)) : null)
+  const onto = 'problem' in place ? null : place.onto
+  const was = hash(script)
+  const facts = (): unknown => ({ by: who.by, builder: who.builder, onto, script: hash(script), plan: [o.plan, hash(o.plan)], seats: { map: seatMap, dispatched }, cap, options: o.options })
+  return { review: o.plan === null || onto === null ? null : { ...who, cap, script, plan: o.plan, seatMap, onto }, reasons: said(), notes, lines, facts, changed: () => hash(script) !== was }
+}
+
+// ---------- who built, by what the runs left ----------
+// Which vendors built the commits of base..head, with the runs that say so. `whole`: every one of those
+// commits is of a run whose builders are known.
+export function buildersOf(data: string, repo: string, base: string, head: string): { by: Map<string, string[]>; whole: boolean } {
+  const list = (range: string): string[] => git(repo, ['rev-list', range]).out.split('\n').filter(Boolean)
+  const open = new Set(list(`${base}..${head}`))
+  const left = new Set(open)
+  const by = new Map<string, string[]>()
+  let files: string[] = []
+  try {
+    files = fs.readdirSync(runsDir(data)).filter((f) => f.endsWith('.json'))
+  } catch {
+    // No run was ever registered here.
+  }
+  for (const f of files) {
+    const runId = f.slice(0, -'.json'.length)
+    let lines: Line[]
+    try {
+      const reg = JSON.parse(fs.readFileSync(path.join(runsDir(data), f), 'utf8')) as { runDir: string }
+      lines = readJournal(fs.readFileSync(path.join(runFolderNow(data, runId, reg.runDir), JOURNAL_FILE), 'utf8'))
+    } catch {
+      continue // it says nothing, so its commits are of nobody known
+    }
+    const added = lines.findLast((l) => l.type === 'files_added')
+    const [from, to] = [added?.from, added?.to]
+    if (typeof from !== 'string' || typeof to !== 'string' || from === to || !open.has(to)) continue
+    const brief = isBriefScript(String(lines.find((l) => l.type === 'run_start')?.script))
+    const seats = new Set(lines.filter((l) => l.type === 'agent_reserved' && (brief ? l.label !== READER_LABEL : BUILD_LABEL.test(String(l.label)))).map((l) => String(l.seat)))
+    if (!seats.size) continue
+    for (const seat of seats) by.set(seat, [...(by.get(seat) ?? []), runId])
+    for (const sha of list(`${from}..${to}`)) left.delete(sha)
+  }
+  return { by, whole: open.size > 0 && left.size === 0 }
+}
+
+// Who built, when the runs alone settle it: one vendor, and every commit of it. Asking is better than guessing.
+export function builderTold(b: { by: Map<string, string[]>; whole: boolean }): { builder: Vendor; says: string } | { problem: string } {
+  const [first, ...more] = [...b.by]
+  if (b.whole && first && !more.length && isVendor(first[0])) return { builder: first[0], says: `${VENDORS[first[0]].name} built every commit of it, by what run ${first[1].join(', ')} left` }
+  const why = !first ? 'no run kept here made its commits' : more.length ? `more than one built it: ${[...b.by.keys()].join(', ')}` : 'not every commit of it is of a run kept here'
+  return { problem: `who built this branch cannot be told (${why}): say who reviews it with --on ${NAMES}. The other one fixes` }
+}
+
+// Said at the end when the reviewer's vendor built what it reviewed, or part of it: by a fallback, for one.
+export function ownWork(b: { by: Map<string, string[]> }, by: Vendor): string | null {
+  const runs = b.by.get(by)
+  const { name } = VENDORS[by]
+  return runs ? `${name} reviewed this branch and built in it too (run ${runs.join(', ')}): the review is not independent` : null
+}
+
+// ---------- the approval, and the push of that commit ----------
+// The commit a review's run approves, or why it approves none. Read anew from what the run left.
+export function approvedBy(p: Prior | { refused: string }): { sha: string } | { not: string } {
+  if ('refused' in p) return { not: p.refused }
+  if (p.root !== REVIEW) return { not: `run ${p.runId} is no review` }
+  const sha = p.outcome?.head
+  if (p.how !== 'returned' || p.unread || p.next !== 'nothing' || p.outcome?.what !== 'complete' || typeof sha !== 'string' || !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) return { not: `review ${p.runId} did not approve` }
+  return { sha: sha.toLowerCase() }
+}
+
+export type Ran = { status: number | null; out: string }
+export type Runs = (cmd: string, args: string[]) => Ran
+export const runIn = (cwd: string): Runs => (cmd, args) => {
+  const got = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: 120_000 })
+  return { status: got.status, out: `${got.stdout ?? ''}${got.stderr ?? ''}`.trim() || String(got.error ?? '') }
+}
+
+// Pushes the approved commit as `branch`, and with `pr` opens a pull request. HEAD and the tree are read
+// once more first, and the commit is named in the push itself: what is committed after the approval does
+// not go out, whenever it comes. Returns why nothing was pushed; throws when the push or `gh` failed.
+export function pushApproved(o: { then: Then; branch: string; onto: string; sha: string; say: (line: string) => void; run: Runs }): string | null {
+  const tail = (r: Ran): string => r.out.split('\n').slice(-2).join(' ')
+  const head = o.run('git', ['rev-parse', 'HEAD'])
+  if (head.status !== 0 || head.out.toLowerCase() !== o.sha) return `the review approves ${o.sha.slice(0, 12)}, and the checkout is at ${head.status === 0 ? head.out.slice(0, 12) : 'a commit that cannot be read'}`
+  const tree = o.run('git', ['status', '--porcelain'])
+  if (tree.status !== 0 || tree.out) return `the review approves ${o.sha.slice(0, 12)}, and the checkout ${tree.status === 0 ? 'holds changes that are not in it' : 'cannot be read'}`
+  const pushed = o.run('git', ['push', 'origin', `${o.sha}:refs/heads/${o.branch}`])
+  if (pushed.status !== 0) throw new Error(`the review approves ${o.branch}, and it was not pushed: ${tail(pushed)}`)
+  o.say(`pushed ${o.branch} at ${o.sha.slice(0, 12)}, the commit the review approves`)
+  // As `git push -u` leaves it. Nothing hangs on it.
+  o.run('git', ['branch', `--set-upstream-to=origin/${o.branch}`, o.branch])
+  if (o.then !== 'pr') return null
+  const pr = o.run('gh', ['pr', 'create', '--fill', '--base', o.onto, '--head', o.branch])
+  if (pr.status !== 0) throw new Error(`${o.branch} is pushed, and no pull request was opened: ${tail(pr)}`)
+  o.say(`opened ${pr.out.split('\n').at(-1) ?? 'a pull request'}`)
+  return null
+}

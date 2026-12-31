@@ -6,6 +6,8 @@
 
 import path from 'node:path'
 import type { Prior } from '../src/continue.ts'
+import { repo, sh, tmp } from './helpers.ts'
+import type { Repo } from './helpers.ts'
 
 export const ART = 'docs/reviews/lantern-signal.md'
 export const R1 = '1'.repeat(40)
@@ -34,3 +36,16 @@ export const approved: Prior = {
 }
 export const unwritten: Prior = { ...approved, next: 'fresh-review', outcome: { what: 'stopped', problem: UNWRITTEN, ...none, head: R1, residual: 0, residualBlocking: 0 } }
 export const left: Prior = { ...approved, next: 'adjudicate', outcome: { what: 'stopped', ...none, head: R1, residual: 3, residualBlocking: 2, strayArtifact: ART } }
+
+// A checkout on `lane` with one commit past origin's main, and origin a folder beside it.
+export function lane(): Repo & { base: string; origin: string } {
+  const r = repo()
+  const origin = path.join(tmp('engine-origin-'), 'origin.git')
+  sh(r.dir, 'init', '-q', '--bare', '-b', 'main', origin)
+  sh(r.dir, 'remote', 'add', 'origin', origin)
+  sh(r.dir, 'push', '-q', 'origin', 'main')
+  sh(r.dir, 'remote', 'set-head', 'origin', 'main')
+  sh(r.dir, 'checkout', '-q', '-b', 'lane')
+  sh(r.dir, 'commit', '-q', '--allow-empty', '-m', 'one')
+  return { ...r, base: r.head, origin, head: sh(r.dir, 'rev-parse', 'HEAD') }
+}

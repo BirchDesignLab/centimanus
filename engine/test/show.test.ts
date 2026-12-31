@@ -56,7 +56,7 @@ test('a look says what the launch would be, for either vendor, and starts no sea
       assert.deepEqual(everything(w.r.dir, w.r.data), before, 'nothing is written, in the checkout, its git folder or the data folder')
       const b = parseBrief(argv, { readFile: () => TEXT, readStdin: () => '' })
       const { digest, notChecked, ...rest } = look
-      assert.match(digest, /^[0-9a-f]{64}\.[0-9a-f]{44}$/)
+      assert.match(digest, /^[0-9a-f]{64}\.[0-9a-f]{48}$/)
       const expected: Omit<Look, 'digest' | 'notChecked'> = {
         title: 'Fix the parser', name: 'Fix the parser', repo: w.r.dir, branch: 'main', head: w.r.head, cap: 3, follows: null, then: 'pr', wait: true,
         seats: describeSeats(briefSeatMap(b), { cap: 3, lean: true, from: 'brief', readOnly: false, web: false, limits: readLimits(limitsFile(w.r.data)) }),
