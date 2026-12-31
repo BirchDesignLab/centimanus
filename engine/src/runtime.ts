@@ -135,6 +135,7 @@ export type RunSpec = {
   // and once more when the run has its checkout, from where nobody else's run can change it. A reason
   // refuses the launch.
   confirm?: () => string[]
+  pingSaid?: boolean // preflight.ts
   // Told that the run is registered, before its first call (--run-id-file). One that throws ends the run
   // there: whoever started it could not know which run it became.
   registered?: { file: string; write: () => void }
@@ -328,7 +329,7 @@ function removeRequest(file: string): void {
 // What the checks before the first paid call are asked.
 const checksOf = (o: RunSpec): Launch => ({
   script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh,
-  ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
+  ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.pingSaid === undefined ? {} : { pingSaid: o.pingSaid }), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
 })
 
 // The checks of a run and nothing of the run: no ping, no post, no run folder, no lock and no record.

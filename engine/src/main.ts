@@ -250,7 +250,7 @@ import type { Seat } from './seats/types.ts'
 import { DEFAULT_VENDOR, VENDORS, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { writeDied } from './signals.ts'
-import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, takeGate } from './show.ts'
+import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, saidPing, takeGate, withPing } from './show.ts'
 import type { Facts, Gate, Look } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
@@ -794,7 +794,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     maxAtOnce: o.atOnce,
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
-    ...(expect === undefined ? {} : { confirm: () => [differs(expect, facts())].filter((r) => r !== null) }),
+    ...(expect === undefined ? {} : { confirm: () => [differs(expect, facts())].filter((r) => r !== null), pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}) },
     ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
@@ -818,14 +818,15 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const a = (p.args !== null && typeof p.args === 'object' ? p.args : {}) as { wave?: unknown; tasks?: unknown }
   const wave = typeof a.wave === 'string' && Array.isArray(a.tasks) ? `wave ${a.wave}: task ${a.tasks.map((t) => String((t as { task?: unknown } | null)?.task)).join(', ')}` : null
   const falls = vendorsIn(p.spec.seatMap).some((v) => rowOf(fallbackOf(p.spec.seatMap, v)?.seat ?? '')?.models.ping)
+  // By the time the start may be made, not only by now: what was not said here is not to be paid there.
+  const notChecked = p.spec.guard.ping && (c.claude || falls) && wantsPing(had, now + LOOK_GOOD_MS, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, p.limits.claude.budget.pingAfterMin), !c.claude)] : []
   const out: Look = {
-    digest: launchDigest(facts), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
+    digest: withPing(launchDigest(facts), notChecked.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
     repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap,
     follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
     seats: p.seats, problems: c.reasons,
     notes: [...(follows?.says ?? []), ...c.notes, ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
-    // By the time the start may be made, not only by now: what was not said here is not to be paid there.
-    notChecked: p.spec.guard.ping && (c.claude || falls) && wantsPing(had, now + LOOK_GOOD_MS, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, p.limits.claude.budget.pingAfterMin), !c.claude)] : [],
+    notChecked,
   }
   print(JSON.stringify(out, null, 2))
   return 0

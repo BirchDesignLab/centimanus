@@ -18,7 +18,7 @@ import { pingName } from './seats/claudeping.ts'
 export type Gate = { show: boolean; expect?: string; runIdFile?: string }
 export const noGate = (): Gate => ({ show: false })
 
-const DIGEST = /^[0-9a-f]{64}(?:\.[0-9a-f]{44})?$/
+const DIGEST = /^[0-9a-f]{64}(?:\.[0-9a-f]{44}(?:\.ping)?)?$/
 
 // Takes one of the three from a command's own parser, which hands it the value that follows. False for
 // any other option. A parser asks for each option in its turn, so a value spelled like one stays a value.
@@ -81,6 +81,12 @@ export function differs(expected: string, f: Facts): string | null {
   const named = tags === undefined ? [] : FIELDS.flatMap(([, name], i) => (tags.slice(i * TAG, (i + 1) * TAG) === own.slice(i * TAG, (i + 1) * TAG) ? [] : [name]))
   return `this is not the launch that was looked at: ${named.length ? `${named.join(', ')} ${named.length > 1 ? 'differ' : 'differs'}` : 'what differs cannot be told from the digest given'}. Nothing was started. Look again with --show`
 }
+
+// Behind the digest of a look that said a ping may come first. A start with none of it makes no ping
+// (preflight.ts): in a terminal a look is never too old by itself, and Claude's figures get so meanwhile.
+const PING = '.ping'
+export const withPing = (digest: string, said: boolean): string => (said ? `${digest}${PING}` : digest)
+export const saidPing = (expected: string): boolean => expected.endsWith(PING)
 
 // Every option of a launch, but for those whose content is a field of its own. What is left out is
 // named here, so an option added later is in the digest without anybody thinking of it.

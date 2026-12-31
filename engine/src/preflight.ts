@@ -22,7 +22,7 @@ import { MODEL_TIERS, isModelTier } from './seats/tiers.ts'
 import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { readClaudeLimits } from './budget.ts'
-import { pingLine, wantsPing } from './seats/claudeping.ts'
+import { pingLine, pingName, wantsPing } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
 
 export type Guard = {
@@ -55,6 +55,8 @@ export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: num
   // Asked as the last thing before anything is paid for or made: why this is no longer the launch that
   // was looked at (show.ts). Its reasons refuse like any other.
   confirm?: () => string[]
+  // Whether the look that this start is held to said that a ping may come first. Absent: it is held to none.
+  pingSaid?: boolean
   // The checks of a look: nothing is made, added to git's excludes or refreshed in its index.
   look?: boolean
   // --wait: the longest a launch with no Codex or Claude room may wait for its reset, ms. The run starts,
@@ -564,7 +566,12 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (!reasons.length && claudeIn && g.ping) {
     const had = readClaudeLimits(g.data)
     const after = readLimits(limitsFile(g.data)).claude.budget.pingAfterMin
-    if (wantsPing(had, now, after)) notes.push(pingLine(await g.ping(claudeIn), had ? Math.max(0, Math.round((now - had.at) / 60_000)) : null))
+    const age = had ? Math.max(0, Math.round((now - had.at) / 60_000)) : null
+    if (!wantsPing(had, now, after)) {
+      // They will do.
+    } else if (o.pingSaid === false) {
+      reasons.push(`${age === null ? "nothing is known of Claude's windows" : `Claude's figures are ${age} min old`}, so this start would first make one small paid ${pingName()} call, and the digest given does not name one. Nothing was started. Look again with --show`)
+    } else notes.push(pingLine(await g.ping(claudeIn), age))
   }
   // Claude's room, as Codex's is, on the figures as the ping left them (#101): refused, or with --wait
   // started so its first Claude call waits for the reset. Claude's seats have no fallback yet (#102),

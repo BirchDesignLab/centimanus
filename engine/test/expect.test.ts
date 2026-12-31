@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
+import { keepClaudeLimits, roomDir } from '../src/budget.ts'
 import { release, take } from '../src/checkout.ts'
 import type { Holding } from '../src/checkout.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
@@ -60,6 +61,10 @@ test('the digest is what decides: the sixty-four characters alone hold a start a
   const w = world()
   const { digest } = await lookAt(w, briefCommand, flags(w))
   const bare = digest.slice(0, 64)
+  // What is behind it is gone, also that a ping may come first: it starts what needs none.
+  assert.equal(await briefCommand(flags(w, '--expect', bare)), 1)
+  assert.match(said(w), /the digest given does not name one/)
+  keepClaudeLimits(w.r.data, limits(Date.now(), 10, 10))
   assert.equal(await briefCommand(flags(w, '--expect', bare)), 0, said(w))
   assert.equal(await briefCommand([...flags(w, '--expect', bare), '--model', 'opus']), 1)
   assert.match(said(w), /not the launch that was looked at: what differs cannot be told/)
@@ -355,6 +360,34 @@ test('a look at a launch on Codex says that its fallback may first pay for a pin
   used = 99
   await briefCommand([...argv, '--fallback', '--expect', digest])
   assert.equal(paid(w)[0]?.[0], '/bin/claude', 'and that is what the start then does')
+})
+
+// A look has no end of its own in a terminal, and figures grow old.
+test('a start makes the ping only when its look said that it may: one made long after is refused, and pays for nothing', async () => {
+  const MIN = 60_000
+  const aged = async (min: number, w = world()): Promise<World> => {
+    keepClaudeLimits(w.r.data, limits(Date.now(), 10, 10, min * MIN))
+    return w
+  }
+  const w = await aged(5)
+  const fresh = await lookAt(w, briefCommand, flags(w))
+  assert.deepEqual([fresh.notChecked, fresh.digest.endsWith('.ping')], [[], false])
+  fs.rmSync(path.join(roomDir(w.r.data), 'claude-limits.json'))
+  await aged(61, w)
+  const before = paid(w).length
+  w.err.length = 0
+  assert.equal(await briefCommand(flags(w, '--expect', fresh.digest)), 1, said(w))
+  assert.match(w.err.join('\n'), /Claude's figures are 61 min old, so this start would first make one small paid Haiku call, and the digest given does not name one\. Nothing was started\. Look again with --show/)
+  assert.equal(paid(w).length, before)
+  // Looked at again it says so, and is started; one that said it and needs none makes none.
+  const again = await lookAt(w, briefCommand, flags(w))
+  assert.ok(again.digest.endsWith('.ping'))
+  assert.equal(await briefCommand(flags(w, '--expect', again.digest)), 0, said(w))
+  assert.equal(paid(w).length, before + 2, 'the ping and the call')
+  const near = await aged(55)
+  const may = await lookAt(near, briefCommand, flags(near))
+  assert.equal(await briefCommand(flags(near, '--expect', may.digest)), 0, said(near))
+  assert.equal(paid(near).length, 1, 'the call alone')
 })
 
 // Before the tiers a kit run kept its models by name. What goes on from it goes by that kept map.
