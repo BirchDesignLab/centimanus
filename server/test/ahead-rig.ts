@@ -64,6 +64,8 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
     ask: null as ((args: string[]) => Ran | null | Promise<Ran | null>) | null,
     // Right after the atlas was asked: what is so when it is asked again.
     read: null as (() => void | Promise<void>) | null,
+    // In place of all of the read.
+    anew: null as (() => Promise<WorkProgramAnswer>) | null,
     // What a start comes to: a run, no run and why, or an engine that cannot be started.
     start: 'run' as 'run' | 'silent' | { code: number; err: string } | { error: string },
   }
@@ -125,6 +127,7 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
   const work = {
     anew: async (): Promise<WorkProgramAnswer> => {
       seen.reads++
+      if (world.anew) return world.anew()
       const now = world.answer ?? { known: true, at, view: viewWith(view()), failed: null }
       await world.read?.()
       return now
@@ -167,7 +170,7 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
     return l.ok ? l : assert.fail(l.error)
   }
   return {
-    data, briefs, brief, plan, world, seen, outs, go, ahead, make, state, settled, until, what, look, looked, begin, pay, put, journal,
+    data, steps, briefs, brief, plan, world, seen, outs, go, ahead, make, state, settled, until, what, look, looked, begin, pay, put, journal,
     file: path.join(data, 'go', 'ahead.json'),
     clock: () => at,
     later: (ms: number) => void (at += ms),

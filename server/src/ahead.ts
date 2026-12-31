@@ -254,13 +254,16 @@ export function createAhead(o: AheadOptions): AheadGo {
 
   // ---------- what may start ----------
 
-  function judge({ s, yes }: Live, a: WorkProgramAnswer): Turn {
+  const outOf = (s: Ahead): Set<string> => new Set(s.started.filter((r) => r.out).map((r) => r.step))
+  // `before`: the steps that had a run out as this read of the atlas began. One that ended while it was read counts
+  // as out for it: the runs are read first and GitHub is asked after, so the two halves need not go together.
+  function judge({ s, yes }: Live, a: WorkProgramAnswer, before: ReadonlySet<string>): Turn {
     const late = now() >= s.look.until
     if (!a.known || a.failed) return late ? { is: 'time' } : { is: 'not known', why: a.known ? (a.failed?.reason ?? '') : a.reason }
     if (a.view.version !== yes.version) return { is: 'stop', step: null, why: 'the program was written anew since your yes' }
     const steps = s.look.steps.map((x) => x.step)
     s.left = steps.filter((id) => a.view.steps.find((x) => x.step === id)?.eligibility.kind !== 'done')
-    const t = turnOf(a.view, steps, new Set(s.started.filter((r) => r.out).map((r) => r.step)))
+    const t = turnOf(a.view, steps, new Set([...before, ...outOf(s)]))
     if (late && t.is !== 'stop' && t.is !== 'done') return { is: 'time' }
     if (t.is !== 'start') return t
     if (s.started.some((r) => r.step === t.step)) return { is: 'stop', step: t.step, why: `${t.step}: it was started once by this go-ahead, and now reads as never started` }
@@ -287,10 +290,11 @@ export function createAhead(o: AheadOptions): AheadGo {
     const seen: { turn: Turn } = { turn: { is: 'start', step } }
     const its = (): boolean => seen.turn.is === 'start' && seen.turn.step === step
     const stop = (why: string): false => (end(s, 'stop', `${step}: ${why}`, step), false)
-    // Asked of the answer that the look, and then the go, is about to go by.
+    // Asked of the answer that the look, and then the go, is about to go by. Each begins with that read.
+    let before = outOf(s)
     const ask = (a: WorkProgramAnswer): string | null => {
       if (!s.live) return 'the go-ahead is over'
-      seen.turn = judge(g, a)
+      seen.turn = judge(g, a, before)
       return its() ? null : 'it is not its turn any more'
     }
 
@@ -307,6 +311,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (yes.files.get(step) !== digestOf(covers.file)) return stop(`the file ${covers.file} was changed since your yes`)
 
     const r: AheadStarted = { step, run: null, at: now(), most: covers.most, spent: null, out: true }
+    before = outOf(s)
     const began: Extract<Started, { ok: true }>[] = []
     const got = await o.way.startOf(l.ticket, {
       ask,
@@ -347,7 +352,8 @@ export function createAhead(o: AheadOptions): AheadGo {
     try {
       while (g.again && s.live) {
         g.again = false
-        const t = judge(g, await o.work.anew(s.project, s.program))
+        const before = outOf(s)
+        const t = judge(g, await o.work.anew(s.project, s.program), before)
         if (t.is !== 'start') apply(s, t)
         // A person's own look or go under way is waited for.
         else if (await o.way.turn(async () => s.live && (await startOne(g, t.step)))) g.again = true
