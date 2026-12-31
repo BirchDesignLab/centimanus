@@ -46,8 +46,8 @@ test('and the check would catch one', () => {
   }
 })
 
-test('the wire, the conversations and the atlas are started as processes', () => {
-  for (const [file, part] of [['wire.ts', 'wire'], ['talk.ts', 'talk'], ['work.ts', 'atlas']] as const) {
+test('the wire, the conversations, the atlas, the engine and the conductor are started as processes', () => {
+  for (const [file, part] of [['wire.ts', 'wire'], ['talk.ts', 'talk'], ['work.ts', 'atlas'], ['child.ts', 'engine'], ['child.ts', 'conductor']] as const) {
     const source = code(fs.readFileSync(path.join(SRC, file), 'utf8'))
     assert.match(source, /from 'node:child_process'/, file)
     assert.match(source, new RegExp(`'${part}', 'src', 'main\\.ts'`), file)
