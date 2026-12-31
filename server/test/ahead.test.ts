@@ -748,6 +748,42 @@ test('a server started anew does not go on: it says that the go-ahead ended with
   }
 })
 
+test('a file of another form is nothing, whichever field that the page draws is not what it should be', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b', ['a'])] })
+  await r.yes()
+  await r.finish('a')
+  await r.ahead.stop({ key: KEY })
+  const good = JSON.parse(fs.readFileSync(r.file, 'utf8')) as Record<string, unknown>
+  const is = (over: object): unknown => {
+    fs.writeFileSync(r.file, JSON.stringify({ ...good, ...over }).replaceAll('"inf"', '1e999'))
+    return r.make().ahead.read()
+  }
+  assert.ok(is({}))
+  assert.ok(is({ unknown: { since: 1, why: 'x' }, ended: null, live: true }))
+  const { look, started, ended: end } = good as unknown as { look: { steps: object[] }; started: object[]; ended: object }
+  const texts = [null, 7, { a: 1 }]
+  const numbers = [null, 'x', -1, 'inf', 1e300]
+  const each = (key: string, bad: unknown[], of: (v: object) => object): [string, object][] => bad.map((v) => [`${key}: ${JSON.stringify(v)}`, of({ [key]: v })])
+  const run = (v: object): object => ({ started: [{ ...started[0], ...v }] })
+  const looks = (v: object): object => ({ look: { ...look, ...v } })
+  const covers = (v: object): object => looks({ steps: [{ ...look.steps[0], ...v }] })
+  const over = (v: object): object => ({ ended: { ...end, ...v } })
+  const wrong: [string, object][] = [
+    ...['project', 'program'].flatMap((k) => each(k, texts, (v) => v)), ...each('at', numbers, (v) => v), ...each('live', [null, 'yes'], (v) => v),
+    ...each('asked', [null, [null], [{ id: 7 }], [{ id: 'a', on: 'other' }], [{ id: 'a', cap: 'x' }], [{ id: 'a', push: 1 }]], (v) => v),
+    ...['waits', 'left'].flatMap((k) => each(k, [null, 'a', [7], [{ a: 1 }]], (v) => v)),
+    ...each('unknown', ['x', {}, { since: 'x', why: 'x' }, { since: 1, why: {} }], (v) => v),
+    ...each('started', [null, [null], 'a'], (v) => v),
+    ...each('step', texts, run), ...each('run', [7, 'javascript:alert(1)', '../x'], run), ...['at', 'most'].flatMap((k) => each(k, numbers, run)), ...['spent', 'ended'].flatMap((k) => each(k, numbers.slice(1), run)), ...each('out', [null, 'x'], run),
+    ...each('steps', [null, [null]], looks), ...['cap', 'hours', 'until', 'sure', 'all'].flatMap((k) => each(k, numbers, looks)), ...each('left', [null, [null], [{ step: 'a' }], [{ step: 'a', why: 7 }]], looks),
+    ...['step', 'file'].flatMap((k) => each(k, texts, covers)), ...['cap', 'small', 'most'].flatMap((k) => each(k, numbers, covers)), ...each('on', ['other'], covers), ...each('then', ['merge'], covers), ...each('seats', [null, [7]], covers),
+    ...each('ended', ['x', {}], (v) => v), ...each('at', numbers, over), ...each('how', [null, 'later', 'toString'], over), ...each('why', texts, over), ...each('step', [7, {}], over),
+    ['over, with no end', { ended: null }], ['live, with an end', { live: true }],
+    ['no server', { server: null }], ['a server with no process', { server: { pid: 'x', port: 1, at: 1 } }], ['no time of the server', { server: { pid: 1, port: 1, at: 'x' } }], ['no port', { server: { pid: 1, port: 'x', at: 1 } }],
+  ]
+  for (const [name, over] of wrong) assert.equal(is(over), null, name)
+})
+
 test('no key and no ticket is in the file, in what is said or in an error', async (t) => {
   const r = rig(t)
   const { ticket } = await r.looked()

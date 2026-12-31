@@ -219,6 +219,32 @@ const lines = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => 
 // What the file is: the go-ahead, and the server that has it.
 type Kept = Ahead & { server: { pid: number; port: number | null; at: number } }
 
+// Each field of it by its type, since the page draws what is in the file as it is: one that is not so, and all of it
+// is nothing.
+type Is = (v: unknown) => boolean
+const text: Is = (v) => typeof v === 'string'
+// A count, or a moment: up to the last one a date can be.
+const count: Is = (v) => typeof v === 'number' && v >= 0 && v <= 8.64e15
+const isBool: Is = (v) => typeof v === 'boolean'
+const maybe = (is: Is): Is => (v) => v === null || is(v)
+const absent = (is: Is): Is => (v) => v === undefined || is(v)
+const all = (is: Is): Is => (v) => Array.isArray(v) && v.every(is)
+const one = (...of: string[]): Is => (v) => of.includes(v as string)
+const like = (shape: Record<string, Is>): Is => (v) => v !== null && typeof v === 'object' && Object.entries(shape).every(([k, is]) => is((v as Record<string, unknown>)[k]))
+const VENDOR = one('claude', 'codex')
+const KEPT = like({
+  project: text, program: text, at: count, live: isBool, waits: all(text), left: all(text),
+  asked: all(like({ id: text, on: absent(VENDOR), cap: isCap, push: absent(isBool) })),
+  look: like({
+    cap: count, hours: count, until: count, sure: count, all: count, left: all(like({ step: text, why: text })),
+    steps: all(like({ step: text, on: maybe(VENDOR), cap: count, small: count, most: count, then: maybe(one('push', 'pr')), seats: all(text), file: text })),
+  }),
+  started: all(like({ step: text, run: maybe((v) => text(v) && ENGINE_RUN_ID.test(v as string)), at: count, most: count, spent: maybe(count), out: isBool, ended: maybe(count) })),
+  unknown: maybe(like({ since: count, why: text })),
+  ended: maybe(like({ at: count, how: one('done', 'time', 'stop', 'you', 'restart'), step: maybe(text), why: text })),
+  server: like({ pid: count, port: maybe(count), at: count }),
+})
+
 // What it has used of its cap: what was paid, and the most of each that is out or that nobody can read.
 const used = (all: AheadStarted[]): number => all.reduce((n, r) => n + (r.spent ?? r.most), 0)
 
@@ -235,7 +261,7 @@ export function createAhead(o: AheadOptions): AheadGo {
   function kept(): Kept | null {
     try {
       const s = parsed(fs.readFileSync(file, 'utf8')) as Kept | null
-      return s && Array.isArray(s.started) && Array.isArray(s.look?.steps) && Array.isArray(s.left) && typeof s.live === 'boolean' && typeof s.server?.at === 'number' ? s : null
+      return s && KEPT(s) && s.live === (s.ended === null) ? s : null
     } catch {
       return null
     }
