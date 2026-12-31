@@ -69,7 +69,7 @@ A [paired browser](../web/README.md#builds) settles a run on its own sheet and o
 npm run engine -- continue RUN_ID --answer "Keep the existing draft and report the differences here." --cap 1
 ```
 
-When a ruler left findings, decide on every one: `--decide "spec:S1=stands:the plan asks for it"`, once for each, with `fix`, `stands` or `verified`. Your reasons are kept in the run's own folder, its journal too, on this machine.
+When a ruler left findings, decide on every one: `--decide "spec:S1=stands:the plan asks for it"`, once for each, with `fix`, `stands` or `verified`. Your reasons are kept in the run's own folder, in its args and its result, and go to the agents that come after as part of their prompt.
 
 This is a **new paid launch**. Matching successful calls replay from the journal. Failed calls need another attempt. Once a call differs, subsequent calls run again. An omitted cap uses the remaining allowance. A new cap grants a new allowance. `--then` does not carry over.
 

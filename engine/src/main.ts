@@ -881,7 +881,8 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: Own 
   }
   if (end.how === 'returned') {
     // Returned is not passed: the journal's last line says what a reader made of it, if one knew it.
-    say(`the script returned: ${(JSON.stringify(end.result) ?? 'undefined').slice(0, 400)}`)
+    // The page keeps what a start of its own prints (server/src/child.ts), and a result can hold a person's words.
+    if (idFile === undefined) say(`the script returned: ${(JSON.stringify(end.result) ?? 'undefined').slice(0, 400)}`)
     say(`full result: ${path.join(runDir, 'result.json')}`)
     // What a brief's calls came to in the tree: each commit, or that nothing was changed.
     for (const line of finishLines(end.finish, readOnly, cwd)) say(line)

@@ -12,6 +12,7 @@ import type { Line } from '../src/journal.ts'
 import type { RunOptions } from '../src/launch.ts'
 import { briefCommand, continueCommand, runCommand, seams, waveCommand } from '../src/main.ts'
 import { runsDir } from '../src/paths.ts'
+import { fakeSeat } from '../src/seats/fake.ts'
 import { differs, launchDigest, optionsOf } from '../src/show.ts'
 import type { Facts } from '../src/show.ts'
 import { installedKit } from '../src/wave.ts'
@@ -164,6 +165,50 @@ return args.answers ? { status: 'complete' } : { status: 'stopped', stopped: 'ru
   w.out.length = w.err.length = 0
   assert.equal(await continueCommand([...decide('zebra "one";\ntwo'), '--expect', digest]), 0, said(w))
   assert.doesNotMatch(said(w), /zebra/)
+})
+
+// The kit's own task script. It logs each decision by its item and its word, puts the reason in the prompts
+// that come after it, and returns every ruling with its reason.
+test("a start with --run-id-file prints where the result is and not its text: a decision's reason is in the run's own folder and in neither output", async () => {
+  const w = world()
+  const script = path.join(tmp('engine-kit-'), 'sdd-task.js')
+  fs.copyFileSync(fixture('sdd-task.js'), script)
+  fs.writeFileSync(path.join(path.dirname(script), 'sdd-kit.json'), JSON.stringify({ scriptPaths: { 'sdd-task': script } }))
+  const head = 'b'.repeat(40)
+  const finding = (id: string): object => ({ id, kind: 'spec', severity: 'important', file: 'a.ts', line: '1', summary: `no test of ${id}`, fix: 'write one', planMandated: true, contestsRuling: '' })
+  const says: Record<string, unknown> = {
+    implementer: { status: 'DONE', commits: [{ sha: head, subject: 's' }], head, testSummary: 't', concerns: [], questions: [] },
+    'verify-head': { revParse: head, catFile: `EXISTS ${head}` },
+    review: { verdict: 'fail', findings: [finding('S1'), finding('S2')], cannotVerify: [] },
+    gate: { ok: true, problems: [], head },
+    ruler: { rulings: ['spec:S1', 'spec:S2'].map((item) => ({ item, decision: 'escalate', reason: 'the plan does not say', costIfWrong: 'c' })), head, treeClean: true, dirtyFiles: [] },
+    fixer: { status: 'BLOCKED', commits: [], head, testSummary: 't', concerns: [], questions: ['which one?'] },
+  }
+  const prompts: string[] = []
+  const seat = (name: string) => fakeSeat(name, (req) => (prompts.push(req.prompt), { output: says[Object.keys(says).find((k) => req.label.startsWith(k)) ?? ''] ?? null }))
+  seams.seats = { claude: seat('claude'), codex: seat('codex') }
+  const args = path.join(path.dirname(script), 'args.json')
+  fs.writeFileSync(args, JSON.stringify(w.r.args))
+  assert.equal(await runCommand([script, '--args', args, '--cap', '12']), 3, said(w))
+  const [first] = runIds(w.r) as [string]
+  const decided = [first, '--decide', 'spec:S1=stands:zebra asks for it', '--decide', 'spec:S2=fix:as the zebra has it']
+  const at = async (...more: string[]): Promise<string> => {
+    w.out.length = w.err.length = 0
+    assert.equal(await continueCommand([...decided, ...more]), 3, said(w))
+    return said(w)
+  }
+  assert.match(await at(), /the script returned: .*zebra/, 'in a terminal as before')
+  const file = path.join(tmp('engine-id-'), 'id')
+  prompts.length = 0
+  const page = await at('--run-id-file', file)
+  assert.doesNotMatch(page, /zebra/)
+  assert.match(page, /spec:S1 settled by controller decision: stands/)
+  assert.ok(prompts.some((p) => p.includes('zebra asks for it')), 'it goes to the agents that come after')
+  const id = fs.readFileSync(file, 'utf8').trim()
+  const { runDir } = JSON.parse(fs.readFileSync(path.join(runsDir(w.r.data), `${id}.json`), 'utf8')) as { runDir: string }
+  assert.ok(page.includes(`full result: ${path.join(runDir, 'result.json')}`))
+  const holds = fs.readdirSync(runDir).filter((f) => fs.statSync(path.join(runDir, f)).isFile() && fs.readFileSync(path.join(runDir, f), 'utf8').includes('zebra'))
+  assert.deepEqual(holds.sort(), ['args.json', 'result.json'], 'its journal has the item and the word of the decision')
 })
 
 // Each option of the three commands, and a launch in which it is changed. `field`: where it lands in the
