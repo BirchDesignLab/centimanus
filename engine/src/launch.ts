@@ -9,7 +9,7 @@ import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { READER_TOOLS } from './seats/claude.ts'
 import { COMMITTER_LABEL, READER_LABEL } from './seatcommit.ts'
-import { kitSeats } from './seats/defaults.ts'
+import { BUILDS, DEFAULT_BUILDS, kitSeats } from './seats/defaults.ts'
 import type { Builds } from './seats/defaults.ts'
 import { claudeEffort, codexEffort, takesEffort } from './seats/effort.ts'
 import { ROOM_DEFAULTS, figuresText, inForce, noLimits } from './seats/room.ts'
@@ -28,7 +28,7 @@ export type RunOptions = {
 }
 
 export function parseRun(argv: string[]): RunOptions {
-  const o: RunOptions = { addDirs: [], timeoutMin: 30, atOnce: MAX_AT_ONCE, lean: true, fallback: false, builds: 'claude', wait: false }
+  const o: RunOptions = { addDirs: [], timeoutMin: 30, atOnce: MAX_AT_ONCE, lean: true, fallback: false, builds: DEFAULT_BUILDS, wait: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     const next = () => {
@@ -61,8 +61,9 @@ export function parseRun(argv: string[]): RunOptions {
     else if (a === '--wait') o.wait = true
     else if (a === '--builds') {
       const v = next()
-      if (v !== 'claude' && v !== 'claude-only' && v !== 'codex' && v !== 'codex-only') throw new Error(`--builds must be claude, claude-only, codex or codex-only, not "${v}"`)
-      o.builds = v
+      const named = BUILDS.find((b) => b === v)
+      if (!named) throw new Error(`--builds must be ${BUILDS.slice(0, -1).join(', ')} or ${BUILDS.at(-1)}, not "${v}"`)
+      o.builds = named
     }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`)
     else if (!o.script) o.script = a
@@ -116,9 +117,9 @@ export type SeatsFrom = 'file' | 'kit default' | 'none' | 'brief' | 'branch'
 // script, else none (every seat Claude, with the script's own models). `--fallback` names Codex's
 // fallback, and `--builds codex` puts the build and fix seats on Codex, in the kit's default only:
 // a file names its own.
-export function seatsFor(scriptName: string | null, file: SeatMap | null, fallback: boolean, builds: Builds = 'claude'): { map: SeatMap; from: SeatsFrom } {
+export function seatsFor(scriptName: string | null, file: SeatMap | null, fallback: boolean, builds: Builds = DEFAULT_BUILDS): { map: SeatMap; from: SeatsFrom } {
   if (fallback && (file || !kitSeats(scriptName))) throw new Error("--fallback is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own fallback")
-  if (builds !== 'claude' && (file || !kitSeats(scriptName))) throw new Error("--builds is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own builders")
+  if (builds !== DEFAULT_BUILDS && (file || !kitSeats(scriptName))) throw new Error("--builds is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own builders")
   if (file) return { map: file, from: 'file' }
   const kit = kitSeats(scriptName, { fallback, builds })
   return kit ? { map: kit, from: 'kit default' } : { map: {}, from: 'none' }
