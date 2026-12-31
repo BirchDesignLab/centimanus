@@ -15,7 +15,7 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapSeats } from './preflight.ts'
+import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats } from './preflight.ts'
 import type { Checked, Claim, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -25,7 +25,7 @@ import type { Beat } from './seats/heartbeat.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
-import { isVendor } from './seats/vendors.ts'
+import { DEFAULT_VENDOR, VENDORS, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { CONTEXT_SAID, feedbackWriter } from './signals.ts'
 import type { Writer } from './signals.ts'
@@ -194,7 +194,7 @@ export function ruleFor(map: SeatMap, label: string, key?: string): SeatRule {
   const prefix = Object.keys(rules)
     .filter((k) => k.endsWith('*') && label.startsWith(k.slice(0, -1)))
     .sort((a, b) => b.length - a.length)[0]
-  return (prefix ? rules[prefix] : undefined) ?? map.default ?? { seat: 'claude' }
+  return (prefix ? rules[prefix] : undefined) ?? map.default ?? { seat: DEFAULT_VENDOR }
 }
 
 // What is wrong with a launch itself, when no guard checks the rest.
@@ -777,10 +777,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     o.say(`${pad}  ${m}`)
   }
 
-  // Codex's windows as the room checks read them, each reading handed to the meter.
-  const seeCodex = (): Limits | null => {
-    const l = o.guard?.codexLimits() ?? null
-    st.meter.look('codex', l)
+  // Each vendor's windows as they are known now, and as the room checks read them: handed to the meter.
+  const windows: Record<Vendor, () => Limits | null> = { claude: () => (o.guard ? readClaudeLimits(o.guard.data) : null), codex: () => o.guard?.codexLimits() ?? null }
+  const see = (vendor: Vendor): Limits | null => {
+    const l = windows[vendor]()
+    st.meter.look(vendor, l)
     return l
   }
   // Codex's windows read live after one of its calls, for the call's points. Nothing when the guard
@@ -892,10 +893,21 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // place below: the room loop would swap and ask again for ever, and its answer must come from
       // the vendor asked for.
       const changed = st.seatMap.calls?.[key]
-      let rule = ruleFor(st.seatMap, label, key)
-      let seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
-      let model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
-      let effort = rule.effort ?? opts.effort
+      const seated = () => {
+        const rule = ruleFor(st.seatMap, label, key)
+        const seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
+        return { seat, model: rule.model ?? (rowOf(seat.name)?.scriptModel ? opts.model : undefined), effort: rule.effort ?? opts.effort }
+      }
+      let { seat, model, effort } = seated()
+      // A vendor with no room: its seats go to the fallback the map names, this call's among them. Null
+      // when there is none to go to, else the seat it goes to in words.
+      const falls = (vendor: Vendor): string | null => {
+        const to = changed ? undefined : fallbackOf(st.seatMap, vendor)
+        if (!to || to.seat === vendor || !o.seats[to.seat]) return null
+        st.seatMap = swapSeats(st.seatMap, vendor, to)
+        ;({ seat, model, effort } = seated())
+        return `(${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+      }
       let holds = 0
       let atOnce = false // whether it was already made again at once, its named reset having passed
       // When this call began to wait on a vendor's window, and which: said as room:held when the wait ends.
@@ -909,16 +921,15 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // window to reset when that is within the longest wait. Past it, Codex's seats go to the
       // fallback when one is named; else the run is ended, to be gone on from after the reset.
       const data = o.guard?.data
-      // The first look may take Codex's last reading when it is fresh; a call that waits reads again.
+      // The first look may take the last reading of a vendor asked live when it is fresh; a call that waits reads again.
       for (let said = false, first = true; data && isVendor(seat.name); first = false) {
         const at = (o.guard?.now ?? Date.now)()
         const vendor = seat.name
-        const limits = vendor === 'codex' ? ((first ? st.meter.fresh('codex', REUSE_MS) : null) ?? seeCodex()) : readClaudeLimits(data)
-        if (vendor === 'claude') st.meter.look('claude', limits)
+        const limits = (first && isLive(vendor) ? st.meter.fresh(vendor, REUSE_MS) : null) ?? see(vendor)
         // The limits are the default, then limits.json (read again before every call, so one the
         // developer changes while a run waits is taken up), then this run's own seat map.
         const f = inForce(readLimits(limitsFile(data))[vendor], st.seatMap[vendor])
-        const a = admit(vendor === 'codex' ? 'Codex' : 'Claude', limits, callsOut(data, vendor, at), at, f.budget, { vendor, from: f.from })
+        const a = admit(VENDORS[vendor].name, limits, callsOut(data, vendor, at), at, f.budget, { vendor, from: f.from })
         if (a.ok) {
           heldEnds(at)
           release = markOut(data, vendor, o.runId, n, at)
@@ -929,14 +940,9 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           heldEnds(at)
           st.signals?.held({ at: new Date(at).toISOString(), vendor, minutes: ((a.until as number) - at) / 60_000, refused: true })
         }
-        const to = changed ? undefined : st.seatMap.codex?.fallback
-        if (far && vendor === 'codex' && to && to.seat !== 'codex' && o.seats[to.seat]) {
-          st.seatMap = swapSeats(st.seatMap, 'codex', to)
-          rule = ruleFor(st.seatMap, label, key)
-          seat = o.seats[rule.seat] as Seat
-          model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
-          effort = rule.effort ?? opts.effort
-          const m = `${a.plain}: Codex's seats go to the fallback (${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+        const fell = far ? falls(vendor) : null
+        if (fell) {
+          const m = `${a.plain}: ${VENDORS[vendor].name}'s seats go to the fallback ${fell}`
           write('log', { trail: here, message: m })
           o.say(`${pad}  ${m}`)
           said = false
@@ -1033,11 +1039,12 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           st.unended += 1
           st.kept += 1
         }
-        if (data && res.limits && seat.name === 'claude') keepClaudeLimits(data, res.limits)
+        const live = isVendor(seat.name) && isLive(seat.name)
+        if (data && res.limits && isVendor(seat.name) && !live) keepClaudeLimits(data, res.limits)
         // A Codex call's windows come from its own rollout, as a Claude call's stream gives them (#100);
         // when it gave none, they are read live from the account once it is back, if it started. Its
         // points are what its windows moved since the reading before it.
-        const limits = res.limits ?? (seat.name === 'codex' && res.started && st.ending !== 'broke' ? await codexAfter() : null)
+        const limits = res.limits ?? (live && res.started && st.ending !== 'broke' ? await codexAfter() : null)
         let points: Points | null = null
         if (flight) {
           points = st.meter.finish(flight, res, limits)
@@ -1069,31 +1076,26 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         // Claude has no fallback yet (#102): its call only waits. Either way the call is made again,
         // as one more paid attempt. Twice at most for one call.
         const walled = isVendor(seat.name) ? seat.name : null
-        const who = walled === 'codex' ? 'Codex' : 'Claude'
+        const who = walled && VENDORS[walled].name
         // A branch exists for its one changed call: refused for usage and not to be made again, it ends
         // the run, on either vendor, before anything after it is reserved.
         const gone = (why: string): void => st.interrupt(`"${label}", the call this run changes, was refused for usage by ${who}${why}: nothing more is started. Go on from this run once there is room`)
         if (wall && changed && !st.ending && holds >= 2) gone(` each of the ${holds + 1} times it was made`)
         if (wall && walled && !st.ending && st.reserved < o.cap && holds < 2) {
-          const to = walled === 'codex' && !changed ? st.seatMap.codex?.fallback : undefined
+          const fell = falls(walled)
           let m: string
-          if (to && to.seat !== 'codex' && o.seats[to.seat]) {
-            st.seatMap = swapSeats(st.seatMap, 'codex', to)
-            rule = ruleFor(st.seatMap, label, key)
-            seat = o.seats[rule.seat] as Seat
-            model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
-            effort = rule.effort ?? opts.effort
-            m = `Codex refused "${label}" for usage: its seats go to the fallback (${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+          if (fell) {
+            m = `${who} refused "${label}" for usage: its seats go to the fallback ${fell}`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
           } else {
             const at = (o.guard?.now ?? Date.now)()
             // Claude's windows as its refusal's own stream gave them, else as last kept.
-            const figures = walled === 'codex' ? seeCodex() : (limits ?? (data ? readClaudeLimits(data) : null))
+            const figures = isLive(walled) ? see(walled) : (limits ?? windows[walled]())
             // A reset the refusal named that has passed by now, with no window full until later: it
             // is made again at once, this one time. Passed again, and the call has failed.
-            const named = walled === 'claude' ? res.wall?.until : undefined
-            const passed = typeof named === 'number' && named <= at && !figures?.windows.some((w) => w.usedPercent >= 99 && w.resetsAt > at)
+            const named = VENDORS[walled].wall.reset(res)
+            const passed = named !== null && named <= at && !figures?.windows.some((w) => w.usedPercent >= 99 && w.resetsAt > at)
             const until = !passed ? wallUntil(walled, res, figures, at, o.holdSpareMs) : atOnce ? null : at
             if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) {
               if (changed) gone(until === null ? ', and when its window resets is not known' : `, and its reset at ${new Date(until).toISOString()} is past the longest wait`)
