@@ -67,6 +67,9 @@ async function one(name, { linked = false, found = true, argv = [], seats = null
     assert.equal(got.find((c) => c.startsWith('re-reviewer ')), `re-reviewer ${reviewer}`)
   }
   assert.deepEqual(s.outward, pushed(s))
+  // The kit tells its reviewer that the range delivers the plan; our question says which tasks the wave ran.
+  const asked = [...s.claude.calls, ...s.codex.calls].find((c) => c.label === 'reviewer').prompt
+  assert.match(asked, /^Controller questions .*\n1\. The wave before this review ran task 1 of the plan: .*no missing work, and no finding\.$/m)
   assert.ok(review.p.paid <= review.p.cap)
   const said = text(s).split('\n').filter((l) => /not independent/.test(l))
   console.log(`${name}\n  wave:   ${calls(wave).join(', ')}\n  review: ${got.join(', ')}\n  ${review.p.paid} of ${review.p.cap} paid; pushed the head${found ? ' the re-review approved' : ''}${said.map((l) => `\n  said: ${l}`).join('')}`)
