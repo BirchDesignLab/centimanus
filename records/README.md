@@ -17,7 +17,7 @@ Every write appends to SQLite. A drop retires a name while its earlier bodies re
 | The command line | `npm run records -- <command>` |
 | The code | `records/src/` |
 | The tests | `records/test/` |
-| What reads it | the conductor (`conductor/`), which may import this package |
+| What reads it | the conductor (`conductor/`), the wire (`wire/`), which also keeps its log here, and the atlas (`atlas/`), which only reads. All three may import this package |
 | Engine and server | neither imports this package |
 
 Needs Node 24 (`node:sqlite`). No dependencies.
@@ -126,7 +126,7 @@ A write that names a stale version does not win silently: it lands beside the ne
 
 ## Reading across projects
 
-Use `--all-projects` with search or list when your current checkout isn't the whole scope. Records are available through the CLI and conductor. There is no records search in the inbox yet.
+Use `--all-projects` with search or list when your current checkout isn't the whole scope. Records are available through the CLI, the conductor, the wire and the atlas. There is no records search in the inbox yet.
 
 ## Code map
 
@@ -136,5 +136,6 @@ Use `--all-projects` with search or list when your current checkout isn't the wh
 | `records/src/records.ts` | The writes (`put`, `add`, `drop`) and the reads (`get`, `list`, `history`, `search`, `projects`, `entries`). Holds the versioning and split rules. |
 | `records/src/main.ts` | The command line: parses arguments, calls, prints, sets the exit code. Decides nothing about what a record is. |
 | `records/src/where.ts` | The data folder (and why it is that one), the records file, and which project and branch a folder belongs to. |
+| `records/src/env.ts` | Reads a `CENTIMANUS_*` variable, or its old `ONETOOL_*` name with a notice. |
 | `records/src/import.ts` | Reads a folder of text files into versioned records. |
 | `records/src/scratch.ts` | Makes, lists and sweeps (prints only) scratch folders. |

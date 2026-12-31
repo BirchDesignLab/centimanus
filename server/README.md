@@ -176,6 +176,7 @@ Pages are served with a content security policy of `default-src 'self'`, `nosnif
 | `CODEX_HOME` | `~/.codex` | Used for the default above. |
 | `CENTIMANUS_DESKTOP_DIR` | the desktop app's `claude-code-sessions` folder for the platform | Where the desktop app's session records are read. Set and empty turns the reading off. |
 | `CENTIMANUS_TALK` | not set | Who answers on the canvas: `offline`, `codex`, `claude`, or several with commas, the first for new conversations. Not set, nobody does and no process is started. `codex` needs `CENTIMANUS_TALK_LIVE=yes` (or `codex`) as well, and `claude` needs its own name there, since a message to either leaves this machine and uses your allowance ([Talk](../talk/README.md)). |
+| `CENTIMANUS_KIT` | not set | The kit's folder. The server only passes it on: the engine needs it for a wave started from the page ([where it comes from](../docs/runs.md#where-a-waves-kit-comes-from)). |
 | `CENTIMANUS_DEMO_PORT` | `7718` | The demo's port. Each port has a data folder of its own, `sandbox/demo-data/<port>`, which the demo empties once it has the port, so two can run side by side. It uses a fixed token and reads nothing of the developer's settings. |
 
 Every variable was named `ONETOOL_*` before the rename. The server, the engine and the records still read the old name when the new one is not set, with one line on stderr per variable naming the new one; when both are set the new one wins and nothing is said. The demo, the probes and the dev proxy (`web/vite.config.ts`) read only the new names.
@@ -227,12 +228,14 @@ All in `server/src/`.
 |---|---|
 | `main.ts` | Starts the server: reads the token, opens the journal, starts the engine and Codex loops, listens on `127.0.0.1`, closes on SIGINT and SIGTERM. |
 | `config.ts` | The port, the data folder (and why it is that one), the hook token and the hook address. |
+| `env.ts` | Reads a `CENTIMANUS_*` variable, or its old `ONETOOL_*` name with a notice. |
 | `http.ts` | The hook address, the engine's address, the `/api/` routes, the event stream and the static page. |
 | `room.ts` | Runs the engine's `room --json` and `room --set` as a child process, keeps the answer 30 seconds, and checks a change against the fixed list. It copies none of the engine's rules. |
 | `wire.ts` | Runs the wire's `state --page` as a child process, looks for when to run it again and keeps the answer, passes an answer from the page to `answer --page` and checks a key with `key --page`. It copies none of the wire's rules. |
 | `work.ts` | Runs the atlas's `programs` and `work` as child processes when a page asks, keeps each answer 60 seconds and bounds how many run and wait. It copies none of their rules. |
 | `go.ts` | Starting a step, answering, stopping, done and ruled from a paired browser: the key, the look, the ticket and the one go. |
 | `child.ts` | The one place that starts the engine for `go.ts`, detached for a start, and the conductor's `done` and `rule`. Refuses the real engine in a test. |
+| `talk.ts` | Starts the conversations (`talk serve`) as a child process when a page first asks, passes requests on and tells the page what comes back. It copies none of their rules. |
 | `store.ts` | The SQLite journal: appends events, keeps each session's state, replays on a reducer version change, prunes at 30 days. |
 | `reduce.ts` | The pure reducer, `REDUCER_VERSION`, and the rules for hook events, the developer's marks, engine runs, Codex lanes and Codex threads. |
 | `types.ts` | The shapes: a hook event, a need, a session's state, rows, details, trail items, runs. |

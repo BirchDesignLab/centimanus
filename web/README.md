@@ -53,7 +53,7 @@ Saved maps, threads and places live in this browser under `centimanus.atlas.v1`.
 | `Esc` | Close the sheet |
 | Arrow keys / Space | Explore a focused run or play and pause a replay |
 
-Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. The live Room panel can change engine settings, and a paired browser can answer a question a session put to you on [the wire](#the-wire).
+Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. The live Room panel can change engine settings, and a paired browser can answer a question a session put to you on [the wire](#the-wire), and start, answer and stop runs, say a step done and rule ([Builds](#builds)).
 
 ## Run it
 
@@ -252,6 +252,8 @@ Design conventions follow [the stylesheet](src/styles.css).
 | `time.ts` | How long ago, a clock time, and a day-aware stamp. |
 | `gather.ts` | Joins calls that arrive close together into one. |
 | `styles.css` | Every token and every rule. |
+
+`src/build/` draws the builds and has the controls that start, answer and stop: see [Builds](#builds).
 
 `src/atlas/` is the page at `/?atlas`.
 
