@@ -21,6 +21,7 @@
 //   npm run engine -- clear --cwd <dir> [--release]
 //   npm run engine -- wait <run id> [--timeout-min <n>]
 //   npm run engine -- stop <run id>
+//   npm run engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>
 //   wave, brief and continue also take [--show | --expect <digest>] [--run-id-file <file>]
 //
 // run
@@ -198,6 +199,9 @@
 //   journal is closed, and continue goes on from it. It ends no process itself (stop.ts). On the
 //   developer's word only.
 //
+// folder
+//   Makes the worktree a step is worked in, beside its repository, or says that it is there (folder.ts).
+//
 // --show, --expect, --run-id-file (wave, brief, continue; show.ts)
 //   --show works the launch out and checks it as a start would, prints it as one JSON object and starts
 //   nothing: no seat, no ping, no run folder, no lock, no post. --expect <digest> starts that very launch,
@@ -237,6 +241,7 @@ import type { runProcess } from './seats/proc.ts'
 import { LIVE_TIMEOUT_MS, codexLimitsNow, readCodexLiveAsync } from './seats/codexlive.ts'
 import { pingClaude, pingLine, wantsPing } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
+import { folderCommand } from './folder.ts'
 import { heard, holdOne } from './hold.ts'
 import { ageOf, figuresText, inForce, isSignedIn, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
@@ -1147,6 +1152,7 @@ async function main(): Promise<void> {
     else if (command === 'room') process.exitCode = await roomCommand(rest)
     else if (command === 'wait') process.exitCode = await waitCommand(rest)
     else if (command === 'stop') process.exitCode = await stopCommand(rest)
+    else if (command === 'folder') process.exitCode = folderCommand(rest, { print, err })
     else throw new Error(`${USAGE}
        ${BRIEF_USAGE.replace('usage: ', '')}`)
   } catch (e) {
