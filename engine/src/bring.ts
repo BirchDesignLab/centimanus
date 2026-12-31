@@ -154,7 +154,8 @@ function makeLink({ main, at, git, symlink }: Place, rel: string, out: Brought):
     const ignored = (): boolean => ignoredOf(git, at, [rel]).length > 0
     if (!ignored()) {
       const entry = excludeRun(at, rel, 'link')
-      if (!ignored()) throw new Error('it would show as a change on this branch, so it was taken off again')
+      const stays = entry ? `. ${entry} was added to git's info/exclude and stays there` : ''
+      if (!ignored()) throw new Error(`it would show as a change on this branch, so it was taken off again${stays}`)
       if (entry) out.notes.push(`added ${entry} to git's info/exclude, so that the link does not show as a change`)
     }
   } catch (e) {

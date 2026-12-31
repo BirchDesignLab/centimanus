@@ -257,7 +257,7 @@ test('a link this branch has no rule for goes into info/exclude; one that would 
   const b = bring(p)
   assert.deepEqual(b.linked, ['cache1'])
   noted(b, /^added \/cache1 to git's info\/exclude/)
-  noted(b, /^deny is not linked: it would show as a change on this branch/)
+  noted(b, /^deny is not linked: it would show as a change on this branch, so it was taken off again\. \/deny was added to git's info\/exclude and stays there$/)
   assert.ok(read(p.repo, '.git', 'info', 'exclude').split(/\r?\n/).includes('/cache1'))
   assert.ok(!fs.existsSync(path.join(p.step, 'deny')))
   assert.equal(read(p.repo, 'deny', 'd'), 'd')
