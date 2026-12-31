@@ -35,6 +35,10 @@ import type { Ahead, AheadCovers, AheadLook, AheadLookAnswer, AheadStarted, Ahea
 import { workName } from './work.ts'
 
 export const LOOK_MS = 60_000
+// How long a pull request may take to show once the launch that was to open it has ended well, and how soon it
+// looks again meanwhile: the last of these over and over.
+export const GRACE_MS = 2 * 60_000
+const SOON_MS = [10_000, 20_000, 30_000]
 const HOUR = 3_600_000
 const MOST_STEPS = 50
 const LONGEST_WHY = 600
@@ -78,9 +82,10 @@ const WAITS = new Set(['waits', 'running', 'in review', 'ready'])
 
 /**
  * What is to be done now for these steps of a program, by the atlas alone. `out`: those with an engine of ours at
- * work: between two runs of one launch, and before its pull request, a step reads as stopped or left.
+ * work: between two runs of one launch, and before its pull request, a step reads as stopped or left. `unseen`:
+ * those whose engine ended well and whose pull request may only not show yet.
  */
-export function turnOf(v: WorkView, steps: string[], out: ReadonlySet<string>): Turn {
+export function turnOf(v: WorkView, steps: string[], out: ReadonlySet<string>, unseen: ReadonlySet<string> = new Set()): Turn {
   const waits: string[] = []
   let unknown: string | null = null
   let next: string | null = null
@@ -93,11 +98,12 @@ export function turnOf(v: WorkView, steps: string[], out: ReadonlySet<string>): 
       waits.push(`${step}: its run is at work`)
       continue
     }
-    const item = v.waiting.items.find((i) => i.step === step && !THEIRS.has(i.kind))
+    const item = v.waiting.items.find((i) => i.step === step && !THEIRS.has(i.kind) && !(i.kind === 'pull-request' && unseen.has(step)))
     if (item) return { is: 'stop', step, why: item.text }
     if (e.kind === 'not known' || !s.ownership.known) {
       unknown ??= `${step}: ${s.ownership.known ? e.reason : `who holds it is not known: ${s.ownership.why}`}`
     } else if (!WAITS.has(e.kind)) return { is: 'stop', step, why: `${step}: ${e.reason}` }
+    else if (noPull(v, step)) waits.push(`${step}: its pull request is not seen yet`)
     else if (e.kind !== 'ready') waits.push(`${step}: ${e.reason}`)
     else if (d.answer === 'clear') next ??= step
     else {
@@ -113,9 +119,11 @@ export function turnOf(v: WorkView, steps: string[], out: ReadonlySet<string>): 
   if (unknown !== null) return { is: 'not known', why: unknown }
   if (next === null) return { is: 'wait', for: waits }
   // The atlas sees no run of ours in between two of them, and counts its place as free.
-  const unseen = v.steps.filter((s) => out.has(s.step) && !takesPlace(s)).length
-  return v.free > unseen ? { is: 'start', step: next } : { is: 'wait', for: [...waits, `${next}: the program runs ${v.atOnce} at once`] }
+  const hidden = v.steps.filter((s) => out.has(s.step) && !takesPlace(s)).length
+  return v.free > hidden ? { is: 'start', step: next } : { is: 'wait', for: [...waits, `${next}: the program runs ${v.atOnce} at once`] }
 }
+// Whether its finished run has no pull request that shows.
+const noPull = (v: WorkView, step: string): boolean => v.waiting.items.some((i) => i.step === step && i.kind === 'pull-request')
 const takesPlace = ({ eligibility: e, ownership: o }: WorkStep): boolean => e.kind === 'running' || (e.kind === 'not known' && e.holdsSlot) || (e.kind !== 'done' && o.known && o.value.holders.length > 0)
 
 // ---------- what a start paid for ----------
@@ -178,8 +186,9 @@ export interface AheadGo {
 // What the yes was to beside what the page is given: the program's version, and each step's file by its digest.
 type Yes = { version: number; files: Map<string, string> }
 type Ticket = Yes & { at: number; what: AheadWhat; look: AheadLook }
-// A go-ahead at work. `again`: something happened while it looked, so it looks once more.
-type Live = { s: Ahead; yes: Yes; looking: boolean; again: boolean }
+// A go-ahead at work. `again`: something happened while it looked, so it looks once more. `late`: a pull request is not
+// seen yet, by when the last engine that was to open one ended, and how often it has looked again for it.
+type Live = { s: Ahead; yes: Yes; looking: boolean; again: boolean; late: { end: number; tries: number } | null }
 
 // The value after an option, or null.
 const after = (args: string[], option: string): string | null => {
@@ -257,13 +266,20 @@ export function createAhead(o: AheadOptions): AheadGo {
   const outOf = (s: Ahead): Set<string> => new Set(s.started.filter((r) => r.out).map((r) => r.step))
   // `before`: the steps that had a run out as this read of the atlas began. One that ended while it was read counts
   // as out for it: the runs are read first and GitHub is asked after, so the two halves need not go together.
-  function judge({ s, yes }: Live, a: WorkProgramAnswer, before: ReadonlySet<string>): Turn {
+  function judge(g: Live, a: WorkProgramAnswer, before: ReadonlySet<string>): Turn {
+    const { s, yes, late: was } = g
+    g.late = null
     const late = now() >= s.look.until
     if (!a.known || a.failed) return late ? { is: 'time' } : { is: 'not known', why: a.known ? (a.failed?.reason ?? '') : a.reason }
     if (a.view.version !== yes.version) return { is: 'stop', step: null, why: 'the program was written anew since your yes' }
     const steps = s.look.steps.map((x) => x.step)
     s.left = steps.filter((id) => a.view.steps.find((x) => x.step === id)?.eligibility.kind !== 'done')
-    const t = turnOf(a.view, steps, new Set([...before, ...outOf(s)]))
+    const young = s.started.filter((r) => coversIn(s, r.step).then === 'pr' && r.ended !== null && now() >= r.ended && now() < r.ended + GRACE_MS && noPull(a.view, r.step))
+    if (young.length > 0) {
+      const end = Math.max(...young.map((r) => r.ended as number))
+      g.late = was?.end === end ? was : { end, tries: 0 }
+    }
+    const t = turnOf(a.view, steps, new Set([...before, ...outOf(s)]), new Set(young.map((r) => r.step)))
     if (late && t.is !== 'stop' && t.is !== 'done') return { is: 'time' }
     if (t.is !== 'start') return t
     if (s.started.some((r) => r.step === t.step)) return { is: 'stop', step: t.step, why: `${t.step}: it was started once by this go-ahead, and now reads as never started` }
@@ -310,7 +326,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     // Asked after the look, since what that read is what is started.
     if (yes.files.get(step) !== digestOf(covers.file)) return stop(`the file ${covers.file} was changed since your yes`)
 
-    const r: AheadStarted = { step, run: null, at: now(), most: covers.most, spent: null, out: true }
+    const r: AheadStarted = { step, run: null, at: now(), most: covers.most, spent: null, out: true, ended: null }
     before = outOf(s)
     const began: Extract<Started, { ok: true }>[] = []
     const got = await o.way.startOf(l.ticket, {
@@ -334,7 +350,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     const { s } = g
     const code = await e.exited
     const paid = r.run === null ? null : await paidBy(o.data, { pid: e.pid, at: r.at, run: r.run })
-    r.out = false
+    Object.assign(r, { out: false, ended: now() })
     if (paid) r.spent = paid.calls + Math.min(small, paid.runs)
     changed(s)
     if (code === 0) void tick(g)
@@ -364,7 +380,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     } finally {
       g.looking = false
     }
-    if (s.live) cancel = later(LOOK_MS, () => void tick(g))
+    if (s.live) cancel = later(g.late ? (SOON_MS[g.late.tries++] ?? (SOON_MS.at(-1) as number)) : LOOK_MS, () => void tick(g))
   }
 
   // ---------- the yes ----------
@@ -444,8 +460,8 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (!write(s)) return refused('what your yes is to could not be written down, so nothing was begun')
     state = s
     o.onChange?.()
-    void tick({ s, yes: t, looking: false, again: false })
-    return { ok: true, line: 'it looks now, then once a minute and when a run of it ends' }
+    void tick({ s, yes: t, looking: false, again: false, late: null })
+    return { ok: true, line: 'it looks now, then each minute and when a run of it ends' }
   }
 
   return {

@@ -45,12 +45,13 @@ function world(t: TestContext, steps: Record<string, unknown>[], atOnce: number)
   return { r, prs, at, keep }
 }
 
-// The three things at the end of a run in the order that a launch has them, each at every point of one read.
+// The three things at the end of a run in the order that a launch has them, each at every point of one read. And with
+// the last two the other way round: GitHub shows the pull request only once its engine has gone.
 const orders = POINTS.flatMap((x) => POINTS.filter((y) => y >= x).flatMap((y) => POINTS.filter((z) => z >= y).map((z) => [x, y, z] as const)))
 
 // The first is the look of a minute. The two after it are those of the start of c, which became clear meanwhile.
 for (const [name, read] of [['the look of a minute', 0], ['the look at another step', 1], ['the go of another step', 2]] as const)
-  test(`a run that ends, opens its pull request and goes, at every point of ${name}: it waits for the merge, and goes on after it`, async (t) => {
+  for (const slow of [false, true]) test(`${slow ? 'with GitHub late, ' : ''}a run that ends, opens its pull request and goes, at every point of ${name}: it waits for the merge, and goes on after it`, async (t) => {
     assert.equal(orders.length, 20)
     for (const order of orders) {
       const { r, prs, at, keep } = world(t, [step('a'), step('b', ['a']), step('c', ['ruled:colours'])], 2)
@@ -63,6 +64,7 @@ for (const [name, read] of [['the look of a minute', 0], ['the look at another s
         () => void prs.push(open(7, 'b-a')),
         () => out.exit(0),
       ]
+      if (slow) things.push(...things.splice(1, 1))
       const left = things.map((go, i) => ({ go, point: read * POINTS.length + (order[i] as number) }))
       at.read = 0
       at.is = (point) => {
@@ -74,6 +76,8 @@ for (const [name, read] of [['the look of a minute', 0], ['the look at another s
       await r.until(said, () => r.state().started[0]?.out === false)
       await r.settled()
       assert.deepEqual([r.state().live, r.started()], [true, ['a', 'c']], said)
+      if (/its pull request is not seen yet/.test(r.state().waits.join())) await r.next()
+      assert.match(r.state().waits[0] as string, /^a: pull request #7 is open/, said)
       prs.splice(0, 1, merged(7, 'b-a'))
       await r.minute()
       assert.deepEqual([r.state().live, r.started()], [true, ['a', 'c', 'b']], said)

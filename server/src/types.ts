@@ -965,6 +965,8 @@ export interface AheadStarted {
   most: number
   spent: number | null
   out: boolean
+  // When its engine ended, null while it is out. A pull request it was to open may show a little after that.
+  ended: number | null
 }
 export interface Ahead {
   project: string

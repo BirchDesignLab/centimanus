@@ -134,7 +134,7 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
     },
     forget: () => {},
   }
-  let timer: { fn: () => void } | null = null
+  let timer: { ms: number; fn: () => void } | null = null
   const make = () => {
     const go = createGo({
       data, db: path.join(data, 'records.db'), engine, work,
@@ -147,8 +147,8 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
     const ahead = createAhead({
       data, engine, work, way: go.way, now: () => at, onChange: () => void seen.notified++,
       later: (ms, fn) => {
-        assert.deepEqual([ms, timer], [LOOK_MS, null], 'one look to come, in a minute')
-        const mine = (timer = { fn })
+        assert.equal(timer, null, 'one look to come')
+        const mine = (timer = { ms, fn })
         return () => void (timer === mine && (timer = null))
       },
     })
@@ -162,6 +162,16 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
   const state = (): Ahead => ahead.read() ?? assert.fail('there is no go-ahead')
   // Until it has looked and waits for its next look, or is over.
   const settled = (): Promise<void> => until('it did not settle', () => timer !== null || !state().live)
+
+  // The time to its next look goes by, `ms` of it.
+  const next = async (): Promise<{ ms: number; a: Ahead }> => {
+    const mine = timer ?? assert.fail('no look is to come')
+    timer = null
+    at += mine.ms
+    mine.fn()
+    await settled()
+    return { ms: mine.ms, a: state() }
+  }
 
   const what = (over: Partial<AheadWhat> = {}): AheadWhat => ({ project: 'example', program: 'site', steps: steps.filter((s) => s.kind !== 'you').map((s): AheadStep => ({ id: String(s.id) })), cap: 24, hours: 6, ...over })
   const look = (over: Partial<AheadWhat> = {}, key = KEY): Promise<AheadLookAnswer> => ahead.look({ key, what: what(over) })
@@ -182,15 +192,12 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
       await settled()
       return state()
     },
-    /** A minute goes by. */
+    /** A minute goes by, and with it the time to its next look. */
     async minute(): Promise<Ahead> {
-      const mine = timer ?? assert.fail('no look is to come')
-      timer = null
-      at += LOOK_MS
-      mine.fn()
-      await settled()
-      return state()
+      assert.equal(timer?.ms, LOOK_MS, 'the next look is in a minute')
+      return (await next()).a
     },
+    next,
     ticking: () => timer !== null,
     started: () => state().started.map((r) => r.step),
     /** The run of a step ends, and so does its engine. */

@@ -77,6 +77,13 @@ test('a build of four steps, two at once, with the merges made by hand between, 
 const other = (id: string, over: Partial<Run> = {}): Run => run(id, { ended: known(true), how: known('returned'), ownerAlive: known(false), ...over })
 const REVIEW: End = { pr: false, code: 3, is: { isReview: true, what: known('stopped'), next: known('adjudicate') } }
 
+// Its looks until it is over or sees what it looks for, each by the seconds before it.
+async function looks(r: Rig, until: () => boolean = () => false): Promise<number[]> {
+  const all: number[] = []
+  while (r.state().live && !until()) all.push((await r.next()).ms / 1000)
+  return all
+}
+
 // Every thing of rule 9, put into that build once: where, how, what is said, and at which step.
 const STOPS: [name: string, point: string, act: (r: Rig) => Promise<unknown> | unknown, why: RegExp, step: string | null][] = [
   ['a run that asks', 'both out', (r) => r.finish('b', { pr: false, code: 3, is: { what: known('stopped'), asks: known(['Which one?']), next: known('answer'), stopPoint: known('brief') } }), /^b: run en_\w+ did not come to complete$/, 'b'],
@@ -84,7 +91,7 @@ const STOPS: [name: string, point: string, act: (r: Rig) => Promise<unknown> | u
   ['an engine that was ended from outside', 'd out', (r) => r.finish('d', { pr: false, code: null, is: { ended: known(false), how: known(null) } }), /^d: run/, 'd'],
   ['a review that did not approve', 'b and c out', (r) => r.finish('c', REVIEW), /^c: run/, 'c'],
   ['a run whose engine says it went well, and of which the atlas reads that it did not', 'both out', (r) => r.finish('b', { pr: false, is: { what: known('parked') } }), /^b: run en_\w+ ended without finishing \(parked\)/, 'b'],
-  ['a finished run with no pull request', 'both out', (r) => r.finish('a', { pr: false }), /^a: run en_\w+ finished and branch b-a has no open or merged pull request/, 'a'],
+  ['a finished run with no pull request', 'both out', async (r) => (await r.finish('a', { pr: false }), assert.deepEqual(await looks(r), [10, 20, 30, 30, 30])), /^a: run en_\w+ finished and branch b-a has no open or merged pull request/, 'a'],
   ['a run of which it is not known what it came to', 'both out', (r) => r.finish('a', { pr: false, is: { what: notKnown('it is torn') } }), /^a: not known: run en_\w+: what it came to/, 'a'],
   ['a run of somebody else at a named step that died', 'a to merge', (r) => (r.world.runs.c = [other('en_other00000001', { ended: known(false), how: known(null) })], r.minute()), /^c: run en_other00000001 died without finishing/, 'c'],
   ['a look with a problem, in the engine\'s own words', 'c to merge', (r) => (r.world.look = { problems: ['Codex has no room: its five-hour window is at 94 percent and resets at 18:40'] }, r.merge('c'), r.minute()), /^d: it cannot start now: Codex has no room: .* resets at 18:40$/, 'd'],
@@ -274,6 +281,68 @@ test('no more at once than the program runs, also between two runs of one start,
   }
   await r.finish('a')
   assert.deepEqual(r.started(), ['a', 'b'], 'its end is looked at at once')
+})
+
+// ---------- a pull request that GitHub shows late ----------
+
+const LATE = /^a: its pull request is not seen yet$/
+const wave = (id: string, more: object = {}): Record<string, unknown> => ({ id, kind: 'wave', tasks: '1', branch: `b-${id}`, cap: 4, ...more })
+
+test('a pull request that is seen some seconds late ends nothing, where the launch was to open one; where it was not, there is none to wait for', async (t) => {
+  for (const kind of ['brief', 'wave']) for (const then of ['pr', 'push', undefined]) {
+    const a = kind === 'brief' ? step('a', [], { then }) : wave('a', then ? { then } : {})
+    const r = rig(t, { steps: [a, step('b', ['a'])], plan: 'p' })
+    await r.yes()
+    await r.finish('a', { pr: false })
+    const name = `${kind} ${then}: ${JSON.stringify(r.state())}`
+    if (then !== 'pr') {
+      ended(r, 'stop', /^a: run en_\w+ finished and branch b-a has no open or merged pull request/, 'a')
+      continue
+    }
+    assert.equal(r.state().live, true, name)
+    assert.match(r.state().waits[0] as string, LATE)
+    assert.equal((await r.next()).ms, 10_000)
+    assert.match(r.state().waits[0] as string, LATE)
+    r.world.prs = [open(5, 'b-a')]
+    assert.equal((await r.next()).ms, 20_000)
+    assert.match(r.state().waits[0] as string, /^a: pull request #5 is open/)
+    r.merge('a')
+    await r.minute()
+    assert.deepEqual(r.started(), ['a', 'b'], name)
+  }
+})
+
+test('meanwhile no step that needs it is started, and another that is clear is; two minutes after the end it stops as for none', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b', ['a']), step('c', ['ruled:colours'])] })
+  await r.yes()
+  await r.finish('a', { pr: false })
+  assert.equal(r.state().started[0]?.ended, r.clock())
+  r.world.rulings = ['colours']
+  await r.next()
+  assert.deepEqual([r.started(), r.state().live], [['a', 'c'], true])
+  assert.match(r.state().waits.join('\n'), /^a: its pull request is not seen yet\nb: waits: a has no pull request merged into main\nc: its run is at work$/)
+  // Another one of them comes meanwhile, and has its own two minutes from the short looks on.
+  await r.finish('c', { pr: false })
+  assert.deepEqual(await looks(r), [10, 20, 30, 30, 30], 'from the end of a: 11, 21, 41, 71, 101, 131')
+  ended(r, 'stop', /^a: run en_\w+ finished and branch b-a has no open or merged pull request/, 'a')
+})
+
+test('anything else against such a step stops it at once, and so does its end', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b', ['a'])] })
+  await r.yes()
+  await r.finish('a', { pr: false })
+  assert.match(r.state().waits[0] as string, LATE)
+  r.world.runs.a = [asking('en_other00000001', 'which?')]
+  await r.next()
+  ended(r, 'stop', /^a: run en_other00000001 ended without finishing/, 'a')
+
+  const late = rig(t, { steps: [step('a'), step('b', ['a'])] })
+  await late.yes({ hours: 1 })
+  late.later(HOUR - 1500)
+  await late.finish('a', { pr: false })
+  assert.equal(late.state().live, true)
+  await late.next()
+  ended(late, 'time', /its time is over/, null)
 })
 
 // ---------- the cap ----------

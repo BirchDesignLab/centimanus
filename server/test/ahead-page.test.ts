@@ -46,7 +46,7 @@ const covers = (id: string, more = {}): AheadLook['steps'][number] => ({ step: i
 const LOOK: AheadLook = { steps: [covers('b'), covers('c', { on: 'claude', cap: 4, small: 1, most: 5 })], left: [{ step: 'f', why: 'the kit is not there' }], cap: 6, hours: 6, until: UNTIL, sure: 1, all: 8 }
 const AHEAD: Ahead = {
   project: 'example', program: 'site', asked: [{ id: 'b', push: true }, { id: 'c', on: 'claude', cap: 4, push: true }], look: { ...LOOK, cap: 24 }, at: NOW, live: true,
-  started: [{ step: 'b', run: 'en_first0000001', at: NOW, most: 3, spent: 2, out: false }, { step: 'c', run: 'en_second000001', at: NOW, most: 5, spent: null, out: true }],
+  started: [{ step: 'b', run: 'en_first0000001', at: NOW, most: 3, spent: 2, out: false, ended: NOW }, { step: 'c', run: 'en_second000001', at: NOW, most: 5, spent: null, out: true, ended: null }],
   waits: ['c: its <run> is at work'], unknown: null, ended: null, left: ['c'],
 }
 const over = (how: NonNullable<Ahead['ended']>['how'], more: Partial<Ahead> = {}): Ahead => ({ ...AHEAD, live: false, waits: [], ended: { at: NOW, how, step: 'c', why: 'c: run en_second000001 asks: which <one>?' }, started: AHEAD.started.map((r) => ({ ...r, out: false })), ...more })
