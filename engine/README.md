@@ -26,6 +26,7 @@ Run a single brief or a workflow with roles assigned to Claude Code and Codex. T
 | One brief on either vendor | `engine/src/brief.ts`, `engine/workflows/brief.js` |
 | A wave of a plan's tasks | `engine/src/wave.ts`, `engine/src/kit.ts` |
 | A launch looked at first, and held to what was seen | `engine/src/show.ts` |
+| What a push would take, looked through first | `engine/src/outgoing.ts` |
 | Commits made for a seat | `engine/src/seatcommit.ts` |
 | Telling the inbox to look | `engine/src/post.ts` |
 | Where the engine keeps its files | `engine/src/paths.ts` |
@@ -63,7 +64,7 @@ npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n>
                        [--review claude|codex|none] [--review-cap <n>] [run's options]
 ```
 
-One command for a wave of a plan's tasks. It needs the kit's folder each time, from `--kit` or `CENTIMANUS_KIT` ([where it comes from](../docs/runs.md#where-a-waves-kit-comes-from)). It installs the kit in the repo if it is not there or is older, builds the wave's args with the kit's own builder, runs the wave, and goes on by itself from calls that failed, `--retries` times (one by default). A stop that asks something is never gone on from without its answer: the questions and the command that answers them are printed. `--then push|pr` is a go-ahead given at launch for a wave that came out complete: `push` pushes its branch, and `pr` has the whole branch reviewed first and opens a pull request only when that approves. It never merges. Exit 0 means complete, and with `--then` that it was pushed; 3 means it needs an answer or a ruling, or was not approved.
+One command for a wave of a plan's tasks. It needs the kit's folder each time, from `--kit` or `CENTIMANUS_KIT` ([where it comes from](../docs/runs.md#where-a-waves-kit-comes-from)). It installs the kit in the repo if it is not there or is older, builds the wave's args with the kit's own builder, runs the wave, and goes on by itself from calls that failed, `--retries` times (one by default). A stop that asks something is never gone on from without its answer: the questions and the command that answers them are printed. `--then push|pr` is a go-ahead given at launch for a wave that came out complete: `push` pushes its branch, and `pr` has the whole branch reviewed first and opens a pull request only when that approves. It never merges, and [what goes out is looked through first](#outgoing). Exit 0 means complete, and with `--then` that it was pushed; 3 means it needs an answer or a ruling, or was not approved.
 
 #### The review before a pull request
 
@@ -270,6 +271,23 @@ It brings what is missing and writes over nothing. It follows no link, and never
 - **What an agent writes through a link lands in the main checkout.** Where it may add packages, install `node_modules` in the folder and do not link it.
 - **A junction made by hand is not safe.** `git worktree remove` deletes what is behind one. It is left, and said; take it off before you remove the folder.
 
+### outgoing
+
+```
+npm run engine -- outgoing [--add <text> [--except owner/repo]... | --drop <text>
+                            | --private owner/repo | --not-private owner/repo | --repo <dir>]
+```
+
+What `--then` pushes, nobody has read. So right before each push the engine looks through all that would go out for the names you put on a list and for the paths of this machine, and with one found it pushes nothing, opens no pull request and exits 3. It pays for nothing and asks nobody.
+
+- **What is looked through.** Each commit by itself: its message, the lines it adds and the names of the files it adds, changes or renames, and the branch's name. For `--then push` the commits that origin is not known to have, for a pull request each one that is not in its base. A commit that takes a name out again does not help: the one before it goes out too. The push then takes that very commit, no tag and no submodule.
+- **What is looked for.** The names of your list, and with or without one the path of your home folder and of the checkout's main folder, however their slashes are written. A name is found whatever its case and with a space, a dash, an underscore or nothing between its words, but not inside a longer word: `big fish` is in `BigFish` and `my_big-fish`, `art` is not in `start`.
+- **The list** is `outgoing.json` in the data folder: `{ "names": [{ "text": "big fish", "except": ["owner/repo"] }], "private": ["owner/repo"] }`. `--add` and `--drop` change the names, and `--except` names a repository where that one may be. Nothing is looked for in what goes to a `--private` one. Which repository it is comes from the address origin is pushed to; with two of them, or one that is no https or ssh address, nothing is excepted. The list is not written where a commit could take it in: a data folder inside a checkout must be ignored there.
+- **`--repo <dir>`** looks through the branch that is checked out there now, as its pull request would be, or its push where the base is not known here. Exit 0 when it is clean, 3 when something was found, 2 when it cannot be told. With no option the command prints what is looked for.
+- **When something is found** it says each place, at most 20, and what to do: rewrite the commits, or push them by hand, or except the name. The run stays complete, with its work committed. What was said is kept nowhere; `--repo` says it again. A start of the page's says "name 3 of your list" and not the name, since the inbox keeps what it prints for 14 days.
+- **When it cannot be told** it is not clean: git fails, the list is damaged, a text is over 20 MB, or nothing is known here of what origin has. A damaged list also stops the launch.
+- **What it does not see:** pictures, packed files, files kept by git LFS (how many files were not read is said), a name written another way, and who made a commit. It asks origin nothing, so it goes by the last fetch, and it does not know what origin's own server adds to a pull request.
+
 ## How a run goes
 
 [Follow a launch from the engine to the inbox](../docs/architecture.md#what-happens-when-you-launch-work).
@@ -419,6 +437,7 @@ Under the data folder the engine keeps what the inbox and other runs share. The 
   engine-refused/<run id>/      a launch refused for its run folder, with its journal
   engine-room/                  Claude's last-known windows, one file per paid call out, and the lock of `room --hold`
   limits.json                   the window limits and reserves set with `room --set`
+  outgoing.json                 the names that may not be pushed, set with `outgoing`
   feedback/<YYYY-MM>/centimanus-engine-<run id>.jsonl   the run's feedback signals (see below)
 ```
 

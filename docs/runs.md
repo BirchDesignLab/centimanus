@@ -69,6 +69,17 @@ npm run engine -- review --repo . --plan PLAN.md --cap 8 --show
 
 The [engine's README](../engine/README.md#the-review-before-a-pull-request) has the rules.
 
+## What goes out is looked through first
+
+With `--then` the engine pushes by itself, and what is pushed to a public repository cannot be taken back. Put the names that must not be in it on your list, a client's or a private project's. Before each push every commit is looked through for them and for the paths of this machine. With one found nothing is pushed, and the command says where it is and exits 3.
+
+```powershell
+npm run engine -- outgoing --add "big fish"
+npm run engine -- outgoing --repo .
+```
+
+The second looks through the branch as it is now, for nothing. The list stays in your data folder. It reads text only: no picture, no packed file, and no name that is written another way. It asks origin nothing, so it goes by your last fetch, and it cannot know what origin's own server adds. The [engine's README](../engine/README.md#outgoing) has the rules.
+
 ## Answer a stop
 
 A brief can end its reply with `STOP: <question>`. The engine records the question, may already have committed work and exits 3. Read the actual reason first. Other failures also use 3.
