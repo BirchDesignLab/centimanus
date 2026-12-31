@@ -37,7 +37,7 @@ test('the captured answers: all good, some running, two failed and one skipped',
 test("each of GitHub's words", () => {
   for (const w of ['SUCCESS', 'NEUTRAL', 'SKIPPED']) assert.equal(checksOf([check('a', w)]).is, 'passed', w)
   for (const w of ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']) assert.equal(checksOf([check('a', w)]).is, 'failed', w)
-  for (const w of ['QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING', 'REQUESTED']) assert.equal(checksOf([check('a', '', { status: w })]).is, 'running', w)
+  for (const w of ['QUEUED', 'IN_PROGRESS', 'PENDING', 'REQUESTED']) assert.equal(checksOf([check('a', '', { status: w })]).is, 'running', w)
   for (const [w, is] of [['SUCCESS', 'passed'], ['FAILURE', 'failed'], ['ERROR', 'failed'], ['PENDING', 'running'], ['EXPECTED', 'running']] as const) assert.equal(checksOf([old('ci/old', w)]).is, is, w)
   assert.deepEqual(checksOf([old('ci/old', 'ERROR')]), { is: 'failed', running: false, failed: [{ name: 'ci/old', url: 'https://ci.example.test/1' }] })
 })
@@ -74,6 +74,32 @@ test('a check that ran more than once counts by its newest, in whatever order th
   }
   // The same name in another workflow is another check.
   assert.equal(checksOf([first, { ...second, workflowName: 'Nightly' }]).is, 'failed')
+})
+
+test('newest wins within one run; one that failed in another run of the same name is said, and is never passed', () => {
+  const at = (run: number, conclusion: string, second: number) => check('test', conclusion, { detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/${run}${second}`, startedAt: `2026-12-31T10:00:0${second}Z` })
+  const of = (...list: unknown[]): Checks => {
+    const got = checksOf(list)
+    assert.deepEqual(checksOf([...list].reverse()), got)
+    return got
+  }
+  assert.deepEqual(of(at(100, 'FAILURE', 0), at(101, 'SUCCESS', 2)), { is: 'not known', why: 'test failed in one run and passed in another' })
+  assert.deepEqual(of(at(100, 'TIMED_OUT', 0), at(101, 'SUCCESS', 2), check('lint', 'SUCCESS')), { is: 'not known', why: 'test failed in one run and passed in another' })
+  // The newest of the other run is what it came to, and one that was only cancelled made room for the newer.
+  for (const list of [[at(100, 'FAILURE', 0), at(100, 'SUCCESS', 1), at(101, 'SUCCESS', 2)], [at(100, 'CANCELLED', 0), at(101, 'SUCCESS', 2)], [at(100, 'FAILURE', 0), at(100, 'SUCCESS', 1)]]) assert.equal(of(...list).is, 'passed')
+  assert.equal(of(at(100, 'SUCCESS', 0), at(101, 'FAILURE', 2)).is, 'failed')
+  assert.equal(of(at(100, 'FAILURE', 0), check('test', '', { status: 'IN_PROGRESS', detailsUrl: 'https://github.com/o/r/actions/runs/101/job/1', startedAt: '2026-12-31T10:00:05Z' })).is, 'running')
+  // A status of the older kind names no run: its newest is all there is.
+  assert.equal(of(old('ci/old', 'FAILURE'), { ...old('ci/old', 'SUCCESS'), startedAt: '2026-12-31T11:00:00Z' }).is, 'passed')
+})
+
+test('a check that waits for a person on GitHub is neither running nor passed, and is named', () => {
+  const waits = check('deploy', '', { status: 'WAITING', startedAt: '0001-01-01T00:00:00Z' })
+  assert.deepEqual(checksOf([check('a', 'SUCCESS'), waits]), { is: 'not known', why: 'deploy waits for somebody on GitHub' })
+  assert.deepEqual(checksOf([check('deploy', 'SUCCESS'), waits]), { is: 'not known', why: 'deploy waits for somebody on GitHub' })
+  assert.equal(checksOf([waits, check('b', '', { status: 'QUEUED' })]).is, 'running')
+  assert.equal(checksOf([waits, check('b', 'FAILURE')]).is, 'failed')
+  assert.equal(checksOf([old('ci/old', 'PENDING')]).is, 'running')
 })
 
 test('conflicts are said, and what GitHub is still working out is not known', () => {

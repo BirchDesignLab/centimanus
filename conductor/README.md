@@ -263,9 +263,9 @@ For the steps with a pull request open into `base`, one more `gh pr list` asks w
 | a check failed, also while others still run, or there are conflicts | `red`, in place of the merge, with what failed |
 | the checks still run | nothing yet: the step says that they run |
 | all passed | the merge |
-| there are no checks, or it could not be read | the merge, and its words say which |
+| there are no checks, one waits for a person on GitHub, one failed in one run and passed in another, or it could not be read | the merge, and its words say which |
 
-A check counts by its newest run. `SUCCESS`, `NEUTRAL` and `SKIPPED` are good, every other end is a failure, and a word that is not in the table (`src/checks.ts`) is not known, never passed. So are the checks of a pull request with 100 or more of them and none failed, since `gh` lists no more than that. Whether there are conflicts is not known while GitHub works it out: that is said and holds nothing back.
+A check counts by its newest. A workflow that runs for both `push` and `pull_request` gives two runs with checks of one name, and `gh` does not say which run is which: where the newest is good and one of the same name in another run failed (not only cancelled), it is not known, and the check is named. `WAITING` is a check that a person on GitHub has to let go on: it is named beside the merge once no other check runs. `SUCCESS`, `NEUTRAL` and `SKIPPED` are good, every other end is a failure, and a word that is not in the table (`src/checks.ts`) is not known, never passed. So are the checks of a pull request with 100 or more of them and none failed, since `gh` lists no more than that. Whether there are conflicts is not known while GitHub works it out: that is said and holds nothing back.
 
 Under a red one stands the way on, the free one first:
 

@@ -73,7 +73,8 @@
 //                                         newest run is one that stopped or died, that run by its name, so
 //                                         that nobody starts a second one beside it
 //   its checks still run                  nothing yet; the step's reason says that they run
-//   passed, none, or not known            merge; the last two are said in its words
+//   passed, none, or not known            merge; the last two are said in its words, and so are a check that
+//                                         waits for a person and one that failed in another run (checks.ts)
 // Whether it has conflicts is not known while GitHub works it out: that is said and holds nothing back.
 // Facts with no standing of it (a facts file of whatif) say nothing of its checks, and it is a merge.
 

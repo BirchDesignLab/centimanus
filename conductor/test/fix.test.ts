@@ -131,6 +131,13 @@ test('status and fix: a run that stopped is named before another is started; one
   assert.match(got.err, /nothing to mend: A is running, run en_a+ is running/)
 })
 
+test('status: a merge stays, with the words, where a check failed in one run and passed in another, and where one waits for a person', () => {
+  const check = (name: string, run: number, conclusion: string, over = {}) => ({ name, workflowName: 'CI', status: 'COMPLETED', conclusion, detailsUrl: `https://github.com/BirchDesignLab/centimanus/actions/runs/${run}/job/1`, startedAt: `2026-12-31T10:00:0${run}Z`, ...over })
+  const said = (rollup: unknown): string => waiting(world({ rollup }).cli('status', 'site').out).split('\n')[1] as string
+  assert.equal(said([check('test', 1, 'FAILURE'), check('test', 2, 'SUCCESS')]), `  - merge pull request #12 for A: ${URL}; whether its checks passed is not known: test failed in one run and passed in another`)
+  assert.equal(said([check('test', 1, 'SUCCESS'), check('deploy', 1, '', { status: 'WAITING' })]), `  - merge pull request #12 for A: ${URL}; whether its checks passed is not known: deploy waits for somebody on GitHub`)
+})
+
 test('dry goes on as it is over a red one', () => {
   const [red, plain] = [world(), world({ rollup: null })]
   const dry = (w: ReturnType<typeof world>): string => w.cli('dry', 'site').out.replaceAll(slash(w.root), '')
