@@ -225,6 +225,7 @@ type Changes = { program: boolean; lines: string[]; notes: string[] }
 // The one danger of a change: a step that is under way or done. The conductor finds its pull request
 // and its runs by its branch, and a you step's word by its name.
 function danger(id: string, was: Obj, now: Obj): string | null {
+  if (was.kind === 'you' && now.kind === 'you' && differs(was.what, now.what)) return `step ${id}: its what changed: if you said it is done, that still counts`
   const changed = ['kind', 'branch', 'tasks', 'brief'].filter((k) => differs(was[k], now[k]))
   if (changed.length === 0) return null
   const note = `step ${id}: `

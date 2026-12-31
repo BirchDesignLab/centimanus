@@ -488,3 +488,14 @@ test('plan: a task inside an HTML comment is refused in a row, not missed when n
   w.write('<!--\n## Task 2: withdrawn\n-->\n')
   assert.match(w.plan('--draft').err, /the plan has no task heading outside an HTML comment/)
 })
+
+test('plan: a you step with other words is said, since a done said for it still counts', () => {
+  const w = world()
+  w.write()
+  assert.equal(w.first().code, 0)
+  assert.equal(w.cli(['done', 'build', 'go']).code, 0)
+  w.write(planText([ROWS[0] as string, ROWS[1] as string, '| go | you | | b | | | sign the contract |']))
+  const s = w.plan()
+  assert.equal(s.code, 0, s.err)
+  assert.match(s.out, /note: step go: its what changed: if you said it is done, that still counts\n/)
+})
