@@ -2,6 +2,7 @@
 // a stand-in process that writes down its arguments (stand-in-engine.mjs); the atlas and the key are made up.
 
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,7 +10,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { conductorChild, engineChild } from '../src/child.ts'
 import type { Engine, Ran } from '../src/child.ts'
-import { actInput, createGo, GO_KEPT_MS, lookInput, runWaits, startInput, TICKET_MS } from '../src/go.ts'
+import { actInput, createGo, GO_KEPT_MS, lookInput, ON_MS, runWaits, startInput, TICKET_MS } from '../src/go.ts'
 import type { GoLookAnswer, GoStartAnswer, GoWhat, SessionState, WorkProgramAnswer } from '../src/types.ts'
 import { open } from '../../records/src/db.ts'
 import { put } from '../../records/src/records.ts'
@@ -36,7 +37,8 @@ function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine
   let at = NOW
   let build: With | WorkProgramAnswer = o.build ?? STEPS
   const seen = { keys: [] as string[], reads: 0, forgot: 0, looked: [] as string[], conducted: [] as string[][] }
-  const go = createGo({
+  // Another one over the same data folder is what a server started anew has: nothing of the memory.
+  const make = () => createGo({
     data,
     db: path.join(data, 'records.db'),
     engine: o.engine ?? engineChild(data, path.join(import.meta.dirname, 'stand-in-engine.mjs')),
@@ -50,6 +52,7 @@ function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine
     now: () => at,
     waitMs: o.waitMs ?? 20_000,
   })
+  const go = make()
   const calls = (): string[][] => {
     const file = path.join(data, 'calls.jsonl')
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { args: string[] }).args) : []
@@ -61,9 +64,18 @@ function bench(t: TestContext, o: { plan?: object; build?: With; engine?: Engine
     assert.ok(l.ok && l.ticket, JSON.stringify(l))
     return l.ticket
   }
-  return { data, go, plan, seen, calls, starts, look, ticket, start: (ticket: string, key = KEY): Promise<GoStartAnswer> => go.start({ key, ticket }), later: (ms: number) => void (at += ms), build: (b: With | WorkProgramAnswer) => void (build = b) }
+  return { data, go, make, plan, seen, calls, starts, look, ticket, start: (ticket: string, key = KEY): Promise<GoStartAnswer> => go.start({ key, ticket }), later: (ms: number) => void (at += ms), build: (b: With | WorkProgramAnswer) => void (build = b) }
 }
 type Bench = ReturnType<typeof bench>
+
+// Until every start's engine has ended and the server has seen it: its `.on` is gone then.
+async function settled(data: string): Promise<void> {
+  const dir = path.join(data, 'go')
+  for (const end = Date.now() + 20_000; fs.existsSync(dir) && fs.readdirSync(dir).some((n) => n.endsWith('.on')); ) {
+    assert.ok(Date.now() < end, 'an engine did not end')
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
 
 const no = (a: { ok: boolean }, why: RegExp): void => {
   assert.equal(a.ok, false, JSON.stringify(a))
@@ -161,6 +173,7 @@ test('the key is in no argument, no file and no answer', async (t) => {
   const b = bench(t)
   const said = [await b.look(), await b.go.stop({ key: KEY, run: RUN })]
   await b.start(await b.ticket())
+  await settled(b.data)
   const files = fs.readdirSync(b.data, { recursive: true, encoding: 'utf8' }).filter((f) => fs.statSync(path.join(b.data, f)).isFile())
   assert.ok(files.length > 4)
   for (const f of files) assert.ok(!fs.readFileSync(path.join(b.data, f), 'utf8').includes(KEY), f)
@@ -365,24 +378,94 @@ test('one look and one go at a time: another one is told to wait, and its ticket
   assert.ok((await b.start(other)).ok, 'and then it is taken')
 })
 
+// ---------- a server started anew, while an engine still checks ----------
+
+const STEP_A = JSON.stringify(['step', 'example', 'site', 'a'])
+
+test('a start that is out is written down, with what it is for and its process id, until its engine ends', async (t) => {
+  const b = bench(t, { plan: { ...PLAN, start: { id: RUN, ms: 1500 } } })
+  assert.ok((await b.start(await b.ticket())).ok)
+  const dir = path.join(b.data, 'go')
+  const on = fs.readdirSync(dir).filter((n) => /^[0-9a-f]{32}\.on$/.test(n))
+  assert.equal(on.length, 1)
+  const engine = fs.readFileSync(path.join(b.data, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; pid: number }).find((c) => c.args.includes('--expect'))
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, on[0] as string), 'utf8')), { target: STEP_A, pid: engine?.pid, at: NOW })
+  await settled(b.data)
+  assert.ok(fs.existsSync(path.join(dir, (on[0] as string).replace(/on$/, 'id'))))
+})
+
+test('a server started anew knows of a start whose engine still checks, for a step and for an answer: no look and no go', async (t) => {
+  for (const what of [WHAT, { run: RUN, answer: 'yes' }] as GoWhat[]) {
+    const b = bench(t, { plan: { ...PLAN, start: { id: RUN, idAfter: 3000 } }, waitMs: 100 })
+    // Looked at before anything was out, so this one holds a ticket for it.
+    const early = b.make()
+    const looked = await early.look({ key: KEY, what })
+    assert.ok(looked.ok && looked.ticket)
+    const first = await b.start(await b.ticket(what))
+    assert.ok(!first.ok && first.began === 'not known', JSON.stringify(first))
+    const asked = b.seen.reads
+    no(await b.make().look({ key: KEY, what }), /on its way/)
+    const go = await early.start({ key: KEY, ticket: looked.ticket })
+    no(go, /on its way/)
+    assert.ok(!go.ok && go.began === 'no')
+    assert.equal(b.seen.reads, asked, 'and the atlas is not asked')
+    await settled(b.data)
+    assert.ok((await b.make().look({ key: KEY, what })).ok)
+    assert.equal(b.starts().length, 1)
+  }
+})
+
+test('what is written down holds only while its process lives, it is under an hour old and it has no run id', async (t) => {
+  const b = bench(t)
+  const dir = path.join(b.data, 'go')
+  fs.mkdirSync(dir)
+  const hash = '2'.repeat(32)
+  const on = (said: object | string): void => fs.writeFileSync(path.join(dir, `${hash}.on`), typeof said === 'string' ? said : JSON.stringify(said))
+  const held = async (): Promise<boolean> => {
+    const l = await b.look()
+    if (l.ok) return false
+    assert.match(l.error, /on its way/)
+    return true
+  }
+  const live = { target: STEP_A, pid: process.pid, at: NOW }
+  on(live)
+  assert.equal(await held(), true)
+  on({ ...live, at: NOW - ON_MS + 1 })
+  assert.equal(await held(), true)
+  on({ ...live, at: NOW - ON_MS })
+  assert.equal(await held(), false, 'an hour old')
+  const dead = spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid
+  on({ ...live, pid: dead })
+  assert.equal(await held(), false, 'its process has ended')
+  for (const said of [{ ...live, target: JSON.stringify(['step', 'example', 'site', 'b']) }, { ...live, pid: 0 }, { ...live, pid: -1 }, { ...live, at: 'now' }, 'not json']) {
+    on(said)
+    assert.equal(await held(), false, JSON.stringify(said))
+  }
+  on(live)
+  fs.writeFileSync(path.join(dir, `${hash}.id`), `${RUN}\n`)
+  assert.equal(await held(), false, 'with an id the run is registered, and the checks of it say the rest')
+})
+
 // ---------- what is kept ----------
 
 test('each start leaves its two outputs under a name of its own, for 14 days', async (t) => {
   const b = bench(t)
   await b.start(await b.ticket())
+  await settled(b.data)
   const dir = path.join(b.data, 'go')
   const names = fs.readdirSync(dir).sort()
   assert.equal(names.length, 3)
   assert.ok(names.every((n) => /^[0-9a-f]{32}\.(err|id|out)$/.test(n)), names.join())
   const old = path.join(dir, `${'0'.repeat(32)}.out`)
+  const oldOn = path.join(dir, `${'0'.repeat(32)}.on`)
   const other = path.join(dir, 'mine.txt')
   const stillNew = path.join(dir, `${'1'.repeat(32)}.err`)
-  for (const f of [old, other, stillNew]) fs.writeFileSync(f, 'x')
-  for (const f of [old, other]) fs.utimesSync(f, new Date(NOW - GO_KEPT_MS - 1000), new Date(NOW - GO_KEPT_MS - 1000))
+  for (const f of [old, oldOn, other, stillNew]) fs.writeFileSync(f, 'x')
+  for (const f of [old, oldOn, other]) fs.utimesSync(f, new Date(NOW - GO_KEPT_MS - 1000), new Date(NOW - GO_KEPT_MS - 1000))
   fs.utimesSync(stillNew, new Date(NOW - GO_KEPT_MS + 60_000), new Date(NOW - GO_KEPT_MS + 60_000))
   b.build(STEPS)
   await b.start(await b.ticket({ run: RUN, answer: 'yes' }))
-  assert.deepEqual([fs.existsSync(old), fs.existsSync(other), fs.existsSync(stillNew)], [false, true, true], 'only its own, and only when old')
+  assert.deepEqual([fs.existsSync(old), fs.existsSync(oldOn), fs.existsSync(other), fs.existsSync(stillNew)], [false, false, true, true], 'only its own, and only when old')
 })
 
 // ---------- stop, done and ruled ----------

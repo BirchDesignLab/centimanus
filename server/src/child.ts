@@ -22,7 +22,7 @@ const MAX_OUTPUT = 4 * 1024 * 1024
 // What a question came to. `started` false: no process was made, and `stderr` says why.
 export type Ran = { started: boolean; code: number | null; stdout: string; stderr: string; timedOut: boolean }
 // `exited`: its exit code once it has ended, null when a signal ended it.
-export type Started = { ok: true; exited: Promise<number | null> } | { ok: false; error: string }
+export type Started = { ok: true; pid: number; exited: Promise<number | null> } | { ok: false; error: string }
 
 export interface Engine {
   ask(args: string[], timeoutMs: number): Promise<Ran>
@@ -90,7 +90,7 @@ export function engineChild(data: string, standIn?: string): Engine {
           child.once('error', (err) => resolve({ ok: false, error: err.message }))
           child.once('spawn', () => {
             child.unref()
-            resolve({ ok: true, exited })
+            resolve({ ok: true, pid: child.pid as number, exited })
           })
         })
       } catch (err) {

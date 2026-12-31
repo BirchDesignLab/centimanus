@@ -14,6 +14,13 @@
 // asked about once more, and the engine is started with that digest (`--expect`), so that it starts what was
 // looked at or refuses. Whatever comes of it, nothing here starts it again.
 //
+// A START THAT IS OUT is also written down, in `<data>/go/<hash>.on`: what it is for and the engine's process
+// id. A server started anew has nothing in memory, and the engine may still be checking, with no run yet. A
+// look and a go for that target refuse while such a file names a live process, has no `<hash>.id` beside it
+// (with one the run is registered, and the checks of the step or the run see it) and is under an hour old. A
+// process id that somebody else has by now can only make a look or a go wait, never start one, and for an
+// hour at most.
+//
 // What the engine says goes to files under `<data>/go`, named by the ticket's hash and kept 14 days. The page
 // is given the engine's own words only for a refusal, as plain text. Nothing here throws, and no key, ticket
 // or answer is in a log line or an error.
@@ -30,6 +37,8 @@ import { workName } from './work.ts'
 export const TICKET_MS = 10 * 60_000
 export const GO_KEPT_MS = 14 * 24 * 60 * 60_000
 export const GO_WAIT_MS = 60_000
+// How long a written down start can hold back another one.
+export const ON_MS = 60 * 60_000
 // `engine folder` gives a fetch and a question to origin a minute each and the checkout five; ended sooner, it
 // would leave half a folder.
 const FOLDER_MS = 8 * 60_000
@@ -148,6 +157,17 @@ function readLook(stdout: string): { look: Omit<GoLook, 'folder'>; digest: strin
   return { look: { title, repo, branch, head, cap, follows: follows as GoLook['follows'], then, wait, seats, problems, notes, notChecked }, digest: j.digest, name: j.name }
 }
 
+// Whether a process of this id is there now. One that is not ours to signal is there too.
+function lives(pid: unknown): boolean {
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 // ---------- the rules ----------
 
 export interface GoOptions {
@@ -173,6 +193,7 @@ const targetOf = (w: GoWhat): string => JSON.stringify('run' in w ? ['run', w.ru
 const hashOf = (ticket: string): string => crypto.createHash('sha256').update(ticket, 'utf8').digest('hex').slice(0, 32)
 const refused = (error: string): GoRefused => ({ ok: false, error, key: false })
 const WAIT = 'another one is on its way: wait until it is over, then try again'
+const ON_ITS_WAY = 'a start of this is still on its way or at work: look at the inbox'
 
 export function createGo(o: GoOptions): Go {
   const now = o.now ?? (() => Date.now())
@@ -186,7 +207,7 @@ export function createGo(o: GoOptions): Go {
   const prune = (): void => {
     try {
       for (const name of fs.readdirSync(dir)) {
-        if (!/^[0-9a-f]{32}\.(?:out|err|id)$/.test(name)) continue
+        if (!/^[0-9a-f]{32}\.(?:out|err|id|on)$/.test(name)) continue
         const file = path.join(dir, name)
         if (now() - fs.statSync(file).mtimeMs > GO_KEPT_MS) fs.rmSync(file, { force: true })
       }
@@ -195,6 +216,26 @@ export function createGo(o: GoOptions): Go {
     }
   }
   prune()
+
+  // Whether a start of this target is written down and still out.
+  const onItsWay = (target: string): boolean => {
+    let names: string[]
+    try {
+      names = fs.readdirSync(dir)
+    } catch {
+      return false
+    }
+    return names.some((name) => {
+      const hash = /^([0-9a-f]{32})\.on$/.exec(name)?.[1]
+      if (!hash || fs.existsSync(path.join(dir, `${hash}.id`))) return false
+      try {
+        const on = parsed(fs.readFileSync(path.join(dir, name), 'utf8'))
+        return on?.target === target && typeof on.at === 'number' && now() - on.at < ON_MS && lives(on.pid)
+      } catch {
+        return false
+      }
+    })
+  }
 
   // The key, then one of its kind at a time. Another one is told to wait, and nothing is queued.
   async function held<T>(kind: keyof typeof busy, key: string, act: () => Promise<T>): Promise<T | GoRefused> {
@@ -242,7 +283,7 @@ export function createGo(o: GoOptions): Go {
 
   async function lookAt(what: GoWhat): Promise<GoLookAnswer> {
     const target = targetOf(what)
-    if (out.has(target)) return refused('a start of this is still on its way or at work: look at the inbox')
+    if (out.has(target) || onItsWay(target)) return refused(ON_ITS_WAY)
     let args: string[]
     let folder: GoLook['folder'] = null
     let own: string | null = null
@@ -304,7 +345,7 @@ export function createGo(o: GoOptions): Go {
     // Used from here on, whatever comes of it.
     tickets.delete(hash)
     if (!t || now() - t.at >= TICKET_MS) return not('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
-    if (out.has(t.target)) return not('a start of this is still on its way or at work: look at the inbox')
+    if (out.has(t.target) || onItsWay(t.target)) return not(ON_ITS_WAY)
     if ('run' in t.what) {
       const why = o.runs.waits(t.what.run)
       if (why !== null) return not(why)
@@ -318,6 +359,11 @@ export function createGo(o: GoOptions): Go {
     const file = (kind: string): string => path.join(dir, `${hash}.${kind}`)
     const s = await o.engine.start([...t.args, '--expect', t.digest, '--run-id-file', file('id')], { out: file('out'), err: file('err') })
     if (!s.ok) return not(`the engine could not be started: ${plain(s.error)}`)
+    try {
+      fs.writeFileSync(file('on'), JSON.stringify({ target: t.target, pid: s.pid, at: now() }))
+    } catch {
+      // The engine is out either way, and what is in memory holds it while this server is there.
+    }
     try {
       return await waitFor(s, t, file)
     } catch {
@@ -334,6 +380,11 @@ export function createGo(o: GoOptions): Go {
     void s.exited.then((code) => {
       ended = { code }
       out.delete(t.target)
+      try {
+        fs.rmSync(file('on'), { force: true })
+      } catch {
+        // Held by something: with its process gone it says nothing, and prune takes it.
+      }
       o.work.forget()
     })
     const until = performance.now() + (o.waitMs ?? GO_WAIT_MS)
