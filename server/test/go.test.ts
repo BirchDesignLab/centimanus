@@ -565,7 +565,7 @@ test('a run that is not known in time is not known: the page is sent to the inbo
   // Until that engine has ended, the same step is neither looked at nor started again.
   no(await b.start(two), /no longer|on its way/)
   no(await b.look(), /on its way/)
-  await new Promise((r) => setTimeout(r, 2800))
+  await settled(b.data)
   assert.ok((await b.look()).ok)
   assert.equal(b.starts().length, 1)
 })
