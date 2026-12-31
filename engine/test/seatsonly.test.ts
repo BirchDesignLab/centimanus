@@ -61,6 +61,7 @@ for (const [name, options] of [
     const got = await said<SeatsOnly>(s, ...argv, '--seats-only')
     assert.deepEqual([got.cap, got.seats, got.problems], [look.cap, look.seats, []])
     assert.ok(got.seats.length > 3, got.seats.join('\n'))
+    assert.equal(got.seats.some((l) => /^no one reviews the whole branch/.test(l)), options.includes('none' as never), got.seats.join('\n'))
     assert.deepEqual(everything(s.dir, s.data), before, 'nothing is written')
     assert.deepEqual([s.claude.calls, s.codex.calls], [[], []])
   })

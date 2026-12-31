@@ -233,7 +233,7 @@ export async function planReview(o: {
   signIn: (v: Vendor) => Promise<SignIn>; noRoom: (v: Vendor) => string | null
   shown: { lean: boolean; permissionMode?: string; limits: LimitsRead }; seatsOnly?: boolean
 }): Promise<Planned> {
-  if (o.asked.by === 'none') return { review: null, reasons: [], notes: ['no one reviews the whole branch before its pull request is opened (--review none)'], lines: [], facts: () => 'none', changed: () => false }
+  if (o.asked.by === 'none') return { review: null, reasons: [], notes: [], lines: ['no one reviews the whole branch before its pull request is opened (--review none)'], facts: () => 'none', changed: () => false }
   const cap = o.asked.cap ?? REVIEW_CAP
   const problems: string[] = []
   const who = whoReviews(o.map, o.asked.by)

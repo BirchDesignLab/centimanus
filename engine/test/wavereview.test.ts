@@ -71,7 +71,7 @@ test('with --then push, or no --then, nothing is reviewed and the review options
   sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
   const none = await look(s, waveCommand, [...s.argv, '--review', 'none'])
   assert.deepEqual([none.cap, none.problems], [5, []])
-  assert.ok(none.notes.some((n) => /no one reviews the whole branch/.test(n)), none.notes.join('\n'))
+  assert.deepEqual([none.seats.at(-1), none.notes.filter((n) => /reviews/.test(n))], ['no one reviews the whole branch before its pull request is opened (--review none)', []], 'said with who is paid, since a look for the seats alone has no notes')
   assert.equal(await waveCommand([...s.argv, '--review', 'none', '--expect', none.digest]), 0, text(s))
   assert.deepEqual([labels(s.codex), s.outward], [[], ['git push -u origin lane', 'gh pr create --fill --head lane']])
 })
