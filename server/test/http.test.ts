@@ -14,7 +14,7 @@ import type { RoomRun, RoomRunner } from '../src/room.ts'
 import type { Reads } from '../src/reads.ts'
 import { Store } from '../src/store.ts'
 import { createWire } from '../src/wire.ts'
-import type { Detail, Digest, Inbox, RunSummary, ServedRun, Wire, WireAnswer } from '../src/types.ts'
+import type { Detail, Digest, Inbox, KeyCheck, RunSummary, ServedRun, Wire, WireAnswer } from '../src/types.ts'
 
 const TOKEN = 'test-token-0123456789abcdefghij'
 let app: App
@@ -592,9 +592,16 @@ test('/api/health names the data folder in use and why, and null when it is not 
 // The engine is never run here: a stub stands where the child process would be, and records what it was given.
 const ROOM_JSON = JSON.stringify({ at: 1, vendors: { claude: { name: 'Claude' }, codex: { name: 'Codex' } }, problems: [], dataFolder: { dir: 'd', why: 'CENTIMANUS_DATA' }, limitsFile: { path: 'f', exists: false } })
 
+const ROOM_KEY = 'k'.repeat(32)
+const roomKey: KeyCheck = async (key) => {
+  if (key === 'throws') throw new Error(`failed on ${key}`)
+  return key === ROOM_KEY ? { ok: true } : { ok: false, error: 'that is not the key', key: true }
+}
+// As a paired browser posts it. A text is posted as it is.
+const set = (c: { post: (p: string, body: unknown, headers?: Record<string, string>) => Promise<Reply> }, body: unknown): Promise<Reply> => c.post('/api/room/set', body !== null && typeof body === 'object' ? { key: ROOM_KEY, ...body } : body, OWN)
 async function inRoomApp(run: RoomRunner, fn: (c: { get: (p: string) => Promise<Reply>; post: (p: string, body: unknown, headers?: Record<string, string>) => Promise<Reply>; request: typeof request; tick: (ms: number) => void; port: number }) => Promise<void>): Promise<void> {
   let at = 5_000_000
-  const roomApp = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => at, reads, room: createRoom({ run, now: () => at }) })
+  const roomApp = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: TOKEN, webRoot, now: () => at, reads, room: createRoom({ run, now: () => at }), key: roomKey })
   await new Promise<void>((resolve) => roomApp.server.listen(0, '127.0.0.1', resolve))
   const p = (roomApp.server.address() as AddressInfo).port
   try {
@@ -679,21 +686,39 @@ test('GET /api/room: a runner that throws is "not known", not a 500', async () =
   })
 })
 
+test('POST /api/room/set: the key is checked before the engine is started: none, a wrong one, or one that could not be checked changes nothing', async () => {
+  const given: string[][] = []
+  await inRoomApp(async (args) => { given.push(args); return { ok: true, stdout: 'set\n' } }, async (c) => {
+    const good = { vendor: 'claude', limit: 'weekly', value: 90 }
+    assert.equal((await c.post('/api/room/set', good, OWN)).status, 400, 'no key')
+    assert.equal((await c.post('/api/room/set', { ...good, key: '' }, OWN)).status, 400)
+    const wrong = await c.post('/api/room/set', { ...good, key: 'w'.repeat(32) }, OWN)
+    assert.deepEqual([wrong.status, JSON.parse(wrong.text)], [422, { ok: false, error: 'that is not the key', key: true }])
+    const lost = await c.post('/api/room/set', { ...good, key: 'throws' }, OWN)
+    assert.equal(lost.status, 422)
+    assert.ok(!lost.text.includes('throws'))
+    for (const site of ['cross-site', 'same-site', 'none']) assert.equal((await c.post('/api/room/set', { ...good, key: ROOM_KEY }, { ...OWN, 'sec-fetch-site': site })).status, 403, site)
+    assert.deepEqual(given, [])
+    assert.equal((await set(c, good)).status, 200)
+    assert.deepEqual(given, [['--set', 'claude.weekly=90']])
+  })
+})
+
 test('POST /api/room/set: the spec the child is given is built from the checked parts, and the cache is dropped', async () => {
   const given: string[][] = []
   await inRoomApp(async (args) => { given.push(args); return args[0] === '--set' ? { ok: true, stdout: 'Claude limits: five-hour 90 (default), weekly 95 (limits.json)\nwritten to f\n' } : { ok: true, stdout: ROOM_JSON } }, async (c) => {
     await c.get('/api/room')
-    const done = await c.post('/api/room/set', { vendor: 'claude', key: 'weekly', value: 95 })
+    const done = await set(c, { vendor: 'claude', limit: 'weekly', value: 95 })
     assert.equal(done.status, 200)
     assert.deepEqual(JSON.parse(done.text), { ok: true, line: 'Claude limits: five-hour 90 (default), weekly 95 (limits.json)' })
     assert.deepEqual(given[1], ['--set', 'claude.weekly=95'])
     await c.get('/api/room')
     assert.deepEqual(given.map((g) => g[0]), ['--json', '--set', '--json'], 'the next read starts a new child')
-    assert.equal(JSON.parse((await c.post('/api/room/set', { vendor: 'codex', key: 'weekly-reserve', value: 'default' })).text).ok, true)
+    assert.equal(JSON.parse((await set(c, { vendor: 'codex', limit: 'weekly-reserve', value: 'default' })).text).ok, true)
     assert.deepEqual(given[3], ['--set', 'codex.weekly-reserve=default'])
-    await c.post('/api/room/set', { vendor: 'codex', key: 'reserve', value: 0 })
+    await set(c, { vendor: 'codex', limit: 'reserve', value: 0 })
     assert.deepEqual(given[4], ['--set', 'codex.reserve=0'])
-    await c.post('/api/room/set', { vendor: 'codex', key: 'five-hour', value: 100 })
+    await set(c, { vendor: 'codex', limit: 'five-hour', value: 100 })
     assert.deepEqual(given[5], ['--set', 'codex.five-hour=100'])
   })
 })
@@ -709,7 +734,7 @@ test('POST /api/room/set: a read that was out when a change came does not put it
   }, async (c) => {
     const old = c.get('/api/room')
     await new Promise((r) => setTimeout(r, 50))
-    await c.post('/api/room/set', { vendor: 'claude', key: 'reserve', value: 1 })
+    await set(c, { vendor: 'claude', limit: 'reserve', value: 1 })
     release()
     await old
     await c.get('/api/room')
@@ -719,31 +744,32 @@ test('POST /api/room/set: a read that was out when a change came does not put it
 
 test("POST /api/room/set: the engine's refusal is the answer, and the cache is dropped all the same", async () => {
   await inRoomApp(async (args) => args[0] === '--set' ? { ok: false, error: '"0" is not a limit: a whole number from 1 to 100, or default', timedOut: false } : { ok: true, stdout: ROOM_JSON }, async (c) => {
-    const r = await c.post('/api/room/set', { vendor: 'claude', key: 'weekly', value: 0 })
+    const r = await set(c, { vendor: 'claude', limit: 'weekly', value: 0 })
     assert.equal(r.status, 422)
-    assert.deepEqual(JSON.parse(r.text), { ok: false, error: '"0" is not a limit: a whole number from 1 to 100, or default' })
+    assert.deepEqual(JSON.parse(r.text), { ok: false, error: '"0" is not a limit: a whole number from 1 to 100, or default', key: false })
   })
 })
 
 test('POST /api/room/set: another content type, a bad body, vendor, key or value is refused and no child is started', async () => {
   const given: string[][] = []
   await inRoomApp(async (args) => { given.push(args); return { ok: true, stdout: ROOM_JSON } }, async (c) => {
-    const good = { vendor: 'claude', key: 'weekly', value: 90 }
+    const good = { key: ROOM_KEY, vendor: 'claude', limit: 'weekly', value: 90 }
     assert.equal((await c.request('POST', '/api/room/set', { body: JSON.stringify(good), headers: { 'content-type': 'text/plain' } })).status, 415)
     assert.equal((await c.request('POST', '/api/room/set', { body: JSON.stringify(good), headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status, 415)
     assert.equal((await c.request('POST', '/api/room/set', { body: JSON.stringify(good) })).status, 415, 'no content type')
-    assert.equal((await c.post('/api/room/set', '{nope')).status, 400)
-    assert.equal((await c.post('/api/room/set', 'null')).status, 400)
-    assert.equal((await c.post('/api/room/set', '[]')).status, 400)
+    assert.equal((await c.request('POST', '/api/room/set', { body: JSON.stringify(good), headers: { 'content-type': 'application/json' } })).status, 403, 'a program that does not say it is the page')
+    assert.equal((await set(c, '{nope')).status, 400)
+    assert.equal((await set(c, 'null')).status, 400)
+    assert.equal((await set(c, '[]')).status, 400)
     const bad: unknown[] = [
       { ...good, vendor: 'gemini' }, { ...good, vendor: 'claude --x' }, { ...good, vendor: undefined },
-      { ...good, key: 'five-hour=1 --set x' }, { ...good, key: 'reserves' }, { ...good, key: '' },
+      { ...good, limit: 'five-hour=1 --set x' }, { ...good, limit: 'reserves' }, { ...good, limit: '' },
       { ...good, value: -1 }, { ...good, value: 101 }, { ...good, value: 1.5 }, { ...good, value: '90' }, { ...good, value: 'Default' },
       { ...good, value: null }, { ...good, value: Number.MAX_SAFE_INTEGER }, { ...good, value: ['default'] },
     ]
-    for (const b of bad) assert.equal((await c.post('/api/room/set', b)).status, 400, JSON.stringify(b))
-    assert.equal((await c.post('/api/room/set', { ...good, extra: '--json' })).status, 200, 'unknown extra fields are ignored and never reach the child')
-    assert.deepEqual(given, [['--set', 'claude.weekly=90']], 'only the one good post started a child, with only the built spec')
+    for (const b of bad) assert.equal((await set(c, b)).status, 400, JSON.stringify(b))
+    assert.equal((await set(c, { ...good, extra: '--json' })).status, 400, 'nor is a field that is not asked for')
+    assert.deepEqual(given, [])
   })
 })
 
@@ -754,7 +780,7 @@ test('the room routes take the method they name, and answer to the same Host and
     assert.equal((await c.request('GET', '/api/room/set')).status, 405)
     assert.equal((await c.request('GET', '/api/room', { headers: { host: 'evil.example' } })).status, 403)
     assert.equal((await c.request('GET', '/api/room', { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
-    const body = JSON.stringify({ vendor: 'claude', key: 'weekly', value: 90 })
+    const body = JSON.stringify({ key: ROOM_KEY, vendor: 'claude', limit: 'weekly', value: 90 })
     assert.equal((await c.request('POST', '/api/room/set', { body, headers: { 'content-type': 'application/json', host: 'evil.example' } })).status, 403)
     assert.equal((await c.request('POST', '/api/room/set', { body, headers: { 'content-type': 'application/json', origin: 'https://evil.example' } })).status, 403)
     assert.equal((await c.request('POST', '/api/room/set', { body, headers: { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' } })).status, 403)

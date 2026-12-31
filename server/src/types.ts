@@ -542,8 +542,8 @@ export interface RoomReport {
 }
 // `GET /api/room`: the engine's answer, or that the room is not known and why.
 export type RoomAnswer = { known: true; room: RoomReport } | { known: false; reason: string }
-// `POST /api/room/set`: the engine's result line, or why not.
-export type RoomSetAnswer = { ok: true; line: string } | { ok: false; error: string }
+// `POST /api/room/set`: the engine's result line, or why not. `key`: it was the pairing key that was refused.
+export type RoomSetAnswer = { ok: true; line: string } | { ok: false; error: string; key: boolean }
 
 // ---------- the wire ----------
 // What the page is shown of the wire (`wire/README.md`). The wire's own command computes all of it

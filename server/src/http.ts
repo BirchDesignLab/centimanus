@@ -11,7 +11,7 @@ import type { EngineRuns } from './engine-runs.ts'
 import { PRICES } from './prices.ts'
 import { transcripts } from './reads.ts'
 import { repoLookup } from './repo.ts'
-import { createRoom, engineRoom, setSpec } from './room.ts'
+import { createRoom, engineRoom, setInput } from './room.ts'
 import type { Room } from './room.ts'
 import type { Reads } from './reads.ts'
 import { createRuns, RUN_ID } from './runs.ts'
@@ -20,7 +20,7 @@ import type { Store } from './store.ts'
 import { noState, talkInput } from './talk.ts'
 import type { Talk, TalkAnswer } from './talk.ts'
 import { actInput, lookInput, startInput } from './go.ts'
-import type { Go, HookEvent, TrailKind, Wire, WireAnswer, Work } from './types.ts'
+import type { Go, HookEvent, KeyCheck, TrailKind, Wire, WireAnswer, Work } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 import { answerInput } from './wire.ts'
@@ -43,6 +43,8 @@ export interface AppOptions {
   data?: { dir: string; why: string }
   // The room on the page: read and changed through the engine as a child process. A test puts a stub here.
   room?: Room
+  // Whether a pairing key is the one, for a limit changed from the page. Absent: none is.
+  key?: KeyCheck
   // The Codex threads not yet read whole, from the loop that reads them. Absent: none.
   unread?: () => ReadonlySet<string>
   // The wire on the page: read and answered through its own command as a child process. Absent: none
@@ -166,6 +168,7 @@ export function createApp(o: AppOptions): App {
   const cost = createCost(PRICES, reads)
   const engine = o.engine
   const room = o.room ?? createRoom({ run: engineRoom(), now })
+  const key: KeyCheck = o.key ?? (async () => ({ ok: false, error: 'this server checks no key', key: false }))
   const wire = o.wire ?? NO_WIRE
   const work = o.work ?? NO_WORK
   const go = o.go ?? NO_GO
@@ -345,25 +348,13 @@ export function createApp(o: AppOptions): App {
       if (req.method !== 'GET') return json(res, 405, { error: 'get only' })
       return json(res, 200, await room.read())
     }
-    // One limit or reserve changed, through the engine's own `room --set`. The body is checked against a
-    // fixed list and the spec is built here from the checked parts. Json only: another site cannot post it
-    // without a preflight, and nothing here answers one.
-    if (p === '/api/room/set') {
-      if (req.method !== 'POST') return json(res, 405, { error: 'post only' })
-      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'json only' })
-      const raw = await readBody(req, MAX_API_BYTES)
-      if (raw === null) return json(res, 413, { error: 'too large' })
-      let body: unknown
-      try {
-        body = JSON.parse(raw)
-      } catch {
-        return json(res, 400, { error: 'unreadable json' })
-      }
-      const spec = setSpec(body)
-      if ('error' in spec) return json(res, 400, { error: spec.error })
-      const done = await room.set(spec.spec)
-      return json(res, done.ok ? 200 : 422, done)
-    }
+    // One limit or reserve changed, through the engine's own `room --set`: what a paired browser may do, by
+    // the same check as its other acts below, and the key before the engine is started. The body is checked
+    // against a fixed list and the spec is built from the checked parts.
+    if (p === '/api/room/set') return theirs(req, res, setInput, async (i) => {
+      const checked = await key(i.key)
+      return checked.ok ? room.set(i.spec) : checked
+    })
     // The wire: who is on it, what each holds, what they say and what they ask. Answered at once from
     // what is kept.
     if (p === '/api/wire') {

@@ -67,18 +67,6 @@ export async function getRoom(signal?: AbortSignal): Promise<RoomAnswer> {
   return (await res.json()) as RoomAnswer
 }
 
-// Changes one limit or reserve. The answer is the engine's result line, or its words for why not.
-export async function setRoom(vendor: 'claude' | 'codex', key: 'five-hour' | 'weekly' | 'reserve' | 'weekly-reserve', value: number | 'default'): Promise<RoomSetAnswer> {
-  const res = await fetch('/api/room/set', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ vendor, key, value }) })
-  try {
-    const body = (await res.json()) as { ok?: unknown; line?: unknown; error?: unknown }
-    if (body.ok === true && typeof body.line === 'string') return { ok: true, line: body.line }
-    return { ok: false, error: typeof body.error === 'string' ? body.error : `the inbox answered ${res.status}` }
-  } catch {
-    return { ok: false, error: `the inbox answered ${res.status}` }
-  }
-}
-
 // What is on the wire, as the server last read it. A wire that is not known is an answer.
 export async function getWire(signal?: AbortSignal): Promise<WireAnswer> {
   const res = await fetch('/api/wire', { signal })
@@ -185,6 +173,8 @@ export const goLook = (what: GoWhat): Promise<GoLookAnswer> => withKey<Of<GoLook
 export const goStart = async (ticket: string): Promise<GoStartAnswer> =>
   !isPaired() ? { ok: false, error: 'this browser is not paired', key: true, began: 'no' } : withKey<Of<GoStartAnswer, true>, Of<GoStartAnswer, false>>('/api/go/start', { ticket }, { began: 'not known' })
 const own = (url: string, body: object): Promise<GoActAnswer> => withKey<Of<GoActAnswer, true>, Of<GoActAnswer, false>>(url, body, {})
+// Changes one limit or reserve. The answer is the engine's result line, or its words for why not.
+export const setRoom = (vendor: 'claude' | 'codex', limit: 'five-hour' | 'weekly' | 'reserve' | 'weekly-reserve', value: number | 'default'): Promise<RoomSetAnswer> => own('/api/room/set', { vendor, limit, value })
 export const goStop = (run: string): Promise<GoActAnswer> => own('/api/go/stop', { run })
 type InProgram = { project: string; program: string }
 export const sayDone = (at: InProgram, step: string): Promise<GoActAnswer> => own('/api/work/done', { ...at, step })

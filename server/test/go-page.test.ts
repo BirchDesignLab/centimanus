@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import type { GoLook, RowEngine, WorkView } from '../src/types.ts'
+import type { GoLook, RoomReport, RowEngine, WorkView } from '../src/types.ts'
 import { asking, NOW, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
@@ -51,7 +51,8 @@ async function browser(t: TestContext, o: { paired?: boolean; answer?: (p: Post)
   const store = await module('/src/build/goStore.ts')
   const detail = async (w: With | WorkView, pick = 'step:a', stale: object | null = null, rows = new Map<string, RowEngine | null>()): Promise<string> =>
     renderToStaticMarkup(react.createElement((await module('/src/build/BuildDetail.tsx')).BuildDetail, { view: 'project' in w ? w : viewWith(w), pick, stale, now: NOW, rows, onChanged: () => {} }))
-  return { storage, posts, store, detail }
+  const room = async (r: RoomReport): Promise<string> => renderToStaticMarkup(react.createElement((await module('/src/Room.tsx')).RoomShown, { room: r, now: NOW, onChanged: async () => {} }))
+  return { storage, posts, store, detail, room, module }
 }
 const CLEAR: With = { steps: [step('a', [], { on: 'codex', cap: 3, brief: 'a.md' })] }
 const WHAT = { what: { step: { project: 'example', program: 'site', id: 'a' } } }
@@ -172,4 +173,33 @@ test('a key that is refused is forgotten, why is said over the field, and typed 
   assert.match(drawn, /that is not the key this machine was last paired with.*Pairing key/s)
   b.storage.set('inbox.pairing', KEY)
   assert.match(await b.detail(w), />keep it</)
+})
+
+// ---------- the limits ----------
+
+const figure = { value: 90, source: 'default' as const }
+const vendorRoom = { name: 'Claude', signIn: { state: 'signed in', step: null }, windows: { fiveHour: { usedPercent: 1, resetsAt: null }, weekly: { usedPercent: 2, resetsAt: null } }, figuresAt: null, ageMinutes: null, source: null, conversations: null, pingAfterMin: null, limits: { fiveHour: figure, weekly: figure }, reserves: { fiveHour: figure, weekly: figure }, callsOut: 0, mayStart: { ok: true, refusal: null } }
+const ROOM = { at: NOW, vendors: { claude: vendorRoom, codex: { ...vendorRoom, name: 'Codex' } }, problems: [], dataFolder: { dir: 'd', why: 'w' }, limitsFile: { path: 'l', exists: false } } as unknown as RoomReport
+
+test('the limits: everybody sees the values, only a paired browser has the fields, and how to pair is said once', async (t) => {
+  for (const paired of [true, false]) {
+    const b = await browser(t, { paired })
+    const drawn = await b.room(ROOM)
+    assert.equal(drawn.split('<b>90</b>').length - 1, 8)
+    assert.equal(drawn.split('>Set</button>').length - 1, paired ? 8 : 0)
+    assert.equal(drawn.split('aria-label="Pairing key"').length - 1, paired ? 0 : 1)
+  }
+})
+
+test('a limit is posted with the key; one that is refused is forgotten, why is said over the field, and what was typed is still there', async (t) => {
+  const b = await browser(t, { answer: () => ({ ok: false, error: 'that is not the key', key: true }) })
+  const id = 'room-claude-weekly'
+  b.store.type(id, { text: '77' })
+  const { setRoom } = await b.module('/src/api.ts')
+  await b.store.doAct(id, () => setRoom('claude', 'weekly', 77), () => {})
+  assert.deepEqual(b.posts, [{ url: '/api/room/set', body: { key: KEY, vendor: 'claude', limit: 'weekly', value: 77 } }])
+  assert.equal(b.storage.has('inbox.pairing'), false)
+  assert.match(await b.room(ROOM), /that is not the key.*Pairing key/s)
+  b.storage.set('inbox.pairing', KEY)
+  assert.match(await b.room(ROOM), /value="77"/)
 })
