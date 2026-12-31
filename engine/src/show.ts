@@ -132,6 +132,11 @@ export type Look = {
   notChecked: string[]
 }
 
+// How long after a look its start may still be made: the ten minutes the inbox's ticket is good for
+// (TICKET_MS in server/src/go.ts; a test holds the two the same).
+export const LOOK_GOOD_MS = 10 * 60_000
+
 // What Claude's figures leave to the start, since a look makes no ping. `ageMin`: null when there are none.
-export const pingNote = (ageMin: number | null): string =>
-  `${ageMin === null ? "Nothing is known of Claude's windows" : `Claude's figures are ${ageMin} min old`}: the start first makes one small paid Haiku call for newer ones, not counted in the cap, and goes by what they show`
+// `now`: they are too old as the look is made; else they will be within the time the look is good for.
+export const pingNote = (ageMin: number | null, now: boolean): string =>
+  `${ageMin === null ? "Nothing is known of Claude's windows" : `Claude's figures are ${ageMin} min old`}: the start ${now ? 'first makes one small paid Haiku call' : 'may make one small paid Haiku call first,'} for newer ones, not counted in the cap, and goes by what they show`

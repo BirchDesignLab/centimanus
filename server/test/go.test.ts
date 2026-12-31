@@ -12,6 +12,7 @@ import { conductorChild, engineChild } from '../src/child.ts'
 import type { Engine, Ran } from '../src/child.ts'
 import { actInput, createGo, GO_KEPT_MS, lookInput, ON_MS, runWaits, startInput, TICKET_MS } from '../src/go.ts'
 import type { GoLookAnswer, GoStartAnswer, GoWhat, SessionState, WorkProgramAnswer } from '../src/types.ts'
+import { LOOK_GOOD_MS } from '../../engine/src/show.ts'
 import { open } from '../../records/src/db.ts'
 import { put } from '../../records/src/records.ts'
 import { pair } from '../../wire/src/page.ts'
@@ -266,6 +267,7 @@ test('which runs wait: one that returned with a question, and that no later run 
 // ---------- a start that is refused ----------
 
 test('a ticket is good for ten minutes, and for this server only', async (t) => {
+  assert.equal(TICKET_MS, LOOK_GOOD_MS, "the engine's look says what the start may pay for within that time")
   const b = bench(t)
   const ticket = await b.ticket()
   b.later(TICKET_MS)

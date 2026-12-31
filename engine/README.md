@@ -118,7 +118,7 @@ For a person or a program that wants to see a launch before it is paid for. `-s`
 | `seats` | The lines a launch prints: every seat's vendor, model, effort and permission mode, the limits and the cap. |
 | `problems` | All that is known to refuse the launch: a tree that is not clean, a checkout somebody holds, a vendor signed out or with no room by the figures there are. Empty when nothing is. |
 | `notes` | What is said and refuses nothing: seats that go to the fallback, a first call that waits for a reset, how a run is gone on from. |
-| `notChecked` | What only the start does: Claude's figures when they are old, since a look makes no ping. **The start then makes a paid one first.** |
+| `notChecked` | What only the start does: Claude's figures when they are old, or will be within the ten minutes a look is good for, since a look makes no ping. **The start then makes, or may make, a paid one first.** |
 
 It exits 0 when it could say what the launch would be, problems or not. A launch that cannot be made out (an option missing, a run that is complete, args of a wave that were built otherwise under the same name) prints no object, says why on standard error and exits 2.
 

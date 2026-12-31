@@ -247,7 +247,7 @@ import { ageOf, figuresText, inForce, isSignedIn, limitsFile, pingText, readLimi
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { writeDied } from './signals.ts'
-import { differs, factsNow, launchDigest, noGate, optionsOf, pingNote, takeGate } from './show.ts'
+import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, takeGate } from './show.ts'
 import type { Facts, Gate, Look } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
@@ -820,7 +820,8 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
     follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
     seats: p.seats, problems: c.reasons,
     notes: [...(follows?.says ?? []), ...c.notes, ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
-    notChecked: p.spec.guard.ping && c.claude && wantsPing(had, now, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now))] : [],
+    // By the time the start may be made, not only by now: what was not said here is not to be paid there.
+    notChecked: p.spec.guard.ping && c.claude && wantsPing(had, now + LOOK_GOOD_MS, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, p.limits.claude.budget.pingAfterMin))] : [],
   }
   print(JSON.stringify(out, null, 2))
   return 0

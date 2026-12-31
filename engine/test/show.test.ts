@@ -86,6 +86,17 @@ test("Claude's figures: fresh ones are looked at and nothing is left to the star
   assert.deepEqual((await lookAt(old, briefCommand, flags(old))).notChecked, [])
 })
 
+test('figures that will be too old within the ten minutes a look is good for: the start may make the ping, and the look says so', async () => {
+  const said = async (age: number): Promise<string> => {
+    const w = world()
+    keepClaudeLimits(w.r.data, limits(Date.now(), 10, 10, age))
+    return (await lookAt(w, briefCommand, flags(w))).notChecked.join('\n')
+  }
+  assert.equal(await said(49 * MIN), '')
+  assert.match(await said(55 * MIN), /^Claude's figures are 55 min old: the start may make one small paid Haiku call.*not counted in the cap/)
+  assert.match(await said(61 * MIN), /^Claude's figures are 61 min old: the start first makes one small paid Haiku call/)
+})
+
 test('what would refuse the launch is said, all of it: a dirty tree, a checkout somebody holds, a vendor signed out, a window that is full', async () => {
   const w = world({ signedOut: true })
   keepClaudeLimits(w.r.data, limits(Date.now(), 99, 10))
