@@ -129,7 +129,12 @@ function Read({ view, stale, now, rows, onChanged }: { view: WorkView; stale: St
   useEffect(() => {
     if (!goTo.current) return
     goTo.current = false
-    detail.current?.scrollIntoView({ block: 'nearest' })
+    const part = detail.current
+    if (!part) return
+    part.scrollIntoView({ block: 'nearest' })
+    // One longer than the pane that lies over both its edges is near enough for that: show its beginning.
+    const pane = part.closest('.reading')
+    if (part.getBoundingClientRect().top < (pane?.getBoundingClientRect().top ?? 0)) part.scrollIntoView({ block: 'start' })
   })
   const choose = (next: string): void => {
     goTo.current = true
@@ -193,7 +198,7 @@ function Read({ view, stale, now, rows, onChanged }: { view: WorkView; stale: St
           <ol className="build__list">
             {view.steps.map((s) => (
               <li key={s.step}>
-                <StepButton look={looks.get(s.step) as Look} chosen={pick === `step:${s.step}`} onPick={() => setChosen(`step:${s.step}`)} />
+                <StepButton look={looks.get(s.step) as Look} chosen={pick === `step:${s.step}`} onPick={() => choose(`step:${s.step}`)} />
                 {pick === `step:${s.step}` && one}
               </li>
             ))}
