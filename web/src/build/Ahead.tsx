@@ -42,6 +42,10 @@ const Facts = ({ rows }: { rows: [string, string[]][] }) => (
   </dl>
 )
 
+const FOLD_ID = 'run-until'
+// Where the button that was pressed has gone, a keyboard goes on from the fold.
+const toFold = (): void => document.getElementById(FOLD_ID)?.focus()
+
 // ---------- the form ----------
 
 function Pick({ id, c, box }: { id: string; c: Choice; box: AheadBox }) {
@@ -158,7 +162,7 @@ function Confirm({ id, box, now }: { id: string; box: AheadBox; now: number }) {
     <div className="go__confirm">
       <h3>{look.steps.length === 1 ? 'One step' : `${look.steps.length} steps`}, each when it becomes clear</h3>
       <Facts rows={lookLines(look, now)} />
-      <button type="button" className="btn btn--plate" onClick={() => void goAhead(id)}>
+      <button type="button" className="btn btn--plate" onClick={() => void goAhead(id).then(toFold)}>
         Go ahead: at most {paidCalls(look.cap)}, {forHours(look.hours)}
       </button>
     </div>
@@ -241,7 +245,7 @@ function Standing({ id, a, box, now, lost }: { id: string; a: State; box: AheadB
       </dl>
       {a.live && (
         <Own to="To end it here">
-          <button type="button" className="btn ahead__act" disabled={box.busy !== null} onClick={() => void endAhead(id)}>
+          <button type="button" className="btn ahead__act" disabled={box.busy !== null} onClick={() => void endAhead(id).then(toFold)}>
             {box.busy === 'stop' ? 'Ending it' : 'Start nothing more'}
           </button>
         </Own>
@@ -250,11 +254,10 @@ function Standing({ id, a, box, now, lost }: { id: string; a: State; box: AheadB
   )
 }
 
-const FOLD_ID = 'run-until'
 /** Opens the fold and goes to it. */
 export const goToAhead = (build: BuildName): void => {
   openAhead(buildKey(build), true)
-  document.getElementById(FOLD_ID)?.focus()
+  toFold()
 }
 
 type Props = { view: WorkView | null; build: BuildName; stale: Stale | null; now: number; onChanged: () => void }
@@ -265,7 +268,7 @@ export function Ahead({ view, build, stale, now, onChanged }: Props) {
   const { ahead, lost } = useAhead()
   const mine = aheadOf(ahead, build)
   // When a run of it starts or ends, the build is read anew, as after a start by hand.
-  const runs = mine ? mine.started.map((r) => `${r.step} ${r.out}`).join() : null
+  const runs = mine ? mine.started.map((r) => `${r.step} ${r.run} ${r.out}`).join() : null
   const before = useRef(runs)
   useEffect(() => {
     if (before.current !== null && runs !== null && before.current !== runs) onChanged()
