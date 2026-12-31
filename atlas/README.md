@@ -38,6 +38,8 @@ It keeps seven things apart for each step, because none of them stands in for an
 | `freshness` | when each source was read and each statement recorded. One older than 24 hours is marked old and counts all the same | the clock |
 | `process` | an engine run seen live, seen ended, no process seen, or not known | runs registered for those folders. Work outside the engine never shows here, so "no process seen" does not mean that nobody works on it |
 
+Each step also carries what the program says of it, for what draws the steps and the threads between them: `what` (or null), `needs` (each a `kind` of `merged`, `done` or `ruled` and a `name`), and `on` and `cap` (or null).
+
 From them comes one answer, `dispatch`. It is `clear` only when the step is ready, nobody is offered it or holds it, and everything that says so is known. Otherwise it is `withheld`, with every reason and its source, and no command. Two people who read `clear` at the same moment can both start, since it takes no claim: write the assignment first, then start.
 
 ### What waits on the developer

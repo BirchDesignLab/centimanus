@@ -768,10 +768,20 @@ export interface WorkReason {
   text: string
   records?: number[]
 }
+// `merged` and `done` name a step, `ruled` a ruling.
+export interface WorkNeed {
+  kind: 'merged' | 'done' | 'ruled'
+  name: string
+}
 export interface WorkStep {
   step: string
   kind: 'wave' | 'session' | 'you'
   change: { kind: 'change'; project: string; change: string; revision?: string }
+  // As the program has them: what the step is, what it needs, the vendor of a session and the cap.
+  what: string | null
+  needs: WorkNeed[]
+  on: 'claude' | 'codex' | null
+  cap: number | null
   branch: string | null
   // The newest head known of its branch.
   revision: WorkKnown<{ id: string; pull: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; url: string }>

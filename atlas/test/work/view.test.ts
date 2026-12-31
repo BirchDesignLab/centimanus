@@ -511,3 +511,17 @@ test('what is known to wait is still listed beside what is not', () => {
   assert.deepEqual(v.waiting.items.map((i) => i.kind), ['you'])
   assert.deepEqual(v.waiting.unsure.map((r) => r.source), ['conductor', 'conductor', 'conductor', 'conductor'])
 })
+
+test('each step says what it is, what it needs, who runs it and its cap, as the program has them', () => {
+  const steps = [
+    { id: 'A', kind: 'session', branch: 'site-a', what: 'the first', on: 'codex', cap: 4 },
+    { id: 'B', kind: 'wave', tasks: '1', cap: 2, branch: 'site-b', needs: ['merged:A', 'ruled:paint', 'done:C'] },
+    { id: 'C', kind: 'you' },
+  ]
+  const view = look({ program: program({ steps }) })
+  assert.deepEqual(view.steps.map((s) => [s.what, s.needs, s.on, s.cap]), [
+    ['the first', [], 'codex', 4],
+    [null, [{ kind: 'merged', name: 'A' }, { kind: 'ruled', name: 'paint' }, { kind: 'done', name: 'C' }], null, 2],
+    [null, [], null, null],
+  ])
+})

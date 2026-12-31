@@ -98,6 +98,9 @@ async function builds(port: number): Promise<void> {
   assert.equal(checkout.waiting.items[1]?.asks.length, 1)
   assert.match(checkout.waiting.items[1]?.commands[0] ?? '', /^npm run engine -- continue en_demotax01 --answer/)
   assert.deepEqual(checkout.waiting.unsure, [])
+  const fields = (s: string) => [step(checkout, s).what, step(checkout, s).needs.map((n) => `${n.kind}:${n.name}`), step(checkout, s).on, step(checkout, s).cap]
+  assert.deepEqual(fields('gift-cards'), ['gift cards', ['merged:totals', 'ruled:gift-card-refunds'], 'claude', null])
+  assert.deepEqual(fields('totals'), ['cart totals and tax lines', [], null, 12])
   const launch = step(checkout, 'launch').eligibility
   assert.equal(launch.kind === 'waits' && launch.blockers.length, 2)
 

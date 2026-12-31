@@ -15,7 +15,7 @@ import { doneName, mergedInto } from '../../../conductor/src/facts.ts'
 import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
-import type { Program, Step } from '../../../conductor/src/program.ts'
+import type { Need, Program, Step } from '../../../conductor/src/program.ts'
 import type { Run } from '../../../conductor/src/runs.ts'
 import { mayStart, queue, stateOf } from '../../../conductor/src/state.ts'
 import type { Facts, PrRef, QueueItem, StepState } from '../../../conductor/src/state.ts'
@@ -49,6 +49,12 @@ export type StepView = {
   step: string
   kind: Step['kind']
   change: ChangeRef
+  // As the program has them: what the step is, what it needs, the vendor of a session and the cap of its
+  // paid call. What draws the steps' threads.
+  what: string | null
+  needs: Need[]
+  on: 'claude' | 'codex' | null
+  cap: number | null
   branch: string | null
   revision: Known<Revision>
   eligibility: StepState
@@ -345,6 +351,10 @@ export function viewOf(i: Input): View {
       step: step.id,
       kind: step.kind,
       change: { kind: 'change', project, change: doneName(program, step.id) },
+      what: step.what ?? null,
+      needs: step.needs,
+      on: step.on ?? null,
+      cap: step.cap ?? null,
       branch: step.branch ?? null,
       revision,
       eligibility: state,
