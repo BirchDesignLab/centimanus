@@ -44,6 +44,19 @@ npm run conduct -- dry release --db $db
 
 Look for the reason next to each step. The notes can become eligible once both decisions and the repository facts allow it. Unavailable facts stay unknown. Publishing still requires a merge of `docs/release-notes` into `main`. A forecast is an estimate with sources. **Stop here** to finish the exercise without launching a paid command.
 
+## Add a step from a brief
+
+A brief is already a file, so it can become a step without editing JSON. This makes a new program with one step, then shows a second one without writing it. Run it from the repository root.
+
+```powershell
+New-Item -ItemType Directory -Force sandbox | Out-Null
+$db = "sandbox/add-$([guid]::NewGuid()).db"
+npm run conduct -- add notes docs/examples/notes.md --id draft --branch docs/release-notes --new --repo . --on claude --cap 2 --db $db
+npm run conduct -- add notes docs/examples/notes.md --id check --branch docs/release-check --needs merged:draft --read-only --show --db $db
+```
+
+The first prints the step, the version written, the `engine brief` command and the worktree to make before running it. The words of the brief are kept as the record `notes/draft`. The second names no vendor and no cap, so it says the command has a gap to fill in, and it writes nothing. Neither starts anything or asks GitHub.
+
 ## Let two writers disagree
 
 Two sessions read the same note. One remembers migrations and one remembers rollback. Use a second empty file so the example IDs start at 1.

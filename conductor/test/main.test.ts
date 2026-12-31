@@ -127,7 +127,7 @@ test('status: a ready wave prints its exact engine command and the worktree to m
   assert.equal(folder, `${slash(w.root)}/mardiGras-sweep-a`)
   const s = w.cli(['status', 'sweep'])
   assert.equal(s.code, 0)
-  const cmd = `npm run engine -- wave --plan ${slash(w.root)}/mardiGras/private/docs/plans/sweep.md --task SW1,SW2 --repo ${folder} --cap 40 --builds codex --commit controller --then pr`
+  const cmd = `npm run engine -- wave --plan ${slash(w.root)}/mardiGras/private/docs/plans/sweep.md --task "SW1,SW2" --repo ${folder} --cap 40 --builds codex --commit controller --then pr`
   assert.ok(s.out.includes(`      ${cmd}\n      first: make the worktree ${folder} on branch sweep-a\n`), s.out)
   assert.match(s.out, /SW-B\s+waits/)
   assert.match(s.out, /drill\s+waits/)

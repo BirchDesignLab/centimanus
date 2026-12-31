@@ -116,6 +116,7 @@ export type ProblemCode =
   | 'merged-kind'
   | 'duplicate-id'
   | 'duplicate-branch'
+  | 'duplicate-folder'
   | 'cycle'
 
 // where is a path into the document ("steps[2]", "repo"); steps names the steps a problem is about
@@ -293,8 +294,11 @@ function checkTasks(list: string, where: string, add: Add): void {
   if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) add('tasks', where, `tasks names a task twice: ${JSON.stringify(list)}`)
 }
 
-// What only the whole set of steps can show: ids and branches used twice, needs on steps that are
-// not there or not the right kind, and circles.
+// A branch as the end of its step's folder's name (stepFolder in main.ts): a slash is a dash.
+export const folderPart = (branch: string): string => branch.replace(/[\\/]+/g, '-')
+
+// What only the whole set of steps can show: ids, branches and folders used twice, needs on steps that
+// are not there or not the right kind, and circles.
 function checkSet(steps: Step[], whereOf: string[], allRead: boolean, add: Add): void {
   const byId = new Map<string, Step>()
   steps.forEach((s, i) => {
@@ -306,6 +310,21 @@ function checkSet(steps: Step[], whereOf: string[], allRead: boolean, add: Add):
   for (const s of steps) if (s.branch !== undefined) onBranch.set(s.branch, [...(onBranch.get(s.branch) ?? []), s.id])
   for (const [branch, ids] of onBranch) {
     if (ids.length > 1) add('duplicate-branch', 'steps', `steps ${ids.join(', ')} are on one branch, "${branch}"`, ids)
+  }
+
+  // Two branches can come to one folder, and runs are found by their folder. Compared with no heed to
+  // case or dots at the end, as Windows names a folder and as runs.ts compares one.
+  const inFolder = new Map<string, Step[]>()
+  for (const s of steps) {
+    if (s.kind === 'you' || s.branch === undefined) continue
+    const folder = folderPart(s.branch).toLowerCase().replace(/\.+$/, '')
+    inFolder.set(folder, [...(inFolder.get(folder) ?? []), s])
+  }
+  for (const same of inFolder.values()) {
+    const branches = [...new Set(same.map((s) => s.branch))]
+    if (branches.length < 2) continue
+    const ids = same.map((s) => s.id)
+    add('duplicate-folder', 'steps', `steps ${ids.join(', ')} would be worked in one folder: a folder's name does not tell the branches ${branches.map((b) => `"${b}"`).join(' and ')} apart`, ids)
   }
 
   steps.forEach((s, i) => {

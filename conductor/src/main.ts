@@ -3,6 +3,7 @@
 //
 //   check <file>                         every problem (exit 2), or the order and the longest chain
 //   put <file>                           check, then write the program to records over its current version
+//   add <name> <brief file> ...          a brief becomes a session step at the end of a program (add.ts)
 //   status <name> [--project <p>]        each step's state, what waits on the developer, what may start
 //   dry <name> [--project <p>]           what is left, rough: calls, minutes, window points, sittings, earliest finish
 //   done <name> <step> [--text <note>]   the developer says a you step is done
@@ -31,6 +32,7 @@ import type { Parsed } from '../../records/src/main.ts'
 import { get, list, put } from '../../records/src/records.ts'
 import type { Meta, Row } from '../../records/src/records.ts'
 import { branchOf, dataDir, projectOf, recordsFile } from '../../records/src/where.ts'
+import { add } from './add.ts'
 import { COSTS } from './costs.ts'
 import type { Costs } from './costs.ts'
 import { forecast, minutesText, rangeText } from './forecast.ts'
@@ -40,7 +42,7 @@ import type { Runner } from './facts.ts'
 import { flat, parseChange, parseFacts, textFaults } from './given.ts'
 import type { Checked } from './given.ts'
 import { known } from './known.ts'
-import { optionArgs, order, parseProgram } from './program.ts'
+import { ENGINE_OPTIONS, folderPart, optionArgs, order, parseProgram } from './program.ts'
 import type { Problem, Program, Step } from './program.ts'
 import { processAlive, runsFor } from './runs.ts'
 import type { Run } from './runs.ts'
@@ -56,6 +58,7 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
 
   check <file>
   put <file>
+  add <name> <brief file> --id <step> --branch <branch> [...]   (add --help for the rest)
   status <name> [--project <p>]
   dry <name> [--project <p>]
   done <name> <step> [--text <note>]
@@ -64,11 +67,18 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
 
 whatif reads the three files it is given and nothing else: what the change would unlock, supposed.
 dry is a rough figure from few runs, every figure with its source; it pays for nothing.
-put, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
+put, add, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
 machine's). A program is found by its name; --project <p> says which when two projects have one.
-done and rule take --who <text>, kept with the record as the records' own writes keep it.`
+add, done and rule take --who <text>, kept with the record as the records' own writes keep it.`
 
 // ---------- what a step runs in, and the commands printed for it ----------
+
+// A path that is absolute on either kind of system: C:/x is so on Linux too.
+const absolute = (p: string): boolean => path.posix.isAbsolute(p) || path.win32.isAbsolute(p)
+
+// The program's repo, slashes forward and none at the end. A relative one is taken from the folder the
+// conductor runs in, which is where gh is pointed at it and where planPath and projectOf take it from.
+const repoFolder = (repo: string): string => (absolute(repo) ? repo : path.resolve(repo)).replace(/\\/g, '/').replace(/\/+$/, '')
 
 /**
  * The folder a step's branch is worked in: a worktree beside the repository, named
@@ -76,52 +86,132 @@ done and rule take --who <text>, kept with the record as the records' own writes
  * (C:/git/mardiGras-sweep-tour). Slashes forward, no trailing slash. One function so it can change.
  */
 export function stepFolder(step: Pick<Step, 'id' | 'branch'>, program: Pick<Program, 'repo'>): string {
-  const repo = program.repo.replace(/\\/g, '/').replace(/\/+$/, '')
+  const repo = repoFolder(program.repo)
   const at = repo.lastIndexOf('/')
   const parent = at < 0 ? '' : repo.slice(0, at + 1)
   const base = at < 0 ? repo : repo.slice(at + 1)
-  return `${parent}${base}-${(step.branch ?? step.id).replace(/[\\/]+/g, '-')}`
+  return `${parent}${base}-${folderPart(step.branch ?? step.id)}`
 }
 
-// An argument as a shell reads it back as one word: quoted when it has a space, a quote or nothing.
-// A placeholder (<n>, <brief file>) is left as it is: it is for the developer to replace.
-const quote = (s: string): string => (/^<[^<>]*>$/.test(s) ? s : s === '' || /[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s)
+// ---------- one word of a printed command ----------
 
-const line = (args: string[]): string => args.map(quote).join(' ')
+// No shell touches these: letters, digits and a few signs, some of them only after the first. A comma is
+// not one (PowerShell makes a list of `1,2`, and writes `1.0,2.0` as `1,2`), nor is a `-` at the front
+// (PowerShell cuts `-x.y` in two). The only words with one are our own flags.
+const BARE = /^(?:[\p{L}\p{N}_./:+][\p{L}\p{M}\p{N}_./:+=@~#-]*|--[a-z][a-z-]*|--)$/u
+
+// What neither pair of quotes can carry to the program: a line break or another control character, a
+// `"` (Windows PowerShell drops it on the way), nothing at all (the same), `--%` (the same), and a `\` at
+// the end of a word with a space (the same). On Windows, Git Bash also rewrites a word that starts with a
+// slash or has one after `=`, `@` or a one-letter flag into a Windows path, quoted or not.
+const lost = (v: string): boolean =>
+  v === '' || v === '--%' || /[\p{Cc}\u2028\u2029"]/u.test(v) || (/\s/.test(v) && v.endsWith('\\')) || (process.platform === 'win32' && /^\/(?!\/[^/]+\/)|=\/|^-[A-Za-z]\/|^@\//.test(v))
+
+/**
+ * A word as PowerShell and Bash both read it back: bare when no shell touches it, else in double quotes
+ * when nothing in it is special there, else in single quotes. PowerShell takes the curly quote marks for
+ * straight ones. Null where there is no such form.
+ */
+export function shellForm(value: string): string | null {
+  if (lost(value)) return null
+  if (BARE.test(value)) return value
+  if (!/[$`\\!\u201c-\u201e]/.test(value)) return `"${value}"`
+  return /['\u2018-\u201b]/.test(value) ? null : `'${value}'`
+}
+
+// The one rule, for a printed line: where there is no form, a placeholder names the field.
+export const quote = (value: string, field = 'the value'): string => shellForm(value) ?? `<write ${field} by hand>`
+
+// Words from a run, a brief or a program on the one line they are printed in: a line break is a space,
+// and other control characters, the ones that turn the reading direction among them, are left out.
+const oneLine = (s: string): string => s.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, ' ').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '')
 
 // The plan as the engine's wave command will find it: it resolves --plan against the folder it is run
 // in (path.resolve in engine/src/wave.ts), which is not the repository's, so a relative plan is
 // printed resolved against the program's repo. Slashes forward, as stepFolder.
-const planPath = (program: Pick<Program, 'repo' | 'plan'>): string => {
-  if (program.plan === undefined) return '<plan.md>'
-  return path.isAbsolute(program.plan) ? program.plan : path.resolve(program.repo, program.plan).replace(/\\/g, '/')
+const planPath = (program: Pick<Program, 'repo' | 'plan'>): string | undefined => {
+  if (program.plan === undefined) return undefined
+  if (absolute(program.plan)) return program.plan
+  const repo = repoFolder(program.repo)
+  // A Windows repo on another system is not one path.resolve can take.
+  return path.isAbsolute(repo) ? path.resolve(repo, program.plan).replace(/\\/g, '/') : path.posix.join(repo, program.plan.replace(/\\/g, '/'))
+}
+
+// ---------- a step's engine command: the arguments first, then the text ----------
+
+// One word of the command, or a flag and its value. A value the step does not name has no value and
+// the hole the printed command shows in its place.
+type Item = { flag?: string; value: string | undefined; hole?: string }
+
+// What a step leaves for the developer to say: the flag (or the brief file) and its hole in the text.
+export type Missing = { what: string; hole: string }
+
+// The step's engine options as items: a flag with its value, or a flag alone.
+function optionItems(step: Step): Item[] {
+  const words = optionArgs(step)
+  const out: Item[] = []
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] as string
+    const takes = ENGINE_OPTIONS.some((o) => o.flag === word && o.shape !== 'flag')
+    out.push(takes ? { flag: word, value: words[++i] } : { value: word })
+  }
+  return out
 }
 
 /**
- * The exact `engine wave` command for a wave step: only flags the engine's wave command takes
- * (--plan --task --repo --cap, --commit, --then; --builds goes through to the run, which takes it).
- * --kit, --retries, --name, --budget and --carries are not named by a step and are not printed.
+ * A wave step's `engine wave` command: only flags the engine's wave command takes (--plan --task
+ * --repo --cap, --commit, --then; --builds goes through to the run, which takes it). --kit, --retries,
+ * --name, --budget and --carries are not named by a step and are not said.
  */
-export function waveCommand(step: Step, program: Program): string {
-  const a = ['npm', 'run', 'engine', '--', 'wave', '--plan', planPath(program), '--task', step.tasks ?? '<tasks>', '--repo', stepFolder(step, program), '--cap', String(step.cap ?? '<n>')]
-  return line([...a, ...optionArgs(step)])
-}
+const waveItems = (step: Step, program: Program): Item[] => [
+  { value: 'wave' },
+  { flag: '--plan', value: planPath(program), hole: '<plan.md>' },
+  { flag: '--task', value: step.tasks, hole: '<tasks>' },
+  { flag: '--repo', value: stepFolder(step, program) },
+  { flag: '--cap', value: step.cap === undefined ? undefined : String(step.cap), hole: '<n>' },
+  ...optionItems(step),
+]
 
 /**
- * The command for a session step: the vendor-neutral `engine brief` command (#44), whose usage is at
- * the top of engine/src/main.ts. Kept in this one function so its shape can change with the engine's.
- * The brief is
- * positional (a file, or `-`); there is no --branch, --repo is the step's folder. A value the step
- * does not name prints as a placeholder. The engine options the step names follow, as
- * ENGINE_OPTIONS (program.ts) gives them.
+ * A session step's command: the vendor-neutral `engine brief` command (#44), whose usage is at the
+ * top of engine/src/main.ts. Kept in this one function so its shape can change with the engine's. The
+ * brief is positional (a file, or `-`); there is no --branch, --repo is the step's folder. The engine
+ * options the step names follow, as ENGINE_OPTIONS (program.ts) gives them.
  */
-export function sessionCommand(step: Step, program: Program): string {
-  const a = ['npm', 'run', 'engine', '--', 'brief', step.brief ?? '<brief file>', '--on', step.on ?? '<claude|codex>', '--repo', stepFolder(step, program), '--cap', step.cap === undefined ? '<n>' : String(step.cap)]
-  return line([...a, ...optionArgs(step)])
+const sessionItems = (step: Step, program: Program): Item[] => [
+  { value: 'brief' },
+  { value: step.brief, hole: '<brief file>' },
+  { flag: '--on', value: step.on, hole: '<claude|codex>' },
+  { flag: '--repo', value: stepFolder(step, program) },
+  { flag: '--cap', value: step.cap === undefined ? undefined : String(step.cap), hole: '<n>' },
+  ...optionItems(step),
+]
+
+const itemsFor = (step: Step, program: Program): Item[] => (step.kind === 'session' ? sessionItems(step, program) : waveItems(step, program))
+
+/**
+ * A step's engine command as a list of arguments, from `brief` or `wave` on, for a program that
+ * starts it with no shell between. A value the step does not name is not in the list: it is in
+ * `missing`, and the list is not to be run while that has anything in it.
+ */
+export function engineArgs(step: Step, program: Program): { args: string[]; missing: Missing[] } {
+  const args: string[] = []
+  const missing: Missing[] = []
+  for (const { flag, value, hole } of itemsFor(step, program)) {
+    if (value === undefined) missing.push({ what: flag ?? 'brief file', hole: hole as string })
+    else args.push(...(flag === undefined ? [value] : [flag, value]))
+  }
+  return { args, missing }
 }
+
+// The same command as one line to paste: the holes stand where a value is missing.
+const printed = (items: Item[]): string => ['npm', 'run', 'engine', '--', ...items.flatMap(({ flag, value, hole }) => [...(flag === undefined ? [] : [flag]), value === undefined ? (hole as string) : quote(value, flag ?? 'the brief file')])].join(' ')
+
+export const waveCommand = (step: Step, program: Program): string => printed(waveItems(step, program))
+export const sessionCommand = (step: Step, program: Program): string => printed(sessionItems(step, program))
 
 // The command for a step that may start, whichever its kind.
-export const commandFor = (step: Step, program: Program): string => (step.kind === 'session' ? sessionCommand(step, program) : waveCommand(step, program))
+export const commandFor = (step: Step, program: Program): string => printed(itemsFor(step, program))
 
 /**
  * What to run for a stopped run, mirroring what the engine accepts (planOf and readPrior in
@@ -338,10 +428,10 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   const out: string[] = []
   const wide = Math.max(...program.steps.map((s) => s.id.length))
   const kindWide = Math.max(...states.map((s) => s.kind.length))
-  out.push(`${program.name}  ${program.repo}  base ${program.base}  ${program.atOnce} at once`)
+  out.push(oneLine(`${program.name}  ${program.repo}  base ${program.base}  ${program.atOnce} at once`))
   if (states.every((s) => s.kind === 'not known')) out.push('', 'Nothing is known: every step is not known, so nothing is ready and nothing is done. The reasons are below; fix them and ask again.')
   out.push('', 'Steps')
-  for (const st of states) out.push(`  ${pad(st.step, wide)}  ${pad(st.kind, kindWide)}  ${st.reason}`)
+  for (const st of states) out.push(`  ${pad(st.step, wide)}  ${pad(st.kind, kindWide)}  ${oneLine(st.reason)}`)
 
   const waiting = queue(states, program)
   out.push('', 'Waiting on you')
@@ -358,7 +448,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
     out.push(`  ${s.id}${s.kind === 'session' ? '  (session)' : ''}`)
     out.push(`      ${commandFor(s, program)}`)
     const folder = stepFolder(s, program)
-    if (!env.exists(folder)) out.push(`      first: make the worktree ${folder} on branch ${s.branch ?? s.id}`)
+    if (!env.exists(folder)) out.push(oneLine(`      first: make the worktree ${folder} on branch ${s.branch ?? s.id}`))
   }
   return `${out.join('\n')}\n`
 }
@@ -523,6 +613,8 @@ export function whatif(argv: string[], io: Pick<Io, 'cwd' | 'out' | 'err'>): num
 export function run(argv: string[], io: Io): number {
   // Before anything else is looked at: it has options of its own, and no use for the records file.
   if (argv[0] === 'whatif') return whatif(argv.slice(1), io)
+  // It takes the engine's options, which the parser below does not know.
+  if (argv[0] === 'add') return add(argv.slice(1), io)
   const parsed = parseArgs(argv)
   if (!parsed.ok) {
     io.err(`${parsed.error}\n`)
@@ -564,7 +656,7 @@ export function run(argv: string[], io: Io): number {
         arity(2, '<name> <ruling> --text <words>')
         return rule(here, p, a, b)
     }
-    return refuse(`unknown command ${p.command}. Commands: check, put, status, dry, done, rule, whatif`)
+    return refuse(`unknown command ${p.command}. Commands: check, put, add, status, dry, done, rule, whatif`)
   } catch (e) {
     if (e instanceof Usage) {
       io.err(`${e.message}\n`)

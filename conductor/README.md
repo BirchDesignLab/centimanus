@@ -13,6 +13,7 @@ A green run, a merged PR and a human decision mean different things. The conduct
 | The command line | `npm run conduct -- <command>` |
 | The program | JSON, kept in the records as kind `program` (see `records/`) |
 | The developer's words | records of kind `ruling` and `done` |
+| A step's brief, as it was asked | records of kind `brief`, named `<program>/<step>` |
 | Pull requests | one `gh pr list` call, the only process it starts |
 | Runs | the engine's registrations and journals under the data folder, read only |
 | The code | `conductor/src/` |
@@ -22,7 +23,7 @@ The conductor may import `records/`. It never imports `engine/` or `server/`; th
 
 ## Commands
 
-`put`, `status`, `dry`, `done` and `rule` read and write the records file (`--db <file>`, else the machine's). A program is found by its name; `--project <p>` says which when two projects keep one of that name. `done` and `rule` take `--who <text>`.
+`put`, `add`, `status`, `dry`, `done` and `rule` read and write the records file (`--db <file>`, else the machine's). A program is found by its name; `--project <p>` says which when two projects keep one of that name. `add`, `done` and `rule` take `--who <text>`.
 
 ```
 npm run conduct -- check <file>
@@ -35,9 +36,33 @@ npm run conduct -- put <file>
 Checks, then writes the program to the records over its current version. The project is the repository the program's `repo` is in.
 
 ```
+npm run conduct -- add <program> <brief file> --id <step> --branch <branch>
+    [--needs merged:A,done:B,ruled:x] [--what <text>] [--on claude|codex] [--cap <n>]
+    [<the session's engine options, by the flags they print as>]
+    [--new --repo <dir> [--base <branch>] [--at-once <n>]] [--project <p>] [--who <text>] [--show]
+```
+Makes a brief file a `session` step at the end of a program, without writing JSON by hand.
+
+- The brief must be there, be UTF-8 with no NUL and not be empty. The step's `brief` is its full path with forward slashes, since the printed command may be run from another folder. A path given to `add` is read from the folder `add` runs in.
+- The words are kept too, as a record of kind `brief` named `<program>/<step>`, so what was asked for can be read after the file has changed or gone. The brief is written first. If the program is then refused, it says that the brief was kept and the program was not changed.
+- The whole new program is held to `check`. Every problem is printed at once, and then nothing is written.
+- A name, path or option value the printed command could not say is refused (see Printed commands below). A branch is held to the letters git and a shell both take.
+- It writes over the version it read. If somebody wrote meanwhile, both land, the program is split and it exits 3. A program that is split already is refused, with the commands that settle it.
+- `--new` makes the program with this as its first step (`base` is `main` unless named) and is refused when the program is kept already. Its name is letters, digits, dots, dashes and underscores.
+- `--show` does all of it but the writes.
+
+It prints the step, the version written, the engine command, the worktree to make first if it is missing, and the `status` command. It starts nothing, asks GitHub nothing and pays for nothing.
+
+### Printed commands
+
+A step's engine command is a list of arguments first (`engineArgs` in `src/main.ts`: from `brief` or `wave` on, with what the step does not name listed beside it), and the printed line is made from that list. A program that starts a step with no shell takes the list.
+
+The line means the same in PowerShell and in Bash. A word is left bare when no shell touches it, else put in double quotes when nothing in it is special there, else in single quotes. Some words have no such form: one with a double quote, a line break or another control character, one with a `'` beside `$`, `!`, `\` or a backtick, `--%`, one with a space that ends in `\`, and on Windows one that starts with a single slash or has one after `=`, since Git Bash rewrites it. The line then has `<write --name by hand>`, naming the field, and is not one to paste as it is. `scripts/probes/conduct-quoting.mjs` shows what each shell gives a program.
+
+```
 npm run conduct -- status <name> [--project <p>]
 ```
-Prints each step's state and why, what waits on the developer (with the command to answer it), and what may start now (with the exact engine command, and the worktree to make first if it is missing).
+Prints each step's state and why, what waits on the developer (with the command to answer it), and what may start now (with the exact engine command, and the worktree to make first if it is missing). In the list of steps, words from a run or a program stay on their own line: a line break is printed as a space and other control characters are left out.
 
 ```
 npm run conduct -- dry <name> [--project <p>]
@@ -110,7 +135,7 @@ Engine options: a step names the engine's own options as fields, and `status` pr
 
 The names say what an option does, never which vendor: `on` alone names the vendor, and the engine maps each option to that vendor's seat. `check` holds each value to its shape only. Which options go together (`then` with `readOnly`, say) is the engine's to rule when the command runs, so that rule lives in one place. The table is `ENGINE_OPTIONS` in `src/program.ts`; a new engine option is one row there.
 
-A need is `merged:<step>` (a wave or session step with a merged pull request), `done:<step>` (any step) or `ruled:<name>` (a ruling record, not a step). A step id and a branch are each used once. Needs may not form a circle.
+A need is `merged:<step>` (a wave or session step with a merged pull request), `done:<step>` (any step) or `ruled:<name>` (a ruling record, not a step). A step id and a branch are each used once, and so is a step's folder: `a/b` and `a-b`, or two branches that differ only in case, are refused together. Needs may not form a circle.
 
 States:
 
@@ -139,7 +164,7 @@ Facts it reads, each of which may be not known:
 | dones | records of kind `done`, named `<program>/<step>` |
 | runs | `engine-runs/*.json` registrations whose repo is the step's folder, each run's `journal.jsonl` and `result.json` (from the copy the engine keeps under `engine-runs/<run id>/` once the run folder is gone), and whether its owner process is alive |
 
-A step's folder is a worktree beside the repository, named `<repo folder>-<branch>` with `/` in the branch written as `-`.
+A step's folder is a worktree beside the repository, named `<repo folder>-<branch>` with `/` in the branch written as `-`. A relative `repo` is taken from the folder the conductor runs in.
 
 ```mermaid
 flowchart TD
@@ -265,13 +290,15 @@ A pull request from the step's branch into another base is not looked at, as in 
 - A merged pull request into `base` makes a step done whatever the runs say; one merged elsewhere, or closed, does not. Proved in `conductor/test/state.test.ts`.
 - A pull request list cut at its limit never makes a step look ready or in review when another pull request of its branch may be cut away; a targeted call per branch settles it, and a failed call leaves only that step not known. Proved in `conductor/test/state.test.ts`, `conductor/test/facts.test.ts` and `conductor/test/main.test.ts`.
 - Nothing starts when the pull request list is not known, and no more than `atOnce` start. Proved in `conductor/test/state.test.ts`.
-- A program that fails its check is refused with every problem, as a value and never a throw: bad JSON, unknown keys, wrong types, wrong fields for a kind, duplicate ids or branches, bad task names, needs on missing steps, and cycles (exactly the steps in the circle are named). Proved in `conductor/test/program.test.ts`.
+- A program that fails its check is refused with every problem, as a value and never a throw: bad JSON, unknown keys, wrong types, wrong fields for a kind, duplicate ids, branches or folders, bad task names, needs on missing steps, and cycles (exactly the steps in the circle are named). Proved in `conductor/test/program.test.ts`.
 - Reading runs writes nothing, and a run that cannot be read is never taken for no run. Proved in `conductor/test/runs.test.ts`.
 - `gh` is the only process started, and by `facts.ts` alone; the conductor imports `records/` and never `engine/` or `server/`. Proved in `conductor/test/main.test.ts`.
 - `status` prints the engine command with only the flags the step names, a plan path resolved against the repo, and a continue command that matches what the engine accepts. Proved in `conductor/test/main.test.ts`.
+- A printed engine command read back by PowerShell and by Git Bash gives the arguments of `engineArgs`, and every word with a form arrives whole. Proved in `conductor/test/command.test.ts`, where each shell is there.
 - Every forecast figure carries its source, and a costs table with a figure that has none is refused. Proved in `conductor/test/forecast.test.ts`.
 - What `whatif` says would open opens in every world its facts allow, and what it says is shut is shut in every one. Made-up programs with holes in their facts are held to every way of filling the holes, further on as well. Proved in `conductor/test/whatif-worlds.test.ts`.
 - `whatif` prints no command, changes nothing it is given, and does its work in a process that may not write, start a process or read the records. Proved in `conductor/test/whatif.test.ts` and `conductor/test/whatif-command.test.ts`.
+- `add` writes nothing when anything is wrong, keeps the brief's bytes before it writes the program, writes over the version it read, and prints only a command that reads back as it says. Proved in `conductor/test/add.test.ts`.
 - `done` and `rule` write through the records' own `put`, so who, when and where are kept; saying done twice writes once. Proved in `conductor/test/main.test.ts`.
 
 ## Execution boundary
@@ -283,6 +310,7 @@ The conductor records programs, completions and rulings through records. It read
 | file | what it does |
 | --- | --- |
 | `conductor/src/main.ts` | The command line, the text of `status` and `dry`, the engine commands printed for a step, and the writes of a program, a done and a ruling (through the records). |
+| `conductor/src/add.ts` | `conduct add`: reads a brief and the kept program, holds the whole new one to the check, and writes the brief and the program through the records. |
 | `conductor/src/program.ts` | Reads and checks a program as text; puts steps in an order that respects needs and finds the longest chain. Pure. |
 | `conductor/src/state.ts` | The reducer: each step's state, the queue of what waits on the developer, and which steps may start. Pure. |
 | `conductor/src/facts.ts` | Reads pull requests through `gh`, and rulings and dones from the records. Read only. |
