@@ -797,6 +797,8 @@ export interface WorkStep {
   on: 'claude' | 'codex' | null
   cap: number | null
   branch: string | null
+  // The start it would have, whatever is against it now; null for a `you` step. Whether it may start is `dispatch` alone.
+  launch: WorkLaunch | null
   // The newest head known of its branch.
   revision: WorkKnown<{ id: string; pull: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; url: string }>
   eligibility: WorkEligibility
@@ -828,6 +830,8 @@ export interface WorkSource {
 export interface WorkView {
   project: string
   program: string
+  // The id of the program's record: another one is another version of the program.
+  version: number
   at: number
   // A statement older than this is marked old.
   oldAfter: number

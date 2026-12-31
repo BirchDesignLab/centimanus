@@ -339,6 +339,28 @@ test('a run is gone on from as it is, or with each decision: no shell, and the e
   assert.deepEqual(b.starts()[0]?.slice(0, 8), ['continue', RUN, ...said, '--cap', '2'])
 })
 
+test('each step says the start it would have, and nothing is started from that: only from a clear `dispatch`', async (t) => {
+  const b = bench(t)
+  const ticket = await b.ticket()
+  const had = b.calls().length
+  const two = [step('a', [], { on: 'codex', cap: 3, brief: 'C:/briefs/a.md' }), step('b', ['merged:a'], { on: 'codex', cap: 3, brief: 'C:/briefs/b.md' })]
+  const cases: [string, With][] = [
+    ['a', { ...STEPS, held: { a: 'lane two' } }],
+    ['a', { ...STEPS, runs: { a: [run(RUN)] } }],
+    ['b', { steps: two }],
+  ]
+  for (const [id, now] of cases) {
+    const s = viewWith(now).steps.find((x) => x.step === id)
+    assert.deepEqual([s?.dispatch.answer, s?.launch?.missing], ['withheld', []], 'withheld, with a launch that leaves out nothing')
+    b.build(now)
+    no(await b.look({ step: { ...WHAT.step, id } }), /not clear to start/)
+    assert.equal(b.calls().length, had)
+  }
+  b.build({ ...STEPS, held: { a: 'lane two' } })
+  no(await b.start(ticket), /not clear to start/)
+  assert.equal(b.calls().length, had)
+})
+
 // ---------- every way through, held to the same ----------
 
 const dead: With = { ...STEPS, runs: { a: [run(RUN, { ownerAlive: known(false) })] } }

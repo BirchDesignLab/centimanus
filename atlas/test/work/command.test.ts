@@ -121,6 +121,17 @@ test('reading changes no byte, makes no file, and starts nothing but gh pr list'
   assert.ok(view.sources.every((s) => s.known && s.at > T && s.at <= view.at))
 })
 
+test('the version of a program is the id of its record: writing it anew makes it another one, a statement does not', () => {
+  const w = world()
+  const version = (): number => (JSON.parse(w.work('site', '--json').out) as View).version
+  const first = version()
+  assert.equal(first, 1)
+  w.say('lead', 'offer A-1; to: lane two')
+  assert.equal(version(), first)
+  w.inFile((db) => assert.ok(put(db, { project: 'example', kind: 'program', name: 'site', body: JSON.stringify({ ...w.program, atOnce: 1 }), over: [first], now: T }).ok))
+  assert.equal(version(), 3)
+})
+
 test('no source under atlas/src starts a process or opens the records to write', () => {
   const src = path.resolve(import.meta.dirname, '..', '..', 'src')
   const files = fs.readdirSync(src, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.ts'))

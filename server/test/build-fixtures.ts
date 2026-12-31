@@ -34,6 +34,7 @@ export type With = {
   done?: string[]
   rulings?: string[]
   problem?: string
+  version?: number
 }
 
 export function viewWith(w: With): WorkView {
@@ -50,6 +51,7 @@ export function viewWith(w: With): WorkView {
   return viewOf({
     project: 'example',
     program: parsed.program,
+    version: w.version ?? 1,
     problem: w.problem ?? null,
     facts: {
       prs: typeof w.prs === 'string' ? notKnown(w.prs) : known({ byBranch, truncated: false, complete: new Set() }),

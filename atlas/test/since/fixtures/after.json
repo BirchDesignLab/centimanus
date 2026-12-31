@@ -4,6 +4,7 @@
  "work": {
   "project": "lab",
   "program": "first",
+  "version": 1,
   "at": 1796914800000,
   "oldAfter": 86400000,
   "sources": [
@@ -44,6 +45,34 @@
     "on": null,
     "cap": null,
     "branch": "hold",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-hold"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "hold",
+      "base": "main",
+      "at": "C:/work/lab-hold"
+     }
+    },
     "revision": {
      "known": true,
      "value": {
@@ -133,6 +162,34 @@
     "on": null,
     "cap": null,
     "branch": "writers",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-writers"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "writers",
+      "base": "main",
+      "at": "C:/work/lab-writers"
+     }
+    },
     "revision": {
      "known": true,
      "value": {
@@ -262,6 +319,34 @@
     "on": null,
     "cap": null,
     "branch": "receipt",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-receipt"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "receipt",
+      "base": "main",
+      "at": "C:/work/lab-receipt"
+     }
+    },
     "revision": {
      "known": false,
      "why": "branch receipt has no pull request, so nothing says its head"
@@ -373,6 +458,34 @@
     "on": null,
     "cap": null,
     "branch": "docs",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-docs"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "docs",
+      "base": "main",
+      "at": "C:/work/lab-docs"
+     }
+    },
     "revision": {
      "known": false,
      "why": "branch docs has no pull request, so nothing says its head"
@@ -472,6 +585,7 @@
     "on": null,
     "cap": null,
     "branch": null,
+    "launch": null,
     "revision": {
      "known": false,
      "why": "the step has no branch"
@@ -545,6 +659,34 @@
     "on": null,
     "cap": null,
     "branch": "format",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-format"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "format",
+      "base": "main",
+      "at": "C:/work/lab-format"
+     }
+    },
     "revision": {
      "known": false,
      "why": "branch format has no pull request, so nothing says its head"

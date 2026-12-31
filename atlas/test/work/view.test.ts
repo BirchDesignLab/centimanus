@@ -63,6 +63,7 @@ function look(w: With = {}): View {
   const view = viewOf({
     project: 'example',
     program: w.program ?? program(),
+    version: 7,
     problem: w.problem ?? null,
     facts: {
       prs: typeof w.prs === 'string' ? notKnown(w.prs) : known({ byBranch, truncated: w.cut ?? false, complete: new Set(w.complete ?? []) }),
@@ -268,6 +269,18 @@ test('a clear start has its command as a list too, what the step leaves out, and
   assert.ok(whole.dispatch.answer === 'clear')
   assert.deepEqual([whole.dispatch.launch.args, whole.dispatch.launch.missing, whole.dispatch.launch.then], [['brief', nasty, '--on', 'codex', '--repo', 'C:/work/example-site-a', '--cap', '2', '--name', '--then', '--then', 'pr'], [], 'pr'])
   assert.equal('launch' in withheld(look({ said: held() }), /hold it/).dispatch, false)
+})
+
+test('each step says the start it would have, also where a start is withheld, and one of the developer\'s own has none', () => {
+  const v = look({ said: held(), prs: [] })
+  const [a, b, c] = ['A', 'B', 'C'].map((s) => step(v, s))
+  assert.deepEqual([a?.dispatch.answer, b?.dispatch.answer, c?.dispatch.answer], ['withheld', 'withheld', 'withheld'])
+  const clear = step(look()).dispatch
+  assert.ok(clear.answer === 'clear')
+  assert.deepEqual(a?.launch, clear.launch, 'the very one that a clear start has')
+  assert.equal(b?.launch?.place.at, 'C:/work/example-site-b')
+  assert.equal(c?.launch, null)
+  assert.equal(v.version, 7)
 })
 
 test('a step whose newest run died has the launch it would have, and says which run; not when anything else holds it back', () => {

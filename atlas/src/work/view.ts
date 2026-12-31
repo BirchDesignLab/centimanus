@@ -66,6 +66,9 @@ export type StepView = {
   on: 'claude' | 'codex' | null
   cap: number | null
   branch: string | null
+  // The start it would have, whatever is against it now; null for a step of the developer's own. It is no word on
+  // whether it may start: that is `dispatch` alone.
+  launch: Launch | null
   revision: Known<Revision>
   eligibility: StepState
   ownership: Known<Ownership>
@@ -97,6 +100,8 @@ export type Queue = { items: Waiting[]; unsure: Reason[] }
 export type View = {
   project: string
   program: string
+  // The id of the program's record: another one is another version of the program.
+  version: number
   at: number
   oldAfter: number
   sources: Read[]
@@ -114,6 +119,7 @@ export type View = {
 export type Input = {
   project: string
   program: Program
+  version: number
   // What is wrong with the program as it was read, when something is.
   problem: string | null
   facts: Facts
@@ -383,6 +389,7 @@ export function viewOf(i: Input): View {
       on: step.on ?? null,
       cap: step.cap ?? null,
       branch: step.branch ?? null,
+      launch: step.kind === 'you' ? null : launchOf(step, program),
       revision,
       eligibility: state,
       ownership,
@@ -401,7 +408,7 @@ export function viewOf(i: Input): View {
     { source: 'engine runs', at: i.read.runs, known: unseen === undefined, cut: false, ...(unseen === undefined ? {} : { why: `${unseen.step}: ${unseen.process.text}` }) },
   ]
   const waiting: Queue = { items: queue(states, program).map((i) => waitingOf(i, program)), unsure: [...problems, ...unseenBy(states)] }
-  return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
+  return { project, program: program.name, version: i.version, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
 }
 
 // ---------- for the navigation ----------

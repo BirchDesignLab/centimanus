@@ -171,6 +171,7 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
     return viewOf({
       project: k.project,
       program,
+      version: k.written,
       problem: null,
       facts: {
         prs: away ? notKnownFact('gh did not answer: could not connect to github.com') : known({ byBranch, truncated: false, complete: new Set() }),
