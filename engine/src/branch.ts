@@ -424,10 +424,11 @@ export const seatName = (r: SeatRule): string => `${r.seat}${r.model ? ` ${r.mod
 // script is known only from a call that ran by that rule.
 export function laterSeat(rule: SeatRule, was: SeatRule): string {
   const row = rowOf(rule.seat)
-  // The role's own tier is known only from the call: the model it ran on stands while a tier still has it.
+  // The role's own tier is not on record. The model the call ran on stands while two tiers share it; one
+  // that a single tier has may have been another tier's before the table was changed.
   const byRole = rule.tier === 'role' && row !== null
   const model = byRole ? undefined : sentOf(rule, {}).model
-  const same = byRole ? MODEL_TIERS.some((t) => row.tiers[t].model === was.model) : model === undefined || model === was.model
+  const same = byRole ? MODEL_TIERS.filter((t) => row.tiers[t].model === was.model).length > 1 : model === undefined || model === was.model
   if (rule.seat === was.seat && same && (rule.effort === undefined || rule.effort === was.effort)) return seatName(was)
   const left = [...(byRole ? [`model of the tier (${tiersText(row, 'model')})`] : model || !row?.scriptModel ? [] : ['model']), ...(rule.effort ? [] : ['effort'])]
   return `${seatName({ ...rule, model })}${left.length ? `, the ${left.join(' and ')} the script asks for` : ''}, was ${seatName(was)}`

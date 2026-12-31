@@ -168,6 +168,19 @@ test("a branch: a named model takes the tier's place, and a later call says the 
   assert.equal(laterSeat({ seat: 'codex', tier: 'top', effort: 'high' }, was), `codex ${ASTRA}/high, was codex ${LUNA}/low`)
 })
 
+// Which tier the call had is not on record: it may have been the one that has another model now.
+test('a branch: a model that its tiers no longer share is not said to be the one a later call goes to', () => {
+  const small = CODEX_TIERS.small.model
+  CODEX_TIERS.small.model = 'gpt-next'
+  try {
+    const either = `codex, the model of the tier (probe ${LUNA}, small gpt-next, build and top ${ASTRA}) and effort the script asks for`
+    assert.equal(laterSeat(ROLE, { seat: 'codex', model: LUNA, effort: 'low' }), `${either}, was codex ${LUNA}/low`)
+    assert.equal(laterSeat(ROLE, { seat: 'codex', model: ASTRA, effort: 'medium' }), `codex ${ASTRA}/medium`)
+  } finally {
+    CODEX_TIERS.small.model = small
+  }
+})
+
 // ---------- a brief ----------
 test("brief --tier: the tier's model, and --effort, else the tier's own, else the brief's default", () => {
   const brief = (on: string, ...more: string[]) => parseBrief(['b.md', '--on', on, '--repo', '/repo', '--cap', '2', ...more], { readFile: () => 'the brief', readStdin: () => '' })
