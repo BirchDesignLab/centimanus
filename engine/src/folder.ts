@@ -134,7 +134,8 @@ export function folderCommand(argv: string[], d: { print: (line: string) => void
       if (!there.ok) throw new Error(`whether origin has a branch ${o.branch} could not be asked: ${there.out}. No folder was made`)
       if (there.out.split('\n').some((l) => l.split('\t')[1] === `refs/heads/${o.branch}`)) throw new Error(`branch ${o.branch} is on origin and not here. To go on with it: git -C "${o.repo}" fetch origin ${o.branch}:${o.branch}, then this command again; else name another branch`)
     }
-    how = ['--no-track', '-b', o.branch, o.at, commit.out]
+    // From the commit and not from origin's branch by name, so the new branch tracks nothing.
+    how = ['-b', o.branch, o.at, commit.out]
   }
   const added = git(o.repo, ['worktree', 'add', '--quiet', ...how])
   if (!added.ok) throw new Error(`git worktree add failed: ${added.out}${fs.existsSync(o.at) ? `. What it left in ${o.at} is not removed` : ''}`)

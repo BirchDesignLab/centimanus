@@ -106,6 +106,15 @@ test('a run that ends by itself as it is asked is said to be over, and leaves no
   const { id: other } = await outNow(again)
   assert.equal(await stopRun(other, r.data, { owner: async () => 'running', say: (l) => heard.push(l), sleep: async () => { await second } }), 1)
   assert.ok(!fs.existsSync(stopFile(r.data, other)))
+  // A request that nobody waits on any more is the run's own to take away as it ends.
+  const third = setup(r, () => ({ output: 'done', afterMs: 300 }))
+  const last = brief(r)
+  const { id: alone } = await outNow(third)
+  fs.writeFileSync(stopFile(r.data, alone), '')
+  assert.equal(await last, 0)
+  assert.ok(!fs.existsSync(stopFile(r.data, alone)))
+  // One that is over is asked nothing, also while its process has not quite gone.
+  assert.equal(await stopRun(alone, r.data, { owner: async () => 'running', say: () => {}, sleep: async () => assert.fail('it was asked') }), 1)
 })
 
 test('a run that does not take the request in time is said to be still running, and the request stays', async () => {
