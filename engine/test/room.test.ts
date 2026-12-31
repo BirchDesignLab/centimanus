@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
 import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
 import { test } from 'node:test'
 import { keepClaudeLimits, markOut } from '../src/budget.ts'
@@ -436,6 +438,28 @@ test("reading the user's token: one fixed command, the value only from an answer
   asked.length = 0
   assert.deepEqual(read(reg(''), { platform: 'linux' }), lost('could not be read'))
   assert.deepEqual(asked, [], 'nothing is asked outside Windows')
+})
+
+// Node sets NODE_TEST_CONTEXT for what `node --test` starts. A count stands in for the start of any
+// process, so nothing real is asked here with the rule or without it.
+test("reading the user's token: a test that gives no stand-in starts nothing, and is answered as if there were none", { skip: process.platform !== 'win32' }, () => {
+  const [spawnSync, context] = [childProcess.spawnSync, process.env.NODE_TEST_CONTEXT]
+  let starts = 0
+  childProcess.spawnSync = (() => (starts++, { status: 1 })) as unknown as typeof spawnSync
+  syncBuiltinESMExports()
+  try {
+    process.env.NODE_TEST_CONTEXT = 'child-v8'
+    assert.match(JSON.stringify(readUserToken()), /could not be read/)
+    assert.equal(starts, 0)
+    delete process.env.NODE_TEST_CONTEXT
+    assert.match(JSON.stringify(readUserToken()), /is gone/)
+    assert.equal(starts, 1, 'outside a test it is asked, and the count sees it')
+  } finally {
+    if (context === undefined) delete process.env.NODE_TEST_CONTEXT
+    else process.env.NODE_TEST_CONTEXT = context
+    childProcess.spawnSync = spawnSync
+    syncBuiltinESMExports()
+  }
 })
 
 // signin-status.mjs: claude.txt, codex.txt and codex-empty.txt, plus a failed check.

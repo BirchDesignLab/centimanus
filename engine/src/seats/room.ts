@@ -27,7 +27,9 @@ export const CLAUDE_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN'
 // our environment but SystemRoot. Null when there is nobody to ask. It may throw.
 function askUserToken(reading: Pick<SpawnSyncOptions, 'stdio' | 'encoding'>, o?: SignInOptions): { status: number | null; stdout?: unknown } | null {
   if ((o?.platform ?? process.platform) !== 'win32') return null
-  const query: SignInOptions['query'] = o ? o.query : spawnSync
+  // Never from a test: Node sets NODE_TEST_CONTEXT for whatever `node --test` starts. A seat made there
+  // with no stand-in once came down to here, and would have had the developer's own token in its hands.
+  const query: SignInOptions['query'] = o ? o.query : process.env.NODE_TEST_CONTEXT ? undefined : spawnSync
   const root = (o?.env ?? process.env).SystemRoot
   if (!query || !root) return null
   return query(path.win32.join(root, 'System32', 'reg.exe'), ['query', 'HKCU\\Environment', '/v', CLAUDE_TOKEN], {
