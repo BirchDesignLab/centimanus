@@ -188,7 +188,7 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
       if (ofUser) {
         // Read as late as can be, into this one child's environment and nowhere else.
         const got = readUserToken(o.machine)
-        if ('lost' in got) return { ok: false, output: null, session: null, usage: null, costUsd: null, ms: 0, denials: null, started: false, failure: 'refused-start', error: got.lost }
+        if ('lost' in got) return { ok: false, output: null, session: null, usage: null, costUsd: null, ms: 0, denials: null, started: false, failure: 'refused-start', signInLost: true, error: got.lost }
         env[CLAUDE_TOKEN] = got.token
       }
       req.onSession?.(session)

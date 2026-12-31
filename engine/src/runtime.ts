@@ -1000,6 +1000,12 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           ...(!res.ok && res.failure ? { failure: res.failure } : {}),
           ...(wall ? { wall: true } : {}),
         })
+        // The run's sign-in is gone: it ends as at a window too long to wait for. No second try, and no later
+        // call, on either vendor, is reserved.
+        if (res.signInLost && !st.ending) {
+          st.interrupt(res.error as string)
+          return hang()
+        }
         // The vendor refused the call for usage, so nothing ran. Codex's seats go to the fallback the
         // seat map names, for the rest of the run; with none, the call waits for the window to reset.
         // Claude has no fallback yet (#102): its call only waits. Either way the call is made again,

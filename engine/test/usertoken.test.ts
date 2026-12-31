@@ -7,6 +7,8 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
+import { readJournal } from '../src/journal.ts'
+import type { Line } from '../src/journal.ts'
 import { continueCommand, roomCommand, runCommand, seams } from '../src/main.ts'
 import { runProcess } from '../src/seats/proc.ts'
 import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
@@ -77,6 +79,10 @@ function start(w: World, labels: string[], seatMap: unknown): Promise<number> {
   return runCommand([fixture('labels.js'), '--args', file('args.json', { repoDir: w.r.dir, labels }), '--seats', file('seats.json', seatMap), '--cap', '9'])
 }
 const runIdOf = (w: World): string => w.out.map((l) => /^run (en_\w+)$/.exec(l)?.[1]).findLast(Boolean) as string
+
+const journalOf = (w: World): Line[] => readJournal(fs.readFileSync(path.join(w.r.dir, 'sandbox', 'engine', runIdOf(w), 'journal.jsonl'), 'utf8'))
+const count = (lines: Line[], type: string): number => lines.filter((l) => l.type === type).length
+const lost = (how: string): string => `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run claude auth login, then go again`
 
 // Every file under a folder that holds the value, git's own included.
 function holding(dir: string): string[] {
@@ -151,17 +157,42 @@ test('a token that is gone, empty or cannot be understood by the time of the cal
   for (const [how, value] of cases) {
     // Good when the launch is checked, and lost right after.
     const w = world({ value: (nth) => (nth === 1 ? { status: 0, stdout: REG } : value()) })
-    assert.equal(await start(w, [], {}), 0)
+    assert.equal(await start(w, [], {}), 1)
     assert.equal(w.of('/bin/claude', '-p').length, 0, how)
-    // The check, the ping, then the one call and the one more try that any process gets that could not be started.
-    assert.equal(w.reads(), 4, how)
-    const said = `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run claude auth login, then go again`
+    // The check, the ping and the one call, which is not tried a second time.
+    assert.equal(w.reads(), 3, how)
+    const said = lost(how)
     assert.ok(w.out.some((l) => l.includes(`failed (${said})`)), 'the ping says it')
-    const journal = fs.readFileSync(path.join(w.r.dir, 'sandbox', 'engine', runIdOf(w), 'journal.jsonl'), 'utf8')
-    assert.ok(journal.includes(said), 'and so does the call')
-    assert.ok(!journal.includes('"agent_start"'))
+    const lines = journalOf(w)
+    assert.equal(lines.find((l) => l.type === 'agent_end')?.error, said, 'and so does the call')
+    assert.deepEqual([lines.at(-1)?.how, lines.at(-1)?.reason], ['interrupted', said], 'and so does the run')
+    assert.ok(!lines.some((l) => l.type === 'agent_start'))
     nowhere(w)
   }
+})
+
+test('a token lost in the middle of a run ends the run at that call: no second try, no later call on either vendor, and continue goes on from there', async () => {
+  let there = true
+  const w = world({ value: () => (there ? { status: 0, stdout: REG } : { status: 1 }) })
+  const { proc } = seams
+  seams.proc = async (bin, args, p) => {
+    const ran = await (proc as typeof runProcess)(bin, args, p)
+    if (/say first/.test(p.input)) there = false
+    return ran
+  }
+  assert.equal(await start(w, ['first', 'second', 'third'], { rules: { third: { seat: 'codex', model: 'm', effort: 'low' } } }), 1)
+  const lines = journalOf(w)
+  assert.deepEqual(lines.filter((l) => l.type === 'agent_reserved').map((l) => [l.label, l.attempt]), [['first', 1], ['second', 1]])
+  assert.deepEqual([w.of('/bin/claude', '-p').length, w.of('/bin/codex', 'exec').length], [2, 0], 'the ping and the first call')
+  assert.deepEqual([lines.at(-1)?.how, lines.at(-1)?.reason], ['interrupted', lost('is gone')])
+  assert.ok(w.out.includes(`the engine ended the run: ${lost('is gone')}`))
+
+  there = true
+  assert.equal(await continueCommand([runIdOf(w)]), 0, w.out.join('\n'))
+  const next = journalOf(w)
+  assert.deepEqual([count(next, 'agent_replayed'), count(next, 'agent_reserved'), next.at(-1)?.how], [1, 3, 'returned'])
+  assert.ok(w.out.includes("cap: 7 paid attempt(s), what is left of that run's 9"))
+  nowhere(w)
 })
 
 test("a Claude seat that comes to a run by Codex's fallback is signed in by the same check, made once", async () => {
