@@ -27,7 +27,9 @@ export type VendorRow = {
   // that are not known, or too old, are a no at a launch and for a hold. `last call`: only a call shows
   // them, so what the last one left is gone by, and figures that are not known let the next one start.
   room: 'live' | 'last call'
-  weeklyAlone: boolean // an account of its may have a weekly window and no five-hour one
+  // An account of its may have a weekly window and no five-hour one. Only the printed `room` line reads it
+  // (room.ts): a launch and a hold take a weekly window alone from any live vendor, whatever this says.
+  weeklyAlone: boolean
   budget: Budget // the defaults, under limits.json and a run's own seat map
   effort: (model: string | undefined, effort: string | undefined) => string | undefined // as its program is given it
   scriptModel: boolean // takes the model a script asks for when the seat's rule names none
@@ -40,8 +42,12 @@ export type VendorRow = {
     clock: (r: Refusal) => { hour: number; minute: number } | null // or the time of day in its words
   }
   // What its program says of a call. What it does not say is null in the books: not known, not zero.
+  // Only a test reads `dollars` and `context`: the books take what the call itself said.
   reports: { dollars: boolean; refusals: boolean; context: boolean }
   // The models the engine names for it by itself (tiers.ts). A rule with no model leaves it to the kit.
+  // Of `fallback` and `ping` only whether they are null counts: the seat fallen to is CLAUDE_FALLBACK
+  // (defaults.ts, brief.ts) and the ping's model PING_MODEL (claudeping.ts). `review` and `headCheck` are
+  // read of Codex's row alone (defaults.ts).
   models: {
     build: SeatRule
     review: SeatRule
