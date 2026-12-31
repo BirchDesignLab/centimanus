@@ -426,7 +426,8 @@ test('a name is not looked for in a repository it is excepted in, and nothing in
 test("the checkout's own folder may be named where the person says so, and nothing else is let through by it", () => {
   const r = world()
   sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/some/where')
-  commit(r, { 'a.txt': `${r.dir}\n` })
+  const main = fs.realpathSync.native(r.dir)
+  commit(r, { 'a.txt': `${main}\n` })
   const l = look(r)
   assert.deepEqual(places(l).map((p) => p.replace(/^commit \w+, /, '')), ["a.txt line 1: the path of this checkout's main folder"])
   for (const quiet of [false, true]) assert.match(whatThen(l, quiet, () => []).join('\n'), /^where this checkout's folder may be named:\n {2}in some\/where: npm run engine -- outgoing --folder-ok some\/where$/m)
@@ -434,7 +435,7 @@ test("the checkout's own folder may be named where the person says so, and nothi
   assert.equal(go('--folder-ok', 'Some/Where'), 0)
   assert.equal(look(r).is, 'clean')
   assert.match(noteOf(r.data, r.dir), /for 1 name of your list and the path of your home folder:/)
-  const c = commit(r, { 'b.txt': `${HOME}\nbig fish\n${r.dir}\n` })
+  const c = commit(r, { 'b.txt': `${HOME}\nbig fish\n${main}\n` })
   assert.deepEqual(places(look(r)), [`commit ${c}, b.txt line 2: ${FISH}`, `commit ${c}, b.txt line 1: the path of your home folder`])
   assert.doesNotMatch(whatThen(look(r), false, () => []).join('\n'), /folder-ok/, 'the home folder has none')
   // Of that repository alone, and until it is taken back.
