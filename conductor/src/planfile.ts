@@ -115,7 +115,7 @@ type Section = { from: number; to: number }
 function stepsSection(shown: (string | null)[]): Section | Fault {
   const found: Section[] = []
   let open: { from: number; level: number } | undefined
-  let task: { name: string; level: number } | undefined
+  let task: { said: string; level: number } | undefined
   let own: { line: number; task: string } | undefined
   shown.forEach((line, i) => {
     const head = line === null ? undefined : headingOf(line)
@@ -126,9 +126,9 @@ function stepsSection(shown: (string | null)[]): Section | Fault {
     }
     if (task !== undefined && head.level <= task.level) task = undefined
     const name = taskOf(line as string)
-    if (name !== undefined) task = { name, level: head.level }
+    if (name !== undefined) task = { said: `task ${name} (line ${i + 1}, ${JSON.stringify((line as string).trim())})`, level: head.level }
     if (head.words.toLowerCase() !== 'steps') return
-    if (task !== undefined) own ??= { line: i + 1, task: task.name }
+    if (task !== undefined) own ??= { line: i + 1, task: task.said }
     else if (open === undefined) open = { from: i, level: head.level }
     else found.push({ from: i, to: i })
   })
@@ -137,7 +137,7 @@ function stepsSection(shown: (string | null)[]): Section | Fault {
   const [one, two] = found.sort((a, b) => a.from - b.from)
   if (two !== undefined) return { line: null, text: `two Steps sections, at lines ${(one as Section).from + 1} and ${two.from + 1}: keep one` }
   if (one !== undefined) return one
-  const under = own === undefined ? '' : ` The heading Steps at line ${own.line} is under task ${own.task}, so it is that task's own.`
+  const under = own === undefined ? '' : ` The heading Steps at line ${own.line} is under ${own.task}, so it is that task's own.`
   return { line: null, text: `the plan has no Steps section: a heading "## Steps" with one table, outside the tasks. conduct plan <program> <plan.md> --draft prints one to start from.${under}` }
 }
 

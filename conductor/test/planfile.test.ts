@@ -213,3 +213,7 @@ test('a row cut off by a blank line is said with no bar in front, and when it is
   }
   assert.equal(said(stepsTable(table('Step | Tasks', '--- | ---', 'a | 1', '', 'Words with a \\| in them.', '', 'More words.')).faults), '')
 })
+
+test('a title that reads as a task is named by its line when Steps is under it', () => {
+  assert.match(said(stepsTable(plan('# Task board rewrite', '', '## Steps', '| step |', '|---|', '| a |')).faults), /The heading Steps at line 3 is under task board \(line 1, "# Task board rewrite"\), so it is that task's own\./)
+})
