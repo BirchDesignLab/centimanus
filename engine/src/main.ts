@@ -4,7 +4,7 @@
 //                         [--cwd <dir>] [--run-dir <dir>] [--add-dir <dir>]... [--timeout-min <n>] [--at-once <n>]
 //                         [--permission-mode <mode>] [--default-context]
 //                         [--hold-max-min <n>] [--wait]
-//   npm run engine -- continue <run id> [--answer <text>]... [--args <file>] [--cap <n>] [run's options]
+//   npm run engine -- continue <run id> [--answer <text>]... [--decide <item>=<fix|stands|verified>:<reason>]... [--args <file>] [--cap <n>] [run's options]
 //   npm run engine -- wave --plan <plan.md> --task <n[,m...]> --repo <dir> --cap <n> [--name <wave>]
 //                         [--budget <b>] [--carries <text|@file>] [--commit <mode>] [--kit <dir>]
 //                         [--retries <n>] [--then push|pr] [run's options]
@@ -74,7 +74,11 @@
 //   the first call that differs; from there every call runs. The tree is taken as that run left
 //   it, clean or not.
 //   --answer: the answer to the stop, added to the kept args as the kit takes it. More than one
-//     may be given. A stop at a fixer round takes a ruling instead: write it into the args.
+//     may be given. A stop at a fixer round takes a ruling instead: --decide at the first round, and
+//     at a later one write it into the args.
+//   --decide: one finding settled, as fix, stands or verified with the reason, where a ruler escalated
+//     or the first fixer round stopped (the kit's task and wave). Once for each item the stop left, all
+//     of them, beside an --answer or without.
 //   --args: other args, whole, in place of the kept ones.
 //   A wave that left a task parked, or whose child threw, goes on as a new wave of the tasks not
 //   done, from the checkout's HEAD, with the carried lines it returned: the parked task is the
@@ -220,8 +224,8 @@ import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, change
 import type { AskCall, Call } from './branch.ts'
 import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
-import { planOf, readPrior } from './continue.ts'
-import type { Prior } from './continue.ts'
+import { decisionIn, planOf, readPrior } from './continue.ts'
+import type { Decision, Prior } from './continue.ts'
 import { JOURNAL_FILE, hashOf, readJournal } from './journal.ts'
 import type { Line } from './journal.ts'
 import { KEPT_FILE, keepRun } from './keep.ts'
@@ -423,6 +427,7 @@ function briefVerdict(got: Launched) {
 
 async function continueCommand(argv: string[]): Promise<number> {
   const answers: string[] = []
+  const decisions: Decision[] = []
   const rest: string[] = []
   const gate = noGate()
   let runId: string | null = null
@@ -438,7 +443,8 @@ async function continueCommand(argv: string[]): Promise<number> {
       const v = argv[++i]
       if (v === undefined || !v.trim()) throw new Error('--answer needs its text')
       answers.push(v)
-    } else if (a.startsWith('--')) {
+    } else if (a === '--decide') decisions.push(decisionIn(next()))
+    else if (a.startsWith('--')) {
       rest.push(a)
       // Every other option but these two takes a value, which may itself begin with dashes.
       if (a !== '--default-context' && a !== '--fallback' && a !== '--wait' && i + 1 < argv.length) rest.push(argv[++i] as string)
@@ -448,10 +454,10 @@ async function continueCommand(argv: string[]): Promise<number> {
   if (runId === null) throw new Error(USAGE)
   const from = runId
   if (gate.show) return looking(async () => {
-    const next = await onFrom(from, answers, rest)
+    const next = await onFrom(from, answers, rest, undefined, decisions)
     return show(next.o, next.follows, undefined, { gate })
   })
-  const got = await goOn(runId, answers, rest, undefined, gate)
+  const got = await goOn(runId, answers, rest, undefined, gate, decisions)
   const before = readPrior(dataDir(), runId)
   // A brief's run is judged by the brief's rules (briefOutcome), as briefCommand does: exit 3 when a
   // call failed again, a commit the engine tried failed, a read-only seat committed, or a seat that
@@ -469,13 +475,13 @@ async function continueCommand(argv: string[]): Promise<number> {
 }
 
 // Starts the run that goes on from another.
-async function goOn(runId: string, answers: string[], rest: string[], retry?: number, gate?: Gate): Promise<Launched> {
-  const next = await onFrom(runId, answers, rest, retry)
+async function goOn(runId: string, answers: string[], rest: string[], retry?: number, gate?: Gate, decisions: Decision[] = []): Promise<Launched> {
+  const next = await onFrom(runId, answers, rest, retry, decisions)
   return launch(next.o, next.follows, undefined, gate ? { gate } : {})
 }
 
 // What the run that goes on from another is launched with. `rest`: run's own options, named again.
-async function onFrom(runId: string, answers: string[], rest: string[], retry?: number): Promise<{ o: RunOptions; follows: Follows }> {
+async function onFrom(runId: string, answers: string[], rest: string[], retry?: number, decisions: Decision[] = []): Promise<{ o: RunOptions; follows: Follows }> {
   if (rest.includes('--cwd')) throw new Error('continue works in the checkout of the run it follows: --cwd is not taken')
   const p = readPrior(dataDir(), runId)
   if ('refused' in p) throw new Error(p.refused)
@@ -497,7 +503,7 @@ async function onFrom(runId: string, answers: string[], rest: string[], retry?: 
 
   const head = git(p.cwd, ['rev-parse', 'HEAD'])
   const given = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
-  const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
+  const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, decisions, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
   if ('refused' in plan) throw new Error(plan.refused)
   const now = fs.existsSync(p.script) ? hashOf(fs.readFileSync(p.script)) : null
   const edited = Boolean(p.scriptHash && now && now !== p.scriptHash)
