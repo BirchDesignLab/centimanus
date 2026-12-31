@@ -160,7 +160,7 @@ function optionItems(step: Step): Item[] {
 
 /**
  * A wave step's `engine wave` command: only flags the engine's wave command takes (--plan --task
- * --repo --cap, --commit, then; --builds goes through to the run, which takes it). --kit, --retries,
+ * --repo --cap, --commit, --then; --builds goes through to the run, which takes it). --kit, --retries,
  * --name, --budget and --carries are not named by a step and are not said.
  */
 const waveItems = (step: Step, program: Program): Item[] => [
