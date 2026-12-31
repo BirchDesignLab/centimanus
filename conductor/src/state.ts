@@ -213,14 +213,15 @@ function cameTo(run: Run): CameTo {
   return { is: 'unfinished', text: `(${at})${run.asks.known && run.asks.value.length > 0 ? `, and asks: ${run.asks.value.join(' | ')}` : ''}` }
 }
 
+const isReviewRun = (r: Run): boolean => r.isReview === true || (r.next.known && notApproved(r.next.value))
+
 // A merge is the developer's, so what the newest review came to is said beside it, and that a run came
 // after it. Nothing for an approval with no run after it, or where no run is known to be a review.
 function noteOf(runs: Known<Run[]> | undefined): string {
   const counted = runs?.known ? runs.value.filter(began) : []
-  const isReview = (r: Run): boolean => r.isReview === true || (r.next.known && notApproved(r.next.value))
   const newest = counted[0]
-  const other = newest !== undefined && !isReview(newest) && newest.how.known && newest.how.value === 'returned' && !newest.what.known ? '; what its newest run came to is not known' : ''
-  const i = counted.findIndex(isReview)
+  const other = newest !== undefined && !isReviewRun(newest) && newest.how.known && newest.how.value === 'returned' && !newest.what.known ? '; what its newest run came to is not known' : ''
+  const i = counted.findIndex(isReviewRun)
   if (i === -1) return other
   const got = cameTo(counted[i] as Run)
   // After a run that a facts file gives, which may be a review itself, "its newest" would say too much.
@@ -276,6 +277,20 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
     return { is: 'stopped', runId: id, how: what, asks: run.asks.value, died: false, returned: true, next, stopPoint, ...isReview }
   }
   return { is: 'unknown', why: what === null ? `run ${id} returned with no outcome, so whether it finished is not known` : `run ${id} came to "${what}", which this reader does not know` }
+}
+
+/**
+ * What a step's runs left open, for whoever would take its open pull request for one that only waits to be merged:
+ * its newest review did not approve or did not finish, or its newest run did not come to complete. Null when
+ * neither is known to be so. It is a field of its own, so that nobody reads it out of the words beside a merge.
+ */
+export function unsettled(runs: Known<Run[]> | undefined): string | null {
+  const review = runs?.known ? runs.value.filter(began).find(isReviewRun) : undefined
+  const got = review && cameTo(review)
+  if (got?.is === 'not approved') return `its newest review is not approved: ${got.text}`
+  if (got?.is === 'unfinished') return `its newest review did not finish ${got.text}`
+  const v = verdictOf(runs)
+  return v.is === 'stopped' ? `its newest run ${v.runId} ${v.died ? 'died without finishing' : `ended without finishing (${v.how})`}${v.asks.length > 0 ? `, and asks: ${v.asks.join(' | ')}` : ''}` : null
 }
 
 const NK = (step: string, because: string[], holdsSlot: boolean, ended?: string): StepState => {

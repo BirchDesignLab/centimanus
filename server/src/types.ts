@@ -802,6 +802,8 @@ export interface WorkStep {
   // The newest head known of its branch.
   revision: WorkKnown<{ id: string; pull: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; url: string }>
   eligibility: WorkEligibility
+  // Of a step in review: what its runs left open beside the pull request, or null.
+  unsettled: string | null
   ownership: WorkKnown<WorkOwnership>
   evidence: { pulls: WorkKnown<WorkPull[]>; runs: WorkKnown<WorkEngineRun[]> }
   process: WorkProcess

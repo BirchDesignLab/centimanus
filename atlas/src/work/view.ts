@@ -17,7 +17,7 @@ import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import type { Need, Program, Step } from '../../../conductor/src/program.ts'
 import type { Run } from '../../../conductor/src/runs.ts'
-import { mayStart, queue, stateOf } from '../../../conductor/src/state.ts'
+import { mayStart, queue, stateOf, unsettled } from '../../../conductor/src/state.ts'
 import type { Facts, PrRef, QueueItem, StepState } from '../../../conductor/src/state.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { ChangeRef } from '../ids.ts'
@@ -71,6 +71,9 @@ export type StepView = {
   launch: Launch | null
   revision: Known<Revision>
   eligibility: StepState
+  // Of a step in review: what its runs left open beside the pull request, a review that did not approve or a run
+  // that asks. Null where nothing is known to be, and for a step in any other state, which says it itself.
+  unsettled: string | null
   ownership: Known<Ownership>
   evidence: { pulls: Known<PullEvidence[]>; runs: Known<RunEvidence[]> }
   process: Process
@@ -392,6 +395,7 @@ export function viewOf(i: Input): View {
       launch: step.kind === 'you' ? null : launchOf(step, program),
       revision,
       eligibility: state,
+      unsettled: state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : null,
       ownership,
       evidence: { pulls, runs },
       process: processOf(folder === null ? [] : [folder, ...named.folders], runs),

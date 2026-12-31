@@ -283,6 +283,14 @@ test('each step says the start it would have, also where a start is withheld, an
   assert.equal(v.version, 7)
 })
 
+test('a step in review says what is left open beside its pull request, and no other step does', () => {
+  const asks = run('en_1', { ended: known(true), how: known('returned'), what: known('stopped'), asks: known(['which?']), next: known('answer'), ownerAlive: known(false) })
+  const of = (w: With): (string | null)[] => ['A', 'B', 'C'].map((s) => step(look(w), s).unsettled)
+  assert.deepEqual(of({ prs: [pr(1, 'site-a')], runs: { A: known([asks]) } }), ['its newest run en_1 ended without finishing (stopped), and asks: which?', null, null])
+  assert.deepEqual(of({ prs: [pr(1, 'site-a')] }), [null, null, null])
+  assert.deepEqual(of({ prs: [], runs: { A: known([asks]) } }), [null, null, null], 'its state says it')
+})
+
 test('a step whose newest run died has the launch it would have, and says which run; not when anything else holds it back', () => {
   const died = run('en_1', { ownerAlive: known(false) })
   const of = (w: With = {}) => {

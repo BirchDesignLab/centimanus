@@ -14,7 +14,8 @@
 // which it cannot be read what it paid.
 //
 // IT STOPS, FOR GOOD, at whatever a named step has that is not one of the three that others settle by
-// themselves: a merge, a step of the person's own, a ruling (`THEIRS`). They are named, and not what it stops
+// themselves: a merge, a step of the person's own, a ruling (`THEIRS`). A merge with a review beside it that did not
+// approve, or with a run that asks, is not one of them. They are named, and not what it stops
 // at, so that a new kind stops it. While it is one of those, a run that is out or somebody who holds the step, it
 // waits. What is not known starts nothing and is asked again. It never merges, answers, decides, clears a
 // run, starts a step again or changes a limit.
@@ -107,6 +108,7 @@ export function turnOf(v: WorkView, steps: string[], out: ReadonlySet<string>, u
     }
     const item = v.waiting.items.find((i) => i.step === step && !THEIRS.has(i.kind) && !(i.kind === 'pull-request' && unseen.has(step)))
     if (item) return { is: 'stop', step, why: item.text }
+    if (e.kind === 'in review' && s.unsettled !== null) return { is: 'stop', step, why: `${step}: pull request #${e.pr.number} is open, and ${s.unsettled}` }
     if (e.kind === 'not known' || !s.ownership.known) {
       unknown ??= `${step}: ${s.ownership.known ? e.reason : `who holds it is not known: ${s.ownership.why}`}`
     } else if (!WAITS.has(e.kind)) return { is: 'stop', step, why: `${step}: ${e.reason}` }

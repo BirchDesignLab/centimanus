@@ -345,6 +345,25 @@ test('anything else against such a step stops it at once, and so does its end', 
   ended(late, 'time', /its time is over/, null)
 })
 
+// ---------- a pull request with something left open beside it ----------
+
+test('a pull request whose newest review did not approve or finish, or whose newest run asks, stops it: that is no merge to wait for', async (t) => {
+  const left: [string, Run, RegExp][] = [
+    ['a review that did not approve', other('en_revw00000001', { isReview: true, what: known('stopped'), next: known('adjudicate') }), /^a: pull request #9 is open, and its newest review is not approved: it left findings to rule on$/],
+    ['a review that did not finish', other('en_revw00000001', { isReview: true, how: known('capped') }), /and its newest review did not finish \(capped\)$/],
+    ['a run that asks', asking('en_asks00000001', 'which?'), /and its newest run en_asks00000001 ended without finishing \(stopped\), and asks: which\?$/],
+  ]
+  for (const [name, is, why] of left) {
+    const r = rig(t, { steps: [step('a'), step('b')] })
+    const { ticket } = await r.looked()
+    Object.assign(r.world, { prs: [open(9, 'b-a')], runs: { a: [is] } })
+    assert.ok((await r.ahead.start({ key: KEY, ticket })).ok)
+    await r.settled()
+    ended(r, 'stop', why, 'a')
+    assert.equal(r.seen.starts.length, 0, `${name}: nothing else is started either`)
+  }
+})
+
 // ---------- what the person starts by hand meanwhile ----------
 
 test('a named step that the person started by hand is waited for between two runs of its launch, and until its pull request shows', async (t) => {

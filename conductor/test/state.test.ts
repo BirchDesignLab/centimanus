@@ -11,7 +11,7 @@ import type { Known } from '../src/known.ts'
 import { parseProgram } from '../src/program.ts'
 import type { Program } from '../src/program.ts'
 import type { Run } from '../src/runs.ts'
-import { mayStart, queue, stateOf } from '../src/state.ts'
+import { mayStart, queue, stateOf, unsettled } from '../src/state.ts'
 import type { Facts, QueueItem, StateKind, StepState } from '../src/state.ts'
 
 const program = (doc: unknown): Program => {
@@ -586,6 +586,23 @@ test('an open pull request says when its newest review is not approved, or not k
   // Any other run that returned, of which it is not known what it came to.
   const what = '; what its newest run came to is not known'
   assert.deepEqual(says({ what: notKnown('torn') }), [what, what])
+})
+
+test('what is left open beside a pull request is told apart from the words: a review that did not approve or did not finish, and a newest run that did not come to complete', () => {
+  const is = (...runs: Run[]): string | null => unsettled(known(runs))
+  const over = { isReview: true as const }
+  const left = { next: known('adjudicate'), review: { why: '2 finding(s) left', args: 'same' as const, head: null } }
+  assert.equal(is(run('en_1', { ...over, ...left })), 'its newest review is not approved: 2 finding(s) left')
+  assert.equal(is(run('en_2'), run('en_1', { ...over, ...left })), 'its newest review is not approved: 2 finding(s) left', 'whatever run came after')
+  assert.equal(is(run('en_1', { ...over, how: known('capped') })), 'its newest review did not finish (capped)')
+  assert.equal(is({ ...died('en_1'), ...over }), 'its newest review did not finish (died)')
+  assert.equal(is(asking('en_1', ['which?', 'and when?'])), 'its newest run en_1 ended without finishing (stopped), and asks: which? | and when?')
+  assert.equal(is(run('en_1', { how: known('capped') })), 'its newest run en_1 ended without finishing (capped)')
+  assert.equal(is(died('en_1')), 'its newest run en_1 died without finishing')
+  // One that never began is no run of it, and what is not known is not called open.
+  const none = [[], [run('en_1')], [run('en_2', { how: known('precondition') }), run('en_1')], [run('en_2', { ...over, next: known('nothing') }), run('en_1', { ...over, ...left })], [run('en_2'), asking('en_1', ['q'])], [run('en_1', { what: notKnown('torn') })], [run('en_1', { ...over, what: notKnown('old') })], [live('en_1')]]
+  for (const runs of none) assert.equal(is(...runs), null, JSON.stringify(runs))
+  assert.deepEqual([unsettled(undefined), unsettled(notKnown('x'))], [null, null])
 })
 
 // What is said beside the merge that is asked for, or with none open beside the pull request that is.
