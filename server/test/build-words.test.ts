@@ -81,7 +81,7 @@ test('the sentence says what waits on you and what may start', () => {
   assert.equal(s.warm, 'Four things wait on you.')
   assert.equal(s.rest, 'One step may start.')
   assert.equal(s.under, '')
-  const two = viewWith({ steps: [step('a'), step('b')], atOnce: 2, held: { c: 'x' } })
+  const two = viewWith({ steps: [step('a'), step('b')], atOnce: 2 })
   assert.equal(sentence(two, new Set(), null).rest, 'Two steps may start.')
 })
 
