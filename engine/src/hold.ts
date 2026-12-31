@@ -1,7 +1,7 @@
 // One paid call let through for somebody who is not a run: `room --hold <codex|claude>` (main.ts). The
 // rules are a run's own, and nothing of them is said again here: the launch rule (`codexRoom`,
-// `claudeRoom`), then `admit` with every call that is out; for Claude the two are in `claudeHold`. What is
-// let through is marked as one call out until it is let go.
+// `claudeRoom`), then `admit` with every call that is out; the two are in `codexMayStart` and `claudeHold`.
+// What is let through is marked as one call out until it is let go.
 //
 // COUNTING AND MARKING. Those who ask here do it one at a time: an open `begin immediate` of a file of
 // its own, which the system lets go when the process ends, however it ends. A run takes no such turn: it
@@ -25,8 +25,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { callsOut, keepClaudeLimits, roomDir, tryMark } from './budget.ts'
 import type { Mark } from './budget.ts'
-import { ROOM_DEFAULTS, admit, carryOn, claudeHold, claudeLimits, codexRoom, inForce, limitsFile, readLimits } from './seats/room.ts'
-import type { Limits, Origin, Vendor } from './seats/room.ts'
+import { carryOn, claudeHold, claudeLimits, codexMayStart, inForce, limitsFile, readLimits } from './seats/room.ts'
+import type { Limits, Vendor } from './seats/room.ts'
 
 export const LOCK = 'hold.lock'
 const LOCK_MS = 10_000
@@ -86,10 +86,7 @@ export async function holdOne(o: { vendor: Vendor; data: string; limits: Limits 
       const c = claudeHold(o.own ?? null, limits, out, at, f)
       return c.ok ? { ok: true, vendor, fiveHour: c.fiveHour, weekly: c.weekly, out, ageMinutes: c.ageMinutes, old: c.old } : no(c.plain, c.fix, c.until)
     }
-    const origin: Origin = { vendor, from: f.from }
-    const room = codexRoom(limits, at, { ...ROOM_DEFAULTS, fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax }, origin)
-    if (!room.ok) return no(room.plain ?? room.why, room.fix, room.until ?? null)
-    const a = admit('Codex', limits, out, at, f.budget, origin)
+    const a = codexMayStart(limits, out, at, f.budget, { vendor, from: f.from })
     return a.ok ? { ok: true, vendor, fiveHour: a.fiveHour, weekly: a.weekly, out } : no(a.plain, a.fix, a.until)
   }
 

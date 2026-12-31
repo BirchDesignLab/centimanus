@@ -82,10 +82,10 @@ test('over a reserve: no, with the reserve named; calls that are out count, of w
   free.release()
 })
 
-test('figures that are not known, too old or of one window only are a no, where a run would start its call', async () => {
+test('figures that are not known, too old or with no weekly window are a no, where a run would start its call', async () => {
   const data = tmp('engine-data-')
   const one: Limits = { at: NOW, windows: [{ usedPercent: 1, windowMinutes: 300, resetsAt: NOW + HOUR }] }
-  for (const [figures, why] of [[null, /no figures/], [one, /only one of its two windows/], [limits(NOW, 1, 1, 7 * HOUR, 20 * HOUR), /7 hours old/]] as const) {
+  for (const [figures, why] of [[null, /no figures/], [one, /no weekly window/], [limits(NOW, 1, 1, 7 * HOUR, 20 * HOUR), /7 hours old/]] as const) {
     const a = no((await ask(data, figures))?.answer)
     assert.match(a.plain, why)
     assert.deepEqual([a.why, a.fix, a.until], [a.plain, '', null])

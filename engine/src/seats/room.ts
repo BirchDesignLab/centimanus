@@ -115,8 +115,14 @@ export function limitsIn(text: string): Limits | null {
   return last
 }
 
+// Whether the figures are of an account with no five-hour window: they name a weekly one and no
+// shorter one (seen live on the developer's Codex account, 12-30-26). Said of Codex only: Claude's
+// events name both, so one that is not there is not known. Pure.
+export const noFiveHour = (l: Limits | null): boolean => !!l && l.windows.length > 0 && l.windows.every((w) => w.windowMinutes > 24 * 60)
+
 // Room, no room, or not known. A window whose reset time has passed is read as reset. Figures
-// older than the limit are too old, unless every window they name has reset since. Pure.
+// older than the limit are too old, unless every window they name has reset since. A weekly window
+// alone is held by itself (`noFiveHour`); with no weekly one there is no room. Pure.
 export function codexRoom(limits: Limits | null, now: number, s: RoomSettings = ROOM_DEFAULTS, origin?: Origin): Room {
   if (!limits) return { ok: false, why: 'Codex has written no figures for its limits on this machine', fiveHour: null, weekly: null, ageMinutes: null }
   const ageMinutes = Math.round((now - limits.at) / 60_000)
@@ -127,7 +133,7 @@ export function codexRoom(limits: Limits | null, now: number, s: RoomSettings = 
   const fiveHour = used(short)
   const weekly = used(long)
   const base = { fiveHour, weekly, ageMinutes }
-  if (fiveHour === null || weekly === null) return { ok: false, why: "Codex's figures name only one of its two windows", ...base }
+  if (weekly === null) return { ok: false, why: "Codex's figures name no weekly window, only a shorter one", ...base }
   const allReset = limits.windows.every((w) => w.resetsAt <= now)
   if (now - limits.at > s.maxAgeHours * 3_600_000 && !allReset) {
     return { ok: false, why: `Codex's figures are ${Math.round(ageMinutes / 60)} hours old, past the ${s.maxAgeHours} allowed, and not every window has reset since`, ...base }
@@ -135,7 +141,8 @@ export function codexRoom(limits: Limits | null, now: number, s: RoomSettings = 
   return overLimit('Codex', { fiveHour, weekly, short, long }, now, s, origin, base)
 }
 
-type Read = { fiveHour: number; weekly: number; short: Window | undefined; long: Window | undefined }
+// fiveHour null: there is no such window, and its limit holds nothing.
+type Read = { fiveHour: number | null; weekly: number; short: Window | undefined; long: Window | undefined }
 
 // A window over its limit, as a launch check says it: the plain words, when it resets, and the fix
 // when the caller says where the limit came from. Codex's and Claude's alike (#101). Pure.
@@ -147,7 +154,7 @@ function overLimit(who: string, r: Read, now: number, s: Pick<RoomSettings, 'fiv
     const fix = fixFor(origin, key, max, used)
     return { ok: false, why: `${plain} ${fix}`, plain, fix, ...until, ...base }
   }
-  if (r.fiveHour > s.fiveHourMax) return over('five-hour', 'fiveHourMax', r.fiveHour, s.fiveHourMax, r.short)
+  if (r.fiveHour !== null && r.fiveHour > s.fiveHourMax) return over('five-hour', 'fiveHourMax', r.fiveHour, s.fiveHourMax, r.short)
   if (r.weekly > s.weeklyMax) return over('weekly', 'weeklyMax', r.weekly, s.weeklyMax, r.long)
   return { ok: true, why: 'room', ...base }
 }
@@ -335,6 +342,15 @@ export function admit(who: string, limits: Limits | null, out: number, now: numb
   return check('weekly', 'weeklyMax', 'weeklyReserve', weekly, long, b.weeklyMax, b.weeklyReserve) ?? check('five-hour', 'fiveHourMax', 'reserve', fiveHour, short, b.fiveHourMax, b.reserve) ?? { ok: true, ...base }
 }
 
+// Whether one more call of Codex may start, for somebody who asks before there is a run: the launch
+// rule (`codexRoom`), then `admit`. What a hold says and what `room` says. Figures that would let a
+// launch start no call are a no here too. Pure.
+export function codexMayStart(limits: Limits | null, out: number, now: number, b: Budget, origin: Origin): Admit {
+  const room = codexRoom(limits, now, { ...ROOM_DEFAULTS, fiveHourMax: b.fiveHourMax, weeklyMax: b.weeklyMax }, origin)
+  if (room.ok) return admit('Codex', limits, out, now, b, origin)
+  return { ok: false, why: room.why, plain: room.plain ?? room.why, fix: room.fix ?? '', until: room.until ?? null, fiveHour: room.fiveHour, weekly: room.weekly }
+}
+
 // What `room --hold claude` says of one more call, and what `room --json` says that it would say. Two sets of
 // figures are held to a run's rules, each alone: the launch rule (`claudeRoom`), then `admit`. `own` is what
 // the conversations' own calls showed, `runs` what those of the runs did. They are kept apart since the
@@ -363,7 +379,7 @@ export function claudeHold(own: Limits | null, runs: Limits | null, out: number,
 export const sourceText = (l: Limits): string => (l.source === 'live' ? ', live from the account' : l.source === 'last call' ? ', from the last call: a reset or other use since then is not seen' : l.source === 'call' ? ", from the last call's own output" : '')
 
 export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
-  const a = admit(who, limits, out, now, b, origin)
+  const a = origin?.vendor === 'codex' ? codexMayStart(limits, out, now, b, origin) : admit(who, limits, out, now, b, origin)
   const parts: string[] = []
   if (origin?.signIn === 'signed out with user token') parts.push(userTokenMessage)
   else if (origin?.signIn === 'signed out') parts.push(`signed out (run ${login[origin.vendor]})`)
@@ -374,7 +390,10 @@ export function roomLine(who: string, limits: Limits | null, out: number, now: n
   const may = parts.join('; ')
   if (!limits) return `${who}: nothing known of its windows yet; ${out} call(s) out; ${may}`
   const show = (v: number | null): string => (v === null ? 'not known' : `${v} percent`)
-  return `${who}: five-hour ${show(a.fiveHour)}, weekly ${show(a.weekly)} (figures ${ageOf(limits, now)} min old${sourceText(limits)}; a call is allowed ${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}); ${out} call(s) out; ${may}`
+  const none = origin?.vendor === 'codex' && noFiveHour(limits)
+  const five = none ? 'no five-hour window' : `five-hour ${show(a.fiveHour)}`
+  const allowed = none ? `${b.weeklyReserve} points, up to ${b.weeklyMax}` : `${b.reserve} and ${b.weeklyReserve} points, up to ${b.fiveHourMax} and ${b.weeklyMax}`
+  return `${who}: ${five}, weekly ${show(a.weekly)} (figures ${ageOf(limits, now)} min old${sourceText(limits)}; a call is allowed ${allowed}); ${out} call(s) out; ${may}`
 }
 
 // ---------- the limits the developer sets ----------
@@ -641,7 +660,8 @@ function standing(limits: Limits | null, now: number): Standing {
 
 // One vendor's room as fields. `own`: for Claude, what the conversations' own calls showed. Pure.
 export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, out: number, now: number, f: Figures, state: SignIn, own: Limits | null = null): VendorRoom {
-  const a = admit(who, limits, out, now, f.budget, { vendor, from: f.from })
+  // A Codex that is not signed in gives no new figures: its sign-in is said before what is wrong with them.
+  const a = vendor === 'codex' && state === 'signed in' ? codexMayStart(limits, out, now, f.budget, { vendor, from: f.from }) : admit(who, limits, out, now, f.budget, { vendor, from: f.from })
   const hold = vendor === 'claude' ? claudeHold(own, limits, out, now, f) : null
   const step = signInStep(vendor, state)
   const notSignedIn = state === 'signed out' ? `${who} is signed out: ${step}` : state === 'signed out with user token' ? `${step}` : `${who}'s sign-in is not known: ${step}`
