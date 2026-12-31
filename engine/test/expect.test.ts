@@ -133,6 +133,39 @@ test('a run gone on from: its script, a file its args name, the run it follows a
 })
 
 // ---------- every option ----------
+test('decisions: the reasons are part of the launch that was looked at; another one, or none, is refused before the ping, and no reason is told', async () => {
+  const w = world()
+  // In the kit's name and the form its task stops in (scripts/probes/kit-decide.mjs).
+  const script = path.join(tmp('engine-script-'), 'sdd-task.js')
+  fs.writeFileSync(script, `export const meta = {
+  name: 'sdd-task',
+  description: 'd',
+  phases: [],
+}
+await agent('work', { label: 'a' })
+return args.answers ? { status: 'complete' } : { status: 'stopped', stopped: 'ruler-review', escalated: [{ item: 'spec:S1' }], questions: [], parked: [] }
+`)
+  fs.writeFileSync(path.join(path.dirname(script), 'sdd-kit.json'), JSON.stringify({ scriptPaths: { 'sdd-task': script } }))
+  const args = path.join(path.dirname(script), 'args.json')
+  fs.writeFileSync(args, JSON.stringify({ repoDir: w.r.dir, task: 1 }))
+  assert.equal(await runCommand([script, '--args', args, '--cap', '3']), 3, said(w))
+  const [first] = runIds(w.r) as [string]
+  const decide = (reason: string): string[] => [first, '--decide', `spec:S1=stands:${reason}`]
+  const { digest } = await lookAt(w, continueCommand, decide('zebra "one";\ntwo'))
+  await refused(w, continueCommand, [...decide('zebra other'), '--expect', digest], FIELD_NAMES.args as string, 'zebra')
+  lands('--decide', digest, (await lookAt(w, continueCommand, [first, '--decide', 'spec:S1=fix:zebra "one";\ntwo'])).digest)
+  const before = paid(w).length
+  for (const bad of [['--decide', 'spec:S2=fix:zebra'], [...decide('zebra').slice(1), ...decide('zebra').slice(1)]]) {
+    w.out.length = w.err.length = 0
+    assert.equal(await continueCommand([first, ...bad, '--expect', digest]).catch((e: Error) => (w.err.push(e.message), 2)) === 0, false)
+    assert.doesNotMatch(said(w), /zebra/)
+  }
+  assert.equal(paid(w).length, before)
+  w.out.length = w.err.length = 0
+  assert.equal(await continueCommand([...decide('zebra "one";\ntwo'), '--expect', digest]), 0, said(w))
+  assert.doesNotMatch(said(w), /zebra/)
+})
+
 // Each option of the three commands, and a launch in which it is changed. `field`: where it lands in the
 // digest. An option with no line here fails the test after this one.
 const DIR = tmp('engine-dir-')
@@ -142,7 +175,7 @@ const CHANGED: Record<string, { how: string[]; field: string }> = {
   '--cap': { how: ['4'], field: 'cap' }, '--on': { how: ['codex'], field: 'seats' }, '--model': { how: ['opus'], field: 'seats' }, '--effort': { how: ['low'], field: 'seats' }, '--fallback': { how: [], field: 'seats' },
   '--name': { how: ['another'], field: 'args' }, '--read-only': { how: [], field: 'args' }, '--web': { how: [], field: 'args' }, '--then': { how: ['pr'], field: 'then' }, '--repo': { how: ['<twin>'], field: 'repo' },
   '--retries': { how: ['3'], field: 'options' }, '--plan': { how: ['<plan>'], field: 'args' }, '--task': { how: ['2'], field: 'args' }, '--budget': { how: ['lean'], field: 'args' }, '--carries': { how: ['mind lib/'], field: 'args' }, '--commit': { how: ['controller'], field: 'options' },
-  '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' },
+  '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' }, '--decide': { how: ['spec:S1=fix:why'], field: 'args' },
 }
 // Not here: the three of the look itself; and the files and the folder whose content is a field of its own.
 const NOT = ['--show', '--expect', '--run-id-file', '--args', '--seats', '--cwd']
