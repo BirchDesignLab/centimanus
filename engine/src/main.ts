@@ -256,7 +256,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
-import { atLaunch, heldBack, lookThrough, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
+import { atLaunch, heldBack, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import type { Git } from './outgoing.ts'
 import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
@@ -518,10 +518,12 @@ const nothingPushed = (why: string, ...more: string[]): number => {
 // `whole`: is asked for a stop after it, by whoever had this asked.
 const heldIn = (repo: string, then: Then, quiet: boolean, whole: Whole | undefined, onto?: string): Held => (sha, branch) => {
   whole?.looking(true)
-  const l = lookThrough({ repo, sha, branch, then, onto, data: dataDir(), ask: true, ...(seams.git ? { git: seams.git(repo) } : {}) })
+  const asks = seams.git?.(repo)
+  const none = then === 'pr' ? noBase(repo, onto, asks) : null
+  const l = lookThrough({ repo, sha, branch, then: none ? null : then, onto, data: dataDir(), ask: true, ...(asks ? { git: asks } : {}) })
   whole?.looking(false)
   const held = heldBack(l, quiet)
-  if (held) return { why: held.why, lines: [...held.lines, ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }))] }
+  if (none || held) return { why: [none, held?.why].filter(Boolean).join('. And '), lines: [...(held?.lines ?? []), ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }), none !== null)] }
   say(seenLine(l, quiet))
   return null
 }
@@ -1109,8 +1111,8 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     follows: follows ? { run: follows.runId, answered: follows.replay?.size ?? 0, fresh: follows.fresh === true } : null,
   })
   // What is on the branch already, looked through once for a launch that is to push it.
-  let held: string | null | undefined
-  const goesHeld = (): string | null => (own.then ? (held ??= atLaunch(cwd, dataDir(), own.then as Then) ?? '') || null : null)
+  let held: string[] | undefined
+  const goesHeld = (): string[] => (own.then ? (held ??= atLaunch(cwd, dataDir(), own.then as Then)) : [])
   const toReview = planned?.review?.line ?? own.toReview
   const { expect, runIdFile } = own.gate ?? {}
   const spec: RunSpec & { guard: NonNullable<RunSpec['guard']> } = {
@@ -1119,7 +1121,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
     ...(planned?.review ? { plan: planned.review.text } : {}),
-    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
+    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), ...goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(expect === undefined ? {} : { pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },

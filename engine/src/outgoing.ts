@@ -223,20 +223,16 @@ function commitsOf(git: Git, o: Going, read: boolean): { commits: Commit[]; of: 
     if (String(all.length) !== linesOf(git(['rev-list', '--count', '--stdin'], of))[0] || all.some((ids) => !ids.every((id) => COMMIT.test(id))) || (all.length && all.at(-1)?.[0] !== o.sha)) throw new NotKnown(UNREAD)
     return all.map(([sha, ...parents]) => ({ sha: sha as string, parents: parents.length }))
   }
-  const ask = (what: string): string => `git -C "${o.repo}" ${what}`
   const whole = (): { commits: Commit[]; of: string } => ({ commits: list(), of: 'of its whole history, since what is there already cannot be told' })
   if (!read) return whole()
   const known = refsOf(git)
-  if (!known.length) {
-    if (o.then === 'pr') throw new NotKnown(`no branch of origin is known here to open a pull request into. Ask origin: ${ask('fetch origin')}. Where it has none yet, push the one it is to go into first`)
-    return whole()
-  }
-  const into = o.then === 'push' ? null : o.onto ? `${REMOTE}${o.onto}` : known.find((r) => r.name === `${REMOTE}HEAD`)?.to
-  const base = known.find((r) => r.name === into)
-  if (!base && o.then === 'pr') throw new NotKnown(`the branch a pull request goes into is not known here. Ask origin: ${ask('remote set-head origin --auto')}`)
+  if (!known.length && o.then !== 'pr') return whole()
+  const into = o.then === 'push' ? 'none' : baseOf(o.repo, known, o.onto)
+  if (typeof into === 'string' && o.then === 'pr') throw new NotKnown(into)
+  const base = typeof into === 'string' ? undefined : into
   const have = o.ask ? stillThere(git, base ? [base] : known, base !== undefined) : base ? [base] : known
   if (!base) return have.length ? { commits: list(...have), of: 'that origin does not have' } : whole()
-  if (!have.length) throw new NotKnown(`the branch a pull request goes into is not known here as origin has it now. Ask origin: ${ask('fetch origin')}`)
+  if (!have.length) throw new NotKnown(`the branch a pull request goes into is not known here as origin has it now. Ask origin: git -C "${o.repo}" fetch origin`)
   return { commits: list(...have), of: `that ${base.name.replace('refs/remotes/', '')} does not have` }
 }
 
@@ -248,6 +244,25 @@ const refsOf = (git: Git): Ref[] =>
     const [id, name, to] = l.split(' ') as [string, string, string | undefined]
     return { id, name, to }
   })
+
+// The branch of origin that a pull request goes into, as it is known here, or in words that none is and what mends it.
+function baseOf(repo: string, known: Ref[], onto?: string): Ref | string {
+  const into = onto ? `${REMOTE}${onto}` : known.find((r) => r.name === `${REMOTE}HEAD`)?.to
+  const ask = `Ask origin: git -C "${repo}"`
+  if (!known.length) return `no branch of origin is known here to open a pull request into. ${ask} fetch origin. Where it has none yet, push the one it is to go into first`
+  return known.find((r) => r.name === into) ?? `the branch a pull request goes into is not known here. ${ask} remote set-head origin --auto`
+}
+
+// Why no pull request can be opened, or null: asked for itself, since a repository of the private list, or one that is
+// pushed elsewhere than it is read from, is looked through against no base. `git`: a test's own.
+export function noBase(repo: string, onto?: string, git: Git = gitIn(repo)): string | null {
+  try {
+    const base = baseOf(repo, refsOf(git), onto)
+    return typeof base === 'string' ? base : null
+  } catch {
+    return 'whether there is a branch to open a pull request into cannot be told: git does not say it'
+  }
+}
 
 // Those of `refs` that origin has now, at that very commit. One that has only moved on there is fetched, once. What is
 // known here may be the last that holds somebody's work, so none is taken away, or written over by a branch that
@@ -503,9 +518,10 @@ export function heldBack(l: Looked, quiet: boolean): { why: string; lines: strin
   }
 }
 
-// What to do about it. `byHand`: the commands that push it, given the branch as it is to be printed.
-export function whatThen(l: Looked, quiet: boolean, byHand: (branch: string) => string[]): string[] {
-  if (l.is === 'clean' || l.is === 'private') return []
+// What to do about it. `byHand`: the commands that push it, given the branch as it is to be printed. `none`: it is
+// held back too since there is no branch to open its pull request into.
+export function whatThen(l: Looked, quiet: boolean, byHand: (branch: string) => string[], none = false): string[] {
+  if (!none && (l.is === 'clean' || l.is === 'private')) return []
   const places = l.is === 'found' ? l.places : []
   const again = `${COMMAND} --repo "${l.repo}"`
   const out = [`the work is done and committed here, and was not sent. This is kept ${quiet ? 'in what this start printed, which the inbox keeps for 14 days, and nowhere else' : 'nowhere but above'}: to see it again, which is free: ${again}`]
@@ -544,12 +560,16 @@ function lookHere(repo: string, data: string, then: Then | null): Looked {
   return lookThrough({ repo, sha: said(['rev-parse', '--verify', 'HEAD^{commit}']), branch: said(['branch', '--show-current']), data, then })
 }
 
-// Why a launch with --then is not to start, or null: what is on its branch already could not go out, and the run
-// would be paid for first. It is kept with the look and with the refusal, so no name is in it.
-export function atLaunch(repo: string, data: string, then: Then): string | null {
-  const l = lookHere(repo, data, then)
+// Why a launch with --then is not to start: there is no branch to open a pull request into, or what is on its branch
+// already could not go out, and the run would be paid for first. It is kept with the look and with the refusal, so no
+// name is in it.
+export function atLaunch(repo: string, data: string, then: Then): string[] {
+  const says = (why: string): string => `--then ${then} would push nothing: ${why}. A start without --then goes`
+  const none = then === 'pr' ? noBase(repo) : null
+  const l = lookHere(repo, data, none ? null : then)
   const held = heldBack(l, true)
-  if (!held) return null
+  const out = none ? [says(none)] : []
+  if (!held) return out
   const free = `which is free: ${COMMAND} --repo "${repo}"`
   let why = held.why
   if (l.is === 'found') {
@@ -557,7 +577,7 @@ export function atLaunch(repo: string, data: string, then: Then): string | null 
     if (l.places.length > some.length) some.push(`and ${l.places.length - some.length} more`)
     why = `what is on the branch already holds what is not to leave this machine, in ${count(l.places.length, 'place')} (${some.join('; ')}). By what is known here of origin, which was not asked. To see each and what to do about it, ${free}`
   } else if (l.is === 'not known' && l.detail) why += `. To see more of it, ${free}`
-  return `--then ${then} would push nothing: ${why}. A start without --then goes`
+  return [...out, says(why)]
 }
 
 // What a look at a launch with --then says of it: how many names, never which.

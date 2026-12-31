@@ -358,8 +358,8 @@ for (const [name, of] of Object.entries(LAUNCHES)) {
 
 test('what a push cannot be told is said at the launch, and is not paid for: no branch to open it into, no base known, no branch checked out', async () => {
   const cases: Array<[string, (s: Setup) => void, RegExp]> = [
-    ['pr', (s) => sh(s.dir, 'remote', 'set-head', 'origin', '--delete'), /could not be looked through: the branch a pull request goes into is not known here\. Ask origin: git -C ".+" remote set-head origin --auto\. A start without --then goes/],
-    ['pr', emptyOrigin, /could not be looked through: no branch of origin is known here to open a pull request into/],
+    ['pr', (s) => sh(s.dir, 'remote', 'set-head', 'origin', '--delete'), /^--then pr would push nothing: the branch a pull request goes into is not known here\. Ask origin: git -C ".+" remote set-head origin --auto\. A start without --then goes/],
+    ['pr', emptyOrigin, /^--then pr would push nothing: no branch of origin is known here to open a pull request into/],
     ['push', (s) => sh(s.dir, 'remote', 'remove', 'origin'), /could not be looked through: there is no remote named origin/],
     ['push', (s) => sh(s.dir, 'checkout', '-q', '--detach'), /could not be looked through: the commit or its branch cannot be read/],
   ]
@@ -374,6 +374,59 @@ test('what a push cannot be told is said at the launch, and is not paid for: no 
     assert.notEqual(await command(argv).catch(() => 1), 0)
     assert.deepEqual([calls(s), s.outward], [0, []], text(s))
   }
+})
+
+// Neither looks through anything against a base: a private one is looked through for nothing, and what is pushed
+// elsewhere than it is read from is looked through whole. A pull request needs a branch to go into all the same.
+const ELSEWHERE: Record<string, (s: Setup) => void> = {
+  'on the private list': (s) => {
+    listed(s, { private: ['some/where'] })
+    sh(s.dir, 'remote', 'set-url', 'origin', 'https://example.invalid/some/where')
+  },
+  'pushed to another address': (s) => {
+    listed(s)
+    sh(s.dir, 'remote', 'set-url', '--push', 'origin', 'https://example.invalid/some/where')
+  },
+}
+for (const [name, place] of Object.entries(ELSEWHERE)) {
+  test(`${name}: with no branch known to open a pull request into, --then pr is refused at the launch and stopped at the push`, async () => {
+    for (const brief of [true, false]) {
+      const s = world()
+      place(s)
+      const [command, argv] = brief ? [briefCommand, [...briefOf(s), '--then', 'pr']] as const : [waveCommand, [...s.argv, '--review', 'none']] as const
+      sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
+      const seen = await look(s, command, [...argv])
+      assert.equal(seen.problems.length, 1, seen.problems.join('\n'))
+      assert.match(seen.problems[0] ?? '', /^--then pr would push nothing: the branch a pull request goes into is not known here\. Ask origin: git -C ".+" remote set-head origin --auto\. A start without --then goes$/)
+      assert.equal(await command([...argv]), 1, text(s))
+      assert.deepEqual([calls(s), s.outward], [0, []])
+      // What is pushed alone needs none.
+      if (brief) assert.deepEqual((await look(s, command, [...argv.slice(0, -1), 'push'])).problems, [])
+
+      // Known as it is launched, and gone by the push.
+      sh(s.dir, 'remote', 'set-head', 'origin', 'main')
+      assert.deepEqual((await look(s, command, [...argv])).problems, [])
+      s.reply = (req) => {
+        if (!brief && !req.label.startsWith('implementer')) return undefined
+        sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
+        return { ...builds(s, 'x'), ...(brief ? { output: 'done' } : {}) }
+      }
+      assert.equal(await command([...argv]), 3, text(s))
+      assert.deepEqual([calls(s), s.outward], [1, []], text(s))
+      assert.match(text(s), /^nothing was pushed: the branch a pull request goes into is not known here\. Ask origin: git -C /m)
+      assert.match(text(s), /^the work is done and committed here, and was not sent/m)
+    }
+  })
+}
+
+test('where no branch is known to open a pull request into, the text is looked through all the same, and both are said', async () => {
+  const s = world()
+  listed(s)
+  builds(s, NAME, 'old.txt')
+  sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
+  const { problems } = await look(s, briefCommand, [...briefOf(s), '--then', 'pr'])
+  assert.equal(problems.length, 2, problems.join('\n'))
+  assert.match(problems.join('\n'), /is not known here[^]*in 1 place \(commit \w{12}, old\.txt line 2: name 2 of your list\)/)
 })
 
 test('a first push to an origin with nothing in it is looked through whole and goes', async () => {
