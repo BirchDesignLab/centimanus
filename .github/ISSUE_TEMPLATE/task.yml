@@ -6,7 +6,7 @@ body:
     id: area
     attributes:
       label: Area
-      options: [inbox (server), interface (web), engine, hooks, kit, repo]
+      options: [inbox (server), interface (web), engine, conductor, records, wire, compare, check, atlas, talk, hooks, kit, repo]
     validations:
       required: true
   - type: textarea

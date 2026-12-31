@@ -39,12 +39,12 @@ The section above came about in this way: one feature stood as nine pull request
 
 CI runs on Windows with Node 24, one job per check, side by side; each of the two test runs is split into four shards, one job a shard. The job named `Gate (Windows, Node 24)` waits for them all and is the check the ruleset requires; do not rename it.
 
-- Typecheck: `npm run typecheck`, server, engine, records, conductor, wire and interface. Errors are annotated on their lines.
+- Typecheck: `npm run typecheck`, server, engine, records, conductor, wire, compare, check, atlas, talk and interface. Errors are annotated on their lines.
 - Tests: the files of `npm test`, dealt to the shards by weight (below), with a report in each job's summary (counts, the slowest ten, each failure with its place). There is no list to keep: a new test file falls in a shard by itself, and a new test folder needs its glob in the `test` script.
 - Tests on a short-named TEMP: `npm run test:short-temp`, the suite again with TEMP on an 8.3 name, as the runner has it, in shards too.
 - Every test file ran once: after every shard passed, a job holds the lists of what they ran to the files on disk (`scripts/ci/shards.mjs`). It fails when a file ran in no shard, ran twice or ran no case, and when no glob of `npm test` matches a test file.
 - Build: `npm run build`, the interface into `web/dist`.
-- House rules: `node scripts/ci/rules.mjs`. No em dash and no merge conflict marker in what a pull request adds, no dependencies in `server/` or `engine/`, relative imports there end in `.ts`, and a pull request goes against `main`.
+- House rules: `node scripts/ci/rules.mjs`. No em dash and no merge conflict marker in what a pull request adds, no dependencies in `server/` or `engine/`, relative imports in every package but `web/` end in `.ts`, and a pull request goes against `main`.
 - House rules also read `scripts/ci/sensitive.json`: see "Sensitive paths" below.
 - Mutants: `npm run mutants`, run only when the pull request changes `server/src/reduce.ts`. It breaks the reducer one rule at a time, and every break must fail a test.
 
@@ -61,7 +61,7 @@ CI uses `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` a
 
 ## Sensitive paths
 
-`scripts/ci/sensitive.json` lists the areas where review goes deep and every fix is proved by a test that failed first (money, where runs write, the hook address, a run's record, hangs, flakes, the records store and the wire). Each area has `files` and `proofs`. The house rules check three things: a new file under a watched path is placed in an area or in `notSensitive`; no glob in the file matches nothing; and a pull request that changes a file of an area also changes one of that area's proof tests. If a change needs no proof test, say so in the pull request body, one line per area: `No proof test for S2: <reason>`. Editing the body reruns the check.
+`scripts/ci/sensitive.json` lists the areas where review goes deep and every fix is proved by a test that failed first. Each area says why, and has `files` and `proofs`. The house rules check three things: a new file under a watched path is placed in an area or in `notSensitive`; no glob in the file matches nothing; and a pull request that changes a file of an area also changes one of that area's proof tests. If a change needs no proof test, say so in the pull request body, one line per area: `No proof test for S2: <reason>`. Editing the body reruns the check.
 
 ## Rules that hold everywhere
 
