@@ -28,6 +28,15 @@ export function fillOf(s: WorkStep): Fill | null {
  */
 export type Stop = { kind: 'cap' | 'on' | 'answer' | 'decide' | 'review' | 'gone'; says: string; show: boolean } | { kind: 'none'; says: string; show: boolean; command: string | null }
 
+const REVIEW = 'branch-review.js'
+const AGAIN = ' A review is made again in a terminal.'
+
+/** The stop of a step whose newest run died, by the atlas's word. Over a review or finished work it is not started again. */
+export function diedStop({ isReview, before }: { isReview?: true; before?: { runId: string; complete: boolean } }): Stop {
+  const work = before && (before.complete ? ` Run ${before.runId} before it is complete, so the step is not started again.` : ` Whether run ${before.runId} before it is complete is not known, so the step is not started again.`)
+  return { kind: 'gone', says: `The ${isReview ? 'review' : 'run'} died: it named no end, and nobody has its folder in work. See what it left first${isReview || before ? ', then give its folder back' : ''}.${isReview ? AGAIN : ''}${work ?? ''}`, show: false }
+}
+
 const WAVE = {
   parked: 'The wave left a task parked. Going on runs the tasks that are not done, and the parked one stays parked.',
   child: "One of the wave's tasks failed before it gave a result. Going on runs the tasks that are not done, that one too.",
@@ -39,7 +48,7 @@ export function stopOf(run: string, e: RowEngine | null | undefined): Stop | nul
   const is = (kind: Exclude<Stop['kind'], 'none'>, says: string, show = false): Stop => ({ kind, says, show })
   const none = (says: string, command: string | null, show = false): Stop => ({ kind: 'none', says, show, command: command && `npm run engine -- ${command}` })
   const inFile = `continue ${run} --args <file>`
-  if (e.how === null) return e.notRunning ? is('gone', 'Nothing was heard from this run for a while, and it named no end. Whether it died is for the engine to say: see what it left.') : null
+  if (e.how === null) return e.notRunning ? is('gone', `Nothing was heard from this run for a while, and it named no end. Whether it died is for the engine to say: see what it left.${e.script === REVIEW ? AGAIN : ''}`) : null
   if (e.how === 'precondition') return none('It never began, so there is nothing to go on from. Put right what it says and start it again.', null)
   if (e.how === 'capped') return is('cap', 'It used its whole cap. It goes on where it was, with a new one.')
   if (e.how !== 'returned') return is('on', 'It ended before it was finished. It goes on where it was.')
@@ -48,7 +57,7 @@ export function stopOf(run: string, e: RowEngine | null | undefined): Stop | nul
   if (e.next === 'adjudicate') return none('The review left findings to rule on. Once they are settled, it is made again with args that name the new head, in a terminal.', inFile, true)
   if (e.next === 'rule') return none('It left its task parked, to be ruled on. That is not settled from here.', `wait ${run}`, true)
   if (e.next === 'answer') {
-    if (e.script === 'branch-review.js') return none('A review takes its answer in a file, so it is given in a terminal.', inFile)
+    if (e.script === REVIEW) return none('A review takes its answer in a file, so it is given in a terminal.', inFile)
     if (e.stopPoint === null) return none('It does not say where it stopped, so its answer goes in a file, in a terminal.', inFile)
     if (e.stopPoint === 'ruler-concerns' || e.stopPoint === 'ruler-review') return is('decide', 'It left findings for you to decide on.', true)
     if (e.stopPoint.startsWith('fixer-r')) return none('It stopped in a round of fixes. What it left does not tell what is open in that round from what was parked before, so your ruling goes in a file, in a terminal.', inFile, true)

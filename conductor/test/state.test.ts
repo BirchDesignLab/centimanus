@@ -654,6 +654,21 @@ test('a run that surely ended and is not known in what it came to holds no slot,
   assert.deepEqual([mayStart(unsure, one), queue(unsure, one)], [[], []])
 })
 
+test('a run that died names the earlier run that is complete, else one of which that is not known, and no other', () => {
+  const before = (...earlier: Run[]): unknown => {
+    const states = stateOf(small, facts({ runs: { A: [died('en_d'), ...earlier] } }))
+    const [s, i] = [at(states, 'A'), queue(states, small).find((x) => x.kind === 'answer')]
+    assert.ok(s.kind === 'stopped' && i?.kind === 'answer')
+    assert.deepEqual(i.before, s.before)
+    return s.before
+  }
+  const torn = run('en_t', { what: notKnown('torn') })
+  assert.equal(before(), undefined)
+  assert.equal(before(run('en_s', { what: known('stopped') }), died('en_c')), undefined)
+  assert.deepEqual(before(torn, run('en_w')), { runId: 'en_w', complete: true })
+  assert.deepEqual(before(run('en_s', { what: known('parked') }), torn), { runId: 'en_t', complete: false })
+})
+
 test('a stopped review is told from another stopped run, for the command it goes on with', () => {
   const stopped = { what: known('stopped'), next: known('answer'), stopPoint: known('reviewer'), asks: known(['q']) }
   const mark = (r: Run): unknown => {

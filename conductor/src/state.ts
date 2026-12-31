@@ -35,7 +35,8 @@
 //      and "returned" whose outcome is stopped or parked; asks are the run's questions. A review whose next
 //      is fresh-review or adjudicate is not approved and is stopped whatever its outcome says; it asks
 //      nothing, and `review` says why. A run not ended
-//      whose owner is dead died: stopped too, with died true and no questions.
+//      whose owner is dead died: stopped too, with died true and no questions, and `before` when the step's
+//      work is there already, or may be: an earlier run of it is complete, or it is not known to be not.
 //      A run that returned complete with no merged or open PR is not stopped: it is waits on the
 //      developer (on: 'pull-request'), so it is never started again over finished work.
 //      A run that returned with no outcome (a script with no reader), or with an outcome of a kind this
@@ -84,6 +85,10 @@ export type Facts = {
 
 export type PrRef = { number: number; url: string }
 
+// The earlier run that keeps a step whose newest run died from being started again. `complete` false: what
+// it came to is not known.
+export type Before = { runId: string; complete: boolean }
+
 // Who a need that does not hold waits on.
 //   merge         a pull request of another step is to be merged (or opened, then merged); step, and pr
 //                 when it is open
@@ -101,7 +106,7 @@ export type StepState =
   // how is the way it ended, or what it came to when it returned stopped or parked; returned is
   // whether run_end's how was `returned`; next and stopPoint are the run's own (runs.ts): what a
   // `continue` accepts depends on them.
-  | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: Review })
+  | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: Review; before?: Before })
   | (Base & { kind: 'in review'; pr: PrRef; note?: string })
   // ended: the step's newest run, when it surely ended and only what it came to is not known.
   | (Base & { kind: 'not known'; because: string[]; holdsSlot: boolean; ended?: string })
@@ -116,7 +121,7 @@ export type QueueItem =
   // A ruling that steps are ready but for. One item per ruling, steps in the program's order.
   | { kind: 'ruling'; ruling: string; steps: string[]; text: string }
   // A stopped run: what it asks, or for a review why it is not approved, and the run id to continue.
-  | { kind: 'answer'; step: string; runId: string; asks: string[]; died: boolean; returned: boolean; how: string; next: string | null; stopPoint: string | null; isReview?: true; review?: Review; text: string }
+  | { kind: 'answer'; step: string; runId: string; asks: string[]; died: boolean; returned: boolean; how: string; next: string | null; stopPoint: string | null; isReview?: true; review?: Review; before?: Before; text: string }
   // A run that ended and of which it is not known what it came to: look at it.
   | { kind: 'look'; step: string; runId: string; text: string }
   // A finished run with no pull request: open one.
@@ -177,7 +182,7 @@ function holdOf(n: Need, program: Program, facts: Facts, byId: Map<string, Step>
 type Verdict =
   | { is: 'none' }
   | { is: 'running'; runId: string }
-  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: Review }
+  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: Review; before?: Before }
   | { is: 'finished'; runId: string }
   // ended: the run's id, when it surely ended and only what it came to is not known.
   | { is: 'unknown'; why: string; ended?: string }
@@ -230,6 +235,11 @@ function noteOf(runs: Known<Run[]> | undefined): string {
   }
 }
 
+function beforeIn(earlier: Run[]): Before | undefined {
+  const run = earlier.find((r) => r.what.known && r.what.value === 'complete') ?? earlier.find((r) => !r.what.known)
+  return run && { runId: run.runId, complete: run.what.known }
+}
+
 // What the newest run of the step says.
 function verdictOf(runs: Known<Run[]> | undefined): Verdict {
   if (runs === undefined) return { is: 'none' }
@@ -242,7 +252,8 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
   if (!run.ended.value) {
     if (!run.ownerAlive.known) return { is: 'unknown', why: `run ${id}: whether its owner is alive is not known: ${run.ownerAlive.why}` }
     if (run.ownerAlive.value) return { is: 'running', runId: id }
-    return { is: 'stopped', runId: id, how: 'died', asks: [], died: true, returned: false, next: null, stopPoint: null, ...isReview }
+    const before = beforeIn(runs.value.filter((r) => r !== run))
+    return { is: 'stopped', runId: id, how: 'died', asks: [], died: true, returned: false, next: null, stopPoint: null, ...isReview, ...(before ? { before } : {}) }
   }
   if (!run.how.known) return { is: 'unknown', why: `run ${id}: how it ended is not known: ${run.how.why}` }
   const how = run.how.value ?? 'ended'
@@ -288,7 +299,7 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
   if (verdict.is === 'unknown') return NK(step.id, [verdict.why], false, verdict.ended)
   if (verdict.is === 'stopped') {
     const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.review ? `: not approved, ${verdict.review.why}` : ''}${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
-    return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, ...(verdict.isReview ? { isReview: true } : {}), ...(verdict.review ? { review: verdict.review } : {}), reason }
+    return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, ...(verdict.isReview ? { isReview: true } : {}), ...(verdict.review ? { review: verdict.review } : {}), ...(verdict.before ? { before: verdict.before } : {}), reason }
   }
   if (verdict.is === 'finished') {
     const text = `run ${verdict.runId} finished and branch ${step.branch ?? ''} has no open or merged pull request into ${program.base}: one is to be opened${note}`
@@ -345,7 +356,7 @@ export function queue(states: StepState[], program: Program): QueueItem[] {
     else if (s.kind === 'ready' && s.owner === 'developer') items.push({ kind: 'you', step: s.step, text: `${label} is yours to do; then say it is done` })
     else if (s.kind === 'stopped') {
       const asks = s.asks.length > 0 ? `; it asks: ${s.asks.join(' | ')}` : ''
-      items.push({ kind: 'answer', step: s.step, runId: s.runId, asks: s.asks, died: s.died, returned: s.returned, how: s.how, next: s.next, stopPoint: s.stopPoint, ...(s.isReview ? { isReview: true } : {}), ...(s.review ? { review: s.review } : {}), text: `${s.step}: ${s.reason}${asks}` })
+      items.push({ kind: 'answer', step: s.step, runId: s.runId, asks: s.asks, died: s.died, returned: s.returned, how: s.how, next: s.next, stopPoint: s.stopPoint, ...(s.isReview ? { isReview: true } : {}), ...(s.review ? { review: s.review } : {}), ...(s.before ? { before: s.before } : {}), text: `${s.step}: ${s.reason}${asks}` })
     } else if (s.kind === 'not known' && s.ended !== undefined) items.push({ kind: 'look', step: s.step, runId: s.ended, text: `${s.step}: ${s.reason}` })
     else if (s.kind === 'waits') {
       const pr = s.blockers.find((b) => b.on === 'pull-request')

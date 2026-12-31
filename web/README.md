@@ -187,7 +187,7 @@ The list has a group "Builds": a row for each program the records keep (name, pr
   - It asks: **Answer and go on**. A ruler left findings: each with its words, your decision (fix it, stands, verified) and your reason, then **Decide and go on**.
   - A review wants to be made again and its args are good for it: **Review again**.
   - Anything else (a round of fixes, a review with findings, a parked task) says why it is not settled here, what it left, and the command.
-- **A run that died** has **See what it left** and, only under that, **Give its folder back**. A step whose newest run died can also be started again.
+- **A run that died** has **See what it left** and, only under that, **Give its folder back**. A step whose newest run died can also be started again, but not when that run was a review, or when an earlier run is complete or may be: the page says which.
 - **Stop** a live run, **Done** on a step that is yours, **Rule** on what waits for a ruling. After each the build is read again.
 - Not paired, the pairing field stands in place of these. A start that gave no run says what is known of it, and never that nothing was paid.
 - **Not known** is drawn as that, never as done, ready or waiting: GitHub away, runs that cannot be read, a program that cannot be read or is in two versions, a reading that failed beside an older one, the inbox not answering.

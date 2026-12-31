@@ -280,7 +280,13 @@ test('a step whose newest run died has the launch it would have, and says which 
   assert.ok(clear.answer === 'clear')
   assert.deepEqual(of(), { run: 'en_1', launch: clear.launch })
   assert.deepEqual(of({ runs: { A: known([run('en_2', { ownerAlive: known(false) }), died]) } })?.run, 'en_2', 'the newest')
+  // What an earlier run came to: only one known not to be complete leaves the step to be started again.
+  const ended = (over: Partial<Run>): Run => run('en_0', { ended: known(true), how: known('returned'), ownerAlive: known(false), ...over })
+  assert.equal(of({ runs: { A: known([died, ended({ what: known('stopped') }), ended({ how: known('capped') })]) } })?.run, 'en_1', 'no earlier run is complete')
   for (const [name, w] of [
+    ['a review died', { runs: { A: known([run('en_1', { ownerAlive: known(false), isReview: true })]) } }],
+    ['an earlier run is complete', { runs: { A: known([died, ended({ what: known('stopped') }), ended({ what: known('complete') })]) } }],
+    ['what an earlier run came to is not known', { runs: { A: known([died, ended({ what: notKnown('torn') })]) } }],
     ['it ended', { runs: { A: known([run('en_1', { ended: known(true), how: known('capped'), ownerAlive: known(false) })]) } }],
     ['it is live', { runs: { A: known([run('en_1')]) } }],
     ['somebody holds it', { said: held() }],

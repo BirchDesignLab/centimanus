@@ -239,6 +239,10 @@ export const commandFor = (step: Step, program: Program): string => printed(item
 export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave: string): string[] {
   const id = quote(item.runId, 'the run id')
   const cont = `npm run engine -- continue ${id}`
+  // Over a review or finished work the step is not started again: that would pay for the same work twice.
+  const { before } = item
+  const instead = item.isReview ? 'the review is then made again by hand' : before && `${before.complete ? '' : 'whether '}run ${oneLine(before.runId)} before it is complete${before.complete ? '' : ' is not known'}, so the step is not started again`
+  if (item.died && instead) return [`npm run engine -- clear ${id} --release   (gives the checkout back: on the developer's word only; ${instead})`]
   if (item.died) return [`npm run engine -- clear ${id} --release   (gives the checkout back: on the developer's word only)`, `then start it again: ${wave}`]
   if (item.returned && item.next === 'nothing') return [wave]
   if (item.next === 'new-wave') return [cont]

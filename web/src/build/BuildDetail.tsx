@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import type { RowEngine, RunLeft, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
 import { DoneStep, GoOnRun, Own, RuleOn, StartStep, StopRun, StopSaid, useSentOff, WentOn } from './Go.tsx'
 import { useLefts } from './goStore.ts'
-import { fillOf, leftOf, offers, stopOf } from './goWords.ts'
+import { diedStop, fillOf, leftOf, offers, stopOf } from './goWords.ts'
 import type { Stop } from './goWords.ts'
 import { commandLine, itemKey, itemTargets, itemTitle, linkOf, needsWords, offerOf, readWords, stepName, thenWords, waitingCommands, whoLines, withheld } from './words.ts'
 import type { Stale } from './words.ts'
@@ -44,10 +44,9 @@ function stopOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows)
   if (w.kind !== 'answer' || w.runId === null || stale || waitingCommands(view, w, stale).why !== null) return null
   const e = view.steps.find((s) => s.step === w.step)?.eligibility
   const row = rows.get(w.runId)
-  const stop = e?.kind === 'stopped' && e.died ? DIED : row?.how === null ? null : stopOf(w.runId, row)
+  const stop = e?.kind === 'stopped' && e.died ? diedStop(e) : row?.how === null ? null : stopOf(w.runId, row)
   return stop && { run: w.runId, stop }
 }
-const DIED: Stop = { kind: 'gone', says: 'The run died: it named no end, and nobody has its folder in work. See what it left first.', show: false }
 
 // What a paired browser does about one thing that waits, or null when that is done elsewhere.
 function actOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows, lefts: ReadonlyMap<string, RunLeft>, onChanged: () => void): ReactNode {

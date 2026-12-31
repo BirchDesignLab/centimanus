@@ -712,7 +712,7 @@ export type WorkEligibility = { step: string; reason: string } & (
   | { kind: 'waits'; blockers: WorkBlocker[] }
   | { kind: 'ready'; owner: 'conductor' | 'developer' }
   | { kind: 'running'; runId: string }
-  | { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: WorkReview }
+  | { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: WorkReview; before?: { runId: string; complete: boolean } }
   | { kind: 'in review'; pr: WorkPrRef; note?: string }
   | { kind: 'not known'; because: string[]; holdsSlot: boolean; ended?: string }
 )

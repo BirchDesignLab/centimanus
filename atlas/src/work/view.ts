@@ -73,6 +73,7 @@ export type StepView = {
   process: Process
   freshness: { records: number; pulls: number; runs: number; statements: Told[] }
   // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
+  // Never after a review or over finished work: the step's work is there then, and would be paid for twice.
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: Launch } | { answer: 'withheld'; reasons: Reason[]; again?: { run: string; launch: Launch } }
 }
 
@@ -368,8 +369,8 @@ export function viewOf(i: Input): View {
       reasons.push(...problems)
     }
 
-    // Died, with nothing else against it, a place free, and ready if its runs are left out.
-    const again = state.kind === 'stopped' && state.died && reasons.length === 1 && free > 0 && stateOf(program, { ...facts, runs: new Map([...facts.runs].filter(([id]) => id !== step.id)) }).find((s) => s.step === step.id)?.kind === 'ready'
+    // Died, over no finished work, with nothing else against it, a place free, and ready if its runs are left out.
+    const again = state.kind === 'stopped' && state.died && !state.isReview && !state.before && reasons.length === 1 && free > 0 && stateOf(program, { ...facts, runs: new Map([...facts.runs].filter(([id]) => id !== step.id)) }).find((s) => s.step === step.id)?.kind === 'ready'
       ? { again: { run: state.runId, launch: launchOf(step, program) } }
       : {}
 

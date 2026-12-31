@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { known } from '../../conductor/src/known.ts'
+import { known, notKnown } from '../../conductor/src/known.ts'
 import type { GoLook, RoomReport, RowEngine, RunLeft, SessionState, WorkView } from '../src/types.ts'
 import { buildDetail, toRow } from '../src/view.ts'
 import { asking, ENDINGS, MIN, NOW, ranTo, run, step, viewWith } from './build-fixtures.ts'
@@ -247,6 +247,25 @@ test('a run that died: what it left first, its folder only under that and by a c
   assert.doesNotMatch(after, />Give its folder back</)
   const held = await b.detail({ ...w, held: { a: 'ann' } })
   assert.doesNotMatch(held, /See what it left|Start the step again/, 'nor for a step somebody else has')
+})
+
+test('a dead run over finished work, or a dead review: what died is said, its folder can be given back, and the step is not offered again', async (t) => {
+  const b = await browser(t)
+  const dead = (over = {}) => run(RUN, { ownerAlive: known(false), ...over })
+  const done = asking('en_done', ''), complete = { ...done, what: known('complete'), next: known('nothing') }
+  const drawn = (...runs: ReturnType<typeof run>[]): Promise<string> => b.detail({ steps: [step('a', [], { on: 'codex', cap: 3, brief: 'a.md' })], runs: { a: runs } })
+  for (const [d, says, not] of [
+    [await drawn(dead({ isReview: true }), complete), /The review died:.*give its folder back.*made again in a terminal.*Run en_done before it is complete/s, /The run died/],
+    [await drawn(dead({ isReview: true })), /The review died:.*made again in a terminal/s, /The run died/],
+    [await drawn(dead(), complete), /The run died:.*Run en_done before it is complete, so the step is not started again/s, /review/],
+    [await drawn(dead(), { ...done, what: notKnown('torn') }), /The run died:.*Whether run en_done before it is complete is not known, so the step is not started again/s, /review/],
+  ] as const) {
+    assert.match(d, says)
+    assert.doesNotMatch(d, not)
+    assert.match(d, />See what it left</)
+    assert.doesNotMatch(d, /start the step again|start it again|Look first|engine -- brief/i)
+  }
+  assert.match(await drawn(dead(), done), /Start the step again/, 'an earlier run that did not complete changes nothing')
 })
 
 test('unpaired, what a run left is there to read and how to pair is said once', async (t) => {
