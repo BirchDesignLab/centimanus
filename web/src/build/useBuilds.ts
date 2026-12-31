@@ -16,6 +16,7 @@ export type Builds = {
   // The programs whose views are being read.
   reading: ReadonlySet<string>
   read: (b: BuildName, fresh: boolean) => void
+  readList: () => void
 }
 
 export function useBuilds(open: BuildName | null): Builds {
@@ -82,5 +83,5 @@ export function useBuilds(open: BuildName | null): Builds {
   // With the inbox not answering for the list, nothing held is current, whichever was asked for last.
   const shown = listAway === null ? held : Object.fromEntries(Object.entries(held).map(([key, h]) => [key, { ...h, away: h.away ?? listAway }]))
 
-  return { list, listAway, held: shown, reading, read }
+  return { list, listAway, held: shown, reading, read, readList }
 }

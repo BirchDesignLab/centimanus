@@ -596,3 +596,66 @@
     gap: 0;
   }
 }
+
+/* ---------- a plan goes in ---------- */
+
+.planin__in {
+  padding: 0 27px 12px;
+}
+
+.planin .go__field {
+  margin: 8px 0;
+}
+
+.planin summary {
+  margin: 10px 0;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.planin summary:focus-visible,
+.planin pre:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.planin__problem {
+  white-space: pre-wrap;
+}
+
+.planin__draft pre {
+  overflow-x: auto;
+  padding: 10px;
+  color: var(--ink);
+  background: var(--sunk);
+  border: 1px solid var(--line);
+  white-space: pre;
+}
+
+.group .planin__steps {
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.planin__steps li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.planin__steps .build__text {
+  margin-top: 2px;
+}
+
+.planin__keep {
+  margin-top: 12px;
+}
+
+.planin form > .btn {
+  margin-top: 10px;
+}
+
+.planin .build__text {
+  overflow-wrap: anywhere;
+}
