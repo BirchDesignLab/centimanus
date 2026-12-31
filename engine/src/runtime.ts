@@ -214,11 +214,17 @@ export function sentOf(rule: SeatRule, ask: Ask): { model?: string; effort?: str
   return { model: fills?.model ?? rule.model ?? (row?.scriptModel ? ask.model : undefined), effort: rule.effort ?? ask.effort ?? fills?.effort }
 }
 
-// The models a launch would really send, for its digest (show.ts): each call the kit says it makes, and
-// for each rule that names a tier what fills it now, since a map that names one keeps no model.
+// The models a launch would really send, for its digest (show.ts): each call the kit says it makes, for
+// each rule that names a tier what fills it now, since a map that names one keeps no model, and for one that
+// leaves the model to the script what a tier asked there would get. And the ping that may come first.
 export const modelsOf = (map: SeatMap, dispatched: Dispatched | null): unknown => ({
   calls: (dispatched ?? []).flatMap((p) => p.roles.flatMap((d) => d.labels.map((label) => [label, sentOf(ruleFor(map, label), d)]))),
-  tiers: everyRule(map).flatMap(([name, r]) => (r.tier === undefined ? [] : [[name, r.tier === 'role' ? rowOf(r.seat)?.tiers : rowOf(r.seat)?.tiers[r.tier]]])),
+  tiers: everyRule(map).flatMap(([name, r]) => {
+    const row = rowOf(r.seat)
+    if (r.tier === undefined) return row?.scriptModel && !r.model ? [[name, row.tiers]] : []
+    return [[name, r.tier === 'role' ? row?.tiers : row?.tiers[r.tier]]]
+  }),
+  pings: [...new Set(everyRule(map).map(([, r]) => rowOf(r.seat)?.models.ping ?? null))],
 })
 
 // What is wrong with a launch itself, when no guard checks the rest.

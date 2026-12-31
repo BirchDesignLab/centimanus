@@ -12,7 +12,8 @@ import type { Line } from '../src/journal.ts'
 import type { RunOptions } from '../src/launch.ts'
 import { modelsOf } from '../src/runtime.ts'
 import type { SeatMap } from '../src/runtime.ts'
-import { CODEX_TIERS } from '../src/seats/tiers.ts'
+import { CLAUDE_TIERS, CODEX_TIERS } from '../src/seats/tiers.ts'
+import { VENDORS } from '../src/seats/vendors.ts'
 import { briefCommand, continueCommand, runCommand, seams, waveCommand } from '../src/main.ts'
 import { runsDir } from '../src/paths.ts'
 import { differs, launchDigest, optionsOf } from '../src/show.ts'
@@ -305,6 +306,34 @@ test('a tier filled with another model since the look refuses the start, for a k
     assert.notEqual(f({ default: { seat: 'claude' }, codex: { fallback: { seat: 'codex', tier: 'build' } } }), named, "a fallback's tier")
     assert.equal(f({ default: { seat: 'codex', model: 'gpt-6.3-astra' } }, roles), plain, 'a map that names its models goes by them alone')
   })
+})
+
+// What a launch pays for beside its rules: the ping for Claude's figures, and a script that asks a Claude
+// seat for a tier and names no model.
+test('another model for the ping, or for a tier that a script may ask Claude for, refuses the start before the ping', async () => {
+  const w = world()
+  const { digest, notChecked } = await lookAt(w, briefCommand, flags(w))
+  assert.match(notChecked.join(), /one small paid Haiku call/)
+  const { models } = VENDORS.claude
+  const was = models.ping
+  models.ping = 'sonnet'
+  try {
+    await refused(w, briefCommand, flags(w, '--expect', digest), 'the seat map (vendor, model, effort)', 'sonnet')
+    assert.match((await lookAt(w, briefCommand, flags(w))).notChecked.join(), /one small paid Sonnet call/, 'and a new look names it')
+  } finally {
+    models.ping = was
+  }
+  const f = (map: SeatMap): string => JSON.stringify(modelsOf(map, null))
+  const [open, named] = [{ default: { seat: 'claude' } }, { default: { seat: 'claude', model: 'opus' } }]
+  const before = [f(open), f(named)]
+  const model = CLAUDE_TIERS.top.model
+  CLAUDE_TIERS.top.model = 'another'
+  try {
+    assert.notEqual(f(open), before[0], 'a rule with no model')
+    assert.equal(f(named), before[1], 'a rule that names its model goes by it alone')
+  } finally {
+    CLAUDE_TIERS.top.model = model
+  }
 })
 
 // Before the tiers a kit run kept its models by name. What goes on from it goes by that kept map.

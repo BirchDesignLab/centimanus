@@ -99,6 +99,8 @@ test('a rule names a model or a tier, never both, and one that there is: refused
     [{ rules: { a: { seat: 'claude', model: 'haiku', tier: 'role' } } }, /rule "a" names a model/],
     [{ rules: { a: { seat: 'codex', tier: 'huge' as 'top' } } }, /rule "a" names a tier that does not exist: "huge"\. It is probe, small, build or top, or role for the role's own/],
     [{ rules: { a: { seat: 'fake', tier: 'top' } } }, /rule "a" names a tier, and "fake" is no vendor that has models for one/],
+    [{ default: ROLE, calls: { 1: { seat: 'codex', model: 'm', tier: 'top' } } }, /names a model \("m"\) and a tier \("top"\)/],
+    [{ default: ROLE, calls: { 1: { seat: 'codex', tier: 'huge' as 'top' } } }, /names a tier that does not exist: "huge"/],
     // The fallback is looked at too, though this run may never come to it.
     [{ default: ROLE, codex: { fallback: { seat: 'claude', tier: 'tpo' as 'top' } } }, /rule "codex\.fallback" names a tier that does not exist/],
   ]

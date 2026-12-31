@@ -12,6 +12,7 @@ import { git, realOf } from './paths.ts'
 import { pathsOf } from './preflight.ts'
 import { modelsOf } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
+import { pingName } from './seats/claudeping.ts'
 
 // ---------- the three options ----------
 export type Gate = { show: boolean; expect?: string; runIdFile?: string }
@@ -140,4 +141,4 @@ export const LOOK_GOOD_MS = 10 * 60_000
 // What Claude's figures leave to the start, since a look makes no ping. `ageMin`: null when there are none.
 // `now`: they are too old as the look is made; else they will be within the time the look is good for.
 export const pingNote = (ageMin: number | null, now: boolean): string =>
-  `${ageMin === null ? "Nothing is known of Claude's windows" : `Claude's figures are ${ageMin} min old`}: the start ${now ? 'first makes one small paid Haiku call' : 'may make one small paid Haiku call first,'} for newer ones, not counted in the cap, and goes by what they show`
+  `${ageMin === null ? "Nothing is known of Claude's windows" : `Claude's figures are ${ageMin} min old`}: the start ${now ? `first makes one small paid ${pingName()} call` : `may make one small paid ${pingName()} call first,`} for newer ones, not counted in the cap, and goes by what they show`
