@@ -229,12 +229,14 @@ export const mergedInto = (prs: PullRequest[] | undefined, base: string): PullRe
 export const openInto = (prs: PullRequest[] | undefined, base: string): PullRequest | undefined => prs?.find((p) => p.state === 'OPEN' && p.baseRefName === base)
 
 const STANDINGS_LIMIT = 100
+// A whole commit id, of either length git has.
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
 /**
  * What the checks of these open pull requests into `base` came to, and whether each has conflicts: one
  * `gh pr list` call for all of them, and none where there is none to ask for. Each that was asked for is
- * in the answer; one that could not be read is there as not known, and so is one that this answer has at
- * another head than the list it came from: what is said of it would be of two commits.
+ * in the answer; one that could not be read is there as not known. So is one of which this answer and the
+ * list it came from do not name one and the same whole commit: nobody could say what the checks are of.
  */
 export function standings(repo: string, base: string, pulls: Pick<PullRequest, 'number' | 'headRefOid'>[], run: Runner): Map<number, Standing> {
   if (pulls.length === 0) return new Map()
@@ -243,7 +245,9 @@ export function standings(repo: string, base: string, pulls: Pick<PullRequest, '
   const why = got.known ? `it is not in the list of open pull requests into ${base} that gh gave` : got.why
   const unknown = (why: string): Standing => ({ head: null, checks: { is: 'not known', why }, conflicts: 'not known' })
   return new Map(pulls.map(({ number, headRefOid }) => {
-    const s = read.get(number) ?? unknown(why)
-    return [number, s.head !== null && headRefOid !== undefined && s.head !== headRefOid ? unknown('it moved while it was read') : s]
+    const s = read.get(number)
+    if (s === undefined) return [number, unknown(why)]
+    if (!COMMIT.test(s.head ?? '') || !COMMIT.test(headRefOid ?? '')) return [number, unknown('gh did not say which commit it stands at')]
+    return [number, s.head === headRefOid ? s : unknown('it moved while it was read')]
   }))
 }

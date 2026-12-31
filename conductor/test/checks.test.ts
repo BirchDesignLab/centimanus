@@ -150,19 +150,24 @@ test('one call for all of them, and none where there is none to ask for', () => 
   assert.equal(standings('r', 'main', [], none.run).size, 0)
   assert.deepEqual(none.calls, [])
   const r = asked(JSON.stringify([PASSED, RUNNING]))
-  const got = standings('r', 'main', [{ number: 196 }, { number: 197 }], r.run)
+  const heads = [PASSED, RUNNING].map((p) => ({ number: (p as { number: number }).number, headRefOid: (p as { headRefOid: string }).headRefOid }))
+  const got = standings('r', 'main', heads, r.run)
   assert.deepEqual(r.calls, [['pr', 'list', '--state', 'open', '--base', 'main', '--limit', '100', '--json', 'number,headRefOid,mergeable,statusCheckRollup']])
   assert.deepEqual([...got].map(([n, s]) => [n, s.checks.is]), [[196, 'passed'], [197, 'running']])
 })
 
-test('where the two answers name another head for one pull request, its checks and conflicts are not known', () => {
-  const list = JSON.stringify([{ number: 5, headRefOid: 'b'.repeat(40), mergeable: 'CONFLICTING', statusCheckRollup: [check('a', 'FAILURE')] }])
-  const of = (headRefOid?: string, out = list) => standings('r', 'main', [{ number: 5, ...(headRefOid ? { headRefOid } : {}) }], asked(out).run).get(5)
-  assert.deepEqual(of('a'.repeat(40)), { head: null, checks: { is: 'not known', why: 'it moved while it was read' }, conflicts: 'not known' })
-  assert.equal(of('b'.repeat(40))?.checks.is, 'failed')
-  // Where one of them names no head there is nothing to hold it to.
-  assert.equal(of()?.checks.is, 'failed')
-  assert.equal(of('a'.repeat(40), list.replace('headRefOid', 'x'))?.checks.is, 'failed')
+test('checks and conflicts are known only where both answers name one and the same whole commit', () => {
+  const [a, b] = ['a'.repeat(40), 'b'.repeat(40)]
+  const of = (listed: string | undefined, read: unknown, conclusion: string) =>
+    standings('r', 'main', [{ number: 5, ...(listed === undefined ? {} : { headRefOid: listed }) }], asked(JSON.stringify([{ number: 5, headRefOid: read, mergeable: 'CONFLICTING', statusCheckRollup: [check('a', conclusion)] }])).run).get(5)
+  const unknown = (why: string) => ({ head: null, checks: { is: 'not known', why }, conflicts: 'not known' })
+  for (const [conclusion, is] of [['SUCCESS', 'passed'], ['FAILURE', 'failed']] as const) {
+    assert.deepEqual([of(a, a, conclusion)?.checks.is, of(a, a, conclusion)?.conflicts], [is, 'yes'])
+    assert.deepEqual(of(a, b, conclusion), unknown('it moved while it was read'))
+    for (const bad of [undefined, '', a.slice(0, 7), `${a}0`, 'x'.repeat(40), null, 4]) assert.deepEqual(of(a, bad, conclusion), unknown('gh did not say which commit it stands at'), `the second says ${bad}`)
+    for (const bad of [undefined, '', a.slice(0, 7), 'x'.repeat(40)]) assert.deepEqual(of(bad, a, conclusion), unknown('gh did not say which commit it stands at'), `the list says ${bad}`)
+    assert.deepEqual(of('abc', 'abc', conclusion), unknown('gh did not say which commit it stands at'), 'the same half of one in both')
+  }
 })
 
 test('what cannot be read is not known for each that was asked for, never a throw and never none', () => {
