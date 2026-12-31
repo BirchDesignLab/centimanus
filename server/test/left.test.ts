@@ -12,8 +12,8 @@ import { decidable } from '../../engine/src/continue.ts'
 import { LEFT_BYTES, LEFT_MOST, leftFor, leftIn, readLeft } from '../src/left.ts'
 import type { EngineRun, GoRun, RunLeft } from '../src/types.ts'
 
-type Run = Pick<EngineRun, 'script' | 'how' | 'next' | 'what' | 'stopPoint'>
-const run = (over: Partial<Run> = {}): EngineRun => ({ script: 'sdd-task.js', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'ruler-review', ...over }) as EngineRun
+type Run = Pick<EngineRun, 'script' | 'how' | 'next' | 'what' | 'stopPoint' | 'stoppedTask'>
+const run = (over: Partial<Run> = {}): EngineRun => ({ script: 'sdd-task.js', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'ruler-review', stoppedTask: null, ...over }) as EngineRun
 const known = (l: RunLeft): Extract<RunLeft, { known: true }> => (l.known ? l : assert.fail(l.why))
 
 // In the forms the kit's scripts leave them (scripts/probes/kit-decide.mjs runs them).
@@ -62,11 +62,22 @@ test('a result that says another end than the journal is not gone by', () => {
     [run({ stopPoint: null }), { stopped, escalated }],
     [run(), { status: 'parked', stopped, escalated }],
     [run({ script: 'sdd-wave.js' }), { status: 'stopped', stop: { stopped: 'implementer' } }],
+    [run({ script: 'sdd-wave.js', stoppedTask: '3' }), { status: 'stopped', stop: { task: 4, stopped, escalated } }],
+    [run({ script: 'sdd-wave.js', stoppedTask: '3' }), { status: 'stopped', stop: { stopped, escalated } }],
+    [run({ script: 'sdd-wave.js', next: 'new-wave', what: 'parked', stopPoint: null, stoppedTask: '3' }), { status: 'parked', stop: { task: 4, status: 'parked', parked } }],
     [run({ script: 'sdd-wave.js', next: 'new-wave', what: 'parked', stopPoint: null }), { status: 'stopped', stop: {} }],
   ] as [EngineRun, object][]) {
     const l = leftIn(r, result, null)
     assert.match(l.known ? 'known' : l.why, /does not say the end/, JSON.stringify(result))
   }
+})
+
+test('a finding that comes twice with other words is not clear, also past where it is cut for the page; the same one twice is one', () => {
+  const long = (end: string): object => ({ item: 'S1', text: `${'x'.repeat(3000)}${end}` })
+  assert.equal(known(leftIn(run(), { stopped, escalated: [long('a'), long('a')] }, null)).decide.length, 1)
+  const l = leftIn(run(), { stopped, escalated: [long('a'), long('b')] }, null)
+  assert.match(l.known ? 'known' : l.why, /S1 comes twice, with other words/)
+  assert.equal(known(leftIn(run({ script: 'sdd-wave.js', stoppedTask: '3' }), { status: 'stopped', stop: { task: 3, stopped, escalated } }, null)).decide.length, 2)
 })
 
 test('it is bounded in number: more to rule on than that is not offered, and more to show is counted', () => {
@@ -141,11 +152,32 @@ test('what is asked goes with what was left: each finding once and no other, or 
   write({ stopped, escalated: [{ ...escalated[0], text: 'which file?' }, escalated[1]] })
   const second = await of(ask('spec:S2', 'IC1'))
   assert.ok(!second.startsWith('no') && second !== first)
+  // What is compared is the file, not the words as they were cut for the page.
+  const long = (end: string): object => ({ stopped, escalated: [{ item: 'IC1', text: `${'x'.repeat(3000)}${end}` }] })
+  write(long('a'))
+  const cut = await of(ask('IC1'))
+  write(long('b'))
+  assert.ok(!cut.startsWith('no') && (await of(ask('IC1'))) !== cut)
   assert.match(await of(ask('IC1'), run(), null), /^no: .*not known here/)
   assert.match(await of(ask('IC1'), null), /^no/)
   const review = run({ script: 'branch-review.js', next: 'fresh-review', stopPoint: 'minorsOnly' })
   write({ ...minors, reviewedSha: HEAD })
+  fs.writeFileSync(path.join(dir, 'args.json'), JSON.stringify({ head: HEAD }))
+  fs.writeFileSync(path.join(dir, 'journal.jsonl'), `${JSON.stringify({ type: 'run_end', outcome: {} })}\n`)
+  const same = await of({ run: 'en_x' }, review)
+  write({ ...minors, reviewedSha: HEAD, concerns: ['one more'] })
+  assert.ok(!same.startsWith('no') && (await of({ run: 'en_x' }, review)) !== same)
+  fs.rmSync(path.join(dir, 'args.json'))
   assert.match(await of({ run: 'en_x' }, review), /^no: .*not made again with the args it has/)
+  // A new wave reads its tasks and the lines it carries from there.
+  const parkedWave = run({ script: 'sdd-wave.js', next: 'new-wave', what: 'parked', stopPoint: null, stoppedTask: '3' })
+  const wave = (carried: string[]): object => ({ status: 'parked', stop: { task: 3, status: 'parked', parked }, tasks: [{ task: 3, status: 'parked' }], carried })
+  write(wave([]))
+  const none = await of({ run: 'en_x' }, parkedWave)
+  write(wave(['a line']))
+  const some = await of({ run: 'en_x' }, parkedWave)
+  assert.ok(none !== '' && ![none, some].some((l) => l.startsWith('no')) && some !== none)
+  assert.match(await of({ run: 'en_x' }, { ...parkedWave, stoppedTask: '4' }), /^no: .*does not say the end/)
   // A run whose way on is as it is, and that left no result, is read for nothing.
   assert.equal(await of({ run: 'en_x' }, run({ how: 'threw', next: null }), null), '')
 })
