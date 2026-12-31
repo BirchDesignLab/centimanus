@@ -249,6 +249,41 @@ test('a run that died: what it left first, its folder only under that and by a c
   assert.doesNotMatch(held, /See what it left|Start the step again/, 'nor for a step somebody else has')
 })
 
+test('what could not be read of a run is asked for again when its row or the view next changes, once for each change, and what was read is not', async (t) => {
+  const b = await browser(t)
+  const { StopSaid } = await b.module('/src/build/Go.tsx')
+  const react = await load('react')
+  // React's own place for the hooks of the component that is drawn: one that runs an effect when what it hangs on changes.
+  const inner = react.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const had: unknown[][] = []
+  let answer: RunLeft | null = null
+  let asked = 0
+  globalThis.fetch = (async () => (asked++, answer ? new Response(JSON.stringify(answer)) : Promise.reject(new TypeError('fetch failed')))) as typeof fetch
+  const draw = async (row: object, view: object): Promise<void> => {
+    let n = 0
+    const before = inner.H
+    inner.H = { useSyncExternalStore: (_: unknown, get: () => unknown) => get(), useEffect: (run: () => void, on: unknown[]) => { const i = n++; if (!had[i] || on.some((x, k) => x !== had[i]?.[k])) { had[i] = on; run() } } }
+    try {
+      StopSaid({ run: RUN, stop: { kind: 'decide', says: 'x', show: true }, terminal: true, row, view })
+    } finally {
+      inner.H = before
+    }
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  const [row, view] = [{}, {}]
+  await draw(row, view)
+  assert.equal(asked, 1)
+  for (let i = 0; i < 3; i++) await draw(row, view)
+  assert.equal(asked, 1, 'drawn again by its own failure, it does not ask in a loop')
+  await draw({}, view)
+  assert.equal(asked, 2, 'the row changed')
+  answer = { known: true, decide: [], others: [], more: 0, problem: null, asIs: null }
+  await draw(row, {})
+  assert.equal(asked, 3, 'the view changed')
+  await draw({}, {})
+  assert.equal(asked, 3, 'it is read now')
+})
+
 test('a dead run over finished work, or a dead review: what died is said, its folder can be given back, and the step is not offered again', async (t) => {
   const b = await browser(t)
   const dead = (over = {}) => run(RUN, { ownerAlive: known(false), ...over })

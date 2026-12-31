@@ -6,7 +6,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import type { LeftItem } from '../../../server/src/types.ts'
+import type { LeftItem, RowEngine, WorkView } from '../../../server/src/types.ts'
 import { goClear, goStop, isPaired, onPairing, sayDone, sayRule } from '../api.ts'
 import { PairingForm } from '../Wire.tsx'
 import { doAct, goOn, lookAt, readLeft, type, useBox, useLefts, useRefusedKey } from './goStore.ts'
@@ -156,8 +156,11 @@ export function StartStep({ at, step, fill, after = null, onChanged }: { at: At;
 
 const runKey = (run: string): string => JSON.stringify(['run', run])
 
-/** Which stop a run came to, and what it left, for everybody. `terminal`: the command too, where there is no act. */
-export function StopSaid({ run, stop, terminal }: { run: string; stop: Stop; terminal: boolean }) {
+/**
+ * Which stop a run came to, and what it left, for everybody. `terminal`: the command too, where there is no act.
+ * `row` and `view` are what it is drawn from: with a new one of either, what could not be read is asked for again.
+ */
+export function StopSaid({ run, stop, terminal, row, view = null }: { run: string; stop: Stop; terminal: boolean; row: RowEngine | null | undefined; view?: WorkView | null }) {
   const { show } = stop
   const left = useLefts().get(run) ?? null
   // Where there is a control for each, its words are there.
@@ -165,6 +168,9 @@ export function StopSaid({ run, stop, terminal }: { run: string; stop: Stop; ter
   useEffect(() => {
     if (show) void readLeft(run)
   }, [run, show])
+  useEffect(() => {
+    if (show) void readLeft(run, true)
+  }, [run, show, row, view])
   return (
     <div className="go">
       <p className="build__text">{stop.says}</p>

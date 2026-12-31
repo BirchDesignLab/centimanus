@@ -48,7 +48,7 @@ export function Sheet({ detail, now, revision, onAct, onBack, wireSection }: Pro
   const found = useLefts().get(row.id) ?? null
   const settle = stop && (
     <>
-      <StopSaid run={row.id} stop={stop} terminal />
+      <StopSaid run={row.id} stop={stop} terminal row={row.engine} />
       {offers(stop, found) && (
         <Own to="To do it here">
           <GoOnRun run={row.id} stop={stop} left={leftOf(row.engine)} onChanged={() => {}} />

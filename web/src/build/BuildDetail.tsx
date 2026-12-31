@@ -60,7 +60,7 @@ function actOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows, 
 
 function SaidOn({ view, w, stale, rows }: { view: WorkView; w: WorkWaiting; stale: Stale | null; rows: Rows }) {
   const s = stopOn(view, w, stale, rows)
-  return s && <StopSaid run={s.run} stop={s.stop} terminal={false} />
+  return s && <StopSaid run={s.run} stop={s.stop} terminal={false} row={rows.get(s.run)} view={view} />
 }
 
 // The commands of one thing that waits, or why none is offered.

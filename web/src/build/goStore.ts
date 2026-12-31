@@ -52,8 +52,13 @@ const heard = (a: { ok: boolean; key?: boolean; error?: string }): void => {
 // What each run left, as it was last read.
 let lefts: ReadonlyMap<string, RunLeft> = new Map()
 export const useLefts = (): ReadonlyMap<string, RunLeft> => useSyncExternalStore(watch, () => lefts, () => lefts)
-export async function readLeft(run: string): Promise<void> {
+const readingLeft = new Set<string>()
+/** `again`: only if it was read before and could not be. */
+export async function readLeft(run: string, again = false): Promise<void> {
+  if (readingLeft.has(run) || (again && lefts.get(run)?.known !== false)) return
+  readingLeft.add(run)
   const left = await getLeft(run).catch((): RunLeft => ({ known: false, why: LOST }))
+  readingLeft.delete(run)
   lefts = new Map(lefts).set(run, left)
   for (const tell of watching) tell()
 }
