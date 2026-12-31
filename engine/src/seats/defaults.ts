@@ -6,11 +6,13 @@
 // seats are Claude Sonnet, review seats Codex (the models are in tiers.ts), and every other seat
 // keeps the kit's own choice: a Claude rule with no model or effort leaves both to the script.
 // Amended 12-18-26 (issue #90): a rule names no effort except the review labels (`review`,
-// `reviewer*`: Codex high), and on Codex the head checks (low); every other call takes the effort the
-// kit asks for its role (implementer, fixer, re-review medium, ruler and gate low on lean, raised by
-// the kit's own risk tiers). The labels
-// are the ones the kit's scripts give their calls (read in .claude/sdd-kit, kit 0.2.1, and the
-// same in every kit version in kit.ts's KIT_VERSIONS):
+// `reviewer*`: Codex high); every other call takes the effort the kit asks for its role (implementer,
+// fixer, re-review medium, ruler and gate low on lean, raised by the kit's own risk tiers).
+// Amended 12-31-26 (issue #124): on Codex each of those calls takes the model of the tier the kit asks
+// for its role (tiers.ts; modelTierOf in kit.ts), where all had run on one. Two are pinned: the
+// reviewers (top, high), and the build and fix seats (build, the kit's effort), as Claude's are to Sonnet.
+// The labels are the ones the kit's scripts give their calls (read in .claude/sdd-kit, kit 0.2.1, and
+// the same in every kit version in kit.ts's KIT_VERSIONS):
 //   sdd-task       implementer, implementer-retry, implementer-continue; fixer-pre, fixer-r<r>;
 //                  review; re-review-r<r>. Its own: verify-head-*, gate-*, ruler-*, checker*,
 //                  progress-*.
@@ -18,14 +20,15 @@
 //                  re-reviewer; fixer, fixer-retry. Its own: verify-head-*, ruler, progress.
 //   sdd-wave       verify-head-t<n> of its own, and sdd-task's labels in the tasks it runs.
 // The fix rounds are named only through the second: from the third on sdd-task may give the
-// round to its escalated fixer under the same label, so those rounds keep the kit's choice.
+// round to its escalated fixer under the same label, so on Claude those rounds keep the kit's choice.
+// With 'codex-only' they are Codex's, and pinned as the first two are.
 //
 // Codex's fallback, Claude Opus high, is in the map only when the paid-run ask named it (--fallback):
 // without it, a run where Codex has no room, or figures too old, stops at precondition (decision 21).
 
 import { KIT_SCRIPTS } from '../kit.ts'
 import type { SeatMap, SeatRule } from '../runtime.ts'
-import { CLAUDE_FALLBACK, CODEX_MODEL } from './tiers.ts'
+import { CLAUDE_FALLBACK, CODEX_MODEL, CODEX_SEAT } from './tiers.ts'
 import { VENDORS } from './vendors.ts'
 
 export { KIT_SCRIPTS, CODEX_MODEL }
@@ -49,12 +52,11 @@ const claude = VENDORS.claude.models
 const codex = VENDORS.codex.models
 const all = (labels: string[], rule: SeatRule): Record<string, SeatRule> => Object.fromEntries(labels.map((l) => [l, rule]))
 // Codex checks, whoever builds.
-const checkedByCodex = (build: SeatRule): Record<string, SeatRule> => ({ ...all(BUILD_LABELS, build), ...all(REVIEW_LABELS, codex.review), ...all(RECHECK_LABELS, codex.build) })
+const checkedByCodex = (build: SeatRule): Record<string, SeatRule> => ({ ...all(BUILD_LABELS, build), ...all(REVIEW_LABELS, codex.review), ...all(RECHECK_LABELS, CODEX_SEAT) })
 
 export const KIT_SEATS: SeatMap = { default: { seat: 'claude' }, rules: checkedByCodex(claude.build) }
 export const KIT_SEATS_CODEX_BUILDS: SeatMap = { default: { seat: 'claude' }, rules: checkedByCodex(codex.build) }
-// The kit asks Haiku for its head checks with no effort; Codex always takes one, so they go low.
-export const KIT_SEATS_CODEX_ONLY: SeatMap = { default: codex.build, rules: { ...checkedByCodex(codex.build), 'verify-head*': codex.headCheck } }
+export const KIT_SEATS_CODEX_ONLY: SeatMap = { default: CODEX_SEAT, rules: { ...checkedByCodex(codex.build), 'fixer-r*': codex.build, 'verify-head*': codex.headCheck } }
 export const KIT_SEATS_CLAUDE_ONLY: SeatMap = { default: { seat: 'claude' } }
 export const KIT_FALLBACK: SeatRule = CLAUDE_FALLBACK
 const MAPS: Record<Builds, SeatMap> = { claude: KIT_SEATS, 'claude-only': KIT_SEATS_CLAUDE_ONLY, codex: KIT_SEATS_CODEX_BUILDS, 'codex-only': KIT_SEATS_CODEX_ONLY }

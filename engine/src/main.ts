@@ -229,7 +229,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, realOf, within } from './paths.ts'
-import { pathsOf, vendorsIn } from './preflight.ts'
+import { fallbackOf, pathsOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
@@ -250,7 +250,7 @@ import type { Seat } from './seats/types.ts'
 import { DEFAULT_VENDOR, VENDORS, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { writeDied } from './signals.ts'
-import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, takeGate } from './show.ts'
+import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, saidPing, takeGate, withPing } from './show.ts'
 import type { Facts, Gate, Look } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
@@ -376,7 +376,7 @@ async function waveCommand(argv: string[]): Promise<number> {
     if ('refused' in p || p.failed === 0 || p.how === 'capped' || p.how === 'interrupted' || (p.how === 'returned' && p.next === 'nothing')) break
     say('')
     say(`${p.failed} call(s) failed in run ${got.runId}: going on from it, try ${tries + 1} of ${w.retries}`)
-    got = await goOn(got.runId, [], [], tries + 1)
+    got = await goOn(got.runId, [], [], tries + 1, undefined, w.gate.expect !== undefined)
   }
   const p = readPrior(dataDir(), got.runId)
   const complete = !('refused' in p) && p.how === 'returned' && p.outcome?.what === 'complete'
@@ -468,10 +468,11 @@ async function continueCommand(argv: string[]): Promise<number> {
   return briefOutcome(got.end.how, 'refused' in p ? 0 : p.failed, finish, !('refused' in p) && p.outcome?.what === 'stopped').complete ? 0 : 3
 }
 
-// Starts the run that goes on from another.
-async function goOn(runId: string, answers: string[], rest: string[], retry?: number, gate?: Gate): Promise<Launched> {
+// Starts the run that goes on from another. `noPing`: it is a wave's own next try, and the wave was held to a
+// look, which cannot have said what this one would pay beside the cap: the figures there are stand.
+async function goOn(runId: string, answers: string[], rest: string[], retry?: number, gate?: Gate, noPing = false): Promise<Launched> {
   const next = await onFrom(runId, answers, rest, retry)
-  return launch(next.o, next.follows, undefined, gate ? { gate } : {})
+  return launch(next.o, next.follows, undefined, { ...(gate ? { gate } : {}), noPing })
 }
 
 // What the run that goes on from another is launched with. `rest`: run's own options, named again.
@@ -743,8 +744,8 @@ async function branchCommand(argv: string[]): Promise<number> {
 // it), and the row's name in the inbox, when it is not the brief's. `asked`: the limits and seats were
 // just said, by the ask of a branch, and are not said again. `gate`: --show, --expect, --run-id-file.
 // `then` and `options`: what the command does beyond the run itself, for the digest. `pass`: what a
-// start passes as --name to be the launch that was looked at.
-type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string }
+// start passes as --name to be the launch that was looked at. `noPing`: goOn says why.
+type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; noPing?: boolean }
 
 // A launch worked out, with nothing started, said or written: all that a look shows and a start runs.
 async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}) {
@@ -794,11 +795,11 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     maxAtOnce: o.atOnce,
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
-    ...(expect === undefined ? {} : { confirm: () => [differs(expect, facts())].filter((r) => r !== null) }),
+    ...(expect === undefined ? {} : { confirm: () => [differs(expect, facts())].filter((r) => r !== null), pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}) },
     ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
-    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
+    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() && !own.noPing ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
   }
   return {
     spec, facts, limits, args, named, readOnly, web, gitDir, outside, isBrief, name: rowName,
@@ -817,14 +818,16 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const had = readClaudeLimits(p.spec.guard.data)
   const a = (p.args !== null && typeof p.args === 'object' ? p.args : {}) as { wave?: unknown; tasks?: unknown }
   const wave = typeof a.wave === 'string' && Array.isArray(a.tasks) ? `wave ${a.wave}: task ${a.tasks.map((t) => String((t as { task?: unknown } | null)?.task)).join(', ')}` : null
+  const falls = vendorsIn(p.spec.seatMap).some((v) => rowOf(fallbackOf(p.spec.seatMap, v)?.seat ?? '')?.models.ping)
+  // By the time the start may be made, not only by now: what was not said here is not to be paid there.
+  const notChecked = p.spec.guard.ping && (c.claude || falls) && wantsPing(had, now + LOOK_GOOD_MS, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, p.limits.claude.budget.pingAfterMin), !c.claude)] : []
   const out: Look = {
-    digest: launchDigest(facts), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
+    digest: withPing(launchDigest(facts), notChecked.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
     repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap,
     follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
     seats: p.seats, problems: c.reasons,
     notes: [...(follows?.says ?? []), ...c.notes, ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
-    // By the time the start may be made, not only by now: what was not said here is not to be paid there.
-    notChecked: p.spec.guard.ping && c.claude && wantsPing(had, now + LOOK_GOOD_MS, p.limits.claude.budget.pingAfterMin) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, p.limits.claude.budget.pingAfterMin))] : [],
+    notChecked,
   }
   print(JSON.stringify(out, null, 2))
   return 0

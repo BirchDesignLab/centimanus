@@ -8,7 +8,7 @@ import { BRIEF_SCRIPT } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { noGate, takeGate } from './show.ts'
 import type { Gate } from './show.ts'
-import { CLAUDE_FALLBACK } from './seats/tiers.ts'
+import { CLAUDE_FALLBACK, MODEL_TIERS, isModelTier } from './seats/tiers.ts'
 import { VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { FLAGS_ALONE } from './wave.ts'
@@ -32,7 +32,7 @@ export type BriefOptions = {
 // Where the brief comes from, injected so a test reads nothing of this machine.
 export type BriefIO = { readFile: (file: string) => string; readStdin: () => string }
 
-export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
+export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m> | --tier <probe|small|build|top>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
 
 // The most characters of a brief's first heading or line taken as its name.
 const NAME_MAX = 80
@@ -48,7 +48,7 @@ export function nameOf(text: string): string {
 const NOT_TAKEN = ['--cwd', '--args', '--seats']
 
 export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
-  const o: { file?: string; on?: string; repo?: string; cap?: string; model?: string; effort?: string; name?: string; readOnly: boolean; web: boolean; then: Then | null; rest: string[] } = { readOnly: false, web: false, then: null, rest: [] }
+  const o: { file?: string; on?: string; repo?: string; cap?: string; model?: string; tier?: string; effort?: string; name?: string; readOnly: boolean; web: boolean; then: Then | null; rest: string[] } = { readOnly: false, web: false, then: null, rest: [] }
   const gate = noGate()
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
@@ -61,6 +61,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
     else if (a === '--repo') o.repo = next()
     else if (a === '--cap') o.cap = next()
     else if (a === '--model') o.model = next()
+    else if (a === '--tier') o.tier = next()
     else if (a === '--effort') o.effort = next()
     else if (a === '--name') o.name = next()
     else if (a === '--read-only') o.readOnly = true
@@ -89,12 +90,16 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   if (o.web && !o.readOnly && cap < 2) throw new Error('--cap must be 2 or more with --web: a writable web brief makes two calls, a reader with the web and then a writer without it')
   if (o.then && o.readOnly) throw new Error('--then cannot go with --read-only: a read-only brief commits nothing, so there is nothing to push')
   if (o.name !== undefined && o.name.trim() === '') throw new Error('--name is empty')
+  if (o.tier !== undefined && o.model !== undefined) throw new Error('--tier and --model both name the model: give one of them')
+  if (o.tier !== undefined && !isModelTier(o.tier)) throw new Error(`--tier must be ${MODEL_TIERS.slice(0, -1).join(', ')} or ${MODEL_TIERS.at(-1)}, not "${o.tier}"`)
   const text = o.file === '-' ? io.readStdin() : io.readFile(o.file)
   if (text.trim() === '') throw new Error(`the brief is empty: ${o.file === '-' ? 'nothing came on stdin' : o.file}`)
-  const dflt = VENDORS[o.on].models.brief
+  // A tier is its model from here on, so the kept seat map, and what goes on from the run, name that one.
+  const { tiers, models: { brief: dflt } } = VENDORS[o.on]
+  const tier = o.tier === undefined ? undefined : tiers[o.tier]
   return {
     text, on: o.on, repo: path.resolve(o.repo), cap,
-    model: o.model ?? dflt.model, effort: o.effort ?? dflt.effort,
+    model: tier?.model ?? o.model ?? dflt.model, effort: o.effort ?? tier?.effort ?? dflt.effort,
     name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, gate, rest: o.rest,
   }
 }

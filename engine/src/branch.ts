@@ -12,10 +12,11 @@ import { JOURNAL_FILE, readJournal } from './journal.ts'
 import type { Line } from './journal.ts'
 import { git } from './paths.ts'
 import { rulesOf, runFolder } from './preflight.ts'
-import { run } from './runtime.ts'
+import { run, sentOf } from './runtime.ts'
 import type { RunEnd, SeatMap, SeatRule, Walked } from './runtime.ts'
+import { MODEL_TIERS } from './seats/tiers.ts'
 import type { Seat } from './seats/types.ts'
-import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor, rowOf } from './seats/vendors.ts'
+import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor, rowOf, tiersText } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { catchStrays } from './strays.ts'
 
@@ -422,9 +423,15 @@ export const seatName = (r: SeatRule): string => `${r.seat}${r.model ? ` ${r.mod
 // first run's Codex seats may have gone to its fallback). A model or effort the rule leaves to the
 // script is known only from a call that ran by that rule.
 export function laterSeat(rule: SeatRule, was: SeatRule): string {
-  if (rule.seat === was.seat && (rule.model === undefined || rule.model === was.model) && (rule.effort === undefined || rule.effort === was.effort)) return seatName(was)
-  const left = [...(rule.model || !rowOf(rule.seat)?.scriptModel ? [] : ['model']), ...(rule.effort ? [] : ['effort'])]
-  return `${seatName(rule)}${left.length ? `, the ${left.join(' and ')} the script asks for` : ''}, was ${seatName(was)}`
+  const row = rowOf(rule.seat)
+  // The role's own tier is not on record. The model the call ran on stands while two tiers share it; one
+  // that a single tier has may have been another tier's before the table was changed.
+  const byRole = rule.tier === 'role' && row !== null
+  const model = byRole ? undefined : sentOf(rule, {}).model
+  const same = byRole ? MODEL_TIERS.filter((t) => row.tiers[t].model === was.model).length > 1 : model === undefined || model === was.model
+  if (rule.seat === was.seat && same && (rule.effort === undefined || rule.effort === was.effort)) return seatName(was)
+  const left = [...(byRole ? [`model of the tier (${tiersText(row, 'model')})`] : model || !row?.scriptModel ? [] : ['model']), ...(rule.effort ? [] : ['effort'])]
+  return `${seatName({ ...rule, model })}${left.length ? `, the ${left.join(' and ')} the script asks for` : ''}, was ${seatName(was)}`
 }
 
 // The calls before this one that were unfinished as it began: not ended, or with any line of theirs

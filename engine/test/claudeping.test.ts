@@ -9,7 +9,7 @@ import { keepClaudeLimits, readClaudeLimits } from '../src/budget.ts'
 import { roomCommand, seams } from '../src/main.ts'
 import { preflight } from '../src/preflight.ts'
 import type { Guard, Launch } from '../src/preflight.ts'
-import { PING_MODEL, PING_PROMPT, pingClaude, pingLine, wantsPing } from '../src/seats/claudeping.ts'
+import { PING_PROMPT, pingClaude, pingLine, wantsPing } from '../src/seats/claudeping.ts'
 import type { Ping } from '../src/seats/claudeping.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import { parseSet, readLimits, setLimit } from '../src/seats/room.ts'
@@ -33,7 +33,7 @@ test("the ping: one Haiku call, read-only, with a one-word prompt; the windows i
   const seat = fakeSeat('claude', () => ({ output: 'ok', limits: heard }))
   const p = await pingClaude(r.data, seat)
   assert.equal(seat.calls.length, 1)
-  assert.deepEqual([seat.calls[0]?.model, seat.calls[0]?.prompt, seat.calls[0]?.writable, seat.calls[0]?.label], [PING_MODEL, PING_PROMPT, false, 'ping'])
+  assert.deepEqual([seat.calls[0]?.model, seat.calls[0]?.prompt, seat.calls[0]?.writable, seat.calls[0]?.label], ['haiku', PING_PROMPT, false, 'ping'])
   assert.ok(fs.existsSync(path.join(r.data, 'engine-room', 'pings')), 'its raw output is kept under the room folder')
   assert.equal(fs.existsSync(seat.calls[0]?.cwd as string), false, 'its own folder is gone after')
   assert.equal(p.ok, true)
