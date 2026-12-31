@@ -15,8 +15,7 @@ import { rulesOf, runFolder } from './preflight.ts'
 import { run } from './runtime.ts'
 import type { RunEnd, SeatMap, SeatRule, Walked } from './runtime.ts'
 import type { Seat } from './seats/types.ts'
-import { claudeEffort, codexEffort } from './seats/effort.ts'
-import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CODEX_EFFORT, CODEX_MODEL } from './seats/tiers.ts'
+import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { catchStrays } from './strays.ts'
 
@@ -153,7 +152,7 @@ export async function walk(o: { runId: string; script: string; args: unknown; cw
   let at: Walked | null = null
   try {
     const seats: Record<string, Seat> = {}
-    for (const name of ['claude', ...rulesOf(o.seatMap).map(([, r]) => r.seat)]) {
+    for (const name of [DEFAULT_VENDOR, ...rulesOf(o.seatMap).map(([, r]) => r.seat)]) {
       seats[name] = { name, run: () => { throw new Error('a walk calls no seat') } }
     }
     const end = await run({
@@ -379,7 +378,7 @@ export function parseBranch(argv: string[]): BranchOptions {
   const cap = capped === undefined ? undefined : Number(capped)
   if (cap !== undefined && (!Number.isInteger(cap) || cap < 1)) throw new Error(`--cap must be a whole number of 1 or more, not "${capped}"`)
   const on = given.get('--on')
-  if (on !== undefined && on !== 'claude' && on !== 'codex') throw new Error(`--on must be claude or codex, not "${on}"`)
+  if (on !== undefined && !isVendor(on)) throw new Error(`--on must be ${VENDOR_NAMES.join(' or ')}, not "${on}"`)
   const v = (flag: string, key: 'model' | 'effort' | 'prompt' | 'args' | 'fromCommit' | 'repo') => (given.has(flag) ? { [key]: given.get(flag) as string } : {})
   return {
     runId, at, showPrompt, ...(cap === undefined ? {} : { cap }), ...(on ? { on } : {}),
@@ -389,25 +388,20 @@ export function parseBranch(argv: string[]): BranchOptions {
 }
 
 // ---------- the changed call ----------
-const DEFAULTS = {
-  claude: { model: CLAUDE_BUILD.model as string, effort: CLAUDE_BRIEF_EFFORT },
-  codex: { model: CODEX_MODEL, effort: CODEX_EFFORT },
-}
-
 // The changed call's seat: what is not named stays as the call really ran, except that another
 // vendor without --model takes that vendor's brief default, and its effort too when the call had none.
 export function changedRule(was: SeatRule, o: Pick<BranchOptions, 'on' | 'model' | 'effort'>): SeatRule {
   const seat = o.on ?? was.seat
-  const moved = o.on !== undefined && o.on !== was.seat ? DEFAULTS[o.on] : null
+  const moved = o.on !== undefined && o.on !== was.seat ? VENDORS[o.on].models.brief : null
   const model = o.model ?? (moved ? moved.model : was.model)
   const effort = o.effort ?? was.effort ?? moved?.effort
   return { seat, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
 }
 
-// Whether two seats are sent the same: the effort as the vendor is given it (seats/effort.ts), so a
+// Whether two seats are sent the same: the effort as the vendor's program is given it, so a
 // change the seat would never see is not paid for as one.
 export function sameSeat(a: SeatRule, b: SeatRule): boolean {
-  const sent = (r: SeatRule) => [r.seat, r.model, r.seat === 'claude' ? claudeEffort(r.model, r.effort) : codexEffort(r.effort)].join('\u0000')
+  const sent = (r: SeatRule) => [r.seat, r.model, isVendor(r.seat) ? VENDORS[r.seat].effort(r.model, r.effort) : r.effort].join('\u0000')
   return sent(a) === sent(b)
 }
 // Whether two prompts are the same words: an editor's line endings and last newline aside.
@@ -429,7 +423,7 @@ export const seatName = (r: SeatRule): string => `${r.seat}${r.model ? ` ${r.mod
 // script is known only from a call that ran by that rule.
 export function laterSeat(rule: SeatRule, was: SeatRule): string {
   if (rule.seat === was.seat && (rule.model === undefined || rule.model === was.model) && (rule.effort === undefined || rule.effort === was.effort)) return seatName(was)
-  const left = [...(rule.model || rule.seat !== 'claude' ? [] : ['model']), ...(rule.effort ? [] : ['effort'])]
+  const left = [...(rule.model || !rowOf(rule.seat)?.scriptModel ? [] : ['model']), ...(rule.effort ? [] : ['effort'])]
   return `${seatName(rule)}${left.length ? `, the ${left.join(' and ')} the script asks for` : ''}, was ${seatName(was)}`
 }
 
