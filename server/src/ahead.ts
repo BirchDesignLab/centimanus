@@ -11,7 +11,8 @@
 // step's seats and cap. Any other, right before a start, stops it.
 //
 // THE CAP is over what was really paid. A run that is out counts with the most it can take, and so does one of
-// which it cannot be read what it paid. How many small calls may come beside a step's own cap is the engine's word.
+// which it is not known that all it paid was read, as where the review that must be there is not. How many small
+// calls may come beside a step's own cap is the engine's word, and as many count as come before the runs there were.
 //
 // IT STOPS, FOR GOOD, at whatever a named step has that is not one of the three that others settle by
 // themselves: a merge, a step of the person's own, a ruling (`THEIRS`). They are named, and not what it stops at, so
@@ -142,34 +143,42 @@ const takesPlace = ({ eligibility: e, ownership: o }: WorkStep): boolean => e.ki
 // When a run's id was made: `en_`, then the time in base 36, then what is random.
 const madeAt = (id: string): number => Number.parseInt(id.slice(3, 11), 36)
 
+// The runs that a start's account must have to be whole. `wave`: it is of a wave. `review`: a review follows that once
+// it is complete. `well`: its engine ended with 0, so the wave and the review were complete.
+export type Must = { wave: boolean; review: boolean; well: boolean }
+
 /**
  * The paid calls that one start made, once its engine has ended: of each run that the process began, by its
- * journal. That is the run it named, those that went on from it by themselves and its review. Null when any of
- * them, or one begun meanwhile that may be of them, cannot be read or has no end.
+ * journal. That is the run it named, those that went on from it by themselves and its review. Null where that is
+ * not known to be all: one of them, or one begun meanwhile that may be of them, has no end or does not say what it
+ * is and whose, or one that must be there is not.
  */
-export async function paidBy(data: string, s: { pid: number; at: number; run: string }): Promise<{ calls: number; runs: number } | null> {
+export async function paidBy(data: string, s: { pid: number; at: number; run: string }, must: Must): Promise<{ calls: number; runs: number } | null> {
   const dir = path.join(data, 'engine-runs')
   const read = (...at: string[]): Promise<string> => fs.promises.readFile(path.join(...at), 'utf8')
-  let [calls, runs, named] = [0, 0, false]
+  const its = new Map<string, { calls: number; review: boolean; complete: boolean; follows: unknown }>()
   try {
     for (const file of await fs.promises.readdir(dir)) {
       const id = file.slice(0, -'.json'.length)
       if (!file.endsWith('.json') || !ENGINE_RUN_ID.test(id) || madeAt(id) < s.at) continue
       const reg = readRegistration(await read(dir, file))
-      if (!reg) return null
+      if (reg?.runId !== id) return null
       const lines = readEngineJournal(await read(reg.runDir, 'journal.jsonl').catch(() => read(dir, id, 'journal.jsonl')))
       const began = lines.find((l) => l.type === 'run_start')
-      if (!began) return null
+      if (began?.runId !== id || !Number.isSafeInteger(began.pid) || typeof began.script !== 'string') return null
       if (began.pid !== s.pid) continue
-      if (lines.at(-1)?.type !== 'run_end') return null
-      calls += lines.filter((l) => l.type === 'agent_reserved').length
-      runs++
-      named ||= id === s.run
+      const end = lines.at(-1)
+      if (end?.type !== 'run_end') return null
+      its.set(id, { calls: lines.filter((l) => l.type === 'agent_reserved').length, review: path.win32.basename(began.script) === 'branch-review.js', complete: (end.outcome as { what?: unknown } | null | undefined)?.what === 'complete', follows: began.follows })
     }
   } catch {
     return null
   }
-  return named ? { calls, runs } : null
+  const all = [...its.values()]
+  const wave = all.some((r) => !r.review && r.complete)
+  const reviewed = all.some((r) => r.review && (r.complete || !must.well))
+  const whole = its.has(s.run) && all.every((r) => r.follows === undefined || its.has(r.follows as string)) && (!must.wave || !must.well || wave) && (!must.review || !wave || reviewed)
+  return whole ? { calls: all.reduce((n, r) => n + r.calls, 0), runs: all.length } : null
 }
 
 // ---------- the go-ahead ----------
@@ -196,8 +205,9 @@ export interface AheadGo {
   read(): Ahead | null
 }
 
-// What the yes was to beside what the page is given: the program's version, and each step's file by its digest.
-type Yes = { version: number; files: Map<string, string> }
+// What the yes was to beside what the page is given: the program's version, and of each step its file by its digest
+// and the runs that its start comes to.
+type Yes = { version: number; files: Map<string, { digest: string; must: Omit<Must, 'well'> }> }
 type Ticket = Yes & { at: number; what: AheadWhat; look: AheadLook }
 type Launched = { step: string | null; run: string | null; out: boolean; opens: number | null }
 // A go-ahead at work. `again`: something happened while it looked, so it looks once more. `late`: a pull request is not
@@ -416,7 +426,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     const at = seats.findIndex((x, i) => x !== covers.seats[i])
     if (at !== -1 || seats.length !== covers.seats.length) return stop(`who would be paid is not what your yes was to: ${at === -1 ? 'a line of it is gone' : (seats[at] as string).trim()}`)
     // Asked after the look, since what that read is what is started.
-    if (yes.files.get(step) !== digestOf(covers.file)) return stop(`the file ${covers.file} was changed since your yes`)
+    if (yes.files.get(step)?.digest !== digestOf(covers.file)) return stop(`the file ${covers.file} was changed since your yes`)
 
     const r: AheadStarted = { step, run: null, at: now(), most: covers.most, spent: null, out: true, ended: null }
     before = launches(s)
@@ -439,9 +449,9 @@ export function createAhead(o: AheadOptions): AheadGo {
   // Once the engine of a start has ended. A small call before a run is in no journal, and no look can say that none
   // came: the setting for it may have changed since. So the most that the yes had counts, one for each run.
   async function over(g: Live, r: AheadStarted, e: { pid: number; exited: Promise<number | null> }): Promise<void> {
-    const { s } = g
+    const { s, yes } = g
     const code = await e.exited
-    const paid = r.run === null ? null : await paidBy(o.data, { pid: e.pid, at: r.at, run: r.run })
+    const paid = r.run === null ? null : await paidBy(o.data, { pid: e.pid, at: r.at, run: r.run }, { ...(yes.files.get(r.step) as { must: Omit<Must, 'well'> }).must, well: code === 0 })
     Object.assign(r, { out: false, ended: now() })
     if (paid) r.spent = paid.calls + Math.min(coversIn(s, r.step).small, paid.runs)
     changed(s)
@@ -479,7 +489,7 @@ export function createAhead(o: AheadOptions): AheadGo {
 
   // Who would be paid for a step, asked of the engine without making anything: from the program's own checkout,
   // since the step's folder may not be there. Or why it is not known.
-  async function coversOf(s: WorkStep, given: AheadStep): Promise<{ covers: AheadCovers; digest: string } | { why: string }> {
+  async function coversOf(s: WorkStep, given: AheadStep): Promise<{ covers: AheadCovers; digest: string; must: Omit<Must, 'well'> } | { why: string }> {
     const launch = s.launch as WorkLaunch
     const got = o.way.filled(launch, given)
     if ('error' in got) return { why: got.error }
@@ -497,8 +507,9 @@ export function createAhead(o: AheadOptions): AheadGo {
     const then = after(args, '--then') as AheadCovers['then']
     // How many small calls may come beside the cap is the engine's to know, and is never guessed here.
     const { small } = j
+    const wave = args[0] === 'wave'
     if (typeof small !== 'number' || !Number.isSafeInteger(small) || small < 0) return { why: 'the engine does not say how many small calls may come beside its cap' }
-    return { covers: { step: s.step, on, cap: j.cap, small, most: j.cap + small, then, seats: j.seats, file }, digest }
+    return { covers: { step: s.step, on, cap: j.cap, small, most: j.cap + small, then, seats: j.seats, file }, digest, must: { wave, review: wave && then === 'pr' && after(args, '--review') !== 'none' } }
   }
 
   // Why a step cannot be covered at all, as it stands.
@@ -538,7 +549,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     const look: AheadLook = { steps, left, cap: what.cap, hours: what.hours, until: now() + what.hours * HOUR, sure, all: sum }
     const ticket = crypto.randomBytes(24).toString('base64url')
     for (const [k, t] of tickets) if (now() - t.at >= TICKET_MS) tickets.delete(k)
-    tickets.set(hashOf(ticket), { at: now(), what, look, version: view.version, files: new Map(got.map((e) => [e.covers.step, e.digest])) })
+    tickets.set(hashOf(ticket), { at: now(), what, look, version: view.version, files: new Map(got.map((e) => [e.covers.step, { digest: e.digest, must: e.must }])) })
     return { ok: true, look, ticket }
   }
 

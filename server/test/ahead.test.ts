@@ -510,6 +510,63 @@ test('where it cannot be read what a run paid, its whole cap counts', async (t) 
   ended(r, 'stop', /2 of the 5 are left/, 'b')
 })
 
+test('where the review of a wave, which must be there, cannot be read whole, all of the reservation stays', async (t) => {
+  const first = (file: string, to: (l: Record<string, unknown>) => void): void => {
+    const [line, ...rest] = fs.readFileSync(file, 'utf8').split('\n')
+    const l = JSON.parse(line as string)
+    to(l)
+    fs.writeFileSync(file, [JSON.stringify(l), ...rest].join('\n'))
+  }
+  const losses: [string, number | null, (r: Rig, id: string) => void][] = [
+    ['nothing', 5, () => {}],
+    ['its process is not named', null, (r, id) => first(r.journal(id), (l) => delete l.pid)],
+    ['its process is a text', null, (r, id) => first(r.journal(id), (l) => (l.pid = String(l.pid)))],
+    ['its script is not named', null, (r, id) => first(r.journal(id), (l) => delete l.script)],
+    ['its journal is of another run', null, (r, id) => first(r.journal(id), (l) => (l.runId = 'en_abcdefgh00000001'))],
+    ['its registration is of another run', null, (r, id) => fs.writeFileSync(reg(r, id), fs.readFileSync(reg(r, id), 'utf8').replace(id, 'en_abcdefgh00000001'))],
+    ['its registration is gone', null, (r, id) => fs.rmSync(reg(r, id))],
+    ['its journal is gone', null, (r, id) => fs.rmSync(r.journal(id))],
+  ]
+  const reg = (r: Rig, id: string): string => path.join(r.data, 'engine-runs', `${id}.json`)
+  for (const [name, spent, lose] of losses) {
+    const r = rig(t, { steps: [{ id: 'w', kind: 'wave', tasks: '1', branch: 'b-w', cap: 4, then: 'pr' }, step('b', ['w'])], plan: 'p' })
+    await r.yes({ cap: 9 })
+    await r.finish('w', { calls: 2, runs: [1], after: () => lose(r, (fs.readdirSync(path.join(r.data, 'engine-runs')).filter((f) => f.endsWith('.json')).sort().at(-1) as string).slice(0, -5)) })
+    assert.equal(r.state().started[0]?.spent, spent, name)
+    r.merge('w')
+    await r.minute()
+    if (spent === null) ended(r, 'stop', /^b is next and can take 3 paid calls, and 2 of the 9 are left$/, 'b')
+    else assert.deepEqual(r.started(), ['w', 'b'], name)
+  }
+})
+
+test('which runs must be there is known by what the start was: the review, the last of the wave, and each that was gone on from', async (t) => {
+  const r = rig(t)
+  const at = r.clock()
+  const [wave, review] = [{ script: 'sdd-wave.js' }, { script: 'branch-review.js' }]
+  const made = (pid: number, ...runs: [Record<string, unknown>, string][]): string[] => {
+    const ids: string[] = []
+    for (const [more, what] of runs) {
+      ids.push(r.begin(pid, 'x', { ...more, ...(more.follows === 'last' ? { follows: ids.at(-1) } : {}) }))
+      r.pay(ids.at(-1) as string, 1, what)
+    }
+    return ids
+  }
+  const says = async (pid: number, [run]: string[], must: { wave: boolean; review: boolean }, well = true) => (await paidBy(r.data, { pid, at, run: run as string }, { ...must, well }))?.runs ?? null
+  const [both, alone, brief] = [{ wave: true, review: true }, { wave: true, review: false }, { wave: false, review: false }]
+  assert.equal(await says(51, made(51, [wave, 'complete'], [review, 'complete']), both), 2)
+  assert.equal(await says(52, made(52, [wave, 'complete']), both), null, 'no review')
+  assert.equal(await says(54, made(54, [wave, 'complete']), both, false), null, 'one was to come, and why the engine ended is not known')
+  assert.equal(await says(55, made(55, [wave, 'stopped']), both, false), 1, 'none was to come')
+  assert.equal(await says(56, made(56, [wave, 'complete']), alone), 1, 'nobody was to review')
+  assert.equal(await says(57, made(57, [wave, 'stopped']), alone), null, 'it ended well, so one that is complete is not here')
+  assert.equal(await says(58, made(58, [wave, 'stopped'], [{ ...wave, follows: 'last' }, 'complete']), alone), 2)
+  assert.equal(await says(59, made(59, [wave, 'stopped'], [{ ...wave, follows: 'en_abcdefgh00000001' }, 'complete']), alone), null, 'one between them is not here')
+  assert.equal(await says(60, made(60, [wave, 'complete'], [review, 'stopped']), both), null, 'the review that approved is not here')
+  assert.equal(await says(61, made(61, [wave, 'complete'], [review, 'stopped'], [{ ...review, follows: 'last' }, 'complete']), both), 3)
+  assert.equal(await says(62, made(62, [{}, 'complete']), brief), 1)
+})
+
 test('a small call that may have come before a run counts as one, in the cap and in what was paid', async (t) => {
   const r = rig(t, { steps: [step('a', [], { on: 'claude' }), step('b', ['a'], { on: 'claude' }), { id: 'w', kind: 'wave', tasks: '1', branch: 'b-w', cap: 4, then: 'pr' }, { id: 'v', kind: 'wave', tasks: '2', branch: 'b-v', cap: 4 }], plan: 'p', atOnce: 1 })
   const { look } = await r.looked()
@@ -568,23 +625,24 @@ test('what it paid beyond its most counts as it was paid', async (t) => {
 test('what a start paid is read from every run of its process, and from no other', async (t) => {
   const r = rig(t)
   const at = r.clock()
+  const any = { wave: false, review: false, well: true }
   const mine = r.begin(41, 'x')
   r.later(5)
   const next = r.begin(41, 'x')
   r.pay(mine, 2)
-  assert.equal(await paidBy(r.data, { pid: 41, at, run: mine }), null, 'one of them has no end yet')
+  assert.equal(await paidBy(r.data, { pid: 41, at, run: mine }, any), null, 'one of them has no end yet')
   r.pay(next, 3)
   r.begin(42, 'x')
-  assert.deepEqual(await paidBy(r.data, { pid: 41, at, run: mine }), { calls: 5, runs: 2 }, 'one of another process that is still at work is not of it')
-  assert.deepEqual(await paidBy(r.data, { pid: 41, at: at + 1, run: next }), { calls: 3, runs: 1 }, 'nor one from before')
-  assert.equal(await paidBy(r.data, { pid: 41, at, run: 'en_zzzzzzzz00000001' }), null, 'the run it named is not there')
+  assert.deepEqual(await paidBy(r.data, { pid: 41, at, run: mine }, any), { calls: 5, runs: 2 }, 'one of another process that is still at work is not of it')
+  assert.deepEqual(await paidBy(r.data, { pid: 41, at: at + 1, run: next }, any), { calls: 3, runs: 1 }, 'nor one from before')
+  assert.equal(await paidBy(r.data, { pid: 41, at, run: 'en_zzzzzzzz00000001' }, any), null, 'the run it named is not there')
   // Its folder is gone, and the copy the engine keeps is read.
   fs.mkdirSync(path.join(r.data, 'engine-runs', mine))
   fs.renameSync(r.journal(mine), path.join(r.data, 'engine-runs', mine, 'journal.jsonl'))
-  assert.deepEqual(await paidBy(r.data, { pid: 41, at, run: mine }), { calls: 5, runs: 2 })
+  assert.deepEqual(await paidBy(r.data, { pid: 41, at, run: mine }, any), { calls: 5, runs: 2 })
   fs.writeFileSync(r.journal(next), 'x\n')
-  assert.equal(await paidBy(r.data, { pid: 41, at, run: mine }), null, 'one that cannot be read may be of it')
-  assert.equal(await paidBy(path.join(r.data, 'none'), { pid: 41, at, run: mine }), null)
+  assert.equal(await paidBy(r.data, { pid: 41, at, run: mine }, any), null, 'one that cannot be read may be of it')
+  assert.equal(await paidBy(path.join(r.data, 'none'), { pid: 41, at, run: mine }, any), null)
 })
 
 // ---------- the end ----------

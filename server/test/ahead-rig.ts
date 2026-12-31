@@ -25,8 +25,9 @@ export const DIGEST = `${'a'.repeat(64)}.${'b'.repeat(44)}`
 export const FOUR = [step('a'), step('b'), step('c', ['a']), step('d', ['b', 'c'])]
 
 // How a run of the rig ends. `calls`: paid. `pr`: false for none. `runs`: more runs of the same launch, each with its
-// paid calls. `is`: what the atlas reads of the run.
-export type End = { calls?: number; pr?: boolean; code?: number | null; runs?: number[]; is?: Partial<Run>; torn?: boolean }
+// paid calls: the review of a wave whose pull request it opens, else one that went on by itself. `is`: what the
+// atlas reads of the run. `after`: once all of its runs are over, and right before its engine is.
+export type End = { calls?: number; pr?: boolean; code?: number | null; runs?: number[]; is?: Partial<Run>; torn?: boolean; after?: () => void | Promise<void> }
 
 type Out = { step: string; run: string; pid: number; args: string[]; exit: (code: number | null) => void }
 const said = (v: unknown): Ran => ({ started: true, code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '', timedOut: false })
@@ -91,15 +92,15 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
     fs.appendFileSync(journal(id), lines.map((l, i) => `${JSON.stringify({ seq: had + i + 1, t: new Date(at).toISOString(), ...l })}\n`).join(''))
   }
   // A run as the engine registers it: its id has the time it was made in it.
-  const begin = (pid: number, cwd: string): string => {
+  const begin = (pid: number, cwd: string, more: Record<string, unknown> = {}): string => {
     const id = `en_${at.toString(36).padStart(8, '0')}${String(++made).padStart(8, '0')}`
     fs.mkdirSync(path.dirname(journal(id)), { recursive: true })
     fs.mkdirSync(dir, { recursive: true })
-    put(id, { type: 'run_start', runId: id, script: 'brief.js', cwd, cap: 3, pid })
+    put(id, { type: 'run_start', runId: id, script: 'brief.js', cwd, cap: 3, pid, ...more })
     fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ runId: id, runDir: path.dirname(journal(id)), repo: cwd }))
     return id
   }
-  const pay = (id: string, calls: number): void => put(id, ...Array.from({ length: calls }, () => ({ type: 'agent_reserved', label: 'x' })), { type: 'run_end', how: 'returned' })
+  const pay = (id: string, calls: number, what = 'complete'): void => put(id, ...Array.from({ length: calls }, () => ({ type: 'agent_reserved', label: 'x' })), { type: 'run_end', how: 'returned', next: 'nothing', outcome: { what } })
 
   const engine: Engine = {
     async ask(args) {
@@ -122,7 +123,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
       if (how === 'silent') return { ok: true, pid, exited: new Promise((exit) => silent.push(exit)) }
       if (typeof how === 'object') return { ok: true, pid, exited: Promise.resolve(how.code) }
       const id = stepIn(args)
-      const runId = begin(pid, String(valueOf(args, '--repo')))
+      const runId = begin(pid, String(valueOf(args, '--repo')), args[0] === 'wave' ? { script: 'C:\\kit\\sdd-wave.js' } : {})
       fs.writeFileSync(valueOf(args, '--run-id-file') as string, `${runId}\n`)
       world.runs[id] = [run(runId)]
       return { ok: true, pid, exited: new Promise((exit) => outs.push({ step: id, run: runId, pid, args, exit })) }
@@ -211,9 +212,11 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
       const [x] = outs.splice(i, 1)
       if (i === -1 || !x) return assert.fail(`no run of ${id} is out`)
       at += 1000
-      pay(x.run, end.calls ?? 1)
+      const reviews = x.args[0] === 'wave' && valueOf(x.args, '--then') === 'pr'
+      pay(x.run, end.calls ?? 1, end.runs && !reviews ? 'stopped' : 'complete')
       if (end.torn) fs.writeFileSync(journal(x.run), 'x\n')
-      for (const calls of end.runs ?? []) pay(begin(x.pid, 'r'), calls)
+      for (const calls of end.runs ?? []) pay(begin(x.pid, 'r', reviews ? { script: 'branch-review.js' } : { ...(x.args[0] === 'wave' ? { script: 'sdd-wave.js' } : {}), follows: x.run }), calls)
+      await end.after?.()
       world.runs[id] = [run(x.run, { ended: known(true), how: known('returned'), what: known('complete'), ownerAlive: known(false), ...end.is })]
       if (end.pr !== false && typeof world.prs !== 'string') world.prs = [...world.prs, open(made, `b-${id}`)]
       const entry = state().started.find((r) => r.run === x.run)

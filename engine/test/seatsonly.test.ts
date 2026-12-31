@@ -6,8 +6,10 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
+import { paidBy } from '../../server/src/ahead.ts'
 import { parseBrief } from '../src/brief.ts'
 import { briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
+import { runsDir } from '../src/paths.ts'
 import type { Look, SeatsOnly } from '../src/show.ts'
 import { installedKit, parseWave } from '../src/wave.ts'
 import { limits, sh, tmp } from './helpers.ts'
@@ -124,6 +126,28 @@ for (const [name, retries, options, is] of [
     assert.deepEqual(await small(setup(), retries, ...options), { said: is, made: is })
   })
 }
+
+test("what a go-ahead of the inbox reads of a wave's account is what the engine leaves of one: the wave, a run that went on from it, and its review", async () => {
+  for (const [options, runs, must] of [[['--then', 'pr'], 3, { wave: true, review: true }], [['--then', 'pr', '--review', 'none'], 2, { wave: true, review: false }]] as const) {
+    const s = setup()
+    const was = s.reply
+    let failed = false
+    s.reply = (req, on) => (!failed && req.label.startsWith('implementer') ? ((failed = true), { fail: 'down' }) : was(req, on))
+    const at = Date.now()
+    assert.equal(await waveCommand([...without(s.argv, '--then'), '--retries', '1', ...options]), 0, text(s))
+    const ids = fs.readdirSync(runsDir(s.data)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort()
+    assert.equal(ids.length, runs)
+    const account = () => paidBy(s.data, { pid: process.pid, at, run: ids[0] as string }, { ...must, well: true })
+    assert.deepEqual(await account(), { calls: s.claude.calls.length + s.codex.calls.length, runs })
+    for (const id of ids) {
+      const file = path.join(runsDir(s.data), `${id}.json`)
+      const kept = fs.readFileSync(file)
+      fs.rmSync(file)
+      assert.equal(await account(), null, 'any one of them gone')
+      fs.writeFileSync(file, kept)
+    }
+  }
+})
 
 test('the small call of a brief: one on Claude, one on Codex with a fallback on Claude, and none on Codex alone', async () => {
   for (const [options, is] of [[['--on', 'claude'], 1], [['--on', 'codex'], 0], [['--on', 'codex', '--fallback'], 1]] as const) {
