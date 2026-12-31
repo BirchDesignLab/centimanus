@@ -252,7 +252,7 @@ function notesOf(m: Made): string[] {
     }
   }
   const taken = new Set([...m.rows.map((r) => r.raw), ...m.kept].flatMap(tasksOf))
-  const left = [...inPlan].filter((t) => !taken.has(t))
+  const left = [...new Set(m.tasks.filter((t) => !t.hidden).map((t) => t.name))].filter((t) => !taken.has(t))
   if (left.length > 0) notes.push(`no step names task ${left.join(', ')}`)
   return notes
 }
@@ -374,12 +374,15 @@ function draft(name: string, given: string, io: Io): number {
   if (!words.ok) return refuse([words.why])
   const apart = fenceFaults(words.text)
   if (apart.length > 0) return refuse(said(apart))
-  const got = draftSteps(planTasks(words.text), name)
+  const tasks = planTasks(words.text)
+  const got = draftSteps(tasks, name)
   if ('faults' in got) return refuse(said(got.faults))
   const from = got.read.map((r) => `${r.step} (line${r.lines.length > 1 ? 's' : ''} ${r.lines.join(', ')})`)
   io.out('A draft. Nothing was written. The needs are read from the text of the plan: look at them before you use the table.\n')
   if (from.length > 0) io.out(`  from a line of its section: ${from.join(', ')}\n`)
   if (got.supposed.length > 0) io.out(`  no line says, so the step before it: ${got.supposed.join(', ')}\n`)
+  const hidden = tasks.filter((t) => t.hidden).map((t) => `${t.name} (line ${t.line})`)
+  if (hidden.length > 0) io.out(`  left out, inside an HTML comment: ${hidden.join(', ')}\n`)
   io.out(`Put this into the plan, above its first task, fill in Cap, and look at it with --show.\n\n## Steps\n\n${got.table}`)
   return 0
 }

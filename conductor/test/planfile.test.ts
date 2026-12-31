@@ -199,3 +199,10 @@ test('an HTML comment opens only outside a fence, and a fence only outside a com
   assert.equal(said(t.faults), '')
   assert.deepEqual(t.rows.map((r) => r.cells.step), ['a'])
 })
+
+test('a task heading inside an HTML comment is marked, since the kit reads it; it takes no line of the task before it', () => {
+  const tasks = planTasks(plan('## Task 1: x', 'one', '<!--', '## Task 2: withdrawn', 'Depends on task 1.', '-->', 'two', '```', '<!--', '```', '## Task 3: y'))
+  assert.deepEqual(tasks.map((t) => [t.name, t.line, t.hidden]), [['1', 1, false], ['2', 4, true], ['3', 11, false]])
+  assert.deepEqual(tasks[0]?.body.map((l) => l.text), ['one', 'two'])
+  assert.equal(said(taskFaults([{ line: 9, raw: { id: 'a', tasks: '1,2' } }], tasks)), '9: task 2 is inside an HTML comment, at line 4: nobody sees it on GitHub, and a run would still read it')
+})

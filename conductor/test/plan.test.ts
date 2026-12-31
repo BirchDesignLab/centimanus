@@ -471,3 +471,20 @@ test('plan --draft: a line that GitHub and the kit read apart is refused, as it 
   assert.equal(s.code, 2)
   assert.match(s.err, /line 1: .*inline code/)
 })
+
+test('plan: a task inside an HTML comment is refused in a row, not missed when no row names it, and left out of a draft that says so', () => {
+  const w = world()
+  const tasks = '<!--\n## Task 2: withdrawn\n-->\n\n## Task 1: one\n\n## Task 3: three\n'
+  w.write(planText(['| a | | 1, 2 | | 2 | lane-a | |'], HEADS, tasks))
+  const bad = w.first()
+  assert.equal(bad.code, 2)
+  assert.match(bad.err, /line 7: task 2 is inside an HTML comment, at line 10/)
+  w.write(planText(['| a | | 1 | | 2 | lane-a | |'], HEADS, tasks))
+  assert.match(w.first('--show').out, /note: no step names task 3\n/)
+  const s = w.plan('--draft')
+  assert.equal(s.code, 0, s.err)
+  assert.ok(s.out.includes('|---|---|---|---|---|\n| 1 | 1 |  |  | build-1 |\n| 3 | 3 | 1 |  | build-3 |\n'), s.out)
+  assert.match(s.out, /left out, inside an HTML comment: 2 \(line 10\)\n/)
+  w.write('<!--\n## Task 2: withdrawn\n-->\n')
+  assert.match(w.plan('--draft').err, /the plan has no task heading outside an HTML comment/)
+})

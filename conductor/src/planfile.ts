@@ -43,21 +43,28 @@ const taskOf = (line: string): string | undefined => {
   return name !== undefined && TASK_NAME.test(name) ? name : undefined
 }
 
-export type Task = { name: string; line: number; body: Line[] }
+// `hidden`: its heading is inside an HTML comment. The kit finds it all the same.
+export type Task = { name: string; line: number; body: Line[]; hidden: boolean }
 
 /** The plan's tasks in its order. A task's body is what follows its heading, up to the next task or
- * the next heading of its level or higher; code in a fence is left out. */
+ * the next heading of its level or higher; code in a fence and what a comment hides are left out. */
 export function planTasks(text: string): Task[] {
   const tasks: Task[] = []
   const fenced = fenceReader()
+  const { shown } = shownLines(text)
   let at: { task: Task; level: number } | undefined
   linesOf(text).forEach((line, i) => {
     if (fenced(line)) return
+    if (shown[i] === null) {
+      const name = taskOf(line)
+      if (name !== undefined) tasks.push({ name, line: i + 1, body: [], hidden: true })
+      return
+    }
     const marks = /^(#+)[ \t]/.exec(line)?.[1]
     if (marks !== undefined) {
       const name = taskOf(line)
       if (name !== undefined) {
-        const task = { name, line: i + 1, body: [] }
+        const task = { name, line: i + 1, body: [], hidden: false }
         tasks.push(task)
         at = { task, level: marks.length }
         return
@@ -369,11 +376,12 @@ export type Draft = { table: string; read: { step: string; lines: number[] }[]; 
  * name (the branch with the program's name before it, so that another build's `1` is not taken for
  * this one's). A task's needs are read from its own lines; with none, it is the step before it.
  */
-export function draftSteps(tasks: readonly Task[], program: string): Draft | { faults: Fault[] } {
-  if (tasks.length === 0) return { faults: [{ line: null, text: 'the plan has no task heading: "## Task <name>: <title>"' }] }
+export function draftSteps(all: readonly Task[], program: string): Draft | { faults: Fault[] } {
+  const tasks = all.filter((t) => !t.hidden)
+  if (tasks.length === 0) return { faults: [{ line: null, text: `the plan has no task heading${all.length > 0 ? ' outside an HTML comment' : ''}: "## Task <name>: <title>"` }] }
   const faults: Fault[] = []
   const first = new Map<string, number>()
-  for (const t of tasks) {
+  for (const t of all) {
     const at = first.get(t.name.toLowerCase())
     if (at === undefined) first.set(t.name.toLowerCase(), t.line)
     else faults.push({ line: t.line, text: `task ${t.name} has a second heading, after the one at line ${at}` })
@@ -420,6 +428,7 @@ export function taskFaults(steps: readonly Written[], tasks: readonly Task[]): F
       const headings = tasks.filter((t) => t.name === name)
       if (headings.length === 0) faults.push({ line, text: `the plan has no heading for task ${name}: "## Task ${name}: <title>"` })
       else if (headings.length > 1) faults.push({ line, text: `task ${name} has ${headings.length} headings in the plan, at lines ${headings.map((t) => t.line).join(' and ')}` })
+      else if (headings[0]?.hidden) faults.push({ line, text: `task ${name} is inside an HTML comment, at line ${headings[0].line}: nobody sees it on GitHub, and a run would still read it` })
     }
   }
   return faults
