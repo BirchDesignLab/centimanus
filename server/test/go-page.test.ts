@@ -250,11 +250,11 @@ test('a run that died: what it left first, its folder only under that and by a c
 })
 
 test('unpaired, what a run left is there to read and how to pair is said once', async (t) => {
-  const b = await browser(t, { paired: false, left: { known: true, decide: [], others: [{ id: 'x', text: 'to read', severity: null }], more: 0, problem: null, asIs: null } })
+  const b = await browser(t, { paired: false, left: { known: true, decide: [{ id: 'y', text: 'to decide', severity: null }], others: [{ id: 'x', text: 'to read', severity: null }], more: 0, problem: null, asIs: null } })
   await b.store.readLeft(RUN)
   const s = ranTo(RUN, 'sdd-wave.js', { how: 'returned', next: 'new-wave', outcome: { what: 'parked' } })
   const drawn = await b.sheet(s, NOW)
-  assert.match(drawn, /to read/)
+  assert.match(drawn, /to decide.*to read/s)
   assert.equal(drawn.split('aria-label="Pairing key"').length - 1, 1)
   assert.doesNotMatch(drawn, /Look first/)
 })

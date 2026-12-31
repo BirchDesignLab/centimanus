@@ -160,6 +160,8 @@ const runKey = (run: string): string => JSON.stringify(['run', run])
 export function StopSaid({ run, stop, terminal }: { run: string; stop: Stop; terminal: boolean }) {
   const { show } = stop
   const left = useLefts().get(run) ?? null
+  // Where there is a control for each, its words are there.
+  const paired = useSyncExternalStore(onPairing, isPaired, isPaired)
   useEffect(() => {
     if (show) void readLeft(run)
   }, [run, show])
@@ -171,16 +173,11 @@ export function StopSaid({ run, stop, terminal }: { run: string; stop: Stop; ter
       {left?.known && (
         <>
           {left.problem && <pre>{left.problem}</pre>}
+          {!paired && <Findings of={left.decide} />}
           {left.others.length > 0 && (
             <details open={stop.kind !== 'decide'}>
               <summary>{stop.kind === 'decide' ? 'Parked before, and not part of this' : 'What it left'}</summary>
-              <ul className="go__left">
-                {left.others.map((f, i) => (
-                  <li key={i}>
-                    <Finding f={f} />
-                  </li>
-                ))}
-              </ul>
+              <Findings of={left.others} />
               {left.more > 0 && <p className="build__note">And {left.more} more, in its result.json.</p>}
             </details>
           )}
@@ -201,6 +198,16 @@ const Finding = ({ f }: { f: LeftItem }) => (
     </p>
     <p className="build__text">{f.text}</p>
   </>
+)
+
+const Findings = ({ of }: { of: LeftItem[] }) => (
+  <ul className="go__left">
+    {of.map((f, i) => (
+      <li key={i}>
+        <Finding f={f} />
+      </li>
+    ))}
+  </ul>
 )
 
 const ACTS = { answer: 'Answer and go on', decide: 'Decide and go on', review: 'Review again', cap: 'Go on', on: 'Go on' }
