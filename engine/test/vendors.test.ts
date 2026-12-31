@@ -22,7 +22,7 @@ import { holdOne } from '../src/hold.ts'
 import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import { kitDispatch } from '../src/kit.ts'
 import { describeSeats, parseRun, seatsFor } from '../src/launch.ts'
-import { briefCommand, roomCommand, seams } from '../src/main.ts'
+import { branchCommand, briefCommand, roomCommand, seams } from '../src/main.ts'
 import { usedLine } from '../src/points.ts'
 import { preflight } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
@@ -479,7 +479,7 @@ for (const [who, map] of Object.entries(LAUNCHES)) test(`what the check before a
 // `figures`: what each look at Codex's windows finds, the last one from then on. `live`: what the read after
 // a Codex call finds. `ticks`: a second goes by at every look at the clock, not only at Codex's windows.
 // `gap`: a minute goes by in each Claude call, so the check before the run is no longer fresh after it.
-type Run = { map?: SeatMap; labels?: string[]; claude?: (nth: number) => FakeReply; codex?: (nth: number) => FakeReply; figures?: Limits[]; kept?: Limits; live?: Limits | null; ticks?: boolean; gap?: boolean; own?: Partial<RunSpec> }
+type Run = { map?: SeatMap; labels?: string[]; claude?: (nth: number, data: string) => FakeReply; codex?: (nth: number) => FakeReply; figures?: Limits[]; kept?: Limits; live?: Limits | null; ticks?: boolean; gap?: boolean; own?: Partial<RunSpec> }
 const ON_CODEX: SeatMap = { default: { seat: 'claude' }, rules: { 'r*': { seat: 'codex', model: 'gpt-x', effort: 'high' } } }
 const FALLS: SeatMap = { ...ON_CODEX, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } }
 const NEAR = seen([five(95), week(20)])
@@ -526,7 +526,7 @@ async function ran(s: Run): Promise<unknown> {
   let clock = NOW
   const seats = { claude: fakeSeat('claude', (_q, nth) => {
     if (s.gap) clock += 60_000
-    return s.claude?.(nth) ?? { output: 'ok' }
+    return s.claude?.(nth, r.data) ?? { output: 'ok' }
   }), codex: fakeSeat('codex', (_q, nth) => s.codex?.(nth) ?? { output: 'ok' }) }
   const later = (l: Limits): Limits => ({ ...l, at: (clock += 1000), source: 'live' })
   const end = await run({
@@ -551,6 +551,55 @@ async function ran(s: Run): Promise<unknown> {
 }
 
 for (const [name, s] of Object.entries(RUNS)) test(`what a run says, sends, writes and signals: ${name}`, async () => holds('runs', await ran(s), name))
+
+// ---------- rules of a row that the files above do not hold ----------
+const ALL_CLAUDE: SeatMap = { default: { seat: 'claude' } }
+
+test('a fallback named under claude sends nothing to another vendor, at its usage wall too', async () => {
+  const map = { ...ALL_CLAUDE, claude: { fallback: { seat: 'codex', model: 'gpt-x' } } } as SeatMap
+  const { sent } = (await ran({ labels: ['a'], map, claude: once(wall(null)) })) as { sent: Record<Who, string[]> }
+  assert.deepEqual([sent.claude.length, sent.codex], [2, []])
+})
+
+test("each Claude call goes by the kept file, which another run may have made newer since the call before", async () => {
+  const { sent } = (await ran({
+    labels: ['a', 'b'], map: ALL_CLAUDE, kept: seen([five(10), week(20)], 1000),
+    claude: (nth, data) => {
+      if (nth === 1) keepClaudeLimits(data, seen([five(10), week(95)], 0))
+      return { output: 'ok' }
+    },
+  })) as { sent: Record<Who, string[]> }
+  assert.deepEqual(sent.claude, ['a: opus, high'])
+})
+
+test("Codex's account is not read after a Claude call that named no windows", async () => {
+  const { journal } = (await ran({ labels: ['a'], map: ALL_CLAUDE, live: seen([five(14), week(21)]) })) as { journal: string[] }
+  const ends = journal.map((l) => JSON.parse(l) as { type: string; limits?: unknown }).filter((l) => l.type === 'agent_end')
+  assert.deepEqual(ends.map((l) => l.limits), [undefined, undefined])
+})
+
+test('a Claude call that named no model is branched with none', async () => {
+  const r = repo()
+  const dir = path.join(r.dir, 'sandbox', 'engine', 'en_nomodel')
+  // labels.js names a model on every call that has a label, and one with none cannot be branched at.
+  const script = path.join(tmp('engine-script-'), 'nomodel.js')
+  fs.writeFileSync(script, "export const meta = {\n  name: 'nomodel',\n}\nreturn await agent('say a', { label: 'a' })\n")
+  const end = await run({ runId: 'en_nomodel', script, args: {}, argsFile: null, seats: { claude: fakeSeat('claude', () => ({ output: 'ok' })) }, seatMap: {}, cap: 9, runDir: dir, cwd: r.dir, extraDirs: [], timeoutMs: 5000, say: () => {}, keep: true, guard: guard(r.data) })
+  assert.equal(end.how, 'returned')
+  const said: string[] = []
+  const mine: Partial<typeof seams> = { seats: { claude: fakeSeat('claude', () => ({ output: 'ok' })) }, cli: (seat) => `/bin/${seat}`, signIn: signedIn, codexLimits: () => null, say: (l) => said.push(l), err: (l) => said.push(`err: ${l}`) }
+  const was = process.env.CENTIMANUS_DATA
+  process.env.CENTIMANUS_DATA = r.data
+  Object.assign(seams, mine)
+  try {
+    assert.equal(await branchCommand(['en_nomodel', '--at', '1', '--effort', 'low', '--cap', '1']), 0, said.join('\n'))
+  } finally {
+    if (was === undefined) delete process.env.CENTIMANUS_DATA
+    else process.env.CENTIMANUS_DATA = was
+    for (const k of Object.keys(mine) as Array<keyof typeof seams>) delete seams[k]
+  }
+  assert.match(said.join('\n'), /nothing has been made or paid for/)
+})
 
 // ---------- the whole command, over the real seats ----------
 // Everything between the command line and the program of each vendor, a stand-in here: what is said on the
