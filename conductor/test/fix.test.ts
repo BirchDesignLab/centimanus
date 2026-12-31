@@ -102,6 +102,12 @@ test('status: a run again waits for the rest of its run, and one is offered for 
   const check = (name: string, conclusion: string, detailsUrl: string) => ({ name, workflowName: 'CI', status: conclusion ? 'COMPLETED' : 'QUEUED', conclusion, detailsUrl, startedAt: '2026-12-31T10:00:00Z' })
   const at = 'https://github.com/BirchDesignLab/centimanus/actions/runs'
   const w = world({ rollup: [check('a', 'FAILURE', `${at}/5/job/1`), check('b', 'FAILURE', `${at}/6/job/2`), check('c', 'FAILURE', `${at}/5/job/3`), check('d', 'FAILURE', 'https://ci.example.test/actions/runs/7'), check('e', '', '')] })
+  // gh has no log of a run that still goes on, so the brief waits for that too.
+  const mend = (g: Given): string => /conduct -- fix .*/.exec(world(g).cli('status', 'site').out)?.[0] ?? assert.fail('no fix')
+  const rollup = [check('a', 'FAILURE', `${at}/5/job/1`), check('e', '', '')]
+  assert.match(mend({ rollup }), / {3}\(once that run has ended, since it has no log before: makes the brief/)
+  assert.match(mend({ rollup, mergeable: 'CONFLICTING' }), / {3}\(once that run has ended, since/)
+  assert.match(mend({ rollup: [check('a', 'FAILURE', 'https://ci.example.test/7'), check('e', '', '')] }), / {3}\(makes the brief/)
   assert.deepEqual([...w.cli('status', 'site').out.matchAll(/gh run rerun .*/g)].map((m) => m[0]), [5, 6].map((n) => `gh run rerun ${n} --failed --repo BirchDesignLab/centimanus   (free, once that run has ended: a check can fail by chance)`))
 })
 

@@ -50,7 +50,7 @@ function bare(log: string): string {
   }).join('\n')
 }
 
-// That goes, and so do colors and other control characters.
+// The log without those, and without colors and other control characters.
 const plain = (log: string): string =>
   bare(log.replace(/\r\n?/g, '\n').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''))
     .replace(/[^\P{Cc}\n\t]|[\ud800-\udfff\u202a-\u202e\u2066-\u2069]/gu, '')

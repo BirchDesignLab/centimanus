@@ -439,15 +439,15 @@ function redLines({ step: id, pr, standing, after }: Extract<QueueItem, { kind: 
   const conflicts = standing.conflicts === 'yes'
   // A check of another place has no run to start again and no log to ask for: only its address says more.
   if (checks.is === 'failed') for (const f of checks.failed) if (f.url !== '' && actionsOf(f.url, pr.url) === null) out.push(`see ${oneLine(f.url)}`)
-  if (checks.is === 'failed' && !conflicts) {
-    const runs = new Set(checks.failed.flatMap((f) => actionsOf(f.url, pr.url)?.run ?? []))
-    for (const run of runs) out.push(`gh run rerun ${run} --failed --repo ${quote(repositoryOf(pr.url) ?? '', '--repo')}   (free${checks.running ? ', once that run has ended' : ''}: a check can fail by chance)`)
-  }
+  const runs = checks.is === 'failed' ? new Set(checks.failed.flatMap((f) => actionsOf(f.url, pr.url)?.run ?? [])) : new Set<string>()
+  const goesOn = checks.is === 'failed' && checks.running && runs.size > 0
+  if (!conflicts) for (const run of runs) out.push(`gh run rerun ${run} --failed --repo ${quote(repositoryOf(pr.url) ?? '', '--repo')}   (free${goesOn ? ', once that run has ended' : ''}: a check can fail by chance)`)
   if (after) out.push(`npm run engine -- wait ${quote(after.runId, 'the run id')}   (what that run came to, and how to go on from it)`)
   const step = program.steps.find((s) => s.id === id)
   const vendor = step === undefined ? 'not said' : vendorOf(step)
   const on = conflicts ? (vendor === 'claude' ? '' : ' --on claude') : vendor === 'not said' ? ' --on <claude|codex>' : ''
-  return [...out, `npm run conduct -- fix ${quote(program.name, 'the program')} ${quote(id, 'the step')}${on}   (${after ? 'only once that run is settled: ' : ''}makes the brief that mends it, and prints the paid command that runs it)`]
+  const once = [goesOn ? 'once that run has ended, since it has no log before' : '', after ? `only once ${goesOn ? `run ${oneLine(after.runId)}` : 'that run'} is settled` : ''].filter((x) => x !== '').join(', and ')
+  return [...out, `npm run conduct -- fix ${quote(program.name, 'the program')} ${quote(id, 'the step')}${on}   (${once === '' ? '' : `${once}: `}makes the brief that mends it, and prints the paid command that runs it)`]
 }
 
 /** The lines `status` prints under one thing that waits on the developer: what to run for it, if anything. */
