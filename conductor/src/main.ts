@@ -42,7 +42,7 @@ import type { Runner } from './facts.ts'
 import { flat, parseChange, parseFacts, textFaults } from './given.ts'
 import type { Checked } from './given.ts'
 import { known } from './known.ts'
-import { optionArgs, order, parseProgram } from './program.ts'
+import { ENGINE_OPTIONS, optionArgs, order, parseProgram } from './program.ts'
 import type { Problem, Program, Step } from './program.ts'
 import { processAlive, runsFor } from './runs.ts'
 import type { Run } from './runs.ts'
@@ -87,44 +87,91 @@ export function stepFolder(step: Pick<Step, 'id' | 'branch'>, program: Pick<Prog
 }
 
 // An argument as a shell reads it back as one word: quoted when it has a space, a quote or nothing.
-// A placeholder (<n>, <brief file>) is left as it is: it is for the developer to replace.
-const quote = (s: string): string => (/^<[^<>]*>$/.test(s) ? s : s === '' || /[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s)
-
-const line = (args: string[]): string => args.map(quote).join(' ')
+const quote = (s: string): string => (s === '' || /[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s)
 
 // The plan as the engine's wave command will find it: it resolves --plan against the folder it is run
 // in (path.resolve in engine/src/wave.ts), which is not the repository's, so a relative plan is
 // printed resolved against the program's repo. Slashes forward, as stepFolder.
-const planPath = (program: Pick<Program, 'repo' | 'plan'>): string => {
-  if (program.plan === undefined) return '<plan.md>'
+const planPath = (program: Pick<Program, 'repo' | 'plan'>): string | undefined => {
+  if (program.plan === undefined) return undefined
   return path.isAbsolute(program.plan) ? program.plan : path.resolve(program.repo, program.plan).replace(/\\/g, '/')
 }
 
-/**
- * The exact `engine wave` command for a wave step: only flags the engine's wave command takes
- * (--plan --task --repo --cap, --commit, --then; --builds goes through to the run, which takes it).
- * --kit, --retries, --name, --budget and --carries are not named by a step and are not printed.
- */
-export function waveCommand(step: Step, program: Program): string {
-  const a = ['npm', 'run', 'engine', '--', 'wave', '--plan', planPath(program), '--task', step.tasks ?? '<tasks>', '--repo', stepFolder(step, program), '--cap', String(step.cap ?? '<n>')]
-  return line([...a, ...optionArgs(step)])
+// ---------- a step's engine command: the arguments first, then the text ----------
+
+// One word of the command, or a flag and its value. A value the step does not name has no value and
+// the hole the printed command shows in its place.
+type Item = { flag?: string; value: string | undefined; hole?: string }
+
+// What a step leaves for the developer to say: the flag (or the brief file) and its hole in the text.
+export type Missing = { what: string; hole: string }
+
+// The step's engine options as items: a flag with its value, or a flag alone.
+function optionItems(step: Step): Item[] {
+  const words = optionArgs(step)
+  const out: Item[] = []
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] as string
+    const takes = ENGINE_OPTIONS.some((o) => o.flag === word && o.shape !== 'flag')
+    out.push(takes ? { flag: word, value: words[++i] } : { value: word })
+  }
+  return out
 }
 
 /**
- * The command for a session step: the vendor-neutral `engine brief` command (#44), whose usage is at
- * the top of engine/src/main.ts. Kept in this one function so its shape can change with the engine's.
- * The brief is
- * positional (a file, or `-`); there is no --branch, --repo is the step's folder. A value the step
- * does not name prints as a placeholder. The engine options the step names follow, as
- * ENGINE_OPTIONS (program.ts) gives them.
+ * A wave step's `engine wave` command: only flags the engine's wave command takes (--plan --task
+ * --repo --cap, --commit, then; --builds goes through to the run, which takes it). --kit, --retries,
+ * --name, --budget and --carries are not named by a step and are not said.
  */
-export function sessionCommand(step: Step, program: Program): string {
-  const a = ['npm', 'run', 'engine', '--', 'brief', step.brief ?? '<brief file>', '--on', step.on ?? '<claude|codex>', '--repo', stepFolder(step, program), '--cap', step.cap === undefined ? '<n>' : String(step.cap)]
-  return line([...a, ...optionArgs(step)])
+const waveItems = (step: Step, program: Program): Item[] => [
+  { value: 'wave' },
+  { flag: '--plan', value: planPath(program), hole: '<plan.md>' },
+  { flag: '--task', value: step.tasks, hole: '<tasks>' },
+  { flag: '--repo', value: stepFolder(step, program) },
+  { flag: '--cap', value: step.cap === undefined ? undefined : String(step.cap), hole: '<n>' },
+  ...optionItems(step),
+]
+
+/**
+ * A session step's command: the vendor-neutral `engine brief` command (#44), whose usage is at the
+ * top of engine/src/main.ts. Kept in this one function so its shape can change with the engine's. The
+ * brief is positional (a file, or `-`); there is no --branch, --repo is the step's folder. The engine
+ * options the step names follow, as ENGINE_OPTIONS (program.ts) gives them.
+ */
+const sessionItems = (step: Step, program: Program): Item[] => [
+  { value: 'brief' },
+  { value: step.brief, hole: '<brief file>' },
+  { flag: '--on', value: step.on, hole: '<claude|codex>' },
+  { flag: '--repo', value: stepFolder(step, program) },
+  { flag: '--cap', value: step.cap === undefined ? undefined : String(step.cap), hole: '<n>' },
+  ...optionItems(step),
+]
+
+const itemsFor = (step: Step, program: Program): Item[] => (step.kind === 'session' ? sessionItems(step, program) : waveItems(step, program))
+
+/**
+ * A step's engine command as a list of arguments, from `brief` or `wave` on, for a program that
+ * starts it with no shell between. A value the step does not name is not in the list: it is in
+ * `missing`, and the list is not to be run while that has anything in it.
+ */
+export function engineArgs(step: Step, program: Program): { args: string[]; missing: Missing[] } {
+  const args: string[] = []
+  const missing: Missing[] = []
+  for (const { flag, value, hole } of itemsFor(step, program)) {
+    if (value === undefined) missing.push({ what: flag ?? 'brief file', hole: hole as string })
+    else args.push(...(flag === undefined ? [value] : [flag, value]))
+  }
+  return { args, missing }
 }
+
+// The same command as one line to paste: the holes stand where a value is missing.
+const printed = (items: Item[]): string => ['npm', 'run', 'engine', '--', ...items.flatMap(({ flag, value, hole }) => [...(flag === undefined ? [] : [flag]), value === undefined ? (hole as string) : quote(value)])].join(' ')
+
+export const waveCommand = (step: Step, program: Program): string => printed(waveItems(step, program))
+export const sessionCommand = (step: Step, program: Program): string => printed(sessionItems(step, program))
 
 // The command for a step that may start, whichever its kind.
-export const commandFor = (step: Step, program: Program): string => (step.kind === 'session' ? sessionCommand(step, program) : waveCommand(step, program))
+export const commandFor = (step: Step, program: Program): string => printed(itemsFor(step, program))
 
 /**
  * What to run for a stopped run, mirroring what the engine accepts (planOf and readPrior in
