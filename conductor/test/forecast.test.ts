@@ -20,6 +20,7 @@ const program = (steps: unknown[]): Program => {
 const costs: Costs = {
   callsPerTask: range(5, 10, 'test calls'),
   minutesPerTask: range(10, 30, 'test minutes'),
+  reviewCalls: range(2, 7, 'test review'),
   windowPerCall: { claude: point(2, 14, 'test claude'), codex: point(4, 21, 'test codex') },
   mergeWaitMinutes: median(15, 'test merge wait'),
   session: null,
@@ -70,6 +71,17 @@ test('a step done is not counted; a step in review has its merge but no work lef
   const g = live(forecast(p, [done('A'), ready('B')], costs))
   assert.deepEqual(g.remaining, ['B'])
   assert.deepEqual(g.sittings.merges, ['B'])
+})
+
+test("a wave that opens a pull request has its review's calls once, up to its cap, with their source; none, push and a pull request that is open have none", () => {
+  const callsOf = (over: object, state: StepState = ready('A')) => live(forecast(program([{ ...steps[0], ...over }]), [state], costs))
+  assert.deepEqual(callsOf({ then: 'pr' }).calls, { lo: 17, hi: 37, source: 'test calls; test review' })
+  assert.deepEqual(callsOf({ then: 'pr', reviewCap: 3 }).calls, { lo: 17, hi: 33, source: 'test calls; test review' })
+  assert.deepEqual(callsOf({ then: 'pr', reviewCap: 1 }).calls, { lo: 16, hi: 31, source: 'test calls; test review' })
+  for (const over of [{ then: 'pr', review: 'none' }, { then: 'push', review: 'codex' }, {}]) assert.deepEqual(callsOf(over).calls, { lo: 15, hi: 30, source: 'test calls' })
+  assert.equal(callsOf({ then: 'pr' }, { kind: 'in review', step: 'A', reason: 'open', pr: { number: 3, url: 'u' } }).calls, null)
+  // The builder's window is not charged with calls that another vendor makes.
+  assert.deepEqual(callsOf({ then: 'pr' }).windows, callsOf({}).windows)
 })
 
 test('window points are per vendor from builds or on; a step that names none is "not said" with no figure', () => {

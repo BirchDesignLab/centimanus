@@ -51,6 +51,9 @@ export const runsDir = (data: string): string => path.join(data, 'engine-runs')
 export const keptDir = (data: string, runId: string): string => path.join(runsDir(data), runId)
 // Beside a run's registration while somebody asks it to end (stop.ts): the run looks for it and takes it away.
 export const stopFile = (data: string, runId: string): string => path.join(runsDir(data), `${runId}.stop`)
+// Beside it once the launch it is of has begun to push: how far that is (wholeLaunch in main.ts), for whoever
+// asks it to stop then. It stays.
+export const pushFile = (data: string, runId: string): string => path.join(runsDir(data), `${runId}.push`)
 // One file per checkout that a run owns.
 export const locksDir = (data: string): string => path.join(data, 'engine-locks')
 // One folder per launch refused for its run folder, holding the journal that says so.

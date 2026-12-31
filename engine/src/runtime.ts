@@ -17,7 +17,7 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, everyRule, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats, tierReasons } from './preflight.ts'
+import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, claimFolder, everyRule, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats, tierReasons } from './preflight.ts'
 import type { Checked, Claim, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -95,6 +95,9 @@ export type RunSpec = {
   // written once the folder is checked. `run_start` then names `args.json` as its `argsFile`,
   // relative: the file beside the journal, wherever the two are moved together.
   keep?: boolean
+  // The plan that a review after this run will read, as the launch read it: kept in the run folder before
+  // anything is paid for (KEPT_PLAN). One that cannot be kept refuses the launch.
+  plan?: Buffer
   // How often the checkout's lock is touched. TOUCH_MS unless a test says otherwise.
   touchMs?: number
   // Handed the run's way of noting a promise nothing waited for, once the run has its journal.
@@ -374,6 +377,14 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
         return refuse([`what a refused launch (${holds.refused}) left in the run folder could not all be set aside: ${message(e)}. Its journal is moved last, so naming the folder again finishes the move`], where.top)
       }
     }
+    if (o.plan) {
+      try {
+        fs.writeFileSync(path.join(o.runDir, KEPT_PLAN), o.plan, { flag: 'wx' })
+      } catch (e) {
+        claim.drop()
+        return refuse([`the plan could not be kept in the run folder for the review: ${message(e)}`], where.top)
+      }
+    }
   }
   // The launch is kept (decision 16): what the run was given, as it was given. The claim is held
   // until the journal has its first line.
@@ -550,7 +561,8 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       // `stop` can find the run from here: its request is taken away, and the run ends as by Ctrl+C.
       const request = stopFile(g.data, o.runId)
       asked = setInterval(() => {
-        if (!fs.existsSync(request)) return
+        // One that comes as the run ends by itself is its launch's to take, when that goes on after it.
+        if (!fs.existsSync(request) || (st.closing && o.launch?.goesOn)) return
         clearInterval(asked as NodeJS.Timeout)
         removeRequest(request)
         interrupt(null)
@@ -692,8 +704,8 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     o.signal?.removeEventListener('abort', onSignal)
     if (asked && g) {
       clearInterval(asked)
-      // One that came as the run ended by itself: nobody will look for it any more.
-      removeRequest(stopFile(g.data, o.runId))
+      // One that came as the run ended by itself: nobody will look for it any more, but for a launch that goes on.
+      if (!o.launch?.goesOn) removeRequest(stopFile(g.data, o.runId))
     }
     await giveBack()
   }
@@ -712,7 +724,7 @@ function setAside(runDir: string, id: string): string {
   let to = base
   for (let n = 2; fs.existsSync(path.join(to, JOURNAL_FILE)); n++) to = `${base}-${n}`
   fs.mkdirSync(to, { recursive: true })
-  for (const f of [KEPT_ARGS, KEPT_SEATS, JOURNAL_FILE]) {
+  for (const f of [KEPT_ARGS, KEPT_SEATS, KEPT_PLAN, JOURNAL_FILE]) {
     const from = path.join(runDir, f)
     if (!fs.existsSync(from)) continue
     if (fs.existsSync(path.join(to, f))) throw new Error(`${f} is both in the run folder and in ${to}`)

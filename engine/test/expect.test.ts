@@ -152,6 +152,7 @@ const CHANGED: Record<string, { how: string[]; field: string }> = {
   '--name': { how: ['another'], field: 'args' }, '--read-only': { how: [], field: 'args' }, '--web': { how: [], field: 'args' }, '--then': { how: ['pr'], field: 'then' }, '--repo': { how: ['<twin>'], field: 'repo' },
   '--retries': { how: ['3'], field: 'options' }, '--plan': { how: ['<plan>'], field: 'args' }, '--task': { how: ['2'], field: 'args' }, '--budget': { how: ['lean'], field: 'args' }, '--carries': { how: ['mind lib/'], field: 'args' }, '--commit': { how: ['controller'], field: 'options' },
   '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' },
+  '--review': { how: ['claude'], field: 'review' }, '--review-cap': { how: ['3'], field: 'review' },
 }
 // Not here: the three of the look itself; and the files and the folder whose content is a field of its own.
 const NOT = ['--show', '--expect', '--run-id-file', '--args', '--seats', '--cwd']
@@ -159,7 +160,7 @@ const NOT = ['--show', '--expect', '--run-id-file', '--args', '--seats', '--cwd'
 test('no option of a launch is without a place in the digest: one that is new in a parser fails here until it has a changed launch above', () => {
   const src = path.join(import.meta.dirname, '..', 'src')
   const named = new Set<string>()
-  for (const f of ['launch.ts', 'brief.ts', 'wave.ts', 'show.ts']) for (const m of fs.readFileSync(path.join(src, f), 'utf8').matchAll(/\ba === '(--[a-z-]+)'/g)) named.add(m[1] as string)
+  for (const f of ['launch.ts', 'brief.ts', 'wave.ts', 'review.ts', 'show.ts']) for (const m of fs.readFileSync(path.join(src, f), 'utf8').matchAll(/\ba === '(--[a-z-]+)'/g)) named.add(m[1] as string)
   const main = fs.readFileSync(path.join(src, 'main.ts'), 'utf8')
   const at = main.indexOf('async function continueCommand')
   for (const m of main.slice(at, main.indexOf('\n}\n', at)).matchAll(/\ba === '(--[a-z-]+)'/g)) named.add(m[1] as string)
@@ -173,12 +174,12 @@ test('no option of a launch is without a place in the digest: one that is new in
   assert.equal(kept.isNew, 1)
 })
 
-const FIELD_NAMES: Record<string, string> = { options: "the launch's options", cap: 'the cap', seats: 'the seat map (vendor, model, effort)', args: "the args (a brief's text and name, a wave's tasks, the answers)", then: '--then', repo: 'the repo' }
+const FIELD_NAMES: Record<string, string> = { options: "the launch's options", cap: 'the cap', seats: 'the seat map (vendor, model, effort)', args: "the args (a brief's text and name, a wave's tasks, the answers)", then: '--then', repo: 'the repo', review: 'the review' }
 // The digest of a launch changed by one option, against the one before it.
 const lands = (option: string, was: string, now: string): void => {
   assert.notEqual(now.slice(0, 64), was.slice(0, 64), option)
   const field = (CHANGED[option] as { field: string }).field
-  const order = ['script', 'args', 'files', 'seats', 'cap', 'repo', 'branch', 'head', 'follows', 'then', 'options'].indexOf(field)
+  const order = ['script', 'args', 'files', 'seats', 'cap', 'repo', 'branch', 'head', 'follows', 'then', 'options', 'review'].indexOf(field)
   assert.notEqual(was.slice(65 + order * 4, 69 + order * 4), now.slice(65 + order * 4, 69 + order * 4), `${option}: ${FIELD_NAMES[field]}`)
 }
 
@@ -248,6 +249,10 @@ test('a wave: each of its options changes the digest, and so does a word of the 
   }
   fs.rmSync(path.join(w.r.dir, 'sandbox', 'sdd'), { recursive: true })
   assert.equal((await lookAt(w, waveCommand, named)).digest, digest, 'and as it was, it is the same again')
+  // Those of the review count where there is one.
+  const opens = [...named, '--then', 'pr']
+  const before = (await lookAt(w, waveCommand, opens)).digest
+  for (const option of ['--review', '--review-cap']) lands(option, before, (await lookAt(w, waveCommand, [...opens, option, ...(CHANGED[option] as { how: string[] }).how])).digest)
   fs.writeFileSync(plan, PLAN.replace('Do it.', 'Do something else.'))
   await refused(w, waveCommand, [...named, '--expect', digest], 'a file the args name', 'something else')
 })
@@ -278,7 +283,7 @@ test('a commit made while the start is being checked refuses it: before the ping
 })
 
 test('differs names more than one field, and a digest covers each', () => {
-  const f: Facts = { script: ['a'], args: { a: 1, b: 2 }, files: [], seats: { map: {}, dispatched: null, models: null }, cap: 1, repo: 'r', branch: 'b', head: 'h', follows: null, then: null, options: { wait: false } }
+  const f: Facts = { script: ['a'], args: { a: 1, b: 2 }, files: [], seats: { map: {}, dispatched: null, models: null }, cap: 1, repo: 'r', branch: 'b', head: 'h', follows: null, then: null, options: { wait: false }, review: null }
   const d = launchDigest(f)
   assert.equal(differs(d, { ...f, args: { b: 2, a: 1 } }), null, 'the order of keys is no difference')
   assert.match(differs(d, { ...f, cap: 2, head: 'i' }) ?? '', /: the cap, HEAD differ\. Nothing/)

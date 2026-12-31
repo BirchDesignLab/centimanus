@@ -430,6 +430,11 @@ test('the usage names wait, with its one option', () => {
   assert.match(USAGE, /^ {7}npm run engine -- wait <run id> \[--timeout-min <n>\]$/m)
 })
 
+test('the usage names review, and what continue takes for what comes after it', () => {
+  assert.match(USAGE, /^ {7}npm run engine -- continue <run id> .*\[--then push\|pr\] \[--review claude\|codex\|none\] \[--review-cap <n>\] \[--plan <plan\.md>\]/m)
+  assert.match(USAGE, /^ {7}npm run engine -- review --repo <dir> --plan <plan\.md> --cap <n> \[--on claude\|codex\] \[--then push\|pr\]/m)
+})
+
 test('a changed call is shown with its own seat, and Codex counts as used when only that call is on it', () => {
   const calls = { 'k1k1k1k1k1k1': { ...codex, prompt: 'the edited prompt' } }
   const only = describeSeats({ calls }, { cap: 2, lean: true, from: 'file' }).join('\n')

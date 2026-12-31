@@ -606,3 +606,12 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 - So `folder` makes a true symlink and never a junction, and puts its exact path into `info/exclude` where no rule matches it.
 - **Node shows the two alike** (`lstat` and `readlink`, Node 24.22.1), so a link that was there already is not known to be either.
 - **Not looked at:** macOS and Linux, other git versions, Windows without Developer Mode.
+
+## review-real-kit.mjs, 12-31-26
+
+Runs a wave with `--then pr` whose review is the kit's real `branch-review.js` (0.2.1), with fake seats. The kit is not in this repo, so its folder is named. It starts no vendor's program, pushes nothing and pays for nothing.
+
+- **The reviewer and the re-reviewer were the vendor that did not build, and the fix was the builder's**: with Claude building, `claude-only`, Codex building in a linked worktree, and a map where Codex implements and Claude fixes. The head checks, the ruler and the progress check were Claude's.
+- **2 calls when it approved at once, 6 with one fix.** The ruler, a seventh, was not asked: no finding was contested.
+- **What was pushed** was the commit the re-review approved, by its sha.
+- **Not looked at:** real seats, so also not whether Codex's sandbox lets the fix of a linked worktree be committed (`codex-worktree-commit.mjs` is about that).

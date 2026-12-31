@@ -26,14 +26,14 @@ const SHELLS = shells()
 
 // A wave and a session with everything said, and words a shell would take apart.
 const COMPLETE: [Step, Program][] = [
-  one({ id: 'W', kind: 'wave', tasks: '1.0,2.0', branch: 'w', cap: 3, builds: 'codex', commit: 'a;b', then: 'pr', needs: [] }, { plan: 'C:/plans/the plan.md' }),
+  one({ id: 'W', kind: 'wave', tasks: '1.0,2.0', branch: 'w', cap: 3, builds: 'codex', commit: 'a;b', then: 'pr', review: 'claude', reviewCap: 6, needs: [] }, { plan: 'C:/plans/the plan.md' }),
   one({ id: 'S', kind: 'session', branch: 's', brief: 'C:\\a b\\the brief.md', on: 'claude', cap: 2, name: "it's here", model: '-x.y', effort: '@x', readOnly: true, timeoutMin: 90 }),
 ]
 
 test('engineArgs: the arguments from brief or wave on, as the values are, with nothing made up', () => {
   const [wave, session] = COMPLETE as [[Step, Program], [Step, Program]]
   assert.deepEqual(engineArgs(...wave), {
-    args: ['wave', '--plan', 'C:/plans/the plan.md', '--task', '1.0,2.0', '--repo', 'C:/my repos/app-w', '--cap', '3', '--builds', 'codex', '--commit', 'a;b', '--then', 'pr'],
+    args: ['wave', '--plan', 'C:/plans/the plan.md', '--task', '1.0,2.0', '--repo', 'C:/my repos/app-w', '--cap', '3', '--builds', 'codex', '--commit', 'a;b', '--then', 'pr', '--review', 'claude', '--review-cap', '6'],
     missing: [],
   })
   assert.deepEqual(engineArgs(...session), {
