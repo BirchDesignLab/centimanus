@@ -11,7 +11,7 @@
 
 import path from 'node:path'
 import { commandFor, engineArgs, stepFolder, waitingLines } from '../../../conductor/src/main.ts'
-import { doneName, mergedInto } from '../../../conductor/src/facts.ts'
+import { doneName, mergedInto, unreadText } from '../../../conductor/src/facts.ts'
 import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
@@ -140,7 +140,7 @@ function pullsOf(branch: string, facts: Facts, base: string): Known<PullEvidence
   if (!facts.prs.known) return notKnown(`the pull request list is not known: ${facts.prs.why}`)
   const { byBranch, truncated, complete } = facts.prs.value
   const mine = byBranch.get(branch)
-  if (truncated && !complete.has(branch) && mergedInto(mine, base) === undefined) return notKnown(`the pull request list is cut at its limit and branch ${branch} was not asked for by name`)
+  if (truncated && !complete.has(branch) && mergedInto(mine, base) === undefined) return notKnown(`the pull request list is cut at its limit and branch ${branch} was not asked for by name${unreadText(facts.prs.value, branch)}`)
   return known((mine ?? []).map(prOf))
 }
 

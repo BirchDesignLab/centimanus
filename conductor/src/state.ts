@@ -79,7 +79,7 @@
 
 import { isRed, standingText } from './checks.ts'
 import type { Standing } from './checks.ts'
-import { mergedInto, openInto } from './facts.ts'
+import { mergedInto, openInto, unreadText } from './facts.ts'
 import type { PullRequest, PullRequests } from './facts.ts'
 import { known, notKnown } from './known.ts'
 import type { Known } from './known.ts'
@@ -164,7 +164,7 @@ function mergeFact(step: Step | undefined, program: Program, facts: Facts): Know
   const prs = facts.prs.value.byBranch.get(step.branch)
   const merged = mergedInto(prs, program.base)
   if (merged !== undefined) return known(merged)
-  if (facts.prs.value.truncated && !facts.prs.value.complete.has(step.branch)) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} was not asked for by name, so whether it has another pull request is not known`)
+  if (facts.prs.value.truncated && !facts.prs.value.complete.has(step.branch)) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} was not asked for by name${unreadText(facts.prs.value, step.branch)}, so whether it has another pull request is not known`)
   return known(undefined)
 }
 

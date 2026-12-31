@@ -11,8 +11,9 @@ import type { TestContext } from 'node:test'
 import { DesktopIndex } from '../src/desktop.ts'
 import { createApp } from '../src/http.ts'
 import { Store } from '../src/store.ts'
-import { atlasChild, createWork, WORK_FRESH_MS, WORK_KEPT_MS, WORK_MAX_CHILDREN, WORK_MAX_KEPT, WORK_MAX_OUTPUT, WORK_MAX_WAITING } from '../src/work.ts'
+import { atlasChild, createWork, WORK_FRESH_MS, WORK_KEPT_MS, WORK_MAX_CHILDREN, WORK_MAX_KEPT, WORK_MAX_OUTPUT, WORK_MAX_WAITING, WORK_TIMEOUT_MS } from '../src/work.ts'
 import type { AtlasRun } from '../src/work.ts'
+import { GH_TOGETHER_MS } from '../../conductor/src/facts.ts'
 import { open } from '../../records/src/db.ts'
 import { put } from '../../records/src/records.ts'
 import type { Work, WorkProgramAnswer, WorkProgramsAnswer } from '../src/types.ts'
@@ -401,4 +402,8 @@ test('the real atlas: no records file is not known, with why; and a child past i
 test('the server\'s own start reads the builds of its data folder', () => {
   const main = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'main.ts'), 'utf8')
   assert.match(main, /createWork\(\{ data: dataDir\(\), db: recordsFile\(dataDir\(\)\) \}\)/)
+})
+
+test('all that the atlas may ask gh together ends well before the child is ended', () => {
+  assert.ok(GH_TOGETHER_MS + 10_000 <= WORK_TIMEOUT_MS)
 })

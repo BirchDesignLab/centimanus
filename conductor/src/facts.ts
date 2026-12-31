@@ -92,18 +92,37 @@ export type PullRequests = {
   // Branches whose pull requests were asked for by name (completeBranches below): what byBranch
   // holds for them is all there is, so a truncated list does not make them not known.
   complete: Set<string>
+  // Why a branch that was to be asked for by name is not in complete.
+  unread?: Map<string, string>
 }
 
 // Runs `gh` with these arguments in this folder. The only process the conductor starts. Never
-// throws: a failure is ok false and why.
-export type Runner = (args: string[], cwd: string) => { ok: true; out: string } | { ok: false; why: string }
+// throws: a failure is ok false and why. ms: the most time the call may take, when less than a minute.
+export type Runner = (args: string[], cwd: string, ms?: number) => { ok: true; out: string } | { ok: false; why: string }
 
 export const PR_LIMIT = 300
 export const PR_FIELDS = 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid'
 
+const GH_ONE_MS = 60_000
+// All that one look at a program asks gh, together. The server ends the whole look at 90 s
+// (server/src/work.ts), so this leaves time for what is read beside it and for the answer.
+export const GH_TOGETHER_MS = 75_000
+const SLOW = 'GitHub was slow'
+
+/** A runner with one bound over all its calls, from now on: each is given what is left, and with nothing left none is made. */
+export function within(run: Runner, now: () => number, ms = GH_TOGETHER_MS): Runner {
+  const end = now() + ms
+  return (args, cwd) => {
+    const left = end - now()
+    return left > 0 ? run(args, cwd, left) : { ok: false, why: SLOW }
+  }
+}
+
 // The real runner: `gh` from the PATH, no shell, at most a minute, and room for a failed job's whole log.
-export const ghRunner: Runner = (args, cwd) => {
-  const got = spawnSync('gh', args, { cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true })
+export const ghRunner: Runner = (args, cwd, ms = GH_ONE_MS) => {
+  const timeout = Math.min(GH_ONE_MS, ms)
+  const got = spawnSync('gh', args, { cwd, encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true })
+  if ((got.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return { ok: false, why: `${SLOW}: gh gave no answer in ${timeout / 1000} s` }
   if (got.error) return { ok: false, why: `gh could not be run: ${got.error.message}` }
   if (got.status !== 0) {
     const said = String(got.stderr ?? '').trim().split('\n')[0] ?? ''
@@ -185,16 +204,23 @@ export function completeBranches(repo: string, prs: Known<PullRequests>, branche
   if (!prs.known || !prs.value.truncated) return prs
   const byBranch = new Map(prs.value.byBranch)
   const complete = new Set(prs.value.complete)
+  const unread = new Map(prs.value.unread)
   for (const branch of new Set(branches)) {
     if (complete.has(branch)) continue
     const got = parseList(call(run, ['pr', 'list', '--state', 'all', '--head', branch, '--limit', String(PR_LIMIT), '--json', PR_FIELDS], repo))
-    if (!got.known) continue
+    if (!got.known) {
+      unread.set(branch, got.why)
+      continue
+    }
     const mine = got.value.filter((p) => p.headRefName === branch)
     if (mine.length > 0) byBranch.set(branch, byBranchOf(mine).get(branch) ?? [])
     if (got.value.length < PR_LIMIT) complete.add(branch)
   }
-  return known({ byBranch, truncated: true, complete })
+  return known({ byBranch, truncated: true, complete, unread })
 }
+
+/** Why a branch could not be asked for by name, in brackets, where that is known. */
+export const unreadText = (prs: PullRequests, branch: string): string => (prs.unread?.has(branch) ? ` (${prs.unread.get(branch)})` : '')
 
 /** The newest pull request in the list that is merged into `base`, or undefined. A closed pull request, or one merged elsewhere, is not it. */
 export const mergedInto = (prs: PullRequest[] | undefined, base: string): PullRequest | undefined => prs?.find((p) => p.state === 'MERGED' && p.mergedAt !== null && p.baseRefName === base)

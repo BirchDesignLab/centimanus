@@ -235,6 +235,8 @@ Facts it reads, each of which may be not known:
 | dones | records of kind `done`, named `<program>/<step>` |
 | runs | `engine-runs/*.json` registrations whose repo is the step's folder, each run's `journal.jsonl` and `result.json` (from the copy the engine keeps under `engine-runs/<run id>/` once the run folder is gone), and whether its owner process is alive |
 
+All the `gh` calls of one look have 75 seconds together, also those for single branches and for the checks. Each is given what is left. With nothing left none is made, and what it would have said is not known, with "GitHub was slow". The server ends a look at 90 seconds, so a slow GitHub costs the page some facts and not the whole build.
+
 A step's folder is a worktree beside the repository, named `<repo folder>-<branch>` with `/` in the branch written as `-`. A relative `repo` is taken from the folder the conductor runs in.
 
 ```mermaid

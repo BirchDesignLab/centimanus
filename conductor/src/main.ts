@@ -41,7 +41,7 @@ import type { Costs } from './costs.ts'
 import { fix } from './fix.ts'
 import { forecast, minutesText, rangeText, vendorOf } from './forecast.ts'
 import type { Forecast } from './forecast.ts'
-import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openInto, openRecords, pullRequests, rulings, saidDone, standings } from './facts.ts'
+import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openInto, openRecords, pullRequests, rulings, saidDone, standings, within } from './facts.ts'
 import type { Runner } from './facts.ts'
 import { flat, parseChange, parseFacts, textFaults } from './given.ts'
 import type { Checked } from './given.ts'
@@ -290,16 +290,19 @@ export type Env = {
  * Gathers the facts of one program: one `gh` call (and, when its list is cut at the limit, one more for
  * each wave or session branch the list shows no merge into the base for), one more for the checks when a
  * step has a pull request open into the base, the rulings and dones, the runs in each step's folder.
+ * also: other branches to ask for by name when the list is cut. All the `gh` calls have one bound together
+ * (GH_TOGETHER_MS); what there was no time for is not known.
  */
-export function gather(program: Program, project: string, db: Known<DatabaseSync>, env: Pick<Env, 'data' | 'gh' | 'alive'>): Facts {
+export function gather(program: Program, project: string, db: Known<DatabaseSync>, env: Pick<Env, 'data' | 'gh' | 'alive'> & { now: () => number }, also: string[] = []): Facts {
+  const gh = within(env.gh, env.now)
   const runs = new Map<string, Known<Run[]>>()
   for (const s of program.steps) if (s.kind !== 'you') runs.set(s.id, runsFor(stepFolder(s, program), { data: env.data, isAlive: env.alive }))
-  const list = pullRequests(program.repo, env.gh)
+  const list = pullRequests(program.repo, gh)
   const settled = (branch: string): boolean => list.known && mergedInto(list.value.byBranch.get(branch), program.base) !== undefined
   const branches = program.steps.flatMap((s) => (s.kind !== 'you' && s.branch !== undefined && !settled(s.branch) ? [s.branch] : []))
-  const prs = completeBranches(program.repo, list, branches, env.gh)
+  const prs = completeBranches(program.repo, list, [...branches, ...also], gh)
   const open = branches.flatMap((b) => (prs.known ? openInto(prs.value.byBranch.get(b), program.base)?.number ?? [] : []))
-  return { prs, rulings: rulings(db, project), done: saidDone(db, project, program), runs, standings: standings(program.repo, program.base, open, env.gh) }
+  return { prs, rulings: rulings(db, project), done: saidDone(db, project, program), runs, standings: standings(program.repo, program.base, open, gh) }
 }
 
 // ---------- the records ----------
@@ -493,7 +496,7 @@ export function statesOf(io: Io, name: string, only: string | undefined): { proj
   const dbv = ok(db)
   try {
     const { project, program } = findProgram(dbv, name, only)
-    return { project, program, states: stateOf(program, gather(program, project, db, io.env)) }
+    return { project, program, states: stateOf(program, gather(program, project, db, { ...io.env, now: io.now })) }
   } finally {
     dbv.close()
   }

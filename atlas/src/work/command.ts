@@ -4,7 +4,7 @@
 
 import path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { completeBranches, doneName, rulings, saidDone } from '../../../conductor/src/facts.ts'
+import { doneName, rulings, saidDone } from '../../../conductor/src/facts.ts'
 import { known, message, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import { PROGRAM_KIND, Usage, findProgram, gather } from '../../../conductor/src/main.ts'
@@ -79,14 +79,14 @@ export function readWork(name: string, only: string | undefined, env: Env, now: 
   const { program, project } = first
   const runs = now()
   let pulls = runs
-  const gh: Env['gh'] = (args, cwd) => {
+  const gh: Env['gh'] = (args, cwd, ms) => {
     pulls = now()
-    return env.gh(args, cwd)
+    return env.gh(args, cwd, ms)
   }
   // The records are closed by now: gather is given none, and what was read of them takes its place.
-  const facts = gather(program, project, notKnown('read apart'), { data: env.data, gh, alive: env.alive })
+  // The branches that statements name are asked for with it, so that one bound holds for all that is asked.
   const branches = (first.statements.known ? first.statements.value : []).flatMap((s) => ('branch' in s.said && s.said.branch !== null ? [s.said.branch] : []))
-  const prs = completeBranches(program.repo, facts.prs, branches, gh)
+  const facts = gather(program, project, notKnown('read apart'), { data: env.data, gh, alive: env.alive, now }, branches)
 
   // gh takes seconds, and somebody may take the work in them: what is decided on is read after it.
   const records = now()
@@ -97,7 +97,7 @@ export function readWork(name: string, only: string | undefined, env: Env, now: 
     project,
     program,
     problem: changed ?? late.problem,
-    facts: { ...facts, prs, rulings: late.rulings, done: late.done },
+    facts: { ...facts, rulings: late.rulings, done: late.done },
     statements: late.statements,
     read: { records, runs, pulls },
     at: now(),

@@ -13,7 +13,7 @@ import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { add, drop, put } from '../../records/src/records.ts'
 import { fresh, tmp } from '../../records/test/helpers.ts'
-import { DONE_KIND, PR_FIELDS, PR_LIMIT, RULING_KIND, completeBranches, doneName, mergedInto, openRecords, pullRequests, rulings, saidDone } from '../src/facts.ts'
+import { DONE_KIND, PR_FIELDS, PR_LIMIT, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openRecords, pullRequests, rulings, saidDone, within } from '../src/facts.ts'
 import type { PullRequest, Runner } from '../src/facts.ts'
 import { known, notKnown } from '../src/known.ts'
 import type { Known } from '../src/known.ts'
@@ -309,4 +309,32 @@ test('a list that is not cut, or not known, makes no targeted call', () => {
   assert.equal(r.calls.length, 1)
   const bad = pullRequests('repo', () => ({ ok: false, why: 'x' }))
   assert.equal(completeBranches('repo', bad, ['b'], r.run), bad)
+})
+
+// ---------- one bound over all the calls ----------
+
+test('within: each call is given what is left of one bound, and with nothing left none is made', () => {
+  let at = 1000
+  const given: (number | undefined)[] = []
+  const run = within((_args, _cwd, ms) => (given.push(ms), (at += 50_000), { ok: true, out: '[]' }), () => at, 75_000)
+  assert.deepEqual([run([], 'r').ok, run([], 'r').ok], [true, true])
+  assert.deepEqual(run([], 'r'), { ok: false, why: 'GitHub was slow' })
+  assert.deepEqual(given, [75_000, 25_000])
+})
+
+test('a gh that is ended at its bound is said as a slow GitHub', () => {
+  const dir = tmp('conductor-slow')
+  const exe = path.join(dir, process.platform === 'win32' ? 'gh.exe' : 'gh')
+  try {
+    fs.linkSync(process.execPath, exe)
+  } catch {
+    fs.copyFileSync(process.execPath, exe)
+  }
+  const was = process.env.PATH
+  process.env.PATH = `${dir}${path.delimiter}${was}`
+  try {
+    assert.deepEqual(ghRunner(['-e', 'setTimeout(() => {}, 60000)'], dir, 300), { ok: false, why: 'GitHub was slow: gh gave no answer in 0.3 s' })
+  } finally {
+    process.env.PATH = was
+  }
 })

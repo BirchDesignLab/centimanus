@@ -121,6 +121,16 @@ test('reading changes no byte, makes no file, and starts nothing but gh pr list'
   assert.ok(view.sources.every((s) => s.known && s.at > T && s.at <= view.at))
 })
 
+test('all it asks gh has one bound, the branches that statements name among them', () => {
+  const given: (number | undefined)[] = []
+  const w = world({ gh: Array.from({ length: 300 }, (_, i) => pr(1000 + i, `old${i}`)) })
+  w.say('lead', 'offer A-1; to: lane two; branch: lane-two')
+  const env = { records: w.file, data: w.data, alive: () => true, gh: ((_args, _cwd, ms) => (given.push(ms), (at += 30_000), { ok: true, out: JSON.stringify(Array.from({ length: 300 }, (_, i) => pr(1000 + i, `old${i}`))) })) as Runner }
+  let at = T
+  assert.equal(run(['work', 'site'], { cwd: w.root, now: () => at, out: () => {}, err: () => {}, env }), 0)
+  assert.deepEqual(given, [75_000, 45_000, 15_000], 'the list, the branch of the step, and the one in the statement')
+})
+
 test('no source under atlas/src starts a process or opens the records to write', () => {
   const src = path.resolve(import.meta.dirname, '..', '..', 'src')
   const files = fs.readdirSync(src, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.ts'))
