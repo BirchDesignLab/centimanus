@@ -243,6 +243,33 @@ test("a name that a line's end parts is found, in a message and in a file", () =
   assert.deepEqual(places(look(r)), [`commit ${c}, its message: ${FISH}`, `commit ${c}, a.txt line 2: ${FISH}`])
 })
 
+test('a name is found where a comment is wrapped inside it, and right after an escape in a string', () => {
+  const r = world()
+  const yes = [
+    '// made for the people of big\n// fish, who asked', '# made for the big\n# fish people', ' * made for the big\r\n * fish people', '> made for the big\n> fish people', '; the big\n\t;; fish', '> // the big\n> // fish',
+    "const t = 'dear\\nbig fish\\n'", "const t = 'one\\tbig-fish'", 'const re = /\\bbigfish\\b/', '{"body":"Dear all,\\nbig fish wants it\\n"}', 'https://x.invalid/?r=https%3A%2F%2Fx.invalid%2Fbig-fish', 'https://x.invalid/Big%20Fish/a.pdf',
+  ]
+  const files = Object.fromEntries(yes.map((body, i) => [`${String(i).padStart(2, '0')}.txt`, `${body}\n`]))
+  const c = commit(r, files)
+  assert.deepEqual(places(look(r)), Object.keys(files).map((f) => `commit ${c}, ${f} line 1: ${FISH}`))
+  const said = commit(r, {}, 'work\n\n> made for the big\n> fish')
+  assert.ok(places(look(r)).includes(`commit ${said}, its message: ${FISH}`))
+  // A mark inside a line parts two words, and an escape is not a word's own letters.
+  const n = commit(r, { 'no.txt': 'big / fish\nbig # fish\nabig fish\n\\nabig fish\n' })
+  assert.ok(!places(look(r)).some((p) => p.includes(n)), places(look(r)).join('\n'))
+  // A long run of what may stand between is read once, and not anew from each place in it.
+  const long = commit(r, { 'long.txt': `big\n${'/'.repeat(400_000)}\nbig\n${' #'.repeat(200_000)}x\n` })
+  const from = Date.now()
+  assert.ok(!places(look(r)).some((p) => p.includes(long)))
+  assert.ok(Date.now() - from < 15_000)
+})
+
+test("the home folder's path is found after an escape", () => {
+  const r = lane()
+  const c = commit(r, { 'a.txt': "'x\\nc:/users/mira'\n" })
+  assert.deepEqual(places(look(r)), [`commit ${c}, a.txt line 1: the path of your home folder`])
+})
+
 test('with no list the paths of the home folder and of the main checkout are looked for, in each way they are written; the user name alone is not', () => {
   const r = lane(true)
   const main = path.dirname(fs.realpathSync.native(path.resolve(r.dir, sh(r.dir, 'rev-parse', '--git-common-dir'))))

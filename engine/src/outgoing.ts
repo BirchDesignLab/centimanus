@@ -76,7 +76,10 @@ const escaped = (s: string): string => s.replace(/[^\p{L}\p{N}\p{M}]/gu, (c) => 
 
 // The words of a name, as they are parted by a space, a dash, an underscore or a new capital.
 const wordsIn = (text: string): string[] => text.normalize('NFC').split(/[\s_\p{Pd}]+|(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u).filter(Boolean)
-const nameRe = (text: string): RegExp => new RegExp(wordsIn(text).map(escaped).join('[\\s_\\p{Pd}]*'), 'giu')
+// What may stand between two of them: also the marks a comment or a quote begins its next line with. A line's end is
+// in one of these ways alone, so a long run of them is read once.
+const BETWEEN = '(?:[^\\S\\n]|[_\\p{Pd}]|%20|\\n(?:[ \\t]*[>*#/;])*)*'
+const nameRe = (text: string): RegExp => new RegExp(wordsIn(text).map(escaped).join(BETWEEN), 'giu')
 
 // A folder's path in each way it is written: either slash, doubled or not, a drive as `C:`, `/c` or `c%3A`.
 // Null for one that is a root alone, which is in every path.
@@ -93,9 +96,10 @@ function pathRe(dirs: string[]): RegExp | null {
 
 // Whether a word may begin or end right before t[i]. A new capital begins one, and so does what follows
 // capitals (`ACMEtools`). Letters with no case (`\p{Lo}`) are in no longer word here: many of their scripts
-// put no space between words.
+// put no space between words. An escape (`\n`, `%2F`) is over where it ends: its letter is of no word.
 const [WORD, UPPER, LOWER, DIGIT] = [/[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{M}\p{N}]/u, /[\p{Lu}\p{Lt}]/u, /\p{Ll}/u, /\p{N}/u]
 function edge(t: string, i: number): boolean {
+  if (/(?:\\[a-z]|%[0-9a-f]{2})$/i.test(t.slice(Math.max(0, i - 3), i))) return true
   const [a, b] = [t[i - 1] ?? '', t[i] ?? '']
   if (!WORD.test(a) || !WORD.test(b) || DIGIT.test(a) !== DIGIT.test(b)) return true
   return UPPER.test(b) ? !UPPER.test(a) || LOWER.test(t[i + 1] ?? '') : UPPER.test(a) && UPPER.test(t[i - 2] ?? '')

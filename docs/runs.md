@@ -78,7 +78,7 @@ npm run engine -- outgoing --add "big fish"
 npm run engine -- outgoing --repo .
 ```
 
-The second looks through the branch as it is now, for nothing. The list stays in your data folder. It reads text only: no picture, no packed file, and no name that is written another way. It asks origin nothing, so it goes by your last fetch, and it cannot know what origin's own server adds. The [engine's README](../engine/README.md#outgoing) has the rules.
+The second looks through the branch as it is now, for nothing. The list stays in your data folder. It reads text only: no picture and no packed file. A name is found where a comment or a quote is wrapped inside it, but not written another way: `Big+Fish`, `Big&nbsp;Fish`, `**Big** Fish`, `big.fish`, one with an invisible character between its words (a zero width space, a soft hyphen), or one right after a colour code (`\x1b[1m`). It asks origin nothing, so it goes by your last fetch, and it cannot know what origin's own server adds. The [engine's README](../engine/README.md#outgoing) has the rules.
 
 ## Answer a stop
 
