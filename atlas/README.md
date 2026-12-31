@@ -40,6 +40,8 @@ It keeps seven things apart for each step, because none of them stands in for an
 
 Each step also carries what the program says of it, for what draws the steps and the threads between them: `what` (or null), `needs` (each a `kind` of `merged`, `done` or `ruled` and a `name`), and `on` and `cap` (or null).
 
+Beside the steps, `room` is how many of the ready steps the conductor would start now, and `free` is how many places of `atOnce` nothing takes, ready steps or none.
+
 From them comes one answer, `dispatch`. It is `clear` only when the step is ready, nobody is offered it or holds it, and everything that says so is known. Otherwise it is `withheld`, with every reason and its source, and no command. Two people who read `clear` at the same moment can both start, since it takes no claim: write the assignment first, then start.
 
 ### What waits on the developer

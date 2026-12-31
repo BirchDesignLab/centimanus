@@ -525,3 +525,13 @@ test('each step says what it is, what it needs, who runs it and its cap, as the 
     [null, [], null, null],
   ])
 })
+
+test('how many places are free is said apart from how many ready steps would start: with no step ready a place can still be free', () => {
+  const steps = [{ id: 'A', kind: 'session', branch: 'site-a' }, { id: 'B', kind: 'session', branch: 'site-b', needs: ['merged:A'] }]
+  const open = look({ program: program({ steps, atOnce: 1 }), prs: [pr(1, 'site-a')] })
+  assert.deepEqual([open.room, open.free], [0, 1])
+  const live = look({ program: program({ steps, atOnce: 1 }), runs: { A: known([run('en_1')]) } })
+  assert.deepEqual([live.room, live.free], [0, 0])
+  const taken = look({ program: program({ steps, atOnce: 3 }), said: held() })
+  assert.deepEqual([taken.room, taken.free], [0, 2])
+})

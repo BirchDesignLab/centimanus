@@ -93,6 +93,8 @@ export type View = {
   // How many of the ready steps the conductor would start now: every clear step is clear by itself.
   atOnce: number
   room: number
+  // The places of `atOnce` that nothing takes, ready steps or none.
+  free: number
   steps: StepView[]
   waiting: Queue
 }
@@ -374,7 +376,7 @@ export function viewOf(i: Input): View {
     { source: 'engine runs', at: i.read.runs, known: unseen === undefined, cut: false, ...(unseen === undefined ? {} : { why: `${unseen.step}: ${unseen.process.text}` }) },
   ]
   const waiting: Queue = { items: queue(states, program).map((i) => waitingOf(i, program)), unsure: [...problems, ...unseenBy(states)] }
-  return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, steps: views, waiting }
+  return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free: Math.max(0, program.atOnce - busy.length), steps: views, waiting }
 }
 
 // ---------- for the navigation ----------

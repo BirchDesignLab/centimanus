@@ -821,6 +821,8 @@ export interface WorkView {
   problems: WorkReason[]
   atOnce: number
   room: number
+  // The places of `atOnce` that nothing takes, ready steps or none.
+  free: number
   // In the program's own order.
   steps: WorkStep[]
   // In the conductor's order. `unsure`: why more may wait. Only with both empty does nothing wait.
