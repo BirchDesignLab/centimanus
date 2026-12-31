@@ -68,11 +68,12 @@ One command for a wave of a plan's tasks. It needs the kit's folder each time, f
 
 ```
 npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n>
-                        [--model <m>] [--effort <e>] [--name <text>] [--read-only] [--web]
+                        [--model <m> | --tier <probe|small|build|top>] [--effort <e>]
+                        [--name <text>] [--read-only] [--web]
                         [--then push|pr] [--fallback] [run's options]
 ```
 
-Runs one free-form brief (a file, or `-` for stdin) as one call on either vendor, through the same path as `run`. A writable brief's seat is told not to commit, and the engine commits what it left, for either vendor and in any folder. `--read-only` commits nothing: it is hard on Codex (read-only sandbox), but on Claude only the Edit and Write tools are dropped, so a dirty tree afterward is reported, not prevented. `--fallback` applies to Codex briefs only.
+Runs one free-form brief (a file, or `-` for stdin) as one call on either vendor, through the same path as `run`. A writable brief's seat is told not to commit, and the engine commits what it left, for either vendor and in any folder. `--read-only` commits nothing: it is hard on Codex (read-only sandbox), but on Claude only the Edit and Write tools are dropped, so a dirty tree afterward is reported, not prevented. `--fallback` applies to Codex briefs only. `--tier` takes the vendor's model for a [model tier](#seats) in place of `--model`; both are refused. Its effort is `--effort`, else the tier's own, else the brief's default (high).
 
 `--web` splits a brief into a reader and a writer, so the seat that reads untrusted pages never holds a shell or a pen (#113). The reader goes first: on Claude it gets WebFetch, WebSearch, Read, Glob and Grep, with no Bash, Edit or Write; on Codex, live web search in a read-only sandbox. It hands back each page it used, with the words quoted, and what it did not find. A writable brief's writer then gets the brief and those findings, with no web, and does the work; the engine commits only the writer's. A read-only brief's answer is the reader's. A writable web brief makes two calls, so its cap must be 2 or more. A continuation inherits the web setting and answers the reader from the journal. No seat is ever sent the web and write access at once: both adapters refuse it.
 
@@ -261,7 +262,7 @@ It brings what is missing and writes over nothing. It follows no link, and never
 
 ## Seats
 
-A seat is one vendor's command-line agent, run headless for one call. The seat for a call is picked by the script's label for it: an exact label first, then the longest `prefix*` rule, then the seat map's default (Claude). A rule may replace the model or effort the script asked for.
+A seat is one vendor's command-line agent, run headless for one call. The seat for a call is picked by the script's label for it: an exact label first, then the longest `prefix*` rule, then the seat map's default (Claude). A rule may replace the model or effort the script asked for. In place of a model it may name a model tier, below.
 
 **Claude** (`engine/src/seats/claude.ts`) runs `claude -p` with these settings:
 
@@ -284,7 +285,26 @@ A seat is one vendor's command-line agent, run headless for one call. The seat f
 - The environment keeps `CODEX_HOME` and drops the other agent variables, as above.
 - After the call the seat reads its own rollout (#100): `<CODEX_HOME or ~/.codex>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`, found by the thread id in the day folders from the day before the call started to the day after it ended, local and UTC both. From its `token_count` lines it reports what a Claude seat's stream gives: the context peak (the largest `last_token_usage.input_tokens` of any reply, which already holds the cached part, and `model_context_window`), so the runtime's "near too big for one seat" warning works for both vendors; the account's windows from the last line, so the call's points need no live read after it; and each reply's time and usage, appended to `token-count.jsonl` beside its output, which the inbox draws over time. A rollout that is missing or cannot be read is nothing known: no context, and the windows are read live as before. Shape from `scripts/probes/codex-token-count.mjs`, CLI 0.177.4.
 
-**Tiers** (`engine/src/seats/tiers.ts`) are the one place a default model is spelled: the kit's Codex seats run `gpt-6.3-astra`, the build seat is Claude Sonnet, and the fallback is Claude Opus high. The kit's default names no effort for a seat except the reviewers (Codex high) and, on Codex, the head checks (low): every other call takes the effort the kit asks for its role (implementer, fixer and re-review medium and ruler and gate low on the lean preset, raised by the kit's risk tiers), and the run banner says so. A free-form `brief` has no kit role, so it keeps its own defaults: Codex high, Claude Sonnet high. A `--seats` file names its own.
+**Model tiers** (`engine/src/seats/tiers.ts`) are the one place a default model is spelled. Each vendor says which of its models fills each of four jobs:
+
+| Model tier | For | Claude | Codex |
+| --- | --- | --- | --- |
+| `probe` | head checks, pings | Haiku | `gpt-6-luna`, low |
+| `small` | gates, checkers, the committer | Haiku | `gpt-6-luna`, low |
+| `build` | implement, fix, look again | Sonnet | `gpt-6.3-astra` |
+| `top` | review, rule | Opus | `gpt-6.3-astra`, high |
+
+`gpt-6-luna` has not run in the engine yet. An effort beside a model is the tier's own: it is sent only where neither the rule nor the call names one. A model tier is not the kit's risk tier (`tier` in a task's args, `tiers` in a profile), which says how much care a task gets.
+
+What the kit asks for a call comes to a model tier in one place (`modelTierOf`, `kit.ts`): Haiku is `probe`, Sonnet at low is `small`, any other Sonnet is `build`, Opus is `top`. A model that is not known, or none, is `build`, so a call never becomes cheaper because nobody knew it. A kit that names a tier itself is taken at its word.
+
+A rule in a seat map names a `model`, or a `tier`: one of the four, or `role` for the one the call's own ask comes to. Never both: such a launch is refused before anything is paid for.
+
+```json
+{ "default": { "seat": "codex", "tier": "role" }, "rules": { "review": { "seat": "codex", "tier": "top", "effort": "high" } } }
+```
+
+In the kit's default map every Codex seat goes by the role's tier, at the effort the kit asks for it (implementer, fixer and re-review medium and ruler and gate low on the lean preset, raised by the kit's risk tiers). Only the reviewers are pinned: top, high. Claude's seats keep the kit's own model and effort, but for the build and fix seats, which are Sonnet. The fallback is Claude Opus high. What is shown before a run names the model each role gets, and where the roles are not known, every model a call may get. The models are in the launch's digest, so a table that changed since a look refuses the start. A run made before goes on with the models its kept seat map names. A free-form `brief` has no kit role, so it keeps its own defaults: Codex high, Claude Sonnet high. A `--seats` file names its own.
 
 `--builds` picks who takes the kit's seats (`engine/src/seats/defaults.ts`). The default, `claude`, has Claude build and Codex review. `claude-only` puts every seat on Claude. `codex` also gives Codex the build and fix seats. `codex-only` gives Codex every seat, including the committer. The launch skips Claude's window check and freshness ping unless an explicit `--fallback` moves seats to Claude.
 
@@ -466,7 +486,7 @@ Automatic fallback is directional, from Codex to Claude. Claude's launch check a
 | `seats/claudeping.ts` | The separate paid Claude freshness call. |
 | `points.ts` | Window readings around attempts. |
 | `seats/defaults.ts` | The kit's default seat maps. |
-| `seats/tiers.ts` | The default models and efforts, in one place. |
+| `seats/tiers.ts` | Which model fills each model tier, for each vendor, and the few pinned efforts. |
 | `seats/effort.ts` | The effort each seat's adapter really sends. |
 | `seats/fake.ts` | A seat that starts nothing, for tests. |
 | `seats/types.ts` | The seat, request and result types. |
