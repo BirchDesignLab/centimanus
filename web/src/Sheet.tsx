@@ -3,8 +3,9 @@ import type { Detail } from '../../server/src/types.ts'
 import { useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Action } from './api.ts'
-import { AnswerRun, Own, StopRun, WentOn } from './build/Go.tsx'
-import { isLive, leftOf, waitsForText } from './build/goWords.ts'
+import { GoOnRun, Own, StopRun, StopSaid, WentOn } from './build/Go.tsx'
+import { useLefts } from './build/goStore.ts'
+import { isLive, leftOf, offers, stopOf } from './build/goWords.ts'
 import { Prose } from './Prose.tsx'
 import { momentNow, RunList, RunView, useRun } from './Run.tsx'
 import { raisedBy } from './run/say.ts'
@@ -42,8 +43,19 @@ export function Sheet({ detail, now, revision, onAct, onBack, wireSection }: Pro
   // Who raised the need, when it was one of the run's agents.
   const agent = open?.agent ?? null
   const raised = useMemo(() => (agent && fetched ? (raisedBy(momentNow(fetched)).find((r) => r.agentId === agent)?.text ?? null) : null), [agent, fetched])
-  // A run of the engine's that waits for words is answered here, by a paired browser.
-  const answered = open !== null && waitsForText(row.engine)
+  // A run of the engine's is settled here, by a paired browser, also one that asks for nothing.
+  const stop = stopOf(row.id, row.engine)
+  const found = useLefts().get(row.id) ?? null
+  const settle = stop && (
+    <>
+      <StopSaid run={row.id} stop={stop} terminal row={row.engine} />
+      {offers(stop, found) && (
+        <Own to="To do it here">
+          <GoOnRun run={row.id} stop={stop} left={leftOf(row.engine)} onChanged={() => {}} />
+        </Own>
+      )}
+    </>
+  )
   const facts = [place(row), stateOf(row), detail.permissionMode ? `${detail.permissionMode} mode` : '', detail.turns ? `${detail.turns} ${detail.turns === 1 ? 'turn' : 'turns'}` : ''].filter(Boolean)
 
   return (
@@ -94,11 +106,7 @@ export function Sheet({ detail, now, revision, onAct, onBack, wireSection }: Pro
           <p className="part__lead">{open.headline}</p>
           {open.detail && open.detail !== open.headline && <pre>{open.detail}</pre>}
           {open.agent && <p className="part__note">{raised ?? 'Raised by a subagent, not the main thread.'}</p>}
-          {answered ? (
-            <Own to="To answer here">
-              <AnswerRun run={row.id} left={leftOf(row.engine)} onChanged={() => {}} />
-            </Own>
-          ) : (
+          {settle ?? (
             <p className="part__note">{row.link ? 'Answer it in the session. This page only watches.' : 'Answer it where the session runs. This page only watches.'}</p>
           )}
         </section>
@@ -106,7 +114,8 @@ export function Sheet({ detail, now, revision, onAct, onBack, wireSection }: Pro
 
       {wireSection}
 
-      {row.engine && !answered && <WentOn run={row.id} />}
+      {!(open && open.kind !== 'turn_end') && stop && <section className="part">{settle}</section>}
+      {row.engine && !stop && <WentOn run={row.id} />}
       {isLive(row.engine) && (
         <Own to="To stop it here">
           <StopRun run={row.id} onChanged={() => {}} />

@@ -75,11 +75,13 @@ A brief can end its reply with `STOP: <question>`. The engine records the questi
 
 A brief also ends its reply with `LEFT: <what>` or `LEFT: nothing`. When something was left, the run ends stopped at `LEFT` and exits 3, with its work committed and nothing pushed: continue it with an answer, or open the pull request for what is done.
 
-A [paired browser](../web/README.md#builds) has **Answer**, on the run's own sheet and on its build. It shows the launch before it starts it. Or copy the printed continuation command. For example, replace `RUN_ID` with the run that asked the question.
+A [paired browser](../web/README.md#builds) settles a run on its own sheet and on its build: an answer, a decision on each finding a ruler left, going on after a cap or an early end, a new wave, a fresh review. It shows the launch before it starts it. Or copy the printed continuation command. For example, replace `RUN_ID` with the run that asked the question.
 
 ```sh
 npm run engine -- continue RUN_ID --answer "Keep the existing draft and report the differences here." --cap 1
 ```
+
+When a ruler left findings, decide on every one: `--decide "spec:S1=stands:the plan asks for it"`, once for each, with `fix`, `stands` or `verified`. Your reasons are kept in the run's own folder, in its args and its result, and go to the agents that come after as part of their prompt.
 
 This is a **new paid launch**. Matching successful calls replay from the journal. Failed calls need another attempt. Once a call differs, subsequent calls run again. An omitted cap uses the remaining allowance. A new cap grants a new allowance. `--then` does not carry over: name it again for a wave or a review whose branch should still be pushed.
 

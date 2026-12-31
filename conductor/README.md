@@ -208,7 +208,7 @@ States:
 | `done` | a pull request merged into `base`, or the developer said a `you` step done |
 | `running` | the newest run is live |
 | `in review` | a pull request into `base` is open |
-| `stopped` | the newest run ended without finishing, or died; it may ask questions |
+| `stopped` | the newest run ended without finishing, or died; it may ask questions. After a review that died, or a run that died over finished work, `status` prints no start |
 | `ready` | every need holds and nothing has started it (owned by the conductor, or by the developer for a `you` step) |
 | `waits` | a need does not hold, or a finished run has no pull request yet; each blocker is named |
 | `not known` | a fact it leans on could not be read |

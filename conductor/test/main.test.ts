@@ -400,6 +400,15 @@ test('continueLines: a died run is cleared on the developer\'s word, then the wa
   assert.ok(!l.join('\n').includes('continue'))
 })
 
+test('continueLines: after a review that died, or a run that died over finished work, the step is not started again', () => {
+  for (const [over, why] of [[{ isReview: true as const }, /the review is then made again by hand/], [{ before: { runId: 'en_w', complete: true } }, /run en_w before it is complete/], [{ before: { runId: 'en_w', complete: false } }, /whether run en_w before it is complete is not known/]] as const) {
+    const l = continueLines(answer({ died: true, how: 'died', ...over }), WAVE)
+    assert.equal(l.length, 1)
+    assert.match(l[0] as string, /^npm run engine -- clear en_x --release   \(.*developer's word.*\)$/)
+    assert.match(l[0] as string, why)
+  }
+})
+
 test('continueLines: capped gets --cap; the other ends that are not returned continue bare', () => {
   assert.deepEqual(continueLines(answer({ how: 'capped' }), WAVE), [`${C} --cap <n>`])
   for (const how of ['broke', 'interrupted', 'threw', 'unkept']) assert.deepEqual(continueLines(answer({ how }), WAVE), [C], how)
@@ -407,6 +416,12 @@ test('continueLines: capped gets --cap; the other ends that are not returned con
 
 test('continueLines: returned stopped at a point an answer goes to takes --answer', () => {
   assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'answer', stopPoint: 'reviewer' }), WAVE), [`${C} --answer <text>`])
+})
+
+test('continueLines: a ruler that escalated takes a decision for each finding, never --answer', () => {
+  for (const stopPoint of ['ruler-concerns', 'ruler-review']) {
+    assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'answer', stopPoint }), WAVE), [`${C} --decide "<item>=<fix|stands|verified>:<reason>"   (once for each finding, all of them at once)`])
+  }
 })
 
 test('continueLines: stopped at a fixer round, or at no point, takes its answer in --args, never --answer', () => {

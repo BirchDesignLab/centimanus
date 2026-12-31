@@ -654,6 +654,26 @@ test('a run that surely ended and is not known in what it came to holds no slot,
   assert.deepEqual([mayStart(unsure, one), queue(unsure, one)], [[], []])
 })
 
+test('a run that died names the earlier run that is complete, else one of which that is not known, and no other', () => {
+  const before = (...earlier: Run[]): unknown => {
+    const states = stateOf(small, facts({ runs: { A: [died('en_d'), ...earlier] } }))
+    const [s, i] = [at(states, 'A'), queue(states, small).find((x) => x.kind === 'answer')]
+    assert.ok(s.kind === 'stopped' && i?.kind === 'answer')
+    assert.deepEqual(i.before, s.before)
+    return s.before
+  }
+  const torn = run('en_t', { what: notKnown('torn') })
+  assert.equal(before(), undefined)
+  assert.equal(before(run('en_s', { what: known('stopped') }), died('en_c')), undefined)
+  assert.deepEqual(before(torn, run('en_w')), { runId: 'en_w', complete: true })
+  assert.deepEqual(before(run('en_s', { what: known('parked') }), torn), { runId: 'en_t', complete: false })
+  // One that returned, and nobody read what it came to. One that did not return is known not to be complete.
+  const none = run('en_n', { what: known(null) })
+  assert.deepEqual(before(none), { runId: 'en_n', complete: false })
+  assert.deepEqual(before(none, run('en_w')), { runId: 'en_w', complete: true })
+  assert.equal(before(run('en_c', { how: known('capped'), what: known(null) })), undefined)
+})
+
 test('a wave whose launch reviews its branch: running while the review runs, stopped where it stops, and in review once its pull request is open', () => {
   const wave = run('en_w')
   const kindOf = (newest: Run, prs: PullRequest[] = []) => at(stateOf(small, facts({ prs, runs: { A: [newest, wave] } })), 'A').kind

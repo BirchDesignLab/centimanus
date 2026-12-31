@@ -28,8 +28,9 @@ import { buildRun, cutRun, readReplies } from '../server/src/run.ts'
 import { createRuns, summary } from '../server/src/runs.ts'
 import { engineChild } from '../server/src/child.ts'
 import { createGo, runWaits } from '../server/src/go.ts'
+import { leftFor } from '../server/src/left.ts'
 import { writeEngineRun } from './demo-engine.mjs'
-import { writeAskingRun } from './demo-go.mjs'
+import { writeStoppedRuns } from './demo-go.mjs'
 import { createDemoWire } from './demo-wire.mjs'
 import { createDemoWork } from './demo-work.mjs'
 import { Store } from '../server/src/store.ts'
@@ -223,7 +224,7 @@ const runNow = {
 }
 // The engine run is read as the real inbox reads one; the other two are the cut runs above.
 writeEngineRun(dataDir, now)
-writeAskingRun(dataDir, now)
+writeStoppedRuns(dataDir, now)
 let notify = () => {}
 const engine = createEngineRuns({ store, dir: dataDir, onChange: () => notify() })
 const real = createRuns({ store, engine })
@@ -260,7 +261,7 @@ const room = {
       limitsFile: { path: `sandbox/demo-data/${port}/limits.json`, exists: false },
     },
   }),
-  set: async () => ({ ok: false, error: 'Demo settings are read-only.' }),
+  set: async () => ({ ok: false, error: 'Demo settings are read-only.', key: false }),
 }
 const wire = createDemoWire({ start: now, onChange: () => notify() })
 // The canvas's conversations, in a folder of this run alone and gone with it. The script answers, at a pace one
@@ -272,16 +273,17 @@ const work = createDemoWork({ start: now, data: dataDir })
 // The page's controls start scripts/demo-go.mjs in the engine's place, by the server's own code. The conductor is
 // not run: a done or a ruling is kept in memory. The one key that is right here is the one printed below.
 const PAIRING = 'demo'.repeat(8)
+const key = async (given) => (given === PAIRING ? { ok: true } : { ok: false, error: 'that is not the key of this demo: it is printed where the demo was started', key: true })
 const go = createGo({
   data: dataDir,
   db: path.join(dataDir, 'none.db'),
   engine: engineChild(dataDir, path.join(root, 'scripts', 'demo-go.mjs')),
   conduct: work.conduct,
-  key: async (key) => (key === PAIRING ? { ok: true } : { ok: false, error: 'that is not the key of this demo: it is printed where the demo was started', key: true }),
+  key,
   work,
-  runs: { waits: (run) => runWaits(store.all(), run), known: (run) => Boolean(store.get(run)?.engine), look: (run) => void engine.look(run) },
+  runs: { waits: (what) => runWaits(store.all(), what), known: (run) => Boolean(store.get(run)?.engine), over: (run) => store.get(run)?.ended === true, left: (what) => leftFor(store.get(what.run)?.engine ?? null, engine.registration(what.run)?.runDir ?? null, what), look: (run) => void engine.look(run) },
 })
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, work, go, talk })
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, key, work, go, talk })
 notify = () => app.notify()
 engine.start()
 // The two runs move by the clock alone, so open pages are told once a second.

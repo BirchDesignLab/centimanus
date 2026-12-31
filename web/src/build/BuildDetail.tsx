@@ -4,9 +4,11 @@
 
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { RowEngine, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
-import { AnswerRun, DoneStep, Own, RuleOn, StartStep, StopRun, useSentOff, WentOn } from './Go.tsx'
-import { fillOf, leftOf, takesText } from './goWords.ts'
+import type { RowEngine, RunLeft, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
+import { DoneStep, GoOnRun, Own, RuleOn, StartStep, StopRun, StopSaid, useSentOff, WentOn } from './Go.tsx'
+import { useLefts } from './goStore.ts'
+import { diedStop, fillOf, leftOf, offers, stopOf } from './goWords.ts'
+import type { Stop } from './goWords.ts'
 import { commandLine, itemKey, itemTargets, itemTitle, linkOf, needsWords, offerOf, readWords, stepName, thenWords, waitingCommands, whoLines, withheld } from './words.ts'
 import type { Stale } from './words.ts'
 
@@ -37,14 +39,28 @@ function Command({ text }: { text: string }) {
 /** The inbox's rows by id, with the engine's part of those that are a run of it. */
 export type Rows = ReadonlyMap<string, RowEngine | null>
 
+// The stop of the run that waits. That it died is the atlas's word, whatever the inbox has heard of it.
+function stopOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows): { run: string; stop: Stop } | null {
+  if (w.kind !== 'answer' || w.runId === null || stale || waitingCommands(view, w, stale).why !== null) return null
+  const e = view.steps.find((s) => s.step === w.step)?.eligibility
+  const row = rows.get(w.runId)
+  const stop = e?.kind === 'stopped' && e.died ? diedStop(e) : row?.how === null ? null : stopOf(w.runId, row)
+  return stop && { run: w.runId, stop }
+}
+
 // What a paired browser does about one thing that waits, or null when that is done elsewhere.
-function actOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows, onChanged: () => void): ReactNode {
+function actOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows, lefts: ReadonlyMap<string, RunLeft>, onChanged: () => void): ReactNode {
   if (stale || waitingCommands(view, w, stale).why !== null) return null
   const at = { project: view.project, program: view.program }
   if (w.kind === 'ruling' && w.ruling !== null) return <RuleOn key={itemKey(w)} at={at} ruling={w.ruling} onChanged={onChanged} />
   if (w.kind === 'you' && w.step !== null) return <DoneStep key={itemKey(w)} at={at} step={w.step} onChanged={onChanged} />
-  const e = view.steps.find((s) => s.step === w.step)?.eligibility
-  return w.kind === 'answer' && w.runId !== null && e && takesText(e) ? <AnswerRun key={itemKey(w)} run={w.runId} left={leftOf(rows.get(w.runId))} onChanged={onChanged} /> : null
+  const s = stopOn(view, w, stale, rows)
+  return s && offers(s.stop, lefts.get(s.run) ?? null) ? <GoOnRun key={itemKey(w)} run={s.run} stop={s.stop} left={leftOf(rows.get(s.run))} onChanged={onChanged} /> : null
+}
+
+function SaidOn({ view, w, stale, rows }: { view: WorkView; w: WorkWaiting; stale: Stale | null; rows: Rows }) {
+  const s = stopOn(view, w, stale, rows)
+  return s && <StopSaid run={s.run} stop={s.stop} terminal={false} row={rows.get(s.run)} view={view} />
 }
 
 // The commands of one thing that waits, or why none is offered.
@@ -93,16 +109,18 @@ const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
 type Props = { view: WorkView; pick: string; stale: Stale | null; now: number; rows: Rows; onChanged: () => void }
 
 export function BuildDetail({ view, pick, stale, now, rows, onChanged }: Props) {
+  const lefts = useLefts()
   const step = view.steps.find((s) => `step:${s.step}` === pick)
   if (step) return <OneStep view={view} s={step} stale={stale} now={now} rows={rows} onChanged={onChanged} />
   const w = view.waiting.items.find((x) => `item:${itemKey(x)}` === pick)
   if (!w) return null
-  const act = actOn(view, w, stale, rows, onChanged)
+  const act = actOn(view, w, stale, rows, lefts, onChanged)
   const needing = itemTargets(view, w).flatMap((id) => view.steps.find((s) => s.step === id) ?? [])
   return (
     <section className="build__one" aria-label="The chosen entry">
       <h2>{itemTitle(view, w)}</h2>
       <p className="build__why">{w.text}</p>
+      <SaidOn view={view} w={w} stale={stale} rows={rows} />
       {act && <Own to="To do it here">{act}</Own>}
       <Waits view={view} w={w} stale={stale} />
       <Facts rows={[['Needed by', needing.map(stepName).join(', ') || 'no step']]} />
@@ -119,9 +137,15 @@ function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: 
   const runs = s.evidence.runs.known ? s.evidence.runs.value : null
   const run = (id: string): ReactNode => (rows.has(id) ? <a href={`#/${id}`}>{id}</a> : id)
 
-  const acts = waits.map((w) => actOn(view, w, stale, rows, onChanged)).filter((a) => a !== null)
+  const lefts = useLefts()
+  const acts = waits.map((w) => actOn(view, w, stale, rows, lefts, onChanged)).filter((a) => a !== null)
+  // A run that ended, of which the conductor could not read what it came to, is in no list of what waits: its
+  // stop is said here as on its own sheet, where nothing is to be done about it.
+  const newest = !stale && e.kind === 'not known' && pulls !== null ? runs?.[0]?.run : undefined
+  const unread = newest === undefined ? null : stopOf(newest, rows.get(newest))
   const live = stale ? [] : (runs ?? []).filter((r) => r.is === 'live')
-  const start = offer ? fillOf(s) : null
+  const again = !stale && s.dispatch.answer === 'withheld' ? (s.dispatch.again ?? null) : null
+  const start = offer || again ? fillOf(s) : null
   const at = { project: view.project, program: view.program }
   // One that was sent off is shown to its end, also when the step has stopped being clear by it.
   const starts = useSentOff(at, s.step) || start !== null
@@ -197,13 +221,17 @@ function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: 
           <Link url={e.pr.url}>Open pull request #{e.pr.number}</Link>. You merge it on GitHub.
         </p>
       )}
+      {waits.map((w) => (
+        <SaidOn key={itemKey(w)} view={view} w={w} stale={stale} rows={rows} />
+      ))}
+      {newest !== undefined && unread && !offers(unread, lefts.get(newest) ?? null) && <StopSaid run={newest} stop={unread} terminal row={rows.get(newest)} view={view} />}
       {(acts.length > 0 || live.length > 0 || starts) && (
         <Own to="To do it here">
           {acts}
           {live.map((r) => (
             <StopRun key={r.run} run={r.run} onChanged={onChanged} />
           ))}
-          {starts && <StartStep at={at} step={s.step} fill={start} onChanged={onChanged} />}
+          {starts && <StartStep at={at} step={s.step} fill={start} after={again?.run ?? null} onChanged={onChanged} />}
         </Own>
       )}
       {acts.length === 0 && (runs ?? []).map((r) => <WentOn key={r.run} run={r.run} />)}

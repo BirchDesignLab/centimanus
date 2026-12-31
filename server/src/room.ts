@@ -69,16 +69,17 @@ const firstLine = (text: string): string => (text.split(/\r?\n/).find((l) => l.t
 
 // The spec `room --set` takes, from a body the page posted, or why the body is refused. Each part is
 // checked against a fixed list; the spec is built here from the checked parts, never from the body's text.
-export function setSpec(body: unknown): { spec: string } | { error: string } {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return { error: 'the body is { "vendor", "key", "value" }' }
-  const b = body as Record<string, unknown>
+// `key` is the limit's name, so the browser's key is `pairing`. The caller checks it before the spec is used.
+export function setInput(body: unknown): { input: { pairing: string; spec: string } } | { error: string } {
+  const b = (body ?? {}) as Record<string, unknown>
+  if (typeof b.pairing !== 'string' || !b.pairing || Object.keys(b).some((k) => !['pairing', 'vendor', 'key', 'value'].includes(k))) return { error: 'the body is { "pairing", "vendor", "key", "value" }' }
   const vendor = ROOM_VENDORS.find((v) => v === b.vendor)
   if (!vendor) return { error: `"vendor" is claude or codex` }
   const key = ROOM_KEYS.find((k) => k === b.key)
   if (!key) return { error: `"key" is five-hour, weekly, reserve or weekly-reserve` }
   const v = b.value
   if (v !== 'default' && !(typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100)) return { error: `"value" is a whole number from 0 to 100, or "default"` }
-  return { spec: `${vendor}.${key}=${v}` }
+  return { input: { pairing: b.pairing, spec: `${vendor}.${key}=${v}` } }
 }
 
 export interface Room {
@@ -135,7 +136,7 @@ export function createRoom(o: { run: RoomRunner; now: () => number }): Room {
         const run = await o.run(['--set', spec]).catch((): RoomRun => ({ ok: false, error: 'the engine could not be started', timedOut: false }))
         generation += 1
         kept = null
-        if (!run.ok) return { ok: false, error: run.error }
+        if (!run.ok) return { ok: false, error: run.error, key: false }
         return { ok: true, line: firstLine(run.stdout) || 'set' }
       })
       queue = next.catch(() => {})

@@ -3,8 +3,8 @@
 // sheet. What was looked at goes when anything of it is changed: a start is of what the page shows.
 
 import { useSyncExternalStore } from 'react'
-import type { GoActAnswer, GoLook, GoWhat } from '../../../server/src/types.ts'
-import { goLook, goStart } from '../api.ts'
+import type { GoActAnswer, GoLook, GoWhat, RunLeft } from '../../../server/src/types.ts'
+import { getLeft, goLook, goStart } from '../api.ts'
 import { LOST, LOST_START, notStarted } from './goWords.ts'
 import type { Typed } from './goWords.ts'
 
@@ -17,7 +17,7 @@ export type Box = Typed & {
   run: string | null
   done: string | null
 }
-const EMPTY: Box = { text: '', on: '', cap: '', push: false, busy: null, seen: null, error: null, run: null, done: null }
+const EMPTY: Box = { text: '', on: '', cap: '', push: false, decisions: {}, busy: null, seen: null, error: null, run: null, done: null }
 
 const boxes = new Map<string, Box>()
 const watching = new Set<() => void>()
@@ -47,6 +47,20 @@ export const type = (key: string, change: Partial<Typed>): void => {
 const why = (lead: string, words = ''): Pick<Box, 'error'> => ({ error: { lead, words } })
 const heard = (a: { ok: boolean; key?: boolean; error?: string }): void => {
   refusedKey = a.ok ? null : a.key ? (a.error ?? null) : refusedKey
+}
+
+// What each run left, as it was last read.
+let lefts: ReadonlyMap<string, RunLeft> = new Map()
+export const useLefts = (): ReadonlyMap<string, RunLeft> => useSyncExternalStore(watch, () => lefts, () => lefts)
+const readingLeft = new Set<string>()
+/** `again`: only if it was read before and could not be. */
+export async function readLeft(run: string, again = false): Promise<void> {
+  if (readingLeft.has(run) || (again && lefts.get(run)?.known !== false)) return
+  readingLeft.add(run)
+  const left = await getLeft(run).catch((): RunLeft => ({ known: false, why: LOST }))
+  readingLeft.delete(run)
+  lefts = new Map(lefts).set(run, left)
+  for (const tell of watching) tell()
 }
 
 export async function lookAt(key: string, asked: { what: GoWhat } | { not: string }): Promise<void> {

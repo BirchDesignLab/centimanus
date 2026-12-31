@@ -9,7 +9,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import type { ClearReport } from '../../engine/src/checkout.ts'
+import { liveness } from '../../engine/src/checkout.ts'
 import { DesktopIndex } from '../src/desktop.ts'
+import { createGo } from '../src/go.ts'
 import { createApp } from '../src/http.ts'
 import { Store } from '../src/store.ts'
 import type { Go, Wire } from '../src/types.ts'
@@ -20,8 +23,10 @@ const RUN = 'en_abcdefgh00000001'
 const IN = { key: KEY, project: 'p', program: 'q' }
 const POSTS: [string, object][] = [
   ['/api/go/look', { key: KEY, what: { run: RUN, answer: 'words of my own' } }],
+  ['/api/go/look', { key: KEY, what: { run: RUN, decisions: [{ item: 'S1', decision: 'fix', reason: 'words of my own' }] } }],
   ['/api/go/start', { key: KEY, ticket: 'a-ticket' }],
   ['/api/go/stop', { key: KEY, run: RUN }],
+  ['/api/go/clear', { key: KEY, run: RUN, release: false }],
   ['/api/work/done', { ...IN, step: 's' }],
   ['/api/work/rule', { ...IN, ruling: 'r', text: 'words of my own' }],
 ]
@@ -50,7 +55,7 @@ async function appWith(t: TestContext, go: Go | undefined, lines: string[] = [],
 function madeGo(answer: () => Promise<unknown>) {
   const asked: [string, unknown][] = []
   const each = (name: string) => (input: unknown) => (asked.push([name, input]), answer())
-  return { asked, go: { look: each('look'), start: each('start'), stop: each('stop'), done: each('done'), rule: each('rule') } as Go }
+  return { asked, go: { look: each('look'), start: each('start'), stop: each('stop'), clear: each('clear'), done: each('done'), rule: each('rule') } as Go }
 }
 const taken = async (): Promise<unknown> => ({ ok: true, line: 'l' })
 
@@ -110,6 +115,32 @@ test('with no Go given nothing is started, and that is said', async (t) => {
     const r = await post('POST', url, body)
     assert.deepEqual([r.status, (JSON.parse(r.text) as { error: string }).error], [422, 'this server starts nothing'])
   }
+})
+
+test('a folder is given back only with the right key and from this page: any other release asks the engine nothing and takes nothing from the rightful one', async (t) => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-go-'))
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }))
+  const asked: string[][] = []
+  const never = (): never => assert.fail('nothing else is asked')
+  const go = createGo({
+    data, db: path.join(data, 'records.db'), conduct: never, work: { anew: never, forget: () => {} },
+    engine: { ask: async (args) => (asked.push(args), { started: true, code: 0, stdout: liveness({ owner: null } as ClearReport), stderr: '', timedOut: false }), start: never },
+    key: async (key) => (key === KEY ? { ok: true } : { ok: false, error: 'that is not the key', key: true }),
+    runs: { waits: never, known: (run) => run === RUN, over: () => false, left: never, look: never },
+  })
+  const post = await appWith(t, go)
+  const clear = async (body: object, headers: Record<string, string> = OWN): Promise<number> => (await post('POST', '/api/go/clear', { run: RUN, ...body }, headers)).status
+  assert.equal(await clear({ key: KEY, release: false }), 200)
+  assert.equal(await clear({ release: true }), 400, 'no key')
+  assert.equal(await clear({ key: '', release: true }), 400)
+  assert.equal(await clear({ key: 'w'.repeat(32), release: true }), 422, 'a wrong one')
+  for (const site of ['cross-site', 'same-site', 'none']) assert.equal(await clear({ key: KEY, release: true }, { ...OWN, 'sec-fetch-site': site }), 403)
+  assert.equal(await clear({ key: KEY, release: true }, { ...OWN, origin: 'https://evil.example' }), 403)
+  assert.deepEqual(asked, [['clear', RUN]])
+  assert.equal(await clear({ key: KEY, release: true }), 200)
+  assert.deepEqual(asked, [['clear', RUN], ['clear', RUN, '--release']])
+  assert.equal(await clear({ key: KEY, release: true }), 422, 'once for each showing')
+  assert.equal(asked.length, 2)
 })
 
 test('a hook post is answered while a look and a start are out', async (t) => {

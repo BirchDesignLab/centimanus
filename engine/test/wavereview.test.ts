@@ -361,6 +361,20 @@ test('a wave that stopped is gone on from with --then pr named anew: its branch 
   assert.deepEqual([labels(t.codex), t.outward], [[], []])
 })
 
+test('a ruling and --then pr go together: the run that goes on is the one that was looked at, and has the decision', async () => {
+  const s = setup()
+  const ruler = JSON.stringify({ status: 'stopped', stop: { task: 1, stopped: 'ruler-review', escalated: [{ item: 'spec:S1' }], questions: [], parked: [] }, tasks: [{ task: 1, status: 'stopped' }] })
+  s.reply = (req) => (req.label === 'implementer' && s.claude.calls.length === 1 ? { output: ruler } : undefined)
+  assert.equal(await waveCommand(s.argv), 3, text(s))
+  const on = [idOf(s, 0), '--decide', 'spec:S1=stands:the plan asks for it', '--then', 'pr']
+  const seen = await look(s, continueCommand, on)
+  assert.deepEqual([seen.problems, seen.then], [[], 'pr'])
+  await continueCommand([...on, '--expect', seen.digest])
+  const [next] = runs(s)
+  assert.match(JSON.stringify((next?.p.args as { answers: Record<string, unknown> }).answers['1']), /spec:S1.*stands.*the plan asks for it/)
+  assert.deepEqual(s.outward, [], 'the made-up wave stops again, so nothing goes out')
+})
+
 test('an older wave kept no plan: its review asks for it, and --plan names it', async () => {
   const s = setup()
   s.reply = (req) => (req.label === 'implementer' && s.claude.calls.length === 1 ? { fail: 'it broke' } : undefined)

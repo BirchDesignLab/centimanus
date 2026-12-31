@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { decisionIn, planOf } from '../src/continue.ts'
 import type { Prior } from '../src/continue.ts'
 import { DISPATCH_FILE, declaredDispatch } from '../src/kit.ts'
 import { afterWave, buildWave, ensureKit, installedKit, parseWave, whatNow } from '../src/wave.ts'
@@ -102,6 +103,21 @@ test('a stop says where, what it asks, and the command that answers it', () => {
   assert.match(whatNow(fixer).join('\n'), /0 escalated and 7 parked item\(s\) are in .*result\.json\nto go on, with a ruling on each item written into the args: npm run engine -- continue en_p --args <file>/)
   // The same stop, when a call failed in the run: going on makes that call again, with no answer.
   assert.match(whatNow({ ...fixer, failed: 1 }).at(-1) ?? '', /^1 call\(s\) failed in it; going on makes only those again: npm run engine -- continue en_p$/)
+})
+
+test('a stop of a ruler prints the decision that each finding takes, by its item, and the engine takes what was printed', () => {
+  const at = (stopPoint: string, ...items: string[]): Prior => ({ ...prior, root: 'sdd-wave', args: {}, outcome: { what: 'stopped', stopPoint, task: 2, questions: 0, escalated: items.length, parked: 0 }, result: { status: 'stopped', stop: { task: 2, stopped: stopPoint, escalated: items.map((item) => ({ item, text: 't' })) } } })
+  const go = 'to go on, every finding decided: npm run engine -- continue en_p'
+  for (const stopPoint of ['ruler-concerns', 'ruler-review']) {
+    const said = whatNow(at(stopPoint, '[spec:S1]', 'IC1')).at(-1) as string
+    assert.equal(said, `${go} --decide "spec:S1=<fix|stands|verified>:<reason>" --decide "IC1=<fix|stands|verified>:<reason>"`)
+    const decisions = [...said.matchAll(/--decide "([^"]*)"/g)].map((m) => decisionIn((m[1] as string).replace('<fix|stands|verified>:<reason>', 'fix:a reason')))
+    assert.ok('args' in planOf('sdd-wave', at(stopPoint, '[spec:S1]', 'IC1'), { answers: [], decisions, head: null }))
+  }
+  // A name that is no plain word is a model's, and goes on no command line.
+  assert.equal(whatNow(at('ruler-review', 'IC1', 'a" & del b')).at(-1), `${go} --decide "<item>=<fix|stands|verified>:<reason>"   (once for each finding)`)
+  // With nothing named, --decide would be refused.
+  assert.match(whatNow(at('ruler-review')).at(-1) ?? '', /--answer "<your answer>"$/)
 })
 
 // #110: a brief whose seat said what it left is said so, with both ways on.

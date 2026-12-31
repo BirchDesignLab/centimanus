@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { RoomAnswer, RoomReport, VendorRoom } from '../../server/src/types.ts'
-import { getRoom, setRoom } from './api.ts'
+import { getRoom, isPaired, onPairing, setRoom } from './api.ts'
+import { Own } from './build/Go.tsx'
+import { doAct, type, useBox } from './build/goStore.ts'
 import { figureOf, figuresAge, needs, pingText, SETTINGS, signInText, SOURCES, summary, typed, VENDORS, windowText } from './roomWords.ts'
-import type { Key, Vendor } from './roomWords.ts'
+import type { Vendor } from './roomWords.ts'
 
 const POLL_MS = 30_000
 
 // Each vendor's sign-in, its two windows, its limits and reserves, and whether one more call may
 // start, as the engine says them. The page shows the step a sign-in needs and starts no login; it
-// never receives a token. A limit or reserve is changed through the inbox, which asks the engine.
+// never receives a token. A limit or reserve is changed by a paired browser alone, through the inbox,
+// which checks the key and asks the engine. Everybody sees the values.
 export function Room({ now, open, onFold }: { now: number; open: boolean; onFold: () => void }) {
   const [answer, setAnswer] = useState<RoomAnswer | null>(null)
   const [failed, setFailed] = useState(false)
@@ -62,25 +65,31 @@ export function Room({ now, open, onFold }: { now: number; open: boolean; onFold
               </button>
             </p>
           )}
-          {room && (
-            <>
-              {room.problems.map((p) => (
-                <p key={p} className="room__note room__note--warm">
-                  {p}
-                </p>
-              ))}
-              {VENDORS.map((k) => (
-                <VendorPanel key={k} vendor={k} v={room.vendors[k]} now={now} onChanged={load} />
-              ))}
-              <p className="room__where">
-                Data folder <span className="mono">{room.dataFolder.dir}</span>. Limits file <span className="mono">{room.limitsFile.path}</span>
-                {room.limitsFile.exists ? '' : ' (not made yet: the defaults are in force)'}.
-              </p>
-            </>
-          )}
+          {room && <RoomShown room={room} now={now} onChanged={load} />}
         </div>
       )}
     </section>
+  )
+}
+
+/** The room once it is known. */
+export function RoomShown({ room, now, onChanged }: { room: RoomReport; now: number; onChanged: () => Promise<void> }) {
+  return (
+    <>
+      {room.problems.map((p) => (
+        <p key={p} className="room__note room__note--warm">
+          {p}
+        </p>
+      ))}
+      {VENDORS.map((k) => (
+        <VendorPanel key={k} vendor={k} v={room.vendors[k]} now={now} onChanged={onChanged} />
+      ))}
+      <Own to="To change a limit here">{null}</Own>
+      <p className="room__where">
+        Data folder <span className="mono">{room.dataFolder.dir}</span>. Limits file <span className="mono">{room.limitsFile.path}</span>
+        {room.limitsFile.exists ? '' : ' (not made yet: the defaults are in force)'}.
+      </p>
+    </>
   )
 }
 
@@ -125,62 +134,55 @@ function VendorPanel({ vendor, v, now, onChanged }: { vendor: Vendor; v: VendorR
 
 function Setting({ vendor, v, setting, onChanged }: { vendor: Vendor; v: VendorRoom; setting: (typeof SETTINGS)[number]; onChanged: () => Promise<void> }) {
   const f = figureOf(v, setting.key)
-  const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [said, setSaid] = useState<string | null>(null)
+  const paired = useSyncExternalStore(onPairing, isPaired, isPaired)
   const id = `room-${vendor}-${setting.key}`
-  const value = typed(draft, setting.low)
-
-  const send = async (key: Key, to: number | 'default'): Promise<void> => {
-    setBusy(true)
-    setSaid(null)
-    try {
-      const done = await setRoom(vendor, key, to)
-      if (done.ok) setDraft('')
-      else setSaid(done.error)
-      await onChanged()
-    } catch {
-      setSaid('Not reaching the inbox.')
-    } finally {
-      setBusy(false)
-    }
-  }
+  const box = useBox(id)
+  const busy = box.busy !== null
+  const value = typed(box.text, setting.low)
+  const send = (to: number | 'default'): void => void doAct(id, () => setRoom(vendor, setting.key, to), () => void onChanged())
 
   return (
     <li className="room__setting">
       <div className="room__label">
-        <label htmlFor={id} title={setting.help}>
+        <label htmlFor={paired ? id : undefined} title={setting.help}>
           {setting.label}
         </label>
         <span className="room__value">
           <b>{f.value}</b> <span className="room__source">{SOURCES[f.source]}</span>
         </span>
       </div>
-      <div className="room__edit">
-        <input
-          id={id}
-          className="room__input"
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          autoComplete="off"
-          maxLength={3}
-          placeholder={`${setting.low} to 100`}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && value !== null && !busy) void send(setting.key, value)
-          }}
-          aria-invalid={draft !== '' && value === null}
-        />
-        <button type="button" className="room__btn" disabled={busy || value === null} onClick={() => value !== null && void send(setting.key, value)}>
-          Set
-        </button>
-        <button type="button" className="room__btn" disabled={busy || f.source !== 'limits.json'} onClick={() => void send(setting.key, 'default')} title="Take the setting away and use the default">
-          Default
-        </button>
-      </div>
-      {said && <p className="room__error">{said}</p>}
+      {paired && (
+        <div className="room__edit">
+          <input
+            id={id}
+            className="room__input"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            autoComplete="off"
+            maxLength={3}
+            placeholder={`${setting.low} to 100`}
+            value={box.text}
+            readOnly={busy}
+            onChange={(e) => type(id, { text: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && value !== null && !busy) send(value)
+            }}
+            aria-invalid={box.text !== '' && value === null}
+          />
+          <button type="button" className="room__btn" disabled={busy || value === null} onClick={() => value !== null && send(value)}>
+            Set
+          </button>
+          <button type="button" className="room__btn" disabled={busy || f.source !== 'limits.json'} onClick={() => send('default')} title="Take the setting away and use the default">
+            Default
+          </button>
+        </div>
+      )}
+      {box.error && (
+        <p className="room__error" role="alert">
+          {box.error.lead} {box.error.words}
+        </p>
+      )}
     </li>
   )
 }

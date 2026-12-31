@@ -157,12 +157,76 @@ export function branchMoved(p: Pick<Prior, 'args' | 'outcome' | 'result'>): { to
 // in a clean tree.
 export type Plan = { args: unknown; replay: boolean; says: string[]; fresh?: boolean }
 
+// ---------- decisions ----------
+
+export type Decision = { item: string; decision: string; reason: string }
+const DECISIONS = ['fix', 'stands', 'verified']
+
+// `--decide <item>=<fix|stands|verified>:<reason>`. What is wrong is said without the reason: it is a
+// person's own words.
+export function decisionIn(text: string): Decision {
+  const m = /^([^=]*)=([^:]*):([\s\S]*)$/.exec(text)
+  if (!m) throw new Error('--decide needs "<item>=<fix|stands|verified>:<reason>"')
+  return { item: (m[1] as string).trim(), decision: (m[2] as string).trim(), reason: (m[3] as string).trim() }
+}
+
+// The items a stop of the kit's task takes a decision on, or null when it takes none: what a ruler escalated,
+// and nothing else. At a fixer's round none (tare 1.7.26, the fix loop of sdd-task.js): the kit puts what is
+// open in that round into the same `parked` as what was parked before it, with nothing to tell them apart, so
+// what a ruling there would close cannot be named. That answer is written into the args.
+// A copy is in server/src/left.ts, and a test holds the two to each other.
+export function decidable(name: string | null, p: Pick<Prior, 'how' | 'next' | 'outcome' | 'result'>): string[] | null {
+  if ((name !== 'sdd-task' && name !== 'sdd-wave') || p.how !== 'returned' || p.next !== 'answer') return null
+  if (p.outcome?.stopPoint !== 'ruler-concerns' && p.outcome?.stopPoint !== 'ruler-review') return null
+  const all = [...new Set(escalatedIn(name, p).map((f) => f.id))].filter((id) => id !== '')
+  return all.length ? all : null
+}
+
+function escalatedIn(name: string | null, p: Pick<Prior, 'result'>): Array<{ id: string; whole: string }> {
+  const stop = name === 'sdd-wave' ? obj(obj(p.result)?.stop) : obj(p.result)
+  return (Array.isArray(stop?.escalated) ? stop.escalated : []).map((x) => ({ id: String(obj(x)?.item ?? '').replace(/^\[|\]$/g, '').trim(), whole: JSON.stringify(x) }))
+}
+
+// Why its kept result is not gone by: it says another end than the run's journal. Null when it does not. What
+// the journal of an older run does not say is not compared, and a result that is gone says nothing. A wave's
+// task is held to it where it is used.
+const END = ['what', 'stopPoint', 'questions', 'escalated', 'parked'] as const
+function otherEnd(name: string | null, p: Prior): string | null {
+  if ((name !== 'sdd-task' && name !== 'sdd-wave') || p.how !== 'returned' || !p.outcome || !obj(p.result)) return null
+  const [said, kept] = [p.outcome, readResult(name, p.result)?.outcome]
+  const off = END.find((k) => said[k] !== undefined && String(said[k]) !== String(kept?.[k]))
+  return off ? `run ${p.runId}'s result does not say the end that its journal says (${off}): see ${path.join(p.runDir, 'result.json')}, write the new args and pass --args` : null
+}
+
+// Why these decisions are not the ones the stop asks for, or null.
+function undecided(name: string | null, p: Prior, given: Decision[]): string | null {
+  const items = decidable(name, p)
+  if (!items) return `run ${p.runId} left nothing that --decide settles`
+  const other = otherEnd(name, p)
+  if (other !== null) return other
+  const twice = escalatedIn(name, p).find((f, _, all) => f.id !== '' && all.some((g) => g.id === f.id && g.whole !== f.whole))
+  if (twice) return `${twice.id} comes twice, with other words: what is decided is not clear. Rule on it in the args, from ${path.join(p.runDir, 'result.json')}, and pass --args`
+  for (const [i, d] of given.entries()) {
+    if (!items.includes(d.item)) return `run ${p.runId} left no item "${d.item}": it left ${items.join(', ')}`
+    if (given.findIndex((x) => x.item === d.item) !== i) return `${d.item} is decided twice`
+    if (!DECISIONS.includes(d.decision)) return `${d.item}: a decision is one of ${DECISIONS.join(', ')}`
+    if (!d.reason) return `${d.item}: a decision needs its reason`
+  }
+  const out = items.filter((id) => !given.some((d) => d.item === id))
+  return out.length ? `every item is decided at once, and ${out.join(', ')} ${out.length === 1 ? 'is' : 'are'} left out` : null
+}
+
+// The kit takes one answer alone as well as a list of them.
+const answersIn = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v])
+
 // The args the next run is given. `name`: which of the kit's scripts the script is, 'brief' for the
 // engine's own brief workflow, or null.
 // `head`: the checkout's HEAD now. Pure.
-export function planOf(name: string | null, p: Prior, o: { answers: string[]; args?: unknown; head: string | null }): Plan | { refused: string } {
+export function planOf(name: string | null, p: Prior, o: { answers: string[]; decisions?: Decision[]; args?: unknown; head: string | null }): Plan | { refused: string } {
   const a = obj(p.args)
+  const decisions = o.decisions ?? []
   if (o.args !== undefined) {
+    if (decisions.length) return { refused: '--decide adds to the kept args; with --args the decisions go in that file' }
     if (o.answers.length) return { refused: '--answer adds to the kept args; with --args the answers go in that file' }
     // A review that is over, approved or not, is never answered from its journal. One that left findings
     // is over too once the args name another head: at the same one, a decision on a finding still counts.
@@ -177,13 +241,19 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
     return { args: o.args, replay: true, says: ['the args are the ones given with --args'] }
   }
   if (p.how === 'returned' && p.next === 'nothing') return { refused: `run ${p.runId} is complete: nothing is left to go on with` }
+  const wrong = decisions.length ? undecided(name, p, decisions) : o.answers.length || p.next === 'new-wave' ? otherEnd(name, p) : null
+  if (wrong !== null) return { refused: wrong }
 
   if (p.next === 'new-wave') {
     const r = obj(p.result)
     const tasks = a && Array.isArray(a.tasks) ? a.tasks.map(obj) : null
-    if (name !== 'sdd-wave' || !a || !r || !tasks) return { refused: `run ${p.runId} wants a new wave, and its args or result cannot be read as a wave's: write the new args and pass --args` }
+    // With no list in the result, a task that is complete would be paid for again.
+    if (name !== 'sdd-wave' || !a || !r || !tasks || !Array.isArray(r.tasks)) return { refused: `run ${p.runId} wants a new wave, and its args or result cannot be read as a wave's: write the new args and pass --args` }
     if (o.answers.length) return { refused: `run ${p.runId} left a task parked or a child that threw: that is ruled on, not answered. Go on without --answer for the tasks not done` }
-    const status = new Map((Array.isArray(r.tasks) ? r.tasks : []).map(obj).map((t) => [String(t?.task), t?.status]))
+    const status = new Map(r.tasks.map(obj).map((t) => [String(t?.task), t?.status]))
+    // A wave lists each task it came to, the last one too. One it leaves out may be complete.
+    const lost = tasks.slice(0, tasks.findIndex((t) => String(t?.task) === String(p.outcome?.task)) + 1).find((t) => !status.has(String(t?.task)))
+    if (lost) return { refused: `run ${p.runId}'s result leaves out task ${String(lost.task)}, which it had come to: write the new args and pass --args` }
     const closed = (t: Record<string, unknown> | null): boolean => ['complete', 'parked'].includes(String(status.get(String(t?.task))))
     const left = tasks.filter((t) => !closed(t))
     const parked = tasks.filter((t) => status.get(String(t?.task)) === 'parked').map((t) => t?.task)
@@ -220,26 +290,29 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; ar
   }
 
   const at = p.outcome?.what === 'stopped' && typeof p.outcome.stopPoint === 'string' ? p.outcome.stopPoint : null
-  if (!o.answers.length) {
+  const items = decidable(name, p)
+  const howTo = items ? `--decide "<item>=<fix|stands|verified>:<reason>" for each of ${items.join(', ')}` : null
+  if (!o.answers.length && !decisions.length) {
     // Every call would be answered from the run before, and the script would stop where it did.
     // Not so when a call failed there: that one is made again, and the script may get past it.
-    if (p.how === 'returned' && p.next === 'answer' && p.failed === 0) return { refused: `run ${p.runId} stopped${at ? ` at ${at}` : ''} and waits for an answer: with the same args it would stop there again. Pass ${p.root === REVIEW ? '' : '--answer "<text>", or '}the args with the answer in them as --args` }
+    if (p.how === 'returned' && p.next === 'answer' && p.failed === 0) return { refused: `run ${p.runId} stopped${at ? ` at ${at}` : ''} and waits for an answer: with the same args it would stop there again. Pass ${p.root === REVIEW ? '' : `${howTo ?? '--answer "<text>"'}, or `}the args with the answer in them as --args` }
     return { args: p.args, replay: true, says: ['the same args as the run before'] }
   }
   if (!a || !at) return { refused: `run ${p.runId} did not stop at a point an answer goes to` }
-  // The kit takes text at a fixer round only as a no-code ruling, with decisions for each item.
+  // At a fixer round a ruling is wanted on what is open, and not words alone.
   if (/^fixer-r/.test(at)) return { refused: `run ${p.runId} stopped at ${at}: its answer is a ruling with a decision for each item. Write it into the args and pass --args` }
-  const entries = o.answers.map((text) => ({ at, text }))
+  const entries = decisions.length ? [{ at, ...(o.answers.length ? { text: o.answers.join('\n\n') } : {}), decisions }] : o.answers.map((text) => ({ at, text }))
+  const added = `${decisions.length ? `${decisions.length} decision(s)${o.answers.length ? ' and an answer' : ''}` : `${entries.length} answer(s)`} added`
   if (name === 'sdd-task') {
-    const before = a.answers === undefined || a.answers === null ? [] : Array.isArray(a.answers) ? a.answers : [a.answers]
-    return { args: { ...a, answers: [...before, ...entries] }, replay: true, says: [`${entries.length} answer(s) added at ${at}`] }
+    return { args: { ...a, answers: [...answersIn(a.answers), ...entries] }, replay: true, says: [`${added} at ${at}`] }
   }
   if (name === 'sdd-wave') {
     const task = p.outcome?.task
     if (typeof task !== 'number' && typeof task !== 'string') return { refused: `run ${p.runId} does not say which task stopped` }
+    const stop = obj(obj(p.result)?.stop)
+    if (stop && String(stop.task) !== String(task)) return { refused: `run ${p.runId}'s journal says task ${task} stopped, and its result says ${stop.task === undefined ? 'no task' : `task ${String(stop.task)}`}: which one this is for is not clear` }
     const all = obj(a.answers) ?? {}
-    const before = Array.isArray(all[String(task)]) ? (all[String(task)] as unknown[]) : []
-    return { args: { ...a, answers: { ...all, [String(task)]: [...before, ...entries] } }, replay: true, says: [`${entries.length} answer(s) added for task ${task} at ${at}`] }
+    return { args: { ...a, answers: { ...all, [String(task)]: [...answersIn(all[String(task)]), ...entries] } }, replay: true, says: [`${added} for task ${task} at ${at}`] }
   }
   if (name === 'brief') {
     // One answer is one more call: answers given together go to the seat as one.

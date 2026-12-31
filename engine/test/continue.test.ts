@@ -6,10 +6,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { planOf, readPrior } from '../src/continue.ts'
+import { decidable, decisionIn, planOf, readPrior } from '../src/continue.ts'
 import type { Plan, Prior } from '../src/continue.ts'
 import { JOURNAL_FILE, keyOf, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
+import { continueCommand } from '../src/main.ts'
 import type { Guard } from '../src/preflight.ts'
 import { run } from '../src/runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap } from '../src/runtime.ts'
@@ -240,17 +241,123 @@ test('an answer to a brief\'s STOP is added to its answers, given together as on
   assert.match(refusal(planOf('brief', p, { answers: [], head: null })), /stopped at STOP and waits for an answer/)
 })
 
+// ---------- decisions ----------
+const D = (item: string, decision = 'stands', reason = 'the spec asks for it') => ({ item, decision, reason })
+const escalated = { status: 'stopped', stopped: 'ruler-review', escalated: [{ item: '[spec:S1]', text: 'one', decision: 'escalate' }, { item: 'quality:CV1', text: 'two' }], parked: [{ id: 'IC1' }], open: [{ id: 'critic:C1' }] }
+const ruler: Prior = { ...base, outcome: { what: 'stopped', stopPoint: 'ruler-review', task: 3 }, args: { task: 3, answers: [{ at: 'implementer', text: 'first' }] }, result: escalated }
+
+test('decisions on what a ruler escalated go in as the kit has them, for a task and for a wave\'s task, beside an answer or without', () => {
+  const decisions = [D('spec:S1', 'fix', 'use the enum'), D('quality:CV1', 'verified')]
+  const got = planned(planOf('sdd-task', ruler, { answers: [], decisions, head: null }))
+  assert.equal(got.replay, true)
+  assert.deepEqual((got.args as { answers: unknown }).answers, [{ at: 'implementer', text: 'first' }, { at: 'ruler-review', decisions }])
+  assert.ok(!got.says.join().includes('use the enum'), 'a reason is in no line that is printed')
+  const both = planned(planOf('sdd-task', ruler, { answers: ['a', 'b'], decisions, head: null }))
+  assert.deepEqual((both.args as { answers: unknown[] }).answers.at(-1), { at: 'ruler-review', text: 'a\n\nb', decisions })
+  const wave = planned(planOf('sdd-wave', { ...ruler, args: { wave: 'w', answers: { '2': [{ at: 'implementer', text: 'of two' }], '3': [{ at: 'implementer', text: 'first' }] } }, result: { status: 'stopped', stop: { task: 3, ...escalated } } }, { answers: [], decisions, head: null }))
+  assert.deepEqual((wave.args as { answers: unknown }).answers, { '2': [{ at: 'implementer', text: 'of two' }], '3': [{ at: 'implementer', text: 'first' }, { at: 'ruler-review', decisions }] })
+})
+
+test('an answer or a decision is refused for a wave whose result names another task than its journal, or none', () => {
+  const args = { wave: 'w', tasks: [{ task: 3 }, { task: 4 }] }
+  const decisions = [D('spec:S1'), D('quality:CV1')]
+  const ask = (stop: object, o: { answers: string[]; decisions?: typeof decisions }, stopPoint = 'ruler-review') =>
+    planOf('sdd-wave', { ...ruler, args, outcome: { what: 'stopped', stopPoint, task: 3 }, result: { status: 'stopped', stop: { ...escalated, ...stop } } }, { ...o, head: null })
+  for (const o of [{ answers: ['yes'] }, { answers: [], decisions }]) {
+    for (const stop of [{ task: 4 }, {}]) assert.match(refusal(ask(stop, o)), /journal says task 3 stopped, and its result says (task 4|no task)/)
+    assert.deepEqual(Object.keys((planned(ask({ task: 3 }, o)).args as { answers: object }).answers), ['3'])
+  }
+})
+
+test('a finding that comes twice with other words is refused as not clear, and the same one twice is one', () => {
+  const [one, two] = escalated.escalated as [object, object]
+  const ask = (...left: object[]) => planOf('sdd-task', { ...ruler, result: { ...escalated, escalated: left } }, { answers: [], decisions: [D('spec:S1'), D('quality:CV1')], head: null })
+  assert.match(refusal(ask(one, two, { ...one, text: 'another' })), /spec:S1 comes twice, with other words: .*not clear/)
+  assert.ok(planned(ask(one, two, { ...one })).replay)
+})
+
+test("an earlier answer of a wave's task that is one object and no list is kept, as a task's is", () => {
+  const first = { at: 'implementer', text: 'first' }
+  const decisions = [D('spec:S1'), D('quality:CV1')]
+  for (const o of [{ answers: ['yes'] }, { answers: [], decisions }]) {
+    const got = planned(planOf('sdd-wave', { ...ruler, args: { wave: 'w', answers: { '3': first } }, result: { status: 'stopped', stop: { task: 3, ...escalated } } }, { ...o, head: null }))
+    assert.deepEqual((got.args as { answers: Record<string, unknown[]> }).answers['3']?.slice(0, -1), [first])
+  }
+})
+
+test('a fixer round takes no decision: the kit does not tell what is open in it from what was parked before', () => {
+  const p: Prior = { ...ruler, args: { task: 3 }, result: { status: 'stopped', parked: [{ id: 'spec:S1' }, { id: 'gate-0-1' }], escalated: [{ item: 'spec:S1' }] } }
+  for (const at of ['fixer-r1', 'fixer-r2', 'fixer-pre', 'gate-0', 'precondition:ruler-review']) {
+    const stopped = { ...p, outcome: { what: 'stopped' as const, stopPoint: at } }
+    assert.equal(decidable('sdd-task', stopped), null, at)
+    assert.match(refusal(planOf('sdd-task', stopped, { answers: [], decisions: [D('spec:S1')], head: null })), /left nothing that --decide settles/)
+  }
+  assert.match(refusal(planOf('sdd-task', { ...p, outcome: { what: 'stopped', stopPoint: 'fixer-r1' }, result: { ...(p.result as object), stopped: 'fixer-r1' } }, { answers: ['words alone'], head: null })), /ruling with a decision.*pass --args/)
+})
+
+test('decisions are refused before anything is paid for: another item, one left out, one twice, another word, no reason, a stop that takes none, a review', () => {
+  const both = [D('spec:S1'), D('quality:CV1')]
+  const no = (decisions: ReturnType<typeof D>[], p: Prior = ruler, name = 'sdd-task', args?: unknown): string => refusal(planOf(name, p, { answers: [], decisions, head: null, ...(args ? { args } : {}) }))
+  assert.match(no([...both, D('critic:C1')]), /left no item "critic:C1": it left spec:S1, quality:CV1/)
+  assert.match(no([D('spec:S1')]), /quality:CV1 is left out/)
+  assert.match(no([...both, D('spec:S1')]), /spec:S1 is decided twice/)
+  assert.match(no([D('spec:S1', 'escalate'), D('quality:CV1')]), /one of fix, stands, verified/)
+  assert.match(no([D('spec:S1', 'fix', ''), D('quality:CV1')]), /needs its reason/)
+  for (const [over, name] of [[{ how: 'capped', next: null }, 'sdd-task'], [{ next: 'new-wave' }, 'sdd-wave'], [{ next: 'rule' }, 'sdd-task'], [{ outcome: { what: 'stopped', stopPoint: 'implementer' } }, 'sdd-task'], [{ result: null }, 'sdd-task'], [{ next: 'adjudicate' }, 'branch-review'], [{}, 'branch-review'], [{}, 'brief']] as const) assert.match(no(both, { ...ruler, ...over }, name), /left nothing that --decide settles/, JSON.stringify([over, name]))
+  assert.match(no(both, { ...ruler, next: 'nothing' }), /is complete/)
+  assert.match(no(both, ruler, 'sdd-task', {}), /with --args the decisions go in that file/)
+  assert.match(refusal(planOf('sdd-task', ruler, { answers: [], head: null })), /--decide "<item>=<fix\|stands\|verified>:<reason>" for each of spec:S1, quality:CV1/)
+})
+
+test('--decide is one item, a word and a reason, which may hold anything; what is not that is refused without the words', () => {
+  assert.deepEqual(decisionIn('spec:S1=fix: use a=b, "c": d\nand e '), { item: 'spec:S1', decision: 'fix', reason: 'use a=b, "c": d\nand e' })
+  for (const bad of ['my own words', 'spec:S1=my own words', 'spec:S1: my own words']) assert.throws(() => decisionIn(bad), (e: Error) => /--decide needs/.test(e.message) && !e.message.includes('my own'), bad)
+})
+
+test('continue takes --decide, and refuses a wrong one before it starts anything', async () => {
+  await assert.rejects(continueCommand(['en_x', '--decide', 'my own words']), (e: Error) => /--decide needs/.test(e.message) && !e.message.includes('my own'))
+  await assert.rejects(continueCommand(['en_x', '--decide']), /--decide needs a value/)
+})
+
+// result.json is a file in the project: what goes on by it is held to what the journal says of the run.
+test('a result that says another end than the journal is not gone by, for an answer, a decision or a new wave', () => {
+  const decisions = [D('spec:S1', 'fix'), D('quality:CV1')]
+  const of = (result: unknown, outcome: object = {}, name = 'sdd-task') => planOf(name, { ...ruler, outcome: { ...ruler.outcome, ...outcome }, result }, { answers: [], decisions, head: null })
+  planned(of(escalated, { questions: 0, escalated: 2, parked: 1 }))
+  const wrong: Array<[unknown, object, string]> = [
+    [{ ...escalated, status: 'complete' }, {}, 'what'],
+    [{ ...escalated, stopped: 'ruler-concerns' }, {}, 'stopPoint'],
+    [{ ...escalated, escalated: escalated.escalated.slice(0, 1) }, { escalated: 2 }, 'escalated'],
+    [{ ...escalated, status: 'odd' }, {}, 'what'],
+  ]
+  for (const [result, outcome, field] of wrong) assert.match(refusal(of(result, outcome)), new RegExp(`does not say the end that its journal says \\(${field}\\)`))
+  assert.match(refusal(planOf('sdd-task', { ...ruler, result: { ...escalated, status: 'complete' } }, { answers: ['x'], head: null })), /does not say the end/)
+  // One that is gone says nothing against an answer, which needs nothing of it.
+  planned(planOf('sdd-task', { ...ruler, result: null }, { answers: ['x'], head: null }))
+})
+
+test('a new wave is refused when the result leaves out a task that the wave had come to', () => {
+  const p: Prior = {
+    ...base, next: 'new-wave', outcome: { what: 'parked', task: 14 }, args: { wave: 'w', tasks: [{ task: 13 }, { task: 14 }, { task: 15 }] },
+    result: { status: 'parked', stop: { task: 14 }, tasks: [{ task: 13, status: 'complete' }, { task: 14, status: 'parked' }] },
+  }
+  assert.deepEqual((planned(planOf('sdd-wave', p, { answers: [], head: 'h' })).args as { tasks: unknown }).tasks, [{ task: 15 }])
+  for (const tasks of [[], [{ task: 14, status: 'parked' }], [{ task: 13, status: 'complete' }]]) assert.match(refusal(planOf('sdd-wave', { ...p, result: { ...(p.result as object), tasks } }, { answers: [], head: 'h' })), /leaves out task 1[34], which it had come to/)
+})
+
 test('a wave that left a task parked goes on as a new wave of the tasks not done, from HEAD, with what it carried', () => {
   const p: Prior = {
     ...base, next: 'new-wave', outcome: { what: 'parked', task: 14 },
     args: { wave: 'w', base: 'old', tasks: [{ task: 13 }, { task: 14 }, { task: 15 }, { task: 16 }], answers: { '13': [{ at: 'implementer', text: 'x' }], '15': [{ at: 'implementer', text: 'y' }] } },
-    result: { status: 'parked', head: 'ret', carried: ['- Task 13 carry forward: z'], tasks: [{ task: 13, status: 'complete' }, { task: 14, status: 'parked' }] },
+    result: { status: 'parked', stop: { task: 14 }, head: 'ret', carried: ['- Task 13 carry forward: z'], tasks: [{ task: 13, status: 'complete' }, { task: 14, status: 'parked' }] },
   }
   const got = planned(planOf('sdd-wave', p, { answers: [], head: 'now1234567890abcdef' }))
   assert.equal(got.replay, false, 'a new wave has new prompts: nothing is replayed')
   assert.deepEqual(got.args, { wave: 'w', base: 'now1234567890abcdef', tasks: [{ task: 15 }, { task: 16 }], carried: ['- Task 13 carry forward: z'], answers: { '15': [{ at: 'implementer', text: 'y' }] } })
   assert.ok(got.says.some((s) => /task 14 stays parked: rule on it/.test(s)))
   assert.match(refusal(planOf('sdd-wave', p, { answers: ['x'], head: 'h' })), /ruled on, not answered/)
+  // With no list of its tasks, one that is complete would be paid for again.
+  for (const tasks of [undefined, null, {}]) assert.match(refusal(planOf('sdd-wave', { ...p, result: { ...(p.result as object), tasks } }, { answers: [], head: 'h' })), /cannot be read as a wave's/)
   const none: Prior = { ...p, args: { wave: 'w', tasks: [{ task: 13 }, { task: 14 }] } }
   assert.match(refusal(planOf('sdd-wave', none, { answers: [], head: 'h' })), /no task left to run; task 14 stays parked/)
 })

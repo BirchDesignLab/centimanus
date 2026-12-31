@@ -53,7 +53,7 @@ Saved maps, threads and places live in this browser under `centimanus.atlas.v1`.
 | `Esc` | Close the sheet |
 | Arrow keys / Space | Explore a focused run or play and pause a replay |
 
-Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. The live Room panel can change engine settings, and a paired browser can answer a question a session put to you on [the wire](#the-wire), and start, answer and stop runs, say a step done and rule ([Builds](#builds)).
+Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. A paired browser can change the limits in the live Room panel, answer a question a session put to you on [the wire](#the-wire), start, settle and stop runs, say a step done and rule ([Builds](#builds)).
 
 ## Run it
 
@@ -156,7 +156,7 @@ At the top of the list, under the "since you looked" strip, a part called Room. 
 - Whether one more call may start, and the refusal sentence when not.
 - The four settings, each with its figure and where it came from (the default, set here in `limits.json`, or a run's seat map): a number field with Set, and Default, which takes the setting away. A run's own seat map still wins for that run.
 
-The figures come from `GET /api/room`, which asks the engine (`room --json`) and keeps the answer about thirty seconds. The page asks when it opens, every half minute while it is in front, and when it comes back to the front. A first read takes a few seconds, because the sign-in checks do. When the engine does not answer, the part says the room is not known and why, with a Try again. A change is posted to `/api/room/set`, and the part reads the room again. At phone width the figures stack and the fields and buttons are 44 pixels high.
+The figures come from `GET /api/room`, which asks the engine (`room --json`) and keeps the answer about thirty seconds. The page asks when it opens, every half minute while it is in front, and when it comes back to the front. A first read takes a few seconds, because the sign-in checks do. When the engine does not answer, the part says the room is not known and why, with a Try again. Everybody sees the limits and reserves; the fields to change them are there in a [paired browser](#the-wire) only. A change is posted to `/api/room/set`, and the part reads the room again. At phone width the figures stack and the fields and buttons are 44 pixels high.
 
 ### The wire
 
@@ -181,7 +181,14 @@ The list has a group "Builds": a row for each program the records keep (name, pr
 - **The sheet:** what is not known, a sentence with what waits and what may start, what waits on you as a list, the steps drawn by what they need, and the chosen step. In a window under 700 px the drawing is a list, and the chosen step opens under its row.
 - **A start** is offered only where the atlas says `dispatch` is clear, and never from an older reading. Else why is said. A step somebody else says they hold has no command.
 - **Start** is two clicks: "Look first", which pays for nothing but makes the step's folder, and the one button under what it showed, "Start, at most 3 paid calls". Where the step names no vendor or cap the page asks. The box that pushes and opens a pull request at the end is off. A problem stands in the button's place, and changing anything takes the look away.
-- **Answer** is the same for a run that stopped with a question, here and in that run's own sheet. What you typed stays until the run has started. A run whose answer goes in a file (a review, a round of fixes) has its command only.
+- **A run that is over** is settled in the same two clicks, here and in that run's own sheet, in the one way it ended for. What you typed stays until the run has started.
+  - It used its cap: **Go on**, with a new one. It was ended or its script failed: **Go on**.
+  - A wave stopped: the page says which it was (a parked task, one that failed, or the wave's own check of the head), and **Go on** runs the tasks that are not done.
+  - It asks: **Answer and go on**. A ruler left findings: each with its words, your decision (fix it, stands, verified) and your reason, then **Decide and go on**.
+  - A review wants to be made again and its args are good for it: **Review again**.
+  - Anything else (a round of fixes, a review with findings, a parked task) says why it is not settled here, what it left, and the command. What it left and could not be read is asked for again when the run's row or the build is next read.
+  - A step, what waits and the run's own sheet say and offer the same (`server/test/go-page.test.ts`, one table of ends).
+- **A run that died** has **See what it left** and, only under that, **Give its folder back**. A step whose newest run died can also be started again, but not when that run was a review, or when an earlier run is complete or may be: the page says which.
 - **Stop** a live run, **Done** on a step that is yours, **Rule** on what waits for a ruling. After each the build is read again.
 - Not paired, the pairing field stands in place of these. A start that gave no run says what is known of it, and never that nothing was paid.
 - **Not known** is drawn as that, never as done, ready or waiting: GitHub away, runs that cannot be read, a program that cannot be read or is in two versions, a reading that failed beside an older one, the inbox not answering.
@@ -238,7 +245,7 @@ Design conventions follow [the stylesheet](src/styles.css).
 | `Sheet.tsx` | One session opened: head, actions, what it needs, its run, last message, runs, prompt, cost, trail. |
 | `Trail.tsx` | A session's events, filtered by kind, paged, each opening to the raw event. |
 | `Since.tsx` | The "since you looked" strip and its project and session lines. |
-| `Room.tsx` | The room: each vendor's sign-in and step, windows, calls out, whether a call may start, and the limits and reserves with a way to change each. |
+| `Room.tsx` | The room: each vendor's sign-in and step, windows, calls out, whether a call may start, and the limits and reserves, with a way to change each in a paired browser. |
 | `Wire.tsx` | The wire: the strip, the asks, the wire's sheet, an ask with its box or its pairing, and the part of a session's sheet. |
 | `Run.tsx` | One run: fetch, the line, the replay, the switch of faces, and the list of a session's other runs. |
 | `RunSection.tsx` | The cost face's drawing, its keys, and the shared words set on a picture. |

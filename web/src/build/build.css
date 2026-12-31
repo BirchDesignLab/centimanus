@@ -540,8 +540,37 @@
   color: var(--clay);
 }
 
+.go__left {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.go__left li + li {
+  margin-top: 8px;
+}
+
+.go__finding {
+  margin: 14px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.go__finding .wire__input {
+  margin-top: 8px;
+}
+
+.go__command {
+  display: block;
+  margin-top: 10px;
+  font: 400 13px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.go > pre,
 .go__error pre {
   margin: 6px 0 0;
+  overflow-wrap: anywhere;
   font: 400 13px/1.5 var(--mono);
   white-space: pre-wrap;
 }

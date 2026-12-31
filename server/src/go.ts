@@ -1,5 +1,5 @@
-// Starting a step of a build and answering a stopped run, from the page: a look first, then one go. It is
-// the only thing in the page that spends money, and it is held to that.
+// Starting a step of a build and going on from a run that ended, from the page: a look first, then one go. It
+// is the only thing in the page that spends money, and it is held to that.
 //
 // THE KEY is asked of the wire before anything else, on every one of these acts. With a wrong one, or no
 // browser paired, nothing is run and nothing is said of the program.
@@ -7,7 +7,10 @@
 // A LOOK pays for nothing. For a step the atlas is asked anew, and its start must be clear; the command is
 // the step's own list of arguments, never text from the page, and the page fills in only what the step
 // leaves out. The step's folder is made (`engine folder`), then the engine says what the launch would be
-// (`--show`). For a run, it must be one that waits for an answer. With no problem the page gets a ticket.
+// (`--show`). A step whose newest run died is started again in the same way, with the launch the atlas has for
+// it then: the page names that run, and it must still be the newest and still dead. A run is gone on from
+// only in the way it ended for (`runWaits`): as it is, with an answer to its question, or with a decision on
+// each finding it left. With no problem the page gets a ticket.
 //
 // A GO takes the ticket and nothing else. The arguments and the engine's digest that belong to it stay
 // here, in memory: it is good once, for ten minutes, and gone when the server is. The step or the run is
@@ -22,16 +25,20 @@
 // process id that somebody else has by now can only make a look or a go wait, never start one, and for an
 // hour at most.
 //
+// WHAT A DEAD RUN LEFT is the engine's `clear`, which is free. Its checkout is given back (`--release`) only
+// after what it left was shown here, once for each showing, and only a look at which the engine said that no
+// process holds the folder is one. A run whose owner lives is the engine's to refuse.
+//
 // What the engine says goes to files under `<data>/go`, named by the ticket's hash and kept 14 days. The page
-// is given the engine's own words only for a refusal, as plain text. Nothing here throws, and no key, ticket
-// or answer is in a log line or an error.
+// is given the engine's own words only for a refusal, as plain text. Nothing here throws, and no key, ticket,
+// answer, decision or reason is in a log line or an error.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Engine, Ran, Started } from './child.ts'
 import { ENGINE_RUN_ID } from './engine.ts'
-import type { Go, GoActAnswer, GoLook, GoLookAnswer, GoRefused, GoStartAnswer, GoWhat, KeyCheck, SessionState, WorkLaunch, WorkProgramAnswer } from './types.ts'
+import type { EngineRun, Go, GoActAnswer, GoDecision, GoLook, GoLookAnswer, GoRefused, GoRun, GoStartAnswer, GoWhat, KeyCheck, SessionState, WorkLaunch, WorkProgramAnswer } from './types.ts'
 import { followedBy } from './view.ts'
 import { workName } from './work.ts'
 
@@ -44,10 +51,18 @@ export const ON_MS = 60 * 60_000
 // about what goes along half a minute; ended sooner, it would leave half a folder.
 const FOLDER_MS = 15 * 60_000
 const SHOW_MS = 3 * 60_000
+// It may first keep the dead run's folder.
+const CLEAR_MS = 3 * 60_000
 const STOP_MS = 30_000
 const MAX_TICKETS = 50
 const LONGEST_TEXT = 8000
+const MOST_DECISIONS = 50
+// What a dead run left is shown whole. This is for something gone wrong.
+const LONGEST_LEFT = 64_000
 const WHO = 'you, on the inbox page'
+// The line in which `clear` says that no process holds the run's folder: `liveness` in engine/src/checkout.ts,
+// to which a test holds it.
+const NOT_RUNNING = /^it is not running: no process holds its checkout /m
 
 // ---------- what a page may post ----------
 
@@ -68,23 +83,34 @@ const isRun = (v: unknown): v is string => typeof v === 'string' && ENGINE_RUN_I
 const NAMES = 'names are 1 to 200 characters, with no control characters, and do not start with "-"'
 const TEXT = `the words are 1 to ${LONGEST_TEXT.toLocaleString('en-US')} characters`
 
+// One length for all of them together: they go on one command line.
+function isDecisions(v: unknown): v is GoDecision[] {
+  if (!Array.isArray(v) || v.length < 1 || v.length > MOST_DECISIONS) return false
+  const each = v.map((d) => fields(d, ['item', 'decision', 'reason']))
+  if (!each.every((d) => d && word(d.item) && !/[=\0]/.test(d.item) && ['fix', 'stands', 'verified'].includes(d.decision as string) && words(d.reason))) return false
+  const all = v as GoDecision[]
+  return new Set(all.map((d) => d.item)).size === all.length && all.reduce((n, d) => n + d.item.length + d.reason.length, 0) <= LONGEST_TEXT
+}
+
 export function lookInput(body: unknown): Input<{ key: string; what: GoWhat }> {
   const b = fields(body, ['key', 'what'])
   if (!b || !word(b.key)) return { error: 'the body is { "key", "what" }' }
   const own = { key: b.key }
-  const s = fields(b.what, ['step'], ['on', 'cap', 'push'])
-  const r = fields(b.what, ['run', 'answer'], ['cap'])
-  if (!s && !r) return { error: '"what" is { "step", "on"?, "cap"?, "push"? } or { "run", "answer", "cap"? }' }
+  const s = fields(b.what, ['step'], ['on', 'cap', 'push', 'after'])
+  const r = fields(b.what, ['run'], ['cap', 'answer', 'decisions'])
+  if ((!s && !r) || (r && 'answer' in r && 'decisions' in r)) return { error: '"what" is { "step", "on"?, "cap"?, "push"?, "after"? } or { "run", "cap"? } with "answer", "decisions" or neither' }
   if (!isCap((s ?? r)?.cap)) return { error: '"cap" is a whole number of 1 or more' }
   if (r) {
     if (!isRun(r.run)) return { error: '"run" is the id of an engine run' }
-    if (!words(r.answer)) return { error: `"answer": ${TEXT}` }
+    if ('answer' in r && !words(r.answer)) return { error: `"answer": ${TEXT}` }
+    if ('decisions' in r && !isDecisions(r.decisions)) return { error: `"decisions" is 1 to ${MOST_DECISIONS} of { "item", "decision", "reason" }, each item once and each decision fix, stands or verified, of at most ${LONGEST_TEXT.toLocaleString('en-US')} characters together` }
     return { input: { ...own, what: r as GoWhat } }
   }
   const step = fields(s?.step, ['project', 'program', 'id'])
   if (!step || [step.project, step.program, step.id].some((n) => workName(n) === null)) return { error: `"step" is { "project", "program", "id" }: ${NAMES}` }
   if (s?.on !== undefined && s.on !== 'claude' && s.on !== 'codex') return { error: '"on" is claude or codex' }
   if (s?.push !== undefined && typeof s.push !== 'boolean') return { error: '"push" is true or false' }
+  if (s?.after !== undefined && !isRun(s.after)) return { error: '"after" is the id of an engine run' }
   return { input: { ...own, what: s as GoWhat } }
 }
 
@@ -103,6 +129,10 @@ export const actInput = {
     const b = fields(body, ['key', 'run'])
     return b && word(b.key) && isRun(b.run) ? { input: { key: b.key, run: b.run } } : { error: 'the body is { "key", "run" }' }
   },
+  clear(body: unknown): Input<{ key: string; run: string; release: boolean }> {
+    const b = fields(body, ['key', 'run', 'release'])
+    return b && word(b.key) && isRun(b.run) && typeof b.release === 'boolean' ? { input: { key: b.key, run: b.run, release: b.release } } : { error: 'the body is { "key", "run", "release" }' }
+  },
   done(body: unknown): Input<InProgram & { step: string }> {
     const b = inProgram(body, ['step'])
     return b ? { input: b as InProgram & { step: string } } : { error: `the body is { "key", "project", "program", "step" }: ${NAMES}` }
@@ -114,15 +144,31 @@ export const actInput = {
   },
 }
 
-// ---------- which runs wait for an answer ----------
+// ---------- how a run is gone on from ----------
 
-/** Null when this run waits for an answer, else why it takes none. */
-export function runWaits(states: Iterable<SessionState>, run: string): string | null {
+const WAYS = { 'as it is': 'is gone on with as it is', answer: 'waits for an answer', decisions: 'waits for a decision on each finding it left' }
+
+// The one way a run that ended is gone on from, or why there is none here.
+function wayOf(e: EngineRun): { way: keyof typeof WAYS } | { none: string } {
+  if (e.how === 'precondition') return { none: 'never began' }
+  if (e.how !== 'returned' || e.next === 'new-wave' || e.next === 'fresh-review') return { way: 'as it is' }
+  if (e.next !== 'answer') return { none: 'is not gone on with from here' }
+  if (e.script === 'branch-review.js' || e.stopPoint === null) return { none: 'takes its answer in a file' }
+  if (e.stopPoint === 'ruler-concerns' || e.stopPoint === 'ruler-review') return { way: 'decisions' }
+  return e.stopPoint.startsWith('fixer-r') ? { none: 'takes its answer in a file' } : { way: 'answer' }
+}
+
+/** Null when this run may be gone on from in this way, else why not. */
+export function runWaits(states: Iterable<SessionState>, what: GoRun): string | null {
+  const { run } = what
   const all = [...states]
   const s = all.find((x) => x.id === run && x.engine)
   if (!s?.engine) return `no engine run ${run} is known here`
   if (!s.ended) return `run ${run} has not ended`
-  if (s.engine.how !== 'returned' || s.engine.next !== 'answer') return `run ${run} does not wait for an answer`
+  const own = wayOf(s.engine)
+  if ('none' in own) return `run ${run} ${own.none}`
+  if (own.way !== ('answer' in what ? 'answer' : 'decisions' in what ? 'decisions' : 'as it is')) return `run ${run} ${WAYS[own.way]}, and in no other way`
+  if (s.engine.how === 'capped' && what.cap === undefined) return `run ${run} used its whole cap: say how many paid calls it may make now`
   if (followedBy(all).has(run)) return `a later run has gone on in the checkout of run ${run}`
   return null
 }
@@ -204,8 +250,10 @@ export interface GoOptions {
   conduct: (args: string[]) => Promise<Ran>
   key: KeyCheck
   work: { anew(project: string, name: string): Promise<WorkProgramAnswer>; forget(): void }
-  // `waits`: null when the run waits for an answer, else why not. `look`: a run was started, read it now.
-  runs: { waits(run: string): string | null; known(run: string): boolean; look(run: string): void }
+  // `waits`: null when the run may be gone on from in this way, else why not. `over`: it said that it ended.
+  // `left`: that what it left goes with what is asked, and what that was read from, else why not (left.ts).
+  // `look`: a run was started, read it now.
+  runs: { waits(what: GoRun): string | null; known(run: string): boolean; over(run: string): boolean; left(what: GoRun): Promise<{ left: string } | { why: string }>; look(run: string): void }
   now?: () => number
   // How long a go waits for the run's id.
   waitMs?: number
@@ -226,7 +274,10 @@ export function createGo(o: GoOptions): Go {
   const tickets = new Map<string, Ticket>()
   // The engines started from here that have not ended, by what they were started for.
   const out = new Set<string>()
-  const busy = { look: false, start: false, act: false }
+  // What is on its way: a look, a start, an act, and each stop by its run, so that nothing keeps a live run from being stopped.
+  const busy = new Set<string>()
+  // The dead runs whose leavings were shown, and when: each is good for one release.
+  const shown = new Map<string, number>()
 
   // Only files of this one's own making, by their names.
   const prune = (): void => {
@@ -264,31 +315,34 @@ export function createGo(o: GoOptions): Go {
 
   // The key, then one of its kind at a time. Another one is told to wait, and nothing is queued.
   // `already`: what is answered whatever else is out, since it does nothing.
-  async function held<T>(kind: keyof typeof busy, key: string, act: () => Promise<T>, already?: () => T | null): Promise<T | GoRefused> {
+  async function held<T>(kind: string, key: string, act: () => Promise<T>, already?: () => T | null): Promise<T | GoRefused> {
     const checked = await o.key(key).catch(() => refused('the key could not be checked: nothing was started'))
     if (!checked.ok) return { ok: false, error: checked.error, key: checked.key }
     const had = already?.() ?? null
     if (had !== null) return had
-    if (busy[kind]) return refused(WAIT)
-    busy[kind] = true
+    if (busy.has(kind)) return refused(WAIT)
+    busy.add(kind)
     try {
       return await act()
     } catch {
       // Never the error's own words: they could hold what was posted.
       return refused('the inbox failed at this. Look at the inbox before you try again')
     } finally {
-      busy[kind] = false
+      busy.delete(kind)
     }
   }
 
-  // The step's launch, when its start is clear now.
-  async function clearNow({ step }: Extract<GoWhat, { step: unknown }>): Promise<{ launch: WorkLaunch } | { error: string }> {
+  // The step's launch, when its start is clear now, or when nothing but `after`, its dead newest run, is against it.
+  async function clearNow({ step, after }: Extract<GoWhat, { step: unknown }>): Promise<{ launch: WorkLaunch } | { error: string }> {
     const a = await o.work.anew(step.project, step.program)
     if (!a.known) return { error: `where this step stands is not known: ${a.reason}` }
     if (a.failed) return { error: `where this step stands could not be read just now: ${a.failed.reason}` }
     const s = a.view.steps.find((x) => x.step === step.id)
     if (!s) return { error: `the program has no step ${step.id}` }
-    return s.dispatch.answer === 'clear' ? { launch: s.dispatch.launch } : { error: `this step is not clear to start: ${s.dispatch.reasons.map((r) => `${r.source}: ${r.text}`).join('; ')}` }
+    const { dispatch: d } = s
+    const why = d.reasons.map((r) => `${r.source}: ${r.text}`).join('; ')
+    if (after !== undefined) return d.answer === 'withheld' && d.again?.run === after ? { launch: d.again.launch } : { error: `this step is not one to start again after run ${after}: ${why || 'it is clear to start as it is'}` }
+    return d.answer === 'clear' ? { launch: d.launch } : { error: `this step is not clear to start: ${why}` }
   }
 
   // The step's own arguments with what the page fills in, or why they do not make a start.
@@ -317,9 +371,13 @@ export function createGo(o: GoOptions): Go {
     let own: string | null = null
     let brought: string[] = []
     if ('run' in what) {
-      const why = o.runs.waits(what.run)
+      const why = o.runs.waits(what)
       if (why !== null) return refused(why)
-      args = ['continue', what.run, '--answer', what.answer, ...(what.cap === undefined ? [] : ['--cap', String(what.cap)])]
+      const l = await o.runs.left(what)
+      if ('why' in l) return refused(l.why)
+      own = l.left
+      const said = 'answer' in what ? ['--answer', what.answer] : 'decisions' in what ? what.decisions.flatMap((d) => ['--decide', `${d.item}=${d.decision}:${d.reason}`]) : []
+      args = ['continue', what.run, ...said, ...(what.cap === undefined ? [] : ['--cap', String(what.cap)])]
     } else {
       const clear = await clearNow(what)
       if ('error' in clear) return refused(clear.error)
@@ -332,7 +390,7 @@ export function createGo(o: GoOptions): Go {
       if (made.code !== 0) return refused(wordsOf(made, 'making the folder'))
       const f = parsed(made.stdout)
       if (!f || typeof f.made !== 'boolean') return refused("the engine's answer about the folder could not be read")
-      brought = broughtNotes(f.brought)
+      brought = [...(what.after === undefined ? [] : [`run ${what.after} died: this starts its step again from the beginning. A command it started may still work in the folder, and what it writes there would be committed as the new run's: look for it first`]), ...broughtNotes(f.brought)]
       folder = { made: f.made, from: typeof f.from === 'string' ? f.from : null }
     }
     const shown = await o.engine.ask([...args, '--show'], SHOW_MS)
@@ -386,7 +444,10 @@ export function createGo(o: GoOptions): Go {
     if (!t || now() - t.at >= TICKET_MS) return not('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
     if (out.has(t.target) || onItsWay(t.target)) return not(ON_ITS_WAY)
     if ('run' in t.what) {
-      const why = o.runs.waits(t.what.run)
+      const l = await o.runs.left(t.what)
+      if ('why' in l) return not(l.why)
+      if (l.left !== t.own) return not('what the run left was changed since it was looked at. Look once more')
+      const why = o.runs.waits(t.what)
       if (why !== null) return not(why)
     } else {
       const clear = await clearNow(t.what)
@@ -443,9 +504,9 @@ export function createGo(o: GoOptions): Go {
 
   const said = (r: Ran, what: string): GoActAnswer => (r.code === 0 ? { ok: true, line: plain(r.stdout) } : refused(wordsOf(r, what)))
   const conduct = async (args: string[]): Promise<GoActAnswer> => said(await o.conduct(args), 'the conductor')
-  const act = async (key: string, fn: () => Promise<GoActAnswer>): Promise<GoActAnswer> => {
+  const act = async (key: string, fn: () => Promise<GoActAnswer>, kind = 'act'): Promise<GoActAnswer> => {
     try {
-      return await held('act', key, fn)
+      return await held(kind, key, fn)
     } finally {
       o.work.forget()
     }
@@ -459,7 +520,24 @@ export function createGo(o: GoOptions): Go {
       o.work.forget()
       return got.ok || 'began' in got ? got : { ...got, began: 'no' }
     },
-    stop: ({ key, run }) => act(key, async () => (o.runs.known(run) ? said(await o.engine.ask(['stop', run], STOP_MS), 'the stop') : refused(`no engine run ${run} is known here`))),
+    stop: ({ key, run }) => act(key, async () => (o.runs.known(run) ? said(await o.engine.ask(['stop', run], STOP_MS), 'the stop') : refused(`no engine run ${run} is known here`)), `stop ${run}`),
+    clear: ({ key, run, release }) =>
+      act(key, async () => {
+        if (!o.runs.known(run)) return refused(`no engine run ${run} is known here`)
+        if (o.runs.over(run)) return refused(`run ${run} did not die: it ended`)
+        const at = shown.get(run)
+        shown.delete(run)
+        if (release && (at === undefined || now() - at >= TICKET_MS)) return refused('see what it left first: that was not shown in the last ten minutes')
+        const r = await o.engine.ask(['clear', run, ...(release ? ['--release'] : [])], CLEAR_MS)
+        const all = clean(r.stdout)
+        const whole = all.slice(0, LONGEST_LEFT)
+        // Seen while it may be at work, it can leave more than was shown: that is no showing.
+        if (r.code === 0 && !release && !NOT_RUNNING.test(whole)) return refused(`run ${run} may be at work, so its folder is not given back. What the engine says of it:\n${whole}`)
+        // Nor is one that is cut short.
+        if (r.code === 0 && !release && all.length > LONGEST_LEFT) return refused(`what run ${run} left is longer than can be shown here, so its folder is not given back from here. See it whole in a terminal: npm run engine -- clear ${run}. To give the folder back then: the same with --release. The first of it:\n${whole}`)
+        if (r.code === 0 && !release) shown.set(run, now())
+        return r.code === 0 ? { ok: true, line: whole } : refused((!r.timedOut && whole) || wordsOf(r, 'the look at what it left'))
+      }),
     done: (i) => act(i.key, () => conduct(['done', i.program, i.step, ...inIt(i)])),
     rule: (i) => act(i.key, () => conduct(['rule', i.program, i.ruling, ...inIt(i), '--text', i.text])),
   }

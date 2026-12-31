@@ -1,4 +1,4 @@
-import type { Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
+import type { Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, RunLeft, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
 import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
@@ -38,6 +38,13 @@ export async function getRun(id: string, run: string, signal?: AbortSignal): Pro
   return (await res.json()) as ServedRun
 }
 
+// What an engine run left to be ruled on, read from its own folder now.
+export async function getLeft(id: string): Promise<RunLeft> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/left`)
+  if (!res.ok) throw new Error(`left ${res.status}`)
+  return (await res.json()) as RunLeft
+}
+
 export type Action = 'seen' | 'unseen' | 'snooze' | 'forget'
 
 export async function act(id: string, action: Action, body: Record<string, unknown> = {}): Promise<void> {
@@ -65,18 +72,6 @@ export async function getRoom(signal?: AbortSignal): Promise<RoomAnswer> {
   const res = await fetch('/api/room', { signal })
   if (!res.ok) throw new Error(`room ${res.status}`)
   return (await res.json()) as RoomAnswer
-}
-
-// Changes one limit or reserve. The answer is the engine's result line, or its words for why not.
-export async function setRoom(vendor: 'claude' | 'codex', key: 'five-hour' | 'weekly' | 'reserve' | 'weekly-reserve', value: number | 'default'): Promise<RoomSetAnswer> {
-  const res = await fetch('/api/room/set', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ vendor, key, value }) })
-  try {
-    const body = (await res.json()) as { ok?: unknown; line?: unknown; error?: unknown }
-    if (body.ok === true && typeof body.line === 'string') return { ok: true, line: body.line }
-    return { ok: false, error: typeof body.error === 'string' ? body.error : `the inbox answered ${res.status}` }
-  } catch {
-    return { ok: false, error: `the inbox answered ${res.status}` }
-  }
 }
 
 // What is on the wire, as the server last read it. A wire that is not known is an answer.
@@ -155,11 +150,11 @@ export function onPairing(changed: () => void): () => void {
 
 // Posts with the kept key what only a paired browser may do. A refused key is forgotten. Throws only when
 // the inbox was not reached, or was lost before it answered.
-async function withKey<A extends { ok: true }, N extends { ok: false; error: string; key: boolean }>(url: string, body: object, more: Omit<N, 'ok' | 'error' | 'key'>): Promise<A | N> {
+async function withKey<A extends { ok: true }, N extends { ok: false; error: string; key: boolean }>(url: string, body: object, more: Omit<N, 'ok' | 'error' | 'key'>, field = 'key'): Promise<A | N> {
   const not = (error: string, refused = false): N => ({ ...more, ok: false, error, key: refused }) as unknown as N
   const key = pairedKey()
   if (!key) return not('this browser is not paired', true)
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, ...body }) })
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ [field]: key, ...body }) })
   let said: { ok?: unknown; error?: unknown; key?: unknown }
   try {
     said = (await res.json()) as typeof said
@@ -185,7 +180,12 @@ export const goLook = (what: GoWhat): Promise<GoLookAnswer> => withKey<Of<GoLook
 export const goStart = async (ticket: string): Promise<GoStartAnswer> =>
   !isPaired() ? { ok: false, error: 'this browser is not paired', key: true, began: 'no' } : withKey<Of<GoStartAnswer, true>, Of<GoStartAnswer, false>>('/api/go/start', { ticket }, { began: 'not known' })
 const own = (url: string, body: object): Promise<GoActAnswer> => withKey<Of<GoActAnswer, true>, Of<GoActAnswer, false>>(url, body, {})
+// Changes one limit or reserve, of which `key` is the name: the browser's own goes as `pairing`. The answer is
+// the engine's result line, or its words for why not.
+export const setRoom = (vendor: 'claude' | 'codex', key: 'five-hour' | 'weekly' | 'reserve' | 'weekly-reserve', value: number | 'default'): Promise<RoomSetAnswer> => withKey<Of<RoomSetAnswer, true>, Of<RoomSetAnswer, false>>('/api/room/set', { vendor, key, value }, {}, 'pairing')
 export const goStop = (run: string): Promise<GoActAnswer> => own('/api/go/stop', { run })
+// What a run that died left; with `release`, its folder is given back.
+export const goClear = (run: string, release: boolean): Promise<GoActAnswer> => own('/api/go/clear', { run, release })
 type InProgram = { project: string; program: string }
 export const sayDone = (at: InProgram, step: string): Promise<GoActAnswer> => own('/api/work/done', { ...at, step })
 export const sayRule = (at: InProgram, ruling: string, text: string): Promise<GoActAnswer> => own('/api/work/rule', { ...at, ruling, text })

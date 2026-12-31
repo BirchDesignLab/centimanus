@@ -100,6 +100,15 @@ async function controls(port: number): Promise<void> {
     const stopped = await post('/api/go/stop', { run: begun.run })
     assert.match(stopped.line ?? '', /has taken the request/, JSON.stringify(stopped))
   }
+  // Every other way a run stops, each with its own act; and the one that died, seen first and then given back.
+  const decisions = ['spec:S1', 'quality:Q2'].map((item) => ({ item, decision: 'stands', reason: 'as planned' }))
+  for (const what of [{ run: 'en_democap1', cap: 4 }, { run: 'en_demoended1' }, { run: 'en_demoparked1' }, { run: 'en_demoruler1', decisions }, { run: 'en_demominors1' }]) assert.ok((await post('/api/go/look', { what })).ticket, what.run)
+  assert.ok(!(await post('/api/go/look', { what: { run: 'en_demofixer1' } })).ok)
+  const died = 'en_demodied00000001'
+  assert.ok(!(await post('/api/go/clear', { run: died, release: true })).ok)
+  assert.match((await post('/api/go/clear', { run: died, release: false })).line ?? '', /process 4242/)
+  assert.ok((await post('/api/go/clear', { run: died, release: true })).ok)
+  assert.match((await post('/api/go/look', { what: { step: { ...at, id: 'labels' }, after: died } })).look?.notes[0] ?? '', /died/)
   assert.ok((await post('/api/work/done', { ...at, step: 'try-it' })).ok)
   assert.ok((await post('/api/work/rule', { ...at, ruling: 'gift-card-refunds', text: 'back to the card' })).ok)
   const left = (await view('harbor-site', 'checkout')).waiting.items.map((i) => i.step ?? i.ruling)
@@ -120,7 +129,7 @@ async function builds(port: number): Promise<void> {
 
   const list = await get<WorkProgramsAnswer>('/api/work')
   assert.ok(list.known)
-  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-kit', 'long-plan', 22, null], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 9, null]])
+  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-kit', 'long-plan', 22, null], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 10, null]])
 
   const kit = await viewOf('field-kit', 'long-plan')
   assert.equal(kit.steps.length, 22)
@@ -128,10 +137,10 @@ async function builds(port: number): Promise<void> {
   assert.deepEqual(kit.waiting.items.map((i) => [i.kind, i.step]), [['merge', 'photos-1']])
 
   const checkout = await viewOf('harbor-site', 'checkout')
-  assert.deepEqual(states(checkout), ['totals: done, withheld', 'address: running, withheld', 'summary: ready, withheld', 'images: in review, withheld', 'tax: stopped, withheld', 'emails: ready, clear', 'try-it: ready, withheld', 'launch: waits, withheld', 'gift-cards: waits, withheld'])
+  assert.deepEqual(states(checkout), ['totals: done, withheld', 'address: running, withheld', 'summary: ready, withheld', 'images: in review, withheld', 'tax: stopped, withheld', 'emails: ready, clear', 'labels: stopped, withheld', 'try-it: ready, withheld', 'launch: waits, withheld', 'gift-cards: waits, withheld'])
   const summary = step(checkout, 'summary').ownership
   assert.deepEqual(summary.known && summary.value.holders.map((h) => h.who), ['Checkout flow, wave 3'])
-  assert.deepEqual(checkout.waiting.items.map((i) => [i.kind, i.step ?? i.ruling]), [['merge', 'images'], ['answer', 'tax'], ['you', 'try-it'], ['ruling', 'gift-card-refunds']])
+  assert.deepEqual(checkout.waiting.items.map((i) => [i.kind, i.step ?? i.ruling]), [['merge', 'images'], ['answer', 'tax'], ['answer', 'labels'], ['you', 'try-it'], ['ruling', 'gift-card-refunds']])
   assert.equal(checkout.waiting.items[1]?.asks.length, 1)
   assert.match(checkout.waiting.items[1]?.commands[0] ?? '', /^npm run engine -- continue en_demotax01 --answer/)
   assert.deepEqual(checkout.waiting.unsure, [])

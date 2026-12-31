@@ -17,6 +17,7 @@ import { CLAUDE_TIERS, CODEX_TIERS } from '../src/seats/tiers.ts'
 import { VENDORS } from '../src/seats/vendors.ts'
 import { briefCommand, continueCommand, runCommand, seams, waveCommand } from '../src/main.ts'
 import { runsDir } from '../src/paths.ts'
+import { fakeSeat } from '../src/seats/fake.ts'
 import { differs, launchDigest, optionsOf } from '../src/show.ts'
 import type { Facts } from '../src/show.ts'
 import { installedKit } from '../src/wave.ts'
@@ -142,6 +143,83 @@ test('a run gone on from: its script, a file its args name, the run it follows a
 })
 
 // ---------- every option ----------
+test('decisions: the reasons are part of the launch that was looked at; another one, or none, is refused before the ping, and no reason is told', async () => {
+  const w = world()
+  // In the kit's name and the form its task stops in (scripts/probes/kit-decide.mjs).
+  const script = path.join(tmp('engine-script-'), 'sdd-task.js')
+  fs.writeFileSync(script, `export const meta = {
+  name: 'sdd-task',
+  description: 'd',
+  phases: [],
+}
+await agent('work', { label: 'a' })
+return args.answers ? { status: 'complete' } : { status: 'stopped', stopped: 'ruler-review', escalated: [{ item: 'spec:S1' }], questions: [], parked: [] }
+`)
+  fs.writeFileSync(path.join(path.dirname(script), 'sdd-kit.json'), JSON.stringify({ scriptPaths: { 'sdd-task': script } }))
+  const args = path.join(path.dirname(script), 'args.json')
+  fs.writeFileSync(args, JSON.stringify({ repoDir: w.r.dir, task: 1 }))
+  assert.equal(await runCommand([script, '--args', args, '--cap', '3']), 3, said(w))
+  const [first] = runIds(w.r) as [string]
+  const decide = (reason: string): string[] => [first, '--decide', `spec:S1=stands:${reason}`]
+  const { digest } = await lookAt(w, continueCommand, decide('zebra "one";\ntwo'))
+  await refused(w, continueCommand, [...decide('zebra other'), '--expect', digest], FIELD_NAMES.args as string, 'zebra')
+  lands('--decide', digest, (await lookAt(w, continueCommand, [first, '--decide', 'spec:S1=fix:zebra "one";\ntwo'])).digest)
+  const before = paid(w).length
+  for (const bad of [['--decide', 'spec:S2=fix:zebra'], [...decide('zebra').slice(1), ...decide('zebra').slice(1)]]) {
+    w.out.length = w.err.length = 0
+    assert.equal(await continueCommand([first, ...bad, '--expect', digest]).catch((e: Error) => (w.err.push(e.message), 2)) === 0, false)
+    assert.doesNotMatch(said(w), /zebra/)
+  }
+  assert.equal(paid(w).length, before)
+  w.out.length = w.err.length = 0
+  assert.equal(await continueCommand([...decide('zebra "one";\ntwo'), '--expect', digest]), 0, said(w))
+  assert.doesNotMatch(said(w), /zebra/)
+})
+
+// The kit's own task script. It logs each decision by its item and its word, puts the reason in the prompts
+// that come after it, and returns every ruling with its reason.
+test("a start with --run-id-file prints where the result is and not its text: a decision's reason is in the run's own folder and in neither output", async () => {
+  const w = world()
+  const script = path.join(tmp('engine-kit-'), 'sdd-task.js')
+  fs.copyFileSync(fixture('sdd-task.js'), script)
+  fs.writeFileSync(path.join(path.dirname(script), 'sdd-kit.json'), JSON.stringify({ scriptPaths: { 'sdd-task': script } }))
+  const head = 'b'.repeat(40)
+  const finding = (id: string): object => ({ id, kind: 'spec', severity: 'important', file: 'a.ts', line: '1', summary: `no test of ${id}`, fix: 'write one', planMandated: true, contestsRuling: '' })
+  const says: Record<string, unknown> = {
+    implementer: { status: 'DONE', commits: [{ sha: head, subject: 's' }], head, testSummary: 't', concerns: [], questions: [] },
+    'verify-head': { revParse: head, catFile: `EXISTS ${head}` },
+    review: { verdict: 'fail', findings: [finding('S1'), finding('S2')], cannotVerify: [] },
+    gate: { ok: true, problems: [], head },
+    ruler: { rulings: ['spec:S1', 'spec:S2'].map((item) => ({ item, decision: 'escalate', reason: 'the plan does not say', costIfWrong: 'c' })), head, treeClean: true, dirtyFiles: [] },
+    fixer: { status: 'BLOCKED', commits: [], head, testSummary: 't', concerns: [], questions: ['which one?'] },
+  }
+  const prompts: string[] = []
+  const seat = (name: string) => fakeSeat(name, (req) => (prompts.push(req.prompt), { output: says[Object.keys(says).find((k) => req.label.startsWith(k)) ?? ''] ?? null }))
+  seams.seats = { claude: seat('claude'), codex: seat('codex') }
+  const args = path.join(path.dirname(script), 'args.json')
+  fs.writeFileSync(args, JSON.stringify(w.r.args))
+  assert.equal(await runCommand([script, '--args', args, '--cap', '12']), 3, said(w))
+  const [first] = runIds(w.r) as [string]
+  const decided = [first, '--decide', 'spec:S1=stands:zebra asks for it', '--decide', 'spec:S2=fix:as the zebra has it']
+  const at = async (...more: string[]): Promise<string> => {
+    w.out.length = w.err.length = 0
+    assert.equal(await continueCommand([...decided, ...more]), 3, said(w))
+    return said(w)
+  }
+  assert.match(await at(), /the script returned: .*zebra/, 'in a terminal as before')
+  const file = path.join(tmp('engine-id-'), 'id')
+  prompts.length = 0
+  const page = await at('--run-id-file', file)
+  assert.doesNotMatch(page, /zebra/)
+  assert.match(page, /spec:S1 settled by controller decision: stands/)
+  assert.ok(prompts.some((p) => p.includes('zebra asks for it')), 'it goes to the agents that come after')
+  const id = fs.readFileSync(file, 'utf8').trim()
+  const { runDir } = JSON.parse(fs.readFileSync(path.join(runsDir(w.r.data), `${id}.json`), 'utf8')) as { runDir: string }
+  assert.ok(page.includes(`full result: ${path.join(runDir, 'result.json')}`))
+  const holds = fs.readdirSync(runDir).filter((f) => fs.statSync(path.join(runDir, f)).isFile() && fs.readFileSync(path.join(runDir, f), 'utf8').includes('zebra'))
+  assert.deepEqual(holds.sort(), ['args.json', 'result.json'], 'its journal has the item and the word of the decision')
+})
+
 // Each option of the three commands, and a launch in which it is changed. `field`: where it lands in the
 // digest. An option with no line here fails the test after this one.
 const DIR = tmp('engine-dir-')
@@ -151,7 +229,7 @@ const CHANGED: Record<string, { how: string[]; field: string }> = {
   '--cap': { how: ['4'], field: 'cap' }, '--on': { how: ['codex'], field: 'seats' }, '--model': { how: ['opus'], field: 'seats' }, '--tier': { how: ['small'], field: 'seats' }, '--effort': { how: ['low'], field: 'seats' }, '--fallback': { how: [], field: 'seats' },
   '--name': { how: ['another'], field: 'args' }, '--read-only': { how: [], field: 'args' }, '--web': { how: [], field: 'args' }, '--then': { how: ['pr'], field: 'then' }, '--repo': { how: ['<twin>'], field: 'repo' },
   '--retries': { how: ['3'], field: 'options' }, '--plan': { how: ['<plan>'], field: 'args' }, '--task': { how: ['2'], field: 'args' }, '--budget': { how: ['lean'], field: 'args' }, '--carries': { how: ['mind lib/'], field: 'args' }, '--commit': { how: ['controller'], field: 'options' },
-  '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' },
+  '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' }, '--decide': { how: ['spec:S1=fix:why'], field: 'args' },
   '--review': { how: ['claude'], field: 'review' }, '--review-cap': { how: ['3'], field: 'review' },
 }
 // Not here: the three of the look itself; and the files and the folder whose content is a field of its own.

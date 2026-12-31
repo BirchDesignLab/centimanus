@@ -607,6 +607,14 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 - **Node shows the two alike** (`lstat` and `readlink`, Node 24.22.1), so a link that was there already is not known to be either.
 - **Not looked at:** macOS and Linux, other git versions, Windows without Developer Mode.
 
+## kit-decide.mjs, 12-31-26
+
+Do decisions given with `engine continue --decide` settle a stop in the kit's own scripts, and at which stops? The task and the wave script of sdd-kit (tare 1.7.26) are run with made-up agents. Free: no model, no git.
+
+- **At `ruler-review` they do, for a task and for a wave's task:** with each escalated item decided and an earlier answer kept, the run completes and the ruler is not asked again.
+- **At `fixer-r<n>` what the run left does not say what is open:** a finding parked before the round and the one open in it stand in one `parked` list. So no decision is taken there; the answer is written into the args.
+- **Not looked at:** `ruler-concerns`, real agents.
+
 ## review-real-kit.mjs, 12-31-26
 
 Runs a wave with `--then pr` whose review is the kit's real `branch-review.js` (0.2.1), with fake seats. The kit is not in this repo, so its folder is named. It starts no vendor's program, pushes nothing and pays for nothing.

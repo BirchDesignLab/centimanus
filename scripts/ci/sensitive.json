@@ -96,8 +96,8 @@
       "id": "S14",
       "title": "Start and answer from the page",
       "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back.",
-      "files": ["server/src/child.ts", "server/src/go.ts", "web/src/build/goStore.ts"],
-      "proofs": ["server/test/child.test.ts", "server/test/go.test.ts", "server/test/http-go.test.ts", "server/test/go-page.test.ts"]
+      "files": ["server/src/child.ts", "server/src/go.ts", "server/src/left.ts", "web/src/build/goStore.ts"],
+      "proofs": ["server/test/child.test.ts", "server/test/go.test.ts", "server/test/left.test.ts", "server/test/http-go.test.ts", "server/test/go-page.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],
