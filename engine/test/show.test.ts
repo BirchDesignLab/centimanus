@@ -60,7 +60,7 @@ test('a look says what the launch would be, for either vendor, and starts no sea
       const expected: Omit<Look, 'digest' | 'notChecked'> = {
         title: 'Fix the parser', name: 'Fix the parser', repo: w.r.dir, branch: 'main', head: w.r.head, cap: 3, follows: null, then: 'pr', wait: true,
         seats: describeSeats(briefSeatMap(b), { cap: 3, lean: true, from: 'brief', readOnly: false, web: false, limits: readLimits(limitsFile(w.r.data)) }),
-        problems: [], notes: [],
+        problems: [], notes: [], room: [{ vendor, ok: true, why: null, until: null }],
       }
       assert.deepEqual(rest, expected)
       assert.match(look.seats.join('\n'), vendor === 'claude' ? /claude sonnet\/high, permission mode auto/ : /codex gpt-\S+\/high, sandbox workspace-write/)
@@ -120,6 +120,25 @@ test('what would refuse the launch is said, all of it: a dirty tree, a checkout 
   const falls = await lookAt(c, briefCommand, [...on, '--fallback'])
   assert.deepEqual(falls.problems, [])
   assert.match(falls.notes.join('\n'), /Codex has no room.*its seats go to the fallback for the whole run/)
+})
+
+test('whether each vendor with a seat has room now is a field of the look, with when its window resets, and the same with --wait', async () => {
+  const at = Date.now()
+  const full = () => limits(at, 99, 10)
+  const until = full().windows.find((w) => w.windowMinutes <= 24 * 60)?.resetsAt as number
+  const c = world({ codex: full })
+  const on = [c.brief, '--repo', c.r.dir, '--cap', '3', '--on', 'codex']
+  const none = { vendor: 'codex', ok: false, why: "Codex's five-hour window is at 99 percent, over 90", until }
+  assert.deepEqual((await lookAt(c, briefCommand, on)).room, [none])
+  assert.deepEqual((await lookAt(c, briefCommand, [...on, '--wait'])).room, [none])
+  // With a fallback Codex has no seat in this start, and Claude has.
+  assert.deepEqual((await lookAt(c, briefCommand, [...on, '--fallback'])).room, [{ vendor: 'claude', ok: true, why: null, until: null }])
+  keepClaudeLimits(c.r.data, full())
+  assert.deepEqual((await lookAt(c, briefCommand, [...flags(c), '--wait'])).room, [{ ...none, vendor: 'claude', why: "Claude's five-hour window is at 99 percent, over 90" }])
+  // What the machine's own setting allows is what holds.
+  fs.writeFileSync(limitsFile(c.r.data), JSON.stringify({ codex: { fiveHourMax: 100 } }))
+  assert.deepEqual((await lookAt(c, briefCommand, on)).room, [{ vendor: 'codex', ok: true, why: null, until: null }])
+  assert.deepEqual((await lookAt(world({ codex: () => null }), briefCommand, on)).room, [{ vendor: 'codex', ok: false, why: 'Codex has written no figures for its limits on this machine', until: null }])
 })
 
 test('a checkout that does not ignore its run folders is no problem, since the start adds the rule: the look only says so', async () => {

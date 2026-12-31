@@ -683,6 +683,37 @@ test('what a start paid is read from every run of its process, and from no other
   assert.equal(await paidBy(path.join(r.data, 'none'), { pid: 41, at, run: mine }, any), null)
 })
 
+// ---------- room ----------
+
+test('a vendor with no room now stops it, also where the step says to wait: that is for a start by hand', async (t) => {
+  const until = Date.UTC(2027, 0, 1, 18, 5)
+  const opens = new Date(until).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  const no = { vendor: 'codex', ok: false, why: "Codex's five-hour window is at 99 percent, over 90", until }
+  const first = "a: there is no room now: Codex's five-hour window is at 99 percent, over 90"
+  for (const [wait, room, problems, why] of [
+    [true, [{ vendor: 'claude', ok: true, why: null, until: null }, no], [], `${first}. It opens ${opens}. The step says to wait for it, and that holds for a start by hand`],
+    [false, [no], ['the engine would refuse it'], `${first}. It opens ${opens}`],
+    [false, [{ ...no, until: null }], [], first],
+  ] as const) {
+    const r = rig(t, { steps: [step('a', [], wait ? { wait } : {})] })
+    r.world.look = { room, problems }
+    await r.yes()
+    assert.equal(r.state().ended?.why, why)
+    assert.deepEqual([r.state().ended?.how, r.seen.starts, r.state().started], ['stop', [], []])
+  }
+})
+
+test('it never starts a step that would wait for room: the engine is told of no wait, and refuses by itself where the room went meanwhile', async (t) => {
+  const r = rig(t, { steps: [step('a', [], { wait: true })] })
+  await r.yes()
+  const [show] = r.seen.asks.filter((a) => a.at(-1) === '--show')
+  assert.deepEqual([show?.includes('--wait'), r.seen.starts[0]?.includes('--wait'), r.started()], [false, false, ['a']])
+  // A click goes by what the step says.
+  const by = rig(t, { steps: [step('a', [], { wait: true })] })
+  await by.go.look({ key: KEY, what: { step: { project: 'example', program: 'site', id: 'a' } } })
+  assert.equal(by.seen.asks.at(-1)?.includes('--wait'), true)
+})
+
 // ---------- the end ----------
 
 // The very last read of the atlas before the start of b is held open: what comes meanwhile, and then the answer.

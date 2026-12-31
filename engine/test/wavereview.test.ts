@@ -159,6 +159,8 @@ test('what would stop the review later is a problem now, and a start with one pa
   assert.ok(seen.notes.some((n) => /has no room now, and is refused if it has none once the wave is complete/.test(n)), seen.notes.join('\n'))
   const waits = await look(s, waveCommand, [...s.argv, '--builds', 'claude-only', '--wait'])
   assert.ok(waits.notes.some((n) => /has no room now, and waits for it once the wave is complete/.test(n)), waits.notes.join('\n'))
+  // As a field it is said of the review's vendor too: that has a seat.
+  for (const l of [seen, waits]) assert.deepEqual(l.room.map((v) => [v.vendor, v.ok]), [['claude', true], ['codex', false]])
 })
 
 test('a start whose review is not the one that was looked at is refused: its script, plan, vendor, cap and destination', async () => {

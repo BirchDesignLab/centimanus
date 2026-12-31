@@ -905,6 +905,8 @@ export interface GoLook {
   problems: string[]
   notes: string[]
   notChecked: string[]
+  // Whether each vendor with a seat has room now, whatever `wait` says. `until`: when its window opens, if known.
+  room: { vendor: 'claude' | 'codex'; ok: boolean; why: string | null; until: number | null }[]
   folder: { made: boolean; from: string | null } | null
 }
 

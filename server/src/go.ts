@@ -206,8 +206,10 @@ function readLook(stdout: string): { look: Omit<GoLook, 'folder'>; digest: strin
   const follows = j.follows === null ? null : fields(j.follows, ['run', 'answered'])
   if (!word(j.digest) || !text(j.title) || !orNull(j.name) || !text(j.repo) || !orNull(j.branch) || !orNull(j.head) || typeof j.cap !== 'number' || !orNull(j.then) || typeof j.wait !== 'boolean') return null
   if (!lines(j.seats) || !lines(j.problems) || !lines(j.notes) || !lines(j.notChecked) || (j.follows !== null && !(follows && text(follows.run) && typeof follows.answered === 'number'))) return null
+  const room = Array.isArray(j.room) ? j.room.map((v) => fields(v, ['vendor', 'ok', 'why', 'until'])) : [null]
+  if (!room.every((v) => v && (v.vendor === 'claude' || v.vendor === 'codex') && typeof v.ok === 'boolean' && orNull(v.why) && (v.until === null || typeof v.until === 'number'))) return null
   const { title, repo, branch, head, cap, then, wait, seats, problems, notes, notChecked } = j as unknown as GoLook
-  return { look: { title, repo, branch, head, cap, follows: follows as GoLook['follows'], then, wait, seats, problems, notes, notChecked }, digest: j.digest, name: j.name }
+  return { look: { title, repo, branch, head, cap, follows: follows as GoLook['follows'], then, wait, seats, problems, notes, notChecked, room: room as unknown as GoLook['room'] }, digest: j.digest, name: j.name }
 }
 
 // What the engine brought into the step's folder besides what git tracks, as notes of the look: a copied
@@ -274,8 +276,9 @@ const WAIT = 'another one is on its way: wait until it is over, then try again'
 const ON_ITS_WAY = 'a start of this is still on its way or at work: look at the inbox'
 
 // What ahead.ts asks of the atlas's answer that a look or a go is about to go by: null, or why not. And who it
-// tells of the engine it started.
-type Beside = { ask?: (a: WorkProgramAnswer) => string | null; out?: (s: Extract<Started, { ok: true }>) => void }
+// tells of the engine it started. `noWait`: a step that says to wait for room is looked at, and so started, as one
+// that does not, and the engine refuses it where there is none.
+type Beside = { ask?: (a: WorkProgramAnswer) => string | null; out?: (s: Extract<Started, { ok: true }>) => void; noWait?: true }
 // The last start from here for a step, or for a run that was gone on from: what it was to do once complete, and how its
 // engine ended, null while that is out. Of those that this server began, and of no other.
 export type Begun = { step: Extract<GoWhat, { step: unknown }>['step'] | null; run: string | null; then: string | null; ended: { at: number; code: number | null } | null }
@@ -404,7 +407,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     return { args }
   }
 
-  async function lookAt(what: GoWhat, { ask }: Beside = {}): Promise<GoLookAnswer> {
+  async function lookAt(what: GoWhat, { ask, noWait }: Beside = {}): Promise<GoLookAnswer> {
     const target = targetOf(what)
     if (isOut(target) || onItsWay(target)) return refused(ON_ITS_WAY)
     let args: string[]
@@ -424,7 +427,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
       if ('error' in clear) return refused(clear.error)
       const got = filled(clear.launch, what)
       if ('error' in got) return refused(got.error)
-      args = got.args
+      args = noWait ? got.args.filter((a) => a !== '--wait') : got.args
       own = JSON.stringify(clear.launch)
       const { repo, branch, base, at } = clear.launch.place
       const made = await o.engine.ask(['folder', '--repo', repo, '--branch', branch, '--base', base, '--at', at], FOLDER_MS)

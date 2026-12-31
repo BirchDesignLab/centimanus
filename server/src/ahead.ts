@@ -19,9 +19,9 @@
 // that a new kind stops it. A merge beside which the step's runs left something open (`unsettled`: a review that did
 // not approve, a run that asks) stops it too. While it is one of those, a run that is out or somebody who holds the
 // step, it waits, and so for two minutes for a pull request that a launch was to open and that does not show yet.
-// What is not known starts nothing and is asked again, as
-// what a review beside a merge came to (`unsure`). It never merges, answers, decides, clears a run, starts a step
-// again or changes a limit.
+// What is not known starts nothing and is asked again, as what a review beside a merge came to (`unsure`). A vendor
+// with no room stops it, also where the step says to wait. It never merges, answers, decides, clears a run, starts a
+// step again or changes a limit.
 //
 // IT IS IN MEMORY, one at a time, and written to `<data>/go/ahead.json` for what the yes was and what came of
 // it. A server started anew never goes on from that file: it says that the go-ahead ended with it. No key and no
@@ -261,6 +261,9 @@ const KEPT = like({
   server: like({ pid: count, port: maybe(count), at: count }),
 })
 
+// A moment as the page says one that is not today.
+const when = (at: number): string => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
 // What it has used of its cap: what was paid, and the most of each that is out or that nobody can read.
 const used = (all: AheadStarted[]): number => all.reduce((n, r) => n + (r.spent ?? r.most), 0)
 
@@ -415,15 +418,19 @@ export function createAhead(o: AheadOptions): AheadGo {
     const stop = (why: string): false => (end(s, 'stop', `${step}: ${why}`, step), false)
     // Asked of the answer that the look, and then the go, is about to go by. Each begins with that read.
     let before = launches(s)
+    let waits = false
     const ask = (a: WorkProgramAnswer): string | null => {
       if (!s.live) return 'the go-ahead is over'
+      waits = a.known && a.view.steps.find((x) => x.step === step)?.launch?.args.includes('--wait') === true
       seen.turn = judge(g, a, before)
       return its() ? null : 'it is not its turn any more'
     }
 
-    const l = await o.way.lookAt({ step: { project: s.project, program: s.program, id: step }, ...given }, { ask })
+    const l = await o.way.lookAt({ step: { project: s.project, program: s.program, id: step }, ...given }, { ask, noWait: true })
     if (!its()) return apply(s, seen.turn), false
     if (!l.ok) return stop(l.error)
+    const full = l.look.room.filter((v) => !v.ok)
+    if (full.length > 0) return stop(`there is no room now: ${full.map((v) => `${v.why ?? `${v.vendor} has none`}${v.until === null ? '' : `. It opens ${when(v.until)}`}`).join('; ')}${waits ? '. The step says to wait for it, and that holds for a start by hand' : ''}`)
     if (l.look.problems.length > 0 || l.ticket === null) return stop(`it cannot start now: ${l.look.problems.join('; ')}`)
     if (l.look.cap !== covers.cap) return stop(`it would now take up to ${l.look.cap} paid calls, and your yes was to ${covers.cap}`)
     if (covers.small === 0 && l.look.notChecked.length > 0) return stop(`a small paid call may come beside its cap, and your yes was to none: ${l.look.notChecked.join('; ')}`)

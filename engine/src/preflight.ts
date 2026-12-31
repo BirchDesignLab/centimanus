@@ -397,6 +397,15 @@ function noRoom(who: string, room: Room, waitMs: number | undefined, now: number
   return { waits: false, line: `${room.plain ?? room.why}${past}, and ${fallback}${room.fix ? ` ${room.fix}` : ''}${hint}` }
 }
 
+// Whether a vendor has room for a launch with this map now: by its own limits, which are the default, then
+// limits.json, then what the map names.
+export function roomNow(vendor: Vendor, limits: Limits | null, map: SeatMap, data: string, now: number): Room {
+  const s: NonNullable<SeatMap['codex']> = map[vendor] ?? {}
+  const f = inForce(readLimits(limitsFile(data))[vendor], s)
+  const origin = { vendor, from: f.from }
+  return isLive(vendor) ? codexRoom(limits, now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, origin) : claudeRoom(limits, now, f.budget, origin)
+}
+
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
   const reasons: string[] = []
@@ -418,10 +427,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   // One whose account is asked live comes first: where its seats go settles who else has one.
   for (const vendor of vendorsIn(seatMap).filter(isLive)) {
     const { name } = VENDORS[vendor]
-    const s = seatMap[vendor] ?? {}
-    // The same limits the run's budget takes: the default, then limits.json, then this seat map.
-    const f = inForce(readLimits(limitsFile(g.data))[vendor], s)
-    const room = codexRoom(windows[vendor](), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, { vendor, from: f.from })
+    const room = roomNow(vendor, windows[vendor](), seatMap, g.data, now)
     rooms[vendor] = room
     if (!room.ok && !ownFallback.includes(vendor)) {
       const to = fallbackOf(seatMap, vendor)
@@ -583,8 +589,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   // so there is no fallback branch here. It counts Codex's seats the fallback gave to Claude.
   for (const vendor of vendorsIn(seatMap).filter((v) => !isLive(v))) {
     const { name } = VENDORS[vendor]
-    const f = inForce(readLimits(limitsFile(g.data))[vendor], seatMap[vendor])
-    const room = claudeRoom(windows[vendor](), now, f.budget, { vendor, from: f.from })
+    const room = roomNow(vendor, windows[vendor](), seatMap, g.data, now)
     rooms[vendor] = room
     if (!room.ok) {
       const said = noRoom(name, room, o.waitMs, now, `${name}'s seats have no fallback`)

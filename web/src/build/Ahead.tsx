@@ -150,7 +150,7 @@ function lookLines(look: AheadLook, now: number): [string, string[]][] {
   rows.push(
     ['All together', [`At most ${paidCalls(look.cap)}. ${sureWords(look)}`]],
     ['Until', [`${stamp(look.until, now)}, if you say so now. After that nothing is started, and what runs is left to finish.`]],
-    ['Before each', ["It is looked at once more. Its folder is made, with what the project's own files say goes along. If who would be paid, its cap, its file or the program is not as it is here, it stops."]],
+    ['Before each', ["It is looked at once more. Its folder is made, with what the project's own files say goes along. If who would be paid, its cap, its file or the program is not as it is here, or who is paid has no room, it stops, also where the step says to wait."]],
   )
   return rows
 }

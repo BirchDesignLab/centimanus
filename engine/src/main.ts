@@ -249,7 +249,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
-import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
+import { fallbackOf, pathsOf, roomNow, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
@@ -1148,6 +1148,7 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const after = p.limits.claude.budget.pingAfterMin
   // By the time the start may be made, not only by now: what was not said here is not to be paid there.
   const ping = p.spec.guard.ping && (c.claude || fallsToPing(p.spec.seatMap)) && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after), !c.claude)] : []
+  const rooms = new Map([...(review ? vendorsIn(review.seatMap).map((v) => [v, roomNow(v, isLive(v) ? codexNow() : had, review.seatMap, p.spec.guard.data, now)] as const) : []), ...vendorsIn(c.seatMap).flatMap((v) => (c[v] ? [[v, c[v]] as const] : []))])
   const out: Look = {
     // By this launch's own call alone: what is said of the runs after it is no word on this one.
     digest: withPing(launchDigest(facts), ping.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
@@ -1160,6 +1161,7 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
       ...(review && wantsPing(null, now, after) ? [`the review after the wave may first make one small paid ${pingName()} call of its own, and so may each run that goes on by itself from calls that failed: none of them is counted in the cap`] : []),
       ...(own.retries && wantsPing(null, now, after) ? [`each run that goes on by itself from calls that failed may first make one small paid ${pingName()} call of its own: none of them is counted in the cap`] : []),
     ] : [],
+    room: [...rooms].sort(([a], [b]) => (a < b ? -1 : 1)).map(([vendor, m]) => ({ vendor, ok: m.ok, why: m.ok ? null : (m.plain ?? m.why), until: m.ok ? null : (m.until ?? null) })),
   }
   print(JSON.stringify(out, null, 2))
   return 0

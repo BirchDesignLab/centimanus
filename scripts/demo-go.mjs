@@ -100,6 +100,7 @@ function look(args, data) {
     problems: args.some((a) => a.includes('sync-2')) ? ['the tree is not clean: 2 files are changed in it. Commit or put them away first'] : [],
     notes: ['A demo: nothing real is started, and nothing is paid for'],
     notChecked: l.on === 'claude' ? ["Claude's figures are 71 min old: the start first makes one small paid Haiku call for newer ones, not counted in the cap, and goes by what they show"] : [],
+    room: [{ vendor: l.on, ok: true, why: null, until: null }],
   }
 }
 
@@ -135,6 +136,17 @@ async function start(args, data) {
   b.put(t(), 'run_end', stopped ? { how: 'interrupted' } : { how: 'returned', next: 'nothing', outcome: { what: 'complete' } })
   if (stopped) fs.rmSync(b.stop, { force: true })
   else if (l.then === 'pr') {
+    // A wave's branch is reviewed first, by a run of its own.
+    if (own[0] === 'wave') {
+      const id = `en_${Date.now().toString(36).padStart(8, '0')}${crypto.randomBytes(4).toString('hex')}`
+      const v = book(data, id, l.repo)
+      v.put(t(), 'run_start', { runId: id, script: 'branch-review.js', scriptHash: 'demo', cwd: l.repo, argsFile: null, seatMap: {}, cap: 8, pid: process.pid })
+      v.put(t(), 'preflight_ok', { repo: l.repo, head: HEAD, branch: 'demo', seatMap: {}, codex: null, fallback: null, sameVendor: false })
+      v.put(t(), 'agent_reserved', { key: 'k1', trail: 'branch-review', label: 'reviewer', phase: 'Review', seat: 'codex', model: 'gpt-6.3-astra', effort: 'high', attempt: 1, outDir: path.join(data, 'none') })
+      v.put(t(), 'agent_end', { key: 'k1', attempt: 1, ok: true, usageKnown: false, usage: null, costUsd: null, ms: 1000, denials: 0, output: {} })
+      v.put(t(), 'run_end', { how: 'returned', next: 'nothing', outcome: { what: 'complete', head: HEAD } })
+      v.register()
+    }
     fs.mkdirSync(path.join(data, 'pulls'), { recursive: true })
     fs.writeFileSync(path.join(data, 'pulls', `${path.basename(l.repo)}.json`), JSON.stringify({ at: t() }))
   }

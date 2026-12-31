@@ -13,6 +13,7 @@ import { pathsOf } from './preflight.ts'
 import { modelsOf } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
 import { pingName } from './seats/claudeping.ts'
+import type { Vendor } from './seats/vendors.ts'
 
 // ---------- the three options ----------
 // `seatsOnly`: with --show, of a wave or a brief: who would be paid and no more, for a step that cannot start
@@ -147,6 +148,9 @@ export type Look = {
   problems: string[]
   notes: string[]
   notChecked: string[]
+  // Whether each vendor with a seat, in the run or in the review after it, has room now, by the check of a launch
+  // and whatever --wait says. `until`: when its window resets, in ms, where that is known.
+  room: Array<{ vendor: Vendor; ok: boolean; why: string | null; until: number | null }>
 }
 
 // What `--show --seats-only` prints. `seats` and `cap` are those of a look, by the same code. `problems`: why

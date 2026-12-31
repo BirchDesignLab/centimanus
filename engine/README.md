@@ -145,6 +145,7 @@ For a person or a program that wants to see a launch before it is paid for. `-s`
 | `problems` | All that is known to refuse the launch: a tree that is not clean, a checkout somebody holds, a vendor signed out or with no room by the figures there are. Empty when nothing is. |
 | `notes` | What is said and refuses nothing: seats that go to the fallback, a first call that waits for a reset, how a run is gone on from. |
 | `notChecked` | What only the start does: Claude's figures when they are old, or will be within the ten minutes a look is good for, since a look makes no ping. **The start then makes, or may make, a paid one first**, also when the seats only come to Claude by the fallback. A look that said nothing of one gets none: a start with `--expect` that would have to make it is refused, however long after the look it comes. A wave's own next try after a failed call makes none when the wave was held to a look: it goes by the figures there are. |
+| `room` | For each vendor with a seat, in the run or in the review after it: `ok`, why not, and when its window resets (`until`, null where that is not known). It is the check of a launch, whatever `--wait` says. |
 
 It exits 0 when it could say what the launch would be, problems or not. A launch that cannot be made out (an option missing, a run that is complete, args of a wave that were built otherwise under the same name) prints no object, says why on standard error and exits 2.
 

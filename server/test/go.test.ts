@@ -27,7 +27,7 @@ import type { With } from './build-fixtures.ts'
 const KEY = 'k'.repeat(32)
 const DIGEST = `${'a'.repeat(64)}.${'b'.repeat(44)}`
 const RUN = 'en_abcdefgh00000001'
-const LOOK = { digest: DIGEST, title: 'Say hello', name: 'Say hello', repo: 'C:\\work\\example-b-a', branch: 'b-a', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['every label: codex'], problems: [], notes: [], notChecked: ['a ping'] }
+const LOOK = { digest: DIGEST, title: 'Say hello', name: 'Say hello', repo: 'C:\\work\\example-b-a', branch: 'b-a', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['every label: codex'], problems: [], notes: [], notChecked: ['a ping'], room: [] }
 const FOLDER = { folder: 'C:\\work\\example-b-a', made: true, branch: 'b-a', head: 'c'.repeat(40), from: 'origin/main' }
 const PLAN = { folder: { stdout: FOLDER }, show: { stdout: LOOK }, start: { id: RUN }, stop: { stdout: 'taken\n' }, clear: { stdout: `${liveness({ owner: null } as ClearReport)}\nwhat it left\n` } }
 
@@ -231,7 +231,7 @@ test('a folder that cannot be made ends the look with the engine\'s words, and s
   assert.equal(b.calls().length, 1)
   b.plan({ ...PLAN, show: { code: 2, stderr: 'the kit is not installed: name it with CENTIMANUS_KIT\n' } })
   no(await b.look(), /name it with CENTIMANUS_KIT/)
-  for (const stdout of ['nonsense', 'null', { ...LOOK, digest: '' }, { ...LOOK, cap: '3' }, { ...LOOK, problems: 'none' }, { ...LOOK, seats: [7] }]) {
+  for (const stdout of ['nonsense', 'null', { ...LOOK, digest: '' }, { ...LOOK, cap: '3' }, { ...LOOK, problems: 'none' }, { ...LOOK, seats: [7] }, { ...LOOK, room: undefined }, { ...LOOK, room: [{ vendor: 'codex', ok: 'yes', why: null, until: null }] }, { ...LOOK, room: [{ vendor: 'codex', ok: false, why: null }] }]) {
     b.plan({ ...PLAN, show: { stdout } })
     no(await b.look(), /could not be read/)
   }

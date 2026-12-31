@@ -110,7 +110,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
       if (args[0] === 'folder') return said({ folder: valueOf(args, '--at'), made: true, from: 'origin/main' })
       const cap = Number(valueOf(args, '--cap'))
       if (args.includes('--seats-only')) return said({ seats: seatsOf(args), cap, small: world.small ?? smallOf(args), problems: [] })
-      if (args.includes('--show')) return said({ digest: DIGEST, title: 't', name: null, repo: 'r', branch: 'b', head: null, cap, follows: null, then: valueOf(args, '--then'), wait: false, seats: seatsOf(args), problems: [], notes: [], notChecked: [], ...world.look })
+      if (args.includes('--show')) return said({ digest: DIGEST, title: 't', name: null, repo: 'r', branch: 'b', head: null, cap, follows: null, then: valueOf(args, '--then'), wait: false, seats: seatsOf(args), problems: [], notes: [], notChecked: [], room: [], ...world.look })
       return assert.fail(`the engine was asked ${args.join(' ')}`)
     },
     async start(args, files) {
