@@ -8,8 +8,8 @@ import type { SeatRule } from '../runtime.ts'
 import { claudeEffort, codexEffort } from './effort.ts'
 import type { ProcResult } from './proc.ts'
 import type { Budget, Refusal } from './room.ts'
-import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CLAUDE_MODEL, CLAUDE_SEAT, CLAUDE_TIERS, CODEX_EFFORT, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_SEAT, CODEX_TIERS, PING_MODEL } from './tiers.ts'
-import type { TierModels } from './tiers.ts'
+import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CLAUDE_MODEL, CLAUDE_SEAT, CLAUDE_TIERS, CODEX_EFFORT, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_SEAT, CODEX_TIERS, PING_MODEL, TIERS } from './tiers.ts'
+import type { TierModels, TierName } from './tiers.ts'
 
 export type VendorRow = {
   name: string // as it is printed
@@ -150,6 +150,16 @@ export type LiveVendor = { [V in Vendor]: (typeof ROWS)[V]['room'] extends 'live
 export const isLive = (vendor: Vendor): vendor is LiveVendor => VENDORS[vendor].room === 'live'
 // The row of a seat by its name; null for one that is no vendor's, as a seat map may name.
 export const rowOf = (seat: string): VendorRow | null => (isVendor(seat) ? VENDORS[seat] : null)
+// A vendor's tiers in words, by their models or their own efforts: "probe and small x, build y, top z".
+// A tier with none is left out.
+export function tiersText(row: VendorRow, by: 'model' | 'effort'): string {
+  const of = new Map<string, TierName[]>()
+  for (const t of TIERS) {
+    const v = row.tiers[t][by]
+    if (v) of.set(v, [...(of.get(v) ?? []), t])
+  }
+  return [...of].map(([v, tiers]) => `${tiers.join(' and ')} ${v}`).join(', ')
+}
 
 // Whose seat a call has when no rule of the seat map says.
 export const DEFAULT_VENDOR: Vendor = 'claude'

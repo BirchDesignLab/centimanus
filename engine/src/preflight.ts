@@ -18,6 +18,7 @@ import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
 import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
 import type { Limits, Room, SignIn, SignInOptions } from './seats/room.ts'
+import { TIERS, isTier } from './seats/tiers.ts'
 import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { readClaudeLimits } from './budget.ts'
@@ -158,6 +159,24 @@ export const vendorsIn = (map: SeatMap): Vendor[] => VENDOR_NAMES.filter((v) => 
 // The rule a vendor's seats go to when it has no room, as the map names it. One named for a vendor whose
 // seats never go to another counts for nothing.
 export const fallbackOf = (map: SeatMap, vendor: Vendor): SeatRule | undefined => (VENDORS[vendor].models.fallback ? (map[vendor] as { fallback?: SeatRule } | undefined)?.fallback : undefined)
+// What is wrong with the tier a rule names, or null.
+export function tierReason(r: SeatRule): string | null {
+  if (r.tier === undefined) return null
+  if (r.model !== undefined) return `names a model ("${r.model}") and a tier ("${r.tier}"): name one of them`
+  if (r.tier !== 'role' && !isTier(r.tier)) return `names a tier that does not exist: "${String(r.tier)}". It is ${TIERS.slice(0, -1).join(', ')} or ${TIERS.at(-1)}, or role for the role's own`
+  return rowOf(r.seat) ? null : `names a tier, and "${r.seat}" is no vendor that has models for one`
+}
+// The same for every rule of a map, a fallback's too: a run may come to that one only in its middle.
+export function tierReasons(map: SeatMap): string[] {
+  const falls = VENDOR_NAMES.flatMap((v): Array<[string, SeatRule]> => {
+    const to = fallbackOf(map, v)
+    return to ? [[`${v}.fallback`, to]] : []
+  })
+  return [...rulesOf(map), ...falls].flatMap(([name, r]) => {
+    const why = tierReason(r)
+    return why ? [`the seat map's rule "${name}" ${why}`] : []
+  })
+}
 // A changed call on a vendor: its answer must come from there, so nothing sends it to the fallback.
 export const changedOn = (map: SeatMap, vendor: Vendor): boolean => Object.values(map.calls ?? {}).some((r) => r.seat === vendor)
 
@@ -412,6 +431,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
       }
     }
   }
+  reasons.push(...tierReasons(o.seatMap))
   const rules = rulesOf(seatMap)
   for (const [name, r] of rules) {
     if (!o.seatNames.includes(r.seat)) {
@@ -419,10 +439,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
       continue
     }
     // A script written for Claude names a Claude model and effort for each call, and a Claude rule
-    // may leave them to it. Any other seat ignores the script's model, so its rule must name one, or
+    // may leave them to it. Any other seat ignores the script's model, so its rule must name one or a tier, or
     // the seat would run on whatever that vendor's own settings default to. The effort may be left to
     // the script: the kit asks one for each role (#90), and the runtime takes it when a rule names none.
-    if (!rowOf(r.seat)?.scriptModel && !str(r.model)) reasons.push(`the seat map's rule "${name}" gives a seat to "${r.seat}" without naming a model`)
+    if (!rowOf(r.seat)?.scriptModel && !str(r.model) && r.tier === undefined) reasons.push(`the seat map's rule "${name}" gives a seat to "${r.seat}" without naming a model`)
   }
   const seats = new Set(rules.map(([, r]) => r.seat))
   let claudeIn: SignIn | null = null // how, when Claude has a seat in this run and is signed in
