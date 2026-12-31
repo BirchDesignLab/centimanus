@@ -19,7 +19,7 @@ import { PROGRAM_NAME, breaks, findFlags, fullFolder, headsOf, keptIn, metaOf, n
 import type { Args, Options } from './make.ts'
 import { PROGRAM_KIND, oneLine, projectFor, quote } from './main.ts'
 import type { Io } from './main.ts'
-import { draftSteps, planTasks, rowSteps, stepsTable, taskFaults } from './planfile.ts'
+import { draftSteps, fenceFaults, planTasks, rowSteps, stepsTable, taskFaults } from './planfile.ts'
 import type { Fault, Task, Written as Row } from './planfile.ts'
 import { ENGINE_OPTIONS, parseProgram } from './program.ts'
 import type { Problem, Program, StepKind } from './program.ts'
@@ -372,6 +372,8 @@ function draft(name: string, given: string, io: Io): number {
   if (!PROGRAM_NAME.test(name)) return refuse([`the program name ${JSON.stringify(name)} must be letters, digits, dots, dashes and underscores, starting with a letter or digit`])
   const words = readWords(path.resolve(io.cwd, given), given)
   if (!words.ok) return refuse([words.why])
+  const apart = fenceFaults(words.text)
+  if (apart.length > 0) return refuse(said(apart))
   const got = draftSteps(planTasks(words.text), name)
   if ('faults' in got) return refuse(said(got.faults))
   const from = got.read.map((r) => `${r.step} (line${r.lines.length > 1 ? 's' : ''} ${r.lines.join(', ')})`)

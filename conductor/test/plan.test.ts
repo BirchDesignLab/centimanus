@@ -463,3 +463,11 @@ test('plan --draft: a plan with no task heading, or one twice, and a name that m
   w.write('## Task 1: a\n')
   assert.match(w.cli(['plan', 'my build', 'harbor/docs/plan.md', '--draft']).err, /the program name/)
 })
+
+test('plan --draft: a line that GitHub and the kit read apart is refused, as it is without --draft', () => {
+  const w = world()
+  w.write('```npm test``` runs it.\n\n```\ncode\n```\n\n## Task 1: a\n')
+  const s = w.plan('--draft')
+  assert.equal(s.code, 2)
+  assert.match(s.err, /line 1: .*inline code/)
+})

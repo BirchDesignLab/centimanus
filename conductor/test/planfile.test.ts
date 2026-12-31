@@ -185,3 +185,17 @@ test('a value of the * row that no row\'s kind takes is a problem at its line', 
   assert.equal(said(rowSteps(stepsTable(table(...heads, '| a | | | | | |', '| s | session | | | | |')), []).faults), '')
   assert.match(said(rowSteps(stepsTable(table(...heads, '| go | you | | | | |')), []).faults), /5: the \* row says cap, which only a wave or a session takes/)
 })
+
+test('a line that is inline code on GitHub and a fence to the kit is a problem at its line, and the table that is shown is the one that is read', () => {
+  const t = stepsTable(plan('```npm test``` runs it.', '## Steps', '| step |', '|---|', '| real |', '', '```', '## Steps', '| step |', '|---|', '| old |', '```'))
+  assert.match(said(t.faults), /^1: .*inline code.*fence/)
+  assert.deepEqual(t.rows.map((r) => r.cells.step), ['real'])
+  const inside = plan('~~~', '```npm test``` runs it.', '~~~', '````', '```a``` b', '````', '## Steps', '| step |', '|---|', '| a |')
+  assert.equal(said(stepsTable(inside).faults), '', 'inside a fence it is only code')
+})
+
+test('an HTML comment opens only outside a fence, and a fence only outside a comment', () => {
+  const t = stepsTable(plan('```html', '<!-- the start of a page', '```', '<!--', '```', '-->', '## Steps', '| step |', '|---|', '| a |'))
+  assert.equal(said(t.faults), '')
+  assert.deepEqual(t.rows.map((r) => r.cells.step), ['a'])
+})

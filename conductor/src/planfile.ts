@@ -13,8 +13,10 @@ const linesOf = (text: string): string[] => text.replace(/^\ufeff/, '').replace(
 
 // The kit's rule for a code fence (extractBrief in its builder, sdd-args.mjs): ``` or ~~~, and it
 // closes only on a bare run of the same character at least as long. True for a line that is a fence
-// or inside one.
-function fenceReader(): (line: string) => boolean {
+// or inside one. GitHub's rule differs for one line, INLINE: there it is code in a line, and no fence.
+const INLINE = /^ {0,3}`{3,}(?!`)[^`]*`/
+
+function fenceReader(github = false): (line: string) => boolean {
   let open = ''
   return (line) => {
     const m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
@@ -22,8 +24,9 @@ function fenceReader(): (line: string) => boolean {
       if (m && (m[1] as string).startsWith(open) && /^[ \t]*$/.test(line.slice(m[0].length))) open = ''
       return true
     }
-    if (m) open = m[1] as string
-    return m !== null
+    if (!m || (github && INLINE.test(line))) return false
+    open = m[1] as string
+    return true
   }
 }
 
@@ -69,23 +72,29 @@ export function planTasks(text: string): Task[] {
 // ---------- the Steps section ----------
 
 // Each line as GitHub shows it; null for a line that is code, or is hidden in an HTML comment: no
-// heading and no row is read there.
-function shownLines(text: string): (string | null)[] {
-  const fenced = fenceReader()
+// heading and no row is read there. A line the kit reads as a fence and GitHub does not is a fault.
+function shownLines(text: string): { shown: (string | null)[]; faults: Fault[] } {
+  const fenced = fenceReader(true)
+  const faults: Fault[] = []
   let comment = false
-  return linesOf(text).map((line) => {
+  const shown = linesOf(text).map((line, i) => {
     if (comment) {
       comment = !line.includes('-->')
       return null
     }
-    const opens = /^ {0,3}<!--/.test(line)
-    if (opens) {
+    if (fenced(line)) return null
+    if (/^ {0,3}<!--/.test(line)) {
       comment = !line.includes('-->')
       return null
     }
-    return fenced(line) ? null : line
+    if (INLINE.test(line)) faults.push({ line: i + 1, text: 'the line starts with inline code in three backticks or more, which the engine\'s kit reads as the start of a code fence: use one backtick, or begin the line with a word' })
+    return line
   })
+  return { shown, faults }
 }
+
+/** The lines that GitHub and the kit read apart. */
+export const fenceFaults = (text: string): Fault[] => shownLines(text).faults
 
 const headingOf = (line: string): { level: number; words: string } | undefined => {
   const m = /^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$/.exec(line)
@@ -193,9 +202,8 @@ export type Table = { at: number; rows: Row[]; star: Row | undefined; faults: Fa
 
 /** The rows of the one table under Steps, each with the cells that say something, by field. */
 export function stepsTable(text: string): Table {
-  const shown = shownLines(text)
+  const { shown, faults } = shownLines(text)
   const rows: Row[] = []
-  const faults: Fault[] = []
   let star: Row | undefined
   let at = 0
   const none = (): Table => ({ at, rows, star, faults })
