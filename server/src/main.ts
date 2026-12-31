@@ -7,6 +7,7 @@ import { createApp } from './http.ts'
 import { Store } from './store.ts'
 import { createTalk } from './talk.ts'
 import { createWire, recordsFile } from './wire.ts'
+import { createWork } from './work.ts'
 
 const secret = token(true)
 if (!secret) throw new Error('could not create the hook token')
@@ -24,7 +25,9 @@ const codex = createCodexLanes({ store, dir: codexDir, onChange: () => app.notif
 const wire = createWire({ data: dataDir(), db: recordsFile(dataDir()), onChange: () => app.notify() })
 // The conversations of the canvas: a process of their own, started when a page first asks and never here.
 const talk = createTalk({ data: dataDir() })
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, talk })
+// A build's state is read through the atlas's own command, only when a page asks.
+const work = createWork({ data: dataDir(), db: recordsFile(dataDir()) })
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, work, talk })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)
