@@ -82,7 +82,7 @@ export function standingOf(v: unknown): { number: number; standing: Standing } |
 }
 
 /** It cannot be merged as it stands: a check failed, or it has conflicts. */
-export const isRed = (s: Standing | undefined): s is Standing => s !== undefined && (s.checks.is === 'failed' || s.conflicts === 'yes')
+export const isRed = (s: Standing | undefined): boolean => s !== undefined && (s.checks.is === 'failed' || s.conflicts === 'yes')
 
 /** What is said of it after a pull request's address; nothing where all is well. */
 export function standingText(s: Standing | undefined, base: string): string {

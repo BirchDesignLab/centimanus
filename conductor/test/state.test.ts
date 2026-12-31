@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { Checks, Standing } from '../src/checks.ts'
 import type { PullRequest, PullRequests } from '../src/facts.ts'
 import { known, notKnown } from '../src/known.ts'
 import type { Known } from '../src/known.ts'
@@ -707,4 +708,76 @@ test('a stopped review is told from another stopped run, for the command it goes
   }
   assert.equal(mark(review(stopped)), true)
   assert.equal(mark(run('en_1', stopped)), undefined)
+})
+
+// ---------- a pull request that cannot be merged ----------
+
+const standing = (checks: Checks, conflicts: Standing['conflicts'] = 'no'): Standing => ({ head: 'c'.repeat(40), checks, conflicts })
+const FAILED: Checks = { is: 'failed', running: false, failed: [{ name: 'Build', url: 'https://github.com/x/y/actions/runs/1/job/2' }] }
+// Step A of `small` with pull request 1 open and this said of it.
+const open1 = (s: Standing | undefined, runs: Run[] = [], prs: PullRequest[] = [pr(1, 'a')]) => {
+  const states = stateOf(small, { ...facts({ prs, runs: { A: runs } }), ...(s ? { standings: new Map([[1, s]]) } : {}) })
+  return { states, a: at(states, 'A'), items: queue(states, small).filter((i) => who(i) === 'A') }
+}
+
+test('whatever its checks came to, an open pull request is in review, and what other steps wait for is the merge', () => {
+  const plain = open1(undefined)
+  for (const s of [standing({ is: 'passed' }), standing({ is: 'running' }), standing({ is: 'none' }), standing({ is: 'not known', why: 'w' }), standing(FAILED), standing({ is: 'passed' }, 'yes')]) {
+    const got = open1(s)
+    assert.equal(got.a.kind, 'in review')
+    assert.deepEqual(got.a.kind === 'in review' && got.a.standing, s)
+    assert.deepEqual(got.states.filter((x) => x.step !== 'A'), plain.states.filter((x) => x.step !== 'A'))
+    assert.deepEqual(mayStart(got.states, small), mayStart(plain.states, small))
+  }
+})
+
+test('red takes the place of the merge when a check failed or there are conflicts, and names what is wrong', () => {
+  const url = pr(1, 'a').url
+  const words = (s: Standing) => open1(s).items.map((i) => [i.kind, i.text])
+  assert.deepEqual(words(standing(FAILED)), [['red', `pull request #1 for A cannot be merged: ${url}; its checks failed: Build`]])
+  assert.deepEqual(words(standing({ is: 'passed' }, 'yes')), [['red', `pull request #1 for A cannot be merged: ${url}; it has conflicts with main`]])
+  assert.deepEqual(words(standing({ is: 'running' }, 'yes')).map(([kind]) => kind), ['red'])
+  assert.match(open1(standing(FAILED)).a.reason, /; its checks failed: Build$/)
+})
+
+test('while the checks run nothing is asked for, and the step says that they run', () => {
+  const got = open1(standing({ is: 'running' }))
+  assert.deepEqual(got.items, [])
+  assert.match(got.a.reason, /is open: .*; its checks still run$/)
+})
+
+test('passed, none and not known are a merge as before; the last two are said in its words', () => {
+  const before = open1(undefined).items
+  assert.deepEqual(open1(standing({ is: 'passed' })).items, before)
+  const text = (s: Standing) => open1(s).items.map((i) => [i.kind, i.text.replace(before[0]?.text ?? '', '')])
+  assert.deepEqual(text(standing({ is: 'none' })), [['merge', '; it has no checks']])
+  assert.deepEqual(text(standing({ is: 'not known', why: 'gh exited 1' }, 'not known')), [['merge', '; whether its checks passed is not known: gh exited 1']])
+  assert.deepEqual(text(standing({ is: 'passed' }, 'not known')), [['merge', '; whether it has conflicts is not known']])
+})
+
+test('red says which run of the step stopped or died before, and none where the newest came to its end', () => {
+  const red = (...runs: Run[]) => {
+    const [i] = open1(standing(FAILED), runs).items
+    return i?.kind === 'red' ? [i.after, i.text.split('Build')[1]] : assert.fail('not red')
+  }
+  assert.deepEqual(red(died('en_d'), run('en_w')), [{ runId: 'en_d', died: true, how: 'died' }, '; its newest run, en_d, died: see to that one before another is started'])
+  assert.deepEqual(red(run('en_c', { how: known('capped') })), [{ runId: 'en_c', died: false, how: 'capped' }, '; its newest run, en_c, ended without finishing (capped): see to that one before another is started'])
+  assert.deepEqual(red(run('en_w'), died('en_d')), [undefined, ''])
+  // While one is live the step is running, and nothing is asked for.
+  assert.deepEqual([open1(standing(FAILED), [live('en_l')]).a.kind, open1(standing(FAILED), [live('en_l')]).items], ['running', []])
+  // Where it is not red there is nothing to start, so no run is named.
+  const fine = open1(standing({ is: 'passed' }), [died('en_d')])
+  assert.ok(fine.a.kind === 'in review' && fine.a.after === undefined && fine.items[0]?.kind === 'merge')
+})
+
+test('what its newest review came to is still said beside a red one', () => {
+  const [i] = open1(standing(FAILED), [review({ next: known('adjudicate') })]).items
+  assert.ok(i?.kind === 'red' && i.note !== undefined)
+  assert.match(i.text, /; its checks failed: Build; its newest review is not approved: /)
+})
+
+test('a red one goes to the front of its own step, and no further', () => {
+  const p = program({ version: 1, name: 'n', repo: '.', base: 'main', steps: [{ id: 'you', kind: 'you' }, { id: 'A', kind: 'session', branch: 'a' }, { id: 'B', kind: 'session', branch: 'b' }] })
+  const states = stateOf(p, { ...facts({ prs: [pr(1, 'a'), pr(2, 'b')] }), standings: new Map([[2, standing(FAILED)]]) })
+  assert.deepEqual(queue(states, p).map((i) => i.kind), ['you', 'merge', 'red'])
 })

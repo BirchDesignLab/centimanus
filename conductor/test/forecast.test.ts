@@ -151,3 +151,11 @@ test('the real costs table passes its own check and names the merge-waits probe'
   assert.match(COSTS.windowPerCall.claude.source, /window-costs probe 12-14-26/)
   assert.match(COSTS.callsPerTask.source, /queryModule recorded waves/)
 })
+
+test('a red pull request, or one whose checks run, is forecast as any that is open', () => {
+  const p = program(steps)
+  const of = (more: object) => forecast(p, [{ kind: 'in review', step: 'A', reason: 'open', pr: { number: 3, url: 'u' }, ...more }, waits('drill'), waits('B', ['D-7']), ready('key')], costs)
+  const failed = { head: null, conflicts: 'yes', checks: { is: 'failed', running: false, failed: [{ name: 'Build', url: 'u' }] } }
+  assert.deepEqual(of({ standing: failed, after: { runId: 'en_x', died: true, how: 'died' } }), of({}))
+  assert.deepEqual(of({ standing: { ...failed, conflicts: 'no', checks: { is: 'running' } } }), of({}))
+})
