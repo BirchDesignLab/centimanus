@@ -343,7 +343,7 @@ test('a run that is not known in time is not known: the page is sent to the inbo
 
 test('when the inbox itself fails after the engine was started, that is not called "not started"', async (t) => {
   let started = 0
-  const b = bench(t, { engine: { ask: async (args) => ({ started: true, code: 0, stdout: JSON.stringify(args[0] === 'folder' ? FOLDER : LOOK), stderr: '', timedOut: false }), start: async () => (started++, { ok: true, get exited(): Promise<number> { throw new Error(`boom ${KEY}`) } }) } as Engine })
+  const b = bench(t, { engine: { ask: async (args) => ({ started: true, code: 0, stdout: JSON.stringify(args[0] === 'folder' ? FOLDER : LOOK), stderr: '', timedOut: false }), start: async () => (started++, { ok: true, pid: 0, get exited(): Promise<number> { throw new Error(`boom ${KEY}`) } }) } as Engine })
   const s = await b.start(await b.ticket())
   assert.deepEqual([s.ok, !s.ok && s.began, started], [false, 'not known', 1])
   assert.ok(!JSON.stringify(s).includes(KEY))
