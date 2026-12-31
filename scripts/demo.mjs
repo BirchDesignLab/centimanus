@@ -11,8 +11,9 @@
 // then again, and one a minute old that moves at the pace it really ran. One more is an engine run,
 // made up and written to disk under the demo's data folder as the engine writes one, then read by
 // the engine's own loop (scripts/demo-engine.mjs). The sessions are on a made-up wire too, kept in
-// memory (scripts/demo-wire.mjs): claims, messages and one question to answer. Nothing here reads
-// Claude Code's settings or the desktop app's records.
+// memory (scripts/demo-wire.mjs): claims, messages and one question to answer. Three made-up programs
+// stand behind /api/work (scripts/demo-work.mjs), kept in memory too. Nothing here reads Claude Code's
+// settings or the desktop app's records.
 
 import { once } from 'node:events'
 import fs from 'node:fs'
@@ -27,6 +28,7 @@ import { buildRun, cutRun, readReplies } from '../server/src/run.ts'
 import { createRuns, summary } from '../server/src/runs.ts'
 import { writeEngineRun } from './demo-engine.mjs'
 import { createDemoWire } from './demo-wire.mjs'
+import { createDemoWork } from './demo-work.mjs'
 import { Store } from '../server/src/store.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -262,7 +264,8 @@ const wire = createDemoWire({ start: now, onChange: () => notify() })
 const { CENTIMANUS_TALK_LIVE: _, ...env } = process.env
 const talkDir = fs.mkdtempSync(path.join(dataDir, 'talk-'))
 const talk = createTalk({ data: talkDir, env: { ...env, CENTIMANUS_TALK: 'offline', CENTIMANUS_TALK_PACE: '650' } })
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, talk })
+const work = createDemoWork({ start: now })
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, work, talk })
 notify = () => app.notify()
 engine.start()
 // The two runs move by the clock alone, so open pages are told once a second.
@@ -272,6 +275,7 @@ app.server.listen(door, () => {
   console.log('one session ("Live example") changes every few seconds; two show a workflow run; one is an engine run; the rest stand still')
   console.log(`the atlas   http://127.0.0.1:${port}/?atlas  (open Thread and say what you need; a script answers, and no model is called)`)
   console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; to pair this browser paste ${'demo'.repeat(8)})`)
+  console.log(`the builds  http://127.0.0.1:${port}/api/work  (made up: three programs, one of them cannot be read)`)
 })
 
 // One session that keeps moving, through the real hook address, so the page is seen to update.

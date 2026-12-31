@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { ROOT } from '../src/config.ts'
+import type { WorkProgramAnswer, WorkProgramsAnswer, WorkView } from '../src/types.ts'
 
 /** Every file under a folder whose path has this in it, with what it says. */
 const files = (dir: string, of: RegExp): Record<string, string> => Object.fromEntries(
@@ -30,7 +31,7 @@ test('two demos of one checkout leave each other\'s data alone, and one whose po
     for (const p of all) if (p.exitCode === null && p.signalCode === null) { p.kill(); await once(p, 'exit') }
     fs.rmSync(copy, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   })
-  for (const part of ['package.json', 'scripts', 'server/src', 'server/test/fixtures', 'talk/src', 'atlas/src']) fs.cpSync(path.join(ROOT, part), path.join(copy, part), { recursive: true })
+  for (const part of ['package.json', 'scripts', 'server/src', 'server/test/fixtures', 'talk/src', 'atlas/src', 'conductor/src', 'records/src']) fs.cpSync(path.join(ROOT, part), path.join(copy, part), { recursive: true })
   const demo = async (port: number): Promise<{ ready: boolean; code: number | null; said: string }> => {
     const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/demo.mjs'], { cwd: copy, env: { ...process.env, CENTIMANUS_DEMO_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] })
     all.push(p)
@@ -49,6 +50,7 @@ test('two demos of one checkout leave each other\'s data alone, and one whose po
   const one = await freePort()
   const first = await demo(one)
   assert.ok(first.ready, first.said)
+  await builds(one)
   const begun = await ask(one, { do: 'start', provider: 'offline', project: 'p', subject: 's', label: 'l' })
   assert.ok(begun.ok, JSON.stringify(begun))
   const where = { project: 'p', conversation: String(begun.conversation) }, data = path.join(copy, 'sandbox', 'demo-data'), kept = /engine-run|journal\.jsonl$/
@@ -71,3 +73,43 @@ test('two demos of one checkout leave each other\'s data alone, and one whose po
   assert.equal(await runs(two), had)
   assert.equal(await has(two), false, 'it has conversations of its own')
 })
+
+// The demo's made-up builds (scripts/demo-work.mjs), as the page would ask for them.
+async function builds(port: number): Promise<void> {
+  const get = async <T>(url: string): Promise<T> => (await (await fetch(`http://127.0.0.1:${port}${url}`)).json()) as T
+  const one = (project: string, name: string): Promise<WorkProgramAnswer> => get(`/api/work/program?${new URLSearchParams({ project, name })}`)
+  const viewOf = async (project: string, name: string): Promise<WorkView> => {
+    const got = await one(project, name)
+    assert.ok(got.known, JSON.stringify(got))
+    return got.view
+  }
+  const states = (view: WorkView) => view.steps.map((s) => `${s.step}: ${s.eligibility.kind}, ${s.dispatch.answer}`)
+  const step = (view: WorkView, name: string) => view.steps.find((s) => s.step === name) ?? assert.fail(name)
+
+  const list = await get<WorkProgramsAnswer>('/api/work')
+  assert.ok(list.known)
+  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 9, null]])
+
+  const checkout = await viewOf('harbor-site', 'checkout')
+  assert.deepEqual(states(checkout), ['totals: done, withheld', 'address: running, withheld', 'summary: ready, withheld', 'images: in review, withheld', 'tax: stopped, withheld', 'emails: ready, clear', 'try-it: ready, withheld', 'launch: waits, withheld', 'gift-cards: waits, withheld'])
+  const summary = step(checkout, 'summary').ownership
+  assert.deepEqual(summary.known && summary.value.holders.map((h) => h.who), ['Checkout flow, wave 3'])
+  assert.deepEqual(checkout.waiting.items.map((i) => [i.kind, i.step ?? i.ruling]), [['merge', 'images'], ['answer', 'tax'], ['you', 'try-it'], ['ruling', 'gift-card-refunds']])
+  assert.equal(checkout.waiting.items[1]?.asks.length, 1)
+  assert.match(checkout.waiting.items[1]?.commands[0] ?? '', /^npm run engine -- continue en_demotax01 --answer/)
+  assert.deepEqual(checkout.waiting.unsure, [])
+  const launch = step(checkout, 'launch').eligibility
+  assert.equal(launch.kind === 'waits' && launch.blockers.length, 2)
+
+  const docs = await viewOf('field-notes', 'api-docs')
+  assert.deepEqual(states(docs), ['reference: done, withheld', 'errors: done, withheld', 'examples: in review, withheld', 'publish: waits, withheld'])
+  assert.deepEqual(docs.waiting.items.map((i) => i.kind), ['merge'])
+  const ran = step(docs, 'examples').evidence.runs
+  assert.deepEqual(ran.known && ran.value.map((r) => r.run), ['en_demowave1'], 'the engine run of the inbox')
+
+  for (const [project, name, why] of [['atlas', 'search-index', /does not pass its check: .*change-feed/], ['atlas', 'nothing', /no program nothing/]] as const) {
+    const got = await one(project, name)
+    assert.ok(!got.known, name)
+    assert.match(got.reason, why)
+  }
+}
