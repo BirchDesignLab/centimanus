@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { readCodexLimits } from './room.ts'
 import type { Limits, Window } from './room.ts'
 import { which } from './proc.ts'
+import { VENDORS } from './vendors.ts'
 
 // The longest the read may take before the figures are read from Codex's own files instead.
 export const LIVE_TIMEOUT_MS = 15_000
@@ -112,7 +113,7 @@ export async function readCodexLiveAsync(bin: string, timeoutMs = AFTER_CALL_TIM
 
 // What the room checks read: the account's figures now, else the newest a Codex session wrote under
 // its home, marked as from the last call. `live` and `find` are replaced in tests.
-export function codexLimitsNow(home: string, live: (bin: string) => Limits | null = readCodexLive, find: () => string = () => which('codex')): Limits | null {
+export function codexLimitsNow(home: string, live: (bin: string) => Limits | null = readCodexLive, find: () => string = () => which(VENDORS.codex.program)): Limits | null {
   let bin: string | null = null
   try {
     bin = find()
