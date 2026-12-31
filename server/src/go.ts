@@ -12,7 +12,8 @@
 // A GO takes the ticket and nothing else. The arguments and the engine's digest that belong to it stay
 // here, in memory: it is good once, for ten minutes, and gone when the server is. The step or the run is
 // asked about once more, and the engine is started with that digest (`--expect`), so that it starts what was
-// looked at or refuses. Whatever comes of it, nothing here starts it again.
+// looked at or refuses. Whatever comes of it, nothing here starts it again. A ticket posted a second time,
+// its engine's output under its name, is answered with that run, or that the inbox is the place to look.
 //
 // A START THAT IS OUT is also written down, in `<data>/go/<hash>.on`: what it is for and the engine's process
 // id. A server started anew has nothing in memory, and the engine may still be checking, with no run yet. A
@@ -238,9 +239,12 @@ export function createGo(o: GoOptions): Go {
   }
 
   // The key, then one of its kind at a time. Another one is told to wait, and nothing is queued.
-  async function held<T>(kind: keyof typeof busy, key: string, act: () => Promise<T>): Promise<T | GoRefused> {
+  // `already`: what is answered whatever else is out, since it does nothing.
+  async function held<T>(kind: keyof typeof busy, key: string, act: () => Promise<T>, already?: () => T | null): Promise<T | GoRefused> {
     const checked = await o.key(key).catch(() => refused('the key could not be checked: nothing was started'))
     if (!checked.ok) return { ok: false, error: checked.error, key: checked.key }
+    const had = already?.() ?? null
+    if (had !== null) return had
     if (busy[kind]) return refused(WAIT)
     busy[kind] = true
     try {
@@ -338,6 +342,15 @@ export function createGo(o: GoOptions): Go {
     }
   }
 
+  // A ticket whose start left an engine's output under its name was used, by this server or one before it.
+  // It starts nothing again, and it is not told that nothing was started.
+  function usedBefore(given: string): GoStartAnswer | null {
+    const hash = hashOf(given)
+    if (!fs.existsSync(path.join(dir, `${hash}.out`))) return null
+    const run = idIn(path.join(dir, `${hash}.id`))
+    return run !== null ? { ok: true, run } : { ...refused('this was started once already: look at the inbox'), began: 'not known' }
+  }
+
   async function startOf(given: string): Promise<GoStartAnswer> {
     const not = (error: string): GoStartAnswer => ({ ...refused(error), began: 'no' })
     const hash = hashOf(given)
@@ -416,7 +429,7 @@ export function createGo(o: GoOptions): Go {
   return {
     look: ({ key, what }) => held('look', key, () => lookAt(what)),
     async start({ key, ticket }) {
-      const got = await held('start', key, () => startOf(ticket))
+      const got = await held('start', key, () => startOf(ticket), () => usedBefore(ticket))
       o.work.forget()
       return got.ok || 'began' in got ? got : { ...got, began: 'no' }
     },

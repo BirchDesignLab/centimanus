@@ -105,7 +105,7 @@ test('a look makes the folder and asks the engine, and the ticket starts that ve
   assert.deepEqual([b.seen.reads, b.seen.looked], [2, [RUN]], 'the atlas was asked once more, and the run is looked for at once')
   assert.ok(b.seen.forgot > 0)
 
-  no(await b.start(l.ticket), /no longer|used/)
+  assert.deepEqual(await b.start(l.ticket), { ok: true, run: RUN })
   assert.equal(b.starts().length, 1, 'used twice, it starts nothing')
 })
 
@@ -359,6 +359,46 @@ test('with no engine to start, that is said', async (t) => {
   // The guard: no stand-in is given, and this is a test.
   const b = bench(t, { engine: engineChild(os.tmpdir()) })
   no(await b.look(), /a test never starts the real engine/)
+})
+
+// ---------- a ticket that was used ----------
+
+const ONCE: GoStartAnswer = { ok: false, began: 'not known', error: 'this was started once already: look at the inbox', key: false }
+
+test('a ticket that was used gives its run again, on this server or one started anew, and starts nothing', async (t) => {
+  const b = bench(t)
+  const ticket = await b.ticket()
+  assert.deepEqual(await b.start(ticket), { ok: true, run: RUN })
+  await settled(b.data)
+  b.later(TICKET_MS)
+  assert.deepEqual(await b.start(ticket), { ok: true, run: RUN })
+  assert.deepEqual(await b.make().start({ key: KEY, ticket }), { ok: true, run: RUN })
+  no(await b.start(ticket, 'w'.repeat(32)), /not the key/)
+  assert.equal(b.starts().length, 1)
+})
+
+test('one whose engine named no run is not said to have started nothing: the inbox is the place to look', async (t) => {
+  const b = bench(t, { plan: { ...PLAN, start: { code: 7 } } })
+  const ticket = await b.ticket()
+  no(await b.start(ticket), /ended with code 7/)
+  await settled(b.data)
+  assert.deepEqual(await b.start(ticket), ONCE)
+  assert.deepEqual(await b.make().start({ key: KEY, ticket }), ONCE)
+  assert.equal(b.starts().length, 1)
+})
+
+test('one posted again while its start is still waited for is not told that nothing was started', async (t) => {
+  const b = bench(t, { plan: { ...PLAN, start: { id: RUN, idAfter: 1500 } } })
+  const ticket = await b.ticket()
+  const first = b.start(ticket)
+  for (const end = Date.now() + 10_000; !b.starts().length; ) {
+    assert.ok(Date.now() < end, 'the engine did not start')
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  assert.deepEqual(await b.start(ticket), ONCE)
+  assert.deepEqual(await first, { ok: true, run: RUN })
+  await settled(b.data)
+  assert.equal(b.starts().length, 1)
 })
 
 // ---------- one at a time ----------
