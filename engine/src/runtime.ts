@@ -348,7 +348,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     }
     if (o.plan) {
       try {
-        fs.writeFileSync(path.join(o.runDir, KEPT_PLAN), o.plan)
+        fs.writeFileSync(path.join(o.runDir, KEPT_PLAN), o.plan, { flag: 'wx' })
       } catch (e) {
         claim.drop()
         return refuse([`the plan could not be kept in the run folder for the review: ${message(e)}`], where.top)

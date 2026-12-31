@@ -319,7 +319,7 @@ export function folderHolds(runDir: string): { reasons: string[]; refused: strin
     return { reasons: [], refused: typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id) ? id : 'unknown' }
   }
   const reasons: string[] = []
-  for (const f of [KEPT_ARGS, KEPT_SEATS]) {
+  for (const f of [KEPT_ARGS, KEPT_SEATS, KEPT_PLAN]) {
     if (fs.existsSync(path.join(runDir, f))) reasons.push(`the run folder already holds a kept launch with no journal (${f}): ${runDir}. Name a new folder.`)
   }
   return { reasons, refused: null }

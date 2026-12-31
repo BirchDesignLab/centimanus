@@ -314,13 +314,18 @@ test('the review reads the plan as it was when the wave was launched, and what i
   await assert.rejects(continueCommand([String(again?.runId), '--then', 'pr', '--review', 'claude']), (e: Error) => e.message.includes(`--plan "${s.plan}"`))
 })
 
-test('a launch that cannot keep the plan for its review is refused, and nothing is paid for', async () => {
-  const s = setup()
-  const runDir = path.join(s.dir, 'sandbox', 'mine')
-  fs.mkdirSync(path.join(runDir, 'review-plan.md'), { recursive: true })
-  assert.equal(await waveCommand([...s.argv, '--run-dir', runDir]), 1, text(s))
-  assert.match(text(s), /stopped at precondition: the plan could not be kept in the run folder for the review/)
-  assert.deepEqual([paidCalls(s), s.outward], [0, []])
+test('a run folder that has a review-plan.md already is refused: the file stays as it is, and nothing is paid for', async () => {
+  for (const folder of [false, true]) {
+    const s = setup()
+    const runDir = path.join(s.dir, 'sandbox', 'mine')
+    const mine = path.join(runDir, 'review-plan.md')
+    fs.mkdirSync(folder ? mine : runDir, { recursive: true })
+    if (!folder) fs.writeFileSync(mine, 'my own notes\n')
+    assert.equal(await waveCommand([...s.argv, '--run-dir', runDir]), 1, text(s))
+    assert.match(text(s), /already holds a kept launch with no journal \(review-plan\.md\)/)
+    if (!folder) assert.equal(fs.readFileSync(mine, 'utf8'), 'my own notes\n')
+    assert.deepEqual([paidCalls(s), s.outward], [0, []])
+  }
 })
 
 // ---------- one notion of clean ----------
