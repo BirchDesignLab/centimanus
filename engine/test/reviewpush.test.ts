@@ -220,6 +220,30 @@ test('a wave is not reviewed when a pull request would by then go elsewhere, or 
   }
 })
 
+test('where a pull request goes stays what the look named: when it is another once the review approves, nothing is pushed and both are said', async () => {
+  const ways: Record<string, (s: Setup) => Promise<() => Promise<number>>> = {
+    wave: async (s) => () => waveCommand(s.argv),
+    review: async (s) => () => reviewCommand([...alone(s), '--then', 'pr']),
+    continue: async (s) => {
+      const id = await byHand(s, s.base)
+      return () => continueCommand([id, '--then', 'pr'])
+    },
+  }
+  for (const [way, make] of Object.entries(ways)) {
+    const s = setup()
+    const go = await make(s)
+    s.reply = (req) => {
+      if (req.label !== 'reviewer') return undefined
+      sh(s.dir, 'push', '-q', 'origin', 'main:next')
+      sh(s.dir, 'remote', 'set-head', 'origin', 'next')
+      return undefined
+    }
+    assert.equal(await go(), 3, `${way}: ${text(s)}`)
+    assert.match(text(s), /^nothing was pushed: a pull request would now go into next, and not into main$/m, way)
+    assert.deepEqual(s.outward, [], way)
+  }
+})
+
 // ---------- one notion of clean ----------
 test('a file written again with other line ends is no change: what is clean for a run is clean for the push', async () => {
   const s = setup()

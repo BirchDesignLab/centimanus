@@ -271,7 +271,7 @@ import type { Facts, Gate, Look } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
-import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, freeLines, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, stoppedAtPush, takeReview, thenNamed } from './review.ts'
+import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, elsewhere, freeLines, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, stoppedAtPush, takeReview, thenNamed } from './review.ts'
 import type { Asked, Place, Planned, Runs, Steps, Who } from './review.ts'
 import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, ensureKit, installedKit, openWave, parseWave, pushWave, whatNow } from './wave.ts'
 import type { Then } from './wave.ts'
@@ -522,8 +522,8 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   const no = (why: string): number => nothingPushed(why, `to review the branch as it is: ${line}`)
   if (o.planned?.changed()) return no("the kit's review script is not the one it was as the wave was launched")
   const place = placeOf(p.cwd)
-  if ('problem' in place) return no(place.problem)
-  if (place.onto !== review.onto) return no(`a pull request would now go into ${place.onto}, and not into ${review.onto}`)
+  const moved = elsewhere(place, review.onto)
+  if ('problem' in place || moved) return no(String(moved))
   const head = lastHead(readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8')))
   if (!head) return no('the commit the wave ended at is not known')
   if (head === place.base) return no(`${place.branch} has no commit that ${place.onto} has not`)
@@ -544,7 +544,9 @@ const reviewRun = (o: RunOptions, script: string, cap: number): RunOptions => {
 }
 
 // A review's last run: the branch is pushed only when it approves, and only the commit it approves.
-// `head`: the commit it was given, for who built up to there. `line`: the command that reviews anew.
+// `head`: the commit it was given, for who built up to there. `line`: the command that reviews anew. `place`: as
+// the launch was looked at. Whether the review is of the whole branch, and the branch it goes into still that
+// one, is asked here once more, whichever command came this way.
 async function afterReview(got: Launched, o: { then: Then | null; place: Place; repo: string; head: string; who: Pick<Who, 'by' | 'builder'> | null; whole: Whole | undefined; line: string }): Promise<number> {
   const p = readPrior(dataDir(), got.runId)
   const own = o.who && (ownWork(buildersOf(dataDir(), o.repo, o.place.base, o.head), o.who.by) ?? (o.who.by === o.who.builder ? `${VENDORS[o.who.by].name} built this branch and reviewed it: the review is not independent` : null))
@@ -562,7 +564,10 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
     for (const line of free(false)) say(line)
     return 0
   }
-  if (stopped) return nothingPushed('the launch was stopped', ...free(false), paid)
+  const part = partOf(o.repo, o.place.onto, (p as Prior).args, ok.sha)
+  if (part) return nothingPushed(part, paid)
+  const no = stopped ? 'the launch was stopped' : elsewhere(placeOf(o.repo), o.place.onto)
+  if (no) return nothingPushed(no, ...free(false), paid)
   const top = git(o.repo, ['rev-parse', '--show-toplevel']).out || o.repo
   const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say, run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), steps: o.whole })
   if (left) {
@@ -676,7 +681,7 @@ async function continueCommand(argv: string[]): Promise<number> {
     const next = await onFrom(from, answers, rest)
     return show(next.o, next.follows, undefined, own)
   })
-  if (ahead.then) return wholeLaunch(ahead.then, async (whole) => goneOnThen(await goOn(from, answers, rest, undefined, { ...own, whole }), ahead.then, whole))
+  if (ahead.then) return wholeLaunch(ahead.then, async (whole) => goneOnThen(await goOn(from, answers, rest, undefined, { ...own, whole }), ahead.then, own.onto, whole))
   const got = await goOn(runId, answers, rest, undefined, own)
   // A brief's run is judged by the brief's rules (briefOutcome), as briefCommand does: exit 3 when a
   // call failed again, a commit the engine tried failed, a read-only seat committed, or a seat that
@@ -710,19 +715,18 @@ function aheadOf(before: Prior | { refused: string }, o: Ahead): Own {
   return { then: o.then, ...('problem' in place ? { reasons: [place.problem] } : { options: { onto: place.onto }, onto: place.onto }) }
 }
 
-async function goneOnThen(got: Launched, then: Then | null, whole: Whole | undefined): Promise<number> {
+// `onto`: for a review, where its pull request goes, as the launch was looked at.
+async function goneOnThen(got: Launched, then: Then | null, onto: string | undefined, whole: Whole | undefined): Promise<number> {
   const p = readPrior(dataDir(), got.runId)
   if ('refused' in p) return got.code || 3
   if (p.root !== REVIEW) return afterRun(got, { then, planned: got.planned, run: got.run, retries: REVIEW_RETRIES, whole })
-  const place = placeOf(p.cwd)
-  if ('problem' in place) return nothingPushed(place.problem)
   const a = p.args as Record<string, unknown>
-  const part = partOf(p.cwd, place.onto, a)
-  if (part) return nothingPushed(part)
+  const now = placeOf(p.cwd)
+  const place = { branch: String(a.branch), onto: String(onto), base: 'problem' in now ? String(a.base) : now.base }
   const by = p.seatMap ? ruleFor(p.seatMap, 'reviewer').seat : null
   const builder = p.seatMap ? ruleFor(p.seatMap, 'fixer').seat : null
   const who = isVendor(by) && isVendor(builder) ? { by, builder } : null
-  return afterReview(got, { then, place: { ...place, branch: String(a.branch ?? place.branch) }, repo: p.cwd, head: String(a.head), who, whole, line: reviewLine({ repo: p.cwd, plan: String(a.planPath ?? '<plan.md>'), on: isVendor(by) ? by : null, then }) })
+  return afterReview(got, { then, place, repo: p.cwd, head: String(a.head), who, whole, line: reviewLine({ repo: p.cwd, plan: String(a.planPath ?? '<plan.md>'), on: isVendor(by) ? by : null, then }) })
 }
 
 // Starts the run that goes on from another.

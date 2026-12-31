@@ -144,6 +144,11 @@ export function placeOf(cwd: string): Place | { problem: string } {
   return { branch, onto: said.out.replace(/^origin\//, ''), base: base.out }
 }
 
+// Why a branch may not go out into `onto`, the branch that the look named: by `now`, its pull request would go
+// into another one, or that cannot be told. Null when it stays.
+export const elsewhere = (now: Place | { problem: string }, onto: string): string | null =>
+  'problem' in now ? now.problem : now.onto === onto ? null : `a pull request would now go into ${now.onto}, and not into ${onto}`
+
 // Why a review with these args is of a part of the branch only: a pull request into `onto` holds every commit
 // since the two part, so it must read from there, or from before. And the kit cuts each reviewer's diff to the
 // files of its slice (`slices`, branch-review.js of tare 1.7.26, read 12-31-26), so every file changed must be
