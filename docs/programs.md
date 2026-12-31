@@ -46,6 +46,10 @@ Look for the reason next to each step. The notes can become eligible once both d
 
 The inbox [draws the same states](../web/README.md#builds) for the programs in the machine's own records. It does not read this lab's `--db` file.
 
+## Turn a plan into a program
+
+A plan that you approved can say its own steps, in one table under a heading `Steps` ([the form](../conductor/README.md#a-plan-becomes-a-program)). In the inbox, open **Add a plan** under Builds, paste the full path of the plan's file, name the program, and for a new one unfold the rest and give the repository. **Look first** shows the steps and keeps nothing. **Keep** makes the program and opens it. It needs a [paired browser](../web/README.md#the-wire), and it starts nothing. In a terminal the same is `npm run conduct -- plan <program> <plan.md> --repo <dir>`, with `--show` for the look.
+
 ## Add a step from a brief
 
 A brief is already a file, so it can become a step without editing JSON. This makes a new program with one step, then shows a second one without writing it. Run it from the repository root.

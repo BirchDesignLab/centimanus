@@ -15,7 +15,7 @@ import { DesktopIndex } from '../src/desktop.ts'
 import { createGo } from '../src/go.ts'
 import { createApp } from '../src/http.ts'
 import { Store } from '../src/store.ts'
-import type { Go, Wire } from '../src/types.ts'
+import type { Go, PlanIn, Wire } from '../src/types.ts'
 
 const OWN = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
 const KEY = 'k'.repeat(32)
@@ -29,12 +29,14 @@ const POSTS: [string, object][] = [
   ['/api/go/clear', { key: KEY, run: RUN, release: false }],
   ['/api/work/done', { ...IN, step: 's' }],
   ['/api/work/rule', { ...IN, ruling: 'r', text: 'words of my own' }],
+  ['/api/plan/look', { key: KEY, file: 'words of my own', program: 'q' }],
+  ['/api/plan/keep', { key: KEY, file: 'words of my own', program: 'q', repo: 'r', base: 'b', atOnce: '2', digest: 'd' }],
 ]
 
 type Reply = { status: number; text: string }
 async function appWith(t: TestContext, go: Go | undefined, lines: string[] = [], wire?: Wire) {
   const webRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-web-'))
-  const app = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: 'test-token-0123456789abcdefghij', webRoot, go, wire, log: (l) => lines.push(l) })
+  const app = createApp({ store: new Store(':memory:'), desktop: new DesktopIndex(null), token: 'test-token-0123456789abcdefghij', webRoot, go, planIn: go as unknown as PlanIn | undefined, wire, log: (l) => lines.push(l) })
   await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve))
   const { port } = app.server.address() as AddressInfo
   t.after(async () => {
@@ -55,7 +57,7 @@ async function appWith(t: TestContext, go: Go | undefined, lines: string[] = [],
 function madeGo(answer: () => Promise<unknown>) {
   const asked: [string, unknown][] = []
   const each = (name: string) => (input: unknown) => (asked.push([name, input]), answer())
-  return { asked, go: { look: each('look'), start: each('start'), stop: each('stop'), clear: each('clear'), done: each('done'), rule: each('rule') } as Go }
+  return { asked, go: { look: each('look'), start: each('start'), stop: each('stop'), clear: each('clear'), done: each('done'), rule: each('rule'), keep: each('keep') } as Go }
 }
 const taken = async (): Promise<unknown> => ({ ok: true, line: 'l' })
 
@@ -102,6 +104,7 @@ test('the key and your words are in no log line and no answer, whatever fails', 
     const r = await post('POST', url, body)
     assert.equal(r.status, 422)
     // Whether an engine was started is not known then, and is not said to be.
+    if (url === '/api/plan/keep') assert.equal((JSON.parse(r.text) as { kept?: string }).kept, 'not known')
     if (url === '/api/go/start') assert.equal((JSON.parse(r.text) as { began?: string }).began, 'not known')
     said.push(r.text)
     said.push((await post('POST', url, { ...body, key: 7 })).text)
@@ -113,7 +116,7 @@ test('with no Go given nothing is started, and that is said', async (t) => {
   const post = await appWith(t, undefined)
   for (const [url, body] of POSTS) {
     const r = await post('POST', url, body)
-    assert.deepEqual([r.status, (JSON.parse(r.text) as { error: string }).error], [422, 'this server starts nothing'])
+    assert.deepEqual([r.status, (JSON.parse(r.text) as { error: string }).error], [422, url.startsWith('/api/plan/') ? 'this server keeps no plan' : 'this server starts nothing'])
   }
 })
 
