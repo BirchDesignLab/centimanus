@@ -180,11 +180,17 @@ test("the sign-in, the windows and one more call are the engine's to say, in eac
   assert.deepEqual(r.all, ['ready', 'ready', 'missing', false])
   assert.match(r.call.words, /50 percent with 2 call\(s\) out, each allowed 20 points .*codex\.reserve=16\)\.$/)
 
-  // Figures that are not there, half there, or not of now are not known, whatever the engine would let start.
-  for (const [what, o] of [['none', { five: null, week: null }], ['one', { week: null }], ['the other', { five: null }], ['old', { source: 'last call', old: 30 }]] as const) {
+  // Figures that are not there, or of the short window alone, are not known, and the engine's no for them is said.
+  for (const [what, o] of [['none', { five: null, week: null }], ['no weekly one', { week: null }]] as const) {
     r = await of(room(o))
-    assert.deepEqual(r.all, ['ready', 'not known', 'not known', false], what)
+    assert.deepEqual(r.all, ['ready', 'not known', 'missing', false], what)
   }
+  // An account with a weekly window and no five-hour one has all its figures with that one.
+  r = await of(room({ five: null }))
+  assert.deepEqual(r.all, ['ready', 'ready', 'ready', true])
+  assert.equal(r.windows.words, 'Read just now: there is no five-hour window, the weekly one is at 12 percent.')
+  r = await of(room({ source: 'last call', old: 30 }))
+  assert.deepEqual(r.all, ['ready', 'not known', 'not known', false], 'old')
   assert.match(r.windows.words, /30 minutes old/)
   // A no of the engine's is a no, on old figures too.
   assert.deepEqual((await of(room({ source: 'last call', five: 95 }))).all, ['ready', 'not known', 'missing', false])

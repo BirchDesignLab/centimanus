@@ -48,6 +48,12 @@ test('a window says its figure, and when it resets only while that is ahead', ()
   assert.match(windowText(34, 9_000_000, 5000), /^34 percent, resets /)
 })
 
+test('a five-hour window that the figures do not have is said to be none, not unknown, where they name the weekly one alone', () => {
+  assert.equal(windowText(null, null, 0, true), 'no five-hour window')
+  assert.equal(windowText(null, null, 0, false), 'not known')
+  assert.equal(windowText(34, null, 0, true), '34 percent')
+})
+
 test('figures age: minutes, then hours, nothing when none are known', () => {
   assert.equal(figuresAge(vendor('x')), null)
   assert.equal(figuresAge(vendor('x', { ageMinutes: 0 })), 'figures from just now')
