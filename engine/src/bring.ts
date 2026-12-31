@@ -111,7 +111,7 @@ function namedLinks(main: string, notes: string[]): string[] {
 // ---------- bringing ----------
 
 // `inner`: the repository's worktrees that are inside the main checkout, from its top.
-type Place = { main: string; at: string; inner: string[]; git: Git; symlink: Symlink }
+type Place = { main: string; at: string; inner: string[]; env: NodeJS.ProcessEnv; git: Git; symlink: Symlink }
 
 // A named folder as the disk spells it, from the main checkout's top. It throws with why it is not linked.
 function linkable({ main, inner, git }: Place, name: string): string {
@@ -132,7 +132,7 @@ function linkable({ main, inner, git }: Place, name: string): string {
   return rel
 }
 
-function makeLink({ main, at, git, symlink }: Place, rel: string, out: Brought): void {
+function makeLink({ main, at, env, git, symlink }: Place, rel: string, out: Brought): void {
   const [target, dest] = [path.join(main, rel), path.join(at, rel)]
   const link = linkOn(at, upOf(rel))
   if (link !== null) throw new Error(`${link} is a link in the step's folder`)
@@ -153,7 +153,7 @@ function makeLink({ main, at, git, symlink }: Place, rel: string, out: Brought):
     // may have no rule for it at all.
     const ignored = (): boolean => ignoredOf(git, at, [rel]).length > 0
     if (!ignored()) {
-      const entry = excludeRun(at, rel, 'link')
+      const entry = excludeRun(at, rel, 'link', env)
       const stays = entry ? `. ${entry} was added to git's info/exclude and stays there` : ''
       if (!ignored()) throw new Error(`it would show as a change on this branch, so it was taken off again${stays}`)
       if (entry) out.notes.push(`added ${entry} to git's info/exclude, so that the link does not show as a change`)
@@ -283,7 +283,7 @@ export function bring(o: { main: string; at: string; worktrees: string[]; env: N
   }
   const [main, at] = [realOf(o.main), realOf(o.at)]
   const inner = o.worktrees.map(realOf).filter((w) => fold(w) !== fold(main) && within(main, w)).map((w) => slashes(path.relative(main, w)))
-  const p: Place = { main, at, inner, git: asker(o.env), symlink: o.symlink ?? fs.symlinkSync }
+  const p: Place = { main, at, inner, env: o.env, git: asker(o.env), symlink: o.symlink ?? fs.symlinkSync }
   if (p.git(main, ['rev-parse', '--is-inside-work-tree']).out.trim() !== 'true') return { ...out, notes: ['the repository has no main checkout, so nothing but what git tracks is in the folder'] }
 
   const links: string[] = []

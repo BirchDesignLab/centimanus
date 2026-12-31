@@ -339,6 +339,24 @@ test('rules behind a link in the main checkout are said to be missing: nothing i
   }
 })
 
+test('GIT_DIR in the environment does not send a line into another repository\'s info/exclude', { skip: noLinks }, (t) => {
+  const other = place({}, {})
+  const p = place({ '.gitignore': 'cache/\n.claude/\n' }, { 'cache/c': 'c', '.claude/settings.json': dirs('cache') })
+  const before = excluded(other.repo)
+  const was = process.env.GIT_DIR
+  t.after(() => {
+    if (was === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = was
+  })
+  // As a shell or a git hook sets it.
+  process.env.GIT_DIR = path.join(other.repo, '.git')
+  const b = bring(p)
+  delete process.env.GIT_DIR
+  assert.deepEqual(b.linked, ['cache'])
+  assert.deepEqual(excluded(other.repo), before)
+  assert.ok(excluded(p.repo).includes('/cache'))
+})
+
 test('git worktree remove takes a folder with links away and leaves what is behind them', { skip: noLinks }, () => {
   const p = place({ '.gitignore': 'node_modules/\nsub/data/\n.claude/\n' }, { 'node_modules/p/i.js': 'i', 'sub/data/d': 'd', '.claude/settings.json': dirs('node_modules', 'sub/data') })
   assert.deepEqual(bring(p).linked.sort(), ['node_modules', 'sub/data'])

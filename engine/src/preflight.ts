@@ -188,8 +188,8 @@ const FIX_IGNORED = 'git-ignore it, for example /sandbox/ in .gitignore or .git/
 
 // Only the run folder and a link in a step's folder (bring.ts) get a local rule. Git shares info/exclude
 // across linked worktrees. A link's rule has no slash at its end: git takes a symlink for a file.
-export function excludeRun(top: string, relative: string, kind: 'folder' | 'link' = 'folder'): string | null {
-  const common = git(top, ['rev-parse', '--git-common-dir'])
+export function excludeRun(top: string, relative: string, kind: 'folder' | 'link' = 'folder', env?: NodeJS.ProcessEnv): string | null {
+  const common = git(top, ['rev-parse', '--git-common-dir'], env)
   if (!common.ok || !common.out) throw new Error(common.out || 'git did not name its common folder')
   const info = path.resolve(top, common.out, 'info')
   const file = path.join(info, 'exclude')
