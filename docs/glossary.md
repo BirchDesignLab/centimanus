@@ -26,6 +26,8 @@
 | Wave | A set of numbered tasks from a plan, run through the workflow kit. |
 | Kit | Workflow scripts, role definitions and helpers installed in a target repository. [Where it comes from](runs.md#where-a-waves-kit-comes-from). |
 | Seat | The vendor, model, effort and permissions assigned to a role. |
+| Model tier | A size of model by its job: `probe`, `small`, `build` or `top`. Each vendor says [which model fills it](../engine/README.md#seats). |
+| Risk tier | The kit's word for how much care a task gets, set in its args and profile. It names no model. |
 | Attempt | One reservation for a seat. A launch failure and its retry can consume two reservations. |
 | Cap | Maximum reserved seat attempts in a launch. See [exceptions and costs](runs.md#check-before-spending). |
 | Room | Whether the vendor can take another call given usage readings, configured limits, reserves and outstanding calls. |

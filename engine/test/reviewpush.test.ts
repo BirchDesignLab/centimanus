@@ -12,6 +12,7 @@ import { known } from '../../conductor/src/known.ts'
 import type { Program } from '../../conductor/src/program.ts'
 import { runsFor } from '../../conductor/src/runs.ts'
 import { queue, stateOf } from '../../conductor/src/state.ts'
+import { keepClaudeLimits } from '../src/budget.ts'
 import { readPrior } from '../src/continue.ts'
 import type { Prior } from '../src/continue.ts'
 import { continueCommand, reviewCommand, runCommand, seams, waveCommand } from '../src/main.ts'
@@ -107,6 +108,17 @@ test('the look says that each run which goes on by itself may ping too', async (
   seams.ping = async () => assert.fail('a look makes no ping')
   const seen = await look(s, waveCommand, s.argv)
   assert.ok(seen.notChecked.includes('the review after the wave may first make one small paid Haiku call of its own, and so may each run that goes on by itself from calls that failed: none of them is counted in the cap'), seen.notChecked.join('\n'))
+})
+
+// What a start may ping for by itself is in its digest; what a run after it may ping for is a word of the look.
+test("the digest says that a ping may come only for the wave's own start, not for the review after it", async () => {
+  const s = setup()
+  seams.ping = async () => assert.fail('a look makes no ping')
+  const old = await look(s, waveCommand, s.argv)
+  keepClaudeLimits(s.data, limits(Date.now(), 10, 10))
+  const fresh = await look(s, waveCommand, s.argv)
+  assert.deepEqual([old, fresh].map((l) => [l.notChecked.length, l.digest.endsWith('.ping')]), [[2, true], [1, false]])
+  assert.match(String(fresh.notChecked[0]), /^the review after the wave may first make/)
 })
 
 test('a review by itself says the same of the runs that go on by themselves; one that is gone on from starts none, and says nothing of it', async () => {

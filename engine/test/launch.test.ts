@@ -17,7 +17,8 @@ import { claudeArgs } from '../src/seats/claude.ts'
 import { codexArgs } from '../src/seats/codex.ts'
 import { CODEX_MODEL, KIT_FALLBACK, KIT_SEATS, kitSeats } from '../src/seats/defaults.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
-import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_HEAD_SEAT, CODEX_REVIEW_SEAT, CODEX_SEAT } from '../src/seats/tiers.ts'
+import { CLAUDE_BUILD, CLAUDE_FALLBACK, CODEX_BUILD, CODEX_HEAD_SEAT, CODEX_REVIEW_SEAT, CODEX_SEAT, CODEX_TIERS } from '../src/seats/tiers.ts'
+import { VENDORS } from '../src/seats/vendors.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import { fixture, guard, limits, repo } from './helpers.ts'
 
@@ -54,11 +55,12 @@ test('a relative repoDir is made absolute once: the same path is the worked fold
 
 // ---------- the kit's default seat map ----------
 const claude = (model?: string, effort?: string) => ({ seat: 'claude', ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
-// A Codex seat as the kit's default names it: the model, and no effort (the kit's, per role).
-const codex = { seat: 'codex', model: CODEX_MODEL }
-// The review labels stay high on Codex; the head checks, on Codex, go low.
-const codexReview = { seat: 'codex', model: CODEX_MODEL, effort: 'high' }
-const codexHead = { seat: 'codex', model: CODEX_MODEL, effort: 'low' }
+// A Codex seat as the kit's default names it: the tier of the role, and no effort (the kit's, per role).
+const codex: SeatRule = { seat: 'codex', tier: 'role' }
+// The review labels stay pinned on Codex: top, high.
+const codexReview: SeatRule = { seat: 'codex', tier: 'top', effort: 'high' }
+const codexBuild: SeatRule = { seat: 'codex', tier: 'build' }
+const LUNA = CODEX_TIERS.probe.model
 
 test("the kit's default: build and fix seats are Claude Sonnet at the kit's effort, review seats Codex high, and every other seat keeps the kit's own choice", () => {
   const want: Record<string, unknown> = {
@@ -82,7 +84,7 @@ test("the kit's default: build and fix seats are Claude Sonnet at the kit's effo
 
 test('--builds codex puts the build and fix seats on Codex too, in the kit default only; the others stay as they were', () => {
   const map = kitSeats('sdd-task', { builds: 'codex' }) as NonNullable<ReturnType<typeof kitSeats>>
-  for (const label of ['implementer', 'implementer-retry', 'implementer-continue', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['implementer', 'implementer-retry', 'implementer-continue', 'fixer-pre', 'fixer-r1', 'fixer-r2', 'fixer', 'fixer-retry']) assert.deepEqual(ruleFor(map, label), codexBuild, label)
   for (const label of ['review', 'reviewer', 'reviewer-retry']) assert.deepEqual(ruleFor(map, label), codexReview, label)
   for (const label of ['re-review-r1', 're-reviewer']) assert.deepEqual(ruleFor(map, label), codex, label)
   // The head checks are not Codex's under --builds codex: they stay the kit's Haiku.
@@ -101,9 +103,10 @@ test('--builds codex puts the build and fix seats on Codex too, in the kit defau
 
 test('--builds codex-only puts every seat on Codex, including the committer and head checks', () => {
   const map = kitSeats('sdd-wave', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>
-  for (const label of ['implementer', 'fixer-r1', 'fixer-r3', 'gate-0', 'ruler-review', 'checker', 'progress-pre', 're-review-r1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
+  for (const label of ['implementer', 'fixer-pre', 'fixer-r1', 'fixer-r3', 'fixer-r4', 'fixer', 'fixer-retry']) assert.deepEqual(ruleFor(map, label), codexBuild, label)
+  for (const label of ['gate-0', 'ruler-review', 'checker', 'progress-pre', 're-review-r1', 'any-other-label']) assert.deepEqual(ruleFor(map, label), codex, label)
   for (const label of ['review', 'reviewer', 'reviewer-gate']) assert.deepEqual(ruleFor(map, label), codexReview, label)
-  for (const label of ['verify-head-t1', 'verify-head-impl', 'verify-head-r2']) assert.deepEqual(ruleFor(map, label), codexHead, label)
+  for (const label of ['verify-head-t1', 'verify-head-impl', 'verify-head-r2']) assert.deepEqual(ruleFor(map, label), codex, label)
   for (const label of ['committer', 'committer-pre', 'committer-r1', 'committer-r2']) assert.deepEqual(ruleFor(map, label), codex, label)
   for (const rule of [map.default, ...Object.values(map.rules ?? {})]) assert.equal(rule?.seat, 'codex')
   assert.deepEqual(ruleFor(KIT_SEATS, 'committer'), claude())
@@ -124,8 +127,10 @@ test('--builds codex-only checks Codex room without reading or refreshing a Clau
 
 test("the models the default names are the ones in tiers.ts, and nowhere else in the engine's source", () => {
   assert.deepEqual(codex, CODEX_SEAT)
+  assert.deepEqual(codexBuild, CODEX_BUILD)
+  assert.deepEqual(VENDORS.codex.models.build, CODEX_BUILD, 'the pinned seat is the one the row gives out')
   assert.deepEqual(codexReview, CODEX_REVIEW_SEAT)
-  assert.deepEqual(codexHead, CODEX_HEAD_SEAT)
+  assert.deepEqual(codex, CODEX_HEAD_SEAT)
   assert.deepEqual(ruleFor(KIT_SEATS, 'implementer'), CLAUDE_BUILD)
   assert.deepEqual(KIT_FALLBACK, CLAUDE_FALLBACK)
   const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
@@ -134,7 +139,7 @@ test("the models the default names are the ones in tiers.ts, and nowhere else in
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name)
       if (e.isDirectory()) walk(p)
-      else if (e.name.endsWith('.ts') && e.name !== 'tiers.ts' && fs.readFileSync(p, 'utf8').split(/\r?\n/).some((l) => !l.trimStart().startsWith('//') && l.includes(CODEX_MODEL))) spelled.push(e.name)
+      else if (e.name.endsWith('.ts') && e.name !== 'tiers.ts' && fs.readFileSync(p, 'utf8').split(/\r?\n/).some((l) => !l.trimStart().startsWith('//') && Object.values(CODEX_TIERS).some((t) => l.includes(t.model)))) spelled.push(e.name)
     }
   }
   walk(src)
@@ -235,7 +240,7 @@ test("the kit's task script under the default: Codex reviews, Claude Sonnet buil
   })
 })
 
-test('--builds codex-only on the kit task script: no Codex call is pinned but the review (high) and the head checks (low); the rest take the kit effort', async () => {
+test('--builds codex-only on the kit task script: no Codex call is pinned but the review; the rest take the model of the tier and the effort the kit asks', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-kit-'))
   let head = 'a'.repeat(40)
   let n = 0
@@ -263,13 +268,13 @@ test('--builds codex-only on the kit task script: no Codex call is pinned but th
   assert.deepEqual(seen, {
     // The implementer and fixer: Codex, at what the kit asks (lean: medium), not a pinned high.
     implementer: ['codex', CODEX_MODEL, 'medium'],
-    'verify-head-impl': ['codex', CODEX_MODEL, 'low'],
+    'verify-head-impl': ['codex', LUNA, 'low'],
     review: ['codex', CODEX_MODEL, 'high'],
-    'gate-0': ['codex', CODEX_MODEL, 'low'],
+    'gate-0': ['codex', LUNA, 'low'],
     'fixer-r1': ['codex', CODEX_MODEL, 'medium'],
-    'verify-head-r1': ['codex', CODEX_MODEL, 'low'],
+    'verify-head-r1': ['codex', LUNA, 'low'],
     're-review-r1': ['codex', CODEX_MODEL, 'medium'],
-    'gate-r1': ['codex', CODEX_MODEL, 'low'],
+    'gate-r1': ['codex', LUNA, 'low'],
   })
 })
 
@@ -277,9 +282,9 @@ test("a Codex rule that names no effort is shown as the kit's: its effort per ro
   const map = kitSeats('sdd-task', { builds: 'codex-only' }) as NonNullable<ReturnType<typeof kitSeats>>
   // Without the kit's roles known (a map by label): said as what it is, not as "(no effort)".
   const by = describeSeats(map, { cap: 1, lean: true, from: 'kit default' }).join('\n')
-  assert.ok(by.includes(`every other label: codex ${CODEX_MODEL}, the kit's effort per role, sandbox workspace-write`), by)
+  assert.ok(by.includes(`every other label: codex, the model of the tier the call asks for (probe and small ${LUNA}, build and top ${CODEX_MODEL}), the kit's effort per role, else the tier's own (probe and small low, top high), sandbox workspace-write`), by)
   assert.ok(by.includes(`review: codex ${CODEX_MODEL}/high, sandbox workspace-write`), by)
-  assert.ok(by.includes(`verify-head*: codex ${CODEX_MODEL}/low, sandbox workspace-write`), by)
+  assert.ok(by.includes(`verify-head*: codex, the model of the tier the call asks for (probe and small ${LUNA},`), by)
   assert.doesNotMatch(by, /no effort\)/)
   // A seat map file is not the kit's: the script's own.
   assert.match(describeSeats({ default: { seat: 'codex', model: 'gpt-x' } }, { cap: 1, lean: true, from: 'file' }).join('\n'), /every label: codex gpt-x, the effort the script asks for, sandbox/)
@@ -288,7 +293,9 @@ test("a Codex rule that names no effort is shown as the kit's: its effort per ro
   const text = describeSeats(map, { cap: 1, lean: true, from: 'kit default', dispatched }).join('\n')
   assert.ok(text.includes(`implementer (implementer, implementer-retry, implementer-continue): codex ${CODEX_MODEL}/medium (the kit's effort for the role), sandbox`), text)
   assert.ok(text.includes(`reviewer (review): codex ${CODEX_MODEL}/high, sandbox`), text)
-  assert.ok(text.includes(`${CODEX_MODEL}/low, sandbox workspace-write`) && /verifyHead \(.*\): codex gpt-6\.3-astra\/low, sandbox/.test(text), text)
+  assert.match(text, /verifyHead \(.*\): codex gpt-6-luna\/low, sandbox/)
+  assert.match(text, /gate \(.*\): codex gpt-6-luna\/low \(the kit's effort for the role\), sandbox/)
+  assert.match(text, /ruler \(.*\): codex gpt-6\.3-astra\/low \(the kit's effort for the role\), sandbox/)
 })
 
 // ---------- --web ----------
@@ -432,7 +439,7 @@ test('a changed call is shown with its own seat, and Codex counts as used when o
   const calls = { 'k1k1k1k1k1k1': { ...codex, prompt: 'the edited prompt' } }
   const only = describeSeats({ calls }, { cap: 2, lean: true, from: 'file' }).join('\n')
   assert.match(only, /limits in force: Claude .*; Codex /)
-  assert.match(only, /the changed call k1k1k1k1: codex \S+, .*sandbox workspace-write.*, with a prompt of its own; it never goes to a fallback$/m)
+  assert.match(only, /the changed call k1k1k1k1: codex, the model of the tier .*sandbox workspace-write.*, with a prompt of its own; it never goes to a fallback$/m)
   assert.doesNotMatch(only, /the edited prompt/)
   assert.match(only, /every other label: claude, the model and effort the script asks for/)
   // With a fallback named, a launch with no Codex room is still refused: it is said, and the other seats' map is shown.

@@ -244,7 +244,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
-import { pathsOf, treeOf, vendorsIn } from './preflight.ts'
+import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
@@ -255,7 +255,7 @@ import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
 import type { runProcess } from './seats/proc.ts'
 import { LIVE_TIMEOUT_MS, codexLimitsNow, readCodexLiveAsync } from './seats/codexlive.ts'
-import { pingClaude, pingLine, wantsPing } from './seats/claudeping.ts'
+import { pingClaude, pingLine, pingName, wantsPing } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
 import { folderCommand } from './folder.ts'
 import { heard, holdOne } from './hold.ts'
@@ -266,7 +266,7 @@ import { DEFAULT_BUILDS } from './seats/defaults.ts'
 import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { writeDied } from './signals.ts'
-import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, takeGate } from './show.ts'
+import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, saidPing, takeGate, withPing } from './show.ts'
 import type { Facts, Gate, Look } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
@@ -406,7 +406,7 @@ async function waveCommand(argv: string[]): Promise<number> {
   return wholeLaunch(then, async (whole) => {
     const o = await made()
     const first = await launch(o, undefined, undefined, { ...own, whole })
-    return afterRun(await goneOn(first, w.retries, { plan: w.plan, whole, toReview: first.planned?.review?.line }), { then, planned: first.planned, run: o, retries: w.retries, whole })
+    return afterRun(await goneOn(first, w.retries, { plan: w.plan, whole, toReview: first.planned?.review?.line, noPing: w.gate.expect !== undefined }), { then, planned: first.planned, run: o, retries: w.retries, whole })
   })
 }
 
@@ -734,7 +734,8 @@ async function goneOnThen(got: Launched, then: Then | null, onto: string | undef
   return afterReview(got, { then, place, repo: p.cwd, head: String(a.head), who, whole, line: reviewLine({ repo: p.cwd, plan: planOfReview(p) ?? '<plan.md>', on: isVendor(by) ? by : null, then }) })
 }
 
-// Starts the run that goes on from another.
+// Starts the run that goes on from another. `own.noPing`: it is a wave's own next try, and the wave was held to a
+// look, which cannot have said what this one would pay beside the cap: the figures there are stand.
 async function goOn(runId: string, answers: string[], rest: string[], retry?: number, own: Own = {}): Promise<Launched> {
   const next = await onFrom(runId, answers, rest, retry)
   return launch(next.o, next.follows, undefined, own)
@@ -1009,13 +1010,13 @@ async function branchCommand(argv: string[]): Promise<number> {
 // it), and the row's name in the inbox, when it is not the brief's. `asked`: the limits and seats were
 // just said, by the ask of a branch, and are not said again. `gate`: --show, --expect, --run-id-file.
 // `then` and `options`: what the command does beyond the run itself, for the digest. `pass`: what a
-// start passes as --name to be the launch that was looked at.
+// start passes as --name to be the launch that was looked at. `noPing`: goOn says why.
 // `review` and `plan`: a wave's, for the review before its pull request (--then pr). `whole`: the launch goes
 // on after this run. `says` and `reasons`: what is said of it, and what stops it, before anything is checked.
 // `onto`: a review's branch is to be pushed for a pull request into this one, so it is to be read whole.
 // `retries`: how many runs a review by itself may go on with, for its look.
 // `toReview`: the review that is to follow, for a wave that goes on from the one that was launched with it.
-type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number }
+type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number; noPing?: boolean }
 
 // A launch worked out, with nothing started, said or written: all that a look shows and a start runs.
 async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}) {
@@ -1075,10 +1076,11 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     ...(o.wait ? { wait: true } : {}),
     ...(planned?.review ? { plan: planned.review.text } : {}),
     confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
+    ...(expect === undefined ? {} : { pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },
     ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
-    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
+    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() && !own.noPing ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
   }
   return {
     spec, facts, limits, args, named, readOnly, web, gitDir, outside, isBrief, name: rowName,
@@ -1101,17 +1103,20 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const review = p.planned?.review
   const more = review?.cap ?? 0
   const after = p.limits.claude.budget.pingAfterMin
+  const falls = vendorsIn(p.spec.seatMap).some((v) => rowOf(fallbackOf(p.spec.seatMap, v)?.seat ?? '')?.models.ping)
+  // By the time the start may be made, not only by now: what was not said here is not to be paid there.
+  const ping = p.spec.guard.ping && (c.claude || falls) && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after), !c.claude)] : []
   const out: Look = {
-    digest: launchDigest(facts), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
+    // By this launch's own call alone: what is said of the runs after it is no word on this one.
+    digest: withPing(launchDigest(facts), ping.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
     repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap + more,
     follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
     seats: [...(review ? [`cap: at most ${facts.cap + more} paid attempts in all, ${facts.cap} of the wave and ${more} of the review after it`] : []), ...p.seats], problems: c.reasons,
     notes: [...p.says, ...c.notes, ...(p.planned?.notes ?? []), ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
-    // By the time the start may be made, not only by now: what was not said here is not to be paid there.
     notChecked: p.spec.guard.ping ? [
-      ...(c.claude && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after))] : []),
-      ...(review && wantsPing(null, now, after) ? ['the review after the wave may first make one small paid Haiku call of its own, and so may each run that goes on by itself from calls that failed: none of them is counted in the cap'] : []),
-      ...(own.retries && wantsPing(null, now, after) ? ['each run that goes on by itself from calls that failed may first make one small paid Haiku call of its own: none of them is counted in the cap'] : []),
+      ...ping,
+      ...(review && wantsPing(null, now, after) ? [`the review after the wave may first make one small paid ${pingName()} call of its own, and so may each run that goes on by itself from calls that failed: none of them is counted in the cap`] : []),
+      ...(own.retries && wantsPing(null, now, after) ? [`each run that goes on by itself from calls that failed may first make one small paid ${pingName()} call of its own: none of them is counted in the cap`] : []),
     ] : [],
   }
   print(JSON.stringify(out, null, 2))

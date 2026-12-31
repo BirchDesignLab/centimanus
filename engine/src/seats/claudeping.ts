@@ -14,10 +14,12 @@ import path from 'node:path'
 import { keepClaudeLimits, readClaudeLimits, roomDir } from '../budget.ts'
 import { claudeSeat } from './claude.ts'
 import type { Limits } from './room.ts'
-import { PING_MODEL } from './tiers.ts'
 import type { Seat } from './types.ts'
+import { VENDORS } from './vendors.ts'
 
-export { PING_MODEL }
+// The model it is made on, by Claude's row: what is said before it, and what the launch's digest holds, is that.
+const pingModel = (): string => VENDORS.claude.models.ping as string
+export const pingName = (): string => pingModel().replace(/^./, (c) => c.toUpperCase())
 
 export const PING_PROMPT = 'Reply with the single word: ok'
 const PING_TIMEOUT_MS = 120_000
@@ -37,7 +39,7 @@ export async function pingClaude(data: string, seat: Seat = claudeSeat(), now = 
   let cwd: string | null = null
   try {
     cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'centimanus-ping-'))
-    const res = await seat.run({ label: 'ping', prompt: PING_PROMPT, model: PING_MODEL, writable: false, extraDirs: [], cwd, outDir, timeoutMs: PING_TIMEOUT_MS })
+    const res = await seat.run({ label: 'ping', prompt: PING_PROMPT, model: pingModel(), writable: false, extraDirs: [], cwd, outDir, timeoutMs: PING_TIMEOUT_MS })
     if (res.limits) keepClaudeLimits(data, res.limits)
     const limits = readClaudeLimits(data)
     const fresh = res.limits ? limits : null
@@ -53,6 +55,6 @@ export async function pingClaude(data: string, seat: Seat = claudeSeat(), now = 
 export function pingLine(p: Ping, ageMin: number | null): string {
   const was = ageMin === null ? 'nothing was known of them' : `they were ${ageMin} min old`
   const cost = p.costUsd === null ? '' : `, $${p.costUsd.toFixed(4)}`
-  if (!p.ok) return `Claude's figures: ${was}; a Haiku ping to bring them up to date failed (${p.error}): the old figures stand`
-  return `Claude's figures: ${was}, so a Haiku ping was made (${Math.round(p.ms / 1000)}s${cost}); they are now live. To change when: npm run engine -- room --set claude.ping-after=<minutes>, 0 never`
+  if (!p.ok) return `Claude's figures: ${was}; a ${pingName()} ping to bring them up to date failed (${p.error}): the old figures stand`
+  return `Claude's figures: ${was}, so a ${pingName()} ping was made (${Math.round(p.ms / 1000)}s${cost}); they are now live. To change when: npm run engine -- room --set claude.ping-after=<minutes>, 0 never`
 }

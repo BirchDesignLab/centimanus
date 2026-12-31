@@ -10,13 +10,15 @@ import { kitName, stampedProfile, waveTaskScript } from './kit.ts'
 import type { RunOptions } from './launch.ts'
 import { git, realOf } from './paths.ts'
 import { pathsOf } from './preflight.ts'
+import { modelsOf } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
+import { pingName } from './seats/claudeping.ts'
 
 // ---------- the three options ----------
 export type Gate = { show: boolean; expect?: string; runIdFile?: string }
 export const noGate = (): Gate => ({ show: false })
 
-const DIGEST = /^[0-9a-f]{64}(?:\.[0-9a-f]{48})?$/
+const DIGEST = /^[0-9a-f]{64}(?:\.[0-9a-f]{48}(?:\.ping)?)?$/
 
 // Takes one of the three from a command's own parser, which hands it the value that follows. False for
 // any other option. A parser asks for each option in its turn, so a value spelled like one stays a value.
@@ -42,7 +44,7 @@ export type Facts = {
   script: Array<string | null>
   args: unknown
   files: Array<[string, string | null]>
-  seats: { map: SeatMap; dispatched: Dispatched | null }
+  seats: { map: SeatMap; dispatched: Dispatched | null; models: unknown }
   cap: number
   repo: string
   branch: string | null
@@ -82,6 +84,12 @@ export function differs(expected: string, f: Facts): string | null {
   return `this is not the launch that was looked at: ${named.length ? `${named.join(', ')} ${named.length > 1 ? 'differ' : 'differs'}` : 'what differs cannot be told from the digest given'}. Nothing was started. Look again with --show`
 }
 
+// Behind the digest of a look that said a ping may come first. A start with none of it makes no ping
+// (preflight.ts): in a terminal a look is never too old by itself, and Claude's figures get so meanwhile.
+const PING = '.ping'
+export const withPing = (digest: string, said: boolean): string => (said ? `${digest}${PING}` : digest)
+export const saidPing = (expected: string): boolean => expected.endsWith(PING)
+
 // Every option of a launch, but for those whose content is a field of its own. What is left out is
 // named here, so an option added later is in the digest without anybody thinking of it.
 export function optionsOf(o: RunOptions, more: Record<string, unknown> = {}): Record<string, unknown> {
@@ -108,7 +116,7 @@ export function factsNow(o: { script: string; args: unknown; map: SeatMap; dispa
   const inputs = [...new Set(pathsOf(o.args, stampedProfile(task ?? o.script), kitName(o.script)).inputs.map((f) => path.resolve(o.cwd, f)))].sort()
   return {
     script: [fileHash(o.script), ...(task ? [fileHash(task)] : [])],
-    args: o.args, files: inputs.map((f) => [f, fileHash(f)]), seats: { map: o.map, dispatched: o.dispatched }, cap: o.cap,
+    args: o.args, files: inputs.map((f) => [f, fileHash(f)]), seats: { map: o.map, dispatched: o.dispatched, models: modelsOf(o.map, o.dispatched) }, cap: o.cap,
     repo: realOf(o.cwd), branch: said(['branch', '--show-current']), head: said(['rev-parse', 'HEAD']),
     follows: o.follows, then: o.then, options: o.options, review: o.review,
   }
@@ -141,5 +149,6 @@ export const LOOK_GOOD_MS = 10 * 60_000
 
 // What Claude's figures leave to the start, since a look makes no ping. `ageMin`: null when there are none.
 // `now`: they are too old as the look is made; else they will be within the time the look is good for.
-export const pingNote = (ageMin: number | null, now: boolean): string =>
-  `${ageMin === null ? "Nothing is known of Claude's windows" : `Claude's figures are ${ageMin} min old`}: the start ${now ? 'first makes one small paid Haiku call' : 'may make one small paid Haiku call first,'} for newer ones, not counted in the cap, and goes by what they show`
+// `falls`: Claude has no seat yet, and has one if the seats go to the fallback at the start.
+export const pingNote = (ageMin: number | null, now: boolean, falls = false): string =>
+  `${ageMin === null ? "Nothing is known of Claude's windows" : `Claude's figures are ${ageMin} min old`}: ${falls ? 'a start whose seats go to the fallback' : 'the start'} ${now && !falls ? `first makes one small paid ${pingName()} call` : `may make one small paid ${pingName()} call first,`} for newer ones, not counted in the cap, and goes by what they show`

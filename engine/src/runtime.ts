@@ -10,12 +10,14 @@ import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
 import type { Holding, Lock } from './checkout.ts'
 import { JOURNAL_FILE, Journal, hashOf, keyOf } from './journal.ts'
 import { keepRun } from './keep.ts'
+import { modelTierOf } from './kit.ts'
+import type { Ask, Dispatched } from './kit.ts'
 import { loadWorkflow } from './load.ts'
 import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, claimFolder, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats } from './preflight.ts'
+import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, claimFolder, everyRule, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats, tierReasons } from './preflight.ts'
 import type { Checked, Claim, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -24,6 +26,8 @@ import { beatLine } from './seats/heartbeat.ts'
 import type { Beat } from './seats/heartbeat.ts'
 import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
+import { isModelTier } from './seats/tiers.ts'
+import type { ModelTier } from './seats/tiers.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
 import { DEFAULT_VENDOR, VENDORS, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
@@ -32,8 +36,10 @@ import type { Writer } from './signals.ts'
 
 // Which seat runs an agent, chosen by the label the script gives it: an exact label first, then
 // the longest `prefix*` that fits, then the default. A rule may also replace the model or effort
-// the script asked for; a seat that is not Claude ignores the script's Claude model.
-export type SeatRule = { seat: string; model?: string; effort?: string }
+// the script asked for; a seat that is not Claude ignores the script's Claude model. In place of a
+// model it may name a tier (seats/tiers.ts), or `role`: the tier the call's own ask comes to (kit.ts,
+// modelTierOf). Never both (preflight.ts, tierReasons).
+export type SeatRule = { seat: string; model?: string; tier?: ModelTier | 'role'; effort?: string }
 // `codex`: what counts as room for Codex, and the rule its seats fall back to, for the whole run,
 // when it has none.
 // `claude`, and the same names under `codex`: how far each vendor's windows may be filled and what
@@ -46,7 +52,7 @@ export type SeatRule = { seat: string; model?: string; effort?: string }
 export type CallRule = SeatRule & { prompt?: string }
 export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; calls?: Record<string, CallRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: SeatRule }; claude?: Partial<Budget> }
 
-export type AgentOpts = { label?: string; model?: string; effort?: string; schema?: unknown; phase?: string; [k: string]: unknown }
+export type AgentOpts = { label?: string; model?: string; effort?: string; tier?: string; schema?: unknown; phase?: string; [k: string]: unknown }
 
 // The first call of a script that the run before does not answer, as a walk is handed it. `key` and
 // `label` are null for a call with no label, which is never matched.
@@ -132,6 +138,7 @@ export type RunSpec = {
   // and once more when the run has its checkout, from where nobody else's run can change it. A reason
   // refuses the launch.
   confirm?: () => string[]
+  pingSaid?: boolean // preflight.ts
   // Told that the run is registered, before its first call (--run-id-file). One that throws ends the run
   // there: whoever started it could not know which run it became.
   registered?: { file: string; write: () => void }
@@ -200,13 +207,37 @@ export function ruleFor(map: SeatMap, label: string, key?: string): SeatRule {
   return (prefix ? rules[prefix] : undefined) ?? map.default ?? { seat: DEFAULT_VENDOR }
 }
 
+// The model and effort a call is sent with: the one place a rule and what the call asks for meet, for
+// the run and for all that is shown before it. A tier's own effort counts only where neither names one.
+export function sentOf(rule: SeatRule, ask: Ask): { model?: string; effort?: string } {
+  const row = rowOf(rule.seat)
+  // A Claude seat with no model of its own goes by the script; one asked in tiers alone is sent its tier.
+  const own = row?.scriptModel && !rule.model && !ask.model ? ask.tier : undefined
+  const tier = rule.tier === 'role' ? modelTierOf(ask) : (rule.tier ?? own)
+  const fills = isModelTier(tier) ? row?.tiers[tier] : undefined
+  return { model: fills?.model ?? rule.model ?? (row?.scriptModel ? ask.model : undefined), effort: rule.effort ?? ask.effort ?? fills?.effort }
+}
+
+// The models a launch would really send, for its digest (show.ts): each call the kit says it makes, for
+// each rule that names a tier what fills it now, since a map that names one keeps no model, and for one that
+// leaves the model to the script what a tier asked there would get. And the ping that may come first.
+export const modelsOf = (map: SeatMap, dispatched: Dispatched | null): unknown => ({
+  calls: (dispatched ?? []).flatMap((p) => p.roles.flatMap((d) => d.labels.map((label) => [label, sentOf(ruleFor(map, label), d)]))),
+  tiers: everyRule(map).flatMap(([name, r]) => {
+    const row = rowOf(r.seat)
+    if (r.tier === undefined) return row?.scriptModel && !r.model ? [[name, row.tiers]] : []
+    return [[name, r.tier === 'role' ? row?.tiers : row?.tiers[r.tier]]]
+  }),
+  pings: [...new Set(everyRule(map).map(([, r]) => rowOf(r.seat)?.models.ping ?? null))],
+})
+
 // What is wrong with a launch itself, when no guard checks the rest.
 export function launchReasons(o: Pick<RunSpec, 'seats' | 'seatMap' | 'cap' | 'script'>): string[] {
   const reasons: string[] = []
   if (!fs.existsSync(o.script)) reasons.push(`the script does not exist: ${o.script}`)
   if (!Number.isInteger(o.cap) || o.cap < 1) reasons.push('the cap on paid attempts must be a whole number of 1 or more')
   for (const [name, rule] of rulesOf(o.seatMap)) if (!o.seats[rule.seat]) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${rule.seat}"`)
-  return reasons
+  return [...reasons, ...tierReasons(o.seatMap)]
 }
 
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 40)
@@ -301,7 +332,7 @@ function removeRequest(file: string): void {
 // What the checks before the first paid call are asked.
 const checksOf = (o: RunSpec): Launch => ({
   script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh,
-  ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
+  ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.pingSaid === undefined ? {} : { pingSaid: o.pingSaid }), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
 })
 
 // The checks of a run and nothing of the run: no ping, no post, no run folder, no lock and no record.
@@ -908,7 +939,8 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       const seated = () => {
         const rule = ruleFor(st.seatMap, label, key)
         const seat = o.seats[rule.seat] as Seat // the launch check saw every rule's seat
-        return { seat, model: rule.model ?? (rowOf(seat.name)?.scriptModel ? opts.model : undefined), effort: rule.effort ?? opts.effort }
+        const { model, effort } = sentOf(rule, opts)
+        return { seat, model, effort }
       }
       let { seat, model, effort } = seated()
       // A vendor with no room: its seats go to the fallback the map names, this call's among them. Null
@@ -918,7 +950,9 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         if (!to || to.seat === vendor || !o.seats[to.seat]) return null
         st.seatMap = swapSeats(st.seatMap, vendor, to)
         ;({ seat, model, effort } = seated())
-        return `(${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+        // One that goes by the role or the script may give the next call another model.
+        const alone = to.tier === 'role' || !(to.tier ?? to.model)
+        return `(${alone ? 'this call on ' : ''}${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
       }
       let holds = 0
       let atOnce = false // whether it was already made again at once, its named reset having passed

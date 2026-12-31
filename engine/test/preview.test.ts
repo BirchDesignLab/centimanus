@@ -86,14 +86,14 @@ test("the preview shows every role the kit will dispatch, with the model and eff
   assert.match(String(withFallback), /ruler \(.*\): claude opus\/medium/)
 })
 
-test("--builds codex-only: the preview says each Codex role's effort, the kit's for the implementer, high for review, low for the head checks", () => {
+test("--builds codex-only: the preview says each Codex role's model and effort: the kit's tier and effort, high for review, low for the head checks", () => {
   const kit = installKit({ budget: 'lean' })
   const r = seats(path.join(kit, 'sdd-task.js'), { task: 1, maxRounds: 3 }, '--builds', 'codex-only')
   assert.equal(r.status, 0, r.err)
   assert.match(r.out, /implementer \(implementer, implementer-retry, implementer-continue\): codex gpt-6\.3-astra\/medium \(the kit's effort for the role\), sandbox workspace-write/)
   assert.match(r.out, /reviewer \(review\): codex gpt-6\.3-astra\/high, sandbox/)
-  assert.match(r.out, /verifyHead \(verify-head-impl, .*\): codex gpt-6\.3-astra\/low, sandbox/)
-  assert.match(r.out, /gate \(gate-0, .*\): codex gpt-6\.3-astra\/low \(the kit's effort for the role\)/)
+  assert.match(r.out, /verifyHead \(verify-head-impl, .*\): codex gpt-6-luna\/low, sandbox/)
+  assert.match(r.out, /gate \(gate-0, .*\): codex gpt-6-luna\/low \(the kit's effort for the role\)/)
   assert.doesNotMatch(r.out, /no effort\)/)
   if (process.env.SHOW_BANNER) console.log(r.out)
 })
