@@ -529,9 +529,12 @@ export function createGo(o: GoOptions): Go {
         shown.delete(run)
         if (release && (at === undefined || now() - at >= TICKET_MS)) return refused('see what it left first: that was not shown in the last ten minutes')
         const r = await o.engine.ask(['clear', run, ...(release ? ['--release'] : [])], CLEAR_MS)
-        const whole = clean(r.stdout).slice(0, LONGEST_LEFT)
+        const all = clean(r.stdout)
+        const whole = all.slice(0, LONGEST_LEFT)
         // Seen while it may be at work, it can leave more than was shown: that is no showing.
         if (r.code === 0 && !release && !NOT_RUNNING.test(whole)) return refused(`run ${run} may be at work, so its folder is not given back. What the engine says of it:\n${whole}`)
+        // Nor is one that is cut short.
+        if (r.code === 0 && !release && all.length > LONGEST_LEFT) return refused(`what run ${run} left is longer than can be shown here, so its folder is not given back from here. See it whole in a terminal: npm run engine -- clear ${run}. To give the folder back then: the same with --release. The first of it:\n${whole}`)
         if (r.code === 0 && !release) shown.set(run, now())
         return r.code === 0 ? { ok: true, line: whole } : refused((!r.timedOut && whole) || wordsOf(r, 'the look at what it left'))
       }),

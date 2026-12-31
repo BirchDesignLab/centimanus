@@ -462,6 +462,17 @@ test('what a dead run left is shown whole, and its folder is given back only aft
   assert.deepEqual(ended.calls(), [])
 })
 
+test('what a dead run left that is longer than what is shown is no showing: it is given back in a terminal only', async (t) => {
+  const says = liveness({ owner: null } as ClearReport)
+  const b = bench(t, { plan: { ...PLAN, clear: { stdout: `${says}\n${'x'.repeat(63_999 - says.length)}` } } })
+  const clear = (release: boolean) => b.go.clear({ key: KEY, run: RUN, release })
+  assert.ok((await clear(false)).ok, 'as long as can be shown')
+  b.plan({ ...PLAN, clear: { stdout: `${says}\n${'x'.repeat(64_000 - says.length)}` } })
+  no(await clear(false), new RegExp(`npm run engine -- clear ${RUN}\\. .*--release`))
+  no(await clear(true), /see what it left first/)
+  assert.equal(b.calls().filter((c) => c.includes('--release')).length, 0)
+})
+
 test('decisions are held to their form and to one length together, and a body that says two ways is refused', () => {
   const d = (over: object = {}): object => ({ item: 'S1', decision: 'fix', reason: 'r', ...over })
   const input = (what: object) => lookInput({ key: KEY, what })
