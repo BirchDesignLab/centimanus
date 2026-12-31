@@ -590,9 +590,19 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 
 ## worktree-links.mjs, 12-31-26
 
-`node scripts/probes/worktree-links.mjs`. Asked: how does git take a link to a folder in a worktree (#53)? In throwaway repositories under `sandbox/`, each with an ignored `node_modules` and a worktree with a link to it. It pays for nothing. Windows 11, git 2.53.0.windows.2, the link a junction:
+`node scripts/probes/worktree-links.mjs`. Asked: how does git take a link to a folder in a worktree (#53), as a junction and as a true symlink? In throwaway repositories under `sandbox/`, each with ignored folders and a worktree with links to them, one at the top and one a folder down. It pays for nothing. Windows 11 with Developer Mode on, git 2.53.0.windows.2:
 
-- **Removing the worktree deletes what is behind the link.** `git worktree remove` did it without `--force` too, said nothing and ended with 0. With the link taken off first, the main checkout kept its folder.
-- **`git clean -fdx` in the worktree** left what is behind the link alone.
-- **Git goes through a junction as through a folder.** `ls-files --others` lists the files behind it, so what is listed is not known to be in the checkout. A rule `node_modules/` matches the junction, and the tree is clean. With no rule it shows as `?? node_modules/`.
-- **Not looked at:** macOS and Linux, where git takes a symlink for a file and that rule does not match it, a true symlink on Windows, other git versions.
+| | junction | true symlink |
+| --- | --- | --- |
+| `git worktree remove` | **deletes** what is behind it | keeps it |
+| `git worktree remove --force` | **deletes** what is behind it | keeps it |
+| `git clean -fdx` in the worktree | keeps it | keeps it |
+| rule `node_modules/` | matches, the tree is clean | does not match: `?? node_modules` |
+| rule `node_modules` | matches | matches |
+| `ls-files --others` | lists the files behind it | lists the link alone |
+
+- Each removal ended with 0 and said nothing, also the ones that deleted.
+- The true symlink did the same with `core.symlinks` set to false.
+- So `folder` makes a true symlink and never a junction, and puts its exact path into `info/exclude` where no rule matches it.
+- **Node shows the two alike** (`lstat` and `readlink`, Node 24.22.1), so a link that was there already is not known to be either.
+- **Not looked at:** macOS and Linux, other git versions, Windows without Developer Mode.
