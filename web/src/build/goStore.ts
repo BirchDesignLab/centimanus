@@ -45,7 +45,8 @@ export const type = (key: string, change: Partial<Typed>): void => {
 }
 
 const why = (lead: string, words = ''): Pick<Box, 'error'> => ({ error: { lead, words } })
-const heard = (a: { ok: boolean; key?: boolean; error?: string }): void => {
+/** What an answer says of the key. */
+export const heard = (a: { ok: boolean; key?: boolean; error?: string }): void => {
   refusedKey = a.ok ? null : a.key ? (a.error ?? null) : refusedKey
 }
 

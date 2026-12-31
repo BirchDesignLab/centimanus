@@ -3,8 +3,8 @@
 // network, no clock. What it says comes from the server's answer; what is not known is said as that,
 // and is never drawn as done, ready or waiting.
 
-import type { WorkBlocker, WorkProgramAnswer, WorkProgramRow, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
-import { ago } from '../time.ts'
+import type { Ahead, WorkBlocker, WorkProgramAnswer, WorkProgramRow, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
+import { ago, clock } from '../time.ts'
 
 const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten']
 const number = (n: number): string => NUMBERS[n] ?? String(n)
@@ -189,7 +189,8 @@ export type Sentence = { lead: string; warm: string; rest: string; under: string
 const unsureOf = (view: WorkView): boolean => view.waiting.unsure.length > 0 || view.problems.length > 0
 const things = (n: number): string => `${number(n)} ${n === 1 ? 'thing' : 'things'}`
 
-export function sentence(view: WorkView, supposed: ReadonlySet<string>, stale: Stale | null): Sentence {
+/** `more`: what waits on you beside the items of the view. */
+export function sentence(view: WorkView, supposed: ReadonlySet<string>, stale: Stale | null, more = 0): Sentence {
   if (supposedItems(view, supposed).length > 0) {
     const { start, yours } = freed(view, supposed)
     const starts = list(start.map((id) => named(view, id)))
@@ -201,7 +202,7 @@ export function sentence(view: WorkView, supposed: ReadonlySet<string>, stale: S
     return { lead: 'Then ', warm: starts || mine, rest, under, supposing: true }
   }
 
-  const n = view.waiting.items.length
+  const n = view.waiting.items.length + more
   const unsure = unsureOf(view)
   const blind = unsure || view.sources.some((s) => !s.known)
   const allDone = !blind && view.steps.every((s) => s.eligibility.kind === 'done')
@@ -337,16 +338,31 @@ export function pickOf(view: WorkView, chosen: string | null): string | null {
 
 // ---------- the rows ----------
 
+/** The go-ahead there is or was last, where it is this build's. */
+export const aheadOf = (a: Ahead | null, b: BuildName): Ahead | null => (a !== null && a.project === b.project && a.program === b.name ? a : null)
+
+/** Whether one that is over left a step that is not done. */
+export const leftOver = ({ live, left }: Ahead, view: WorkView | null): boolean => !live && (view === null ? left.length > 0 : view.steps.some((s) => left.includes(s.step) && s.eligibility.kind !== 'done'))
+/** Whether it waits on you then: it stopped, or a start of the inbox ended it. That it was given so long, or that you ended it, you know. */
+export const stopWaits = (a: Ahead, view: WorkView | null): boolean => (a.ended?.how === 'stop' || a.ended?.how === 'restart') && leftOver(a, view)
+
 export type RowWords = { text: string; tone: 'plain' | 'warm' | 'clay' }
 
-/** What a row says: what waits, or until its view is read how many steps the program has. */
-export function rowWords(row: WorkProgramRow, held: Held | undefined): RowWords {
+/** What a row says: what waits, or until its view is read how many steps the program has. Before it, a go-ahead that is live or stopped. */
+export function rowWords(row: WorkProgramRow, held: Held | undefined, ahead: Ahead | null = null): RowWords {
+  const mine = aheadOf(ahead, row)
+  const stopped = mine !== null && stopWaits(mine, held?.answer?.known ? held.answer.view : null)
+  const { text, tone } = plainWords(row, held, stopped ? 1 : 0)
+  if (mine?.live) return { text: `Go-ahead until ${clock(mine.look.until)} · ${text}`, tone }
+  return stopped ? { text: `Go-ahead stopped · ${text}`, tone: tone === 'plain' ? 'warm' : tone } : { text, tone }
+}
+function plainWords(row: WorkProgramRow, held: Held | undefined, more: number): RowWords {
   if (row.trouble?.is === 'unreadable') return { text: 'Cannot be read', tone: 'clay' }
   if (row.trouble?.is === 'split') return { text: 'In two versions', tone: 'clay' }
   const a = held?.answer
   if (!held || !a) return { text: row.steps === null ? 'Not known' : `${row.steps} ${row.steps === 1 ? 'step' : 'steps'}`, tone: 'plain' }
   if (!a.known) return { text: 'Not known', tone: 'clay' }
-  const n = a.view.waiting.items.length
+  const n = a.view.waiting.items.length + more
   const unsure = unsureOf(a.view)
   const stale = staleOf(held) !== null
   if (n > 0) return { text: `${things(n)} ${stale ? 'waited' : n === 1 ? 'waits' : 'wait'} on you${unsure ? ', maybe more' : ''}`, tone: 'warm' }

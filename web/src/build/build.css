@@ -596,3 +596,56 @@
     gap: 0;
   }
 }
+
+/* ---------- run until it needs me ---------- */
+
+.ahead {
+  margin: 22px 0;
+}
+
+.ahead .group__head {
+  padding: 0 0 6px;
+}
+
+.ahead .go__check {
+  margin: 0;
+}
+
+.ahead__steps,
+.ahead__runs {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ahead__steps li {
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+}
+
+.ahead__given {
+  margin: 8px 0 4px 26px;
+}
+
+.ahead__runs {
+  margin: 0;
+}
+
+.ahead__runs li + li {
+  margin-top: 4px;
+}
+
+.ahead__runs a {
+  overflow-wrap: anywhere;
+}
+
+.ahead__is {
+  margin: 8px 0;
+  font-size: 17px;
+  color: var(--ink);
+}
+
+.ahead__act {
+  margin: 10px 0;
+}

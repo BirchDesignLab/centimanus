@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Detail, Digest, Group, Inbox, Row, WireAnswer } from '../../server/src/types.ts'
 import { act, getDetail, getInbox, getSince, getWire, postLooked } from './api.ts'
 import type { Action } from './api.ts'
+import { readAhead } from './build/aheadStore.ts'
 import { BuildRows } from './build/BuildRows.tsx'
 import { BuildSheet } from './build/BuildSheet.tsx'
 import { useBuilds } from './build/useBuilds.ts'
@@ -100,6 +101,7 @@ export function App() {
   }
 
   const load = useCallback(async (): Promise<void> => {
+    void readAhead()
     try {
       const next = await getInbox()
       openedAt.current ??= next.now
