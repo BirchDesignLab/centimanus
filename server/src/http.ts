@@ -22,7 +22,7 @@ import { noState, talkInput } from './talk.ts'
 import type { Talk, TalkAnswer } from './talk.ts'
 import { actInput, lookInput, startInput } from './go.ts'
 import type { Go, HookEvent, KeyCheck, TrailKind, Wire, WireAnswer, Work } from './types.ts'
-import { agentsOf, buildDetail, buildInbox, claimedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
+import { agentsOf, buildDetail, buildInbox, claimedBy, followedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 import { answerInput } from './wire.ts'
 import { workName } from './work.ts'
@@ -424,7 +424,7 @@ export function createApp(o: AppOptions): App {
       o.desktop.refresh(now())
       const c = context()
       // A thread's row counts its helpers, which are sessions of their own.
-      const detail = buildDetail(state, { ...c, agents: agentsOf(o.store.all(), c.now, c.unread) }, o.store.trailPage(id, { limit: TRAIL_FIRST, kinds: TRAIL_KEY }).items, o.store.trailCounts(id))
+      const detail = buildDetail(state, { ...c, followed: followedBy(o.store.all()), agents: agentsOf(o.store.all(), c.now, c.unread) }, o.store.trailPage(id, { limit: TRAIL_FIRST, kinds: TRAIL_KEY }).items, o.store.trailCounts(id))
       return detail ? json(res, 200, detail) : json(res, 404, { error: 'no such session' })
     }
 

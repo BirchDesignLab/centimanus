@@ -30,7 +30,7 @@ import { engineChild } from '../server/src/child.ts'
 import { createGo, runWaits } from '../server/src/go.ts'
 import { leftFor } from '../server/src/left.ts'
 import { writeEngineRun } from './demo-engine.mjs'
-import { writeAskingRun } from './demo-go.mjs'
+import { writeStoppedRuns } from './demo-go.mjs'
 import { createDemoWire } from './demo-wire.mjs'
 import { createDemoWork } from './demo-work.mjs'
 import { Store } from '../server/src/store.ts'
@@ -224,7 +224,7 @@ const runNow = {
 }
 // The engine run is read as the real inbox reads one; the other two are the cut runs above.
 writeEngineRun(dataDir, now)
-writeAskingRun(dataDir, now)
+writeStoppedRuns(dataDir, now)
 let notify = () => {}
 const engine = createEngineRuns({ store, dir: dataDir, onChange: () => notify() })
 const real = createRuns({ store, engine })

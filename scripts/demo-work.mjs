@@ -41,6 +41,7 @@ const CHECKOUT = {
     { id: 'images', kind: 'session', branch: 'checkout-images', on: 'codex', brief: 'docs/briefs/images.md', cap: 1, needs: ['merged:totals'], what: 'resize the product images' },
     { id: 'tax', kind: 'wave', tasks: '4,5', branch: 'checkout-tax', cap: 10, needs: ['merged:totals'], what: 'tax by country' },
     { id: 'emails', kind: 'session', branch: 'checkout-emails', on: 'codex', model: 'gpt-6.3-astra', effort: 'medium', brief: 'docs/briefs/receipt-email.md', cap: 2, needs: ['merged:totals'], what: 'the receipt email' },
+    { id: 'labels', kind: 'session', branch: 'checkout-labels', on: 'codex', brief: 'docs/briefs/labels.md', cap: 2, needs: ['merged:totals'], what: 'the delivery labels' },
     { id: 'try-it', kind: 'you', needs: ['merged:totals'], what: 'try the checkout on a phone' },
     { id: 'launch', kind: 'wave', tasks: '7', branch: 'checkout-launch', cap: 6, needs: ['merged:address', 'merged:summary'], what: 'switch the new checkout on' },
     { id: 'gift-cards', kind: 'session', branch: 'checkout-gift-cards', on: 'claude', needs: ['merged:totals', 'ruled:gift-card-refunds'], what: 'gift cards' },

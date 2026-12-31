@@ -12,7 +12,7 @@ import type { App } from '../src/http.ts'
 import { createReads } from '../src/reads.ts'
 import type { Reads } from '../src/reads.ts'
 import { Store } from '../src/store.ts'
-import type { Inbox } from '../src/types.ts'
+import type { Detail, Inbox } from '../src/types.ts'
 
 const TOKEN = 'test-token-0123456789abcdefghij'
 const RUN = 'en_abc123'
@@ -230,4 +230,14 @@ test("what a run left is read from the folder it is registered with, and from no
   assert.deepEqual(await left(RUN), [200, { known: true, decide: [], others: [], more: 0, problem: null, asIs: null }])
   assert.equal((await left(RUN, 'POST'))[0], 405)
   for (const id of ['en_unlisted1', runDir, '../engine-runs/en_abc123']) assert.equal((await left(id))[0], 404, id)
+})
+
+test('a run that a later one in its checkout went on from is said to be, also opened by itself', async () => {
+  const detail = async (id: string) => (JSON.parse((await request('GET', `/api/sessions/${id}`)).text) as Detail).row.engine?.followed
+  const [id, next] = ['en_later00001', fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-run-'))]
+  clock += 60_000
+  fs.writeFileSync(path.join(next, 'journal.jsonl'), lines(3).replaceAll(RUN, id))
+  fs.writeFileSync(path.join(dir, 'engine-runs', `${id}.json`), JSON.stringify({ runId: id, runDir: next }))
+  await look({ runId: id })
+  assert.deepEqual([await detail(RUN), await detail(id)], [true, false])
 })
