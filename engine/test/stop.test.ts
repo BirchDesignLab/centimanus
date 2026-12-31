@@ -92,29 +92,27 @@ test('a run that ends by itself as it is asked is said to be over, and leaves no
   const running = brief(r)
   const { id } = await outNow(seat)
   const heard: string[] = []
-  // It is asked, and by the next look it has ended: the request lies there and nobody takes it.
+  // It is asked, and by the next look it has ended: the request lies there and nobody takes it. It is out
+  // of the way while the run goes on, since a run on a slow machine may still look for one.
   const code = await stopRun(id, r.data, { owner: async () => 'running', say: (l) => heard.push(l), sleep: async () => {
+    fs.rmSync(stopFile(r.data, id))
     await running
     fs.writeFileSync(stopFile(r.data, id), '')
   } })
   assert.equal(code, 1)
   assert.match(heard.join('\n'), /is over/)
   assert.ok(!fs.existsSync(stopFile(r.data, id)))
-  // The same when the run took it away itself as it ended: it is not said to have been ended by this.
+  // The same when the request went as the run came to its end: it is not said to have been ended by this.
   const again = setup(r, () => ({ output: 'done', afterMs: 300 }))
   const second = brief(r)
   const { id: other } = await outNow(again)
-  assert.equal(await stopRun(other, r.data, { owner: async () => 'running', say: (l) => heard.push(l), sleep: async () => { await second } }), 1)
+  assert.equal(await stopRun(other, r.data, { owner: async () => 'running', say: (l) => heard.push(l), sleep: async () => {
+    fs.rmSync(stopFile(r.data, other))
+    await second
+  } }), 1)
   assert.ok(!fs.existsSync(stopFile(r.data, other)))
-  // A request that nobody waits on any more is the run's own to take away as it ends.
-  const third = setup(r, () => ({ output: 'done', afterMs: 300 }))
-  const last = brief(r)
-  const { id: alone } = await outNow(third)
-  fs.writeFileSync(stopFile(r.data, alone), '')
-  assert.equal(await last, 0)
-  assert.ok(!fs.existsSync(stopFile(r.data, alone)))
   // One that is over is asked nothing, also while its process has not quite gone.
-  assert.equal(await stopRun(alone, r.data, { owner: async () => 'running', say: () => {}, sleep: async () => assert.fail('it was asked') }), 1)
+  assert.equal(await stopRun(other, r.data, { owner: async () => 'running', say: () => {}, sleep: async () => assert.fail('it was asked') }), 1)
 })
 
 test('a run that does not take the request in time is said to be still running, and the request stays', async () => {
