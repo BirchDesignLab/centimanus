@@ -164,9 +164,10 @@ const SEAT_TEXT: Record<Vendor, (r: SeatRule, o: Shown, kit?: Ask) => string> = 
     const byRole = !sent.model && r.tier !== undefined
     const on = byRole ? `codex, ${roleTier(r)}` : `codex ${sent.model ?? '(no model)'}`
     // A rule that names an effort pins it; one that names none leaves it to the call: the kit's for
-    // its role, when the role is known, else said as what it is.
+    // its role, when the role is known, else said as what it is. A known role's tier has given its own
+    // effort by now, if it has one.
     if (effort) return `${on}${byRole ? ', effort ' : '/'}${effort}${!r.effort && kit?.effort ? " (the kit's effort for the role)" : ''}, ${sandbox}`
-    return `${on}, ${o.from === 'kit default' ? "the kit's effort per role" : 'the effort the script asks for'}${ownEffort(r)}, ${sandbox}`
+    return `${on}, ${o.from === 'kit default' ? "the kit's effort per role" : 'the effort the script asks for'}${kit ? '' : ownEffort(r)}, ${sandbox}`
   },
 }
 // What a rule says by itself, with no ask known: its model, or its tier's, and only the effort it names.

@@ -931,7 +931,9 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         if (!to || to.seat === vendor || !o.seats[to.seat]) return null
         st.seatMap = swapSeats(st.seatMap, vendor, to)
         ;({ seat, model, effort } = seated())
-        return `(${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+        // One that goes by the role or the script may give the next call another model.
+        const alone = to.tier === 'role' || !(to.tier ?? to.model)
+        return `(${alone ? 'this call on ' : ''}${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
       }
       let holds = 0
       let atOnce = false // whether it was already made again at once, its named reset having passed

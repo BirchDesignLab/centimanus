@@ -191,6 +191,33 @@ test("a tier on a role of a kit that does not speak them changes nothing of what
   assert.deepEqual(roles({ tier: 'top' }), roles({}))
 })
 
+// Codex's own setting decides then: the build tier has no effort, and the kit named none.
+test('a role with no effort, on a tier that has none, is not shown as if the tier had one', () => {
+  const dispatched: Dispatched = [{ who: 'k', roles: [{ role: 'a', labels: ['a'], model: 'sonnet' }, { role: 'b', labels: ['b'] }, { role: 'c', labels: ['c'], model: 'opus' }] }]
+  const lines = describeSeats({ default: { seat: 'codex', tier: 'role' } }, { cap: 9, lean: true, from: 'kit default', dispatched })
+  const of = (role: string): string => lines.find((l) => l.startsWith(`  ${role} (`)) ?? ''
+  for (const role of ['a', 'b']) assert.ok(of(role).startsWith(`  ${role} (${role}): codex gpt-6.3-astra, the kit's effort per role, sandbox`), of(role))
+  assert.ok(of('c').startsWith('  c (c): codex gpt-6.3-astra/high, sandbox'), of('c'))
+})
+
+test('a fallback that goes by the role or the script is said as the seat of this call, not of all', async () => {
+  const wall: FakeReply = { fail: "codex failed: You've hit your usage limit.", failure: 'exit' }
+  const asks: Call[] = [{ label: 'gate-0', model: 'sonnet', effort: 'low' }, { label: 'implementer', model: 'opus', effort: 'medium' }]
+  for (const [fallback, said, next] of [
+    [{ seat: 'claude', tier: 'role' }, 'this call on claude haiku/low', 'opus'],
+    [{ seat: 'claude' }, 'this call on claude sonnet/low', 'opus'],
+    [{ seat: 'claude', tier: 'top' }, 'claude opus/low', 'opus'],
+    [{ seat: 'claude', model: 'sonnet' }, 'claude sonnet/low', 'sonnet'],
+  ] as const) {
+    const dir = tmp('engine-run-')
+    const out: string[] = []
+    const seats = { claude: fakeSeat('claude', () => ({ output: 'ok' })), codex: fakeSeat('codex', () => wall) }
+    await run({ runId: 'en_falls', script: ASKS, args: { asks }, argsFile: null, seats, seatMap: { default: { seat: 'codex', tier: 'role' }, codex: { fallback } }, cap: 9, runDir: dir, cwd: dir, extraDirs: [], timeoutMs: 5000, say: (l) => out.push(l) })
+    assert.ok(out.some((l) => l.includes(`its seats go to the fallback (${said}) for the rest of the run`)), out.join('\n'))
+    assert.equal(seats.claude.calls[1]?.model, next)
+  }
+})
+
 test('both Codex models and the fallback in one run: reserved, printed and booked as each call was made', async () => {
   const r = repo()
   const wall: FakeReply = { fail: "codex failed: You've hit your usage limit.", failure: 'exit' }
