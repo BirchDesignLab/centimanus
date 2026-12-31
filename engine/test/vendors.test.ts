@@ -103,6 +103,12 @@ test('what a row says that its program reports is what its adapter reads', () =>
   assert.deepEqual(VENDORS.codex.reports, { dollars: codex.costUsd !== null, refusals: codex.denials !== null, context: rollout.context !== null })
 })
 
+// Claude's kept figures and its ping are the only ones there are. No type asks a second vendor for its own.
+test("only Claude's row is read from its last call, or has a ping", () => {
+  assert.deepEqual(VENDOR_NAMES.filter((v) => VENDORS[v].room === 'last call'), ['claude'], "it would write into Claude's kept file: first give it its own in runtime.ts (keepClaudeLimits after a call) and main.ts, holdCommand (readClaudeLimits, heard)")
+  assert.deepEqual(VENDOR_NAMES.filter((v) => VENDORS[v].models.ping !== null), ['claude'], "it would start Claude's ping: first keep the sign-in by vendor in preflight.ts (claudeIn, g.ping) and say whose ping it is in main.ts, branchCommand (askLines, claude:)")
+})
+
 // The conductor may not import the engine, so it has a list of its own.
 test("the conductor's vendors are the engine's", () => {
   const says = (on: string): string => JSON.stringify(parseProgram(JSON.stringify({ version: 1, name: 'p', project: 'p', steps: [{ id: 'a', kind: 'session', on }] })))
