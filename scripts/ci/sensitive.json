@@ -98,6 +98,13 @@
       "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back.",
       "files": ["server/src/child.ts", "server/src/go.ts", "server/src/left.ts", "web/src/build/goStore.ts"],
       "proofs": ["server/test/child.test.ts", "server/test/go.test.ts", "server/test/left.test.ts", "server/test/http-go.test.ts", "server/test/go-page.test.ts"]
+    },
+    {
+      "id": "S15",
+      "title": "What the engine pushes",
+      "why": "A client's name or a path of this machine that is pushed to a public repository cannot be taken back, and nobody reads what --then pushes: a name that gets past the look, or a look that failed taken for a clean one, is out for good.",
+      "files": ["engine/src/outgoing.ts"],
+      "proofs": ["engine/test/outgoing.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],

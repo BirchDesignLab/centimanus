@@ -1,0 +1,359 @@
+// What goes out is looked through first: what counts as going out, what is found in it and what is not, the
+// person's list, and the command. The names are made up. The checkouts and their origins are folders of this
+// test, and nothing is pushed anywhere else.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { beforeEach, test } from 'node:test'
+import { heldBack, lookThrough, noteOf, outgoingCommand, pushArgs, readList, repoOf, whatThen } from '../src/outgoing.ts'
+import type { Looked } from '../src/outgoing.ts'
+import { sh, tmp } from './helpers.ts'
+import { lane } from './review-shape.ts'
+
+const HOME = 'C:\\Users\\mira'
+beforeEach(() => {
+  process.env.USERPROFILE = HOME
+  process.env.HOME = HOME
+})
+
+type Lane = ReturnType<typeof lane>
+const listed = (r: { data: string }, list: unknown): void => fs.writeFileSync(path.join(r.data, 'outgoing.json'), typeof list === 'string' ? list : JSON.stringify(list))
+const names = (...texts: string[]): unknown => ({ names: texts.map((text) => ({ text })) })
+// A lane whose list has one name, `big fish` unless another is given.
+function world(list: unknown = names('big fish')): Lane {
+  const r = lane()
+  listed(r, list)
+  return r
+}
+const put = (r: Lane, file: string, what: string | Buffer): void => {
+  fs.mkdirSync(path.dirname(path.join(r.dir, file)), { recursive: true })
+  fs.writeFileSync(path.join(r.dir, file), what)
+}
+// One commit of the files given; its first twelve characters.
+function commit(r: Lane, files: Record<string, string | Buffer>, message = 'work'): string {
+  for (const [file, what] of Object.entries(files)) put(r, file, what)
+  sh(r.dir, 'add', '-A')
+  sh(r.dir, 'commit', '-q', '--allow-empty', '-m', message)
+  return sh(r.dir, 'rev-parse', 'HEAD').slice(0, 12)
+}
+const look = (r: Lane, branch = 'lane'): Looked => lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch, data: r.data })
+const places = (l: Looked): string[] => (l.is === 'found' ? l.places.map((p) => `${p.at}: ${p.want.says}`) : [`${l.is}${l.is === 'not known' ? `: ${l.why}` : ''}`])
+const FISH = '"big fish"'
+
+// ---------- what is looked through ----------
+test('each commit that origin does not have, by itself: its message, the lines it adds, the names of its files; and the branch', () => {
+  const r = world()
+  const one = commit(r, { 'a.txt': 'x\nthe Big Fish\n' }, 'work\n\nfor big-fish')
+  const two = commit(r, { 'a.txt': 'x\n' }, 'and out again')
+  const three = commit(r, { 'docs/BigFish.md': 'x\n' })
+  assert.deepEqual(places(look(r, 'a/big_fish')), [`commit ${one}, its message: ${FISH}`, `commit ${one}, a.txt line 2: ${FISH}`, `commit ${three}, the name of docs/BigFish.md: ${FISH}`, `the branch's name: ${FISH}`])
+  assert.ok(!places(look(r)).some((p) => p.includes(two)), 'a line that is taken out is no line that is added')
+})
+
+test('what origin is known to have is not looked through again, also on another branch of it, and a line that was there stays unsaid', () => {
+  const r = world()
+  commit(r, { 'a.txt': 'big fish\nx\n' })
+  sh(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/other')
+  const l = look(r)
+  assert.deepEqual([l.is, l.commits], ['clean', 0])
+  // Changed beside it, moved to another file, written again with other line ends.
+  commit(r, { 'a.txt': 'big fish\ny\n' })
+  sh(r.dir, 'mv', 'a.txt', 'b.txt')
+  commit(r, {})
+  commit(r, { 'b.txt': 'big fish\r\ny\r\n' })
+  assert.deepEqual([look(r).is, look(r).commits], ['clean', 3])
+  const again = commit(r, { 'b.txt': 'big fish\ny\nbig fish\n' })
+  assert.deepEqual(places(look(r)), [`commit ${again}, b.txt line 3: ${FISH}`])
+})
+
+test('of a merge, what the merge itself adds; the commits it merges are looked through as any', () => {
+  const r = world()
+  const at = sh(r.dir, 'rev-parse', 'HEAD')
+  commit(r, { 'a.txt': '1\n2\n' })
+  sh(r.dir, 'checkout', '-q', '-b', 'side', at)
+  commit(r, { 'b.txt': 'side\n' })
+  sh(r.dir, 'checkout', '-q', 'lane')
+  sh(r.dir, 'merge', '-q', '--no-ff', '-m', 'merged', 'side')
+  put(r, 'a.txt', '1\nbig fish\n2\n')
+  put(r, 'big-fish.txt', 'x\n')
+  sh(r.dir, 'add', '-A')
+  sh(r.dir, 'commit', '-q', '--amend', '--no-edit')
+  const merge = sh(r.dir, 'rev-parse', 'HEAD').slice(0, 12)
+  assert.deepEqual(places(look(r)).sort(), [`commit ${merge}, a.txt line 2: ${FISH}`, `commit ${merge}, the name of big-fish.txt: ${FISH}`])
+})
+
+// A merge of a signed tag keeps the tag's words in the commit, in a header of its own (`mergetag`).
+test("a merged tag's own words are looked through; who made the commit, and when, is not", () => {
+  const r = world()
+  const [tree, was] = [sh(r.dir, 'rev-parse', 'HEAD^{tree}'), sh(r.dir, 'rev-parse', 'HEAD')]
+  const by = 'Big Fish <big@fish.invalid> 1798746833 +0000'
+  const made = (tag: string): string => {
+    put(r, 'sandbox/commit', `tree ${tree}\nparent ${was}\nauthor ${by}\ncommitter ${by}\nmergetag object ${was}\n type commit\n tag v1\n tagger ${by}\n \n ${tag}\n\nmerged\n`)
+    return sh(r.dir, 'hash-object', '-t', 'commit', '-w', '--', path.join(r.dir, 'sandbox', 'commit'))
+  }
+  const at = (sha: string): string[] => places(lookThrough({ repo: r.dir, sha, branch: 'lane', data: r.data }))
+  assert.deepEqual(at(made('one of ours')), ['clean'])
+  const named = made('one of big fish')
+  assert.deepEqual(at(named), [`commit ${named.slice(0, 12)}, its message: ${FISH}`])
+})
+
+test('a renamed file is named by its new name, and one that is taken away is not', () => {
+  const r = world()
+  commit(r, { 'plain.txt': 'one\ntwo\nthree\n', 'big fish.txt': 'four\nfive\nsix\n' })
+  sh(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/lane')
+  sh(r.dir, 'mv', 'plain.txt', 'big_fish_\u00e9 "x".txt'.replace(/"/g, process.platform === 'win32' ? '\'' : '"'))
+  sh(r.dir, 'rm', '-q', 'big fish.txt')
+  const c = commit(r, {})
+  assert.deepEqual(places(look(r)).map((p) => p.replace(/[é'"]/g, '')), [`commit ${c}, the name of big_fish_ x.txt: big fish`])
+})
+
+test('a file is told to be text by its bytes: UTF-16 is read, .gitattributes hides nothing, a line may be long; what is no text is counted', () => {
+  const r = world()
+  const wide = (t: string, bom = true): Buffer => Buffer.from(`${bom ? '\uFEFF' : ''}${t}`, 'utf16le')
+  const long = `${'x '.repeat(600_000)}big fish${' y'.repeat(600_000)}`
+  const c = commit(r, {
+    '.gitattributes': '*.lock binary\n', 'a.lock': 'big fish\n', 'b.txt': wide('one\r\nbig fish\r\n'), 'c.txt': wide('big fish\n').swap16(), 'd.txt': wide('big fish\n', false),
+    'e.txt': `one\n${long}\n`, 'f.txt': Buffer.from('caf\u00e9 big fish\r\n', 'latin1'), 'g.png': Buffer.from('\x89PNG\0\0big fish', 'latin1'), 'h.dat': 'version https://git-lfs.github.com/spec/v1\noid sha256:1\nsize 3\n',
+  })
+  assert.deepEqual(places(look(r)), ['a.lock line 1', 'b.txt line 2', 'c.txt line 1', 'd.txt line 1', 'e.txt line 2', 'f.txt line 1'].map((p) => `commit ${c}, ${p}: ${FISH}`))
+  assert.equal(look(r).unread, 2)
+  assert.match(heldBack(look(r), false)?.lines.at(-1) ?? '', /Not read, but for the name: 2 files with no text/)
+})
+
+test('a file that is too large to read is not known, and one that is no text is only counted', () => {
+  const r = world()
+  const big = Buffer.alloc(21 * 1024 * 1024, 'a')
+  const c = commit(r, { 'big.txt': big })
+  const l = look(r)
+  assert.deepEqual([l.is, l.is === 'not known' && l.why, l.is === 'not known' && l.detail], ['not known', 'a file is over 20 MB, which is too large to look through', `commit ${c}, big.txt`])
+  const t = world()
+  big[3] = 0
+  commit(t, { 'big.bin': big })
+  assert.deepEqual([look(t).is, look(t).unread], ['clean', 1])
+})
+
+test('a link is read for where it points, and a submodule is only named', () => {
+  const r = world()
+  const blob = sh(r.dir, 'hash-object', '-w', '--', path.join(r.dir, 'README.md'))
+  assert.ok(blob)
+  put(r, 'to', '/c/Users/mira/x')
+  const to = sh(r.dir, 'hash-object', '-w', '--no-filters', '--', path.join(r.dir, 'to'))
+  fs.rmSync(path.join(r.dir, 'to'))
+  sh(r.dir, 'update-index', '--add', '--cacheinfo', `120000,${to},link`, '--cacheinfo', `160000,${'1'.repeat(40)},big-fish`)
+  sh(r.dir, 'commit', '-q', '-m', 'both')
+  assert.deepEqual(places(look(r)).map((p) => p.replace(/^commit \w+, /, '')), [`the name of big-fish: ${FISH}`, 'link line 1: the path of your home folder'])
+})
+
+test("what `git replace` shows in a commit's place is not what goes out", () => {
+  const r = world()
+  const c = commit(r, {}, 'for big fish')
+  const clean = sh(r.dir, 'commit-tree', '-m', 'nothing', '-p', 'HEAD~1', 'HEAD^{tree}')
+  sh(r.dir, 'replace', 'HEAD', clean)
+  assert.deepEqual(places(look(r)), [`commit ${c}, its message: ${FISH}`])
+})
+
+test('where it cannot be told what origin has, or git or the list fails, it is not clean', () => {
+  const cases: Array<[(r: Lane) => void, RegExp]> = [
+    [(r) => { for (const ref of sh(r.dir, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/').split('\n').filter((x) => !x.endsWith('HEAD'))) sh(r.dir, 'update-ref', '-d', ref) }, /nothing is known here of what origin has/],
+    [(r) => sh(r.dir, 'remote', 'remove', 'origin'), /no remote named origin/],
+    [(r) => sh(r.dir, 'remote', 'set-url', '--push', 'origin', 'https://example.invalid/some/where.git'), /read from one address and pushed to another/],
+    [(r) => listed(r, '{'), /the list .* cannot be read, so nothing is pushed: it is not JSON/],
+    [(r) => fs.rmSync(path.join(r.dir, '.git', 'objects', sh(r.dir, 'rev-parse', 'HEAD:a.txt').replace(/^(..)/, '$1/')), { force: true }), /not in this checkout/],
+  ]
+  for (const [spoil, why] of cases) {
+    const r = world()
+    commit(r, { 'a.txt': 'one of its own\n' })
+    assert.equal(look(r).is, 'clean')
+    spoil(r)
+    assert.match(places(look(r)).join(), why)
+  }
+  const r = world()
+  assert.equal(lookThrough({ repo: r.dir, sha: '--all', branch: 'lane', data: r.data }).is, 'not known')
+  assert.equal(lookThrough({ repo: path.join(r.dir, 'none'), sha: r.head, branch: 'lane', data: r.data }).is, 'not known')
+})
+
+// ---------- what is looked for ----------
+test('a name is found whatever its case and what is between its words, but not inside a longer word', () => {
+  const r = lane()
+  for (const [name, yes, no] of [
+    ['big fish', ['big fish', 'BIG-FISH', 'bigfish', 'big_fish', 'BigFish', 'myBigFishTank', 'big\u00a0fish', 'big\u2011fish', 'bigfish2', 'HTTPBigFish', 'BIGFISHes', 'x/bigfish.md'], ['bigfishes', 'abigfish', 'big fishing', 'big.fish', 'MYBIGFISHTANK']],
+    ['BigFish', ['big fish', 'big-fish', 'bigfish'], ['bigfishes']],
+    ['art', ['art', 'my-art', 'ART', 'modernArt', 'artRoom', 'art3'], ['start', 'Start', 'artist', 'STARTS', 'party']],
+    ['ACME', ['acme', 'ACMETools', 'ACMEtools', 'acme_x'], ['acmes', 'lacme']],
+    ['area 51', ['area51', 'Area-51x'], ['area 512']],
+    ['zo\u00eb', ['Zoe\u0308', 'ZO\u00cb'], ['zoe']],
+    ['a.b (c)', ['A.B (C)'], ['axb (c)']],
+    ['\u5c71\u7530', ['\u5c71\u7530\u3055\u3093'], ['\u5c71']],
+  ] as const) {
+    // Each on a line of its own, those that are to be found first.
+    listed(r, names(name))
+    const c = commit(r, { [`${name.length}.txt`]: `${[...yes, ...no].join('\n')}\n` })
+    assert.deepEqual(places(look(r)).filter((p) => p.includes(c)), yes.map((_, i) => `commit ${c}, ${name.length}.txt line ${i + 1}: ${JSON.stringify(name)}`))
+  }
+})
+
+test("a name that a line's end parts is found, in a message and in a file", () => {
+  const r = world()
+  const c = commit(r, { 'a.txt': 'one\nof the big\r\n  fish here\n' }, 'work\n\nmade for the big\nfish')
+  assert.deepEqual(places(look(r)), [`commit ${c}, its message: ${FISH}`, `commit ${c}, a.txt line 2: ${FISH}`])
+})
+
+test('with no list the paths of the home folder and of the main checkout are looked for, in each way they are written; the user name alone is not', () => {
+  const r = lane(true)
+  const main = path.dirname(fs.realpathSync.native(path.resolve(r.dir, sh(r.dir, 'rev-parse', '--git-common-dir'))))
+  const ways = (p: string): string[] => [p, p.replaceAll('\\', '/'), p.replace(/^(\w):/, '/$1').replaceAll('\\', '/'), p.replaceAll('\\', '\\\\'), p.toUpperCase(), `file:///${p.replaceAll('\\', '/').replace(':', '%3A')}/x`]
+  const c = commit(r, { 'home.txt': ways(HOME).join('\n'), 'main.txt': ways(main).join('\n'), 'not.txt': 'mira\nC:\\Users\\miranda\nC:/Users\n/home/mira\n' })
+  const want = (file: string, says: string): string[] => ways('').map((_, i) => `commit ${c}, ${file} line ${i + 1}: ${says}`)
+  assert.deepEqual(places(look(r)), [...want('home.txt', 'the path of your home folder'), ...want('main.txt', "the path of this checkout's main folder")])
+  // An empty list is no list.
+  for (const list of [{}, { names: [] }, { names: [], private: [] }]) {
+    listed(r, list)
+    assert.equal(places(look(r)).length, 12)
+  }
+})
+
+test("a checkout under the home folder is found by the home folder's path alone, once", () => {
+  const r = lane()
+  process.env.USERPROFILE = process.env.HOME = path.dirname(r.dir)
+  commit(r, { 'a.txt': `${r.dir}\n` })
+  assert.deepEqual(places(look(r)).map((p) => p.replace(/^commit \w+, /, '')), ['a.txt line 1: the path of your home folder'])
+})
+
+// ---------- which repository ----------
+test('which repository it is comes from its address, https or ssh', () => {
+  for (const url of ['https://github.com/Some/Where.git', 'https://github.com/some/where', 'https://me:t@github.com/some/where/', 'git@github.com:some/where.git', 'ssh://git@github.com/some/where.git', 'ssh://git@github.com:22/some/where', 'work:some/where.git']) assert.equal(repoOf(url), 'some/where', url)
+  for (const url of ['C:/some/where', 'C:\\some\\where', '/some/where', '../some/where', 'file:///some/where', 'https://example.invalid/a/b/c', 'https://example.invalid/where', '']) assert.equal(repoOf(url), null, url)
+})
+
+test('a name is not looked for in a repository it is excepted in, and nothing in a private one', () => {
+  const r = world({ names: [{ text: 'big fish', except: ['Some/Where'] }, { text: 'red door' }] })
+  commit(r, { 'a.txt': 'big fish\nred door\nC:/Users/mira\n' })
+  assert.equal(places(look(r)).length, 3, 'its origin is a folder, which has no such name')
+  sh(r.dir, 'remote', 'set-url', 'origin', 'git@github.com:some/where.git')
+  assert.deepEqual(places(look(r)).map((p) => p.replace(/^commit \w+, /, '')), ['a.txt line 2: "red door"', 'a.txt line 3: the path of your home folder'])
+  listed(r, { names: [{ text: 'red door' }], private: ['SOME/where'] })
+  assert.equal(look(r).is, 'private')
+  assert.equal(heldBack(look(r), false), null)
+  sh(r.dir, 'remote', 'set-url', 'origin', 'git@github.com:some/where-else.git')
+  assert.equal(look(r).is, 'found')
+  // A damaged list says of no repository that it is private.
+  listed(r, '{ "private": ["some/where-else"], "name": [] }')
+  assert.equal(look(r).is, 'not known')
+})
+
+// ---------- the list ----------
+test('a list that is damaged is said to be, without a word of what is in it; a text that would be found everywhere is damage', () => {
+  const data = tmp('engine-list-')
+  assert.deepEqual(readList(data), { file: path.join(data, 'outgoing.json'), exists: false, list: { names: [], private: [] }, problem: null })
+  for (const bad of ['big fish', '{"names":[{"text":"big fish"}', '[]', '"big fish"', '{"name":[{"text":"big fish"}]}', '{"names":["big fish"]}', '{"names":{"text":"big fish"}}', '{"names":[{"text":""}]}', '{"names":[{"text":" - "}]}', '{"names":[{"text":"big fish","except":"a/b"}]}', '{"names":[{"text":"big fish","except":["big fish"]}]}', '{"names":[{"text":"big fish","but":[]}]}', '{"private":"a/b"}', '{"private":["big fish"]}', '{"names":null}']) {
+    listed({ data }, bad)
+    const { problem } = readList(data)
+    assert.match(problem ?? '', /^the list of what may not go out cannot be read, so nothing is pushed: /, bad)
+    assert.doesNotMatch(problem ?? '', /fish/i, bad)
+  }
+  // As an editor on Windows writes it.
+  listed({ data }, '\uFEFF{"names":[{"text":"big fish"}]}')
+  assert.equal(readList(data).list.names.length, 1)
+})
+
+test('the command adds, excepts, drops and hides, whole or not at all, and lists what is looked for', () => {
+  const data = path.join(tmp('engine-list-'), 'data')
+  const said: string[] = []
+  const go = (...argv: string[]): number => outgoingCommand(argv, data, (l) => said.push(l))
+  const file = (): unknown => JSON.parse(fs.readFileSync(path.join(data, 'outgoing.json'), 'utf8'))
+  assert.equal(go('--add', 'big fish'), 0)
+  assert.equal(go('--add', 'red door', '--except', 'a/b', '--except', 'c/d'), 0)
+  assert.equal(go('--add', 'Big-Fish', '--except', 'a/b'), 0)
+  assert.equal(go('--private', 'e/f'), 0)
+  assert.deepEqual(file(), { names: [{ text: 'big fish', except: ['a/b'] }, { text: 'red door', except: ['a/b', 'c/d'] }], private: ['e/f'] })
+  said.length = 0
+  assert.equal(go(), 0)
+  assert.match(said.join('\n'), /name 1: "big fish", but not in a\/b\n {2}name 2: "red door", but not in a\/b, c\/d\n {2}the path of your home folder: C:\\Users\\mira\n[^]*private .*: e\/f\n/)
+  assert.equal(go('--drop', 'BIG FISH'), 0)
+  assert.equal(go('--not-private', 'E/F'), 0)
+  assert.deepEqual(file(), { names: [{ text: 'red door', except: ['a/b', 'c/d'] }], private: [] })
+  for (const [argv, why] of [[['--drop', 'big fish'], /not on the list/], [['--add', ''], /needs a value/], [['--add', '--'], /a letter or a digit/], [['--add'], /needs a value/], [['--private', 'e'], /owner\/repo/], [['--except', 'a/b'], /goes with --add/], [['--add', 'x', '--except', 'b'], /owner\/repo/], [['--add', 'x', '--drop', 'red door'], /one thing at a time/], [['x', 'y'], /unexpected argument/]] as Array<[string[], RegExp]>) assert.throws(() => go(...argv), why)
+  assert.deepEqual(fs.readdirSync(data), ['outgoing.json'])
+  // What cannot be read is left as it is.
+  listed({ data }, '{"names":')
+  assert.throws(() => go('--add', 'x'), /it is not JSON/)
+  assert.equal(fs.readFileSync(path.join(data, 'outgoing.json'), 'utf8'), '{"names":')
+})
+
+test('--repo looks through the branch that is checked out: 0 when it is clean, 3 when something is found, 2 when it cannot be told', () => {
+  const r = world()
+  const said: string[] = []
+  const go = (): number => {
+    said.length = 0
+    return outgoingCommand(['--repo', r.dir], r.data, (l) => said.push(l))
+  }
+  assert.equal(go(), 0)
+  assert.match(said.join('\n'), /1 commit that origin does not have, and the branch's name\nnothing was found$/)
+  commit(r, { 'a.txt': 'big fish\n' })
+  assert.equal(go(), 3)
+  assert.match(said.join('\n'), /, a\.txt line 1: "big fish"/)
+  sh(r.dir, 'checkout', '-q', '--detach')
+  assert.equal(go(), 2)
+  sh(r.dir, 'checkout', '-q', 'lane')
+  listed(r, { private: ['a/b'] })
+  sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/a/b')
+  assert.equal(go(), 0)
+  assert.match(said.join('\n'), /on your private list/)
+})
+
+// ---------- what is said ----------
+test('at most twenty places are said and how many more, what to do, and the commands; said quietly there is no name in any of it', () => {
+  const r = world(names('red door', 'big fish'))
+  sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/some/where')
+  const c = commit(r, { 'a.txt': 'big fish\n'.repeat(23), 'x/big-fish.txt': 'red door\n' }, 'x')
+  const l = look(r, 'big-fish')
+  const byHand = (branch: string): string[] => [`git push origin x:refs/heads/${branch}`]
+  const loud = heldBack(l, false)
+  assert.match(loud?.why ?? '', /in 26 places$/)
+  assert.deepEqual([loud?.lines[0], loud?.lines[19], loud?.lines[20]], [`  commit ${c}, a.txt line 1: ${FISH}`, `  commit ${c}, a.txt line 20: ${FISH}`, '  and 6 more'])
+  const then = whatThen(l, false, byHand)
+  assert.deepEqual(then.slice(2), [
+    'where "big fish" may be public:', '  in some/where: npm run engine -- outgoing --add "big fish" --except some/where', '  everywhere: npm run engine -- outgoing --drop "big fish"',
+    `if it may go out as it is, push it by hand, which is free. In ${r.dir}:`, '  git push origin x:refs/heads/big-fish',
+  ])
+  assert.match(then[0] ?? '', /rewrite the commits/)
+  assert.match(then[1] ?? '', /give it another name/)
+  // Few enough that each kind of place is said.
+  const t = world(names('red door', 'big fish'))
+  commit(t, { 'x/big-fish.txt': 'red door\n' }, 'for big fish')
+  const q = look(t, 'big-fish')
+  const quiet = [heldBack(q, true)?.why, ...(heldBack(q, true)?.lines ?? []), ...whatThen(q, true, byHand)].join('\n')
+  assert.doesNotMatch(quiet, /fish|red|door/i)
+  for (const words of ['its message: name 2 of your list', 'the name of a file: name 2 of your list', 'that file line 1: name 1 of your list', "the branch's name: name 2 of your list", '--drop <name 2>', 'refs/heads/<the branch>']) assert.ok(quiet.includes(words), `${words}\n${quiet}`)
+})
+
+test('a name that is no plain text is not put into a command, and no file name moves the cursor', () => {
+  const r = world(names('big "$fish"'))
+  const l = look(r, 'x big "$fish"')
+  assert.deepEqual(places(l), [`the branch's name: ${JSON.stringify('big "$fish"')}`])
+  assert.ok(whatThen(l, false, () => []).includes('  everywhere: npm run engine -- outgoing --drop <name 1>'))
+})
+
+test('the note of a look counts the names and gives none', () => {
+  const r = world({ names: [{ text: 'big fish', except: ['some/where'] }, { text: 'red door' }] })
+  assert.match(noteOf(r.data, r.dir), /for 2 names of your list and the paths of your home folder and of this checkout's main folder/)
+  sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/some/where')
+  assert.match(noteOf(r.data, r.dir), /for 1 name of your list and/)
+  assert.doesNotMatch(noteOf(r.data, r.dir), /fish|door/)
+  listed(r, { private: ['some/where'] })
+  assert.match(noteOf(r.data, r.dir), /is not looked through .*on your private list/)
+  fs.rmSync(path.join(r.data, 'outgoing.json'))
+  assert.match(noteOf(r.data, r.dir), /for the paths of .*You have no list of names, so only these paths are looked for: npm run engine -- outgoing --add/)
+})
+
+// ---------- the push itself ----------
+test('the push takes the one commit, and no tag of it, whatever git is set to', () => {
+  const r = world()
+  const c = commit(r, {}, 'x')
+  sh(r.dir, 'tag', '-a', 'big-fish', '-m', 'for big fish')
+  sh(r.dir, 'config', 'push.followTags', 'true')
+  sh(r.dir, ...pushArgs(sh(r.dir, 'rev-parse', 'HEAD'), 'lane'))
+  assert.equal(sh(r.origin, 'for-each-ref', '--format=%(refname)'), 'refs/heads/lane\nrefs/heads/main')
+  assert.ok(sh(r.origin, 'rev-parse', 'lane').startsWith(c))
+})

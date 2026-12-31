@@ -1,0 +1,518 @@
+// What is looked for in what the engine is about to push, and the look itself. A name of the person's own
+// list, or a path of this machine, cannot be taken back once it is pushed. So each push of the engine is
+// asked here right before it goes (wave.ts, review.ts), and one that cannot be looked through does not go.
+//
+// It sees text: each commit's message, the lines it adds, the names of its files, and the branch's name. It
+// does not see pictures, packed files, files kept by git LFS, or a name that is written another way.
+//
+// The names stay on this machine: they are in the person's file and in what a terminal prints, and nowhere
+// else. A start of the page's is told their numbers (`quiet`), since what it prints is kept.
+
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { realOf, within } from './paths.ts'
+
+export const OUTGOING_FILE = 'outgoing.json'
+export const OUTGOING_USAGE = 'usage: npm run engine -- outgoing [--add <text> [--except owner/repo]... | --drop <text> | --private owner/repo | --not-private owner/repo | --repo <dir>]'
+const COMMAND = 'npm run engine -- outgoing'
+
+// ---------- the person's own list ----------
+export type Listed = { names: Array<{ text: string; except: string[] }>; private: string[] }
+export type ListRead = { file: string; exists: boolean; list: Listed; problem: string | null }
+
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+const isRepo = (v: unknown): v is string => typeof v === 'string' && /^[\w.-]+\/[\w.-]+$/.test(v)
+const isName = (v: unknown): v is string => typeof v === 'string' && /[\p{L}\p{N}]/u.test(v)
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+// Why a file's content is no list. It never says what is in it. A key that is not known is refused too: a
+// misspelled one would hold names that nobody looks for.
+function wrong(v: unknown): string | null {
+  if (!isObject(v)) return 'it is not an object'
+  if (Object.keys(v).some((k) => k !== 'names' && k !== 'private')) return 'it has a key that is neither names nor private'
+  if (v.private !== undefined && !(Array.isArray(v.private) && v.private.every(isRepo))) return 'private is not a list of repositories as owner/repo'
+  if (v.names === undefined) return null
+  if (!Array.isArray(v.names)) return 'names is not a list'
+  for (const [i, n] of (v.names as unknown[]).entries()) {
+    if (!isObject(n) || !isName(n.text)) return `name ${i + 1} has no text with a letter or a digit in it`
+    if (Object.keys(n).some((k) => k !== 'text' && k !== 'except')) return `name ${i + 1} has a key that is neither text nor except`
+    if (n.except !== undefined && !(Array.isArray(n.except) && n.except.every(isRepo))) return `the except of name ${i + 1} is not a list of repositories as owner/repo`
+  }
+  return null
+}
+
+export function readList(data: string): ListRead {
+  const file = path.join(data, OUTGOING_FILE)
+  const none: Listed = { names: [], private: [] }
+  const damaged = (why: string): ListRead => ({ file, exists: true, list: none, problem: `the list of what may not go out cannot be read, so nothing is pushed: ${why}. Mend ${file}` })
+  let text: string
+  try {
+    text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+  } catch (e) {
+    const { code } = e as { code?: string }
+    return code === 'ENOENT' ? { file, exists: false, list: none, problem: null } : damaged(`the file cannot be opened (${code ?? 'no reason'})`)
+  }
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    // Node's own words for this have a piece of the file in them.
+    return damaged('it is not JSON')
+  }
+  const why = wrong(json)
+  if (why) return damaged(why)
+  const { names = [], private: hidden = [] } = json as { names?: Array<{ text: string; except?: string[] }>; private?: string[] }
+  return { file, exists: true, list: { names: names.map((n) => ({ text: n.text, except: n.except ?? [] })), private: hidden }, problem: null }
+}
+
+// ---------- how a name and a path are found ----------
+// `name`: its number in the list, null for a path. `says`: what it is, as a terminal prints it.
+type Want = { name: number | null; says: string; re: RegExp }
+
+const escaped = (s: string): string => s.replace(/[^\p{L}\p{N}\p{M}]/gu, (c) => `\\u{${(c.codePointAt(0) as number).toString(16)}}`)
+
+// The words of a name, as they are parted by a space, a dash, an underscore or a new capital.
+const wordsIn = (text: string): string[] => text.normalize('NFC').split(/[\s_\p{Pd}]+|(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u).filter(Boolean)
+const nameRe = (text: string): RegExp => new RegExp(wordsIn(text).map(escaped).join('[\\s_\\p{Pd}]*'), 'giu')
+
+// A folder's path in each way it is written: either slash, doubled or not, a drive as `C:`, `/c` or `c%3A`.
+// Null for one that is a root alone, which is in every path.
+function pathRe(dirs: string[]): RegExp | null {
+  const SLASH = '(?:[\\\\/]|%5c|%2f)+'
+  const ways = dirs.flatMap((dir) => {
+    const parts = dir.normalize('NFC').split(/[\\/]+/).filter(Boolean)
+    const drive = /^([a-z]):$/i.exec(parts[0] ?? '')?.[1]
+    const rest = parts.slice(drive ? 1 : 0).map((p) => escaped(p).replaceAll('\\u{20}', '(?: |%20)')).join(SLASH)
+    return rest ? [`${drive ? `${drive}(?::|%3a)?` : ''}${SLASH}${rest}`] : []
+  })
+  return ways.length ? new RegExp(ways.join('|'), 'giu') : null
+}
+
+// Whether a word may begin or end right before t[i]. A new capital begins one, and so does what follows
+// capitals (`ACMEtools`). Letters with no case (`\p{Lo}`) are in no longer word here: many of their scripts
+// put no space between words.
+const [WORD, UPPER, LOWER, DIGIT] = [/[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{M}\p{N}]/u, /[\p{Lu}\p{Lt}]/u, /\p{Ll}/u, /\p{N}/u]
+function edge(t: string, i: number): boolean {
+  const [a, b] = [t[i - 1] ?? '', t[i] ?? '']
+  if (!WORD.test(a) || !WORD.test(b) || DIGIT.test(a) !== DIGIT.test(b)) return true
+  return UPPER.test(b) ? !UPPER.test(a) || LOWER.test(t[i + 1] ?? '') : UPPER.test(a) && UPPER.test(t[i - 2] ?? '')
+}
+
+// One for each want and line. `span`: the whole lines it stands on.
+type Hit = { want: Want; line: number; span: string }
+function hitsIn(texts: string[], wants: Want[]): Hit[] {
+  const out: Hit[] = []
+  const all = texts.map((x) => x.normalize('NFC'))
+  for (const want of wants) {
+    const lines = new Set<number>()
+    for (const t of all) {
+      let [line, at, next] = [1, 0, t.indexOf('\n')]
+      want.re.lastIndex = 0
+      for (let m = want.re.exec(t); m; m = want.re.exec(t)) {
+        const [from, to] = [m.index, m.index + m[0].length]
+        want.re.lastIndex = from + 1
+        if (!edge(t, from) || !edge(t, to)) continue
+        for (; next >= 0 && next < from; next = t.indexOf('\n', at)) [line, at] = [line + 1, next + 1]
+        if (lines.has(line)) continue
+        lines.add(line)
+        const end = t.indexOf('\n', to)
+        out.push({ want, line, span: t.slice(at, end < 0 ? t.length : end).replaceAll('\r', '') })
+      }
+    }
+  }
+  return out
+}
+
+// The hits that stand on lines a commit adds: a line that a parent has as often is not one.
+function added(now: Hit[], before: Hit[][]): Hit[] {
+  const key = (h: Hit): string => `${h.want.re.source}\n${h.span}`
+  const had = before.map((hits) => {
+    const n = new Map<string, number>()
+    for (const h of hits) n.set(key(h), (n.get(key(h)) ?? 0) + 1)
+    return n
+  })
+  return now.filter((h) => {
+    const old = had.filter((n) => (n.get(key(h)) ?? 0) > 0)
+    for (const n of old) n.set(key(h), (n.get(key(h)) as number) - 1)
+    return !old.length
+  })
+}
+
+// ---------- git ----------
+// What stops the look: `message` is fixed words, and `detail` may hold a name.
+class NotKnown extends Error {
+  detail: string
+  constructor(why: string, detail = '') {
+    super(why)
+    this.detail = detail
+  }
+}
+
+type Git = (args: string[], input?: string[]) => Buffer
+// Objects as they are pushed, whatever `git replace` shows in their place, and none is fetched for the look.
+const gitIn = (cwd: string): Git => (args, input) => {
+  const got = spawnSync('git', ['--no-replace-objects', ...args], { cwd, input: input ? `${input.join('\n')}\n` : '', env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, maxBuffer: Infinity, timeout: 300_000, windowsHide: true })
+  if (got.status !== 0) throw new NotKnown(`git ${args[0]} failed`, String(got.error?.message ?? got.stderr).trim())
+  return got.stdout
+}
+const linesOf = (b: Buffer): string[] => b.toString('utf8').split(/\r?\n/).filter(Boolean)
+const UNREAD = 'what git said of its files cannot be read'
+
+// owner/repo of an https or ssh address, in small letters. Null for any other address.
+export function repoOf(url: string): string | null {
+  const m = /^(?:https?|ssh):\/\/[^/]+\/+(.+)$/i.exec(url) ?? (url.includes('://') ? null : /^[^/\\:]{2,}:\/*(.+)$/.exec(url))
+  const said = m?.[1]?.replace(/\/+$/, '').replace(/\.git$/i, '')
+  return isRepo(said) ? said.toLowerCase() : null
+}
+
+function originOf(git: Git): string | null {
+  const urls = (how: string[]): string[] => {
+    try {
+      return linesOf(git(['remote', 'get-url', ...how, 'origin']))
+    } catch {
+      throw new NotKnown('there is no remote named origin')
+    }
+  }
+  const read = urls([])[0] as string
+  if (new Set([read, ...urls(['--push', '--all'])].map((u) => repoOf(u) ?? u)).size !== 1) throw new NotKnown('origin is read from one address and pushed to another, so what is there already cannot be told')
+  return repoOf(read)
+}
+
+// `blob`: null for a submodule, which holds no text of this repository. `olds`: the file in each parent.
+type Change = { path: string; blob: string | null; olds: string[] }
+
+// The files each commit changes; of a merge, those that are as in none of its parents. A renamed file is
+// held against the one it was, whose lines are out already or are named with the commit that added them.
+function changesOf(git: Git, commits: string[]): Map<string, Change[]> {
+  const all = new Map<string, Change[]>(commits.map((c) => [c, []]))
+  const said = git(['diff-tree', '--stdin', '-r', '-z', '-c', '-M', '--root', '--raw', '--no-abbrev', '--no-relative', '--ignore-submodules=none'], commits).toString('utf8').split('\0')
+  let of: Change[] | undefined
+  for (let i = 0; i < said.length - 1; i++) {
+    const s = said[i] as string
+    if (!s.startsWith(':')) {
+      of = all.get(s)
+      if (!of) throw new NotKnown(UNREAD)
+      continue
+    }
+    // `:` for each parent, their modes, the mode now, their blobs, the blob now, and what became of it.
+    const parents = /^:+/.exec(s)?.[0].length as number
+    const w = s.slice(parents).split(' ')
+    const [mode, blob, status] = [w[parents], w[2 * parents + 1], w[2 * parents + 2]]
+    if (parents === 1 && /^[RC]/.test(status ?? '')) i++
+    const name = said[++i]
+    if (!of || !mode || !blob || !status || !name) throw new NotKnown(UNREAD)
+    if (mode === '000000') continue
+    of.push({ path: name, blob: mode === '160000' ? null : blob, olds: w.slice(parents + 1, 2 * parents + 1).filter((o, n) => /[1-9a-f]/.test(o) && w[n] !== '160000') })
+  }
+  return all
+}
+
+const LONGEST = 20 * 1024 * 1024
+const AT_ONCE = 64 * 1024 * 1024
+// Each object with what is in it, null for one that is too large to read.
+function* objects(git: Git, oids: string[]): Generator<[string, Buffer | null]> {
+  if (!oids.length) return
+  const sizes = linesOf(git(['cat-file', '--batch-check'], oids)).map((l) => Number(/^[0-9a-f]+ \w+ (\d+)$/.exec(l)?.[1] ?? Number.NaN))
+  if (sizes.length !== oids.length || sizes.some(Number.isNaN)) throw new NotKnown('a part of it is not in this checkout')
+  let [some, sum]: [string[], number] = [[], 0]
+  for (const [i, oid] of oids.entries()) {
+    const size = sizes[i] as number
+    if (size > LONGEST) yield [oid, null]
+    else {
+      some.push(oid)
+      sum += size
+    }
+    if (!some.length || (sum < AT_ONCE && i < oids.length - 1)) continue
+    const all = git(['cat-file', '--batch'], some)
+    let at = 0
+    for (const o of some) {
+      const from = all.indexOf(10, at) + 1
+      const long = Number(all.toString('latin1', at, from).trim().split(' ')[2])
+      if (!from || !Number.isInteger(long) || from + long >= all.length) throw new NotKnown(UNREAD)
+      yield [o, all.subarray(from, from + long)]
+      at = from + long + 1
+    }
+    ;[some, sum] = [[], 0]
+  }
+}
+
+// The first of a file, for one that is too large to read whole.
+function firstOf(cwd: string, oid: string): Buffer {
+  const got = spawnSync('git', ['--no-replace-objects', 'cat-file', 'blob', oid], { cwd, maxBuffer: 8192, timeout: 60_000, windowsHide: true })
+  if (!got.stdout?.length) throw new NotKnown(UNREAD)
+  return got.stdout
+}
+
+// ---------- what is text ----------
+// Which of the two UTF-16 it is: by its first two bytes, or by every other byte being empty.
+function wide(b: Buffer): 'utf-16le' | 'utf-16be' | null {
+  const first = b.length > 1 ? b.readUInt16BE(0) : 0
+  if (first === 0xfffe) return 'utf-16le'
+  if (first === 0xfeff) return 'utf-16be'
+  const head = b.subarray(0, 8000)
+  let [even, odd] = [0, 0]
+  for (const [i, x] of head.entries()) if (x === 0) i % 2 ? odd++ : even++
+  return !even && odd > head.length / 4 ? 'utf-16le' : !odd && even > head.length / 4 ? 'utf-16be' : null
+}
+
+// A file's text, in both ways it may be meant where it is no whole UTF-8. Null for one that holds none: told
+// as git tells it, by its bytes, and not by what .gitattributes calls it.
+function textsOf(b: Buffer): string[] | null {
+  const as = wide(b)
+  if (as) {
+    const t = new TextDecoder(as).decode(b)
+    return t.includes('\0') ? null : [t]
+  }
+  if (b.subarray(0, 8000).includes(0) || b.toString('latin1', 0, 42).startsWith('version https://git-lfs.github.com/spec/')) return null
+  const t = b.toString('utf8')
+  return t.includes('\uFFFD') ? [t, b.toString('latin1')] : [t]
+}
+
+// What a commit itself says: its message, and any header but who made it and what it stands on. A merged
+// tag's own words are in such a header.
+function wordsOf(commit: Buffer): string[] {
+  return (textsOf(commit) ?? [commit.toString('latin1')]).map((t) => {
+    const end = t.indexOf('\n\n')
+    const heads = t.slice(0, end < 0 ? t.length : end).split(/\n(?! )/).filter((h) => !/^(?:tree|parent|author|committer|gpgsig|gpgsig-sha256) /.test(h))
+    return `${heads.join('\n').replace(/^ tagger .*$/m, '')}\n\n${end < 0 ? '' : t.slice(end + 2)}`
+  })
+}
+
+// ---------- the look ----------
+// `at`: where it is, as a terminal prints it, and `quiet` with no name in it.
+type Place = { at: string; quiet: string; want: Want }
+export type Going = { repo: string; sha: string; branch: string }
+export type Looked = Going & { origin: string | null; commits: number; unread: number } & (
+  | { is: 'clean' }
+  | { is: 'private' }
+  | { is: 'found'; places: Place[] }
+  | { is: 'not known'; why: string; detail: string }
+)
+const BRANCH = "the branch's name"
+
+// Nothing that a file's name holds moves the cursor of a terminal.
+const plain = (s: string): string => s.replace(/\p{C}/gu, '?')
+
+function wantsOf(git: Git, list: Listed, origin: string | null): Want[] {
+  const names = list.names.flatMap((n, i): Want[] => (origin && n.except.some((e) => same(e, origin)) ? [] : [{ name: i + 1, says: JSON.stringify(plain(n.text)), re: nameRe(n.text) }]))
+  const main = linesOf(git(['worktree', 'list', '--porcelain']))[0]?.replace(/^worktree /, '')
+  if (!main) throw new NotKnown('the main folder of this checkout cannot be told')
+  const home = os.homedir()
+  const folders: Array<[string, string]> = [['the path of your home folder', home]]
+  if (!within(home, main) && !within(realOf(home), realOf(main))) folders.push(["the path of this checkout's main folder", main])
+  return [...names, ...folders.flatMap(([says, dir]): Want[] => {
+    const re = pathRe([...new Set([dir, realOf(dir)])])
+    return re ? [{ name: null, says, re }] : []
+  })]
+}
+
+// Looks through all that a push of `sha` as `branch` would put on origin: each commit that origin is not known
+// here to have, by itself, since one that adds a name and one that takes it out again both go out. Nothing is
+// fetched. It never throws: what cannot be looked through is `not known`.
+export function lookThrough(o: Going & { data: string }): Looked {
+  const got = { repo: o.repo, sha: o.sha, branch: o.branch, origin: null as string | null, commits: 0, unread: 0 }
+  try {
+    const git = gitIn(o.repo)
+    const { list, problem } = readList(o.data)
+    if (problem) throw new NotKnown(problem)
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(o.sha) || !o.branch) throw new NotKnown('the commit or its branch cannot be read')
+    got.origin = originOf(git)
+    if (list.private.some((p) => got.origin !== null && same(p, got.origin))) return { ...got, is: 'private' }
+    // Its default branch, where that is known here, is one of these too: with none there is nothing to go by.
+    if (!git(['for-each-ref', '--count=1', 'refs/remotes/origin/']).length) throw new NotKnown('nothing is known here of what origin has. Ask it first: git fetch origin')
+    const wants = wantsOf(git, list, got.origin)
+    const commits = linesOf(git(['rev-list', '--reverse', '--topo-order', o.sha, '--not', '--remotes=origin']))
+    got.commits = commits.length
+
+    const words = new Map<string, Hit[]>()
+    for (const [sha, b] of objects(git, commits)) {
+      if (!b) throw new NotKnown(`the message of commit ${sha.slice(0, 12)} is too large to look through`)
+      words.set(sha, hitsIn(wordsOf(b), wants))
+    }
+    const changes = changesOf(git, commits)
+    const all = [...changes].flatMap(([sha, cs]) => cs.map((c) => ({ ...c, sha })))
+    const hits = new Map<string, Hit[]>()
+    const unread = new Set<string>()
+    const read = (oids: Array<string | null>, large: (oid: string) => void): void => {
+      for (const [oid, b] of objects(git, [...new Set(oids)].filter((x): x is string => x !== null && !hits.has(x)))) {
+        const texts = b && textsOf(b)
+        if (!b) large(oid)
+        else if (!texts) unread.add(oid)
+        hits.set(oid, texts ? hitsIn(texts, wants) : [])
+      }
+    }
+    read(all.map((c) => c.blob), (oid) => {
+      const c = all.find((x) => x.blob === oid)
+      if (textsOf(firstOf(o.repo, oid))) throw new NotKnown(`a file is over ${LONGEST / 1024 / 1024} MB, which is too large to look through`, `commit ${c?.sha.slice(0, 12)}, ${plain(String(c?.path))}`)
+      unread.add(oid)
+    })
+    got.unread = unread.size
+    // Of an old one that is too large nothing is known, so each line of the new one counts as added.
+    read(all.filter((c) => c.blob && hits.get(c.blob)?.length).flatMap((c) => c.olds), () => {})
+
+    const places: Place[] = []
+    for (const sha of commits) {
+      const at = `commit ${sha.slice(0, 12)}`
+      for (const want of new Set(words.get(sha)?.map((h) => h.want))) places.push({ at: `${at}, its message`, quiet: `${at}, its message`, want })
+      for (const c of changes.get(sha) ?? []) {
+        const named = hitsIn([c.path], wants)
+        const file = plain(c.path)
+        for (const { want } of named) places.push({ at: `${at}, the name of ${file}`, quiet: `${at}, the name of a file`, want })
+        if (!c.blob) continue
+        for (const h of added(hits.get(c.blob) as Hit[], c.olds.map((old) => hits.get(old) ?? []))) places.push({ at: `${at}, ${file} line ${h.line}`, quiet: `${at}, ${named.length ? 'that file' : file} line ${h.line}`, want: h.want })
+      }
+    }
+    for (const { want } of hitsIn([o.branch], wants)) places.push({ at: BRANCH, quiet: BRANCH, want })
+    return places.length ? { ...got, is: 'found', places } : { ...got, is: 'clean' }
+  } catch (e) {
+    return { ...got, is: 'not known', ...(e instanceof NotKnown ? { why: e.message, detail: e.detail } : { why: 'the look itself failed', detail: String(e) }) }
+  }
+}
+
+// ---------- what is said of it ----------
+const MOST = 20
+const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
+const wantSays = (w: Want, quiet: boolean): string => (quiet && w.name !== null ? `name ${w.name} of your list` : w.says)
+
+export function seenLine(l: Looked): string {
+  if (l.is === 'private') return 'what goes out was not looked through: this repository is on your private list'
+  return `looked through what goes out for your names and paths: ${count(l.commits, 'commit')} that origin does not have, and the branch's name${l.unread ? `. Not read, but for the name: ${count(l.unread, 'file')} with no text in it that can be read` : ''}`
+}
+
+// Why it does not go out, and each place. Null when it may. `quiet`: with no name.
+export function heldBack(l: Looked, quiet: boolean): { why: string; lines: string[] } | null {
+  if (l.is === 'clean' || l.is === 'private') return null
+  if (l.is === 'not known') return { why: `what would go out could not be looked through: ${l.why}`, lines: l.detail && !quiet ? [`  ${l.detail}`] : [] }
+  const more = l.places.length - MOST
+  return {
+    why: `what would go out holds what is not to leave this machine, in ${count(l.places.length, 'place')}`,
+    lines: [...l.places.slice(0, MOST).map((p) => `  ${quiet ? p.quiet : p.at}: ${wantSays(p.want, quiet)}`), ...(more > 0 ? [`  and ${more} more`] : []), seenLine(l)],
+  }
+}
+
+// What to do about it. `byHand`: the commands that push it, given the branch as it is to be printed.
+export function whatThen(l: Looked, quiet: boolean, byHand: (branch: string) => string[]): string[] {
+  if (l.is === 'clean' || l.is === 'private') return []
+  const places = l.is === 'found' ? l.places : []
+  const branch = places.some((p) => p.at === BRANCH)
+  const names = new Map(places.slice(0, MOST).map((p) => [p.want.name, p.want]))
+  names.delete(null)
+  const out: string[] = []
+  if (l.is === 'not known') out.push(`once that is mended, look again, which is free: ${COMMAND} --repo "${l.repo}"`)
+  if (places.some((p) => p.at !== BRANCH)) out.push('to take it out, rewrite the commits: each goes out as it is, so one more that removes it does not help')
+  if (branch) out.push('to take it out of the branch, give it another name')
+  for (const w of names.values()) {
+    // Only a plain text is put into a command that is to be copied.
+    const text = quiet || !/^"[\p{L}\p{N} ._'+-]+"$/u.test(w.says) ? `<name ${w.name}>` : w.says
+    out.push(`where ${wantSays(w, quiet)} may be public:`, ...(l.origin ? [`  in ${l.origin}: ${COMMAND} --add ${text} --except ${l.origin}`] : []), `  everywhere: ${COMMAND} --drop ${text}`)
+  }
+  if (quiet && names.size) out.push(`which name that is: ${COMMAND}`)
+  out.push(`if it may go out as it is, push it by hand, which is free. In ${l.repo}:`, ...byHand(branch && quiet ? '<the branch>' : l.branch).map((c) => `  ${c}`))
+  return out
+}
+
+// What a look at a launch with --then says of it: how many names, never which.
+export function noteOf(data: string, repo: string): string {
+  const { list } = readList(data)
+  let origin: string | null = null
+  try {
+    origin = originOf(gitIn(repo))
+  } catch {
+    // The push says so.
+  }
+  const here = (all: string[]): boolean => origin !== null && all.some((x) => same(x, origin))
+  if (here(list.private)) return 'what goes out is not looked through before it is pushed: this repository is on your private list'
+  const n = list.names.filter((x) => !here(x.except)).length
+  const [names, none] = list.names.length ? [`${count(n, 'name')} of your list and `, ''] : ['', `. You have no list of names, so only these paths are looked for: ${COMMAND} --add <text>`]
+  return `what goes out is looked through before it is pushed, for ${names}the paths of your home folder and of this checkout's main folder: with one found, nothing is pushed${none}`
+}
+
+// The push of one commit and nothing beside it: no tag and no submodule goes along that nobody looked
+// through, whatever git's own settings say.
+export const pushArgs = (sha: string, branch: string): string[] => ['push', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${sha}:refs/heads/${branch}`]
+
+// ---------- the command ----------
+type Asked = { do: 'list' } | { do: 'add'; text: string; except: string[] } | { do: 'drop'; text: string } | { do: 'private' | 'not-private'; repo: string } | { do: 'look'; repo: string }
+
+function parseOutgoing(argv: string[]): Asked {
+  let what: Asked | null = null
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string
+    if (!['--add', '--except', '--drop', '--private', '--not-private', '--repo'].includes(a)) throw new Error(`${a.startsWith('--') ? 'unknown option' : 'unexpected argument'} ${a}; ${OUTGOING_USAGE}`)
+    const v = argv[++i]
+    if (v === undefined || !v.trim()) throw new Error(`${a} needs a value`)
+    if (['--except', '--private', '--not-private'].includes(a) && !isRepo(v)) throw new Error(`${a} takes a repository as owner/repo`)
+    if (a === '--except') {
+      if (what?.do !== 'add') throw new Error('--except goes with --add, after its text')
+      what.except.push(v)
+      continue
+    }
+    if (what) throw new Error(`one thing at a time; ${OUTGOING_USAGE}`)
+    if (a === '--add' && !isName(v)) throw new Error('--add takes a text with a letter or a digit in it: any other would be found everywhere')
+    if (a === '--add') what = { do: 'add', text: v, except: [] }
+    else if (a === '--drop') what = { do: 'drop', text: v }
+    else if (a === '--repo') what = { do: 'look', repo: path.resolve(v) }
+    else what = { do: a === '--private' ? 'private' : 'not-private', repo: v }
+  }
+  return what ?? { do: 'list' }
+}
+
+// Exits 0, and for --repo 3 when something was found and 2 when it cannot be told.
+export function outgoingCommand(argv: string[], data: string, say: (line: string) => void): number {
+  const o = parseOutgoing(argv)
+  if (o.do === 'look') {
+    const said = (args: string[]): string => {
+      try {
+        return gitIn(o.repo)(args).toString('utf8').trim()
+      } catch {
+        return ''
+      }
+    }
+    const l = lookThrough({ repo: o.repo, sha: said(['rev-parse', '--verify', 'HEAD^{commit}']), branch: said(['branch', '--show-current']), data })
+    const held = heldBack(l, false)
+    for (const line of held ? [held.why, ...held.lines] : [seenLine(l), ...(l.is === 'clean' ? ['nothing was found'] : [])]) say(line)
+    return l.is === 'found' ? 3 : l.is === 'not known' ? 2 : 0
+  }
+  const { file, list, exists, problem } = readList(data)
+  // What is in a file that cannot be read may be the person's, and a write would lose it.
+  if (problem) throw new Error(problem)
+  const named = (n: Listed['names'][number]): string => `${JSON.stringify(plain(n.text))}${n.except.length ? `, but not in ${n.except.join(', ')}` : ''}`
+  if (o.do === 'list') {
+    say('looked for in what the engine pushes:')
+    for (const [i, n] of list.names.entries()) say(`  name ${i + 1}: ${named(n)}`)
+    if (!list.names.length) say('  no name yet')
+    say(`  the path of your home folder: ${os.homedir()}`)
+    say('  the path of the main folder of the checkout that is pushed from')
+    say(`private repositories, looked through for nothing: ${list.private.join(', ') || 'none'}`)
+    say(`list: ${file}${exists ? '' : ' (not made yet)'}`)
+    say(OUTGOING_USAGE)
+    return 0
+  }
+  const alike = (a: string, b: string): boolean => same(wordsIn(a).join(' '), wordsIn(b).join(' '))
+  const without = (all: string[], one: string): string[] => all.filter((x) => !same(x, one))
+  let line: string
+  if (o.do === 'add') {
+    const had = list.names.find((n) => alike(n.text, o.text))
+    const name = had ?? { text: o.text, except: [] }
+    for (const e of o.except) name.except = [...without(name.except, e), e]
+    if (!had) list.names.push(name)
+    line = `looked for: ${named(name)}`
+  } else if (o.do === 'drop') {
+    const left = list.names.filter((n) => !alike(n.text, o.text))
+    if (left.length === list.names.length) throw new Error(`${JSON.stringify(plain(o.text))} is not on the list`)
+    list.names = left
+    line = `no longer looked for: ${JSON.stringify(plain(o.text))}`
+  } else {
+    list.private = [...without(list.private, o.repo), ...(o.do === 'private' ? [o.repo] : [])]
+    line = o.do === 'private' ? `private: ${o.repo}. What goes out to it is looked through for nothing` : `not on the private list: ${o.repo}. What goes out to it is looked through`
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, `${JSON.stringify(list, null, 2)}\n`)
+  fs.renameSync(tmp, file)
+  say(line)
+  say(`written to ${file}`)
+  return 0
+}

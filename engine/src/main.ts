@@ -24,6 +24,8 @@
 //   npm run engine -- wait <run id> [--timeout-min <n>]
 //   npm run engine -- stop <run id>
 //   npm run engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>
+//   npm run engine -- outgoing [--add <text> [--except owner/repo]... | --drop <text> | --private owner/repo
+//                         | --not-private owner/repo | --repo <dir>]
 //   wave, review, brief and continue also take [--show | --expect <digest>] [--run-id-file <file>]
 //
 // run
@@ -222,6 +224,12 @@
 //   Makes the worktree a step is worked in, beside its repository, or says that it is there (folder.ts).
 //   What the project says goes along is copied or linked in (bring.ts).
 //
+// outgoing
+//   The person's list of names that may not be pushed (outgoing.ts), which is looked for, with the paths of the
+//   home folder and of the main checkout, before each push of --then. --repo looks through the branch that is
+//   checked out there now, as its push would: exit 0 when it is clean, 3 when something was found, 2 when it
+//   cannot be told.
+//
 // --show, --expect, --run-id-file (wave, brief, continue; show.ts)
 //   --show works the launch out and checks it as a start would, prints it as one JSON object and starts
 //   nothing: no seat, no ping, no run folder, no lock, no post. --expect <digest> starts that very launch,
@@ -248,6 +256,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
+import { outgoingCommand } from './outgoing.ts'
 import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
@@ -1462,6 +1471,7 @@ async function main(): Promise<void> {
     else if (command === 'wait') process.exitCode = await waitCommand(rest)
     else if (command === 'stop') process.exitCode = await stopCommand(rest)
     else if (command === 'folder') process.exitCode = folderCommand(rest, { print, err })
+    else if (command === 'outgoing') process.exitCode = outgoingCommand(rest, dataDir(), print)
     else throw new Error(`${USAGE}
        ${BRIEF_USAGE.replace('usage: ', '')}`)
   } catch (e) {
