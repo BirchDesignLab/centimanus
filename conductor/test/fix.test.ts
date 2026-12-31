@@ -29,7 +29,7 @@ const RUN = 'en_aaaaaaaaaaaaaaaa'
 // A line of a failed job's log as `gh run view --log-failed` prints it.
 const line = (words: string): string => `Tests\tRun the tests\t2026-12-31T19:06:07.1234567Z ${words}\n`
 
-type Given = { rollup?: unknown; mergeable?: string; logs?: (job: string) => string | null; step?: Record<string, unknown>; name?: string; open?: boolean; head?: string }
+type Given = { rollup?: unknown; mergeable?: string; logs?: (job: string) => string | null; step?: Record<string, unknown>; name?: string; open?: boolean; head?: string; repo?: string }
 
 function world(g: Given = {}) {
   const root = tmp('conductor-fix')
@@ -53,7 +53,7 @@ function world(g: Given = {}) {
     return { code: run(args, io), out, err }
   }
   const name = g.name ?? 'site'
-  const repo = `${slash(root)}/app`
+  const repo = `${slash(root)}/${g.repo ?? 'app'}`
   const file = path.join(root, 'program.json')
   fs.writeFileSync(file, JSON.stringify({ version: 1, name, repo, base: 'main', steps: [{ id: 'A', kind: 'wave', tasks: '1', branch: 'site-a', cap: 22, builds: 'codex', ...g.step }, { id: 'B', kind: 'session', branch: 'site-b', needs: ['merged:A'] }] }))
   assert.equal(cli('put', file).code, 0)
@@ -230,6 +230,16 @@ test('fix: for conflicts the base is merged in, never rebased, by Claude alone; 
   assert.match(w.brief(), /^5\. If you cannot tell which side is meant: `git merge --abort`, then stop and ask, naming the files and what both sides did there\.$/m)
   assert.doesNotMatch(w.brief(), /What failed/)
   assert.ok(w.calls.every((c) => c[0] === 'pr'))
+})
+
+test('fix: where conflicts are refused, the way by hand is there, quoted for both shells', () => {
+  const by = (g: Given, ...on: string[]): string[] => world({ mergeable: 'CONFLICTING', rollup: null, ...g }).cli('fix', 'site', 'A', ...on).err.trimEnd().split('\n')
+  const lines = by({ repo: 'my app' })
+  assert.match(lines[0] as string, /say --on claude\. Or by hand, in the step's folder, with its branch checked out and nothing uncommitted:$/)
+  const folder = /-C ("[^"]*\/my app-site-a") /.exec(lines[1] ?? '')?.[1] ?? assert.fail(lines[1])
+  assert.deepEqual(lines.slice(1), [`  git -C ${folder} fetch origin main`, `  git -C ${folder} merge origin/main   (then settle each conflict, and commit)`, `  git -C ${folder} push origin site-a`])
+  assert.equal(by({}, '--on', 'codex').length, 4)
+  assert.equal(by({ step: { builds: undefined } }).length, 4)
 })
 
 test('fix: with both, the conflicts come first and what failed after them', () => {

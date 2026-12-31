@@ -157,7 +157,14 @@ export function fix(argv: string[], io: Io): number {
 
   const built = vendorOf(step)
   const on = given ?? (built === 'not said' ? undefined : built)
-  if (standing.conflicts === 'yes' && on !== 'claude') return wrong(`pull request #${pr.number} ${standingText(standing, program.base).replace(/^; /, '')}. A merge is kept in git's own folder, and a Codex seat cannot write there from a worktree: say --on claude`)
+  const folder = stepFolder(step, program)
+  const at = quote(folder, "the step's folder")
+  const branch = quote(step.branch ?? '', 'the branch')
+  if (standing.conflicts === 'yes' && on !== 'claude') return wrong([`pull request #${pr.number} ${standingText(standing, program.base).replace(/^; /, '')}. A merge is kept in git's own folder, and a Codex seat cannot write there from a worktree: say --on claude. Or by hand, in the step's folder, with its branch checked out and nothing uncommitted:`,
+    `git -C ${at} fetch origin ${quote(program.base, 'the base')}`,
+    `git -C ${at} merge ${quote(`origin/${program.base}`, 'the base')}   (then settle each conflict, and commit)`,
+    `git -C ${at} push origin ${branch}`,
+  ].join('\n  '))
   if (on === undefined) return wrong(`which vendor built ${id} is not known: say --on claude or --on codex`)
 
   const logs = logsOf(standing, pr.url, program.repo, io.env.gh)
@@ -183,9 +190,6 @@ export function fix(argv: string[], io: Io): number {
     else if (log.cut > 0) io.out(`  the log of job ${log.job} was cut to its end: ${log.cut} characters were left out\n`)
   }
 
-  const folder = stepFolder(step, program)
-  const at = quote(folder, "the step's folder")
-  const branch = quote(step.branch ?? '', 'the branch')
   const first: string[] = []
   if (after) first.push(`see to run ${after.runId}, which ${after.died ? 'died' : `ended without finishing (${after.how})`}: npm run engine -- wait ${quote(after.runId, 'the run id')}`)
   if (!io.env.exists(folder)) first.push(`make the worktree ${folder}: npm run engine -- folder --repo ${quote(repoFolder(program.repo), '--repo')} --branch ${branch} --base ${quote(program.base, '--base')} --at ${at}`)
