@@ -190,7 +190,7 @@ test('the folders that both settings files name are linked, and nothing under on
   assert.deepEqual([b.copied, [...b.linked].sort(), b.left, b.leftLinks], [[], ['.cache', 'node_modules', 'sub/data'], [], []])
   for (const rel of ['node_modules', '.cache', 'sub/data']) {
     assert.ok(isLink(p.step, rel), rel)
-    assert.equal(fs.realpathSync(path.join(p.step, rel)), fs.realpathSync(path.join(p.repo, rel)))
+    assert.equal(fs.realpathSync.native(path.join(p.step, rel)), fs.realpathSync.native(path.join(p.repo, rel)))
   }
   // A rule for a folder does not match a symlink, so each exact path is excluded.
   for (const rel of ['node_modules', '.cache', 'sub/data']) {
