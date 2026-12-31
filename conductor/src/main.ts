@@ -61,7 +61,7 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
   check <file>
   put <file>
   add <name> <brief file> --id <step> --branch <branch> [...]   (add --help for the rest)
-  plan <name> <plan.md> [--repo <dir>] [...] [--show]     (plan --help for the rest)
+  plan <name> <plan.md> [--repo <dir>] [...] [--show | --draft] (plan --help for the rest)
   status <name> [--project <p>]
   dry <name> [--project <p>]
   done <name> <step> [--text <note>]

@@ -419,7 +419,7 @@ test('plan: a program kept in another project than --repo is in is not guessed a
 test('plan: wrong usage and --help', () => {
   const w = world()
   w.write()
-  for (const args of [['plan'], ['plan', 'build'], ['plan', 'build', 'a', 'b'], ['plan', 'build', 'x', '--frobnicate'], ['plan', 'build', 'x', '--base', 'a', '--base', 'b']]) {
+  for (const args of [['plan'], ['plan', 'build'], ['plan', 'build', 'a', 'b'], ['plan', 'build', 'x', '--frobnicate'], ['plan', 'build', 'x', '--show', '--draft'], ['plan', 'build', 'x', '--base', 'a', '--base', 'b']]) {
     const s = w.cli(args)
     assert.equal(s.code, 2, args.join(' '))
     assert.match(s.err, /usage: conduct plan/)
@@ -428,4 +428,38 @@ test('plan: wrong usage and --help', () => {
   assert.equal(help.code, 0)
   assert.match(help.out, /usage: conduct plan/)
   assert.match(w.cli(['--help']).out, /plan <name> <plan\.md>/)
+})
+
+test('plan --draft: a Steps section for the plan, a row for each task, needs read from the text and said so; nothing is written', () => {
+  const w = world()
+  const tasks = '## Task 1: one\n\n```\nDepends on task 3.\n```\n\n## Task 2: two\n\nNeeds a ruling first.\n\n## Task F3: three\n\n- **Depends on:** tasks 1, `2` and nothing else, not task 4.\n\n## Task 4: four\n\nDepends on task 1 (the store).\nNeeds 2.\n'
+  w.write(`# A plan\n\n${tasks}`)
+  const s = w.plan('--draft')
+  assert.equal(s.code, 0, s.err)
+  assert.ok(s.out.includes('| Step | Tasks | Needs | Cap | Branch |\n|---|---|---|---|---|\n| 1 | 1 |  |  | build-1 |\n| 2 | 2 | 1 |  | build-2 |\n| F3 | F3 | 1, 2 |  | build-F3 |\n| 4 | 4 | 1, 2 |  | build-4 |\n'), s.out)
+  assert.ok(s.out.indexOf('read from the text') < s.out.indexOf('## Steps'), s.out)
+  assert.match(s.out, /look at them/)
+  assert.match(s.out, /from a line of its section: F3 \(line 15\), 4 \(lines 19, 20\)\n/)
+  assert.match(s.out, /no line says, so the step before it: 1, 2\n/)
+  assert.equal(fs.existsSync(w.records), false)
+  assert.deepEqual(fs.readdirSync(path.join(w.repo, 'docs')), ['plan.md'])
+
+  // Put into the plan with its caps filled in, the draft is a program.
+  const table = s.out.slice(s.out.indexOf('## Steps')).replaceAll('|  | build-', '| 3 | build-')
+  w.write(`# A plan\n\n${table}\n${tasks}`)
+  const made = w.first()
+  assert.equal(made.code, 0, made.err)
+  assert.deepEqual(w.program().steps.map((x) => [x.id, x.tasks, x.needs]), [['1', '1', undefined], ['2', '2', ['merged:1']], ['F3', 'F3', ['merged:1', 'merged:2']], ['4', '4', ['merged:1', 'merged:2']]])
+})
+
+test('plan --draft: a plan with no task heading, or one twice, and a name that makes no branch are refused', () => {
+  const w = world()
+  w.write('# A plan\n\nWords.\n')
+  assert.match(w.plan('--draft').err, /the plan has no task heading/)
+  w.write('## Task 1: a\n\n## Task 1: b\n')
+  const twice = w.plan('--draft')
+  assert.equal(twice.code, 2)
+  assert.match(twice.err, /line 3: task 1 has a second heading, after the one at line 1/)
+  w.write('## Task 1: a\n')
+  assert.match(w.cli(['plan', 'my build', 'mardiGras/docs/plan.md', '--draft']).err, /the program name/)
 })

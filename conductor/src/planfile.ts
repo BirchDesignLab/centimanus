@@ -330,6 +330,67 @@ export function rowSteps(table: Table, kept: readonly { id: string; kind: StepKi
   return { steps, faults }
 }
 
+// ---------- a draft of the table ----------
+
+// A line that says what a task needs, and what follows the word: `Depends on tasks 1, 2 and 4.`
+const NEEDS_LINE = /^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?(?:depends on|needs)(?![\p{L}\p{N}])[ \t]*:?(?:\*\*|__)?[ \t]*:?(.*)$/iu
+
+// The tasks of the plan such a line names, up to the first word that is none.
+function needsIn(said: string, names: ReadonlySet<string>): string[] {
+  const found: string[] = []
+  let rest = said.trim().replace(/^tasks?\b[ \t]*/i, '')
+  for (;;) {
+    const m = /^[`*]*(?:tasks?[ \t]+)?([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)[`*]*/.exec(rest)
+    if (!m || !names.has(m[1] as string)) return found
+    found.push(m[1] as string)
+    rest = rest.slice(m[0].length).replace(/^[ \t]*\([^()]*\)/, '')
+    const between = /^[ \t]*(?:,[ \t]*(?:and\b|&)?|and\b|&)[ \t]*/.exec(rest)
+    if (!between) return found
+    rest = rest.slice(between[0].length)
+  }
+}
+
+export type Draft = { table: string; read: { step: string; lines: number[] }[]; supposed: string[] }
+
+/**
+ * A table for a plan's tasks, one row each in the plan's order, id and branch made from the task's
+ * name (the branch with the program's name before it, so that another build's `1` is not taken for
+ * this one's). A task's needs are read from its own lines; with none, it is the step before it.
+ */
+export function draftSteps(tasks: readonly Task[], program: string): Draft | { faults: Fault[] } {
+  if (tasks.length === 0) return { faults: [{ line: null, text: 'the plan has no task heading: "## Task <name>: <title>"' }] }
+  const faults: Fault[] = []
+  const first = new Map<string, number>()
+  for (const t of tasks) {
+    const at = first.get(t.name.toLowerCase())
+    if (at === undefined) first.set(t.name.toLowerCase(), t.line)
+    else faults.push({ line: t.line, text: `task ${t.name} has a second heading, after the one at line ${at}` })
+  }
+  if (faults.length > 0) return { faults }
+
+  const names = new Set(tasks.map((t) => t.name))
+  const read: Draft['read'] = []
+  const supposed: string[] = []
+  const rows = tasks.map((task, i) => {
+    const needs = new Set<string>()
+    const lines: number[] = []
+    for (const line of task.body) {
+      const said = NEEDS_LINE.exec(line.text)?.[1]
+      const found = said === undefined ? [] : needsIn(said, names).filter((n) => n !== task.name)
+      for (const n of found) needs.add(n)
+      if (found.length > 0) lines.push(line.n)
+    }
+    if (lines.length > 0) read.push({ step: task.name, lines })
+    else {
+      supposed.push(task.name)
+      const before = tasks[i - 1]
+      if (before) needs.add(before.name)
+    }
+    return `| ${task.name} | ${task.name} | ${[...needs].join(', ')} |  | ${program}-${task.name} |\n`
+  })
+  return { table: `| Step | Tasks | Needs | Cap | Branch |\n|---|---|---|---|---|\n${rows.join('')}`, read, supposed }
+}
+
 // ---------- the tasks a step names ----------
 
 /** Every task a row names has its heading in the plan, once, and no task is in two rows. */

@@ -15,11 +15,11 @@ import { open } from '../../records/src/db.ts'
 import { put } from '../../records/src/records.ts'
 import type { Written } from '../../records/src/records.ts'
 import { projectOf } from '../../records/src/where.ts'
-import { breaks, findFlags, fullFolder, headsOf, keptIn, metaOf, newProgram, numberOr, placeProblems, readArgs, readWords, reading, splitRefusal, stepWordProblems, unfit } from './make.ts'
+import { PROGRAM_NAME, breaks, findFlags, fullFolder, headsOf, keptIn, metaOf, newProgram, numberOr, placeProblems, readArgs, readWords, reading, splitRefusal, stepWordProblems, unfit } from './make.ts'
 import type { Args, Options } from './make.ts'
 import { PROGRAM_KIND, oneLine, projectFor, quote } from './main.ts'
 import type { Io } from './main.ts'
-import { planTasks, rowSteps, stepsTable, taskFaults } from './planfile.ts'
+import { draftSteps, planTasks, rowSteps, stepsTable, taskFaults } from './planfile.ts'
 import type { Fault, Task, Written as Row } from './planfile.ts'
 import { ENGINE_OPTIONS, parseProgram } from './program.ts'
 import type { Problem, Program, StepKind } from './program.ts'
@@ -27,10 +27,10 @@ import type { Problem, Program, StepKind } from './program.ts'
 export const PLAN_KIND = 'plan'
 
 export const PLAN_USAGE = `usage: conduct plan <program> <plan.md> [--repo <dir>] [--base <branch>] [--at-once <n>]
-                   [--project <p>] [--who <text>] [--db <file>] [--show]`
+                   [--project <p>] [--who <text>] [--db <file>] [--show | --draft]`
 
 const OWN_VALUES = ['repo', 'base', 'at-once', 'project', 'who', 'db']
-const OWN_FLAGS = ['show', 'help']
+const OWN_FLAGS = ['show', 'draft', 'help']
 
 type Obj = Record<string, unknown>
 
@@ -360,6 +360,28 @@ function keep(m: Made, a: Args, records: string, io: Io): number {
   return code
 }
 
+// ---------- the draft ----------
+
+// A Steps section to start from, printed for a person to put into the plan. It writes nothing, and it
+// is the one place that supposes something.
+function draft(name: string, given: string, io: Io): number {
+  const refuse = (why: string[]): number => {
+    io.err(`no draft:\n${why.map((w) => `  ${w}`).join('\n')}\n`)
+    return 2
+  }
+  if (!PROGRAM_NAME.test(name)) return refuse([`the program name ${JSON.stringify(name)} must be letters, digits, dots, dashes and underscores, starting with a letter or digit`])
+  const words = readWords(path.resolve(io.cwd, given), given)
+  if (!words.ok) return refuse([words.why])
+  const got = draftSteps(planTasks(words.text), name)
+  if ('faults' in got) return refuse(said(got.faults))
+  const from = got.read.map((r) => `${r.step} (line${r.lines.length > 1 ? 's' : ''} ${r.lines.join(', ')})`)
+  io.out('A draft. Nothing was written. The needs are read from the text of the plan: look at them before you use the table.\n')
+  if (from.length > 0) io.out(`  from a line of its section: ${from.join(', ')}\n`)
+  if (got.supposed.length > 0) io.out(`  no line says, so the step before it: ${got.supposed.join(', ')}\n`)
+  io.out(`Put this into the plan, above its first task, fill in Cap, and look at it with --show.\n\n## Steps\n\n${got.table}`)
+  return 0
+}
+
 /** Runs `conduct plan`. Returns the exit code: 0 done, 2 refused or wrong usage, 3 landed and split. */
 export function plan(argv: string[], io: Io): number {
   const wrong = (why: string): number => {
@@ -377,6 +399,8 @@ export function plan(argv: string[], io: Io): number {
   }
   const [name, file] = a.pos
   if (a.pos.length !== 2 || !name || !file) return wrong('plan takes a program and a plan file')
+  if (a.flag.has('show') && a.flag.has('draft')) return wrong('--show or --draft, not both')
+  if (a.flag.has('draft')) return draft(name, file, io)
   const db = a.value.get('db')
   const records = db === undefined ? io.env.records : path.resolve(io.cwd, db)
 
