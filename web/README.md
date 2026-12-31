@@ -181,6 +181,11 @@ The list has a group "Builds": a row for each program the records keep (name, pr
 - **The sheet:** what is not known, a sentence with what waits and what may start, what waits on you as a list, the steps drawn by what they need, and the chosen step. In a window under 700 px the drawing is a list, and the chosen step opens under its row.
 - **A start** is offered only where the atlas says `dispatch` is clear, and never from an older reading. Else why is said. A step somebody else says they hold has no command.
 - **Start** is two clicks: "Look first", which pays for nothing but makes the step's folder, and the one button under what it showed, "Start, at most 3 paid calls". Where the step names no vendor or cap the page asks. The box that pushes and opens a pull request at the end is off. A problem stands in the button's place, and changing anything takes the look away.
+- **Run until it needs me** is one yes for several steps, in a paired browser ([what it starts and what stops it](../server/README.md#run-until-it-needs-me)). The fold has each step that is not done: those that can be are chosen, and why another cannot is said.
+  - Fill in who works on a step and its cap where the program leaves them out, the paid calls for all of them, and the hours. The box that pushes and opens a pull request is off: without one there is nothing to merge, so it stops once such a step is complete.
+  - **Look first** makes nothing. It shows for each step who would be paid, its cap and what is pushed, and for how many steps the total is enough for certain. The one button says it whole: "Go ahead: at most 24 paid calls, for 6 hours".
+  - While it is live: what it started, what it waits for, what is paid, held and left, its end, and **Start nothing more**. After: why it stopped, and **Go on with the rest**, which fills in the form and looks at nothing.
+  - The build's row says that one is live or stopped. A stop counts as one thing that waits on you until its steps are done or you give a new yes.
 - **A run that is over** is settled in the same two clicks, here and in that run's own sheet, in the one way it ended for. What you typed stays until the run has started.
   - It used its cap: **Go on**, with a new one. It was ended or its script failed: **Go on**.
   - A wave stopped: the page says which it was (a parked task, one that failed, or the wave's own check of the head), and **Go on** runs the tasks that are not done.
@@ -194,6 +199,7 @@ The list has a group "Builds": a row for each program the records keep (name, pr
 - **Not known** is drawn as that, never as done, ready or waiting: GitHub away, runs that cannot be read, a program that cannot be read or is in two versions, a reading that failed beside an older one, the inbox not answering.
 - **When it reads,** only while the page is in front: the list each minute; each row's program once and then every 5 minutes, for the 8 written last (it asks GitHub); the open one when opened and each minute, and at "Read again".
 - `src/build/goWords.ts` has the rules and words of starting and answering, `goStore.ts` what is typed and on its way (kept when you look elsewhere), `Go.tsx` the controls. `server/test/build-go.test.ts` and `server/test/go-page.test.ts` hold them, and `scripts/probes/go-page.mjs` works them in Chrome against the demo.
+- `src/build/Ahead.tsx` and `aheadStore.ts` are the go-ahead's, held by `server/test/ahead-page.test.ts`.
 - `src/build/words.ts` (the words and rules) and `src/build/plan.ts` (the layout: one column width, a wide drawing scrolls in its box, threads may cross) have no React in them and are tested by `server/test/build-*.test.ts`.
 
 ## The look
