@@ -40,9 +40,9 @@ export const GO_KEPT_MS = 14 * 24 * 60 * 60_000
 export const GO_WAIT_MS = 60_000
 // How long a written down start can hold back another one.
 export const ON_MS = 60 * 60_000
-// `engine folder` gives a fetch and a question to origin a minute each and the checkout five; ended sooner, it
-// would leave half a folder.
-const FOLDER_MS = 8 * 60_000
+// `engine folder` gives a fetch and a question to origin a minute each, the checkout five, and each question
+// about what goes along half a minute; ended sooner, it would leave half a folder.
+const FOLDER_MS = 15 * 60_000
 const SHOW_MS = 3 * 60_000
 const STOP_MS = 30_000
 const MAX_TICKETS = 50
@@ -156,6 +156,25 @@ function readLook(stdout: string): { look: Omit<GoLook, 'folder'>; digest: strin
   if (!lines(j.seats) || !lines(j.problems) || !lines(j.notes) || !lines(j.notChecked) || (j.follows !== null && !(follows && text(follows.run) && typeof follows.answered === 'number'))) return null
   const { title, repo, branch, head, cap, then, wait, seats, problems, notes, notChecked } = j as unknown as GoLook
   return { look: { title, repo, branch, head, cap, follows: follows as GoLook['follows'], then, wait, seats, problems, notes, notChecked }, digest: j.digest, name: j.name }
+}
+
+// What the engine brought into the step's folder besides what git tracks, as notes of the look: a copied
+// `.env` is seen before the yes, also when an earlier look brought it. No list is longer than fifty; a full
+// one is not counted here, and the engine's own note has the number. An engine from before says nothing of it.
+const LISTED = 50
+function broughtNotes(v: unknown): string[] {
+  if (v === undefined) return []
+  const b = fields(v, ['copied', 'linked', 'left', 'notes'])
+  if (!b || !Object.values(b).every((l) => Array.isArray(l) && l.every((s) => typeof s === 'string'))) return ['what was brought into the folder could not be read']
+  const { copied, linked, left, notes } = b as Record<string, string[]> as { copied: string[]; linked: string[]; left: string[]; notes: string[] }
+  const count = (all: string[]): string => `${all.length}${all.length >= LISTED ? ' or more' : ''} ${all.length === 1 ? 'file' : 'files'}`
+  const names = (all: string[]): string => `${all.slice(0, 5).join(', ')}${all.length > 5 ? ' and others' : ''}`
+  const own = [
+    ...(copied.length ? [`copied into the folder: ${count(copied)}: ${names(copied)}`] : []),
+    ...(linked.length ? [`linked into the folder: ${linked.join(', ')}`] : []),
+    ...(left.length ? [`named to go along and in the folder already: ${names(left)}`] : []),
+  ]
+  return [...own, ...notes].map((n) => plain(n).replace(/\n/g, ' '))
 }
 
 // Whether a process of this id is there now. One that is not ours to signal is there too.
@@ -291,6 +310,7 @@ export function createGo(o: GoOptions): Go {
     let args: string[]
     let folder: GoLook['folder'] = null
     let own: string | null = null
+    let brought: string[] = []
     if ('run' in what) {
       const why = o.runs.waits(what.run)
       if (why !== null) return refused(why)
@@ -307,13 +327,14 @@ export function createGo(o: GoOptions): Go {
       if (made.code !== 0) return refused(wordsOf(made, 'making the folder'))
       const f = parsed(made.stdout)
       if (!f || typeof f.made !== 'boolean') return refused("the engine's answer about the folder could not be read")
+      brought = broughtNotes(f.brought)
       folder = { made: f.made, from: typeof f.from === 'string' ? f.from : null }
     }
     const shown = await o.engine.ask([...args, '--show'], SHOW_MS)
     if (shown.code !== 0) return refused(wordsOf(shown, 'the look'))
     const got = readLook(shown.stdout)
     if (!got) return refused("the engine's look could not be read")
-    const look: GoLook = { ...got.look, folder }
+    const look: GoLook = { ...got.look, notes: [...brought, ...got.look.notes], folder }
     if (look.problems.length > 0) return { ok: true, look, ticket: null }
     // A wave has the time in the name it is given when the step names none: under another it is another launch.
     if (args[0] === 'wave' && got.name !== null) args = [...args, '--name', got.name]
