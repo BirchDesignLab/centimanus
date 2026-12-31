@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { open } from '../../records/src/db.ts'
-import { drop, get, put } from '../../records/src/records.ts'
+import { add, drop, get, put } from '../../records/src/records.ts'
 import type { Row } from '../../records/src/records.ts'
 import { tmp } from '../../records/test/helpers.ts'
 import type { Runner } from '../src/facts.ts'
@@ -529,4 +529,164 @@ test('plan: the versions of the plan record it writes over are said, one kept by
   const v = world()
   v.write()
   assert.match(v.first().out, /go in as plan build\n/)
+})
+
+// ---------- --json and --expect ----------
+
+type Json = Record<string, unknown> & { ok: boolean; digest: string; problems: string[]; steps: Record<string, unknown>[]; changes: string[]; notes: string[] }
+const json = (s: Seen): Json => {
+  assert.equal(s.err, '', 'the answer is one object, and nothing beside it')
+  return JSON.parse(s.out) as Json
+}
+
+test('plan --show --json: one object with each step, what changes, what is kept and a digest, and nothing is written', () => {
+  const w = world()
+  w.write()
+  const s = w.first('--show', '--json')
+  assert.equal(s.code, 0, s.err)
+  const { digest, ...look } = json(s)
+  assert.match(digest, /^[0-9a-f]{32}(\.[0-9a-f]{32}){3}$/)
+  assert.deepEqual(look, {
+    ok: true,
+    name: 'build',
+    project: 'harbor',
+    repo: slash(w.repo),
+    base: 'main',
+    atOnce: 1,
+    plan: 'docs/plan.md',
+    writes: { program: true, plan: true },
+    steps: [
+      { id: 'a', kind: 'wave', is: 'new', needs: [], branch: 'lane-a', on: null, cap: 22 },
+      { id: 'b', kind: 'wave', is: 'new', needs: ['merged:a'], branch: 'lane-b', on: null, cap: 12 },
+      { id: 'go', kind: 'you', is: 'new', needs: ['merged:b'], branch: null, on: null, cap: null },
+    ],
+    changes: ['new: a (wave), b (wave), go (you)'],
+    notes: [],
+  })
+  assert.equal(fs.existsSync(w.records), false)
+
+  assert.equal(w.first().code, 0)
+  w.write(planText([ROWS[0]?.replace('22', '30') as string, ROWS[1] as string]))
+  const next = json(w.plan('--show', '--json'))
+  assert.deepEqual(next.steps.map((x) => [x.id, x.is]), [['a', 'changed'], ['b', 'same'], ['go', 'kept']])
+  assert.deepEqual(next.changes, ['changed a: cap 22 -> 30', 'kept, no row names them: go'])
+  assert.deepEqual(next.writes, { program: true, plan: true })
+  w.write()
+  const none = json(w.plan('--show', '--json'))
+  assert.deepEqual([none.writes, none.changes], [{ program: false, plan: false }, []])
+})
+
+test('plan --json: every problem with its line, and with no table the draft of one; there is no digest', () => {
+  const w = world()
+  w.write(planText(['| a | | 1, 9 | | lots | lane-a | |']))
+  for (const more of [['--show'], []]) {
+    const s = w.first('--json', ...more)
+    assert.equal(s.code, 2)
+    assert.deepEqual(json(s), { ok: false, problems: ['line 7: the plan has no heading for task 9: "## Task 9: <title>"', 'line 7: cap must be a positive whole number'], draft: null })
+  }
+  const draft = (text: string): { says: string[]; text: string } | null => {
+    w.write(text)
+    const got = json(w.first('--show', '--json'))
+    assert.equal('digest' in got, false)
+    return got.draft as ReturnType<typeof draft>
+  }
+  const all = draft(`# A plan\n\n${TASKS}`)
+  assert.match(all?.text ?? '', /^## Steps\n\n\| Step \| Tasks \| Needs \| Cap \| Branch \|\n.*\n\| 1 \| 1 \|  \|  \| build-1 \|\n/)
+  assert.ok(w.cli(['plan', 'build', 'harbor/docs/plan.md', '--draft']).out.endsWith(all?.text ?? '-'), 'as --draft prints it')
+  assert.match(all?.says.join('\n') ?? '', /no need read from a line, so the step before it: 1/)
+  // The heading is there already: a second one would be a problem of its own.
+  assert.match(draft(`# A plan\n\n## Steps\n\nNone yet.\n\n${TASKS}`)?.text ?? '', /^\| Step \|/)
+  assert.equal(draft(`# A plan\n\n## Steps\n\n${HEADS}\n${ROWS.join('\n')}\n\n## Steps\n\n${TASKS}`), null, 'two sections are not none')
+  w.write('# Notes\n\nNothing of a plan.\n')
+  const bare = json(w.first('--show', '--json'))
+  assert.equal(bare.draft, null)
+  assert.match(bare.problems.join('\n'), /no Steps section.*\nthe plan has no task heading/)
+  assert.equal(fs.existsSync(w.records), false)
+})
+
+test('plan --json: a write says the versions, and one that is refused halfway says what was kept', () => {
+  const w = world()
+  w.write()
+  const s = w.first('--json')
+  assert.equal(s.code, 0)
+  assert.deepEqual(json(s), { ok: true, name: 'build', project: 'harbor', wrote: { program: w.heads('program', 'build')[0]?.id, plan: w.heads('plan', 'build')[0]?.id }, split: [] })
+  assert.deepEqual(json(w.plan('--json')).wrote, { program: null, plan: null })
+
+  const x = world()
+  x.write()
+  x.hooks.beforeWrite = (n) => {
+    if (n === 2) x.inDb((db) => put(db, { project: 'harbor', kind: 'program', name: 'build', body: '{}', now: 1 }))
+  }
+  const half = x.first('--json')
+  assert.equal(half.code, 2)
+  assert.match(json(half).problems.join(), /^The plan's words were kept as plan build .*The program was not changed/)
+})
+
+test('plan --expect: what was looked at is written, by its digest', () => {
+  const w = world()
+  w.write()
+  const { digest } = json(w.first('--show', '--json'))
+  assert.equal(w.first('--expect', digest).code, 0)
+  assert.equal(w.program().steps.length, 3)
+  assert.equal(w.heads('plan', 'build')[0]?.body, planText())
+})
+
+test('plan --expect: another plan, another version of the program or another option is refused by name, and nothing is written', () => {
+  const w = world()
+  w.write()
+  assert.equal(w.first().code, 0)
+  const text = planText([ROWS[0]?.replace('22', '30') as string, ROWS[1] as string])
+  w.write(text)
+  const { digest } = json(w.plan('--show', '--json'))
+  const before = [w.heads('program', 'build')[0]?.id, w.heads('plan', 'build')[0]?.id]
+  const refused = (want: RegExp, ...more: string[]): void => {
+    const s = w.plan('--expect', digest, ...more)
+    assert.equal(s.code, 2)
+    assert.equal(s.out, '')
+    assert.match(s.err, want)
+    assert.equal(json(w.plan('--json', '--expect', digest, ...more)).ok, false)
+    assert.deepEqual([w.heads('program', 'build')[0]?.id, w.heads('plan', 'build')[0]?.id], before)
+  }
+  refused(/^not what was looked at, nothing was written: the options\b/, '--base', 'trunk')
+  refused(/^not what was looked at, nothing was written: the options\b/, '--who', 'another')
+  w.write(`${text}\nOne more line.\n`)
+  refused(/^not what was looked at, nothing was written: the words of the plan changed/)
+  w.write(text)
+  const head = w.heads('program', 'build')[0] as Row
+  const by = w.inDb((db) => put(db, { project: 'harbor', kind: 'program', name: 'build', body: `${head.body}\n`, over: [head.id], now: 1 }))
+  before[0] = by.ok ? by.id : 0
+  refused(/^not what was looked at, nothing was written: the program that is there changed/)
+  for (const bad of ['x', `${digest}0`, '']) assert.match(w.plan('--expect', bad).err, /--expect takes the digest that --show --json gives/)
+  assert.match(w.plan('--expect', digest, '--show').err, /--expect is for a write/)
+  assert.match(w.plan('--json', '--draft').err, /--json is not for --draft/)
+})
+
+test('plan --expect: what changes after the check and before the write is seen too, and then neither record is written', () => {
+  for (const change of ['program', 'plan'] as const) {
+    const w = world()
+    w.write()
+    const { digest } = json(w.first('--show', '--json'))
+    w.hooks.beforeWrite = (n) => {
+      if (n !== 1) return
+      if (change === 'plan') w.write(`${planText()}\nOne more line.\n`)
+      else w.inDb((db) => put(db, { project: 'harbor', kind: 'program', name: 'build', body: JSON.stringify({ version: 1, name: 'build', repo: slash(w.repo), base: 'main', steps: [{ id: 'z', kind: 'you', what: 'x' }] }), now: 1 }))
+    }
+    const s = w.first('--expect', digest)
+    assert.equal(s.code, 2, s.out)
+    assert.match(s.err, change === 'plan' ? /the words of the plan changed/ : /the program that is there changed/)
+    assert.equal(w.heads('plan', 'build').length, 0)
+    assert.equal(w.heads('program', 'build').length, change === 'plan' ? 0 : 1)
+  }
+})
+
+test('plan --expect: a records file that will not take the second write keeps nothing of the first', () => {
+  const w = world()
+  w.write()
+  // A list of this name takes no version, which only the write itself finds out.
+  w.inDb((db) => add(db, { project: 'harbor', kind: 'program', name: 'build', body: 'x', now: 1 }))
+  const { digest } = json(w.first('--show', '--json'))
+  const s = w.first('--expect', digest)
+  assert.equal(s.code, 2)
+  assert.match(s.err, /^Nothing was written: .*is a list/)
+  assert.equal(w.heads('plan', 'build').length, 0)
 })

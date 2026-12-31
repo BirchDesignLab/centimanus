@@ -7,30 +7,36 @@
 // The whole new program is held to parseProgram, and what goes into a printed command to the checks
 // `add` has (make.ts). Every problem is said at once, with its line in the plan, and then nothing is
 // written.
+//
+// `--json` says the same as one object, for a program that asks. With `--show` that has a digest of the
+// plan's bytes, the versions of the program it is written over, the options and the whole new program.
+// `--expect <digest>` writes only what has that digest still: it is worked out again while this process
+// holds the file's write lock, and both records are written under it or neither.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { open } from '../../records/src/db.ts'
-import { put } from '../../records/src/records.ts'
-import type { Written } from '../../records/src/records.ts'
+import { BUSY_MS, open } from '../../records/src/db.ts'
+import { put, transaction } from '../../records/src/records.ts'
 import { projectOf } from '../../records/src/where.ts'
 import { PROGRAM_NAME, breaks, findFlags, fullFolder, headsOf, keptIn, metaOf, newProgram, numberOr, placeProblems, readArgs, readWords, reading, splitRefusal, stepWordProblems, unfit } from './make.ts'
 import type { Args, Options } from './make.ts'
 import { PROGRAM_KIND, oneLine, projectFor, quote } from './main.ts'
 import type { Io } from './main.ts'
 import { draftSteps, fenceFaults, planTasks, rowSteps, stepsTable, taskFaults } from './planfile.ts'
-import type { Fault, Task, Written as Row } from './planfile.ts'
+import type { Fault, Table, Task, Written as Row } from './planfile.ts'
 import { ENGINE_OPTIONS, parseProgram } from './program.ts'
 import type { Problem, Program, StepKind } from './program.ts'
 
 export const PLAN_KIND = 'plan'
 
 export const PLAN_USAGE = `usage: conduct plan <program> <plan.md> [--repo <dir>] [--base <branch>] [--at-once <n>]
-                   [--project <p>] [--who <text>] [--db <file>] [--show | --draft]`
+                   [--project <p>] [--who <text>] [--db <file>] [--show | --draft]
+                   [--json] [--expect <digest>]`
 
-const OWN_VALUES = ['repo', 'base', 'at-once', 'project', 'who', 'db']
-const OWN_FLAGS = ['show', 'draft', 'help']
+const OWN_VALUES = ['repo', 'base', 'at-once', 'project', 'who', 'db', 'expect']
+const OWN_FLAGS = ['show', 'draft', 'json', 'help']
 
 type Obj = Record<string, unknown>
 
@@ -65,6 +71,8 @@ type Made = {
   kept: Obj[]
   tasks: Task[]
   words: string
+  // Two digests are of one thing when all of their parts are the same: see PARTS.
+  digest: string
   // The versions the program is written over: none for one that was never there.
   over: number[]
 }
@@ -115,19 +123,39 @@ function inThePlan(problem: Problem, rows: Row[], steps: Obj[]): Fault {
   return { line: null, text: `${problem.where}: ${problem.message}` }
 }
 
+// What a digest covers, in the order of its parts, as a refusal names them.
+const PARTS = ['the words of the plan changed', 'the program that is there changed', 'the options are not the same', 'the program it makes is another one']
+const DIGEST = /^[0-9a-f]{32}(\.[0-9a-f]{32}){3}$/
+const sha = (text: string): string => crypto.createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 32)
+
+function digestOf(a: Args, m: Omit<Made, 'digest'>, file: string, records: string): string {
+  const options = [...a.value].filter(([k]) => k !== 'expect' && k !== 'db').sort(([x], [y]) => (x < y ? -1 : 1))
+  return [m.words, JSON.stringify(m.over), JSON.stringify([m.name, m.project, file, records, options]), JSON.stringify(m.next)].map(sha).join('.')
+}
+
+// Why this is not what was looked at, or null. Where something before it differs, that says why the program does.
+function notThat(expect: string | undefined, digest: string): string | null {
+  if (expect === undefined || expect === digest) return null
+  const [want, got] = [expect.split('.'), digest.split('.')]
+  const other = PARTS.filter((_, i) => want[i] !== got[i])
+  return `not what was looked at, nothing was written: ${(other.length > 1 ? other.filter((p) => p !== PARTS[3]) : other).join('; ')}. Look at it again with --show`
+}
+
 const said = (faults: Fault[]): string[] => [...faults].sort((a, b) => (a.line ?? 0) - (b.line ?? 0)).map((f) => (f.line === null ? f.text : `line ${f.line}: ${f.text}`))
 
+type NotMade = { problems: string[]; lacks: Table['lacks'] }
+
 // Reads the plan and the program and makes the whole new program, or says every problem.
-function make(a: Args, name: string, given: string, records: string, cwd: string): Made | string[] {
+function make(a: Args, name: string, given: string, records: string, cwd: string): Made | NotMade {
   const faults: Fault[] = []
   const plain: string[] = []
   const wrong = (text: string): void => void faults.push({ line: null, text })
-  const stop = (): string[] => [...plain, ...said(faults)]
 
   const file = path.resolve(cwd, given)
   const words = readWords(file, given)
-  if (!words.ok) return [words.why]
+  if (!words.ok) return { problems: [words.why], lacks: null }
   const table = stepsTable(words.text)
+  const stop = (): NotMade => ({ problems: [...plain, ...said(faults)], lacks: table.lacks })
   faults.push(...table.faults)
 
   const repo = a.value.get('repo')
@@ -201,7 +229,8 @@ function make(a: Args, name: string, given: string, records: string, cwd: string
   if (known && steps.some((s) => s.kind === 'wave') && breaks(file.replace(/\\/g, '/'))) wrong(unfit('the plan path', file.replace(/\\/g, '/')))
 
   if (faults.length > 0 || !parsed.ok) return stop()
-  return { name, project: kept.project ?? projectFor(parsed.program), program: parsed.program, was, next, rows, kept: unnamed, tasks, words: words.text, over: kept.heads.map((h) => h.id) }
+  const made = { name, project: kept.project ?? projectFor(parsed.program), program: parsed.program, was, next, rows, kept: unnamed, tasks, words: words.text, over: kept.heads.map((h) => h.id) }
+  return { ...made, digest: digestOf(a, made, file, records) }
 }
 
 // ---------- what changes ----------
@@ -219,6 +248,9 @@ const differs = (a: unknown, b: unknown): boolean => {
   const held = (v: unknown): string => JSON.stringify(Array.isArray(v) && v.length === 0 ? undefined : v) ?? ''
   return held(a) !== held(b)
 }
+
+// The fields of a step that are not as they were.
+const fieldsOf = (was: Obj, now: Obj): string[] => [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((k) => differs(was[k], now[k]))
 
 type Changes = { program: boolean; lines: string[]; notes: string[] }
 
@@ -270,7 +302,7 @@ function changesOf(m: Made): Changes {
     const id = raw.id as string
     const was = old.get(id)
     if (!was) continue
-    for (const k of new Set([...Object.keys(was), ...Object.keys(raw)])) if (differs(was[k], raw[k])) lines.push(`changed ${id}: ${k} ${shown(was[k])} -> ${shown(raw[k])}`)
+    for (const k of fieldsOf(was, raw)) lines.push(`changed ${id}: ${k} ${shown(was[k])} -> ${shown(raw[k])}`)
     const at = danger(id, was, raw)
     if (at !== null) notes.push(at)
   }
@@ -286,48 +318,90 @@ const changeText = (c: Changes): string => [...c.lines, ...c.notes.map((n) => `n
 
 // ---------- the writes ----------
 
-// The words first, then the program, each only when it is new. Returns the exit code; 2 says that the
-// program was not changed.
-function write(m: Made, a: Args, c: Changes, words: { same: boolean; over: number[] }, records: string, io: Io): 0 | 2 | 3 {
-  fs.mkdirSync(path.dirname(records), { recursive: true })
-  const db = open(records)
+type Words = { same: boolean; over: number[] }
+
+// Whether the plan's words are kept as they are, and the versions they go over.
+function wordsIn(db: DatabaseSync, m: Made): Words {
+  const heads = headsOf(db, m.project, PLAN_KIND, m.name)
+  return { same: heads.length === 1 && heads[0]?.how === 'put' && heads[0].body === m.words, over: heads.map((h) => h.id) }
+}
+
+// The versions that were written. `why`: the program was not, and why; `plan` may have been then.
+type Wrote = { plan: number | null; program: number | null; splits: [what: string, ids: number[]][]; why: string | null }
+
+// The words first, then the program, each only when it is new.
+function puts(db: DatabaseSync, m: Made, a: Args, program: boolean, words: Words, cwd: string, now: () => number): Wrote {
+  const at = { project: m.project, root: projectOf(m.program.repo)?.root ?? null, name: m.name }
+  const meta = metaOf(a, cwd)
+  const done: Wrote = { plan: null, program: null, splits: [], why: null }
+  const one = (kind: 'plan' | 'program', body: string, over: number[]): boolean => {
+    const got = put(db, { ...at, kind, body, ...(over.length > 0 ? { over } : {}), meta, now: now() })
+    if (!got.ok) {
+      done.why = got.refused
+      return false
+    }
+    done[kind] = got.id
+    if (got.split) done.splits.push([`${kind} ${m.name}`, got.split])
+    return true
+  }
+  if (!words.same && !one(PLAN_KIND, m.words, words.over)) return done
+  if (!program) return done
   try {
-    const at = { project: m.project, root: projectOf(m.program.repo)?.root ?? null }
-    const meta = metaOf(a, io.cwd)
-    const splits: [string, number[]][] = []
-    let unchanged = 'Nothing was written: the program was not changed'
-    if (!words.same) {
-      const kept = put(db, { ...at, kind: PLAN_KIND, name: m.name, body: m.words, ...(words.over.length > 0 ? { over: words.over } : {}), meta, now: io.now() })
-      if (!kept.ok) {
-        io.err(`${kept.refused}\n${unchanged}.\n`)
-        return 2
-      }
-      io.out(`${PLAN_KIND} ${m.name}: version ${kept.id} (project ${m.project})\n`)
-      if (kept.split) splits.push([`${PLAN_KIND} ${m.name}`, kept.split])
-      unchanged = `The plan's words were kept as ${PLAN_KIND} ${m.name} (version ${kept.id}). The program was not changed`
+    one(PROGRAM_KIND, `${JSON.stringify(m.next, null, 2)}\n`, m.over)
+  } catch (e) {
+    // The file was held by another writer for too long, or the disk said no.
+    done.why = e instanceof Error ? e.message : String(e)
+  }
+  return done
+}
+
+function openToWrite(records: string): DatabaseSync {
+  fs.mkdirSync(path.dirname(records), { recursive: true })
+  return open(records)
+}
+
+class Not extends Error {}
+
+// What was looked at and nothing else: all of it is read and made again under the write lock, and what does
+// not go through whole is taken back whole. Returns why nothing was written, else what was.
+function writeHeld(again: () => Made | NotMade, expect: string, a: Args, records: string, io: Io): Wrote | string {
+  const now = io.now()
+  try {
+    const db = openToWrite(records)
+    try {
+      return transaction(db, BUSY_MS, () => {
+        const m = again()
+        if ('problems' in m) throw new Not(`not what was looked at, nothing was written: ${m.problems.join('; ')}`)
+        const other = notThat(expect, m.digest)
+        if (other !== null) throw new Not(other)
+        const done = puts(db, m, a, changesOf(m).program, wordsIn(db, m), io.cwd, () => now)
+        if (done.why !== null) throw new Not(`Nothing was written: ${done.why}`)
+        return done
+      })
+    } finally {
+      db.close()
     }
-    if (c.program) {
-      let wrote: Written
-      try {
-        wrote = put(db, { ...at, kind: PROGRAM_KIND, name: m.name, body: `${JSON.stringify(m.next, null, 2)}\n`, ...(m.over.length > 0 ? { over: m.over } : {}), meta, now: io.now() })
-      } catch (e) {
-        // The file was held by another writer for too long, or the disk said no.
-        io.err(`${unchanged}: ${e instanceof Error ? e.message : String(e)}\n`)
-        return 2
-      }
-      if (!wrote.ok) {
-        io.err(`${unchanged}: ${wrote.refused}\n`)
-        return 2
-      }
-      io.out(`program ${m.name}: version ${wrote.id} (project ${m.project})\n`)
-      if (wrote.split) splits.push([`program ${m.name}`, wrote.split])
-    }
-    io.out('written\n')
-    for (const [what, ids] of splits) io.err(`${what} is now split: two writers wrote over the same version. Current versions: ${ids.join(', ')}.\n`)
-    return splits.length > 0 ? 3 : 0
+  } catch (e) {
+    return e instanceof Not ? e.message : `Nothing was written: ${e instanceof Error ? e.message : String(e)}`
+  }
+}
+
+function write(m: Made, a: Args, program: boolean, words: Words, records: string, io: Io): Wrote {
+  const db = openToWrite(records)
+  try {
+    return puts(db, m, a, program, words, io.cwd, io.now)
   } finally {
     db.close()
   }
+}
+
+// ---------- the answer ----------
+
+// A step as the look shows it.
+const stepOf = (m: Made, s: Obj): Obj => {
+  const was = ((m.was?.steps ?? []) as Obj[]).find((x) => x.id === s.id)
+  const is = m.kept.includes(s) ? 'kept' : was === undefined ? 'new' : fieldsOf(was, s).length > 0 ? 'changed' : 'same'
+  return { id: s.id, kind: s.kind, is, needs: s.needs ?? [], branch: s.branch ?? null, on: s.on ?? null, cap: s.cap ?? null }
 }
 
 // The two commands that come next.
@@ -336,59 +410,116 @@ function next(m: Made, a: Args, records: string, io: Io): void {
   io.out(`\nnext\n  npm run conduct -- status ${after}\n  npm run conduct -- dry ${after}\n`)
 }
 
-function keep(m: Made, a: Args, records: string, io: Io): number {
-  const heads = reading(records, [], (db) => headsOf(db, m.project, PLAN_KIND, m.name))
-  if (!Array.isArray(heads)) {
-    io.err(`${heads.why}\n`)
+const splitWords = ([what, ids]: [string, number[]]): string => `${what} is now split: two writers wrote over the same version. Current versions: ${ids.join(', ')}.`
+
+function keep(m: Made, again: () => Made | NotMade, a: Args, records: string, io: Io): number {
+  const json = a.flag.has('json')
+  const show = a.flag.has('show')
+  const expect = a.value.get('expect')
+  const say = (text: string): void => (json ? undefined : io.out(text))
+  const object = (o: object): void => (json ? io.out(`${JSON.stringify(o)}\n`) : undefined)
+  const refuse = (why: string): number => {
+    if (json) object({ ok: false, problems: [why], draft: null })
+    else io.err(`${why}\n`)
     return 2
   }
-  const words = { same: heads.length === 1 && heads[0]?.how === 'put' && heads[0].body === m.words, over: heads.map((h) => h.id) }
+
+  const words = reading<Words | { why: string }>(records, { same: false, over: [] }, (db) => wordsIn(db, m))
+  if ('why' in words) return refuse(words.why)
   const c = changesOf(m)
-  const show = a.flag.has('show')
-  if (!c.program && words.same) {
-    io.out(`no change: program ${m.name} and the plan's words are as they are kept. Nothing was written.\n${changeText(c)}`)
-    if (!show) next(m, a, records, io)
+  const other = notThat(expect, m.digest)
+  if (other !== null) return refuse(other)
+  if (show && json) {
+    const { repo, base, atOnce } = m.program
+    object({ ok: true, name: m.name, project: m.project, repo, base, atOnce, plan: m.next.plan, writes: { program: c.program, plan: !words.same }, steps: (m.next.steps as Obj[]).map((s) => stepOf(m, s)), changes: c.lines.map(oneLine), notes: c.notes.map(oneLine), digest: m.digest })
     return 0
   }
-  if (show) io.out(`--show: nothing was written. This is what would be written to program ${m.name} (project ${m.project}).\n`)
-  const ids = [...words.over].sort((x, y) => x - y)
-  const over = ids.length === 0 ? '' : `, over version${ids.length > 1 ? 's' : ''} ${ids.join(' and ')}`
-  if (!c.program) io.out(`the program is as it is kept; the plan's words are new${over}\n`)
-  else if (!words.same) io.out(`the words of the plan go in as ${PLAN_KIND} ${m.name}${over}\n`)
-  io.out(changeText(c))
-  if (c.program) io.out(`${JSON.stringify(m.next, null, 2)}\n`)
+  const wrote = (w: Pick<Wrote, 'plan' | 'program' | 'splits'>): void => object({ ok: true, name: m.name, project: m.project, wrote: { program: w.program, plan: w.plan }, split: w.splits.map(splitWords) })
+  if (!c.program && words.same) {
+    say(`no change: program ${m.name} and the plan's words are as they are kept. Nothing was written.\n${changeText(c)}`)
+    if (!show && !json) next(m, a, records, io)
+    wrote({ plan: null, program: null, splits: [] })
+    return 0
+  }
+
+  const before = (): void => {
+    if (show) say(`--show: nothing was written. This is what would be written to program ${m.name} (project ${m.project}).\n`)
+    const ids = [...words.over].sort((x, y) => x - y)
+    const over = ids.length === 0 ? '' : `, over version${ids.length > 1 ? 's' : ''} ${ids.join(' and ')}`
+    if (!c.program) say(`the program is as it is kept; the plan's words are new${over}\n`)
+    else if (!words.same) say(`the words of the plan go in as ${PLAN_KIND} ${m.name}${over}\n`)
+    say(changeText(c))
+    if (c.program) say(`${JSON.stringify(m.next, null, 2)}\n`)
+  }
+  // With a digest nothing is said of a write before it is known to be of what was looked at.
+  if (expect === undefined) before()
   if (show) return 0
-  const code = write(m, a, c, words, records, io)
-  if (code !== 2) next(m, a, records, io)
-  return code
+
+  const done = expect === undefined ? write(m, a, c.program, words, records, io) : writeHeld(again, expect, a, records, io)
+  if (typeof done === 'string') return refuse(done)
+  if (expect !== undefined) before()
+  if (done.plan !== null) say(`${PLAN_KIND} ${m.name}: version ${done.plan} (project ${m.project})\n`)
+  if (done.why !== null) {
+    if (done.plan !== null) return refuse(`The plan's words were kept as ${PLAN_KIND} ${m.name} (version ${done.plan}). The program was not changed: ${done.why}`)
+    return refuse(words.same ? `Nothing was written: the program was not changed: ${done.why}` : `${done.why}\nNothing was written: the program was not changed.`)
+  }
+  if (done.program !== null) say(`program ${m.name}: version ${done.program} (project ${m.project})\n`)
+  say('written\n')
+  if (json) wrote(done)
+  else {
+    for (const split of done.splits) io.err(`${splitWords(split)}\n`)
+    next(m, a, records, io)
+  }
+  return done.splits.length > 0 ? 3 : 0
 }
 
 // ---------- the draft ----------
 
-// A Steps section to start from, printed for a person to put into the plan. It writes nothing, and it
-// is the one place that supposes something.
-function draft(name: string, given: string, io: Io): number {
-  const refuse = (why: string[]): number => {
-    io.err(`no draft:\n${why.map((w) => `  ${w}`).join('\n')}\n`)
-    return 2
-  }
-  if (!PROGRAM_NAME.test(name)) return refuse([`the program name ${JSON.stringify(name)} must be letters, digits, dots, dashes and underscores, starting with a letter or digit`])
-  const words = readWords(path.resolve(io.cwd, given), given)
-  if (!words.ok) return refuse([words.why])
+// A Steps section to start from, for a person to put into the plan, and what is to be looked at in it. It is
+// the one place that supposes something.
+function draftOf(name: string, given: string, cwd: string): { says: string[]; table: string } | { faults: string[] } {
+  if (!PROGRAM_NAME.test(name)) return { faults: [`the program name ${JSON.stringify(name)} must be letters, digits, dots, dashes and underscores, starting with a letter or digit`] }
+  const words = readWords(path.resolve(cwd, given), given)
+  if (!words.ok) return { faults: [words.why] }
   const apart = fenceFaults(words.text)
-  if (apart.length > 0) return refuse(said(apart))
+  if (apart.length > 0) return { faults: said(apart) }
   const tasks = planTasks(words.text)
   const got = draftSteps(tasks, name)
-  if ('faults' in got) return refuse(said(got.faults))
+  if ('faults' in got) return { faults: said(got.faults) }
   const from = got.read.map((r) => `${r.step} (line${r.lines.length > 1 ? 's' : ''} ${r.lines.join(', ')})`)
-  io.out('A draft. Nothing was written. The needs are read from the text of the plan: look at them before you use the table.\n')
-  if (from.length > 0) io.out(`  from a line of its section: ${from.join(', ')}\n`)
-  if (got.supposed.length > 0) io.out(`  no need read from a line, so the step before it: ${got.supposed.join(', ')}\n`)
-  if (got.unread.length > 0) io.out(`  not understood, so look at each: ${got.unread.map((l) => `line ${l.n} (${JSON.stringify(l.text)})`).join(', ')}\n`)
   const hidden = tasks.filter((t) => t.hidden).map((t) => `${t.name} (line ${t.line})`)
-  if (hidden.length > 0) io.out(`  left out, inside an HTML comment: ${hidden.join(', ')}\n`)
-  io.out(`Put this into the plan, above its first task, fill in Cap, and look at it with --show.\n\n## Steps\n\n${got.table}`)
+  return {
+    says: [
+      ...(from.length > 0 ? [`from a line of its section: ${from.join(', ')}`] : []),
+      ...(got.supposed.length > 0 ? [`no need read from a line, so the step before it: ${got.supposed.join(', ')}`] : []),
+      ...(got.unread.length > 0 ? [`not understood, so look at each: ${got.unread.map((l) => `line ${l.n} (${JSON.stringify(l.text)})`).join(', ')}`] : []),
+      ...(hidden.length > 0 ? [`left out, inside an HTML comment: ${hidden.join(', ')}`] : []),
+    ],
+    table: got.table,
+  }
+}
+
+const HEADING = '## Steps\n\n'
+
+// It writes nothing.
+function draft(name: string, given: string, io: Io): number {
+  const got = draftOf(name, given, io.cwd)
+  if ('faults' in got) {
+    io.err(`no draft:\n${got.faults.map((w) => `  ${w}`).join('\n')}\n`)
+    return 2
+  }
+  io.out('A draft. Nothing was written. The needs are read from the text of the plan: look at them before you use the table.\n')
+  for (const line of got.says) io.out(`  ${line}\n`)
+  io.out(`Put this into the plan, above its first task, fill in Cap, and look at it with --show.\n\n${HEADING}${got.table}`)
   return 0
+}
+
+// What was not made, as one object: with no table in the plan, the draft of one goes with it, or why there is none.
+function notMade({ problems, lacks }: NotMade, name: string, given: string, io: Io): void {
+  const got = lacks === null ? null : draftOf(name, given, io.cwd)
+  const all = got !== null && 'faults' in got ? [...problems, ...got.faults.filter((f) => !problems.includes(f))] : problems
+  const mine = got !== null && 'table' in got ? { says: got.says, text: `${lacks === 'section' ? HEADING : ''}${got.table}` } : null
+  io.out(`${JSON.stringify({ ok: false, problems: all, draft: mine })}\n`)
 }
 
 /** Runs `conduct plan`. Returns the exit code: 0 done, 2 refused or wrong usage, 3 landed and split. */
@@ -409,14 +540,20 @@ export function plan(argv: string[], io: Io): number {
   const [name, file] = a.pos
   if (a.pos.length !== 2 || !name || !file) return wrong('plan takes a program and a plan file')
   if (a.flag.has('show') && a.flag.has('draft')) return wrong('--show or --draft, not both')
+  if (a.flag.has('json') && a.flag.has('draft')) return wrong('--json is not for --draft: --show --json has the draft when the plan has no table')
+  const expect = a.value.get('expect')
+  if (expect !== undefined && (a.flag.has('show') || a.flag.has('draft'))) return wrong('--expect is for a write')
+  if (expect !== undefined && !DIGEST.test(expect)) return wrong('--expect takes the digest that --show --json gives')
   if (a.flag.has('draft')) return draft(name, file, io)
   const db = a.value.get('db')
   const records = db === undefined ? io.env.records : path.resolve(io.cwd, db)
 
-  const got = make(a, name, file, records, io.cwd)
-  if (Array.isArray(got)) {
-    io.err(`not made, nothing was written:\n${got.map((g) => `  ${g}`).join('\n')}\n`)
+  const again = (): Made | NotMade => make(a, name, file, records, io.cwd)
+  const got = again()
+  if ('problems' in got) {
+    if (a.flag.has('json')) notMade(got, name, file, io)
+    else io.err(`not made, nothing was written:\n${got.problems.map((g) => `  ${g}`).join('\n')}\n`)
     return 2
   }
-  return keep(got, a, records, io)
+  return keep(got, again, a, records, io)
 }
