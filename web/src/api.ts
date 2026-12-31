@@ -1,4 +1,4 @@
-import type { Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, RunLeft, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
+import type { Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, PlanKeepAnswer, PlanLookAnswer, PlanWhat, RoomAnswer, RoomSetAnswer, RunLeft, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
 import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
@@ -186,6 +186,11 @@ export const setRoom = (vendor: 'claude' | 'codex', key: 'five-hour' | 'weekly' 
 export const goStop = (run: string): Promise<GoActAnswer> => own('/api/go/stop', { run })
 // What a run that died left; with `release`, its folder is given back.
 export const goClear = (run: string, release: boolean): Promise<GoActAnswer> => own('/api/go/clear', { run, release })
+// What a plan would make of the records. It reads the plan's file and keeps nothing.
+export const planLook = (what: PlanWhat): Promise<PlanLookAnswer> => withKey<Of<PlanLookAnswer, true>, Of<PlanLookAnswer, false>>('/api/plan/look', what, {})
+// Keeps what was looked at. An answer that cannot be read leaves it not known whether it was.
+export const planKeep = async (what: PlanWhat & { digest: string }): Promise<PlanKeepAnswer> =>
+  !isPaired() ? { ok: false, error: 'this browser is not paired', key: true, kept: 'no' } : withKey<Of<PlanKeepAnswer, true>, Of<PlanKeepAnswer, false>>('/api/plan/keep', what, { kept: 'not known' })
 type InProgram = { project: string; program: string }
 export const sayDone = (at: InProgram, step: string): Promise<GoActAnswer> => own('/api/work/done', { ...at, step })
 export const sayRule = (at: InProgram, ruling: string, text: string): Promise<GoActAnswer> => own('/api/work/rule', { ...at, ruling, text })

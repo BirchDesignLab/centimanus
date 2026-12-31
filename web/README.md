@@ -53,7 +53,7 @@ Saved maps, threads and places live in this browser under `centimanus.atlas.v1`.
 | `Esc` | Close the sheet |
 | Arrow keys / Space | Explore a focused run or play and pause a replay |
 
-Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. A paired browser can change the limits in the live Room panel, answer a question a session put to you on [the wire](#the-wire), start, settle and stop runs, say a step done and rule ([Builds](#builds)).
+Seen, snooze and forget affect the local inbox. They grant no permissions to an agent. Use the originating session for a decision. A paired browser can change the limits in the live Room panel, answer a question a session put to you on [the wire](#the-wire), start, settle and stop runs, say a step done, rule and add a plan ([Builds](#builds)).
 
 ## Run it
 
@@ -176,9 +176,12 @@ It is a record of the time away. It is fetched when the page loads and when it c
 
 ## Builds
 
-The list has a group "Builds": a row for each program the records keep (name, project, what waits on you), and each opens a sheet at `#/build/<project>/<name>`. Every command on it can be copied into a terminal, and a paired browser can do the same with the controls beside it (below). With no programs, or no records file, the group is not drawn.
+The list has a group "Builds": a row for each program the records keep (name, project, what waits on you), and each opens a sheet at `#/build/<project>/<name>`. Every command on it can be copied into a terminal, and a paired browser can do the same with the controls beside it (below). With no programs, or no records file, the group is not drawn. "Add a plan" under it is always there.
 
 - **The sheet:** what is not known, a sentence with what waits and what may start, what waits on you as a list, the steps drawn by what they need, and the chosen step. In a window under 700 px the drawing is a list, and the chosen step opens under its row.
+- **Add a plan** turns an approved plan into a build ([what a plan says](../conductor/README.md#a-plan-becomes-a-program)), in a paired browser. Paste the full path of the plan's `.md` file and name the program. The repository, the base branch and how many steps run at once are folded away: left out, each is what the program has, and a new program needs its repository.
+  - **Look first** keeps nothing. It shows each step (kind, needs, branch, vendor, cap, what is pushed after it, a `you` step's words; new, changed, as it is or kept), what changes and in what, or every problem with its line. A plan with no table of steps gets one to copy into it: the page never writes to the plan.
+  - **Keep** keeps what the look showed, or says what changed since and keeps nothing. Then the build opens and the form is empty. A field that changes takes the look and Keep away. A Keep whose answer was lost is said as not known.
 - **A start** is offered only where the atlas says `dispatch` is clear, and never from an older reading. Else why is said. A step somebody else says they hold has no command.
 - **Start** is two clicks: "Look first", which pays for nothing but makes the step's folder, and the one button under what it showed, "Start, at most 3 paid calls". Where the step names no vendor or cap the page asks. The box that pushes and opens a pull request at the end is off. A problem stands in the button's place, and changing anything takes the look away.
 - **A run that is over** is settled in the same two clicks, here and in that run's own sheet, in the one way it ended for. What you typed stays until the run has started.
@@ -194,6 +197,8 @@ The list has a group "Builds": a row for each program the records keep (name, pr
 - **Not known** is drawn as that, never as done, ready or waiting: GitHub away, runs that cannot be read, a program that cannot be read or is in two versions, a reading that failed beside an older one, the inbox not answering.
 - **When it reads,** only while the page is in front: the list each minute; each row's program once and then every 5 minutes, for the 8 written last (it asks GitHub); the open one when opened and each minute, and at "Read again".
 - `src/build/goWords.ts` has the rules and words of starting and answering, `goStore.ts` what is typed and on its way (kept when you look elsewhere), `Go.tsx` the controls. `server/test/build-go.test.ts` and `server/test/go-page.test.ts` hold them, and `scripts/probes/go-page.mjs` works them in Chrome against the demo.
+- `src/build/PlanIn.tsx` and `planStore.ts` take a plan in, held by `server/test/plan-page.test.ts`.
+- `src/build/buildsStore.ts` is what the page holds of the builds: of the reads of one thing only the last one asked for counts, and after a Keep the old view of that build goes at once. `server/test/builds-store.test.ts`.
 - `src/build/words.ts` (the words and rules) and `src/build/plan.ts` (the layout: one column width, a wide drawing scrolls in its box, threads may cross) have no React in them and are tested by `server/test/build-*.test.ts`.
 
 ## The look

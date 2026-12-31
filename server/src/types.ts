@@ -919,3 +919,57 @@ export interface Go {
   done(input: { key: string; project: string; program: string; step: string }): Promise<GoActAnswer>
   rule(input: { key: string; project: string; program: string; ruling: string; text: string }): Promise<GoActAnswer>
 }
+
+// ---------- a plan goes in, from the page ----------
+
+// What the page names: the plan's file by its full path, the program, and what `conduct plan` takes besides, as
+// it was typed. One that is left out is the conductor's to fill in.
+export interface PlanWhat {
+  file: string
+  program: string
+  repo?: string
+  base?: string
+  atOnce?: string
+}
+// `kept`: a step of the program that no row of the plan names.
+export interface PlanStep {
+  id: string
+  kind: string
+  is: 'new' | 'changed' | 'same' | 'kept'
+  needs: string[]
+  branch: string | null
+  on: string | null
+  cap: number | null
+  // What comes after a step that is done; null: nothing is pushed.
+  then: 'push' | 'pr' | null
+  // A `you` step's words, where it has some.
+  what: string | null
+}
+// What `conduct plan --show --json` says would be kept. `writes`: which of the two records would get a new
+// version. `digest`: what Keep is held to.
+export interface PlanLook {
+  name: string
+  project: string
+  repo: string
+  base: string
+  atOnce: number
+  plan: string
+  writes: { program: boolean; plan: boolean }
+  steps: PlanStep[]
+  changes: string[]
+  notes: string[]
+  digest: string
+}
+// A table for a plan that has none, to copy into it, and what is to be looked at in it.
+export interface PlanDraft {
+  says: string[]
+  text: string
+}
+// `look` is null when there are problems.
+export type PlanLookAnswer = { ok: true; look: PlanLook | null; problems: string[]; draft: PlanDraft | null } | GoRefused
+export type PlanKeepAnswer = { ok: true; project: string; name: string } | (GoRefused & { kept: 'no' | 'not known' })
+
+export interface PlanIn {
+  look(input: { key: string } & PlanWhat): Promise<PlanLookAnswer>
+  keep(input: { key: string; digest: string } & PlanWhat): Promise<PlanKeepAnswer>
+}
