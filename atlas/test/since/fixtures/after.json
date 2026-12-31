@@ -423,7 +423,35 @@
     "dispatch": {
      "answer": "clear",
      "reasons": [],
-     "command": "npm run engine -- brief <brief file> --on <claude|codex> --repo C:/work/lab-docs --cap <n>"
+     "command": "npm run engine -- brief <brief file> --on <claude|codex> --repo C:/work/lab-docs --cap <n>",
+     "launch": {
+      "args": [
+       "brief",
+       "--repo",
+       "C:/work/lab-docs"
+      ],
+      "missing": [
+       {
+        "what": "brief file",
+        "hole": "<brief file>"
+       },
+       {
+        "what": "--on",
+        "hole": "<claude|codex>"
+       },
+       {
+        "what": "--cap",
+        "hole": "<n>"
+       }
+      ],
+      "then": null,
+      "place": {
+       "repo": "C:/work/lab",
+       "branch": "docs",
+       "base": "main",
+       "at": "C:/work/lab-docs"
+      }
+     }
     }
    },
    {

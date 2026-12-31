@@ -776,6 +776,13 @@ export interface WorkNeed {
   kind: 'merged' | 'done' | 'ruled'
   name: string
 }
+// A start as a list of arguments, what the step leaves out, and the folder it is worked in.
+export interface WorkLaunch {
+  args: string[]
+  missing: { what: string; hole: string }[]
+  then: 'push' | 'pr' | null
+  place: { repo: string; branch: string; base: string; at: string }
+}
 export interface WorkStep {
   step: string
   kind: 'wave' | 'session' | 'you'
@@ -793,7 +800,7 @@ export interface WorkStep {
   evidence: { pulls: WorkKnown<WorkPull[]>; runs: WorkKnown<WorkEngineRun[]> }
   process: WorkProcess
   freshness: { records: number; pulls: number; runs: number; statements: WorkTold[] }
-  dispatch: { answer: 'clear'; reasons: []; command: string } | { answer: 'withheld'; reasons: WorkReason[] }
+  dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[] }
 }
 // One thing that waits on the developer. `commands` are the lines `conduct status` prints for it.
 export interface WorkWaiting {

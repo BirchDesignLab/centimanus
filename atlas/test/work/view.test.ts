@@ -254,6 +254,22 @@ test('no room: a ready step is withheld when as many run as the program runs at 
   assert.match(workText(v), /3 of 3 clear to start, each by itself: the program has room for 1 now/)
 })
 
+test('a clear start has its command as a list too, what the step leaves out, and the folder it is worked in', () => {
+  const bare = step(look())
+  assert.ok(bare.dispatch.answer === 'clear')
+  assert.deepEqual(bare.dispatch.launch, {
+    args: ['brief', '--repo', 'C:/work/example-site-a'],
+    missing: [{ what: 'brief file', hole: '<brief file>' }, { what: '--on', hole: '<claude|codex>' }, { what: '--cap', hole: '<n>' }],
+    then: null,
+    place: { repo: 'C:/work/example', branch: 'site-a', base: 'main', at: 'C:/work/example-site-a' },
+  })
+  const nasty = 'C:/a b/$(x) "it\'s".md'
+  const whole = step(look({ program: program({ steps: [{ id: 'A', kind: 'session', branch: 'site-a', on: 'codex', cap: 2, brief: nasty, name: '--then', then: 'pr' }] }) }))
+  assert.ok(whole.dispatch.answer === 'clear')
+  assert.deepEqual([whole.dispatch.launch.args, whole.dispatch.launch.missing, whole.dispatch.launch.then], [['brief', nasty, '--on', 'codex', '--repo', 'C:/work/example-site-a', '--cap', '2', '--name', '--then', '--then', 'pr'], [], 'pr'])
+  assert.equal('launch' in withheld(look({ said: held() }), /hold it/).dispatch, false)
+})
+
 test('the developer\'s own step is never dispatched', () => {
   withheld(look(), /the developer's own/, 'C')
 })
