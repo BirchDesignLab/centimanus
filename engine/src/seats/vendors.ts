@@ -135,6 +135,9 @@ export type Vendor = keyof typeof ROWS
 export const VENDORS: Record<Vendor, VendorRow> = ROWS
 export const VENDOR_NAMES = Object.keys(ROWS) as Vendor[]
 export const isVendor = (seat: unknown): seat is Vendor => typeof seat === 'string' && Object.hasOwn(ROWS, seat)
+// Those whose account is asked live, by the row, and whether one is.
+export type LiveVendor = { [V in Vendor]: (typeof ROWS)[V]['room'] extends 'live' ? V : never }[Vendor]
+export const isLive = (vendor: Vendor): vendor is LiveVendor => VENDORS[vendor].room === 'live'
 // The row of a seat by its name; null for one that is no vendor's, as a seat map may name.
 export const rowOf = (seat: string): VendorRow | null => (isVendor(seat) ? VENDORS[seat] : null)
 

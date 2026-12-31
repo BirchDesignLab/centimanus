@@ -8,7 +8,7 @@ import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { runProcess, seatEnv } from './proc.ts'
-import { CLAUDE_TOKEN, VENDORS, VENDOR_NAMES, isVendor } from './vendors.ts'
+import { CLAUDE_TOKEN, VENDORS, VENDOR_NAMES, isLive, isVendor } from './vendors.ts'
 import type { Vendor } from './vendors.ts'
 
 export type SignInOptions = {
@@ -392,7 +392,7 @@ export function claudeHold(own: Limits | null, runs: Limits | null, out: number,
 export const sourceText = (l: Limits): string => (l.source === 'live' ? ', live from the account' : l.source === 'last call' ? ', from the last call: a reset or other use since then is not seen' : l.source === 'call' ? ", from the last call's own output" : '')
 
 export function roomLine(who: string, limits: Limits | null, out: number, now: number, b: Budget, origin?: Origin & { signIn?: SignIn }): string {
-  const a = origin && VENDORS[origin.vendor].room === 'live' ? codexMayStart(limits, out, now, b, origin) : admit(who, limits, out, now, b, origin)
+  const a = origin && isLive(origin.vendor) ? codexMayStart(limits, out, now, b, origin) : admit(who, limits, out, now, b, origin)
   const parts: string[] = []
   if (origin?.signIn === 'signed in with user token') parts.push('signed in with the token set for your user')
   else if (origin?.signIn === 'signed out') parts.push(`signed out (run ${VENDORS[origin.vendor].signIn.login})`)
@@ -671,11 +671,10 @@ function standing(limits: Limits | null, now: number): Standing {
 
 // One vendor's room as fields. `own`: for Claude, what the conversations' own calls showed. Pure.
 export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, out: number, now: number, f: Figures, state: SignIn, own: Limits | null = null): VendorRoom {
-  const { room, models } = VENDORS[vendor]
   // An account asked live gives no new figures when it is not signed in: that is said before what is wrong
   // with them.
-  const a = room === 'live' && state === 'signed in' ? codexMayStart(limits, out, now, f.budget, { vendor, from: f.from }) : admit(who, limits, out, now, f.budget, { vendor, from: f.from })
-  const hold = room === 'last call' ? claudeHold(own, limits, out, now, f) : null
+  const a = isLive(vendor) && state === 'signed in' ? codexMayStart(limits, out, now, f.budget, { vendor, from: f.from }) : admit(who, limits, out, now, f.budget, { vendor, from: f.from })
+  const hold = isLive(vendor) ? null : claudeHold(own, limits, out, now, f)
   const step = signInStep(vendor, state)
   const notSignedIn = state === 'signed out' ? `${who} is signed out: ${step}` : `${who}'s sign-in is not known: ${step}`
   const mayStart = !a.ok ? { ok: false, refusal: refusal(a) } : !isSignedIn(state) ? { ok: false, refusal: notSignedIn } : { ok: true, refusal: null }
@@ -688,7 +687,7 @@ export function vendorRoom(vendor: Vendor, who: string, limits: Limits | null, o
     conversations: hold && { ...standing(own, now), old: oldFigures(own, now, f.budget.pingAfterMin), mayStart: hold.ok ? { ok: true, refusal: null } : { ok: false, refusal: refusal(hold) } },
     limits: { fiveHour: { value: f.budget.fiveHourMax, source: f.from.fiveHourMax }, weekly: { value: f.budget.weeklyMax, source: f.from.weeklyMax } },
     reserves: { fiveHour: { value: f.budget.reserve, source: f.from.reserve }, weekly: { value: f.budget.weeklyReserve, source: f.from.weeklyReserve } },
-    pingAfterMin: models.ping ? { value: f.budget.pingAfterMin ?? 0, source: f.from.pingAfterMin ?? 'default' } : null,
+    pingAfterMin: VENDORS[vendor].models.ping ? { value: f.budget.pingAfterMin ?? 0, source: f.from.pingAfterMin ?? 'default' } : null,
     callsOut: out,
     mayStart,
   }
