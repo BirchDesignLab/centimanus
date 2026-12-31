@@ -541,7 +541,49 @@
      ]
     }
    }
-  ]
+  ],
+  "waiting": {
+   "items": [
+    {
+     "kind": "merge",
+     "step": "writers",
+     "ruling": null,
+     "text": "merge pull request #2 for writers: https://example.test/example/lab/pull/2",
+     "asks": [],
+     "runId": null,
+     "pull": {
+      "number": 2,
+      "url": "https://example.test/example/lab/pull/2"
+     },
+     "commands": []
+    },
+    {
+     "kind": "you",
+     "step": "release",
+     "ruling": null,
+     "text": "release is yours to do; then say it is done",
+     "asks": [],
+     "runId": null,
+     "pull": null,
+     "commands": [
+      "npm run conduct -- done first release"
+     ]
+    },
+    {
+     "kind": "ruling",
+     "step": null,
+     "ruling": "one-format",
+     "text": "rule on \"one-format\"; format is ready but for it",
+     "asks": [],
+     "runId": null,
+     "pull": null,
+     "commands": [
+      "npm run conduct -- rule first one-format --text <words>"
+     ]
+    }
+   ],
+   "unsure": []
+  }
  },
  "evidence": [
   {

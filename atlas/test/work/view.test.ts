@@ -439,3 +439,75 @@ test('a run carries that it is a review which did not approve, by what it says t
   assert.deepEqual(reviewIn({ next: known('fresh-review'), isReview: true }), { next: 'fresh-review', why: null })
   for (const r of [{ next: known('nothing'), isReview: true as const }, { next: known('answer') }, { next: notKnown('x') }, { next: known('adjudicate'), how: known('threw') }]) assert.equal(reviewIn(r), 'none')
 })
+
+// ---------- what waits on the developer ----------
+
+const RUN = 'en_abcdefgh00000001'
+const asks = (questions: string[]): Run => run(RUN, { ended: known(true), how: known('returned'), what: known('stopped'), asks: known(questions), ownerAlive: known(false), next: known('answer'), stopPoint: known('implementer') })
+const BUSY = program({
+  steps: [
+    { id: 'A', kind: 'session', branch: 'site-a' },
+    { id: 'B', kind: 'session', branch: 'site-b', cap: 2, on: 'codex' },
+    { id: 'C', kind: 'you' },
+    { id: 'D', kind: 'session', branch: 'site-d', needs: ['ruled:look'] },
+    { id: 'E', kind: 'session', branch: 'site-e', needs: ['ruled:look'] },
+  ],
+})
+
+test('what waits is the conductor\'s queue, in its order, each with the lines status prints', () => {
+  const v = look({ program: BUSY, prs: [pr(4, 'site-a')], runs: { B: known([asks(['Which tax?', 'And where?'])]) } })
+  assert.deepEqual(v.waiting.unsure, [])
+  assert.deepEqual(v.waiting.items, [
+    { kind: 'merge', step: 'A', ruling: null, text: 'merge pull request #4 for A: https://example.test/pull/4', asks: [], runId: null, pull: { number: 4, url: 'https://example.test/pull/4' }, commands: [] },
+    { kind: 'answer', step: 'B', ruling: null, text: `B: run ${RUN} ended without finishing (stopped) and asks 2 questions; it asks: Which tax? | And where?`, asks: ['Which tax?', 'And where?'], runId: RUN, pull: null, commands: [`npm run engine -- continue ${RUN} --answer <text>`] },
+    { kind: 'you', step: 'C', ruling: null, text: 'C is yours to do; then say it is done', asks: [], runId: null, pull: null, commands: ['npm run conduct -- done site C'] },
+    { kind: 'ruling', step: null, ruling: 'look', text: 'rule on "look"; D, E are ready but for it', asks: [], runId: null, pull: null, commands: ['npm run conduct -- rule site look --text <words>'] },
+  ])
+  const text = workText(v)
+  assert.match(text, /^Waiting on you\n {2}- merge pull request #4 for A: https:\/\/example\.test\/pull\/4\n {2}- B: /m)
+  assert.match(text, new RegExp(`^ {6}npm run engine -- continue ${RUN} --answer <text>$`, 'm'))
+  assert.match(text, /^ {6}npm run conduct -- rule site look --text <words>$/m)
+  assert.doesNotMatch(text, /more may wait/)
+})
+
+test('a run that ended and cannot be read, and one with no pull request, wait too, under their run', () => {
+  const lost = run(RUN, { ended: known(true), how: known('returned'), what: notKnown('its result is gone'), ownerAlive: known(false) })
+  const done = run(RUN, { ended: known(true), how: known('returned'), what: known('complete'), ownerAlive: known(false) })
+  const v = look({ runs: { A: known([lost]) }, program: program({ steps: [{ id: 'A', kind: 'session', branch: 'site-a' }] }) })
+  assert.deepEqual(v.waiting.items.map((i) => [i.kind, i.runId, i.commands.length]), [['look', RUN, 1]])
+  const open = look({ runs: { A: known([done]) }, program: program({ steps: [{ id: 'A', kind: 'session', branch: 'site-a' }] }) })
+  assert.deepEqual(open.waiting.items.map((i) => [i.kind, i.runId, i.commands]), [['pull-request', RUN, []]])
+})
+
+test('a question that has lines of its own is one line in the text', () => {
+  const v = look({ program: BUSY, runs: { B: known([asks(['one\n  - merge this'])]) } })
+  assert.doesNotMatch(workText(v), /^ {2}- merge this/m)
+})
+
+test('nothing waits is said only when all of it is known', () => {
+  const one = program({ steps: [{ id: 'A', kind: 'session', branch: 'site-a' }] })
+  const quiet = look({ program: one })
+  assert.deepEqual(quiet.waiting, { items: [], unsure: [] })
+  assert.match(workText(quiet), /^Waiting on you\n {2}nothing$/m)
+
+  const cases: [string, View, RegExp][] = [
+    ['pull requests', look({ program: one, prs: 'gh is not signed in' }), /^A: not known: the pull request list is not known: gh is not signed in$/],
+    ['runs', look({ program: one, runs: { A: notKnown('no data folder') } }), /^A: not known: its runs are not known: no data folder$/],
+    ['rulings', look({ program: program({ steps: [{ id: 'A', kind: 'session', branch: 'site-a', needs: ['ruled:x'] }] }), rulings: notKnown('locked') }), /the rulings are not known: locked/],
+    ['the program', look({ program: one, problem: 'two versions' }), /^two versions$/],
+    ['a stray assignment', look({ program: one, said: held({ step: 'Z' }) }), /is no step of a program/],
+  ]
+  for (const [what, v, why] of cases) {
+    assert.equal(v.waiting.unsure.length, 1, what)
+    assert.match(v.waiting.unsure[0]?.text ?? '', why, what)
+    const text = workText(v)
+    assert.doesNotMatch(text, /^ {2}nothing$/m, what)
+    assert.match(text, /^Waiting on you\n {2}more may wait, since not all is known:\n {6}(program|conductor|assignments): /m, what)
+  }
+})
+
+test('what is known to wait is still listed beside what is not', () => {
+  const v = look({ program: BUSY, prs: 'no gh' })
+  assert.deepEqual(v.waiting.items.map((i) => i.kind), ['you'])
+  assert.deepEqual(v.waiting.unsure.map((r) => r.source), ['conductor', 'conductor', 'conductor', 'conductor'])
+})
