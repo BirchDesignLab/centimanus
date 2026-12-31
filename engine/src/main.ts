@@ -410,7 +410,7 @@ async function waveCommand(argv: string[]): Promise<number> {
   if (w.gate.seatsOnly) return looking(() => seatsOnly(async () => {
     const { script, args } = await dryWave(w)
     return { o: parseRun([script, '--cwd', w.repo, ...w.rest]), built: { args } }
-  }, own))
+  }, own, w.retries))
   if (w.gate.show) return looking(async () => show(await made(), undefined, undefined, own))
   return wholeLaunch(then, async (whole) => {
     const o = await made()
@@ -1107,17 +1107,27 @@ function paidIn(p: Awaited<ReturnType<typeof prepare>>, own: number): { cap: num
   return { cap: own + more, seats: [...(p.planned?.review ? [`cap: at most ${own + more} paid attempts in all, ${own} of the wave and ${more} of the review after it`] : []), ...p.seats] }
 }
 
+// Whether a run with this map may first ping Claude: it has a seat, or what a vendor may fall back on is one.
+const mayPing = (map: SeatMap): boolean => vendorsIn(map).some((v) => VENDORS[v].models.ping !== null) || fallsToPing(map)
+const fallsToPing = (map: SeatMap): boolean => vendorsIn(map).some((v) => Boolean(rowOf(fallbackOf(map, v)?.seat ?? '')?.models.ping))
+
+// The most small calls (pings) that a start held to its look makes beside its cap: one before its first run,
+// none before those that go on from that by themselves (`noPing`), and one before each run of its review
+// (afterRun). Whatever the setting for it is now: it may be another one by then.
+const smallCalls = (p: Awaited<ReturnType<typeof prepare>>, retries: number): number =>
+  Number(mayPing(p.spec.seatMap)) + (p.planned?.review && mayPing(p.planned.review.seatMap) ? 1 + retries : 0)
+
 // `--show --seats-only`: that alone, of a launch that may not be possible yet. It asks no vendor and not what is
 // checked out, and makes nothing. What cannot be told is said in the place of the seats, and never guessed.
-async function seatsOnly(made: () => Promise<{ o: RunOptions; built: Built }>, own: Own): Promise<number> {
+async function seatsOnly(made: () => Promise<{ o: RunOptions; built: Built }>, own: Own, retries = 0): Promise<number> {
   let out: SeatsOnly
   try {
     const { o, built } = await made()
     const p = await prepare(o, undefined, built, own)
-    out = { ...paidIn(p, o.cap as number), problems: p.planned?.reasons ?? [] }
+    out = { ...paidIn(p, o.cap as number), small: smallCalls(p, retries), problems: p.planned?.reasons ?? [] }
   } catch (e) {
     const why = (e as Error).message
-    out = { seats: [`who would be paid is not known: ${why}`], cap: null, problems: [why] }
+    out = { seats: [`who would be paid is not known: ${why}`], cap: null, small: null, problems: [why] }
   }
   print(JSON.stringify(out, null, 2))
   return 0
@@ -1136,9 +1146,8 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const wave = typeof a.wave === 'string' && Array.isArray(a.tasks) ? `wave ${a.wave}: task ${a.tasks.map((t) => String((t as { task?: unknown } | null)?.task)).join(', ')}` : null
   const review = p.planned?.review
   const after = p.limits.claude.budget.pingAfterMin
-  const falls = vendorsIn(p.spec.seatMap).some((v) => rowOf(fallbackOf(p.spec.seatMap, v)?.seat ?? '')?.models.ping)
   // By the time the start may be made, not only by now: what was not said here is not to be paid there.
-  const ping = p.spec.guard.ping && (c.claude || falls) && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after), !c.claude)] : []
+  const ping = p.spec.guard.ping && (c.claude || fallsToPing(p.spec.seatMap)) && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after), !c.claude)] : []
   const out: Look = {
     // By this launch's own call alone: what is said of the runs after it is no word on this one.
     digest: withPing(launchDigest(facts), ping.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,

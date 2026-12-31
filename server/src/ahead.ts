@@ -299,6 +299,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (!l.ok) return stop(l.error)
     if (l.look.problems.length > 0 || l.ticket === null) return stop(`it cannot start now: ${l.look.problems.join('; ')}`)
     if (l.look.cap !== covers.cap) return stop(`it would now take up to ${l.look.cap} paid calls, and your yes was to ${covers.cap}`)
+    if (covers.small === 0 && l.look.notChecked.length > 0) return stop(`a small paid call may come beside its cap, and your yes was to none: ${l.look.notChecked.join('; ')}`)
     const { seats } = l.look
     const at = seats.findIndex((x, i) => x !== covers.seats[i])
     if (at !== -1 || seats.length !== covers.seats.length) return stop(`who would be paid is not what your yes was to: ${at === -1 ? 'a line of it is gone' : (seats[at] as string).trim()}`)
@@ -316,20 +317,20 @@ export function createAhead(o: AheadOptions): AheadGo {
       },
     })
     if (got.ok) r.run = got.run
-    if (began[0]) void over(g, r, began[0], l.look.notChecked.length > 0)
+    if (began[0]) void over(g, r, began[0], l.look.notChecked.length > 0 ? covers.small : 0)
     if (got.ok) return changed(s), true
     if (!its()) return apply(s, seen.turn), false
     return stop(got.began === 'ended' ? `the engine ended before it named a run: ${got.error}` : got.began === 'not known' ? 'the engine was started, and which run it is at is not known' : got.error)
   }
 
-  // Once the engine of a start has ended. `small`: a small call may have come before each of its runs, and none
-  // is in a journal.
-  async function over(g: Live, r: AheadStarted, e: { pid: number; exited: Promise<number | null> }, small: boolean): Promise<void> {
+  // Once the engine of a start has ended. `small`: so many small calls at most came beside its runs, one before
+  // each, and none is in a journal.
+  async function over(g: Live, r: AheadStarted, e: { pid: number; exited: Promise<number | null> }, small: number): Promise<void> {
     const { s } = g
     const code = await e.exited
     const paid = r.run === null ? null : await paidBy(o.data, { pid: e.pid, at: r.at, run: r.run })
     r.out = false
-    if (paid) r.spent = paid.calls + (small ? paid.runs : 0)
+    if (paid) r.spent = paid.calls + Math.min(small, paid.runs)
     changed(s)
     if (code === 0) void tick(g)
     else end(s, 'stop', `${r.step}: ${r.run === null ? 'its engine' : `run ${r.run}`} did not come to complete`, r.step)
@@ -380,9 +381,9 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (j.problems.length > 0 || typeof j.cap !== 'number' || j.seats.length === 0) return { why: j.problems.join('; ') || 'who would be paid is not known' }
     const on = after(args, '--on') as AheadCovers['on']
     const then = after(args, '--then') as AheadCovers['then']
-    // The small calls that may come first: one before the launch, and one each before the review of a wave and the
-    // run that may go on from it. None where Claude has no seat.
-    const small = on === 'codex' ? 0 : args[0] === 'wave' && then === 'pr' ? 3 : 1
+    // How many small calls may come beside the cap is the engine's to know, and is never guessed here.
+    const { small } = j
+    if (typeof small !== 'number' || !Number.isSafeInteger(small) || small < 0) return { why: 'the engine does not say how many small calls may come beside its cap' }
     return { covers: { step: s.step, on, cap: j.cap, small, most: j.cap + small, then, seats: j.seats, file }, digest }
   }
 

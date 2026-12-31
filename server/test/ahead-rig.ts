@@ -60,6 +60,7 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
     // What the engine says of a launch, over what is said by itself.
     look: {} as Record<string, unknown>,
     seats: null as string[] | null,
+    small: undefined as unknown,
     ask: null as ((args: string[]) => Ran | null | Promise<Ran | null>) | null,
     // Right after the atlas was asked: what is so when it is asked again.
     read: null as (() => void | Promise<void>) | null,
@@ -73,6 +74,8 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
   let made = 0
   const valueOf = (args: string[], flag: string): string | null => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?? null) : null)
   const seatsOf = (args: string[]): string[] => world.seats ?? [`every label: ${valueOf(args, '--on') ?? 'claude'}, permission mode auto`, 'limits in force: 90']
+  // As engine/test/seatsonly.test.ts holds it to be for a kit where both vendors build.
+  const smallOf = (args: string[]): number => (args[0] === 'wave' ? (valueOf(args, '--then') === 'pr' ? 3 : 1) : Number(valueOf(args, '--on') === 'claude' || args.includes('--fallback')))
   const stepIn = (args: string[]): string => /example-b-([^/\\]+)$/.exec(valueOf(args, '--repo') ?? '')?.[1] ?? assert.fail(args.join(' '))
   const dir = path.join(data, 'engine-runs')
   const journal = (id: string): string => path.join(data, 'folders', id, 'journal.jsonl')
@@ -98,7 +101,7 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
       if (own) return own
       if (args[0] === 'folder') return said({ folder: valueOf(args, '--at'), made: true, from: 'origin/main' })
       const cap = Number(valueOf(args, '--cap'))
-      if (args.includes('--seats-only')) return said({ seats: seatsOf(args), cap, problems: [] })
+      if (args.includes('--seats-only')) return said({ seats: seatsOf(args), cap, small: world.small ?? smallOf(args), problems: [] })
       if (args.includes('--show')) return said({ digest: DIGEST, title: 't', name: null, repo: 'r', branch: 'b', head: null, cap, follows: null, then: valueOf(args, '--then'), wait: false, seats: seatsOf(args), problems: [], notes: [], notChecked: [], ...world.look })
       return assert.fail(`the engine was asked ${args.join(' ')}`)
     },

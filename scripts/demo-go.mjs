@@ -164,7 +164,8 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLTo
   else if (args[0] === 'stop') process.exitCode = await stop(args[1], data)
   else if (args.at(-1) === '--seats-only') {
     const { seats, cap } = look(args.slice(0, -2), data)
-    console.log(JSON.stringify({ seats, cap, problems: [] }))
+    const l = launchOf(args, data)
+    console.log(JSON.stringify({ seats, cap, small: l.on !== 'claude' ? 0 : args[0] === 'wave' && l.then === 'pr' ? 3 : 1, problems: [] }))
   } else if (args.at(-1) === '--show') console.log(JSON.stringify(look(args.slice(0, -1), data)))
   else if (args.includes('--expect')) process.exitCode = await start(args, data)
   else {

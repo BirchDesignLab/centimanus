@@ -151,7 +151,9 @@ export type Look = {
 
 // What `--show --seats-only` prints. `seats` and `cap` are those of a look, by the same code. `problems`: why
 // they cannot be told, or what in the options would refuse the launch. There is no digest: it holds no start.
-export type SeatsOnly = Pick<Look, 'seats' | 'problems'> & { cap: number | null }
+// `small`: the most small calls beside the cap that a start held to its look (--expect), the runs that go on from
+// it by themselves and its review can make; 0 where no Claude seat and no fallback on Claude is in any of them.
+export type SeatsOnly = Pick<Look, 'seats' | 'problems'> & { cap: number | null; small: number | null }
 
 // How long after a look its start may still be made: the ten minutes the inbox's ticket is good for
 // (TICKET_MS in server/src/go.ts; a test holds the two the same).

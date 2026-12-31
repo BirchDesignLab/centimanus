@@ -318,9 +318,42 @@ test('a small call that may have come before a run counts as one, in the cap and
   assert.deepEqual(look.steps.map((s) => [s.step, s.cap, s.small, s.most]), [['a', 3, 1, 4], ['b', 3, 1, 4], ['w', 4, 3, 7], ['v', 4, 1, 5]])
   assert.deepEqual(look.steps.map((s) => s.file), [r.brief('a'), r.brief('b'), r.plan, r.plan])
   r.world.look = { notChecked: ['the start may make one'] }
-  await r.yes({ steps: [{ id: 'a' }] })
-  await r.finish('a', { calls: 2, runs: [1] })
+  await r.yes({ steps: [{ id: 'w' }] })
+  await r.finish('w', { calls: 2, runs: [1] })
   assert.equal(r.state().started[0]?.spent, 5, 'three calls and one small one before each of two runs')
+  await r.ahead.stop({ key: KEY })
+  await r.yes({ steps: [{ id: 'v' }] })
+  await r.finish('v', { calls: 2, runs: [1] })
+  assert.equal(r.state().started[0]?.spent, 4, 'and no more than the engine said may come')
+})
+
+test('how many small calls may come is the engine\'s to say: a step on Codex with a fallback on Claude has one, and a step it does not say it of is in no look', async (t) => {
+  const r = rig(t, { steps: [step('a', [], { fallback: true })] })
+  const { look } = await r.looked({ cap: 4 })
+  assert.deepEqual(look.steps.map((s) => [s.on, s.cap, s.small, s.most]), [['codex', 3, 1, 4]])
+  no(await r.look({ cap: 3 }), /^a can take 4 paid calls, which is more than the 3/)
+  for (const small of [null, 'one', 1.5, -1, 1e999]) {
+    r.world.small = small === null ? 'null' : small
+    no(await r.look(), /^a: the engine does not say how many small calls may come beside its cap$/)
+  }
+})
+
+test('a start that would first make a small call, where the yes was to none, is stopped and pays for nothing', async (t) => {
+  const r = rig(t, { steps: [step('a')] })
+  r.world.look = { notChecked: ["Claude's figures are 90 min old: the start first makes one small paid Haiku call"] }
+  await r.yes()
+  ended(r, 'stop', /^a: a small paid call may come beside its cap, and your yes was to none: Claude's figures are 90 min old/, 'a')
+  assert.deepEqual([r.seen.starts, r.state().started], [[], []])
+})
+
+test('what it paid beyond its most counts as it was paid', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b', ['a'])] })
+  await r.yes({ cap: 7 })
+  await r.finish('a', { calls: 5 })
+  assert.deepEqual(r.state().started.map((s) => [s.most, s.spent]), [[3, 5]])
+  r.merge('a')
+  await r.minute()
+  ended(r, 'stop', /^b is next and can take 3 paid calls, and 2 of the 7 are left$/, 'b')
 })
 
 test('what a start paid is read from every run of its process, and from no other', async (t) => {

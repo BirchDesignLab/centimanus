@@ -10,10 +10,10 @@ import { parseBrief } from '../src/brief.ts'
 import { briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
 import type { Look, SeatsOnly } from '../src/show.ts'
 import { installedKit, parseWave } from '../src/wave.ts'
-import { sh, tmp } from './helpers.ts'
+import { limits, sh, tmp } from './helpers.ts'
 import { setup, text } from './review-rig.ts'
 import type { Setup } from './review-rig.ts'
-import { flags, lookAt, world } from './show-world.ts'
+import { flags, lookAt, paid, world } from './show-world.ts'
 
 beforeEach(() => {
   for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
@@ -59,7 +59,7 @@ for (const [name, options] of [
     seams.codexLimits = () => assert.fail('Codex was asked')
     const before = everything(s.dir, s.data)
     const got = await said<SeatsOnly>(s, ...argv, '--seats-only')
-    assert.deepEqual(got, { cap: look.cap, seats: look.seats, problems: [] })
+    assert.deepEqual([got.cap, got.seats, got.problems], [look.cap, look.seats, []])
     assert.ok(got.seats.length > 3, got.seats.join('\n'))
     assert.deepEqual(everything(s.dir, s.data), before, 'nothing is written')
     assert.deepEqual([s.claude.calls, s.codex.calls], [[], []])
@@ -75,8 +75,64 @@ test('a brief on each vendor: the same as its look', async () => {
     fs.writeFileSync(path.join(w.r.dir, 'README.md'), 'half done\n')
     const before = everything(w.r.dir, w.r.data)
     const got = await lookAt(w, briefCommand, [...argv, '--seats-only'])
-    assert.deepEqual(got, { cap: 3, seats: look.seats, problems: [] })
+    assert.deepEqual(got, { cap: 3, seats: look.seats, small: on === 'claude' ? 1 : 0, problems: [] })
     assert.deepEqual([everything(w.r.dir, w.r.data), w.children], [before, []], 'nothing is written, and nothing is started')
+  }
+})
+
+// The small calls are beside the cap and in no journal, so what is said of them is held to what a start really pays:
+// a start held to its look, with Claude's figures old each time they are read, Codex full where its seats may fall
+// back, and every call failing as often as the launch goes on from it by itself.
+const small = async (s: Setup, retries: number, ...options: string[]): Promise<{ said: number | null; made: number }> => {
+  let made = 0
+  const failed = new Map<string, number>()
+  const was = s.reply
+  s.reply = (req, on) => {
+    const kind = req.label.startsWith('implementer') ? 'wave' : 'review'
+    const n = failed.get(kind) ?? 0
+    // The wave's last try goes well, so that its review comes. None of the review's does.
+    if (kind === 'review' || n < retries) return failed.set(kind, n + 1), { fail: 'down' }
+    return was(req, on)
+  }
+  Object.assign(seams, { ping: async () => (made++, { ok: true, limits: null, ms: 1, costUsd: null }) })
+  if (options.includes('--fallback')) seams.codexLimits = () => limits(Date.now(), 99, 99)
+  const argv = [...without(s.argv, '--then'), '--retries', String(retries), ...options]
+  const { small: most } = await said<SeatsOnly>(s, ...argv, '--seats-only')
+  const { digest } = await said<Look>(s, ...argv)
+  assert.equal(made, 0, 'no look makes one')
+  await waveCommand([...argv, '--expect', digest])
+  assert.equal(failed.get('wave') ?? 0, retries, text(s))
+  return { said: most, made }
+}
+
+for (const [name, retries, options, is] of [
+  ['Claude builds', 1, ['--builds', 'claude-only'], 1],
+  ['Codex alone builds', 1, ['--builds', 'codex-only'], 0],
+  ['Codex alone builds, and may fall back on Claude', 1, ['--builds', 'codex-only', '--fallback'], 1],
+  ['Codex alone builds, and its branch is pushed', 1, ['--builds', 'codex-only', '--then', 'push'], 0],
+  ['Codex alone builds, and Claude reviews', 1, ['--builds', 'codex-only', '--then', 'pr'], 2],
+  ['Codex alone builds, and nobody reviews', 1, ['--builds', 'codex-only', '--then', 'pr', '--review', 'none'], 0],
+  ['both build', 1, ['--then', 'pr'], 3],
+  ['both build, and Claude reviews', 1, ['--then', 'pr', '--review', 'claude'], 3],
+  ['both build, and Codex reviews', 1, ['--then', 'pr', '--review', 'codex'], 3],
+  ['both build, and nobody reviews', 1, ['--then', 'pr', '--review', 'none'], 1],
+  ['both build, and nothing goes on by itself', 0, ['--then', 'pr'], 2],
+  ['both build, and it goes on twice by itself', 2, ['--then', 'pr'], 4],
+] as const) {
+  test(`the small calls that may come beside the cap, where ${name}: as many as are said are made, and no more`, async () => {
+    assert.deepEqual(await small(setup(), retries, ...options), { said: is, made: is })
+  })
+}
+
+test('the small call of a brief: one on Claude, one on Codex with a fallback on Claude, and none on Codex alone', async () => {
+  for (const [options, is] of [[['--on', 'claude'], 1], [['--on', 'codex'], 0], [['--on', 'codex', '--fallback'], 1]] as const) {
+    const w = world({ codex: () => limits(Date.now(), ...(options.length > 2 ? [99, 99] : [10, 10]) as [number, number]) })
+    const argv = [w.brief, '--repo', w.r.dir, '--cap', '1', ...options]
+    const said = await lookAt(w, briefCommand, [...argv, '--seats-only']) as unknown as SeatsOnly
+    const { digest } = await lookAt(w, briefCommand, argv)
+    w.children.length = 0
+    await briefCommand([...argv, '--expect', digest])
+    assert.deepEqual([said.small, paid(w).length - 1], [is, is], options.join(' '))
   }
 })
 
@@ -85,7 +141,7 @@ test('a wave whose kit is not installed, or is to be replaced: that is said in t
   const not = async (why: RegExp, ...argv: string[]): Promise<void> => {
     const before = everything(s.dir, s.data)
     const got = await said<SeatsOnly>(s, ...(argv.length ? argv : s.argv), '--seats-only')
-    assert.deepEqual([got.seats.length, got.cap, got.problems.length], [1, null, 1])
+    assert.deepEqual([got.seats.length, got.cap, got.small, got.problems.length], [1, null, null, 1])
     assert.match(got.seats[0] as string, /^who would be paid is not known: /)
     assert.match(got.problems[0] as string, why)
     assert.deepEqual(everything(s.dir, s.data), before)
