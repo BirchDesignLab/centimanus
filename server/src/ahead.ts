@@ -11,14 +11,15 @@
 // step's seats and cap. Any other, right before a start, stops it.
 //
 // THE CAP is over what was really paid. A run that is out counts with the most it can take, and so does one of
-// which it cannot be read what it paid.
+// which it cannot be read what it paid. How many small calls may come beside a step's own cap is the engine's word.
 //
 // IT STOPS, FOR GOOD, at whatever a named step has that is not one of the three that others settle by
-// themselves: a merge, a step of the person's own, a ruling (`THEIRS`). A merge with a review beside it that did not
-// approve, or with a run that asks, is not one of them. They are named, and not what it stops
-// at, so that a new kind stops it. While it is one of those, a run that is out or somebody who holds the step, it
-// waits. What is not known starts nothing and is asked again. It never merges, answers, decides, clears a
-// run, starts a step again or changes a limit.
+// themselves: a merge, a step of the person's own, a ruling (`THEIRS`). They are named, and not what it stops at, so
+// that a new kind stops it. A merge beside which the step's runs left something open (`unsettled`: a review that did
+// not approve, a run that asks) stops it too. While it is one of those, a run that is out or somebody who holds the
+// step, it waits, and so for two minutes for a pull request that a launch was to open and that does not show yet.
+// What is not known starts nothing and is asked again. It never merges, answers, decides, clears a run, starts a step
+// again or changes a limit.
 //
 // IT IS IN MEMORY, one at a time, and written to `<data>/go/ahead.json` for what the yes was and what came of
 // it. A server started anew never goes on from that file: it says that the go-ahead ended with it. No key and no
@@ -260,24 +261,25 @@ export function createAhead(o: AheadOptions): AheadGo {
   const file = path.join(o.data, 'go', 'ahead.json')
   const tickets = new Map<string, Ticket>()
 
-  // What is in the file, or null for nothing that can be read as one.
+  // What is in the file, or null for none, and for one of another form. It throws where one is there and cannot be
+  // read, as while another program holds it: that one may be live.
   function kept(): Kept | null {
+    let is: string
     try {
-      const s = parsed(fs.readFileSync(file, 'utf8')) as Kept | null
-      return s && KEPT(s) && s.live === (s.ended === null) ? s : null
-    } catch {
-      return null
+      is = fs.readFileSync(file, 'utf8')
+    } catch (e) {
+      if (['ENOENT', 'ENOTDIR'].includes(String((e as NodeJS.ErrnoException).code))) return null
+      throw e
     }
+    const s = parsed(is) as Kept | null
+    return s && KEPT(s) && s.live === (s.ended === null) ? s : null
   }
   const isOther = (k: Kept): boolean => k.live && k.server.pid !== process.pid && lives(k.server.pid) && now() - k.server.at < GONE_MS
   // Whether the file is another server's by now: one is live there, or was given after this one.
-  const lost = (s: Ahead): boolean => {
-    const k = kept()
-    return k !== null && k.server.pid !== process.pid && (isOther(k) || k.at > s.at)
-  }
+  const isTheirs = (k: Kept | null, s: Ahead): boolean => k !== null && k.server.pid !== process.pid && (isOther(k) || k.at > s.at)
   const write = (s: Ahead): boolean => {
-    if (lost(s)) return false
     try {
+      if (isTheirs(kept(), s)) return false
       const k: Kept = { ...s, server: { pid: process.pid, port: o.port, at: now() } }
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(`${file}.tmp`, JSON.stringify(k, null, 2), { mode: 0o600 })
@@ -288,13 +290,21 @@ export function createAhead(o: AheadOptions): AheadGo {
     }
   }
 
+  const keptOrNull = (): Kept | null => {
+    try {
+      return kept()
+    } catch {
+      return null
+    }
+  }
+
   // The last one that this server began.
   let state: Ahead | null = null
   // The one that is live, else the last one, whichever server's. One whose server is gone is over, and is never gone
   // on with.
   function read(): Ahead | null {
     if (state?.live) return state
-    const k = kept()
+    const k = keptOrNull()
     if (!k || (state && state.at >= k.at)) return state
     const { server, ...s } = k
     if (!s.live) return s
@@ -303,6 +313,11 @@ export function createAhead(o: AheadOptions): AheadGo {
   }
   // Why none can be looked at or begun now, or null.
   const taken = (): string | null => {
+    try {
+      kept()
+    } catch {
+      return 'whether another inbox on this machine has a go-ahead cannot be read just now: try again'
+    }
     const a = read()
     if (!a?.live) return null
     return a.other ? `a go-ahead is live in another inbox on this machine${a.other.port === null ? '' : `, on port ${a.other.port}`}, and there is one at a time: end it there first` : 'a go-ahead is live already, and there is one at a time: end it first'
@@ -336,14 +351,14 @@ export function createAhead(o: AheadOptions): AheadGo {
     ...s.started.map((r) => ({ step: r.step, run: r.run, out: r.out, opens: coversIn(s, r.step).then === 'pr' ? r.ended : null })),
     ...o.way.begun().flatMap((b) => (b.step && (b.step.project !== s.project || b.step.program !== s.program) ? [] : [{ step: b.step?.id ?? null, run: b.run, out: b.ended === null, opens: b.then === 'pr' && b.ended?.code === 0 ? b.ended.at : null }])),
   ]
-  // `before`: the launches as this read of the atlas began. One that ended while it was read counts
-  // as out for it: the runs are read first and GitHub is asked after, so the two halves need not go together.
+  // `before`: the launches as this read of the atlas began. One that ended while it was read counts as out for it:
+  // the runs are read first and GitHub is asked after, so the two halves need not go together.
   function judge(g: Live, a: WorkProgramAnswer, before: Launched[]): Turn {
     const { s, yes, late: was } = g
     g.late = null
     const late = now() >= s.look.until
     if (!a.known || a.failed) return late ? { is: 'time' } : { is: 'not known', why: a.known ? (a.failed?.reason ?? '') : a.reason }
-    if (lost(s)) return { is: 'stop', step: null, why: 'another inbox on this machine has begun a go-ahead since' }
+    if (isTheirs(keptOrNull(), s)) return { is: 'stop', step: null, why: 'another inbox on this machine has begun a go-ahead since' }
     if (a.view.version !== yes.version) return { is: 'stop', step: null, why: 'the program was written anew since your yes' }
     const steps = s.look.steps.map((x) => x.step)
     s.left = steps.filter((id) => a.view.steps.find((x) => x.step === id)?.eligibility.kind !== 'done')

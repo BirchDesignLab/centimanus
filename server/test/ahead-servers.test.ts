@@ -126,6 +126,15 @@ test("one is another inbox's while its process is there and was at work in the l
   assert.match(l.ok ? '' : l.error, /live in another inbox on this machine, and there is one/)
 })
 
+test('a file that is there and cannot be read may be a live one of another inbox: none is looked at or begun beside it', async (t) => {
+  const r = rig(t, { steps: [step('a')] })
+  const { ticket } = await r.looked()
+  fs.mkdirSync(r.file, { recursive: true })
+  for (const a of [await r.look(), await r.ahead.start({ key: KEY, ticket })]) assert.match(a.ok ? '' : a.error, /^whether another inbox on this machine has a go-ahead cannot be read just now: try again$/)
+  assert.equal(r.ahead.read(), null)
+  assert.deepEqual(r.seen.starts, [])
+})
+
 test('it says that it is at work at least once a minute, also while a start takes long', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const r = rig(t, { steps: [step('a')] })
