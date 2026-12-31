@@ -2,7 +2,7 @@
 // clock. What a launch would be is said in the engine's words; what came of one is said as far as it is
 // known, and that nothing was paid for is never said here.
 
-import type { GoLook, GoStartAnswer, GoWhat, RowEngine, WorkEligibility, WorkStep } from '../../../server/src/types.ts'
+import type { GoLook, GoStartAnswer, GoDecision, GoWhat, RowEngine, RunLeft, WorkStep } from '../../../server/src/types.ts'
 import { list } from './words.ts'
 
 export const LONGEST_ANSWER = 8000
@@ -10,20 +10,56 @@ export const paidCalls = (n: number): string => `${n} paid ${n === 1 ? 'call' : 
 
 // ---------- what may be done ----------
 
-/** What the page asks for before a look: what the step leaves out, or null when it is not clear to start. */
+/** What the page asks for before a look: what the step leaves out, or null when it is neither clear to start nor to start again. */
 export type Fill = { on: boolean; cap: boolean; push: boolean; not: string | null }
 export function fillOf(s: WorkStep): Fill | null {
-  if (s.dispatch.answer !== 'clear') return null
-  const { missing, then } = s.dispatch.launch
+  const launch = s.dispatch.answer === 'clear' ? s.dispatch.launch : s.dispatch.again?.launch
+  if (!launch) return null
+  const { missing, then } = launch
   const left = missing.map((m) => m.what)
   const other = left.filter((w) => w !== '--on' && w !== '--cap')
   return { on: left.includes('--on'), cap: left.includes('--cap'), push: then === null, not: other.length > 0 ? `The program leaves out ${list(other)}, so this step is not started from here. Write it into the program first.` : null }
 }
 
-/** Whether a stopped run takes its answer as text. A review and a fixer's round take theirs in a file. */
-export const takesText = (e: WorkEligibility): boolean => e.kind === 'stopped' && e.returned && !e.died && e.next === 'answer' && e.stopPoint !== null && !/^fixer-r/.test(e.stopPoint) && !e.isReview
+/**
+ * How a run of the engine's that is over, or seems to be, is settled: the one rule for the build, what waits
+ * and the run's own sheet, held by a test to the server's (`runWaits`, server/src/go.ts). `says` is for
+ * everybody. `show`: what it left is read and shown. Null: there is nothing to settle.
+ */
+export type Stop = { kind: 'cap' | 'on' | 'answer' | 'decide' | 'review' | 'gone'; says: string; show: boolean } | { kind: 'none'; says: string; show: boolean; command: string | null }
 
-export const waitsForText = (e: RowEngine | null): boolean => e?.how === 'returned' && e.next === 'answer'
+const WAVE = {
+  parked: 'The wave left a task parked. Going on runs the tasks that are not done, and the parked one stays parked.',
+  child: "One of the wave's tasks failed before it gave a result. Going on runs the tasks that are not done, that one too.",
+  head: "The wave's own check of the head stopped it after a task that was complete. Going on runs the tasks that are not done, from the head as it is now.",
+}
+
+export function stopOf(run: string, e: RowEngine | null | undefined): Stop | null {
+  if (!e || e.followed) return null
+  const is = (kind: Exclude<Stop['kind'], 'none'>, says: string, show = false): Stop => ({ kind, says, show })
+  const none = (says: string, command: string | null, show = false): Stop => ({ kind: 'none', says, show, command: command && `npm run engine -- ${command}` })
+  const inFile = `continue ${run} --args <file>`
+  if (e.how === null) return e.notRunning ? is('gone', 'Nothing was heard from this run for a while, and it named no end. Whether it died is for the engine to say: see what it left.') : null
+  if (e.how === 'precondition') return none('It never began, so there is nothing to go on from. Put right what it says and start it again.', null)
+  if (e.how === 'capped') return is('cap', 'It used its whole cap. It goes on where it was, with a new one.')
+  if (e.how !== 'returned') return is('on', 'It ended before it was finished. It goes on where it was.')
+  if (e.next === 'new-wave') return is('on', e.what === 'parked' ? WAVE.parked : e.stopPoint === null ? WAVE.child : WAVE.head, true)
+  if (e.next === 'fresh-review') return is('review', 'It wants a fresh review, which is made from the beginning.', true)
+  if (e.next === 'adjudicate') return none('The review left findings to rule on. Once they are settled, it is made again with args that name the new head, in a terminal.', inFile, true)
+  if (e.next === 'rule') return none('It left its task parked, to be ruled on. That is not settled from here.', `wait ${run}`, true)
+  if (e.next === 'answer') {
+    if (e.script === 'branch-review.js') return none('A review takes its answer in a file, so it is given in a terminal.', inFile)
+    if (e.stopPoint === null) return none('It does not say where it stopped, so its answer goes in a file, in a terminal.', inFile)
+    if (e.stopPoint === 'ruler-concerns' || e.stopPoint === 'ruler-review') return is('decide', 'It left findings for you to decide on.', true)
+    if (e.stopPoint.startsWith('fixer-r')) return none('It stopped in a round of fixes. What it left does not tell what is open in that round from what was parked before, so your ruling goes in a file, in a terminal.', inFile, true)
+    return is('answer', 'It waits for your answer.')
+  }
+  return e.next === 'nothing' ? null : none('It returned, and what it came to is not known here.', `wait ${run}`)
+}
+
+/** Whether there is something to do about it here, as far as what it left is known. */
+export const offers = (stop: Stop, left: RunLeft | null): boolean => (stop.kind === 'decide' ? left?.known === true && left.decide.length > 0 : stop.kind === 'review' ? left?.known === true && left.asIs === true : stop.kind !== 'none')
+
 export const isLive = (e: RowEngine | null): boolean => e !== null && e.how === null && !e.notRunning
 
 /** What is left of a run's cap, or null when it is not known. */
@@ -42,18 +78,18 @@ export function capOf(typed: string): number | null | 'not one' {
 }
 
 // What is filled in for a step, as the page keeps it.
-export type Typed = { text: string; on: '' | 'claude' | 'codex'; cap: string; push: boolean }
+export type Typed = { text: string; on: '' | 'claude' | 'codex'; cap: string; push: boolean; decisions: Record<string, { decision: GoDecision['decision'] | ''; reason: string }> }
 
 type Asked = { what: GoWhat } | { not: string }
 const NOT_A_CAP = 'The cap is a whole number of 1 or more.'
 
-export function stepAsked(step: { project: string; program: string; id: string }, fill: Fill, t: Typed): Asked {
+export function stepAsked(step: { project: string; program: string; id: string }, fill: Fill, t: Typed, after: string | null = null): Asked {
   if (fill.not !== null) return { not: fill.not }
   const cap = capOf(t.cap)
   if (fill.on && t.on === '') return { not: 'Say who works on it first.' }
   if (fill.cap && cap === null) return { not: 'Say how many paid calls it may make at most.' }
   if (fill.cap && cap === 'not one') return { not: NOT_A_CAP }
-  return { what: { step, ...(fill.on && t.on !== '' ? { on: t.on } : {}), ...(fill.cap && typeof cap === 'number' ? { cap } : {}), ...(fill.push && t.push ? { push: true } : {}) } }
+  return { what: { step, ...(fill.on && t.on !== '' ? { on: t.on } : {}), ...(fill.cap && typeof cap === 'number' ? { cap } : {}), ...(fill.push && t.push ? { push: true } : {}), ...(after === null ? {} : { after }) } }
 }
 
 export function answerAsked(run: string, t: Typed): Asked {
@@ -64,10 +100,33 @@ export function answerAsked(run: string, t: Typed): Asked {
   return { what: { run, answer: t.text, ...(cap === null ? {} : { cap }) } }
 }
 
+/** Going on as it is. `must`: that run has no call left, so a cap is typed. */
+export function onAsked(run: string, t: Typed, must: boolean): Asked {
+  const cap = capOf(t.cap)
+  if (cap === 'not one') return { not: NOT_A_CAP }
+  if (must && cap === null) return { not: 'Say how many paid calls it may make at most.' }
+  return { what: { run, ...(cap === null ? {} : { cap }) } }
+}
+
+/** A decision and a reason for each thing it left, all of them. */
+export function decisionsAsked(run: string, items: string[], t: Typed): Asked {
+  const decisions: GoDecision[] = []
+  for (const item of items) {
+    const d = t.decisions[item]
+    if (!d || d.decision === '') return { not: `Decide on ${item} first.` }
+    if (d.reason.trim() === '') return { not: `Give a reason for ${item} first.` }
+    decisions.push({ item, decision: d.decision, reason: d.reason })
+  }
+  const n = decisions.reduce((sum, d) => sum + d.item.length + d.reason.length, 0)
+  if (n > LONGEST_ANSWER) return { not: `All reasons together are at most ${LONGEST_ANSWER.toLocaleString('en-US')} characters, and these are ${n.toLocaleString('en-US')}.` }
+  const cap = capOf(t.cap)
+  return cap === 'not one' ? { not: NOT_A_CAP } : { what: { run, decisions, ...(cap === null ? {} : { cap }) } }
+}
+
 // ---------- the confirm ----------
 
 /** The button that starts it: the act and the most it may pay for. */
-export const goWords = (look: GoLook, answering: boolean): string => `${answering ? 'Answer and go on' : 'Start'}, at most ${paidCalls(look.cap)}`
+export const goWords = (look: GoLook, act: string): string => `${act}, at most ${paidCalls(look.cap)}`
 
 const THEN: Record<string, string> = { pr: 'When it is complete, its branch is pushed and a pull request is opened', push: 'When it is complete, its branch is pushed' }
 

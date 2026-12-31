@@ -196,6 +196,8 @@ export interface RowEngine {
   next: EngineRun['next']
   what: EngineRun['what']
   stopPoint: string | null
+  // Another run came after it in its checkout.
+  followed: boolean
   // Its owner stopped touching the checkout's lock and the run never said it ended.
   notRunning: boolean
   task: string | null

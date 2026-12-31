@@ -1,4 +1,4 @@
-import type { Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
+import type { Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, RunLeft, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
 import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
@@ -36,6 +36,13 @@ export async function getRun(id: string, run: string, signal?: AbortSignal): Pro
   if (res.status === 404) return null
   if (!res.ok) throw new Error(`run ${res.status}`)
   return (await res.json()) as ServedRun
+}
+
+// What an engine run left to be ruled on, read from its own folder now.
+export async function getLeft(id: string): Promise<RunLeft> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/left`)
+  if (!res.ok) throw new Error(`left ${res.status}`)
+  return (await res.json()) as RunLeft
 }
 
 export type Action = 'seen' | 'unseen' | 'snooze' | 'forget'
@@ -177,6 +184,8 @@ const own = (url: string, body: object): Promise<GoActAnswer> => withKey<Of<GoAc
 // the engine's result line, or its words for why not.
 export const setRoom = (vendor: 'claude' | 'codex', key: 'five-hour' | 'weekly' | 'reserve' | 'weekly-reserve', value: number | 'default'): Promise<RoomSetAnswer> => withKey<Of<RoomSetAnswer, true>, Of<RoomSetAnswer, false>>('/api/room/set', { vendor, key, value }, {}, 'pairing')
 export const goStop = (run: string): Promise<GoActAnswer> => own('/api/go/stop', { run })
+// What a run that died left; with `release`, its folder is given back.
+export const goClear = (run: string, release: boolean): Promise<GoActAnswer> => own('/api/go/clear', { run, release })
 type InProgram = { project: string; program: string }
 export const sayDone = (at: InProgram, step: string): Promise<GoActAnswer> => own('/api/work/done', { ...at, step })
 export const sayRule = (at: InProgram, ruling: string, text: string): Promise<GoActAnswer> => own('/api/work/rule', { ...at, ruling, text })

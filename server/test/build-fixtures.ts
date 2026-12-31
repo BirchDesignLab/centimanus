@@ -1,4 +1,4 @@
-// Views for the build page's tests, made by the atlas's own viewOf from made-up facts, so they say what
+// Views for the build page's tests, and the ways a run of the engine's ends. The views are made by the atlas's own viewOf from made-up facts, so they say what
 // the server would pass on. No file, no process. Every name here is made up.
 
 import assert from 'node:assert/strict'
@@ -9,7 +9,8 @@ import { known, notKnown } from '../../conductor/src/known.ts'
 import type { Known } from '../../conductor/src/known.ts'
 import { parseProgram } from '../../conductor/src/program.ts'
 import type { Run } from '../../conductor/src/runs.ts'
-import type { WorkView } from '../src/types.ts'
+import { reduce } from '../src/reduce.ts'
+import type { HookEvent, RunLeft, SessionState, WorkView } from '../src/types.ts'
 
 export const NOW = Date.UTC(2026, 11, 30, 12, 0)
 export const MIN = 60_000
@@ -84,3 +85,43 @@ export const MIXED: With = {
   runs: { checkout: [run('en_checkout1')], rates: [asking('en_rates1', 'Where should the counters live?')] },
   held: { a11y: 'lane two' },
 }
+
+// ---------- how a run ends ----------
+
+/** An engine run as its journal's lines leave it with the server. No `end`: it named none. */
+export function ranTo(runId: string, script: string, end: Record<string, unknown> | null): SessionState {
+  let s: SessionState | undefined
+  let at = NOW - 10 * MIN
+  const lines: [string, object][] = [['run_start', { runId, script: `C:\\kit\\${script}`, cwd: 'C:\\w\\a', cap: 12 }], ['preflight_ok', { repo: 'C:\\w\\a' }], ...(end ? [['run_end', end] as [string, object]] : [])]
+  for (const [type, data] of lines) s = reduce(s, { hook_event_name: `Engine.${type}`, session_id: runId, ...data } as HookEvent, (at += 1000))
+  return s ?? assert.fail()
+}
+
+const finding = { id: 'spec:S1', text: 'no test for it', severity: 'critical' }
+const left = (over: object = {}): RunLeft => ({ known: true, decide: [], others: [], more: 0, problem: null, asIs: null, ...over })
+const UNREAD: RunLeft = { known: false, why: 'its result is not there' }
+export type Way = 'as it is' | 'answer' | 'decisions' | 'see' | null
+type Ending = { name: string; script: string; end: Record<string, unknown> | null; left?: RunLeft; way: Way; says: RegExp }
+const stopped = (stopPoint: string | undefined, next = 'answer', more: object = {}): Record<string, unknown> => ({ how: 'returned', next, outcome: { what: 'stopped', stopPoint, questions: 0, escalated: 0, parked: 0, ...more } })
+
+/** The ends that the engine writes (engine/src/runtime.ts and reader.ts), each with what may be done about it from the page. */
+export const ENDINGS: Ending[] = [
+  { name: 'capped', script: 'sdd-wave.js', end: { how: 'capped' }, way: 'as it is', says: /whole cap/ },
+  ...['interrupted', 'threw', 'broke', 'unkept'].map((how): Ending => ({ name: how, script: 'sdd-task.js', end: { how, error: 'x' }, way: 'as it is', says: /ended before it was finished/ })),
+  { name: 'refused', script: 'sdd-task.js', end: { how: 'precondition', problems: ['x'] }, way: null, says: /never began/ },
+  { name: 'a question', script: 'brief.js', end: stopped('brief'), way: 'answer', says: /waits for your answer/ },
+  { name: 'a stop with no point', script: 'sdd-task.js', end: stopped(undefined), way: null, says: /does not say where/ },
+  { name: 'a wave with a task parked', script: 'sdd-wave.js', end: { how: 'returned', next: 'new-wave', outcome: { what: 'parked', task: 2, parked: 1 } }, left: left({ others: [finding] }), way: 'as it is', says: /left a task parked/ },
+  { name: 'a wave whose child failed', script: 'sdd-wave.js', end: stopped(undefined, 'new-wave', { task: 2 }), left: UNREAD, way: 'as it is', says: /failed before it gave a result/ },
+  { name: "a wave's own head check", script: 'sdd-wave.js', end: stopped('precondition:verifyHead', 'new-wave', { task: 2 }), left: left({ problem: 'another head' }), way: 'as it is', says: /own check of the head/ },
+  { name: 'a ruler that escalated', script: 'sdd-wave.js', end: stopped('ruler-review', 'answer', { task: 2 }), left: left({ decide: [finding] }), way: 'decisions', says: /for you to decide on/ },
+  { name: 'a ruler, its result not to be read', script: 'sdd-task.js', end: stopped('ruler-concerns'), left: UNREAD, way: null, says: /for you to decide on/ },
+  { name: 'a fixer round', script: 'sdd-task.js', end: stopped('fixer-r1'), left: left({ others: [finding] }), way: null, says: /does not tell what is open/ },
+  { name: 'a task parked', script: 'sdd-task.js', end: { how: 'returned', next: 'rule', outcome: { what: 'parked', parked: 1 } }, left: left({ others: [finding] }), way: null, says: /left its task parked/ },
+  { name: 'a review with minors, its args good', script: 'branch-review.js', end: stopped('minorsOnly', 'fresh-review'), left: left({ others: [finding], asIs: true }), way: 'as it is', says: /fresh review/ },
+  { name: 'a review that needs new args', script: 'branch-review.js', end: stopped(undefined, 'fresh-review'), left: left({ asIs: false }), way: null, says: /fresh review/ },
+  { name: 'a review with findings', script: 'branch-review.js', end: stopped(undefined, 'adjudicate', { residual: 1 }), left: left({ others: [finding], asIs: false }), way: null, says: /left findings to rule on/ },
+  { name: "a review's question", script: 'branch-review.js', end: stopped('fixer'), way: null, says: /takes its answer in a file/ },
+  { name: 'a script with no reader, or a run of before', script: 'own.js', end: { how: 'returned' }, way: null, says: /not known here/ },
+  { name: 'no end', script: 'sdd-task.js', end: null, way: 'see', says: /named no end/ },
+]

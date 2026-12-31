@@ -5,8 +5,10 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import type { GoLook, RoomReport, RowEngine, WorkView } from '../src/types.ts'
-import { asking, NOW, run, step, viewWith } from './build-fixtures.ts'
+import { known } from '../../conductor/src/known.ts'
+import type { GoLook, RoomReport, RowEngine, RunLeft, SessionState, WorkView } from '../src/types.ts'
+import { buildDetail, toRow } from '../src/view.ts'
+import { asking, ENDINGS, MIN, NOW, ranTo, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
 const WEB = path.resolve(import.meta.dirname, '..', '..', 'web')
@@ -29,7 +31,7 @@ const LOOK: GoLook = { title: 'Say hello', repo: 'C:/work/x', branch: 'b', head:
 const STEP = JSON.stringify(['step', 'example', 'site', 'a'])
 
 type Post = { url: string; body: Record<string, unknown> }
-async function browser(t: TestContext, o: { paired?: boolean; answer?: (p: Post) => unknown } = {}) {
+async function browser(t: TestContext, o: { paired?: boolean; answer?: (p: Post) => unknown; left?: RunLeft } = {}) {
   const storage = new Map<string, string>(o.paired === false ? [] : [['inbox.pairing', KEY]])
   const stand = (name: string, value: unknown): void => void Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   stand('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) })
@@ -38,7 +40,8 @@ async function browser(t: TestContext, o: { paired?: boolean; answer?: (p: Post)
   const posts: Post[] = []
   const real = globalThis.fetch
   t.after(() => void (globalThis.fetch = real))
-  globalThis.fetch = (async (url: string, init: { body: string }) => {
+  globalThis.fetch = (async (url: string, init?: { body: string }) => {
+    if (!init) return new Response(JSON.stringify(o.left ?? {}), { status: o.left ? 200 : 404 })
     const p = { url, body: JSON.parse(init.body) as Record<string, unknown> }
     posts.push(p)
     const said = (await o.answer?.(p)) as { ok?: boolean } | undefined
@@ -49,11 +52,14 @@ async function browser(t: TestContext, o: { paired?: boolean; answer?: (p: Post)
   const { renderToStaticMarkup } = await load('react-dom/server')
   const module = (file: string) => vite.ssrLoadModule(file)
   const store = await module('/src/build/goStore.ts')
-  const detail = async (w: With | WorkView, pick = 'step:a', stale: object | null = null, rows = new Map<string, RowEngine | null>()): Promise<string> =>
+  const detail = async (w: With | WorkView, pick = 'step:a', stale: object | null = null, rows = new Map<string, RowEngine | null>([[RUN, ASKS]])): Promise<string> =>
     renderToStaticMarkup(react.createElement((await module('/src/build/BuildDetail.tsx')).BuildDetail, { view: 'project' in w ? w : viewWith(w), pick, stale, now: NOW, rows, onChanged: () => {} }))
   const room = async (r: RoomReport): Promise<string> => renderToStaticMarkup(react.createElement((await module('/src/Room.tsx')).RoomShown, { room: r, now: NOW, onChanged: async () => {} }))
-  return { storage, posts, store, detail, room, module }
+  const sheet = async (s: SessionState, at: number): Promise<string> =>
+    renderToStaticMarkup(react.createElement((await module('/src/Sheet.tsx')).Sheet, { detail: buildDetail(s, { now: at, desktop: () => null, desktopKnown: true, engineTouch: () => NOW - 5 * MIN }, []), now: at, revision: 1, onAct: () => {}, onBack: () => {}, wireSection: null }))
+  return { storage, posts, store, detail, sheet, room, module }
 }
+const ASKS: RowEngine = { script: 's', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', followed: false, notRunning: false, task: null, seats: [], attempts: 1, cap: 3 }
 const CLEAR: With = { steps: [step('a', [], { on: 'codex', cap: 3, brief: 'a.md' })] }
 const WHAT = { what: { step: { project: 'example', program: 'site', id: 'a' } } }
 
@@ -75,15 +81,14 @@ test('unpaired, the field to pair stands in place of the controls, once', async 
   for (const d of drawn) {
     assert.equal(d.split('aria-label="Pairing key"').length - 1, 1, d)
     assert.match(d, /npm run wire -- pair/)
-    assert.doesNotMatch(d, /Look first|your answer|>Stop<|>Done<|>Rule</)
+    assert.doesNotMatch(d, /Look first|placeholder="your answer"|>Stop<|>Done<|>Rule</)
   }
   assert.doesNotMatch(await b.detail({ steps: [step('a')], prs: [] , held: { a: 'ann' } }), /Pairing key/, 'and nowhere where there is nothing to do')
 })
 
 test('what waits has its own control: an answer, a stop, a done, a ruling', async (t) => {
   const b = await browser(t)
-  const engine: RowEngine = { script: 's', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', notRunning: false, task: null, seats: [], attempts: 1, cap: 3 }
-  const answer = await b.detail({ steps: [step('a')], runs: { a: [asking(RUN, 'Which of the two, and why?')] } }, 'step:a', null, new Map([[RUN, engine]]))
+  const answer = await b.detail({ steps: [step('a')], runs: { a: [asking(RUN, 'Which of the two, and why?')] } }, 'step:a', null, new Map([[RUN, ASKS]]))
   assert.match(answer, /Which of the two, and why\?/)
   assert.match(answer, /<textarea[^>]*your answer/)
   assert.match(answer, /what is left of that run&#x27;s: 2 paid calls/)
@@ -173,6 +178,85 @@ test('a key that is refused is forgotten, why is said over the field, and typed 
   assert.match(drawn, /that is not the key this machine was last paired with.*Pairing key/s)
   b.storage.set('inbox.pairing', KEY)
   assert.match(await b.detail(w), />keep it</)
+})
+
+// ---------- every end of a run ----------
+
+// What of it can be done, as it is drawn.
+const acts = (d: string): Record<string, boolean> => ({ look: />Look first</.test(d), answer: /placeholder="your answer"/.test(d), decide: /Your decision on spec:S1/.test(d), see: />See what it left</.test(d), again: />Start the step again/.test(d) })
+
+test("for every end of a run, its step, what waits and its own sheet say the same and offer the same", async (t) => {
+  for (const { name, script, end, left, way, says } of ENDINGS) {
+    const s = ranTo(RUN, script, end)
+    const at = NOW + 3_600_000
+    const engine = toRow(s, { now: at, desktop: () => null, desktopKnown: true, engineTouch: () => NOW - 5 * MIN })?.engine ?? null
+    const b = await browser(t, { left })
+    if (left) await b.store.readLeft(RUN)
+    // The conductor leaves a run that never began out of a step's runs.
+    const how = end?.how as string | undefined
+    const drawn = [await b.sheet(s, at)]
+    if (how !== 'precondition') {
+      const w: With = { steps: [step('a')], runs: { a: [end ? { ...asking(RUN), how: known(how ?? null), next: known((end.next as string) ?? null) } as ReturnType<typeof asking> : run(RUN, { ownerAlive: known(false) })] } }
+      const view = viewWith(w)
+      const item = view.waiting.items.find((i) => i.runId === RUN)
+      drawn.push(await b.detail(view, 'step:a', null, new Map([[RUN, engine]])))
+      if (item?.kind === 'answer') assert.match(drawn[1] ?? '', says, name)
+    }
+    assert.match(drawn[0] ?? '', says, name)
+    for (const d of drawn) {
+      const { again, ...a } = acts(d)
+      assert.deepEqual(a, { look: way === 'as it is' || way === 'answer' || way === 'decisions' || again === true, answer: way === 'answer', decide: way === 'decisions', see: way === 'see' }, name)
+      if (left?.known && left.others[0]) assert.match(d, /no test for it/, name)
+      if (left?.known === false) assert.match(d, /cannot be read: its result is not there/, name)
+    }
+    assert.deepEqual(b.posts, [])
+  }
+})
+
+test('findings: each with its words and three choices; what is typed goes along whole, and one change takes the look away', async (t) => {
+  const decide = [{ id: 'spec:S1', text: 'no <b>test</b>', severity: 'critical' }, { id: 'IC1', text: 'which?', severity: null }]
+  const b = await browser(t, { left: { known: true, decide, others: [{ id: 'old', text: 'from before', severity: null }], more: 0, problem: null, asIs: null }, answer: () => ({ ok: true, look: LOOK, ticket: 'the-ticket' }) })
+  await b.store.readLeft(RUN)
+  const s = ranTo(RUN, 'sdd-task.js', { how: 'returned', next: 'answer', outcome: { what: 'stopped', stopPoint: 'ruler-review' } })
+  const drawn = await b.sheet(s, NOW)
+  assert.match(drawn, /spec:S1 · critical.*no &lt;b&gt;test.*fix it.*stands as it is.*verified, no defect.*IC1/s)
+  assert.match(drawn, /<details><summary>Parked before, and not part of this.*from before/s)
+  const id = JSON.stringify(['run', RUN])
+  const what = { run: RUN, decisions: [{ item: 'spec:S1', decision: 'fix', reason: 'one' }, { item: 'IC1', decision: 'stands', reason: 'two' }] }
+  b.store.type(id, { decisions: { 'spec:S1': { decision: 'fix', reason: 'one' }, IC1: { decision: 'stands', reason: 'two' } } })
+  await b.store.lookAt(id, { what })
+  assert.deepEqual(b.posts, [{ url: '/api/go/look', body: { key: KEY, what } }])
+  assert.match(await b.sheet(s, NOW), />Decide and go on, at most 3 paid calls<.*/s)
+  b.store.type(id, { decisions: {} })
+  assert.doesNotMatch(await b.sheet(s, NOW), /at most 3 paid calls</)
+})
+
+test('a run that died: what it left first, its folder only under that and by a click of its own, and its step again', async (t) => {
+  const b = await browser(t, { answer: (p) => ({ ok: true, line: p.body.release ? 'given back' : 'process 4242 may be at work\n<b>' }) })
+  const w: With = { steps: [step('a', [], { on: 'codex', cap: 3, brief: 'a.md' })], runs: { a: [run(RUN, { ownerAlive: known(false) })] } }
+  const first = await b.detail(w)
+  assert.match(first, />See what it left<.*Start the step again/s)
+  assert.doesNotMatch(first, /Give its folder back/)
+  const { goClear } = await b.module('/src/api.ts')
+  await b.store.doAct(JSON.stringify(['clear', RUN]), () => goClear(RUN, false), () => {})
+  assert.match(await b.detail(w), /process 4242 may be at work\n&lt;b&gt;.*>Give its folder back</s)
+  assert.deepEqual(b.posts, [{ url: '/api/go/clear', body: { key: KEY, run: RUN, release: false } }])
+  await b.store.doAct(JSON.stringify(['release', RUN]), () => goClear(RUN, true), () => {})
+  const after = await b.detail(w)
+  assert.match(after, /given back/)
+  assert.doesNotMatch(after, />Give its folder back</)
+  const held = await b.detail({ ...w, held: { a: 'ann' } })
+  assert.doesNotMatch(held, /See what it left|Start the step again/, 'nor for a step somebody else has')
+})
+
+test('unpaired, what a run left is there to read and how to pair is said once', async (t) => {
+  const b = await browser(t, { paired: false, left: { known: true, decide: [], others: [{ id: 'x', text: 'to read', severity: null }], more: 0, problem: null, asIs: null } })
+  await b.store.readLeft(RUN)
+  const s = ranTo(RUN, 'sdd-wave.js', { how: 'returned', next: 'new-wave', outcome: { what: 'parked' } })
+  const drawn = await b.sheet(s, NOW)
+  assert.match(drawn, /to read/)
+  assert.equal(drawn.split('aria-label="Pairing key"').length - 1, 1)
+  assert.doesNotMatch(drawn, /Look first/)
 })
 
 // ---------- the limits ----------

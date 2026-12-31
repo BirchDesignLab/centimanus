@@ -2,17 +2,21 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { answerAsked, busyWords, capOf, fillOf, goWords, isLive, leftOf, leftWords, lookRows, notStarted, stepAsked, takesText, waitsForText } from '../../web/src/build/goWords.ts'
+import { known } from '../../conductor/src/known.ts'
+import { answerAsked, busyWords, capOf, decisionsAsked, fillOf, goWords, isLive, leftOf, leftWords, lookRows, notStarted, offers, onAsked, stepAsked, stopOf } from '../../web/src/build/goWords.ts'
 import type { Typed } from '../../web/src/build/goWords.ts'
-import type { GoLook, RowEngine, WorkEligibility, WorkStep } from '../src/types.ts'
-import { asking, step, viewWith } from './build-fixtures.ts'
+import { lookInput, runWaits } from '../src/go.ts'
+import type { GoLook, GoRun, RowEngine, WorkStep } from '../src/types.ts'
+import { toRow } from '../src/view.ts'
+import { ENDINGS, MIN, NOW, ranTo, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
-const EMPTY: Typed = { text: '', on: '', cap: '', push: false }
+const EMPTY: Typed = { text: '', on: '', cap: '', push: false, decisions: {} }
 const only = (w: With): WorkStep => viewWith(w).steps[0] ?? assert.fail()
+const HOUR = 3_600_000
 const at = { project: 'example', program: 'site', id: 'a' }
 const LOOK: GoLook = { title: 'Say hello', repo: 'C:/work/x', branch: 'b', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['one', 'two'], problems: [], notes: [], notChecked: [], folder: null }
-const engine = (over: Partial<RowEngine>): RowEngine => ({ script: 'brief.js', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', notRunning: false, task: null, seats: [], attempts: 1, cap: 3, ...over })
+const engine = (over: Partial<RowEngine>): RowEngine => ({ script: 'brief.js', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', followed: false, notRunning: false, task: null, seats: [], attempts: 1, cap: 3, ...over })
 
 test('the page asks for what the step leaves out, and for nothing it names', () => {
   assert.equal(fillOf(only({ steps: [step('a')], held: { a: 'ann' } })), null, 'and for nothing where a start is not clear')
@@ -30,7 +34,7 @@ test('a look is asked for only when it can be made out, and says only what the p
   for (const cap of ['0', '1.5', '-2', 'three', '1e3']) assert.match((stepAsked(at, all, { ...EMPTY, on: 'codex', cap }) as { not: string }).not, /whole number/, cap)
   assert.deepEqual(stepAsked(at, all, { ...EMPTY, on: 'codex', cap: ' 2 ', push: true }), { what: { step: at, on: 'codex', cap: 2, push: true } })
   // What was typed before the step named its own is not sent.
-  assert.deepEqual(stepAsked(at, { on: false, cap: false, push: false, not: null }, { text: 'x', on: 'codex', cap: '9', push: true }), { what: { step: at } })
+  assert.deepEqual(stepAsked(at, { on: false, cap: false, push: false, not: null }, { text: 'x', on: 'codex', cap: '9', push: true, decisions: {} }), { what: { step: at } })
   assert.deepEqual([capOf(''), capOf('3'), capOf('x')], [null, 3, 'not one'])
 })
 
@@ -40,13 +44,50 @@ test('an answer is sent as it was typed, with a cap only when one was', () => {
   for (const t of [{ text: ' \n' }, { text: 'x'.repeat(8001) }, { text: 'a', cap: '0' }]) assert.ok('not' in answerAsked('en_x', { ...EMPTY, ...t }))
 })
 
-test('which runs take text: one that stopped at a point an answer goes to', () => {
-  const e = only({ steps: [step('a')], runs: { a: [asking('en_x', 'Which?')] } }).eligibility
-  assert.ok(e.kind === 'stopped' && takesText(e))
-  for (const over of [{ died: true }, { returned: false }, { next: 'rule' }, { stopPoint: null }, { stopPoint: 'fixer-r2' }, { isReview: true as const }]) assert.equal(takesText({ ...e, ...over }), false, JSON.stringify(over))
-  assert.equal(takesText({ kind: 'done', by: 'said', step: 'a', reason: '' } as WorkEligibility), false)
-  assert.deepEqual([waitsForText(engine({})), waitsForText(engine({ next: 'rule' })), waitsForText(engine({ how: 'capped' })), waitsForText(null)], [true, false, false, false])
+test('for every end of a run the page offers the one way on that the server takes, and says which end it was', () => {
+  const RUN = 'en_x'
+  const asks: Record<string, GoRun> = { 'as it is': { run: RUN, cap: 3 }, answer: { run: RUN, answer: 'x' }, decisions: { run: RUN, decisions: [{ item: 'spec:S1', decision: 'fix', reason: 'r' }] } }
+  for (const { name, script, end, left, way, says } of ENDINGS) {
+    const s = ranTo(RUN, script, end)
+    const row = toRow(s, { now: NOW + HOUR, desktop: () => null, desktopKnown: true, engineTouch: () => NOW - 5 * MIN })
+    const stop = stopOf(RUN, row?.engine) ?? assert.fail(name)
+    assert.match(stop.says, says, name)
+    const mine = !offers(stop, left ?? null) ? null : stop.kind === 'gone' ? 'see' : stop.kind === 'answer' ? 'answer' : stop.kind === 'decide' ? 'decisions' : 'as it is'
+    assert.equal(mine, way, name)
+    // The server takes no other way, and refuses this one only for what the run left (left.ts).
+    for (const [w, what] of Object.entries(asks)) if (w !== way && !(stop.kind === 'decide' && w === 'decisions') && !(stop.kind === 'review' && w === 'as it is')) assert.notEqual(runWaits([s], what), null, `${name}: ${w}`)
+    if (way !== null && way !== 'see') assert.equal(runWaits([s], asks[way] as GoRun), null, name)
+    // Which of the two it was is not known here, so no words claim it.
+    if (name === 'broke' || name === 'unkept' || name === 'threw') assert.doesNotMatch(stop.says, /threw|broke|fail/i)
+    assert.equal(stop.show, left !== undefined, name)
+  }
+  assert.equal(stopOf(RUN, toRow(ranTo(RUN, 'sdd-task.js', { how: 'returned', next: 'nothing', outcome: { what: 'complete' } }), { now: NOW, desktop: () => null, desktopKnown: true, engineTouch: () => NOW - 5 * MIN })?.engine), null)
+  assert.equal(stopOf(RUN, engine({ how: null })), null, 'at work')
+  assert.equal(stopOf(RUN, null), null)
+  assert.equal(stopOf(RUN, engine({ followed: true })), null, 'a later run went on')
   assert.deepEqual([isLive(engine({ how: null })), isLive(engine({ how: null, notRunning: true })), isLive(engine({})), isLive(null)], [true, false, false, false])
+})
+
+test('going on as it is needs a cap only after a capped run, and every decision needs its word and its reason', () => {
+  assert.deepEqual(onAsked('en_x', EMPTY, false), { what: { run: 'en_x' } })
+  assert.match((onAsked('en_x', EMPTY, true) as { not: string }).not, /how many paid calls/)
+  assert.deepEqual(onAsked('en_x', { ...EMPTY, cap: '4' }, true), { what: { run: 'en_x', cap: 4 } })
+  assert.ok('not' in onAsked('en_x', { ...EMPTY, cap: 'x' }, false))
+  const d = (over: Typed['decisions']): ReturnType<typeof decisionsAsked> => decisionsAsked('en_x', ['A', 'B'], { ...EMPTY, decisions: { A: { decision: 'fix', reason: ' a ' }, ...over } })
+  assert.match((d({}) as { not: string }).not, /Decide on B/)
+  assert.match((d({ B: { decision: 'stands', reason: ' ' } }) as { not: string }).not, /reason for B/)
+  assert.match((d({ B: { decision: 'stands', reason: 'x'.repeat(8000) } }) as { not: string }).not, /at most 8,000/)
+  // One that the run did not leave is not sent.
+  const got = d({ B: { decision: 'verified', reason: 'b' }, C: { decision: 'fix', reason: 'c' } })
+  assert.deepEqual(got, { what: { run: 'en_x', decisions: [{ item: 'A', decision: 'fix', reason: ' a ' }, { item: 'B', decision: 'verified', reason: 'b' }] } })
+  assert.ok('input' in lookInput({ key: 'k', what: { ...(got as { what: object }).what, run: 'en_abcdefgh00000001' } }))
+})
+
+test('a step that is started again names the run that died', () => {
+  const s = only({ steps: [step('a', [], { brief: 'a.md', on: 'codex', cap: 2 })], runs: { a: [run('en_dead0001', { ownerAlive: known(false) })] } })
+  const fill = fillOf(s)
+  assert.deepEqual(fill, { on: false, cap: false, push: true, not: null })
+  assert.deepEqual(stepAsked(at, fill as NonNullable<typeof fill>, EMPTY, 'en_dead0001'), { what: { step: at, after: 'en_dead0001' } })
 })
 
 test('what is left of the cap', () => {
@@ -58,8 +99,8 @@ test('what is left of the cap', () => {
 })
 
 test('the button names the act and the most it may pay for', () => {
-  assert.equal(goWords(LOOK, false), 'Start, at most 3 paid calls')
-  assert.equal(goWords({ ...LOOK, cap: 1 }, true), 'Answer and go on, at most 1 paid call')
+  assert.equal(goWords(LOOK, 'Start'), 'Start, at most 3 paid calls')
+  assert.equal(goWords({ ...LOOK, cap: 1 }, 'Answer and go on'), 'Answer and go on, at most 1 paid call')
 })
 
 test('the confirm shows the folder, branch and commit, every seat line, the cap, what follows and what was not checked', () => {
