@@ -4,11 +4,31 @@
 
 import type { SeatRule } from '../runtime.ts'
 
-// Codex's model for the kit's default. Checked 12-14-26 on a ChatGPT login, Codex CLI 0.177.4:
-// gpt-6.3-astra works; 6.3 sol, luna and terra are rejected. Effort high and xhigh are known good;
-// max and ultra were accepted without an error but are unproven.
-// gpt-6-luna (no .3) ran in codex exec on 12-16-26, per mambo's Codex lane logs; unproven in the engine.
-export const CODEX_MODEL = 'gpt-6.3-astra'
+// ---------- the tiers ----------
+// A tier is a job, named by the size of model it wants, and each vendor says which of its models fills
+// each (ruled 12-31-26, #124). `probe`: head checks and pings. `small`: gates, checkers, the committer.
+// `build`: implement, fix, look again. `top`: review and rule.
+export const TIERS = ['probe', 'small', 'build', 'top'] as const
+export type TierName = (typeof TIERS)[number]
+export const isTier = (v: unknown): v is TierName => (TIERS as readonly unknown[]).includes(v)
+// All four, for every vendor. `effort`: the tier's own, sent only where neither the rule nor the call
+// names one.
+export type TierModels = Record<TierName, { model: string; effort?: string }>
+
+export const CLAUDE_TIERS: TierModels = { probe: { model: 'haiku' }, small: { model: 'haiku' }, build: { model: 'sonnet' }, top: { model: 'opus' } }
+
+// Checked 12-14-26 on a ChatGPT login, Codex CLI 0.177.4: gpt-6.3-astra works; 6.3 sol, luna and terra
+// are rejected. Effort high and xhigh are known good; max and ultra were accepted without an error but
+// are unproven.
+// gpt-6-luna (no .3) ran in plain codex exec on 12-16-26 and has not run in the engine: unproven here
+// until the developer pays for that probe.
+export const CODEX_TIERS: TierModels = {
+  probe: { model: 'gpt-6-luna', effort: 'low' }, small: { model: 'gpt-6-luna', effort: 'low' },
+  build: { model: 'gpt-6.3-astra' }, top: { model: 'gpt-6.3-astra', effort: 'high' },
+}
+
+// Codex's model for a brief.
+export const CODEX_MODEL = CODEX_TIERS.build.model
 
 // Efforts the engine itself pins. Everywhere else a seat rule names a model and no effort, so each
 // call takes the one the kit asks for its role (runtime.ts: `rule.effort ?? opts.effort`); pinning an
@@ -24,9 +44,9 @@ export const CODEX_EFFORT = 'high'
 export const CLAUDE_BRIEF_EFFORT = 'high'
 
 // Claude's model for build and fix work, for a brief, and for a call that names none.
-export const CLAUDE_MODEL = 'sonnet'
+export const CLAUDE_MODEL = CLAUDE_TIERS.build.model
 // The small call that brings Claude's figures up to date (claudeping.ts).
-export const PING_MODEL = 'haiku'
+export const PING_MODEL = CLAUDE_TIERS.probe.model
 
 // A Claude seat on the model and effort the script asks for.
 export const CLAUDE_SEAT: SeatRule = { seat: 'claude' }
@@ -35,7 +55,7 @@ export const CLAUDE_SEAT: SeatRule = { seat: 'claude' }
 export const CLAUDE_BUILD: SeatRule = { seat: 'claude', model: CLAUDE_MODEL }
 
 // What a run's Codex seats go to when Codex has no room and the paid-run ask named --fallback.
-export const CLAUDE_FALLBACK: SeatRule = { seat: 'claude', model: 'opus', effort: 'high' }
+export const CLAUDE_FALLBACK: SeatRule = { seat: 'claude', model: CLAUDE_TIERS.top.model, effort: 'high' }
 
 // Codex seats: the model, and the kit's effort for the role.
 export const CODEX_SEAT: SeatRule = { seat: 'codex', model: CODEX_MODEL }

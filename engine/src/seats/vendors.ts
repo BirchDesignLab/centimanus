@@ -8,7 +8,8 @@ import type { SeatRule } from '../runtime.ts'
 import { claudeEffort, codexEffort } from './effort.ts'
 import type { ProcResult } from './proc.ts'
 import type { Budget, Refusal } from './room.ts'
-import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CLAUDE_MODEL, CLAUDE_SEAT, CODEX_EFFORT, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_SEAT, PING_MODEL } from './tiers.ts'
+import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CLAUDE_MODEL, CLAUDE_SEAT, CLAUDE_TIERS, CODEX_EFFORT, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_SEAT, CODEX_TIERS, PING_MODEL } from './tiers.ts'
+import type { TierModels } from './tiers.ts'
 
 export type VendorRow = {
   name: string // as it is printed
@@ -44,6 +45,7 @@ export type VendorRow = {
   // What its program says of a call. What it does not say is null in the books: not known, not zero.
   // Only a test reads `dollars` and `context`: the books take what the call itself said.
   reports: { dollars: boolean; refusals: boolean; context: boolean }
+  tiers: TierModels // which of its models fills each tier (tiers.ts)
   // The models the engine names for it by itself (tiers.ts). A rule with no model leaves it to the kit.
   // Of `fallback` and `ping` only whether they are null counts: the seat fallen to is CLAUDE_FALLBACK
   // (defaults.ts, brief.ts) and the ping's model PING_MODEL (claudeping.ts). `review` and `headCheck` are
@@ -98,6 +100,7 @@ const ROWS = {
     // not read: none are documented.
     wall: { is: (r) => r.wall !== undefined, reset: (r) => r.wall?.until ?? null, clock: () => null },
     reports: { dollars: true, refusals: true, context: true },
+    tiers: CLAUDE_TIERS,
     models: { build: CLAUDE_BUILD, review: CLAUDE_SEAT, headCheck: CLAUDE_SEAT, brief: { model: CLAUDE_MODEL, effort: CLAUDE_BRIEF_EFFORT }, fallback: null, ping: PING_MODEL },
   },
   codex: {
@@ -133,6 +136,7 @@ const ROWS = {
       },
     },
     reports: { dollars: false, refusals: false, context: true },
+    tiers: CODEX_TIERS,
     models: { build: CODEX_SEAT, review: CODEX_REVIEW_SEAT, headCheck: CODEX_HEAD_SEAT, brief: { model: CODEX_MODEL, effort: CODEX_EFFORT }, fallback: CLAUDE_FALLBACK, ping: null },
   },
 } satisfies Record<string, VendorRow>
