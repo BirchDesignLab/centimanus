@@ -257,6 +257,7 @@ import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, wor
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
 import { atLaunch, heldBack, lookThrough, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
+import type { Git } from './outgoing.ts'
 import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
@@ -297,8 +298,8 @@ const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('
 // What a test puts in place of the machine: the seats (fakes), where a program is found, Codex's
 // windows, where a brief is read from, and where what is said goes. Empty when the engine is run.
 // `proc`: how the real seats' processes are run, for a test that has no seats of its own. `push`: what runs
-// `git push` and `gh` once a wave or a review is complete.
-export const seams: { push?: Runs; ping?: () => Promise<Ping>; proc?: typeof runProcess; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; codexLive?: () => Promise<Limits | null>; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
+// `git push` and `gh` once a wave or a review is complete. `git`: what the look before a push asks of git.
+export const seams: { push?: Runs; git?: (cwd: string) => Git; ping?: () => Promise<Ping>; proc?: typeof runProcess; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; codexLive?: () => Promise<Limits | null>; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
 // Node's own, taken as this file loads: a look puts console.log aside, and its object goes here all the same.
 const stdoutLine = console.log
 const print = (line: string) => (seams.say ?? stdoutLine)(line)
@@ -448,8 +449,9 @@ async function goneOn(first: Launched, retries: number, own: Own): Promise<Launc
 // The push is one `git push`, and this process hears nothing while it waits for it. So that `stop` can say what
 // it came to, how far the launch is lies beside each of its runs (pushFile) from before the push on: `push`,
 // `pr` once a pull request may be opened, `done`. A request made while it says `push` is taken before the pull
-// request; once that is being opened none is taken any more.
-type Whole = Steps & { signal: AbortSignal; over: (runId: string) => void }
+// request; once that is being opened none is taken any more. Nor does it hear anything while git is waited for in
+// the look through what goes out (heldIn): the file says `look` just as long, and what is asked then is taken after it.
+type Whole = Steps & { signal: AbortSignal; over: (runId: string) => void; looking: (on: boolean) => void }
 async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) => Promise<number>): Promise<number> {
   if (!then) return work(undefined)
   const c = new AbortController()
@@ -467,7 +469,7 @@ async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) =
       }
     }
   }
-  const at = (where: 'push' | 'pr' | 'done'): void => {
+  const at = (where: 'look' | 'push' | 'pr' | 'done'): void => {
     for (const id of over) fs.writeFileSync(pushFile(dataDir(), id), where)
   }
   const stopped = async (): Promise<boolean> => {
@@ -482,6 +484,10 @@ async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) =
       signal: c.signal,
       over: (id) => over.add(id),
       stopped,
+      looking: (on) => {
+        if (on) at('look')
+        else for (const id of over) fs.rmSync(pushFile(dataDir(), id), { force: true })
+      },
       pushing: () => {
         pushing = true
         at('push')
@@ -509,18 +515,21 @@ const nothingPushed = (why: string, ...more: string[]): number => {
   return 3
 }
 // What a push of --then is asked right before it goes, whichever command came to it (outgoing.ts).
-const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held => (sha, branch) => {
-  const l = lookThrough({ repo, sha, branch, then, onto, data: dataDir(), ask: true })
+// `whole`: is asked for a stop after it, by whoever had this asked.
+const heldIn = (repo: string, then: Then, quiet: boolean, whole: Whole | undefined, onto?: string): Held => (sha, branch) => {
+  whole?.looking(true)
+  const l = lookThrough({ repo, sha, branch, then, onto, data: dataDir(), ask: true, ...(seams.git ? { git: seams.git(repo) } : {}) })
+  whole?.looking(false)
   const held = heldBack(l, quiet)
   if (held) return { why: held.why, lines: [...held.lines, ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }))] }
   say(seenLine(l, quiet))
   return null
 }
 // The push of what nobody reviewed, as an exit code. Its pull request goes into origin's default branch.
-async function goesOutNow(repo: string, then: Then, quiet: boolean, more: { steps?: Steps; what?: string }): Promise<number> {
+async function goesOutNow(repo: string, then: Then, quiet: boolean, more: { whole: Whole | undefined; what?: string }): Promise<number> {
   const said = git(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
   const onto = then === 'pr' && said.ok ? said.out.replace(/^origin\//, '') : undefined
-  const left = await afterWave({ then, say, run: seams.push ?? runIn(repo), held: heldIn(repo, then, quiet, onto), onto, ...more })
+  const left = await afterWave({ then, say, run: seams.push ?? runIn(repo), held: heldIn(repo, then, quiet, more.whole, onto), onto, steps: more.whole, ...(more.what ? { what: more.what } : {}) })
   if (!left) return 0
   const { why, lines = [] } = left
   if (left.failed) throw new Error([why, ...lines].join('\n'))
@@ -541,7 +550,7 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   if (!o.then || !o.whole) return 0
   if (await o.whole.stopped()) return nothingPushed('the launch was stopped')
   const review = o.planned?.review
-  if (!review) return goesOutNow(p.cwd, o.then, o.quiet, { steps: o.whole })
+  if (!review) return goesOutNow(p.cwd, o.then, o.quiet, { whole: o.whole })
   const { line } = review
   const no = (why: string): number => nothingPushed(why, `to review the branch as it is: ${line}`)
   if (o.planned?.changed()) return no("the kit's review script is not the one it was as the wave was launched")
@@ -554,8 +563,9 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   const a = p.args as Record<string, unknown>
   const branch = String(a.branch ?? place.branch)
   // Asked here too, since a commit that is rewritten is reviewed anew: the first review would be paid for nothing.
-  const held = heldIn(p.cwd, o.then, o.quiet, place.onto)(head, branch)
+  const held = heldIn(p.cwd, o.then, o.quiet, o.whole, place.onto)(head, branch)
   if (held) return nothingPushed(held.why, ...held.lines, `once that is settled, to have the branch reviewed and opened, which is paid for: ${line}`)
+  if (await o.whole.stopped()) return no('the launch was stopped')
   say('')
   say(`the wave is complete. Before its pull request, the whole branch is reviewed: ${review.why}`)
   const args = reviewArgs({ ...place, branch, repo: p.cwd, plan: review.copy, head, folder: String(a.workDir), like: a })
@@ -598,7 +608,7 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
   const no = stopped ? 'the launch was stopped' : elsewhere(placeOf(o.repo), o.place.onto)
   if (no) return nothingPushed(no, ...free(false), paid)
   const top = git(o.repo, ['rev-parse', '--show-toplevel']).out || o.repo
-  const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say, run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), held: heldIn(o.repo, o.then, o.quiet, o.place.onto), steps: o.whole })
+  const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say, run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), held: heldIn(o.repo, o.then, o.quiet, o.whole, o.place.onto), steps: o.whole })
   if (left) {
     const more = left.pushed ? free(true) : [...(left.lines ?? free(false)), paid]
     if (left.failed) throw new Error([left.why, ...more].join('\n'))
@@ -651,18 +661,20 @@ async function briefCommand(argv: string[]): Promise<number> {
   const { gate, then, text: _text, on: _on, model: _model, effort: _effort, name: _name, readOnly: _readOnly, web: _web, repo: _repo, cap: _cap, rest: _rest, ...options } = b
   const own: Own = { gate, then, options, pass: b.name }
   if (b.gate.show) return looking(() => show(o, undefined, built, own))
-  const got = await launch(o, undefined, built, own)
-  if (got.end.how !== 'returned') return got.code
-  const { p, stopped, outcome } = briefVerdict(got)
-  if (!outcome.complete) {
-    if (b.then && stopped) say(`${!('refused' in p) && p.outcome?.stopPoint === BRIEF_LEFT ? 'the seat left part of the brief not done' : 'the seat stopped to ask'}, so nothing was pushed; --then is not carried to continue`)
-    return 3
-  }
-  if (b.then) {
-    if (outcome.pushable) return goesOutNow(b.repo, b.then, isQuiet(b.gate), { what: 'the brief' })
-    say('nothing was committed, so nothing was pushed')
-  }
-  return 0
+  return wholeLaunch(b.then, async (whole) => {
+    const got = await launch(o, undefined, built, { ...own, whole })
+    if (got.end.how !== 'returned') return got.code
+    const { p, stopped, outcome } = briefVerdict(got)
+    if (!outcome.complete) {
+      if (b.then && stopped) say(`${!('refused' in p) && p.outcome?.stopPoint === BRIEF_LEFT ? 'the seat left part of the brief not done' : 'the seat stopped to ask'}, so nothing was pushed; --then is not carried to continue`)
+      return 3
+    }
+    if (b.then) {
+      if (outcome.pushable) return (await whole?.stopped()) ? nothingPushed('the launch was stopped') : goesOutNow(b.repo, b.then, isQuiet(b.gate), { whole, what: 'the brief' })
+      say('nothing was committed, so nothing was pushed')
+    }
+    return 0
+  })
 }
 
 // A brief's run that returned, by the brief's own rules (briefOutcome): what brief and a branch of

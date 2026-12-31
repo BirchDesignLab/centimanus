@@ -2,7 +2,7 @@
 // asks through a file beside the run's registration, which the run looks for every second (runtime.ts)
 // and takes away. No process is ended from here. Whatever is not running is left as it is.
 //
-// Exit codes: 0 the run has taken the request and is ending, or what its launch does after it is, 1 it was
+// Exit codes: 0 the run has taken the request and is ending, or what its launch does after it is or will be, 1 it was
 // over or its process is gone, or its launch was past stopping or did not answer, 2 wrong usage or no such run,
 // 5 it is running and has not taken the request yet.
 
@@ -45,8 +45,9 @@ export async function stopRun(runId: string, data: string, d: { owner: (runId: s
     for (let n = 0; n < LOOKS && fs.existsSync(file) && !['push', 'done'].includes(pushing() ?? ''); n++) await d.sleep(LOOK_MS)
     let at = pushing()
     let taken = !fs.existsSync(file)
-    // At the push it hears nothing, and looks for the request before anything that follows: it is left there.
-    if (!taken && at !== 'push') {
+    // At the push, and while it looks through what would go out, it hears nothing, and looks for the request before
+    // anything that follows: it is left there.
+    if (!taken && at !== 'push' && at !== 'look') {
       try {
         fs.unlinkSync(file)
       } catch {
@@ -54,7 +55,11 @@ export async function stopRun(runId: string, data: string, d: { owner: (runId: s
       }
     }
     if (taken) at = pushing()
-    if (taken ? at : at === 'push') {
+    if (!taken && at === 'look') {
+      d.say(`run ${runId} is over, and its launch was looking through what would go out, and hears nothing meanwhile. The request stays: it is heard before anything is pushed or started`)
+      return 0
+    }
+    if (taken ? at && at !== 'look' : at === 'push') {
       d.say(`run ${runId} is over, and its launch was at the push: the branch may be pushed already, and no pull request follows`)
       return 0
     }
