@@ -5,7 +5,7 @@ import { mock, test } from 'node:test'
 import { keepClaudeLimits } from '../src/budget.ts'
 import { lockFile, take } from '../src/checkout.ts'
 import { Journal } from '../src/journal.ts'
-import { addedFiles, folderHolds, pathsOf, preflight, runFolder, swapCodex } from '../src/preflight.ts'
+import { addedFiles, folderHolds, pathsOf, preflight, runFolder, swapSeats } from '../src/preflight.ts'
 import type { Launch } from '../src/preflight.ts'
 import type { Guard } from '../src/preflight.ts'
 import type { SeatMap } from '../src/runtime.ts'
@@ -669,7 +669,7 @@ test("refused: Codex has no room and one changed call is on Codex: that call nev
 })
 
 test("giving Codex's seats to the fallback leaves a changed call where it is", () => {
-  const got = swapCodex({ default: toCodex, rules: { a: toCodex }, calls: { k1: { ...toCodex, prompt: 'p' } } }, FALLBACK)
+  const got = swapSeats({ default: toCodex, rules: { a: toCodex }, calls: { k1: { ...toCodex, prompt: 'p' } } }, 'codex', FALLBACK)
   assert.deepEqual([got.default, got.rules, got.calls], [FALLBACK, { a: FALLBACK }, { k1: { ...toCodex, prompt: 'p' } }])
 })
 

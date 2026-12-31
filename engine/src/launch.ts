@@ -4,7 +4,7 @@
 import path from 'node:path'
 import type { Dispatched, Tier } from './kit.ts'
 import { git, realOf, within } from './paths.ts'
-import { changedOnCodex, rulesOf, swapCodex } from './preflight.ts'
+import { changedOn, rulesOf, swapSeats } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { READER_TOOLS } from './seats/claude.ts'
@@ -235,8 +235,8 @@ export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: Seat
   const age = s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours
   out.push(`with Codex, when it has room (five-hour window at or below ${five} percent, weekly at or below ${week} percent, figures at most ${age} hours old):`, ...lines(map))
   if (s.fallback?.seat === 'codex') out.push("the seat map names Codex as Codex's own fallback: such a run stops at precondition")
-  else if (s.fallback && changedOnCodex(map)) out.push('the changed call is on Codex: a run where Codex has no room, or figures too old, stops at precondition', 'if Codex has no room later in the run, the other calls go to the fallback, so its checks may be same-vendor from there', ...lines(swapCodex(map, s.fallback)))
-  else if (s.fallback) out.push('with the fallback, when Codex has no room or its figures are too old: same-vendor checks', ...lines(swapCodex(map, s.fallback)))
+  else if (s.fallback && changedOn(map, 'codex')) out.push('the changed call is on Codex: a run where Codex has no room, or figures too old, stops at precondition', 'if Codex has no room later in the run, the other calls go to the fallback, so its checks may be same-vendor from there', ...lines(swapSeats(map, 'codex', s.fallback)))
+  else if (s.fallback) out.push('with the fallback, when Codex has no room or its figures are too old: same-vendor checks', ...lines(swapSeats(map, 'codex', s.fallback)))
   else out.push(`no fallback is named: a run where Codex has no room, or figures too old, stops at precondition${o.from === 'kit default' || o.from === 'brief' ? ' (--fallback names Claude Opus high)' : ''}`)
   return out
 }

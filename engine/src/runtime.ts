@@ -15,7 +15,7 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapCodex } from './preflight.ts'
+import { KEPT_ARGS, KEPT_SEATS, addedFiles, claimFolder, folderHolds, preflight, rulesOf, runFolder, swapSeats } from './preflight.ts'
 import type { Checked, Claim, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -931,7 +931,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         }
         const to = changed ? undefined : st.seatMap.codex?.fallback
         if (far && vendor === 'codex' && to && to.seat !== 'codex' && o.seats[to.seat]) {
-          st.seatMap = swapCodex(st.seatMap, to)
+          st.seatMap = swapSeats(st.seatMap, 'codex', to)
           rule = ruleFor(st.seatMap, label, key)
           seat = o.seats[rule.seat] as Seat
           model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
@@ -1078,7 +1078,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           const to = walled === 'codex' && !changed ? st.seatMap.codex?.fallback : undefined
           let m: string
           if (to && to.seat !== 'codex' && o.seats[to.seat]) {
-            st.seatMap = swapCodex(st.seatMap, to)
+            st.seatMap = swapSeats(st.seatMap, 'codex', to)
             rule = ruleFor(st.seatMap, label, key)
             seat = o.seats[rule.seat] as Seat
             model = rule.model ?? (seat.name === 'claude' ? opts.model : undefined)
