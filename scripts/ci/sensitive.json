@@ -93,11 +93,25 @@
       "proofs": ["talk/test/talk.test.ts", "talk/test/shared.test.ts", "talk/test/scope.test.ts", "talk/test/account.test.ts", "talk/test/kept.test.ts", "talk/test/codex.test.ts", "talk/test/claude.test.ts", "talk/test/hold.test.ts", "talk/test/look.test.ts", "talk/test/look-claude.test.ts", "talk/test/rpc.test.ts", "talk/test/serve.test.ts", "talk/test/boundary.test.ts"]
     },
     {
+      "id": "S16",
+      "title": "What the engine pushes",
+      "why": "A client's name or a path of this machine that is pushed to a public repository cannot be taken back, and nobody reads what --then pushes: a name that gets past the look, or a look that failed taken for a clean one, is out for good.",
+      "files": ["engine/src/outgoing.ts"],
+      "proofs": ["engine/test/outgoing.test.ts", "engine/test/outgoingpush.test.ts", "engine/test/outgoingstop.test.ts", "engine/test/outgoinglaunch.test.ts"]
+    },
+    {
       "id": "S14",
       "title": "Start and answer from the page",
-      "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back. A go-ahead starts several by one yes: one more than it covers, over its cap, after its end or past something that is the person's to decide is the same.",
-      "files": ["server/src/ahead.ts", "server/src/child.ts", "server/src/go.ts", "server/src/left.ts", "web/src/build/aheadStore.ts", "web/src/build/goStore.ts"],
-      "proofs": ["server/test/ahead.test.ts", "server/test/ahead-page.test.ts", "server/test/ahead-reads.test.ts", "server/test/ahead-servers.test.ts", "server/test/child.test.ts", "server/test/go.test.ts", "server/test/left.test.ts", "server/test/http-go.test.ts", "server/test/go-page.test.ts"]
+      "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back. A plan that goes in from the page says what is started later, and its look reads a file of this machine: neither is for who holds no key, and what is kept is what was seen. A go-ahead starts several by one yes: one more than it covers, over its cap, after its end or past something that is the person's to decide is the same.",
+      "files": ["server/src/child.ts", "server/src/go.ts", "server/src/left.ts", "server/src/plan-in.ts", "web/src/build/goStore.ts", "web/src/build/planStore.ts", "server/src/ahead.ts", "web/src/build/aheadStore.ts"],
+      "proofs": ["server/test/child.test.ts", "server/test/go.test.ts", "server/test/left.test.ts", "server/test/http-go.test.ts", "server/test/go-page.test.ts", "server/test/plan-in.test.ts", "server/test/plan-page.test.ts", "server/test/ahead.test.ts", "server/test/ahead-page.test.ts", "server/test/ahead-reads.test.ts", "server/test/ahead-servers.test.ts"]
+    },
+    {
+      "id": "S15",
+      "title": "The brief that mends a pull request",
+      "why": "It puts what other people and programs wrote, the end of a failed job's log, before a seat that writes, and the command printed with it pushes what the seat did. A log that gets out of its fence, or into a command, gives orders in the developer's name; a merge left half settled is committed with its markers.",
+      "files": ["conductor/src/fix.ts"],
+      "proofs": ["conductor/test/fix.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],
@@ -106,7 +120,7 @@
     "server/src/reduce.ts",
     "engine/src/load.ts", "engine/src/seats/fake.ts", "engine/src/seats/types.ts", "engine/src/seats/heartbeat.ts", "engine/src/wait.ts",
     "records/src/where.ts", "records/src/env.ts", "server/src/env.ts", "records/src/import.ts", "records/src/scratch.ts", "records/src/main.ts",
-    "conductor/src/add.ts", "conductor/src/make.ts", "conductor/src/plan.ts", "conductor/src/planfile.ts", "conductor/src/costs.ts", "conductor/src/facts.ts", "conductor/src/forecast.ts", "conductor/src/given.ts", "conductor/src/known.ts", "conductor/src/main.ts", "conductor/src/program.ts", "conductor/src/runs.ts", "conductor/src/state.ts", "conductor/src/whatif.ts", "conductor/src/whatif-text.ts",
+    "conductor/src/add.ts", "conductor/src/make.ts", "conductor/src/plan.ts", "conductor/src/planfile.ts", "conductor/src/checks.ts", "conductor/src/costs.ts", "conductor/src/facts.ts", "conductor/src/forecast.ts", "conductor/src/given.ts", "conductor/src/known.ts", "conductor/src/main.ts", "conductor/src/program.ts", "conductor/src/runs.ts", "conductor/src/state.ts", "conductor/src/whatif.ts", "conductor/src/whatif-text.ts",
     "wire/src/main.ts",
     "compare/src/main.ts", "compare/src/recipe.ts", "compare/src/where.ts",
     "atlas/src/ids.ts", "atlas/src/main.ts",
@@ -140,6 +154,7 @@
     "conductor/src/make.ts": "What add and plan share: argument reading, the checks of a printed command's words, and reads of the records. It writes nothing and starts nothing. Wrong is a wrong refusal, or a wrong command on a screen that is somebody's to run.",
     "conductor/src/plan.ts": "Reads a plan file and the brief files it names, writes the plan's words and the program through records.ts, and prints; starts no process. Wrong is one extra version in records, or a wrong command on a screen that is somebody's to run.",
     "conductor/src/planfile.ts": "Reads a plan given as text: task headings, the table under Steps, the steps its rows say. Pure. Wrong is a wrong refusal, or a step on a screen that is not what the table says, shown before it is kept.",
+    "conductor/src/checks.ts": "Reads what gh gave of a pull request's checks, and the run and the job in an address. Pure. Wrong is a wrong word beside a merge on a screen: the merge is made on GitHub, which holds it to its own rules.",
     "conductor/src/costs.ts": "The costs table: data with a source on every figure, and two checks. Wrong is a wrong rough figure on a screen; it spends nothing.",
     "conductor/src/forecast.ts": "Pure arithmetic on a program, its states and the costs table. Wrong is a wrong forecast on a screen; it spends nothing and starts nothing.",
     "conductor/src/facts.ts": "Reads pull requests (the one process, gh, run with no shell) and the records, and writes nothing. Wrong is a wrong fact, which is a wrong state on a screen; nothing here pays or starts a run.",

@@ -23,7 +23,8 @@ import type { Talk, TalkAnswer } from './talk.ts'
 import { aheadInput } from './ahead.ts'
 import type { AheadGo } from './ahead.ts'
 import { actInput, lookInput, startInput } from './go.ts'
-import type { Go, HookEvent, KeyCheck, TrailKind, Wire, WireAnswer, Work } from './types.ts'
+import { planInput } from './plan-in.ts'
+import type { Go, HookEvent, KeyCheck, PlanIn, TrailKind, Wire, WireAnswer, Work } from './types.ts'
 import { agentsOf, buildDetail, buildInbox, claimedBy, followedBy, HEADLESS_GRACE_MS, PERMISSION_GRACE_MS, QUEUED_GRACE_MS, toRow } from './view.ts'
 import type { ViewContext } from './view.ts'
 import { answerInput } from './wire.ts'
@@ -60,6 +61,8 @@ export interface AppOptions {
   go?: Go
   // One yes to several steps of a build. Absent: there is none.
   ahead?: AheadGo
+  // What looks at a plan and keeps it as a program, from a paired browser. Absent: nothing does.
+  planIn?: PlanIn
   // The conversations of the canvas, had by a child process that starts when a page first asks. Absent:
   // nobody answers.
   talk?: Talk
@@ -105,6 +108,8 @@ const GO_FAILED = 'the inbox failed at this. Look at the inbox before you try ag
 const none = async () => ({ ok: false, error: 'this server starts nothing', key: false, began: 'no' }) as const
 const NO_GO: Go = { look: none, start: none, stop: none, clear: none, done: none, rule: none }
 const NO_AHEAD: AheadGo = { look: none, start: none, stop: none, read: () => null }
+const noPlan = async () => ({ ok: false, error: 'this server keeps no plan', key: false, kept: 'no' }) as const
+const NO_PLAN_IN: PlanIn = { look: noPlan, keep: noPlan }
 
 const TALK_STATUS: Record<string, number> = { 'bad request': 400, 'no conversation': 404, stopped: 503 }
 const talkStatus = (a: TalkAnswer): number => (a.ok ? 200 : (TALK_STATUS[a.code] ?? 422))
@@ -179,6 +184,7 @@ export function createApp(o: AppOptions): App {
   const work = o.work ?? NO_WORK
   const go = o.go ?? NO_GO
   const ahead = o.ahead ?? NO_AHEAD
+  const planIn = o.planIn ?? NO_PLAN_IN
   // The wire's answer can be megabytes and every open page fetches it, on the loop the hooks post to:
   // its text is made once for each answer kept and served from there.
   let wireText: { of: WireAnswer; text: string } | null = null
@@ -382,6 +388,9 @@ export function createApp(o: AppOptions): App {
     if (p === '/api/ahead/stop') return theirs(req, res, aheadInput.stop, (i) => ahead.stop(i))
     if (p === '/api/work/done') return theirs(req, res, actInput.done, (i) => go.done(i))
     if (p === '/api/work/rule') return theirs(req, res, actInput.rule, (i) => go.rule(i))
+    // And look at a plan and keep it as a program. The look reads a file of this machine, so it is held to the same.
+    if (p === '/api/plan/look') return theirs(req, res, planInput.look, (i) => planIn.look(i))
+    if (p === '/api/plan/keep') return theirs(req, res, planInput.keep, (i) => planIn.keep(i), { error: GO_FAILED, kept: 'not known' })
     // A build: the programs the records keep, and where each step of one stands, as the atlas says
     // (work.ts). The names are checked here, before a child sees them. A read that did not work is an
     // answer, as the room's is.

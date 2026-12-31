@@ -5,12 +5,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import type { Standing } from '../../conductor/src/checks.ts'
+import type { PullRequest } from '../../conductor/src/facts.ts'
 import { known, notKnown } from '../../conductor/src/known.ts'
 import type { Run } from '../../conductor/src/runs.ts'
 import { aheadInput, paidBy, turnOf } from '../src/ahead.ts'
 import { TICKET_MS } from '../src/go.ts'
 import type { AheadStep } from '../src/types.ts'
-import { asking, merged, MIN, open, run, step, viewWith } from './build-fixtures.ts'
+import { asking, failing, merged, MIN, open, run, step, viewWith } from './build-fixtures.ts'
 import { KEY, rig } from './ahead-rig.ts'
 import type { End, Rig } from './ahead-rig.ts'
 
@@ -170,6 +172,24 @@ test('over every state a step can have, it asks the engine for a folder, a look 
     assert.equal(r.seen.asks.length, is === 'start' ? 2 : 0, name)
     assert.deepEqual([s.live, s.ended?.how ?? null, s.waits.length > 0, s.unknown !== null], { start: [true, null, true, false], stop: [false, 'stop', false, false], wait: [true, null, true, false], 'not known': [true, null, false, true], done: [false, 'done', false, false] }[is], `${name}: ${JSON.stringify(s)}`)
   }
+})
+
+test('a pull request that cannot be merged stops it, and a step that has one is refused at the look; one whose checks still run is waited for', async (t) => {
+  const checks = (is: 'running' | 'passed'): Standing => ({ head: null, conflicts: 'no', checks: { is } })
+  const r = rig(t)
+  await r.yes()
+  await r.finish('a')
+  const n = (r.world.prs as PullRequest[])[0]?.number as number
+  r.world.standings = { [n]: checks('running') }
+  await r.minute()
+  assert.equal(r.state().live, true)
+  assert.match(r.state().waits.join(), /^a: /)
+  r.world.standings = { [n]: failing(['server tests']) }
+  await r.minute()
+  ended(r, 'stop', /^pull request #\d+ for a cannot be merged: .*server tests/, 'a')
+  await r.finish('b')
+  assert.deepEqual(r.started(), ['a', 'b'])
+  no(await r.look({ steps: [{ id: 'a' }] }), /^a: /)
 })
 
 test('a kind of thing that waits on the person and that nobody knew when this was written stops it too', () => {

@@ -13,6 +13,7 @@ import { runsDir } from '../src/paths.ts'
 import type { Look, SeatsOnly } from '../src/show.ts'
 import { installedKit, parseWave } from '../src/wave.ts'
 import { limits, sh, tmp } from './helpers.ts'
+import { NAME, listed } from './outgoing-rig.ts'
 import { setup, text } from './review-rig.ts'
 import type { Setup } from './review-rig.ts'
 import { flags, lookAt, paid, world } from './show-world.ts'
@@ -193,6 +194,20 @@ test('what in the options would refuse the launch is a problem of it', async () 
   sh(s.dir, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD')
   const got = await said<SeatsOnly>(s, ...s.argv, '--seats-only')
   assert.match(got.problems.join('\n'), /origin's default branch is not known here/)
+})
+
+test('it makes no look through what goes out, and says no problem of it: that is of the branch as it will be', async () => {
+  for (const then of ['pr', 'push']) for (const list of [undefined, 'torn {']) {
+    const s = setup()
+    const argv = [...without(s.argv, '--then'), '--then', then]
+    const was = await said<SeatsOnly>(s, ...argv, '--seats-only')
+    listed(s, list)
+    sh(s.dir, 'commit', '-q', '--allow-empty', '-m', `for the ${NAME}`)
+    seams.git = () => assert.fail('it asks git of what goes out')
+    assert.deepEqual(await said<SeatsOnly>(s, ...argv, '--seats-only'), was)
+    delete seams.git
+    assert.notDeepEqual((await said<Look>(s, ...argv)).problems, [], 'the look itself does')
+  }
 })
 
 test('it goes with --show of a wave or a brief alone', async () => {

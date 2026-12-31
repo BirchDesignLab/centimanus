@@ -788,7 +788,7 @@
      "runId": null,
      "pull": null,
      "commands": [
-      "npm run conduct -- done first release"
+      "npm run conduct -- done first release --project lab"
      ]
     },
     {
@@ -800,7 +800,7 @@
      "runId": null,
      "pull": null,
      "commands": [
-      "npm run conduct -- rule first one-format --text <words>"
+      "npm run conduct -- rule first one-format --project lab --text <words>"
      ]
     }
    ],

@@ -14,7 +14,7 @@ import { clock } from '../../web/src/time.ts'
 import { aheadInput } from '../src/ahead.ts'
 import type { Ahead, AheadCovers, AheadLook, WorkProgramRow, WorkView } from '../src/types.ts'
 import { rig } from './ahead-rig.ts'
-import { asking, merged, MIN, NOW, open, run, step, viewWith } from './build-fixtures.ts'
+import { asking, failing, merged, MIN, NOW, open, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
 const WEB = path.resolve(import.meta.dirname, '..', '..', 'web')
@@ -130,6 +130,7 @@ test('what the page lets one choose is what the look takes, over every state of 
     ['waits for a ruling', { steps: [step('a', ['ruled:look'])] }, true],
     ['held by somebody', { held: { a: 'lane two' } }, true],
     ['in review', { prs: [open(1, 'b-a')] }, false],
+    ['in review, and red', { prs: [open(1, 'b-a')], standings: { 1: failing(['server tests']) } }, false],
     ['running', { runs: { a: [run('en_live00000001')] } }, false],
     ['died', { runs: { a: [run('en_dead00000001', { ownerAlive: known(false) })] } }, false],
     ['asks', { runs: { a: [asking('en_asks00000001', 'which?')] } }, false],

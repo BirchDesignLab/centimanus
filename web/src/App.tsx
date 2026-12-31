@@ -5,6 +5,7 @@ import type { Action } from './api.ts'
 import { readAhead } from './build/aheadStore.ts'
 import { BuildRows } from './build/BuildRows.tsx'
 import { BuildSheet } from './build/BuildSheet.tsx'
+import { PlanIn } from './build/PlanIn.tsx'
 import { useBuilds } from './build/useBuilds.ts'
 import { buildHash, buildKey, buildRoute } from './build/words.ts'
 import { gather } from './gather.ts'
@@ -402,6 +403,12 @@ export function App() {
             onSelect={(ask) => select(`wire/${ask}`)}
           />
           <BuildRows list={builds.list} listAway={builds.listAway} held={builds.held} now={now} open={onBuild} onOpen={(b) => select(buildHash(b.project, b.name))} />
+          <PlanIn
+            onKept={(b) => {
+              builds.kept(b)
+              select(buildHash(b.project, b.name))
+            }}
+          />
           {inbox && rows.length === 0 && <p className="ledger__blank">No session has reported yet.</p>}
           {GROUPS.map((g) => {
             const list = rows.filter((r) => r.group === g.key)

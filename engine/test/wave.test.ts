@@ -182,22 +182,33 @@ test('what a review came to is said: the reason, the counts, the stray file, and
 })
 
 // ---------- a wave that came out complete ----------
-test('--then pushes the branch, and with pr opens a pull request; it never merges, and says what it could not do', () => {
+test('--then pushes the commit that was looked through, and with pr opens a pull request; it never merges, and says what it could not do', async () => {
   const ran: string[] = []
+  const sha = 'a'.repeat(40)
   const ok = (cmd: string, args: string[]) => {
     ran.push([cmd, ...args].join(' '))
-    return { status: 0, out: cmd === 'git' && args[0] === 'branch' ? 'lane-a' : cmd === 'gh' ? 'Creating pull request\nhttps://example.invalid/pull/7' : '' }
+    return { status: 0, out: args[0] === 'rev-parse' ? sha : cmd === 'git' && args[0] === 'branch' ? 'lane-a' : cmd === 'gh' ? 'Creating pull request\nhttps://example.invalid/pull/7' : '' }
   }
   const said: string[] = []
-  afterWave('push', 'repo', (l) => said.push(l), ok)
-  assert.deepEqual(ran, ['git branch --show-current', 'git push -u origin lane-a'])
+  const held = (at: string, branch: string) => {
+    ran.push(`held ${at} ${branch}`)
+    return null
+  }
+  const o = { say: (l: string) => said.push(l), run: ok, held }
+  const push = ['git branch --show-current', 'git rev-parse HEAD', `held ${sha} lane-a`, `git push --no-follow-tags --recurse-submodules=no origin ${sha}:refs/heads/lane-a`, 'git branch --set-upstream-to=origin/lane-a lane-a']
+  assert.equal(await afterWave({ ...o, then: 'push' }), null)
+  assert.deepEqual(ran, push)
   ran.length = 0
-  afterWave('pr', 'repo', (l) => said.push(l), ok)
-  assert.deepEqual(ran, ['git branch --show-current', 'git push -u origin lane-a', 'gh pr create --fill --head lane-a'])
+  assert.equal(await afterWave({ ...o, then: 'pr' }), null)
+  assert.deepEqual(ran, [...push, 'git rev-parse --verify refs/heads/lane-a', 'gh pr create --fill --head lane-a'])
   assert.deepEqual(said, ['pushed lane-a', 'pushed lane-a', 'opened https://example.invalid/pull/7'])
-  assert.throws(() => afterWave('pr', 'repo', () => {}, (cmd, args) => (args[0] === 'push' ? { status: 1, out: 'rejected' } : ok(cmd, args))), /was not pushed: rejected/)
-  assert.throws(() => afterWave('pr', 'repo', () => {}, (cmd, args) => (cmd === 'gh' ? { status: 1, out: 'no commits' } : ok(cmd, args))), /is pushed, and no pull request was opened: no commits/)
-  assert.throws(() => afterWave('push', 'repo', () => {}, () => ({ status: 0, out: '' })), /its branch cannot be read/)
+  ran.length = 0
+  assert.deepEqual(await afterWave({ ...o, then: 'pr', held: () => ({ why: 'a name', lines: ['here'] }) }), { why: 'a name', lines: ['here'], pushed: false })
+  assert.ok(!ran.some((l) => /push|^gh/.test(l)), ran.join('\n'))
+  const says = async (over: Parameters<typeof afterWave>[0]['run']) => (await afterWave({ ...o, then: 'pr', run: over }))?.why ?? ''
+  assert.match(await says((cmd, args) => (args[0] === 'push' ? { status: 1, out: 'rejected' } : ok(cmd, args))), /was not pushed: rejected/)
+  assert.match(await says((cmd, args) => (cmd === 'gh' ? { status: 1, out: 'no commits' } : ok(cmd, args))), /is pushed, and no pull request was opened: no commits/)
+  await assert.rejects(says(() => ({ status: 0, out: '' })), /its branch cannot be read/)
 })
 
 // ---------- a kit that says for itself ----------
@@ -346,9 +357,9 @@ test('an installed kit older than the kit named is installed again and said; equ
 
 // A brief is a script with no reader: what is said of it is whether its calls came back, and
 // --then names it as a brief, not a wave.
-test('a script with no reader whose call failed says the continue command; --then names what it pushed', () => {
+test('a script with no reader whose call failed says the continue command; --then names what it pushed', async () => {
   assert.deepEqual(whatNow({ ...prior, next: null, failed: 1 }), ['1 call(s) failed in it; going on makes only those again: npm run engine -- continue en_p'])
-  assert.throws(() => afterWave('push', 'repo', () => {}, () => ({ status: 1, out: '' }), 'the brief'), /^Error: the brief is complete, and its branch cannot be read, so nothing was pushed$/)
+  await assert.rejects(afterWave({ then: 'push', say: () => {}, run: () => ({ status: 1, out: '' }), held: () => null, what: 'the brief' }), /^Error: the brief is complete, and its branch cannot be read, so nothing was pushed$/)
 })
 
 test('--wait goes through a wave to its run on its own, without taking the next option as its value (#55)', () => {

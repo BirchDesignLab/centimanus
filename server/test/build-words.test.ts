@@ -34,7 +34,7 @@ import {
   withheld,
 } from '../../web/src/build/words.ts'
 import type { WorkProgramAnswer, WorkProgramRow, WorkView } from '../src/types.ts'
-import { asking, merged, MIN, MIXED, NOW, open, run, step, viewWith } from './build-fixtures.ts'
+import { asking, failing, merged, MIN, MIXED, NOW, open, run, step, stood, viewWith } from './build-fixtures.ts'
 
 const mixed = viewWith(MIXED)
 const at = (v: WorkView, id: string) => v.steps.find((s) => s.step === id) ?? assert.fail(id)
@@ -212,7 +212,7 @@ test('a thing that waits has its commands, but not for a step somebody holds, no
   const got = waitingCommands(held, item(held, 'answer:rates'), null)
   assert.deepEqual(got.commands, [])
   assert.match(got.why ?? '', /lane six/)
-  assert.deepEqual(waitingCommands(mixed, item(mixed, 'you:wording'), STALE).commands, ['npm run conduct -- done site wording'])
+  assert.deepEqual(waitingCommands(mixed, item(mixed, 'you:wording'), STALE).commands, ['npm run conduct -- done site wording --project example'])
 })
 
 test('what is not known is said, with since when and what is still current', () => {
@@ -310,4 +310,33 @@ test('the chosen step stays chosen over a new reading, and falls back to what ne
 test('the head says how many steps are done, or that it is not known', () => {
   assert.equal(doneWords(mixed), '2 of 12 done')
   assert.equal(doneWords(viewWith({ ...MIXED, prs: 'gh: no' })), 'what is done is not all known')
+})
+
+test('a pull request that cannot be merged is drawn as stopped and is to be mended, with its commands', () => {
+  const v = stood(failing(['Build']))
+  assert.deepEqual(drawn(v)[0], ['a', 'stopped', '#7 failed its checks'])
+  assert.deepEqual(drawn(stood(failing([], { conflicts: 'yes', checks: { is: 'passed' } })))[0], ['a', 'stopped', '#7 has conflicts'])
+  assert.deepEqual(drawn(stood(failing(['Build'], { conflicts: 'yes' })))[0], ['a', 'stopped', '#7 has conflicts, and its checks failed'])
+  const w = item(v, 'red:a')
+  assert.deepEqual([itemTitle(v, w), freeWords(v, w, null), tickable(w), itemTargets(v, w)], ['Mend a', 'Its pull request failed its checks', false, ['a']])
+  assert.deepEqual(waitingCommands(v, w, null).commands.map((c) => commandLine(c).command), ['gh run rerun 5 --failed --repo o/r', 'npm run conduct -- fix site a --project example'])
+  assert.equal(commandLine(w.commands[0] as string).note, 'free: a check can fail by chance')
+  // An address is no command to copy: the step has it as a link.
+  const outside = stood({ head: null, conflicts: 'no', checks: { is: 'failed', running: false, failed: [{ name: 'ext', url: 'https://ci.example.test/9' }] } })
+  assert.ok(item(outside, 'red:a').commands.includes('# see https://ci.example.test/9'))
+  assert.deepEqual(waitingCommands(outside, item(outside, 'red:a'), null).commands.map((c) => commandLine(c).command), ['npm run conduct -- fix site a --project example'])
+  assert.deepEqual(waitingCommands(v, w, STALE).commands, [])
+  const held = stood(failing(['Build']), { held: { a: 'lane two' } })
+  assert.deepEqual(waitingCommands(held, item(held, 'red:a'), null).commands, [])
+  assert.equal(pickOf(v, null), 'step:a')
+  assert.deepEqual(rowWords(row('site', 1), { answer: { ...good, view: v }, away: null }), { text: 'One thing waits on you, one to mend', tone: 'warm' })
+})
+
+test('while the checks run nothing is asked for; passed, none and not known wait for the merge as before', () => {
+  const v = stood({ head: null, checks: { is: 'running' }, conflicts: 'no' })
+  assert.deepEqual([drawn(v)[0], v.waiting.items], [['a', 'review', '#7 runs its checks'], []])
+  for (const checks of [{ is: 'passed' }, { is: 'none' }, { is: 'not known', why: 'w' }] as const) {
+    const w = stood({ head: null, checks, conflicts: 'no' })
+    assert.deepEqual([drawn(w)[0], itemTitle(w, item(w, 'merge:a'))], [['a', 'review', '#7 waits for your merge'], 'Merge a'], checks.is)
+  }
 })

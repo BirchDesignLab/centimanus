@@ -16,8 +16,9 @@ import { branchMoved, decidable } from './continue.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
-import { againLine, isFile, nothingAsked, runIn, takeReview, thenNamed } from './review.ts'
-import type { Asked, Runs } from './review.ts'
+import { pushArgs } from './outgoing.ts'
+import { againLine, byHand, isFile, nothingAsked, openPull, stoppedAtPush, tail, takeReview, thenNamed, track } from './review.ts'
+import type { Asked, Held, Left, Runs, Steps } from './review.ts'
 import { noGate, takeGate, wholeGate } from './show.ts'
 import type { Gate } from './show.ts'
 
@@ -288,24 +289,25 @@ export function whatNow(p: Prior): string[] {
 
 // What is done with a wave that came out complete and is not reviewed, named when it was launched: its
 // branch pushed, and with `pr` a pull request opened from its commits. Never a merge. After a review it is
-// pushApproved (review.ts), which pushes the commit that was approved. Returns what was done, or
-// throws saying what was not.
-// `what` names the run in what is said of it: a wave, or a brief.
-export function afterWave(then: Then, repo: string, say: (line: string) => void, run: Runs = runIn(repo), what = 'the wave'): void {
-  const branch = pushWave(say, run, what)
-  if (then === 'pr') openWave(branch, say, run)
-}
-// The two parts of it, for a launch that looks in between whether it was stopped.
-export function pushWave(say: (line: string) => void, run: Runs, what = 'the wave'): string {
-  const branch = run('git', ['branch', '--show-current'])
-  if (branch.status !== 0 || !branch.out) throw new Error(`${what} is complete, and its branch cannot be read, so nothing was pushed`)
-  const pushed = run('git', ['push', '-u', 'origin', branch.out])
-  if (pushed.status !== 0) throw new Error(`${what} is complete, and its branch ${branch.out} was not pushed: ${pushed.out.split('\n').slice(-2).join(' ')}`)
-  say(`pushed ${branch.out}`)
-  return branch.out
-}
-export function openWave(branch: string, say: (line: string) => void, run: Runs): void {
-  const pr = run('gh', ['pr', 'create', '--fill', '--head', branch])
-  if (pr.status !== 0) throw new Error(`${branch} is pushed, and no pull request was opened: ${pr.out.split('\n').slice(-2).join(' ')}`)
-  say(`opened ${pr.out.split('\n').at(-1) ?? 'a pull request'}`)
+// pushApproved (review.ts), which pushes the commit that was approved. Null when all of it is done, else what
+// was not. `what` names the run in what is said of it: a wave, or a brief. `held`: asked of the very commit
+// that is then pushed, and before the last question for a stop. `onto`: the branch the pull request goes into,
+// named to gh, which may have another in mind than the one that was looked through from.
+export async function afterWave(o: { then: Then; say: (line: string) => void; run: Runs; held: Held; onto?: string | undefined; steps?: Steps | undefined; what?: string }): Promise<Left | null> {
+  const what = o.what ?? 'the wave'
+  const [branch, sha] = [o.run('git', ['branch', '--show-current']), o.run('git', ['rev-parse', 'HEAD'])]
+  if (branch.status !== 0 || !branch.out || sha.status !== 0 || !sha.out) throw new Error(`${what} is complete, and its branch cannot be read, so nothing was pushed`)
+  const held = o.held(sha.out, branch.out)
+  if (held) return { ...held, pushed: false }
+  if (await o.steps?.stopped()) return { why: 'the launch was stopped', pushed: false }
+  const free = (done: boolean): string[] => ['what is left of this is free, by hand in its checkout:', ...byHand({ sha: sha.out, branch: branch.out, onto: o.onto, then: o.then, pushed: done }).map((c) => `  ${c}`)]
+  o.steps?.pushing()
+  const pushed = o.run('git', pushArgs(sha.out, branch.out))
+  if (pushed.status !== 0) return { why: `${what} is complete, and its branch ${branch.out} was not pushed: ${tail(pushed)}`, pushed: false, failed: true, lines: free(false) }
+  o.say(`pushed ${branch.out}`)
+  track(o.run, branch.out)
+  if (o.then !== 'pr') return null
+  if (o.steps && !(await o.steps.opening())) return { why: stoppedAtPush(branch.out), pushed: true, lines: free(true) }
+  const left = openPull({ run: o.run, say: o.say, branch: branch.out, sha: sha.out, ...(o.onto ? { onto: o.onto } : {}) })
+  return left && { ...left, lines: free(true) }
 }

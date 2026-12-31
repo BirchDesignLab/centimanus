@@ -51,6 +51,8 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
   // What the made-up world is like. A test changes it as it goes.
   const world = {
     prs: [] as PullRequest[] | string,
+    // By the number of a pull request that is open.
+    standings: {} as NonNullable<With['standings']>,
     runs: {} as Record<string, Run[] | string>,
     held: {} as Record<string, string>,
     done: [] as string[],
@@ -73,7 +75,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
     // What a start comes to: a run, no run and why, or an engine that cannot be started.
     start: 'run' as 'run' | 'silent' | { code: number; err: string } | { error: string },
   }
-  const view = (): With => ({ steps, atOnce: o.atOnce ?? 2, prs: world.prs, runs: world.runs, held: world.held, done: world.done, rulings: world.rulings, version: world.version, ...(world.problem === undefined ? {} : { problem: world.problem }), ...(o.plan === undefined ? {} : { plan }) })
+  const view = (): With => ({ steps, atOnce: o.atOnce ?? 2, prs: world.prs, standings: world.standings, runs: world.runs, held: world.held, done: world.done, rulings: world.rulings, version: world.version, ...(world.problem === undefined ? {} : { problem: world.problem }), ...(o.plan === undefined ? {} : { plan }) })
 
   const seen = { reads: 0, notified: 0, asks: [] as string[][], starts: [] as string[][] }
   const outs: Out[] = []

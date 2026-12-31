@@ -26,7 +26,9 @@
 //      with none the step holds no slot and the run is in the queue to be looked at.
 //   5. the newest run is live (not ended, owner alive)   -> running
 //   6. an open pull request into program.base            -> in review (the newest such one). A PR open
-//      into another branch is not this program's and is ignored.
+//      into another branch is not this program's and is ignored. What its checks came to and whether it has
+//      conflicts (facts.standings) is said with it and changes no state: what other steps hang on is the
+//      merge. It changes what waits on the developer: see THE QUEUE below.
 //      Runs that do not count, left out before "the newest" is taken: a run that ended at
 //      `precondition` never began (the engine refused its launch), so the step falls to the run before
 //      it, or to its needs. (A registered run whose folder and lock are both gone is left out by
@@ -65,8 +67,20 @@
 //
 // Facts.runs has an entry per step id with the runs already attached to that step by the caller (Task
 // 4 knows which folder is a step's). A step with no entry has no runs: empty, not "not known".
+//
+// THE QUEUE of a step in review, by the commit its pull request stands at now (checks.ts)
+//   a check failed, or it has conflicts   red, in place of the merge: what is wrong, and where the step's
+//                                         newest run is one that stopped or died, that run by its name, so
+//                                         that nobody starts a second one beside it
+//   its checks still run                  nothing yet; the step's reason says that they run
+//   passed, none, or not known            merge; the last two are said in its words, and so are a check that
+//                                         waits for a person and one that failed in another run (checks.ts)
+// Whether it has conflicts is not known while GitHub works it out: that is said and holds nothing back.
+// Facts with no standing of it (a facts file of whatif) say nothing of its checks, and it is a merge.
 
-import { mergedInto } from './facts.ts'
+import { isRed, standingText } from './checks.ts'
+import type { Standing } from './checks.ts'
+import { mergedInto, openInto, unreadText } from './facts.ts'
 import type { PullRequest, PullRequests } from './facts.ts'
 import { known, notKnown } from './known.ts'
 import type { Known } from './known.ts'
@@ -83,6 +97,8 @@ export type Facts = {
   done: Known<string[]>
   // Per step id, the runs in that step's folder, newest first. No entry: none.
   runs: Map<string, Known<Run[]>>
+  // By number, what the checks of the open pull requests into the base came to. Left out: not asked for.
+  standings?: Map<number, Standing>
 }
 
 export type PrRef = { number: number; url: string }
@@ -90,6 +106,9 @@ export type PrRef = { number: number; url: string }
 // The earlier run that keeps a step whose newest run died from being started again. `complete` false: what
 // it came to is not known.
 export type Before = { runId: string; complete: boolean }
+
+// The step's newest run, beside a red pull request, when it is one that stopped or died.
+export type After = { runId: string; died: boolean; how: string }
 
 // Who a need that does not hold waits on.
 //   merge         a pull request of another step is to be merged (or opened, then merged); step, and pr
@@ -109,7 +128,8 @@ export type StepState =
   // whether run_end's how was `returned`; next and stopPoint are the run's own (runs.ts): what a
   // `continue` accepts depends on them.
   | (Base & { kind: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: Review; before?: Before })
-  | (Base & { kind: 'in review'; pr: PrRef; note?: string })
+  // note: what its newest review came to. after: only there when it is red.
+  | (Base & { kind: 'in review'; pr: PrRef; note?: string; standing?: Standing; after?: After })
   // ended: the step's newest run, when it surely ended and only what it came to is not known.
   | (Base & { kind: 'not known'; because: string[]; holdsSlot: boolean; ended?: string })
 
@@ -118,6 +138,8 @@ export type StateKind = StepState['kind']
 export type QueueItem =
   // A pull request to merge.
   | { kind: 'merge'; step: string; pr: PrRef; note?: string; text: string }
+  // A pull request that cannot be merged as it stands: a check failed, or it has conflicts.
+  | { kind: 'red'; step: string; pr: PrRef; standing: Standing; note?: string; after?: After; text: string }
   // A you step whose needs hold.
   | { kind: 'you'; step: string; text: string }
   // A ruling that steps are ready but for. One item per ruling, steps in the program's order.
@@ -143,14 +165,14 @@ function mergeFact(step: Step | undefined, program: Program, facts: Facts): Know
   const prs = facts.prs.value.byBranch.get(step.branch)
   const merged = mergedInto(prs, program.base)
   if (merged !== undefined) return known(merged)
-  if (facts.prs.value.truncated && !facts.prs.value.complete.has(step.branch)) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} was not asked for by name, so whether it has another pull request is not known`)
+  if (facts.prs.value.truncated && !facts.prs.value.complete.has(step.branch)) return notKnown(`the pull request list is cut at its limit and branch ${step.branch} was not asked for by name${unreadText(facts.prs.value, step.branch)}, so whether it has another pull request is not known`)
   return known(undefined)
 }
 
 // The newest open pull request into the base, if the list has one. Only called with a known list.
 const openPr = (step: Step, program: Program, facts: Facts): PullRequest | undefined => {
   if (!facts.prs.known || step.branch === undefined) return undefined
-  return facts.prs.value.byBranch.get(step.branch)?.find((p) => p.state === 'OPEN' && p.baseRefName === program.base)
+  return openInto(facts.prs.value.byBranch.get(step.branch), program.base)
 }
 
 // ---------- one need ----------
@@ -317,7 +339,11 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
   if (verdict.is === 'running') return { kind: 'running', step: step.id, runId: verdict.runId, reason: `run ${verdict.runId} is running` }
   const open = openPr(step, program, facts)
   const note = noteOf(facts.runs.get(step.id))
-  if (open !== undefined) return { kind: 'in review', step: step.id, pr: ref(open), ...(note ? { note } : {}), reason: `pull request #${open.number} is open: ${open.url}${note}` }
+  if (open !== undefined) {
+    const standing = facts.standings?.get(open.number)
+    const after = isRed(standing) && verdict.is === 'stopped' ? { runId: verdict.runId, died: verdict.died, how: verdict.how } : undefined
+    return { kind: 'in review', step: step.id, pr: ref(open), ...(note ? { note } : {}), ...(standing ? { standing } : {}), ...(after ? { after } : {}), reason: `pull request #${open.number} is open: ${open.url}${standingText(standing, program.base)}${note}` }
+  }
   if (verdict.is === 'unknown') return NK(step.id, [verdict.why], false, verdict.ended)
   if (verdict.is === 'stopped') {
     const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.review ? `: not approved, ${verdict.review.why}` : ''}${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
@@ -360,8 +386,8 @@ export function stateOf(program: Program, facts: Facts): StepState[] {
  * What waits on the developer, oldest first. There are no timestamps, so "oldest" is the step's place
  * in the program's order that respects needs (order() of program.ts): a step earlier in a chain is
  * older. Ties (a ruling several steps wait for sits at its first step; two items of one step) go by
- * kind (merge, answer, look, pull-request, you, ruling) and then pull request number ascending. A pull
- * request to merge is a step in review; a you step is a ready you step; a ruling is one that a waits
+ * kind (red, merge, answer, look, pull-request, you, ruling) and then pull request number ascending. A pull
+ * request to merge, or one that is red, is a step in review; a you step is a ready you step; a ruling is one that a waits
  * step is held up by and nothing else (every other need holds); an answer is a stopped step; a look is
  * a step whose newest run ended with what it came to not known, and that has no pull request open.
  */
@@ -374,8 +400,13 @@ export function queue(states: StepState[], program: Program): QueueItem[] {
 
   for (const s of states) {
     const label = whatOf.get(s.step) === undefined ? s.step : `${s.step} (${whatOf.get(s.step)})`
-    if (s.kind === 'in review') items.push({ kind: 'merge', step: s.step, pr: s.pr, ...(s.note ? { note: s.note } : {}), text: `merge pull request #${s.pr.number} for ${s.step}: ${s.pr.url}${s.note ?? ''}` })
-    else if (s.kind === 'ready' && s.owner === 'developer') items.push({ kind: 'you', step: s.step, text: `${label} is yours to do; then say it is done` })
+    if (s.kind === 'in review') {
+      const said = `${standingText(s.standing, program.base)}${s.note ?? ''}`
+      const note = s.note ? { note: s.note } : {}
+      const { after, standing } = s
+      if (standing && isRed(standing)) items.push({ kind: 'red', step: s.step, pr: s.pr, standing, ...note, ...(after ? { after } : {}), text: `pull request #${s.pr.number} for ${s.step} cannot be merged: ${s.pr.url}${said}${after ? `; its newest run, ${after.runId}, ${after.died ? 'died' : `ended without finishing (${after.how})`}: see to that one before another is started` : ''}` })
+      else if (standing?.checks.is !== 'running') items.push({ kind: 'merge', step: s.step, pr: s.pr, ...note, text: `merge pull request #${s.pr.number} for ${s.step}: ${s.pr.url}${said}` })
+    } else if (s.kind === 'ready' && s.owner === 'developer') items.push({ kind: 'you', step: s.step, text: `${label} is yours to do; then say it is done` })
     else if (s.kind === 'stopped') {
       const asks = s.asks.length > 0 ? `; it asks: ${s.asks.join(' | ')}` : ''
       items.push({ kind: 'answer', step: s.step, runId: s.runId, asks: s.asks, died: s.died, returned: s.returned, how: s.how, next: s.next, stopPoint: s.stopPoint, ...(s.isReview ? { isReview: true } : {}), ...(s.review ? { review: s.review } : {}), ...(s.before ? { before: s.before } : {}), text: `${s.step}: ${s.reason}${asks}` })
@@ -393,9 +424,9 @@ export function queue(states: StepState[], program: Program): QueueItem[] {
     items.push({ kind: 'ruling', ruling, steps: sorted, text: `rule on "${ruling}"; ${sorted.join(', ')} ${sorted.length === 1 ? 'is' : 'are'} ready but for it` })
   }
 
-  const rank = { merge: 0, answer: 1, look: 2, 'pull-request': 3, you: 4, ruling: 5 } as const
+  const rank = { red: 0, merge: 1, answer: 2, look: 3, 'pull-request': 4, you: 5, ruling: 6 } as const
   const first = (i: QueueItem): number => (i.kind === 'ruling' ? at(i.steps[0] ?? '') : at(i.step))
-  const prNumber = (i: QueueItem): number => (i.kind === 'merge' ? i.pr.number : 0)
+  const prNumber = (i: QueueItem): number => (i.kind === 'merge' || i.kind === 'red' ? i.pr.number : 0)
   return items.sort((a, b) => first(a) - first(b) || rank[a.kind] - rank[b.kind] || prNumber(a) - prNumber(b) || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
 }
 

@@ -52,6 +52,10 @@ A step can be started from [the build's sheet](../web/README.md#builds) one at a
 
 It is **paid**, and there is no click for each start. It goes on only while the inbox runs, and a new start of the inbox ends it. There is one at a time, also for two inboxes over one data folder. A step with no `then`, or with `then: push`, opens no pull request, so it stops there. For a step with no `then` you can tick the box that opens one. [What stops it](../server/README.md#run-until-it-needs-me).
 
+## Turn a plan into a program
+
+A plan that you approved can say its own steps, in one table under a heading `Steps` ([the form](../conductor/README.md#a-plan-becomes-a-program)). In the inbox, open **Add a plan** under Builds, paste the full path of the plan's file, name the program, and for a new one unfold the rest and give the repository. **Look first** shows the steps and keeps nothing. **Keep** makes the program and opens it. It needs a [paired browser](../web/README.md#the-wire), and it starts nothing. In a terminal the same is `npm run conduct -- plan <program> <plan.md> --repo <dir>`, with `--show` for the look.
+
 ## Add a step from a brief
 
 A brief is already a file, so it can become a step without editing JSON. This makes a new program with one step, then shows a second one without writing it. Run it from the repository root.
@@ -64,6 +68,16 @@ npm run conduct -- add notes docs/examples/notes.md --id check --branch docs/rel
 ```
 
 The first prints the step, the version written, the `engine brief` command and the worktree to make before running it. The words of the brief are kept as the record `notes/draft`. The second names no vendor and no cap, so it says the command has a gap to fill in, and it writes nothing. Neither starts anything or asks GitHub.
+
+## When a pull request cannot be merged
+
+Checks fail and branches drift. `status` then does not ask for the merge. It says that the pull request cannot be merged, names what failed, and prints two commands: one that runs the failed checks again, for nothing, and one that makes a brief.
+
+```powershell
+npm run conduct -- fix <program> <step>
+```
+
+That reads the end of each failed job's log, keeps a brief that says what went wrong and what to do, and prints the paid `engine brief` command with what to do first. It starts nothing. For conflicts, name Claude: `--on claude`. [What it reads and what goes into the brief](../conductor/README.md#a-pull-request-that-cannot-be-merged).
 
 ## Let two writers disagree
 

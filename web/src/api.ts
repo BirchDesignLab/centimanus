@@ -1,4 +1,4 @@
-import type { Ahead, AheadLookAnswer, AheadWhat, Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, RoomAnswer, RoomSetAnswer, RunLeft, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
+import type { Ahead, AheadLookAnswer, AheadWhat, Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, PlanKeepAnswer, PlanLookAnswer, PlanWhat, RoomAnswer, RoomSetAnswer, RunLeft, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
 import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
@@ -196,6 +196,12 @@ export async function getAhead(): Promise<Ahead | null> {
 export const aheadLook = (what: AheadWhat): Promise<AheadLookAnswer> => withKey<Of<AheadLookAnswer, true>, Of<AheadLookAnswer, false>>('/api/ahead/look', { what }, {})
 export const aheadStart = (ticket: string): Promise<GoActAnswer> => own('/api/ahead/start', { ticket })
 export const aheadStop = (): Promise<GoActAnswer> => own('/api/ahead/stop', {})
+
+// What a plan would make of the records. It reads the plan's file and keeps nothing.
+export const planLook = (what: PlanWhat): Promise<PlanLookAnswer> => withKey<Of<PlanLookAnswer, true>, Of<PlanLookAnswer, false>>('/api/plan/look', what, {})
+// Keeps what was looked at. An answer that cannot be read leaves it not known whether it was.
+export const planKeep = async (what: PlanWhat & { digest: string }): Promise<PlanKeepAnswer> =>
+  !isPaired() ? { ok: false, error: 'this browser is not paired', key: true, kept: 'no' } : withKey<Of<PlanKeepAnswer, true>, Of<PlanKeepAnswer, false>>('/api/plan/keep', what, { kept: 'not known' })
 type InProgram = { project: string; program: string }
 export const sayDone = (at: InProgram, step: string): Promise<GoActAnswer> => own('/api/work/done', { ...at, step })
 export const sayRule = (at: InProgram, ruling: string, text: string): Promise<GoActAnswer> => own('/api/work/rule', { ...at, ruling, text })

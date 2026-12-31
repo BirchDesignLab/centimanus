@@ -112,7 +112,7 @@ const headingOf = (line: string): { level: number; words: string } | undefined =
 type Section = { from: number; to: number }
 
 // The one section whose heading is Steps: the indexes of its heading and of the line after its last.
-function stepsSection(shown: (string | null)[]): Section | Fault {
+function stepsSection(shown: (string | null)[]): Section | (Fault & { none?: true }) {
   const found: Section[] = []
   let open: { from: number; level: number } | undefined
   let task: { said: string; level: number } | undefined
@@ -138,7 +138,7 @@ function stepsSection(shown: (string | null)[]): Section | Fault {
   if (two !== undefined) return { line: null, text: `two Steps sections, at lines ${(one as Section).from + 1} and ${two.from + 1}: keep one` }
   if (one !== undefined) return one
   const under = own === undefined ? '' : ` The heading Steps at line ${own.line} is under ${own.task}, so it is that task's own.`
-  return { line: null, text: `the plan has no Steps section: a heading "## Steps" with one table, outside the tasks. conduct plan <program> <plan.md> --draft prints one to start from.${under}` }
+  return { none: true, line: null, text: `the plan has no Steps section: a heading "## Steps" with one table, outside the tasks. conduct plan <program> <plan.md> --draft prints one to start from.${under}` }
 }
 
 // ---------- the table ----------
@@ -206,8 +206,9 @@ const FIELD_OF = new Map<string, string>([
 ])
 
 export type Row = { line: number; cells: Record<string, string> }
-// `at` is the line of the table's heads, 0 where no table was found.
-export type Table = { at: number; rows: Row[]; star: Row | undefined; faults: Fault[] }
+// `at` is the line of the table's heads, 0 where no table was found. `lacks`: what the plan has none of,
+// so that a draft of it is of use.
+export type Table = { at: number; rows: Row[]; star: Row | undefined; faults: Fault[]; lacks: 'section' | 'table' | null }
 
 /** The rows of the one table under Steps, each with the cells that say something, by field. */
 export function stepsTable(text: string): Table {
@@ -215,15 +216,18 @@ export function stepsTable(text: string): Table {
   const rows: Row[] = []
   let star: Row | undefined
   let at = 0
-  const none = (): Table => ({ at, rows, star, faults })
+  let lacks: Table['lacks'] = null
+  const none = (): Table => ({ at, rows, star, faults, lacks })
 
   const section = stepsSection(shown)
   if ('text' in section) {
-    faults.push(section)
+    if (section.none) lacks = 'section'
+    faults.push({ line: section.line, text: section.text })
     return none()
   }
   const [table, second] = tablesIn(shown, section)
   if (table === undefined) {
+    lacks = 'table'
     faults.push({ line: section.from + 1, text: 'the Steps section has no table: a row of heads, a row of dashes under it, then one row for each step' })
     return none()
   }

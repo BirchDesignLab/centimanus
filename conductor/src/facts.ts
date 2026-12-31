@@ -22,6 +22,8 @@ import fs from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { open } from '../../records/src/db.ts'
 import { list } from '../../records/src/records.ts'
+import { CHECKS_FIELDS, standingOf } from './checks.ts'
+import type { Standing } from './checks.ts'
 import { known, message, notKnown } from './known.ts'
 import type { Known } from './known.ts'
 import type { Program } from './program.ts'
@@ -90,18 +92,37 @@ export type PullRequests = {
   // Branches whose pull requests were asked for by name (completeBranches below): what byBranch
   // holds for them is all there is, so a truncated list does not make them not known.
   complete: Set<string>
+  // Why a branch that was to be asked for by name is not in complete.
+  unread?: Map<string, string>
 }
 
 // Runs `gh` with these arguments in this folder. The only process the conductor starts. Never
-// throws: a failure is ok false and why.
-export type Runner = (args: string[], cwd: string) => { ok: true; out: string } | { ok: false; why: string }
+// throws: a failure is ok false and why. ms: the most time the call may take, when less than a minute.
+export type Runner = (args: string[], cwd: string, ms?: number) => { ok: true; out: string } | { ok: false; why: string }
 
 export const PR_LIMIT = 300
 export const PR_FIELDS = 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid'
 
-// The real runner: `gh` from the PATH, no shell, at most a minute.
-export const ghRunner: Runner = (args, cwd) => {
-  const got = spawnSync('gh', args, { cwd, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+const GH_ONE_MS = 60_000
+// All that one look at a program asks gh, together. The server ends the whole look at 90 s
+// (server/src/work.ts), so this leaves time for what is read beside it and for the answer.
+export const GH_TOGETHER_MS = 75_000
+const SLOW = 'GitHub was slow'
+
+/** A runner with one bound over all its calls, from now on: each is given what is left, and with nothing left none is made. */
+export function within(run: Runner, now: () => number, ms = GH_TOGETHER_MS): Runner {
+  const end = now() + ms
+  return (args, cwd) => {
+    const left = end - now()
+    return left > 0 ? run(args, cwd, left) : { ok: false, why: SLOW }
+  }
+}
+
+// The real runner: `gh` from the PATH, no shell, at most a minute, and room for a failed job's whole log.
+export const ghRunner: Runner = (args, cwd, ms = GH_ONE_MS) => {
+  const timeout = Math.min(GH_ONE_MS, ms)
+  const got = spawnSync('gh', args, { cwd, encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true })
+  if ((got.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return { ok: false, why: `${SLOW}: gh gave no answer in ${Math.ceil(timeout / 1000)} s` }
   if (got.error) return { ok: false, why: `gh could not be run: ${got.error.message}` }
   if (got.status !== 0) {
     const said = String(got.stderr ?? '').trim().split('\n')[0] ?? ''
@@ -121,8 +142,8 @@ function pullRequestOf(v: unknown): PullRequest | null {
   return { number: o.number as number, state: o.state as PullRequest['state'], headRefName: o.headRefName, baseRefName: o.baseRefName, mergedAt: o.mergedAt, url: o.url, ...(typeof o.headRefOid === 'string' && o.headRefOid !== '' ? { headRefOid: o.headRefOid } : {}) }
 }
 
-// What one `gh pr list` call printed, read as a list of pull requests of the shape asked for.
-function parseList(got: ReturnType<Runner>): Known<PullRequest[]> {
+// What one `gh pr list` call printed, as a list of whatever is in it.
+function listIn(got: ReturnType<Runner>): Known<unknown[]> {
   if (!got.ok) return notKnown(got.why)
   if (got.out.trim() === '') return notKnown('gh printed nothing')
   let raw: unknown
@@ -131,9 +152,15 @@ function parseList(got: ReturnType<Runner>): Known<PullRequest[]> {
   } catch {
     return notKnown('gh did not print JSON')
   }
-  if (!Array.isArray(raw)) return notKnown('gh printed JSON that is not a list of pull requests')
+  return Array.isArray(raw) ? known(raw) : notKnown('gh printed JSON that is not a list of pull requests')
+}
+
+// The same, read as pull requests of the shape asked for.
+function parseList(got: ReturnType<Runner>): Known<PullRequest[]> {
+  const raw = listIn(got)
+  if (!raw.known) return raw
   const prs: PullRequest[] = []
-  for (const r of raw) {
+  for (const r of raw.value) {
     const pr = pullRequestOf(r)
     if (!pr) return notKnown('gh printed a pull request that is not of the shape asked for')
     prs.push(pr)
@@ -141,7 +168,7 @@ function parseList(got: ReturnType<Runner>): Known<PullRequest[]> {
   return known(prs)
 }
 
-function call(run: Runner, args: string[], repo: string): ReturnType<Runner> {
+export function call(run: Runner, args: string[], repo: string): ReturnType<Runner> {
   try {
     return run(args, repo)
   } catch (e) {
@@ -177,16 +204,50 @@ export function completeBranches(repo: string, prs: Known<PullRequests>, branche
   if (!prs.known || !prs.value.truncated) return prs
   const byBranch = new Map(prs.value.byBranch)
   const complete = new Set(prs.value.complete)
+  const unread = new Map(prs.value.unread)
   for (const branch of new Set(branches)) {
     if (complete.has(branch)) continue
     const got = parseList(call(run, ['pr', 'list', '--state', 'all', '--head', branch, '--limit', String(PR_LIMIT), '--json', PR_FIELDS], repo))
-    if (!got.known) continue
+    if (!got.known) {
+      unread.set(branch, got.why)
+      continue
+    }
     const mine = got.value.filter((p) => p.headRefName === branch)
     if (mine.length > 0) byBranch.set(branch, byBranchOf(mine).get(branch) ?? [])
     if (got.value.length < PR_LIMIT) complete.add(branch)
   }
-  return known({ byBranch, truncated: true, complete })
+  return known({ byBranch, truncated: true, complete, unread })
 }
+
+/** Why a branch could not be asked for by name, in brackets, where that is known. */
+export const unreadText = (prs: PullRequests, branch: string): string => (prs.unread?.has(branch) ? ` (${prs.unread.get(branch)})` : '')
 
 /** The newest pull request in the list that is merged into `base`, or undefined. A closed pull request, or one merged elsewhere, is not it. */
 export const mergedInto = (prs: PullRequest[] | undefined, base: string): PullRequest | undefined => prs?.find((p) => p.state === 'MERGED' && p.mergedAt !== null && p.baseRefName === base)
+
+/** The newest open pull request in the list into `base`, or undefined. */
+export const openInto = (prs: PullRequest[] | undefined, base: string): PullRequest | undefined => prs?.find((p) => p.state === 'OPEN' && p.baseRefName === base)
+
+const STANDINGS_LIMIT = 100
+// A whole commit id, of either length git has.
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+
+/**
+ * What the checks of these open pull requests into `base` came to, and whether each has conflicts: one
+ * `gh pr list` call for all of them, and none where there is none to ask for. Each that was asked for is
+ * in the answer; one that could not be read is there as not known. So is one of which this answer and the
+ * list it came from do not name one and the same whole commit: nobody could say what the checks are of.
+ */
+export function standings(repo: string, base: string, pulls: Pick<PullRequest, 'number' | 'headRefOid'>[], run: Runner): Map<number, Standing> {
+  if (pulls.length === 0) return new Map()
+  const got = listIn(call(run, ['pr', 'list', '--state', 'open', '--base', base, '--limit', String(STANDINGS_LIMIT), '--json', CHECKS_FIELDS], repo))
+  const read = new Map((got.known ? got.value : []).flatMap((v) => standingOf(v) ?? []).map((x) => [x.number, x.standing]))
+  const why = got.known ? `it is not in the list of open pull requests into ${base} that gh gave` : got.why
+  const unknown = (why: string): Standing => ({ head: null, checks: { is: 'not known', why }, conflicts: 'not known' })
+  return new Map(pulls.map(({ number, headRefOid }) => {
+    const s = read.get(number)
+    if (s === undefined) return [number, unknown(why)]
+    if (!COMMIT.test(s.head ?? '') || !COMMIT.test(headRefOid ?? '')) return [number, unknown('gh did not say which commit it stands at')]
+    return [number, s.head === headRefOid ? s : unknown('it moved while it was read')]
+  }))
+}

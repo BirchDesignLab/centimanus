@@ -57,7 +57,7 @@ test('a complete wave is reviewed by the vendor that did not build, and the comm
 })
 
 test('with --then push, or no --then, nothing is reviewed and the review options do nothing; none opens the pull request with no review', async () => {
-  for (const [then, out] of [[['--then', 'push'], ['git push -u origin lane']], [[], []]] as const) {
+  for (const [then, out] of [[['--then', 'push'], (s: Setup) => pushed(s).slice(0, 1)], [[], () => []]] as const) {
     const s = setup()
     const argv = [...s.argv.slice(0, -2), ...then, '--review', 'codex', '--review-cap', '2']
     const seen = await look(s, waveCommand, argv)
@@ -65,15 +65,18 @@ test('with --then push, or no --then, nothing is reviewed and the review options
     fs.rmSync(path.join(s.dir, 'sandbox', 'sdd'), { recursive: true })
     assert.equal((await look(s, waveCommand, argv.slice(0, -4))).digest, seen.digest, 'they change nothing')
     assert.equal(await waveCommand(argv), 0, text(s))
-    assert.deepEqual([labels(s.codex), s.outward], [[], out])
+    assert.deepEqual([labels(s.codex), s.outward], [[], out(s)])
   }
   const s = setup()
   sh(s.dir, 'remote', 'set-head', 'origin', '--delete')
+  // What its pull request would hold hangs on the branch it goes into.
+  assert.match((await look(s, waveCommand, [...s.argv, '--review', 'none'])).problems.join('\n'), /^--then pr would push nothing: .*the branch a pull request goes into is not known here/)
+  sh(s.dir, 'remote', 'set-head', 'origin', 'main')
   const none = await look(s, waveCommand, [...s.argv, '--review', 'none'])
   assert.deepEqual([none.cap, none.problems], [5, []])
   assert.deepEqual([none.seats.at(-1), none.notes.filter((n) => /reviews/.test(n))], ['no one reviews the whole branch before its pull request is opened (--review none)', []], 'said with who is paid, since a look for the seats alone has no notes')
   assert.equal(await waveCommand([...s.argv, '--review', 'none', '--expect', none.digest]), 0, text(s))
-  assert.deepEqual([labels(s.codex), s.outward], [[], ['git push -u origin lane', 'gh pr create --fill --head lane']])
+  assert.deepEqual([labels(s.codex), s.outward], [[], pushed(s)])
 })
 
 test('Codex builds and Claude reviews; the fix is the builder\'s, and what is pushed is the commit the re-review approved', async () => {
@@ -137,7 +140,7 @@ test('the look says all the yes covers: who reviews and why, each role and its s
 
 test('what would stop the review later is a problem now, and a start with one pays for nothing', async () => {
   const cases: Array<[string, (s: Setup) => void, RegExp]> = [
-    ['no base', (s) => sh(s.dir, 'remote', 'set-head', 'origin', '--delete'), /remote set-head origin --auto\. Or --review none/],
+    ['no base', (s) => sh(s.dir, 'remote', 'set-head', 'origin', '--delete'), /remote set-head origin --auto$/],
     ['no script', (s) => fs.rmSync(path.join(installedKit(s.dir), 'branch-review.js')), /has no branch-review\. Or --review none/],
     ['signed out', () => { seams.signIn = { ...signedIn, proc: async (_, args) => ({ started: true, timedOut: false, ms: 1, code: args[0] === 'auth' ? 0 : 1, stdout: args[0] === 'auth' ? '{"loggedIn":true}' : '', stderr: args[0] === 'auth' ? '' : 'Not logged in\n' }) } }, /Codex.*Or --review none/],
   ]
@@ -146,8 +149,10 @@ test('what would stop the review later is a problem now, and a start with one pa
     spoil(s)
     const argv = [...s.argv, '--builds', 'claude-only']
     const seen = await look(s, waveCommand, argv)
-    assert.equal(seen.problems.length, 1, `${name}: ${seen.problems.join('\n')}`)
-    assert.match(seen.problems[0] ?? '', words, name)
+    // With no base what goes out cannot be looked through either, and that is said beside it.
+    const own = seen.problems.filter((p) => !p.startsWith('--then'))
+    assert.deepEqual([own.length, seen.problems.length], [1, name === 'no base' ? 2 : 1], `${name}: ${seen.problems.join('\n')}`)
+    assert.match(own[0] ?? '', words, name)
     assert.equal(await waveCommand(argv), 1, name)
     assert.deepEqual([s.claude.calls.length, s.codex.calls.length, s.outward], [0, 0, []], name)
   }

@@ -25,7 +25,8 @@ import type { Work, WorkFailed, WorkProgramAnswer, WorkProgramsAnswer } from './
 export type AtlasRun = { ok: boolean; stdout: string; error: string; timedOut: boolean }
 export type AtlasRunner = (args: string[]) => Promise<AtlasRun>
 
-// Longer than the atlas gives gh for one question (60 s), so that a gh that hangs is the atlas's to say.
+// Longer than the atlas gives gh for all its questions together (75 s from the first: GH_TOGETHER_MS,
+// conductor/src/facts.ts), so that a slow GitHub is the atlas's to say, beside all else that it read.
 export const WORK_TIMEOUT_MS = 90_000
 export const WORK_KEPT_MS = 60_000
 export const WORK_FRESH_MS = 5_000

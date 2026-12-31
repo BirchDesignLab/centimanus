@@ -30,8 +30,8 @@
 //
 // ONE FOR ALL SERVERS OVER A DATA FOLDER. The file names the server that has it and when that was last at work, at
 // least once a minute. While its process is there and that is under three minutes ago, any other server shows it as
-// that one's, and neither looks, begins nor writes. The look at the file and the write of it are one, for all of them. Reading the file writes nothing: a server may read it and then
-// find its port taken.
+// that one's, and neither looks, begins nor writes. The look at the file and the write after it are one act for all of
+// them (`alone`). Reading the file writes nothing: a server may read it and then find its port taken.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'

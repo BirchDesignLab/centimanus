@@ -12,9 +12,10 @@ import { open } from '../../records/src/db.ts'
 import { get } from '../../records/src/records.ts'
 import { tmp } from '../../records/test/helpers.ts'
 import type { Runner } from '../src/facts.ts'
-import { commandFor, continueLines, projectFor, run, sessionCommand, stepFolder, waveCommand } from '../src/main.ts'
+import { commandFor, continueLines, gather, projectFor, run, sessionCommand, stepFolder, waveCommand } from '../src/main.ts'
 import type { Io } from '../src/main.ts'
 import { parseProgram } from '../src/program.ts'
+import { stateOf } from '../src/state.ts'
 import type { QueueItem } from '../src/state.ts'
 import type { Program } from '../src/program.ts'
 
@@ -246,6 +247,30 @@ test('status: a pull request list cut at its limit still lets a new step start; 
   assert.match(s.out, /key\s+ready/)
 })
 
+// The clock moves only while a made-up gh answers.
+test('gather: all that is asked of a slow GitHub has one bound, and what was not asked is not known', () => {
+  const steps = [{ id: 'SW-A', kind: 'wave', tasks: 'SW1', branch: 'sweep-a', cap: 5 }, { id: 'key', kind: 'session', branch: 'live-key' }]
+  const look = (list: unknown[], seconds: number) => {
+    let at = 0
+    const given: (number | undefined)[] = []
+    const slow: Runner = (args, _cwd, ms) => {
+      given.push(ms)
+      at += Math.min(seconds * 1000, ms ?? Infinity)
+      return { ok: true, out: JSON.stringify(args.includes('--head') ? list.slice(0, 1) : list) }
+    }
+    const prog = asProgram(program('C:/git', { steps }))
+    const facts = gather(prog, 'p', { known: false, why: 'none' }, { data: tmp('conductor-slow-gh'), gh: slow, alive: () => true, now: () => at }, ['lane'])
+    return { at, given, facts, states: stateOf(prog, facts) }
+  }
+  const two = look([pr(5, 'sweep-a')], 50)
+  assert.deepEqual([two.at, two.given], [75_000, [75_000, 25_000]])
+  const cut = look([pr(5, 'sweep-a'), ...Array.from({ length: 299 }, (_, i) => pr(1000 + i, `old${i}`))], 40)
+  assert.deepEqual([cut.at, cut.given], [75_000, [75_000, 35_000]], 'the branch of the second step, the other branch and the checks are not asked for')
+  assert.deepEqual(cut.facts.standings?.get(5), { head: null, checks: { is: 'not known', why: 'GitHub was slow' }, conflicts: 'not known' })
+  assert.match(cut.states[0]?.reason ?? '', /is open: .*; whether its checks passed is not known: GitHub was slow$/)
+  assert.match(cut.states[1]?.reason ?? '', /branch live-key was not asked for by name \(GitHub was slow\)/)
+})
+
 test('commandFor: a wave gets the wave command and a session the brief command; the project is the repository\'s folder name', () => {
   const prog = asProgram(program('C:/git'))
   const [wave, , , session] = prog.steps as [Program['steps'][number], never, never, Program['steps'][number]]
@@ -378,7 +403,7 @@ test('only facts.ts starts a process, and it starts gh alone', () => {
 test('the conductor imports records/ and never engine/ or server/', () => {
   for (const s of sources()) {
     const imports = [...code(s.text).matchAll(/^\s*(?:import|export)\b[^'"\n]*from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1] as string)
-    assert.ok(imports.length > 0 || s.file === 'known.ts' || s.file === 'costs.ts' || s.file === 'program.ts', `${s.file} has imports`)
+    assert.ok(imports.length > 0 || s.file === 'known.ts' || s.file === 'checks.ts' || s.file === 'costs.ts' || s.file === 'program.ts', `${s.file} has imports`)
     for (const spec of imports) {
       assert.ok(!/(^|\/)(engine|server)(\/|$)/.test(spec), `${s.file} imports ${spec}`)
       assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../../records/src/'), `${s.file} imports ${spec}`)

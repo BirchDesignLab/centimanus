@@ -7,10 +7,11 @@
 //
 // Exit codes, as the conductor's: 0 done, 2 refused or wrong usage (the reason on stderr).
 
+import path from 'node:path'
 import { ghRunner } from '../../conductor/src/facts.ts'
 import { processAlive } from '../../conductor/src/runs.ts'
 import { parseArgs } from '../../records/src/main.ts'
-import { dataDir, recordsFile } from '../../records/src/where.ts'
+import { ROOT, dataDir, dataFolder, recordsFile } from '../../records/src/where.ts'
 import { evidence } from './evidence/command.ts'
 import { since } from './since/command.ts'
 import { programs } from './work/programs.ts'
@@ -65,6 +66,7 @@ if (import.meta.main) {
     now: Date.now,
     out: (t) => process.stdout.write(t),
     err: (t) => process.stderr.write(t),
-    env: { records: recordsFile(), data: dataDir(), gh: ghRunner, alive: processAlive },
+    // The usual file is what holds with none of our variables set: a terminal has not what the server was told.
+    env: { records: recordsFile(), usual: path.join(dataFolder(ROOT, {}).dir, 'records.db'), data: dataDir(), gh: ghRunner, alive: processAlive },
   })
 }

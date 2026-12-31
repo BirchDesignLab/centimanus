@@ -1,0 +1,148 @@
+{
+  "headRefOid": "3e71255166cb6cb54d1c3b313ce27eb48fbe4f15",
+  "mergeStateStatus": "UNKNOWN",
+  "mergeable": "UNKNOWN",
+  "number": 196,
+  "statusCheckRollup": [
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:20:23Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744394",
+      "name": "Typecheck",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:24:37Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744333",
+      "name": "Tests (shard 1)",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:25:27Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744316",
+      "name": "Tests (shard 2)",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:24:20Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744345",
+      "name": "Tests (shard 3)",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:23:32Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744482",
+      "name": "Tests (shard 4)",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:24:01Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744096",
+      "name": "Tests (TEMP on a short name, shard 1)",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:23:58Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744405",
+      "name": "Tests (TEMP on a short name, shard 2)",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:24:01Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744322",
+      "name": "Tests (TEMP on a short name, shard 3)",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:23:51Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744209",
+      "name": "Tests (TEMP on a short name, shard 4)",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:20:19Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744320",
+      "name": "Build",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:20:14Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744356",
+      "name": "House rules",
+      "startedAt": "2026-12-31T19:19:55Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:20:13Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164184744304",
+      "name": "Mutants",
+      "startedAt": "2026-12-31T19:19:56Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:25:46Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164187296408",
+      "name": "Every test file ran once",
+      "startedAt": "2026-12-31T19:25:29Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-31T19:25:52Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/BirchDesignLab/centimanus/actions/runs/53024253958/job/164187439131",
+      "name": "Gate (Windows, Node 24)",
+      "startedAt": "2026-12-31T19:25:49Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import type { Line } from './journal.ts'
 import { runFolderNow } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName } from './kit.ts'
 import { describeSeats } from './launch.ts'
+import { pushArgs } from './outgoing.ts'
 import { git, runsDir } from './paths.ts'
 import { KEPT_PLAN, fallbackOf, vendorsIn } from './preflight.ts'
 import type { Tree } from './preflight.ts'
@@ -240,14 +241,14 @@ export async function planReview(o: {
   if ('problem' in who) problems.push(who.problem)
   const into = o.seatsOnly ? intoOf(o.repo) : placeOf(o.repo)
   const place = 'problem' in into ? into : { branch: '', base: '', ...into }
-  if ('problem' in place) problems.push(place.problem)
   const { script, problem } = scriptIn(path.dirname(o.script))
   if (problem) problems.push(problem)
   if (o.plan === null) problems.push('the run before kept no plan, which a review reads: name it with --plan <plan.md>')
   // Read once: what the digest is of is what is kept.
   const text = o.plan !== null && isFile(o.plan) ? fs.readFileSync(o.plan) : null
   if (o.plan !== null && !text) problems.push(noPlan(o.plan))
-  const said = (): string[] => problems.map((p) => `the review before the pull request: ${p}. Or --review none, for none`)
+  // With no branch to open it into there is no pull request either, so doing without the review is no way on there.
+  const said = (): string[] => [...('problem' in place ? [`the review before the pull request: ${place.problem}`] : []), ...problems.map((p) => `the review before the pull request: ${p}. Or --review none, for none`)]
   if ('problem' in who) return { review: null, reasons: said(), notes: [], lines: [], facts: () => null, changed: () => false }
 
   const seatMap = reviewSeats(who.by, who.builder)
@@ -354,27 +355,45 @@ export const runIn = (cwd: string): Runs => (cmd, args) => {
 // `opening` is asked before the pull request, whether that may still be opened. So a stop knows which of the
 // two it came before (stop.ts).
 export type Steps = { stopped: () => Promise<boolean>; pushing: () => void; opening: () => Promise<boolean> }
-// What was not done, and whether the commit is pushed all the same. `failed`: git or gh said no.
-export type Left = { why: string; pushed: boolean; failed?: true }
+// What was not done, and whether the commit is pushed all the same. `failed`: git or gh said no. `lines`: what
+// is said beside it: the places that hold it back, and what to do.
+export type Left = { why: string; pushed: boolean; failed?: true; lines?: string[] }
+// Asked of a commit and the branch it is to be pushed as: what in it is not to go out (outgoing.ts), or null.
+export type Held = (sha: string, branch: string) => { why: string; lines: string[] } | null
+
+export const tail = (r: Ran): string => r.out.split('\n').slice(-2).join(' ')
+// As `git push -u` leaves it. Nothing hangs on it.
+export const track = (run: Runs, branch: string): Ran => run('git', ['branch', `--set-upstream-to=origin/${branch}`, branch])
+
+// Opens the pull request of a commit that was pushed. gh writes its words from the commits of the branch as it
+// is here by then, so one that has moved on since would send words of a commit that did not go out.
+export function openPull(o: { run: Runs; say: (line: string) => void; branch: string; sha: string; onto?: string }): Left | null {
+  const now = o.run('git', ['rev-parse', '--verify', `refs/heads/${o.branch}`])
+  if (now.status !== 0 || now.out !== o.sha) return { why: `${o.branch} is pushed, and no pull request was opened: it has moved on here since, and what is new would be told in it`, pushed: true }
+  const pr = o.run('gh', ['pr', 'create', '--fill', ...(o.onto ? ['--base', o.onto] : []), '--head', o.branch])
+  if (pr.status !== 0) return { why: `${o.branch} is pushed, and no pull request was opened: ${tail(pr)}`, pushed: true, failed: true }
+  o.say(`opened ${pr.out.split('\n').at(-1) ?? 'a pull request'}`)
+  return null
+}
 
 // Pushes the approved commit as `branch`, and with `pr` opens a pull request, unless one is open: then the
 // push updated it. HEAD and the tree are read once more first, and the commit is named in the push itself:
 // what is committed after the approval does not go out, whenever it comes. Null when all of it is done.
-export async function pushApproved(o: { then: Then; branch: string; onto: string; sha: string; say: (line: string) => void; run: Runs; tree: () => Tree; steps?: Steps | undefined }): Promise<Left | null> {
-  const tail = (r: Ran): string => r.out.split('\n').slice(-2).join(' ')
+export async function pushApproved(o: { then: Then; branch: string; onto: string; sha: string; say: (line: string) => void; run: Runs; tree: () => Tree; held: Held; steps?: Steps | undefined }): Promise<Left | null> {
   const not = (what: string): Left => ({ why: `the review approves ${o.sha.slice(0, 12)}, and the checkout ${what}`, pushed: false })
   const head = o.run('git', ['rev-parse', 'HEAD'])
   if (head.status !== 0 || head.out.toLowerCase() !== o.sha) return not(`is at ${head.status === 0 ? head.out.slice(0, 12) : 'a commit that cannot be read'}`)
   const tree = o.tree()
   if (!tree.ok || tree.paths.length) return not(tree.ok ? 'holds changes that are not in it' : 'cannot be read')
-  // Last, since the two above take a while and hear nothing: a stop that came meanwhile is let in here.
+  const held = o.held(o.sha, o.branch)
+  if (held) return { ...held, pushed: false }
+  // Last, since the three above take a while and hear nothing: a stop that came meanwhile is let in here.
   if (await o.steps?.stopped()) return { why: 'the launch was stopped', pushed: false }
   o.steps?.pushing()
-  const pushed = o.run('git', ['push', 'origin', `${o.sha}:refs/heads/${o.branch}`])
+  const pushed = o.run('git', pushArgs(o.sha, o.branch))
   if (pushed.status !== 0) return { why: `the review approves ${o.branch}, and it was not pushed: ${tail(pushed)}`, pushed: false, failed: true }
   o.say(`pushed ${o.branch} at ${o.sha.slice(0, 12)}, the commit the review approves`)
-  // As `git push -u` leaves it. Nothing hangs on it.
-  o.run('git', ['branch', `--set-upstream-to=origin/${o.branch}`, o.branch])
+  track(o.run, o.branch)
   if (o.then !== 'pr') return null
   const open = openOf(o.run('gh', ['pr', 'list', '--head', o.branch, '--base', o.onto, '--state', 'open', '--json', 'url,isCrossRepository']))
   if (open) {
@@ -382,10 +401,7 @@ export async function pushApproved(o: { then: Then; branch: string; onto: string
     return null
   }
   if (o.steps && !(await o.steps.opening())) return { why: stoppedAtPush(o.branch), pushed: true }
-  const pr = o.run('gh', ['pr', 'create', '--fill', '--base', o.onto, '--head', o.branch])
-  if (pr.status !== 0) return { why: `${o.branch} is pushed, and no pull request was opened: ${tail(pr)}`, pushed: true, failed: true }
-  o.say(`opened ${pr.out.split('\n').at(-1) ?? 'a pull request'}`)
-  return null
+  return openPull(o)
 }
 export const stoppedAtPush = (branch: string): string => `the launch was stopped: ${branch} is pushed, and no pull request was opened`
 
@@ -401,12 +417,24 @@ function openOf(said: Ran): string | null {
   }
 }
 
+// A word of a printed command as PowerShell and bash both read it back. A branch that neither pair of quotes can carry
+// is left to be written by hand, and so is one that is not to be said (no branch has a space in its name).
+const BY_HAND = '<the branch>'
+function word(v: string): string {
+  if (v.endsWith(BY_HAND) || /^[\p{L}\p{N}_./:-][\p{L}\p{M}\p{N}_./:+=@#-]*$/u.test(v)) return v
+  if (!/[$`\\!"\u201c-\u201e]/.test(v)) return `"${v}"`
+  return /['"\u2018-\u201b]/.test(v) ? v.replace(/^(.*:refs\/heads\/)?.*$/, `$1${BY_HAND}`) : `'${v}'`
+}
+
+// The commands that push a commit as the engine itself does, and open its pull request, for a person to run. With no
+// `onto` gh takes the default branch.
+export const byHand = (o: { sha: string; branch: string; onto?: string | undefined; then: Then | null; pushed: boolean }): string[] => [
+  ...(o.pushed ? [] : [['git', ...pushArgs(o.sha, o.branch)]]),
+  ...(o.then === 'push' ? [] : [['gh', 'pr', 'create', ...(o.onto ? ['--base', o.onto] : []), '--head', o.branch]]),
+].map((words) => words.map(word).join(' '))
+
 // What is left to do with a commit that was approved and is not out, or has no pull request. It is free, so
 // it is said before any command that pays for the review again.
 export function freeLines(o: { repo: string; sha: string; branch: string; onto: string; then: Then | null; pushed: boolean }): string[] {
-  return [
-    `the commit is approved, so what is left of this is free. In ${o.repo}:`,
-    ...(o.pushed ? [] : [`  git push origin ${o.sha}:refs/heads/${o.branch}`]),
-    ...(o.then === 'push' ? [] : [`  gh pr create --base ${o.onto} --head ${o.branch}`]),
-  ]
+  return [`the commit is approved, so what is left of this is free. In ${o.repo}:`, ...byHand(o).map((c) => `  ${c}`)]
 }

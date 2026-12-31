@@ -9,6 +9,7 @@
 //   dry <name> [--project <p>]           what is left, rough: calls, minutes, window points, sittings, earliest finish
 //   done <name> <step> [--text <note>]   the developer says a you step is done
 //   rule <name> <ruling> --text <words>  the developer makes a ruling
+//   fix <name> <step> [--on <vendor>]    the brief that mends a pull request that cannot be merged (fix.ts)
 //   whatif <file> --facts <file> --change <file> [--json]
 //                                        what a change would unlock, from three files and nothing else
 //
@@ -34,11 +35,14 @@ import { get, list, put } from '../../records/src/records.ts'
 import type { Meta, Row } from '../../records/src/records.ts'
 import { branchOf, dataDir, projectOf, recordsFile } from '../../records/src/where.ts'
 import { add } from './add.ts'
+import { actionsOf, repositoryOf } from './checks.ts'
 import { COSTS } from './costs.ts'
 import type { Costs } from './costs.ts'
-import { forecast, minutesText, rangeText } from './forecast.ts'
+import { fix } from './fix.ts'
+import { findFlags } from './make.ts'
+import { forecast, minutesText, rangeText, vendorOf } from './forecast.ts'
 import type { Forecast } from './forecast.ts'
-import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openRecords, pullRequests, rulings, saidDone } from './facts.ts'
+import { DONE_KIND, RULING_KIND, completeBranches, doneName, ghRunner, mergedInto, openInto, openRecords, pullRequests, rulings, saidDone, standings, within } from './facts.ts'
 import type { Runner } from './facts.ts'
 import { flat, parseChange, parseFacts, textFaults } from './given.ts'
 import type { Checked } from './given.ts'
@@ -66,13 +70,16 @@ const USAGE = `conduct: the steps of one build, where each stands, and what may 
   dry <name> [--project <p>]
   done <name> <step> [--text <note>]
   rule <name> <ruling> --text <words>
+  fix <name> <step> [--on claude|codex]                         (fix --help for the rest)
   whatif <file> --facts <facts.json> --change <change.json> [--json]
 
 whatif reads the three files it is given and nothing else: what the change would unlock, supposed.
 dry is a rough figure from few runs, every figure with its source; it pays for nothing.
-put, add, plan, status, dry, done and rule keep and read the program in the records file (--db <file>, or the
+fix makes the brief that mends a pull request whose checks failed or that has conflicts, and prints its
+engine command. It starts nothing.
+put, add, plan, status, dry, done, rule and fix keep and read the program in the records file (--db <file>, or the
 machine's). A program is found by its name; --project <p> says which when two projects have one.
-add, plan, done and rule take --who <text>, kept with the record as the records' own writes keep it.`
+add, plan, done, rule and fix take --who <text>, kept with the record as the records' own writes keep it.`
 
 // ---------- what a step runs in, and the commands printed for it ----------
 
@@ -81,7 +88,7 @@ const absolute = (p: string): boolean => path.posix.isAbsolute(p) || path.win32.
 
 // The program's repo, slashes forward and none at the end. A relative one is taken from the folder the
 // conductor runs in, which is where gh is pointed at it and where planPath and projectOf take it from.
-const repoFolder = (repo: string): string => (absolute(repo) ? repo : path.resolve(repo)).replace(/\\/g, '/').replace(/\/+$/, '')
+export const repoFolder = (repo: string): string => (absolute(repo) ? repo : path.resolve(repo)).replace(/\\/g, '/').replace(/\/+$/, '')
 
 /**
  * The folder a step's branch is worked in: a worktree beside the repository, named
@@ -282,17 +289,21 @@ export type Env = {
 
 /**
  * Gathers the facts of one program: one `gh` call (and, when its list is cut at the limit, one more for
- * each wave or session branch the list shows no merge into the base for), the rulings and dones, the runs in
- * each step's folder.
+ * each wave or session branch the list shows no merge into the base for), one more for the checks when a
+ * step has a pull request open into the base, the rulings and dones, the runs in each step's folder.
+ * also: other branches to ask for by name when the list is cut. All the `gh` calls have one bound together
+ * (GH_TOGETHER_MS); what there was no time for is not known.
  */
-export function gather(program: Program, project: string, db: Known<DatabaseSync>, env: Pick<Env, 'data' | 'gh' | 'alive'>): Facts {
+export function gather(program: Program, project: string, db: Known<DatabaseSync>, env: Pick<Env, 'data' | 'gh' | 'alive'> & { now: () => number }, also: string[] = []): Facts {
+  const gh = within(env.gh, env.now)
   const runs = new Map<string, Known<Run[]>>()
   for (const s of program.steps) if (s.kind !== 'you') runs.set(s.id, runsFor(stepFolder(s, program), { data: env.data, isAlive: env.alive }))
-  const list = pullRequests(program.repo, env.gh)
+  const list = pullRequests(program.repo, gh)
   const settled = (branch: string): boolean => list.known && mergedInto(list.value.byBranch.get(branch), program.base) !== undefined
   const branches = program.steps.flatMap((s) => (s.kind !== 'you' && s.branch !== undefined && !settled(s.branch) ? [s.branch] : []))
-  const prs = completeBranches(program.repo, list, branches, env.gh)
-  return { prs, rulings: rulings(db, project), done: saidDone(db, project, program), runs }
+  const prs = completeBranches(program.repo, list, [...branches, ...also], gh)
+  const open = branches.flatMap((b) => (prs.known ? openInto(prs.value.byBranch.get(b), program.base) ?? [] : []))
+  return { prs, rulings: rulings(db, project), done: saidDone(db, project, program), runs, standings: standings(program.repo, program.base, open, gh) }
 }
 
 // ---------- the records ----------
@@ -421,19 +432,43 @@ const openNew = (file: string): DatabaseSync => openFile(file)
 
 const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - s.length))
 
-/** The lines `status` prints under one thing that waits on the developer: what to run for it, if anything. */
-export function waitingLines(item: QueueItem, program: Program): string[] {
+// What mends a pull request that is red, the free way first: a check can fail by chance. With conflicts a
+// run again mends nothing. The seat that settles them is Claude's: see fix.ts. What is said beside a command is
+// a comment to PowerShell and to Bash, so a whole line can be pasted, and an address is never read as one.
+function redLines({ step: id, pr, standing, after }: Extract<QueueItem, { kind: 'red' }>, program: Program, find: string): string[] {
+  const out: string[] = []
+  const { checks } = standing
+  const conflicts = standing.conflicts === 'yes'
+  // A check of another place has no run to start again and no log to ask for: only its address says more.
+  if (checks.is === 'failed') for (const f of checks.failed) if (f.url !== '' && actionsOf(f.url, pr.url) === null) out.push(`# see ${oneLine(f.url)}`)
+  const runs = checks.is === 'failed' ? new Set(checks.failed.flatMap((f) => actionsOf(f.url, pr.url)?.run ?? [])) : new Set<string>()
+  const goesOn = checks.is === 'failed' && checks.running && runs.size > 0
+  if (!conflicts) for (const run of runs) out.push(`gh run rerun ${run} --failed --repo ${quote(repositoryOf(pr.url) ?? '', '--repo')}   # free${goesOn ? ', once that run has ended' : ''}: a check can fail by chance`)
+  if (after) out.push(`npm run engine -- wait ${quote(after.runId, 'the run id')}   # what that run came to, and how to go on from it`)
+  const step = program.steps.find((s) => s.id === id)
+  const vendor = step === undefined ? 'not said' : vendorOf(step)
+  const on = conflicts ? (vendor === 'claude' ? '' : ' --on claude') : vendor === 'not said' ? ' --on <claude|codex>' : ''
+  const once = [goesOn ? 'once that run has ended, since it has no log before' : '', after ? `only once ${goesOn ? `run ${oneLine(after.runId)}` : 'that run'} is settled` : ''].filter((x) => x !== '').join(', and ')
+  return [...out, `npm run conduct -- fix ${quote(program.name, 'the program')} ${quote(id, 'the step')}${on}${find}   # ${once === '' ? '' : `${once}: `}makes the brief that mends it, and prints the paid command that runs it`]
+}
+
+/**
+ * The lines `status` prints under one thing that waits on the developer: what to run for it, if anything.
+ * find: what the conductor's own commands need to find this very program (flagsOf in make.ts).
+ */
+export function waitingLines(item: QueueItem, program: Program, find = ''): string[] {
   if (item.kind === 'answer') {
     const step = program.steps.find((x) => x.id === item.step)
     return continueLines(item, step === undefined ? '<the wave command>' : commandFor(step, program))
   }
+  if (item.kind === 'red') return redLines(item, program, find)
   if (item.kind === 'look') return [`npm run engine -- wait ${quote(item.runId, 'the run id')}   (reads its result again; if it approved, a pull request is to be opened)`]
-  if (item.kind === 'you') return [`npm run conduct -- done ${quote(program.name, 'the program')} ${quote(item.step, 'the step')}`]
-  if (item.kind === 'ruling') return [`npm run conduct -- rule ${quote(program.name, 'the program')} ${quote(item.ruling, 'the ruling')} --text <words>`]
+  if (item.kind === 'you') return [`npm run conduct -- done ${quote(program.name, 'the program')} ${quote(item.step, 'the step')}${find}`]
+  if (item.kind === 'ruling') return [`npm run conduct -- rule ${quote(program.name, 'the program')} ${quote(item.ruling, 'the ruling')}${find} --text <words>`]
   return []
 }
 
-export function statusText(program: Program, states: StepState[], env: Pick<Env, 'exists'>): string {
+export function statusText(program: Program, states: StepState[], env: Pick<Env, 'exists'>, find = ''): string {
   const out: string[] = []
   const wide = Math.max(...program.steps.map((s) => s.id.length))
   const kindWide = Math.max(...states.map((s) => s.kind.length))
@@ -447,7 +482,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   if (waiting.length === 0) out.push('  nothing')
   for (const item of waiting) {
     out.push(`  - ${oneLine(item.text)}`)
-    for (const l of waitingLines(item, program)) out.push(`      ${l}`)
+    for (const l of waitingLines(item, program, find)) out.push(`      ${l}`)
   }
 
   const start = mayStart(states, program)
@@ -462,21 +497,22 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
   return `${out.join('\n')}\n`
 }
 
-// A program found by name and its steps' states, gathered once: what status and dry both print from.
-function statesOf(io: Io, p: Parsed, name: string): { program: Program; states: StepState[] } {
+// A program found by name and its steps' states, gathered once: what status, dry and fix go by.
+export function statesOf(io: Io, name: string, only: string | undefined): { project: string; program: Program; states: StepState[] } {
   const db = openRecords(io.env.records)
   const dbv = ok(db)
   try {
-    const { project, program } = findProgram(dbv, name, p.value.project)
-    return { program, states: stateOf(program, gather(program, project, db, io.env)) }
+    const { project, program } = findProgram(dbv, name, only)
+    return { project, program, states: stateOf(program, gather(program, project, db, { ...io.env, now: io.now })) }
   } finally {
     dbv.close()
   }
 }
 
 function status(io: Io, p: Parsed, name: string): number {
-  const { program, states } = statesOf(io, p, name)
-  io.out(statusText(program, states, io.env))
+  const { project, program, states } = statesOf(io, name, p.value.project)
+  const given = { pos: p.pos, value: new Map(Object.entries(p.value)), flag: p.flag }
+  io.out(statusText(program, states, io.env, findFlags(given, program.name, project, io.env.records)))
   return 0
 }
 
@@ -517,7 +553,7 @@ export function dryText(program: Program, f: Forecast): string {
 }
 
 function dry(io: Io, p: Parsed, name: string, costs: Costs = COSTS): number {
-  const { program, states } = statesOf(io, p, name)
+  const { program, states } = statesOf(io, name, p.value.project)
   io.out(dryText(program, forecast(program, states, costs)))
   return 0
 }
@@ -626,6 +662,8 @@ export function run(argv: string[], io: Io): number {
   if (argv[0] === 'add') return add(argv.slice(1), io)
   // --draft and the rest are its own.
   if (argv[0] === 'plan') return plan(argv.slice(1), io)
+  // --on is its own.
+  if (argv[0] === 'fix') return fix(argv.slice(1), io)
   const parsed = parseArgs(argv)
   if (!parsed.ok) {
     io.err(`${parsed.error}\n`)
@@ -667,7 +705,7 @@ export function run(argv: string[], io: Io): number {
         arity(2, '<name> <ruling> --text <words>')
         return rule(here, p, a, b)
     }
-    return refuse(`unknown command ${p.command}. Commands: check, put, add, plan, status, dry, done, rule, whatif`)
+    return refuse(`unknown command ${p.command}. Commands: check, put, add, plan, status, dry, done, rule, fix, whatif`)
   } catch (e) {
     if (e instanceof Usage) {
       io.err(`${e.message}\n`)
