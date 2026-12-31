@@ -57,7 +57,7 @@ It prints the step, the version written, the engine command, the worktree to mak
 
 ```
 npm run conduct -- plan <program> <plan.md> [--repo <dir>] [--base <branch>] [--at-once <n>]
-    [--project <p>] [--who <text>] [--show | --draft]
+    [--project <p>] [--who <text>] [--show | --draft] [--json] [--expect <digest>]
 ```
 Makes the program from an approved plan, or brings it up to the plan. See [A plan becomes a program](#a-plan-becomes-a-program).
 
@@ -113,6 +113,16 @@ The first says what it would write. The second keeps the plan's words, writes th
 **What it says.** New steps, changed ones field by field (`changed list: cap 12 -> 22`), kept ones, notes and the program as JSON. A step whose branch, tasks, kind or brief changed gets a note, since the conductor knows a step's work by its branch: it is not asked here whether the step has run. So does a `you` step with another `What`: a `done` said for it still counts. The versions of the plan's record that are written over are named. No change at all writes nothing. `--show` writes nothing either way.
 
 **A draft.** `--draft` needs no `Steps` section. It prints one to put into the plan: a row for each task, the branch made of the program's name and the task's, `Cap` left empty. A task's needs are read from a line of its own section that starts with `Depends on` or `Needs` and names tasks (`Depends on tasks 1, 2 and 4.`), else it is the task before. It says which is which, what it did not understand of such a line (`1 to 3`), and which tasks it left out because a comment hides them. This is the one place where something is supposed, so look at it.
+
+**For a program that asks.** `--json` gives the answer as one object on standard output, with the same exit codes. Wrong usage is still said on standard error.
+
+| asked | the object |
+| --- | --- |
+| `--show --json` | `ok: true`, `name`, `project`, `repo`, `base`, `atOnce`, `plan`, `writes` (`program` and `plan`: which of the two records would get a new version), `steps` (`id`, `kind`, `is`, `needs`, `branch`, `on`, `cap`, `then`, and `what` for a `you` step; `is` is `new`, `changed`, `same`, or `kept` for one no row names), `changes` and `notes` (the lines of `--show`, the versions of the plan's kept words that are written over among them), `digest` |
+| `--json` | `ok: true`, `name`, `project`, `wrote` (the new version of `program` and of `plan`, null for one that was not written), `split` |
+| either, with a problem | `ok: false`, `problems`, `draft`: null, or for a plan with no table under `Steps` the one `--draft` makes, as `text` to copy and `says`, what to look at in it |
+
+`--expect <digest>` writes what was looked at and nothing else. The digest covers the plan's bytes, the versions of the program and of the plan's kept words that are written over, the options (`--who` too) and the whole new program. It is worked out again while the write lock of the records is held. If it is another one the command says which of these differ, exits 2 and writes nothing; and the plan's words and the program are then written both or neither. Give it the same options as the look.
 
 ### Printed commands
 
@@ -400,7 +410,7 @@ A pull request from the step's branch into another base is not looked at, as in 
 - What `whatif` says would open opens in every world its facts allow, and what it says is shut is shut in every one. Made-up programs with holes in their facts are held to every way of filling the holes, further on as well. Proved in `conductor/test/whatif-worlds.test.ts`.
 - `whatif` prints no command, changes nothing it is given, and does its work in a process that may not write, start a process or read the records. Proved in `conductor/test/whatif.test.ts` and `conductor/test/whatif-command.test.ts`.
 - `add` writes nothing when anything is wrong, keeps the brief's bytes before it writes the program, writes over the version it read, and prints only a command that reads back as it says. Proved in `conductor/test/add.test.ts`.
-- `plan` writes nothing when anything is wrong and says each problem with its line, never drops a step, keeps the plan's words before it writes the program, and writes over the version it read. Proved in `conductor/test/plan.test.ts`; how the table and the tasks are read, in `conductor/test/planfile.test.ts`.
+- `plan` writes nothing when anything is wrong and says each problem with its line, never drops a step, keeps the plan's words before it writes the program, and writes over the version it read. With `--expect` it writes only what was looked at, whole or not at all. Proved in `conductor/test/plan.test.ts`; how the table and the tasks are read, in `conductor/test/planfile.test.ts`.
 - `done` and `rule` write through the records' own `put`, so who, when and where are kept; saying done twice writes once. Proved in `conductor/test/main.test.ts`.
 
 ## Execution boundary

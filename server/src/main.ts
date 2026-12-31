@@ -8,6 +8,7 @@ import { Store } from './store.ts'
 import { conductorChild, engineChild } from './child.ts'
 import { createGo, runWaits } from './go.ts'
 import { leftFor } from './left.ts'
+import { createPlanIn, PLAN_MS } from './plan-in.ts'
 import { createTalk } from './talk.ts'
 import { createWire, recordsFile } from './wire.ts'
 import { createWork } from './work.ts'
@@ -40,7 +41,9 @@ const go = createGo({
   work,
   runs: { waits: (what) => runWaits(store.all(), what), known: (run) => Boolean(store.get(run)?.engine), over: (run) => store.get(run)?.ended === true, left: (what) => leftFor(store.get(what.run)?.engine ?? null, engine.registration(what.run)?.runDir ?? null, what), look: (run) => void engine.look(run) },
 })
-const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, key: wire.key, work, go, talk })
+// An approved plan becomes a program, from a paired browser too.
+const planIn = createPlanIn({ db: recordsFile(dataDir()), conduct: conductorChild(dataDir(), PLAN_MS), key: wire.key, work })
+const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, key: wire.key, work, go, planIn, talk })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') console.error(`Port ${port()} is taken. The inbox may already be running.`)
