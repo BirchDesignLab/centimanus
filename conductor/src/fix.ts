@@ -30,19 +30,29 @@ export const FIX_USAGE = 'usage: conduct fix <program> <step> [--on claude|codex
 export const LOGS_MOST = 8
 export const LOG_LONGEST = 12_000
 export const LOGS_LONGEST = 40_000
+// How far into what is kept a line may begin for the piece of one before it to be left out.
+const PIECE_LONGEST = 1_000
 
 // ---------- the logs ----------
 
 // text: the end of the log, or null with why there is none. cut: how many characters were left out before it.
 export type Log = { job: string; text: string; cut: number } | { job: string; text: null; why: string }
 
-// Colors and other control characters go, and so do the job's name, the step's and the time that gh puts
-// before each line.
+// The job's name, the step's and the time that gh puts before each line. A line that goes on from the one
+// before has the two names alone.
+const FRONT = /^([^\t]*\t[^\t]*\t)\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/
+function bare(log: string): string {
+  let names = '\n'
+  return log.split('\n').map((line) => {
+    const m = FRONT.exec(line)
+    if (m !== null) names = m[1] as string
+    return m !== null ? line.slice(m[0].length) : line.startsWith(names) ? line.slice(names.length) : line
+  }).join('\n')
+}
+
+// That goes, and so do colors and other control characters.
 const plain = (log: string): string =>
-  log
-    .replace(/\r\n?/g, '\n')
-    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/^[^\t\n]*\t[^\t\n]*\t\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/gm, '')
+  bare(log.replace(/\r\n?/g, '\n').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''))
     .replace(/[^\P{Cc}\n\t]|[\ud800-\udfff\u202a-\u202e\u2066-\u2069]/gu, '')
     .trimEnd()
 
@@ -58,9 +68,10 @@ export function logsOf(standing: Standing, pull: string, repo: string, gh: Runne
     const all = plain(got.out)
     if (all === '') return { job, text: null, why: 'gh printed nothing' }
     if (all.length <= longest) return { job, text: all, cut: 0 }
-    // From the start of a line, unless the last one alone is too long.
+    // From the start of a line, unless that would throw away much of a long one, which may be the cause.
     const end = all.slice(-longest)
-    const text = end.slice(end.indexOf('\n') + 1).replace(/^[\udc00-\udfff]/, '')
+    const line = end.indexOf('\n') + 1
+    const text = end.slice(line <= PIECE_LONGEST ? line : 0).replace(/^[\udc00-\udfff]/, '')
     return { job, text, cut: all.length - text.length }
   })
 }

@@ -230,6 +230,26 @@ test('fix: a long log is cut to its end, for each and in all, and that is said; 
   assert.deepEqual(alone, { job: '1', text: 'x'.repeat(LOG_LONGEST), cut: 100_000 - LOG_LONGEST })
 })
 
+// The end of one job's log, from what gh prints.
+const endOf = (out: string): string => {
+  const failed = [{ name: 'c', url: 'https://github.com/BirchDesignLab/centimanus/actions/runs/1/job/9' }]
+  return logsOf({ head: null, conflicts: 'no', checks: { is: 'failed', running: false, failed } }, URL, 'r', () => ({ ok: true, out }))[0]?.text ?? assert.fail('no log')
+}
+
+test('fix: a long line right before the end of a log is kept in part, and not thrown away for the short one after it', () => {
+  const last = '##[error]Process completed with exit code 1.'
+  const text = endOf(line(`TypeError: ${'x'.repeat(13_000)} the cause`) + line(last))
+  assert.equal(text.length, LOG_LONGEST)
+  assert.ok(text.endsWith(`xxx the cause\n${last}`))
+  // A line begun a little before the cut is still left out whole.
+  assert.match(endOf(Array.from({ length: 900 }, (_, i) => line(`line ${i} ${'y'.repeat(20)}`)).join('')), /^line \d+ y/)
+})
+
+test("fix: a line that goes on from the one before has no job's name and step's before it either", () => {
+  const front = 'Tests\tRun the tests\t'
+  assert.equal(endOf(`${line('Error: one')}${front}  at two\n${front}\n${line('three')}Other\tstep\tfour\n`), 'Error: one\n  at two\n\nthree\nOther\tstep\tfour')
+})
+
 test('fix: for conflicts the base is merged in, never rebased, by Claude alone; no log is asked for', () => {
   const w = world({ mergeable: 'CONFLICTING', rollup: null })
   const refused = w.cli('fix', 'site', 'A')
