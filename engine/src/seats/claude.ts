@@ -193,6 +193,8 @@ export function claudeSeat(o: ClaudeOptions = {}): Seat {
         // Read as late as can be, into this one child's environment and nowhere else.
         const got = readUserToken(o.machine)
         if ('lost' in got) return { ...unstarted(got.lost), signInLost: true }
+        // Not with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: the shell of 2.1.331 has no token without it either, and
+        // with it the permission mode is `default` in place of `auto` (scripts/probes/claude-env-scrub.mjs).
         env[CLAUDE_TOKEN] = got.token
       }
       req.onSession?.(session)
