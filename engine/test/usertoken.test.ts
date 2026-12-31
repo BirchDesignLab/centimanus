@@ -9,7 +9,7 @@ import path from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
-import { continueCommand, roomCommand, runCommand, seams } from '../src/main.ts'
+import { briefCommand, continueCommand, roomCommand, runCommand, seams } from '../src/main.ts'
 import { runProcess } from '../src/seats/proc.ts'
 import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
 import type { SignInOptions } from '../src/seats/room.ts'
@@ -170,6 +170,15 @@ test('a token that is gone, empty or cannot be understood by the time of the cal
     assert.ok(!lines.some((l) => l.type === 'agent_start'))
     nowhere(w)
   }
+})
+
+test("a brief on Claude is given the user's token for its one call, and it is nowhere else", async () => {
+  const w = world()
+  seams.io = { readFile: () => '# Look around\n\nSay what is there.\n', readStdin: () => '' }
+  assert.equal(await briefCommand(['b.md', '--on', 'claude', '--repo', w.r.dir, '--cap', '2']), 0, w.out.join('\n'))
+  assert.deepEqual(w.of('/bin/claude', '-p').map((c) => c.env[NAME]), [TOKEN, TOKEN], 'the ping and the brief')
+  assert.deepEqual([count(journalOf(w), 'agent_reserved'), w.reads()], [1, 3])
+  nowhere(w)
 })
 
 test('a token lost in the middle of a run ends the run at that call: no second try, no later call on either vendor, and continue goes on from there', async () => {
